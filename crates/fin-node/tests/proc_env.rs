@@ -7,7 +7,7 @@
 #[path = "../src/proc_env.rs"]
 mod proc_env;
 
-use proc_env::{ProcArgs, parse_procargs2};
+use proc_env::{LIST_ATTEMPTS, ProcArgs, list_with_room, parse_procargs2};
 
 /// A `KERN_PROCARGS2` buffer: `argc`, the path, `pad` NULs after its own, the arguments, the
 /// environment, then `tail` (the kernel's trailing bytes).
@@ -93,6 +93,44 @@ fn a_short_or_negative_buffer_is_refused() {
     let mut b = buffer("/x", 1, &["a", ENTRY], &[], b"");
     b[..4].copy_from_slice(&3i32.to_ne_bytes());
     assert_eq!(parse_procargs2(&b), None);
+}
+
+/// A lister over `total` pids (1..=total, with a 0 and a negative one among them, as the kernel
+/// never reports): it writes as many as fit and says how many it wrote; `sizes` records each
+/// buffer it was given.
+fn lister(
+    total: i32,
+    sizes: &mut Vec<usize>,
+) -> impl FnMut(&mut [i32]) -> std::io::Result<usize> + '_ {
+    move |buf: &mut [i32]| {
+        sizes.push(buf.len());
+        let all: Vec<i32> = (1..=total).chain([0, -5]).collect();
+        let n = all.len().min(buf.len());
+        buf[..n].copy_from_slice(&all[..n]);
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_pid_list_that_fills_its_buffer_is_listed_again_with_more_room() {
+    // Room to spare: one listing, the positive pids only.
+    let mut sizes = Vec::new();
+    let got = list_with_room(16, lister(5, &mut sizes)).unwrap();
+    assert_eq!((got, sizes), ((1..=5).collect::<Vec<u32>>(), vec![16]));
+    // Exactly full (it may have been cut short): listed again, twice the room each time.
+    let mut sizes = Vec::new();
+    let got = list_with_room(4, lister(10, &mut sizes)).unwrap();
+    assert_eq!(
+        (got, sizes),
+        ((1..=10).collect::<Vec<u32>>(), vec![4, 8, 16])
+    );
+    // Still full after every attempt: an error, never a short list.
+    let mut sizes = Vec::new();
+    assert!(list_with_room(1, lister(1000, &mut sizes)).is_err());
+    assert_eq!(sizes.len(), LIST_ATTEMPTS);
+    // The lister's own failure is the caller's.
+    let e = list_with_room(8, |_: &mut [i32]| Err(std::io::Error::other("no"))).unwrap_err();
+    assert_eq!(e.to_string(), "no");
 }
 
 #[cfg(target_os = "macos")]
