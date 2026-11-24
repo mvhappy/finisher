@@ -1,8 +1,8 @@
 # arch-d40-schema9
 
 Goal: model step 8 -> 9 (arch D39 #298, D40 #301, #302): step classes, unknown members kept, asset identity/location, content-identity cache keys, client-op upcaster step.
-Status: batches 1-2 fixes in Codex re-review; Task 8 done (riders open below); Task 9 Rust half compiles, clippy-clean, tests pass; finisherd half not started.
-Next step: finisherd half of Task 9 (items below), then Tasks 10-12; lane C rider branches 2-4 can be cut now.
+Status: Task 9 done; batch 1 fix round 4 (snapshot basis, warm heads, mark cost, verify/recover skew) and batch 2 fixes (B1 folder race, B2 dropped pending id, Windows-hostile grammar) in progress 2026-11-24.
+Next step: merge lane C branch 4 (arch-314-generator-member 5d87e7f59) then 3 (arch-314-transition-kinds 435225e13) with their 4 hunks; then Codex re-reviews batches 1-2; schema-2 test sweep; Tasks 10-16.
 Blockers/questions: none. Owner 2026-11-23 (#298): Q1 all four riders (Tx.seenRev; Tx.subject/stack; generator item; open transition kind+params) join the breaking 8 -> 9 step; Q2 schema 9 keeps m0012, U2 renumbers to m0013/m0014.
 Open: Task 3 gaps - fin-wasm has no floor; additive derived tables stale under older writer.
 Open: partial::mark replays newer rows on cold load, and a partial head reloads on another connection's write (cost); no end-to-end compaction preservation test; no end-to-end recovery case with a refused later branch (write_tests covers the rollback).
@@ -10,16 +10,12 @@ Open: asset-url.test.ts 'FileHandle closed during GC' unhandled errors also on b
 Open: media.folder.map has no console verb (owner calls it raw; relink UI is not this plan's) and writes no audit row (library.add does).
 Open: riders by lane C (pc-worker): branch 1 arch-303-seen-rev-field ends with lane C's workspace Tx-literal sweep (seen_rev/stack/subject: None; allow large_enum_variant on StoreEvent/EngineEvent/TxStatus) -> A1 merges after Codex; branch 4 generator (building from 60aa9666a), branch 3 transitions on 4, branch 2 undo-person on 1 (history_ops/mod.rs handed over after batch 1 review). Task 8 stays open until all four are merged.
 Open: rider file split agreed 2026-11-23 (sent to lane C thread); A1 adds rider-member INVALID_FORMAT checks to record_v8 from lane C shapes and commits lane C Task 8 plan wording; lane C writes plugin features/SDK schema-9 entry incl. asset.hash/location/contentHash/AssetLocation/AssetRoot.
-Open: batch 1 Codex re-review 3 hit the usage limit mid-run (found 2 possible snapshot-change reuse paths); rerun after 19:34 CET with batch 2 re-review round 3.
-Open: finisherd half: pass the roots JSON (media/roots.ts rootsOf) first to every napi call that reads originals (prepareMediaJob, prepareRenderJob, prepareAssetJob, prepareMatteJob, prepareListenJob, matteSource, renderFacts) and call Engine.setRoots after open and on any library/linked-folder change.
-Open: finisherd half: asset.probe answers location (VettedOriginals gets roots, not folders) and contentHash for files <= 256 MiB; fin refuses an answer without location (SCHEMA_VERSION).
-Open: finisherd half: regenerate packages/core-types (OriginalState.unmapped, location, asset.hash); check-generated-types fails until then.
-Open: finisherd half: re-capture the rpc fixtures; tx-commit/tx-get were hand-blessed to schema 9 (location, fp2), the capture script still sends schema-8 asset.add (fonts-plan, tx-commit-stale, ops-subscribe, snapshot-get).
-Open: finisherd half: a vitest for opsSince and the applied event serving a newer record's stored JSON.
 Open: fin asset add offline (no server) still refuses every probe; plan 9 point 3 wants project-folder files rooted offline.
 Open: cargo build --workspace --all-targets not run in one go (host disk); every target built per crate and cargo check --workspace --all-targets is clean.
+Open: tests still committing at schema 2 (refused SCHEMA_VERSION since Task 8): packages/fin-node/test (engine, eval, export-preflight, fonts, fonts-packs, history, journal-sources, media, render-facts, storage) and finisherd reviews-{authors,auto-merge,rewound,sweep}, agent-approvals; not run on this branch yet.
 Last verification: cargo test (FIN_SKIP_SERVER_TESTS=1; fin server-backed tests skipped, no fin-node addon for Node) fin-node 254, fin 643+, fin-workers 365, fin-compositor 294, fin-probe 103, fin-wasm 29, fin-eval 86, fin-media 235, fin-core 1158, fin-store 970 all pass; clippy -D warnings on those + fin-store-xhost ok; fmt ok; gates 48/50 (fail: check-generated-types, cargo deny RUSTSEC-2026-0592 #504).
 Open: from arch-303-seen-rev-field (merged): subject_id_ok unwired until the identity seam (client subject/stack refusal is on arch-309-undo-person); events/intent.rs ignores seenRev/stack/subject (lane C, with seen-rev Task 3).
 Open: cleanup at landing: wt-done the pc-worker worktree (Task 9 Rust) and the olhapi-t3code worktree (failed launch, host overloaded); merge-check scratch on worker1.
 Open: Task 10 with the rider merges: preflight.ts EXPORT_UNDRAWN_KINDS gains generator (+test); layerFacts emits LAYER_UNAVAILABLE {notYet, transition, transitionKind} from RangeRefs.transitions (lane C branch 3); regenerate core-types once for all riders; apply lane C plan wording (Task 8 pts 9-10, tests 8.7-8.8, Files, Out of scope, Task 10, 16.1); record_v8/snapshot_v8 generator + transition refusals.
 Open: from arch-309-* (merged): drop reviews/plan.ts `Entry = ReviewEntry & {stack?}` after Task 10 regen; subject plan 8.3/8.4 spec bullets + #309 close (lane C, after schema 9 lands); issue: may a live session redo a person's rollback (plan residual); D54 ledger items on #325.
+Open: lane C plan line for Task 8 pt 9 (scope rule: client policy notYet, structural bounds in replay, notYet->NEWER_FORMAT for newer copies); fonts/scan.rs unpinned skips unresolved caption style (A1 call).
