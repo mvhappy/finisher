@@ -19,4 +19,4 @@ param.set, keyframe.set/remove, effect.add and transition.set do; the #607 lock 
   `TRACK_KIND_MISMATCH {notYet}` runs before the move's lock checks (not in this branch).
 
 **Last verification:** cargo test -p fin-core 1457 passed, 0 failed, 1 ignored; clippy
---all-targets -D warnings clean.
+--all-targets -D warnings clean; gates 54/55 (the known #696 exports-pin typecheck).
