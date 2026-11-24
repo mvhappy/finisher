@@ -307,6 +307,16 @@ fn a_diff_fill_keeps_a_seed_row_over_a_partial_replay() {
         )
         .unwrap();
     assert_eq!(kept, 1, "the seed's row was dropped");
+    // Settled by a partial replay, not compared (#577 O2): recorded, so the supersede writes
+    // nothing on it.
+    let partial: Option<String> = c
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            params![format!("seedPartial.{br}")],
+            |r| r.get(0),
+        )
+        .ok();
+    assert_eq!(partial, Some(head.to_string()));
     a.commit(tx_on(&a, &br, "w1", vec![marker(90)])).unwrap();
 }
 

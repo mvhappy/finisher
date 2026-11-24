@@ -17,9 +17,12 @@ serving a differing seed's state until the next open), both #384 follow-ups.
 
 **Next step:** re-review of #577; then #578 once the owner decides.
 
+- Untested: the supersede's skip of a snapshot above the cap (256 MiB state); the partial
+  skip shares its path and is tested.
+
 **Blockers/questions**
 - #578: owner decision pending (refuse writes before the swap?).
 
-**Last verification:** `cargo test -p fin-store --no-fail-fast` 1128 passed, 1 known host
+**Last verification:** `cargo test -p fin-store --no-fail-fast` 1131 passed, 1 known host
 failure (`scan::non_utf8_names_are_foreign`); `cargo test -p fin-node --no-fail-fast` 319
 passed; clippy `-D warnings` on fin-store and fin-node clean; `node scripts/gates.mjs` all 55.

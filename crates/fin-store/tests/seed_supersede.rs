@@ -369,3 +369,95 @@ fn phase_1_writes_its_own_snapshot_beside_a_differing_one() {
         assert_eq!(r.finished.len(), 1, "{with_good}: {r:?}");
     }
 }
+
+/// A replay step that keeps failing leaves `diffsPending`: status says so (`SEED_UNCOMPARED`),
+/// that compaction waits, and names `fin project rebuild`. A pending replay alone is no
+/// warning.
+#[test]
+fn a_replay_that_keeps_failing_is_warned() {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, 6);
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), MAIN, 4);
+    let at = a.project_at(MAIN, 4).unwrap();
+    a.close().unwrap();
+    write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
+    let mut b = e.open("b");
+    assert_eq!(meta(&b, "diffsPending.main"), Some("4".into()));
+    let warned = |s: &Store| {
+        s.status()
+            .warnings
+            .into_iter()
+            .find(|w| w.code == "SEED_UNCOMPARED")
+    };
+    assert!(warned(&b).is_none(), "pending alone");
+    // Without the branch's start the step cannot replay.
+    rusqlite::Connection::open(b.db_path())
+        .unwrap()
+        .execute(
+            "DELETE FROM snapshots WHERE branch = 'main' AND seq = 0",
+            [],
+        )
+        .unwrap();
+    e.poll(&mut b);
+    assert_eq!(meta(&b, "diffsPending.main"), Some("4".into()));
+    let w = warned(&b).expect("warned");
+    let d = w.details.unwrap();
+    assert_eq!(d["compactionWaits"], true);
+    assert_eq!(d["seqs"][MAIN], 4);
+    assert!(w.fix.unwrap().contains("fin project rebuild"));
+    assert!(w.message.contains("compaction"), "{}", w.message);
+}
+
+/// O4: a forced run checks a branch whose supersede check waits at once.
+#[test]
+fn a_forced_run_clears_the_supersedes_wait() {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, 6);
+    e.flush(&mut a);
+    a.compact(false).unwrap();
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), MAIN, 4);
+    let at = wrong(a.project_at(MAIN, 4).unwrap());
+    write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
+    // A segment still arriving: the fresh read waits.
+    let junk = e
+        .dir
+        .join(".finisher")
+        .join("segments")
+        .join(MAIN)
+        .join("00000009-000000000099-000000000099-0123456789ab.fseg");
+    fs::write(&junk, b"{\"magic\":\"finisher-seg").unwrap();
+    e.advance(61);
+    let r = a.compact(false).unwrap();
+    assert!(r.waiting.iter().any(|(w, _)| w == MAIN), "{r:?}");
+    fs::remove_file(&junk).unwrap();
+    a.compact(false).unwrap();
+    assert_eq!(snapshots(&e.dir, MAIN).len(), 1, "waits its retry delay");
+    a.compact(true).unwrap();
+    assert_eq!(snapshots(&e.dir, MAIN).len(), 2, "forced: checked at once");
+}
+
+/// O2: while a branch's seed was settled only by a partial replay (`seedPartial`), the
+/// supersede writes nothing (an older holder would otherwise trade snapshots with a newer).
+#[test]
+fn a_seed_settled_by_a_partial_replay_stops_the_supersede() {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, 6);
+    e.flush(&mut a);
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), MAIN, 4);
+    let at = wrong(a.project_at(MAIN, 4).unwrap());
+    write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
+    set_meta(&a, "seedPartial.main", Some("4"));
+    // Listed again: the new name would be checked.
+    e.advance(61);
+    a.compact(false).unwrap();
+    assert_eq!(snapshots(&e.dir, MAIN).len(), 1);
+    set_meta(&a, "seedPartial.main", None);
+    a.compact(false).unwrap();
+    assert_eq!(snapshots(&e.dir, MAIN).len(), 2);
+}

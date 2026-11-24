@@ -179,7 +179,7 @@ impl Store {
             warnings.push(Warning {
                 code: "SEED_DIFFERS".into(),
                 message: format!(
-                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot, and compaction of those branches waits (reason seed) until the rebuild; {when}",
+                    "the folder snapshot this database was rebuilt from differs from the log's replay ({}): the state and history from there on come from the snapshot, and compaction of those branches and their descendants, and every seed supersede, waits (reason seed) until the rebuild; {when}",
                     seeds
                         .iter()
                         .map(|(b, s)| format!("{b} at seq {s}"))
@@ -196,6 +196,32 @@ impl Store {
                         None => "reopen the project (or run fin project rebuild); fin project verify shows the difference",
                     }
                     .into(),
+                ),
+            });
+        }
+        // A background replay that keeps failing leaves the diffs pending: compaction waits
+        // on it with no end of its own (#577).
+        if let (Some(code), Ok(pending)) = (
+            self.phase.replay_failed.as_ref(),
+            crate::diffs::pending_all(&self.conn),
+        ) && !pending.is_empty()
+        {
+            warnings.push(Warning {
+                code: "SEED_UNCOMPARED".into(),
+                message: format!(
+                    "the replay that compares the folder snapshot this database was rebuilt from with the log failed ({code}; {}): until it runs, compaction of those branches and their descendants, and every seed supersede, waits (reason seed)",
+                    pending
+                        .iter()
+                        .map(|(b, s)| format!("{b} at seq {s}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                details: Some(serde_json::json!({
+                    "seqs": pending, "replayFailed": code, "compactionWaits": true,
+                })),
+                fix: Some(
+                    "run fin project rebuild (it replays the log); the replay is tried again at every poll"
+                        .into(),
                 ),
             });
         }

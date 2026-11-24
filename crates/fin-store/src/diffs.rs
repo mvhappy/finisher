@@ -127,10 +127,17 @@ pub(crate) fn rests_on_seed(conn: &Connection, branch: &str) -> Result<bool, Sto
     Ok(true)
 }
 
-/// Whether no branch of the database rests on a seed not yet compared or found to differ:
-/// its state is the log's (#577).
+/// `meta` prefix: a branch's seed that a partial replay settled without comparing (arch D39):
+/// `seedPartial.<branch>` = its seq.
+const PARTIAL_PREFIX: &str = "seedPartial.";
+
+/// Whether no branch of the database rests on a seed not yet compared, found to differ, or
+/// settled only by a partial replay: its state is the log's as far as this Finisher can tell,
+/// and the supersede may write (#577).
 pub(crate) fn log_built(conn: &Connection) -> Result<bool, StoreError> {
-    Ok(pending_all(conn)?.is_empty() && seeds_differ(conn)?.is_empty())
+    Ok(pending_all(conn)?.is_empty()
+        && seeds_differ(conn)?.is_empty()
+        && by_branch(conn, PARTIAL_PREFIX)?.is_empty())
 }
 
 /// The branches whose diffs a seeded rebuild has not computed yet, with the seed's seq.
@@ -280,6 +287,14 @@ fn finish(
     project: &fin_core::Project,
     partial: bool,
 ) -> Result<(), StoreError> {
+    // Settled by a partial replay, not compared: the supersede writes nothing on it (#577).
+    if through > start && partial {
+        db::set_meta(
+            conn,
+            &format!("{PARTIAL_PREFIX}{branch}"),
+            &through.to_string(),
+        )?;
+    }
     if through > start && !partial {
         match db::snapshot_at(conn, branch, through)? {
             Some(seed) if seed != *project => {

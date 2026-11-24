@@ -448,6 +448,9 @@ fn phase_one_stops_at_the_fence_once_the_id_is_shared() {
     let r = compacted(tick);
     assert_eq!(r.packs_written, 0, "{r:?}");
     assert_eq!((packs(&e.dir), manifests(&e.dir)), (0, 0));
+    // Held at the pack's fence, after its snapshot (#577 gives the snapshot a point of its
+    // own): this is the per-pack fence.
+    assert_eq!(seed_support::snapshots(&e.dir, MAIN).len(), 1);
 }
 
 /// #558: another project of the server id finding a twin while deletes are held stops them:
@@ -486,7 +489,7 @@ fn a_supersede_fenced_out_before_its_write_writes_nothing() {
     let server = a.server_id().to_string();
     let a = Shared::new(a);
     let hooks = a.call(|s| s.tick_hooks());
-    hooks.hang(TickPoint::CompactWrite);
+    hooks.hang(TickPoint::CompactSnapshotWrite);
     let tick = spawn_tick(&e, &a);
     hooks.wait_hung();
     fs::write(e.data("a").join("server-id.shared"), format!("{server}\n")).unwrap();

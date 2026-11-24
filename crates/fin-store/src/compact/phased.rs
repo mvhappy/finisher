@@ -219,8 +219,8 @@ pub(crate) fn run_with<A: StoreAccess>(
         }
     }
     // Claim sets (spec 4 §4.9.1): `devices/` folded into one set past its file limit. A unit
-    // only when it wrote or deleted something, so a one-unit run with nothing to fold reaches the steps
-    // below (the supersede, phase 1).
+    // only when it wrote or deleted something (or a delete ended `Gone` or abandoned), so a
+    // one-unit run with nothing to fold reaches the steps below (the supersede, phase 1).
     if units > 0 && !stopped {
         match super::claim_sets::run(access, &planned, now, &mut report.deleted)? {
             None => return Ok(None),
