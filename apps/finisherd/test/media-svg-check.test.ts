@@ -9,7 +9,7 @@
 // answers `SVG_UNCHECKED`. A look lists only passing verdicts in `in/svg-checks.json` and starts
 // checks for the SVGs it meets without one.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { constants, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
@@ -22,7 +22,7 @@ import { exitCodeOf } from "../src/console/exit-codes.ts";
 import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
-import { MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
+import { FONT_COPY_FLAGS, MEDIA_SVG_CHECK, mediaSvgCheckKind, SVG_CHECK_MEMORY, SVG_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.svgCheck.ts";
 import { hostMemoryRule, type MemoryRule } from "../src/jobs/kinds.ts";
 import { makeSvgChecks, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
 import { memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, verdictOf } from "../src/media/svg-check-verdict.ts";
@@ -109,6 +109,13 @@ describe("the kind", () => {
     expect(validateJobParams(MEDIA_SVG_CHECK, 2, { fingerprint: "fp1:a", blake3, path: "/etc/passwd" })).toMatchObject({ ok: false });
     // v1 is gone (no shim).
     expect(validateJobParams(MEDIA_SVG_CHECK, 1, { fingerprint: "fp1:a" })).toMatchObject({ ok: false });
+  });
+
+  test("the font copy's open is read-only, never waits on a FIFO and never takes a terminal (#600)", () => {
+    // As fin-probe's `open.rs` for a user-supplied path: a tty swapped in never becomes the
+    // daemon's controlling terminal. (Windows defines none of these flags.)
+    for (const flag of [constants.O_NONBLOCK, constants.O_NOCTTY]) if (flag !== undefined) expect(FONT_COPY_FLAGS & flag).toBe(flag);
+    expect(FONT_COPY_FLAGS & (constants.O_WRONLY | constants.O_RDWR)).toBe(0);
   });
 
   test("SVG_UNCHECKED is exit 5 (unavailable), the verdicts exit 3", () => {
