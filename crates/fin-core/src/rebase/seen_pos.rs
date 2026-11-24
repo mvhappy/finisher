@@ -27,8 +27,9 @@ use crate::apply::ApplyMode;
 use crate::error::CoreError;
 use crate::model::Project;
 use crate::ops::Edge;
+use crate::ops::util::tracks;
 use crate::time::Rational;
-use crate::tx::{CommittedTx, Shift, Tx};
+use crate::tx::{Change, ChangeKind, CommittedTx, EntityKind, Shift, Tx};
 
 use super::anchors::{Anchor, anchors};
 use super::conflict::reasons;
@@ -47,6 +48,7 @@ const START: &str = "start";
 pub(super) fn hits(
     base: &Project,
     tx: &Tx,
+    mode: ApplyMode,
     mapping: &Mapping,
     before: &[CommittedTx],
     theirs: &Theirs,
@@ -54,12 +56,6 @@ pub(super) fn hits(
     if theirs.iter().all(Option::is_none) {
         return Ok(Vec::new());
     }
-    // A client write; a planned one (internal ops) is read as it was applied.
-    let mode = if tx.ops.iter().any(crate::ops::Op::is_internal) {
-        ApplyMode::Internal
-    } else {
-        ApplyMode::Client
-    };
     let anchored = anchors(base, tx, mode)?;
     let slots = places(base, tx, mode)?;
     let n = tx.ops.len();
@@ -90,7 +86,11 @@ pub(super) fn hits(
                 Err(Unmapped::Overflow) => return Err(super::engine::overflow()),
             };
             let at_end = a.is_some_and(|a| a.track_end);
-            out.extend(walk(k, &track, at, at_end, before, theirs)?);
+            let end = at_end.then_some(Ends {
+                base,
+                track: &track,
+            });
+            out.extend(walk(k, &track, at, end, before, theirs)?);
         }
         if let Some(Some(slot)) = slots.get(k) {
             out.extend(slot_hit(k, slot.list(), before, theirs));
@@ -99,13 +99,61 @@ pub(super) fn hits(
     Ok(out)
 }
 
+/// A track-end position's track at the base, to walk its end back through the window.
+#[derive(Clone, Copy)]
+struct Ends<'a> {
+    base: &'a Project,
+    track: &'a str,
+}
+
+impl Ends<'_> {
+    /// Whether shift `s` of record `c` is an append at `pos`, the end walked back so far: it
+    /// ends there and its op added an item on the track (a trim that grew the last item is
+    /// no append).
+    fn append(&self, c: &CommittedTx, s: &Shift, pos: Rational) -> Result<bool, CoreError> {
+        Ok(s.by.is_positive()
+            && s.from.checked_add(s.by)? == pos
+            && c.diff.changes.iter().any(|ch| {
+                ch.op == s.op
+                    && ch.kind == EntityKind::Item
+                    && ch.change == ChangeKind::Added
+                    && ch.track.as_deref() == Some(self.track)
+            }))
+    }
+
+    /// The end before record `before[i]` when it appended with no shift (an overwrite at the
+    /// end): the start of the item it added that ends at `pos` at the base, unchanged by the
+    /// later records. `pos` otherwise.
+    fn before_overwrite(&self, before: &[CommittedTx], i: usize, pos: Rational) -> Rational {
+        let Some(t) = tracks(self.base).find(|t| t.id == self.track) else {
+            return pos;
+        };
+        let later = |id: &str| {
+            before[i + 1..]
+                .iter()
+                .any(|c| c.diff.changes.iter().any(|x| x.id == id))
+        };
+        before[i]
+            .diff
+            .changes
+            .iter()
+            .filter(|ch| ch.kind == EntityKind::Item && ch.change == ChangeKind::Added)
+            .filter_map(|ch| t.items.iter().find(|x| x.id == ch.id))
+            .find(|x| x.end().is_ok_and(|e| e == pos) && !later(&x.id))
+            .map_or(pos, |x| x.start)
+    }
+}
+
 /// Position `at` (in the base frame) of op `k` walked back through `before`, latest first: the
-/// earliest record of another author that shifted it, with the shifts that did.
+/// earliest record of another author that shifted it, with the shifts that did. A position
+/// a shift deleted (inside a range a record inserted) moved too, though its time may not have.
+/// `end`: the position is a track end, so an append there (a shift that ends at it and added
+/// an item, or an item added with no shift that ends at it) moves the end, not the position.
 fn walk(
     k: usize,
     track: &str,
     at: Rational,
-    at_end: bool,
+    end: Option<Ends<'_>>,
     before: &[CommittedTx],
     theirs: &Theirs,
 ) -> Result<Option<Hit>, CoreError> {
@@ -113,20 +161,27 @@ fn walk(
     let mut hit = None;
     for (i, c) in before.iter().enumerate().rev() {
         let mut met = Vec::new();
+        let mut shifted = false;
         for s in c.diff.shifts.iter().rev().filter(|s| s.track == track) {
-            let end = s.from.checked_add(s.by)?;
+            shifted = true;
             let inverse = Shift {
                 track: s.track.clone(),
-                from: end,
+                from: s.from.checked_add(s.by)?,
                 by: s.by.checked_neg()?,
                 op: s.op,
             };
             let r = StepMap::from_shifts(vec![inverse]).map(track, pos, Assoc::After)?;
-            let append = at_end && s.by.is_positive() && end == pos;
-            if r.pos != pos && !append {
+            let append = match end {
+                Some(e) => e.append(c, s, pos)?,
+                None => false,
+            };
+            if (r.pos != pos || r.deleted.is_some()) && !append {
                 met.push(s.clone());
             }
             pos = r.pos;
+        }
+        if let (Some(e), false) = (end, shifted) {
+            pos = e.before_overwrite(before, i, pos);
         }
         if theirs[i].is_some() && !met.is_empty() {
             met.reverse();
@@ -159,9 +214,7 @@ fn anchor_hit(k: usize, a: &Anchor, before: &[CommittedTx], theirs: &Theirs) -> 
                 .filter_map(|(x, edge)| {
                     let x = (*x).filter(|x| !x.starts_with('$'))?;
                     let new_end_ok = a.track_end && a.end.as_deref() == Some(x);
-                    fs.iter()
-                        .any(|f| moved(f, x, *edge, new_end_ok))
-                        .then_some(x)
+                    moved(c, fs, x, *edge, new_end_ok).then_some(x)
                 })
                 .collect();
             (!changed.is_empty()).then(|| Hit {
@@ -180,19 +233,85 @@ fn anchor_hit(k: usize, a: &Anchor, before: &[CommittedTx], theirs: &Theirs) -> 
         })
 }
 
-/// Whether `f` moved `edge` of item `x` (or the whole item), or created or removed it; a
-/// creation counts only without `new_ok`.
-fn moved(f: &Footprint, x: &str, edge: Edge, new_ok: bool) -> bool {
-    f.removes.iter().any(|y| y == x)
-        || (!new_ok && f.creates.iter().any(|y| y == x))
-        || f.touches.iter().any(|(y, t)| {
-            y == x
-                && match t {
-                    Touch::Edge(e) => *e == edge,
-                    Touch::Param(p) => p == START,
-                    Touch::Exists => true,
-                }
+/// Whether record `c` (`fs`: its ops' footprints) moved `edge` of item `x` (or the whole
+/// item), or created or removed it; a creation counts only without `new_ok`. A move is the
+/// geometry it recorded: that edge, `start` (a move or a slide), or a change of the item in
+/// more than one way. A bare [`Touch::Exists`] (an effect added, the item a split keeps) is
+/// the entity rule's, not a move.
+fn moved(c: &CommittedTx, fs: &[Footprint], x: &str, edge: Edge, new_ok: bool) -> bool {
+    let changed = c.diff.changes.iter().any(|ch| {
+        ch.id == x
+            && match ch.change {
+                ChangeKind::Removed => true,
+                ChangeKind::Added => !new_ok,
+                ChangeKind::Updated => match (ch.edge, ch.path.as_deref()) {
+                    (Some(e), _) => e == edge,
+                    (None, Some(p)) => p == START,
+                    (None, None) => true,
+                },
+            }
+    });
+    changed
+        || fs.iter().any(|f| {
+            f.removes.iter().any(|y| y == x)
+                || (!new_ok && f.creates.iter().any(|y| y == x))
+                || f.touches.iter().any(|(y, t)| {
+                    y == x
+                        && match t {
+                            Touch::Edge(e) => *e == edge,
+                            Touch::Param(p) => p == START,
+                            Touch::Exists => false,
+                        }
+                })
         })
+}
+
+/// The offsets op `only` (every op without one) of `sent`, the tx as sent, names relative to
+/// an item (`Op::offsets_mut`: a keyframe's time, a split's offset), judged against `before`:
+/// the earliest record of another author that changed that item's content offset (a start
+/// trim), with those changes → `CHANGED_SINCE_SEEN`. Read before canonicalization, which
+/// would pick a key at the base, in a frame the author had not seen.
+pub(super) fn offset_hits(
+    sent: &Tx,
+    only: Option<usize>,
+    before: &[CommittedTx],
+    theirs: &Theirs,
+) -> Vec<Hit> {
+    let mut out = Vec::new();
+    for (k, op) in sent.ops.iter().enumerate() {
+        if only.is_some_and(|o| o != k) {
+            continue;
+        }
+        let mut op = op.clone();
+        let items: Vec<String> = op.offsets_mut().into_iter().map(|(i, _)| i).collect();
+        let found = before
+            .iter()
+            .zip(theirs)
+            .enumerate()
+            .find_map(|(i, (c, f))| {
+                f.as_ref()?;
+                let changes: Vec<Change> = c
+                    .diff
+                    .changes
+                    .iter()
+                    .filter(|ch| {
+                        items.contains(&ch.id) && ch.by.is_some_and(|b| b != Rational::zero())
+                    })
+                    .cloned()
+                    .collect();
+                (!changes.is_empty()).then_some((i, changes))
+            });
+        if let Some((rec, changes)) = found {
+            out.push(Hit {
+                op: k,
+                reason: reasons::CHANGED_SINCE_SEEN,
+                rec,
+                changes,
+                shifts: Vec::new(),
+            });
+        }
+    }
+    out
 }
 
 /// The earliest record of another author that used `list` (an op's slot's list), with the

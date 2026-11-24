@@ -20,6 +20,7 @@ pub mod places;
 mod rerun;
 pub mod seen;
 mod seen_end;
+mod seen_entity;
 mod seen_pos;
 mod steps;
 
@@ -31,6 +32,6 @@ pub use footprint::{
     Footprint, Touch, committed_footprints, committed_ops, entity_conflict, footprint, split_diff,
 };
 pub use map::{Assoc, MapResult, Mapping, Recover, StepMap, Unmapped};
-pub use seen::{SeenWindow, Since, Window, remap_conflict, seen_conflicts};
+pub use seen::{SeenWindow, Since, Window, remap_conflict, seen_conflicts, seen_entity_conflicts};
 pub(crate) use steps::Mirrored;
 pub use steps::{Prepared, Step, StepCache, StepUnit, steps_from, steps_with_units};

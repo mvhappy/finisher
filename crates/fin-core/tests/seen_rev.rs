@@ -9,14 +9,16 @@ mod common;
 use common::gen4c::{TEST_SANS, asset_pin, catalog_pin, font_asset, pin, sha};
 use common::moves::{slide, with_v2};
 use common::*;
-use fin_core::rebase::{Conflict, Since, Window, reasons, remap_conflict, seen_conflicts};
+use fin_core::rebase::{
+    Conflict, Since, Window, reasons, remap_conflict, seen_conflicts, seen_entity_conflicts,
+};
 use fin_core::{
     ApplyMode, AssetKind, AssetMove, AssetUpdate, BinAdd, ChangeKind, CommittedTx, DeleteMode,
-    Edge, FontFace, FontFile, FontFormat, FontRepin, FontUnpin, InsertMode, ItemBody, ItemDelete,
-    ItemInsert, ItemMove, ItemSplit, ItemTrim, MarkerAdd, MemIds, Op, ParamSet, ParamValue,
-    Project, Rational, Resolution, Shift, TimelineAdd, TimelineRemove, TimelineRestore, TrackAdd,
-    TrackKind, TrackMove, TrackRemove, TrackRestore, TrimMode, Tx, apply_tx, apply_tx_mode,
-    rebase_tx,
+    Edge, EffectAdd, FontFace, FontFile, FontFormat, FontRepin, FontUnpin, InsertMode, Interp,
+    ItemBody, ItemDelete, ItemInsert, ItemMove, ItemSplit, ItemTrim, KeyframeRemove, KeyframeSet,
+    MarkerAdd, MemIds, Op, ParamSet, ParamValue, Project, Rational, Resolution, Shift, TimelineAdd,
+    TimelineRemove, TimelineRestore, TrackAdd, TrackKind, TrackMove, TrackRemove, TrackRestore,
+    TrimMode, Tx, apply_tx, apply_tx_mode, rebase_tx,
 };
 use proptest::prelude::*;
 
@@ -46,7 +48,14 @@ impl Log {
         let rev = self.records.len() as u64 + 1;
         let t = mine(author, tx_id, rev - 1, ops);
         let p = self.states.last().unwrap();
-        let a = apply_tx(p, &t, &mut self.ids).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
+        // An undo (`track.restore`) is an internal op: committed as such.
+        let mode = if t.ops.iter().any(Op::is_internal) {
+            ApplyMode::Internal
+        } else {
+            ApplyMode::Client
+        };
+        let a =
+            apply_tx_mode(p, &t, &mut self.ids, mode).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
         self.records.push(CommittedTx {
             rev,
             tx: t,
@@ -64,6 +73,7 @@ impl Log {
             base: &self.states[b],
             before: &self.records[w..b],
             after: &self.records[b..],
+            mode: None,
         }
     }
 
@@ -723,12 +733,15 @@ fn remap_names_the_shifts_and_changes_that_met() {
         }]
     );
     assert!(s.changes.is_empty(), "{:?}", s.changes);
-    // An op that names an entity bob changed: his changes of it, every shift (no position).
+    // An op that names an entity bob changed, and no position: his changes of it, his
+    // shifts on the track he changed it on (`t1`), not those on `t3`.
     let mut differ = sent.ops.clone();
     differ[0] = opacity("c2", 0.4);
     let all = remap_conflict(&t.tx_id, &sent.ops, &differ, &log.records).unwrap();
     let s = since(all.first());
-    assert_eq!(s.shifts.len(), log.records[0].diff.shifts.len());
+    assert_eq!(log.records[0].diff.shifts.len(), 2);
+    assert!(s.shifts.iter().all(|s| s.track == "t1"), "{:?}", s.shifts);
+    assert_eq!(s.shifts.len(), 1);
     assert!(!s.changes.is_empty());
     assert!(s.changes.iter().all(|ch| ch.id == "c2"), "{:?}", s.changes);
 }
@@ -772,6 +785,289 @@ fn overflowing_position_is_an_error() {
         .diff;
     let got = seen_conflicts(&mine, &own, &log.window(0, 1));
     assert_eq!(got.unwrap_err().code, "TIME_OVERFLOW");
+}
+
+// ---- review fixes (#303 Task 2) ----
+
+const RADIUS: &str = "effects.fx1.radius";
+
+/// c1 [0,10) from source 10 with blur `fx1`, c2 [10,20); `keys`: radius keys at these
+/// item-relative times.
+fn with_fx(keys: &[i64]) -> Project {
+    let mut ops: Vec<Op> = vec![
+        EffectAdd {
+            item: "c1".into(),
+            id: "$b".into(),
+            kind: "blur".into(),
+            at: None,
+            params: Default::default(),
+        }
+        .into(),
+    ];
+    ops.extend(keys.iter().map(|at| key("c1", RADIUS, secs(*at), 1.0)));
+    apply(&with_sourced(&[(10, 10), (10, 0)]), ops).project
+}
+
+fn key(item: &str, path: &str, at: Rational, v: f64) -> Op {
+    KeyframeSet::timed(item, path, at, ParamValue::Number(v), Interp::Linear).into()
+}
+
+/// Bob's start trim moved every item-relative time of `c1`; alice's keyframe offset on its
+/// effect was written before it.
+#[test]
+fn effect_keyframe_offset_after_an_unseen_start_trim() {
+    let mut log = Log::new(with_fx(&[]));
+    log.commit("bob", "b1", vec![trim("c1", Edge::Start, secs(2))]);
+    let all = log.judge(0, 1, vec![key("c1", RADIUS, secs(5), 3.0)]);
+    let c = all.clone().expect("a conflict")[0].clone();
+    assert_eq!(
+        one(all),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some("b1".into()))
+    );
+    let s = since(&c);
+    assert!(
+        s.changes.iter().any(|ch| ch.id == "c1" && ch.by.is_some()),
+        "{s:?}"
+    );
+    // Seen after it: nothing to judge.
+    assert_eq!(log.judge(1, 1, vec![key("c1", RADIUS, secs(5), 3.0)]), None);
+}
+
+#[test]
+fn item_keyframe_offset_after_an_unseen_start_trim() {
+    let mut log = Log::new(with_fx(&[]));
+    log.commit("bob", "b1", vec![trim("c1", Edge::Start, secs(2))]);
+    assert_eq!(
+        one(log.judge(0, 1, vec![key("c1", "opacity", secs(5), 0.5)])),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some("b1".into()))
+    );
+}
+
+/// Keys at 3 and 5; bob trims 2 s from the start: at the base the key alice saw at 5 is at 3,
+/// and canonicalising her time-form removal there picks it. The offset as sent is judged.
+#[test]
+fn time_form_keyframe_removal_is_judged_as_sent() {
+    let mut log = Log::new(with_fx(&[3, 5]));
+    log.commit("bob", "b1", vec![trim("c1", Edge::Start, secs(2))]);
+    let unkey: Op = KeyframeRemove::timed("c1", RADIUS, secs(3)).into();
+    assert_eq!(
+        one(log.judge(0, 1, vec![unkey])),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some("b1".into()))
+    );
+}
+
+/// Bob removes the empty track `t3` and undoes it; alice, who saw neither, inserts onto it.
+#[test]
+fn removal_undone_since_seen_is_still_removed() {
+    let p = with_v2(with_clips(&[10]));
+    let t3 = p.timelines[0].tracks[2].clone();
+    let mut log = Log::new(p);
+    let remove: Op = TrackRemove {
+        track: "t3".into(),
+        with_items: true,
+    }
+    .into();
+    log.commit("bob", "b1", vec![remove]);
+    let restore: Op = TrackRestore {
+        track: t3,
+        timeline: "tl1".into(),
+        index: 2,
+    }
+    .into();
+    log.commit("bob", "b2", vec![restore]);
+    let ins_t3 = || vec![insert("$x", "t3", secs(0), "a1", secs(0), secs(5))];
+    assert_eq!(
+        one(log.judge(0, 2, ins_t3())),
+        (0, reasons::REMOVED.into(), Some("b1".into()))
+    );
+    // Seen the restore: nothing to judge.
+    assert_eq!(log.judge(2, 2, ins_t3()), None);
+}
+
+/// An effect added to the last clip leaves its time: an append at the end it had passes.
+#[test]
+fn effect_added_to_the_last_clip_is_no_move_of_the_end() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    let fx: Op = EffectAdd {
+        item: "c2".into(),
+        id: "$b".into(),
+        kind: "blur".into(),
+        at: None,
+        params: Default::default(),
+    }
+    .into();
+    log.commit("bob", "b1", vec![fx]);
+    assert_eq!(log.judge(0, 1, vec![ins("$x", 20, 5)]), None);
+}
+
+/// A split keeps the left part's start: an insert at it passes.
+#[test]
+fn split_is_no_move_of_the_start() {
+    let mut log = Log::new(with_clips(&[10]));
+    let split: Op = ItemSplit {
+        item: "c1".into(),
+        offset: secs(5),
+        id: "$r".into(),
+    }
+    .into();
+    log.commit("bob", "b1", vec![split]);
+    assert_eq!(log.judge(0, 1, vec![ins("$x", 0, 3)]), None);
+}
+
+/// Bob, in one record, moves the asset into a bin and removes the destination track: the
+/// insert only uses the asset, so `since` names the removal alone.
+#[test]
+fn removed_since_names_the_removal_only() {
+    let mut log = Log::new(with_v2(with_clips(&[10])));
+    let bin: Op = BinAdd {
+        id: "$b".into(),
+        name: "Bin".into(),
+        parent: None,
+    }
+    .into();
+    let moved: Op = AssetMove {
+        asset: "a1".into(),
+        bin: Some("$b".into()),
+    }
+    .into();
+    let remove: Op = TrackRemove {
+        track: "t3".into(),
+        with_items: true,
+    }
+    .into();
+    log.commit("bob", "b1", vec![bin, moved, remove]);
+    // Planned before the removal: the entity rule reads the whole window.
+    let all = log.judge(
+        0,
+        0,
+        vec![insert("$x", "t3", secs(0), "a1", secs(0), secs(5))],
+    );
+    let c = all.clone().expect("a conflict")[0].clone();
+    assert_eq!(one(all), (0, reasons::REMOVED.into(), Some("b1".into())));
+    let ids: Vec<String> = since(&c).changes.into_iter().map(|ch| ch.id).collect();
+    assert_eq!(ids, ["t3"]);
+}
+
+/// c1 [0,10) from source 10, the last item; bob's ripple trim of its start grows it to 12 and
+/// records a shift ending at the new end. No item was added there: an append is moved.
+#[test]
+fn ripple_start_trim_of_the_last_item_is_no_append() {
+    let mut log = Log::new(with_sourced(&[(10, 10)]));
+    log.commit("bob", "b1", vec![trim("c1", Edge::Start, secs(-2))]);
+    assert_eq!(
+        one(log.judge(0, 1, vec![ins("$x", 12, 5)])),
+        (0, reasons::MOVED_SINCE_SEEN.into(), Some("b1".into()))
+    );
+}
+
+/// The track ends at 10: bob ripple-appends to 15, carol overwrite-appends to 20 (and the
+/// other order); an append at 20 is an append after appends.
+#[test]
+fn mixed_appends_pass() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![ins("$y", 10, 5)]);
+    log.commit("carol", "k1", vec![overwrite("$z", 15, 5)]);
+    assert_eq!(log.judge(0, 2, vec![ins("$x", 20, 5)]), None);
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("carol", "k1", vec![overwrite("$z", 10, 5)]);
+    log.commit("bob", "b1", vec![ins("$y", 15, 5)]);
+    assert_eq!(log.judge(0, 2, vec![ins("$x", 20, 5)]), None);
+}
+
+/// c1 [0,5) c2 [10,15); bob ripple-inserts [5,8), alice lifts it. Alice's next write, from a
+/// cursor before bob's insert, names 5 s: bob's range was deleted there, the time is the same.
+#[test]
+fn deleted_address_at_the_same_time_is_moved() {
+    let p = apply(&with_clips(&[5]), vec![overwrite("$c", 10, 5)]).project;
+    let mut log = Log::new(p);
+    log.commit("bob", "b1", vec![ins("$y", 5, 3)]);
+    let y = log.records[0].bindings["$y"].clone();
+    log.commit("alice", "a1", vec![lift(&y)]);
+    assert_eq!(
+        one(log.judge(0, 2, vec![overwrite("$x", 5, 1)])),
+        (0, reasons::MOVED_SINCE_SEEN.into(), Some("b1".into()))
+    );
+    // Just before bob's range: untouched.
+    assert_eq!(log.judge(0, 2, vec![overwrite("$x", 4, 1)]), None);
+}
+
+/// An early opacity edit, then another author's trim of the same edge: `SAME_EDGE` wins.
+#[test]
+fn same_edge_outranks_an_earlier_change() {
+    let mut log = Log::new(with_clips(&[10, 10]));
+    log.commit("bob", "b1", vec![opacity("c1", 0.5)]);
+    log.commit("carol", "k1", vec![trim("c1", Edge::End, secs(-2))]);
+    assert_eq!(
+        one(log.judge(0, 2, vec![trim("c1", Edge::End, secs(-1))])),
+        (0, reasons::SAME_EDGE.into(), Some("k1".into()))
+    );
+}
+
+/// The store's fresh apply of alice's insert onto `t2` failed (bob removed it): the failed
+/// op's named footprint is judged without replaying it, under its own index.
+#[test]
+fn failed_op_is_judged_by_what_it_names() {
+    let mut log = Log::new(with_clips(&[10]));
+    let remove: Op = TrackRemove {
+        track: "t2".into(),
+        with_items: true,
+    }
+    .into();
+    log.commit("bob", "b1", vec![remove]);
+    let t = mine(
+        "alice",
+        "tx-mine",
+        1,
+        vec![
+            opacity("c1", 0.5),
+            insert("$x", "t2", secs(0), "a1", secs(0), secs(5)),
+        ],
+    );
+    let all = seen_entity_conflicts(&t, 1, &log.window(0, 1))
+        .unwrap()
+        .expect("a conflict")
+        .into_vec();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(
+        (
+            all[0].op_index,
+            all[0].reason.as_str(),
+            all[0].against_tx.as_deref()
+        ),
+        (1, reasons::REMOVED, Some("b1"))
+    );
+    // Seen the removal: nothing to judge.
+    assert_eq!(
+        seen_entity_conflicts(&t, 1, &log.window(1, 1)).unwrap(),
+        None
+    );
+}
+
+/// An internal batch made only of client op variants (a literal-id `asset.add` and an
+/// insert) is replayed in the mode the store applied it in (`Window::mode`), not the one its
+/// ops suggest.
+#[test]
+fn window_mode_is_the_apply_mode() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![ins("$y", 0, 3)]);
+    let t = mine(
+        "alice",
+        "tx-mine",
+        1,
+        vec![av_asset("a9", secs(10)), ins("$x", 13, 2)],
+    );
+    let frame = &log.states[1];
+    let own = apply_tx_mode(frame, &t, &mut MemIds::after(frame), ApplyMode::Internal)
+        .unwrap()
+        .diff;
+    let mut w = log.window(0, 1);
+    assert!(seen_conflicts(&t, &own, &w).is_err());
+    w.mode = Some(ApplyMode::Internal);
+    let all = seen_conflicts(&t, &own, &w).unwrap().unwrap().into_vec();
+    assert_eq!(
+        (all[0].op_index, all[0].reason.as_str()),
+        (1, reasons::MOVED_SINCE_SEEN)
+    );
 }
 
 // ---- properties ----

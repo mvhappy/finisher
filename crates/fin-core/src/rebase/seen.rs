@@ -3,27 +3,33 @@
 //! against the records of other authors there ([`seen_conflicts`]). A record of the write's own
 //! author is never judged: it only moves the frame.
 //!
-//! - **Entities, the whole window.** The rebase's rules run unchanged ([`entity_conflict_in`],
-//!   [`overwrite_conflict`]), then a wider one: ours changes, removes or puts back an entity that
-//!   another author's record touched in any way, created or removed, or one nested in it
-//!   (`X/…`) → `CHANGED_SINCE_SEEN`. An entity ours only uses (an asset, a track as a container,
-//!   an ordered list) conflicts only when removed; one ours follows keeps its meaning (a removal
-//!   is no conflict, a matching touch is); one an earlier op of ours created is never judged.
+//! - **Entities, the whole window** (`seen_entity`): ours changes, removes, puts back or
+//!   uses an entity another author's record removed, even if a later record put it back
+//!   (`REMOVED`); the rebase's rules (`entity_conflict_in`, `overwrite_conflict`); ours changes,
+//!   removes or puts back an entity another author's record touched, created or removed, or
+//!   one nested in it (`CHANGED_SINCE_SEEN`). One ours follows keeps its meaning; one an
+//!   earlier op of ours created is never judged. [`seen_entity_conflicts`] judges this rule
+//!   alone for an op that could not be applied, by what it names.
 //! - **Addresses, before the base `(w, baseRev]`** (`seen_pos`). The ops are the ones sent, so
 //!   the rule is about what their author could not have seen, read in each op's own frame with
 //!   the engine's readers: a shift that moved a position (`MOVED_SINCE_SEEN`), a change of the
 //!   item edge a position is anchored to (`CHANGED_SINCE_SEEN`), a change that could have
 //!   moved a track end with no shift (`CHANGED_SINCE_SEEN`, `seen_end`), a use of the list a
-//!   slot is in (`SAME_PARAM`). A content offset is the entity rule's: a start trim touches the
-//!   item.
+//!   slot is in (`SAME_PARAM`), a content-offset change of the item an item-relative offset
+//!   is on (`CHANGED_SINCE_SEEN`; read from the ops as sent, before canonicalization).
 //! - **After the base `(baseRev, head]`: identity.** The engine rebases the write as any stale
 //!   commit, and the store commits it only when the rebased ops are the ones sent
 //!   ([`remap_conflict`], whoever wrote the records between).
 //!
 //! One conflict per op that meets the window: `REMOVED` wins, then `SAME_EDGE`/`SAME_PARAM`,
 //! then `CHANGED_SINCE_SEEN`/`MOVED_SINCE_SEEN`; within one tier the earliest record is named
-//! (an entity finding before an address finding of the same record). Each conflict's
-//! `details.since` is a [`Since`]; the store adds the error's `details.seen` ([`SeenWindow`]).
+//! (an offset finding, then an entity finding, before an address finding of the same record).
+//! Each conflict's `details.since` is a [`Since`] holding the entries that caused it; the
+//! store adds the error's `details.seen` ([`SeenWindow`]).
+//!
+//! The readers replay the tx in [`Window::mode`], the mode the store applied it in; without
+//! one it is inferred from its ops (`Op::is_internal`), which misreads an internal batch of
+//! client op variants (a strict trim and an insert).
 
 use std::collections::BTreeSet;
 
@@ -31,7 +37,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::apply::canonicalize;
+use crate::apply::{ApplyMode, canonicalize_mode};
 use crate::error::CoreError;
 use crate::model::Project;
 use crate::ops::Op;
@@ -39,9 +45,8 @@ use crate::tx::{Change, CommittedTx, Diff, Shift, Tx};
 
 use super::conflict::{Conflict, Conflicts, reasons};
 use super::engine::own_frame;
-use super::footprint::{
-    Footprint, committed_footprints, entity_conflict_in, footprint, overwrite_conflict,
-};
+use super::footprint::{Footprint, committed_footprints, footprint};
+use super::seen_entity::{Records, met, op_hits};
 
 /// The records of the window in rev order, split at the tx's base, and the project at that
 /// base (the frame the tx's ops and `own` diff were made in).
@@ -52,6 +57,8 @@ pub struct Window<'a> {
     pub before: &'a [CommittedTx],
     /// `(baseRev, head]`.
     pub after: &'a [CommittedTx],
+    /// The mode the tx was applied in; `None`: inferred from its ops.
+    pub mode: Option<ApplyMode>,
 }
 
 /// `Conflict.details.since`: the other author's record a seen-rev conflict names, with the
@@ -100,28 +107,101 @@ pub fn seen_conflicts(
     if records.iter().all(|c| c.tx.author == tx.author) {
         return Ok(None);
     }
+    let theirs = their_footprints(tx, &records)?;
+    let before = &theirs[..window.before.len()];
+    // Item-relative offsets as sent: canonicalizing a time form at the base reads it in a
+    // frame its author had not seen.
+    let mut hits = super::seen_pos::offset_hits(tx, None, window.before, before);
+    let mode = window.mode.unwrap_or_else(|| infer_mode(tx));
     // Keyframe ops name the keys they meet at the base, as the engine reads them.
-    let canonical = canonicalize(window.base, tx);
+    let canonical = canonicalize_mode(window.base, tx, mode);
     let tx = canonical.as_ref().unwrap_or(tx);
-    let theirs = records
+    let (own, mapping) = own_frame(&tx.ops, own)?;
+    let w = Records {
+        records: &records,
+        theirs: &theirs,
+    };
+    let mut created = BTreeSet::new();
+    for (k, (op, d)) in tx.ops.iter().zip(&own).enumerate() {
+        let fp = footprint(op, d);
+        let wrote = !(d.changes.is_empty() && d.shifts.is_empty());
+        hits.extend(op_hits(k, &fp, wrote, &created, &w));
+        created.extend(fp.creates.iter().cloned());
+    }
+    hits.extend(super::seen_pos::hits(
+        window.base,
+        tx,
+        mode,
+        &mapping,
+        window.before,
+        before,
+    )?);
+    Ok(judged(&tx.tx_id, &records, tx.ops.len(), hits))
+}
+
+/// The entity rule alone for op `op` of `tx`, one that could not be applied (the store's
+/// fresh apply failed): judged by what it names (its footprint with an empty diff), never
+/// replayed, under its own index; what our earlier ops name as created is ours.
+pub fn seen_entity_conflicts(
+    tx: &Tx,
+    op: usize,
+    window: &Window<'_>,
+) -> Result<Option<Conflicts>, CoreError> {
+    let records: Vec<&CommittedTx> = window.before.iter().chain(window.after).collect();
+    let Some(failed) = tx.ops.get(op) else {
+        return Ok(None);
+    };
+    if records.iter().all(|c| c.tx.author == tx.author) {
+        return Ok(None);
+    }
+    let theirs = their_footprints(tx, &records)?;
+    let before = &theirs[..window.before.len()];
+    let none = Diff::default();
+    let created: BTreeSet<String> = tx.ops[..op]
+        .iter()
+        .flat_map(|o| footprint(o, &none).creates)
+        .collect();
+    let w = Records {
+        records: &records,
+        theirs: &theirs,
+    };
+    let mut hits = op_hits(op, &footprint(failed, &none), true, &created, &w);
+    hits.extend(super::seen_pos::offset_hits(
+        tx,
+        Some(op),
+        window.before,
+        before,
+    ));
+    Ok(judged(&tx.tx_id, &records, tx.ops.len(), hits))
+}
+
+/// The mode a tx is replayed in when the caller names none: internal when an op is.
+fn infer_mode(tx: &Tx) -> ApplyMode {
+    if tx.ops.iter().any(Op::is_internal) {
+        ApplyMode::Internal
+    } else {
+        ApplyMode::Client
+    }
+}
+
+/// Per record, its ops' footprints when another author than `tx`'s made it.
+fn their_footprints(
+    tx: &Tx,
+    records: &[&CommittedTx],
+) -> Result<Vec<Option<Vec<Footprint>>>, CoreError> {
+    records
         .iter()
         .map(|c| {
             (c.tx.author != tx.author)
                 .then(|| committed_footprints(c))
                 .transpose()
         })
-        .collect::<Result<Vec<_>, CoreError>>()?;
-    let (own, mapping) = own_frame(&tx.ops, own)?;
-    let mut hits = entity_hits(tx, &own, &records, &theirs);
-    let before = &theirs[..window.before.len()];
-    hits.extend(super::seen_pos::hits(
-        window.base,
-        tx,
-        &mapping,
-        window.before,
-        before,
-    )?);
-    let mut best: Vec<Option<Hit>> = (0..tx.ops.len()).map(|_| None).collect();
+        .collect()
+}
+
+/// The best finding of each of `n` ops ([`rank`]), as conflicts.
+fn judged(tx_id: &str, records: &[&CommittedTx], n: usize, hits: Vec<Hit>) -> Option<Conflicts> {
+    let mut best: Vec<Option<Hit>> = (0..n).map(|_| None).collect();
     for h in hits {
         let slot = &mut best[h.op];
         if slot.as_ref().is_none_or(|b| rank(&h) < rank(b)) {
@@ -131,9 +211,9 @@ pub fn seen_conflicts(
     let all = best
         .into_iter()
         .flatten()
-        .map(|h| conflict(&tx.tx_id, records[h.rec], h))
+        .map(|h| conflict(tx_id, records[h.rec], h))
         .collect();
-    Ok(Conflicts::new(all))
+    Conflicts::new(all)
 }
 
 /// The conflict of a write with `seenRev` whose rebase over `after` (the records of
@@ -176,11 +256,21 @@ pub fn remap_conflict(
 }
 
 /// What of record `c` met `op`, the first op a remap changed: its shifts on the tracks the
-/// op's positions name (every shift when it names none), its changes of the entities the op
-/// names.
+/// op's positions name (with none, on the tracks `c` records the op's items on; every shift
+/// when it records none of them), its changes of the entities the op names.
 fn remap_met(c: &CommittedTx, op: &Op) -> (Vec<Change>, Vec<Shift>) {
     let mut op = op.clone();
-    let tracks: Vec<String> = op.positions_mut().into_iter().map(|(t, _)| t).collect();
+    let ids: Vec<String> = op.ids().into_iter().map(str::to_string).collect();
+    let mut tracks: Vec<String> = op.positions_mut().into_iter().map(|(t, _)| t).collect();
+    if tracks.is_empty() {
+        tracks = c
+            .diff
+            .changes
+            .iter()
+            .filter(|ch| ids.contains(&ch.id))
+            .filter_map(|ch| ch.track.clone())
+            .collect();
+    }
     let shifts = c
         .diff
         .shifts
@@ -188,7 +278,6 @@ fn remap_met(c: &CommittedTx, op: &Op) -> (Vec<Change>, Vec<Shift>) {
         .filter(|s| tracks.is_empty() || tracks.contains(&s.track))
         .cloned()
         .collect();
-    let ids: Vec<String> = op.ids().into_iter().map(str::to_string).collect();
     (met(c, &ids), shifts)
 }
 
@@ -212,122 +301,4 @@ fn conflict(tx_id: &str, c: &CommittedTx, h: Hit) -> Conflict {
     let mut out = Conflict::new(tx_id, h.op, h.reason, Some(c.tx.tx_id.clone()));
     out.details = Some(Box::new(json!({ "since": since })));
     out
-}
-
-/// The entity rule's findings, op by op (module docs).
-fn entity_hits(tx: &Tx, own: &[Diff], records: &[&CommittedTx], theirs: &Theirs) -> Vec<Hit> {
-    // Each footprint tagged with its record's index in the window.
-    let tagged: Vec<(usize, &Footprint)> = theirs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, f)| Some((i, f.as_ref()?)))
-        .flat_map(|(i, fs)| fs.iter().map(move |f| (i, f)))
-        .collect();
-    let mut created = BTreeSet::new();
-    let mut out = Vec::new();
-    for (k, (op, d)) in tx.ops.iter().zip(own).enumerate() {
-        let fp = footprint(op, d);
-        let ours = |ids: Vec<&String>| -> Vec<String> {
-            let mut v: Vec<String> = ids
-                .into_iter()
-                .filter(|x| !x.starts_with('$') && !created.contains(*x))
-                .cloned()
-                .collect();
-            v.sort_unstable();
-            v.dedup();
-            v
-        };
-        let named = ours(
-            fp.touches
-                .iter()
-                .map(|(x, _)| x)
-                .chain(&fp.removes)
-                .chain(&fp.uses)
-                .collect(),
-        );
-        let wrote = !(d.changes.is_empty() && d.shifts.is_empty());
-        if let Some((reason, rec)) = entity_conflict_in(&fp, &created, &tagged) {
-            out.push(hit(k, reason, rec, met(records[rec], &named)));
-        }
-        if wrote && let Some((reason, rec)) = overwrite_conflict(&fp, &created, &tagged) {
-            let put_back = ours(fp.overwrites.iter().collect());
-            let fs = theirs[rec].as_deref().unwrap_or_default();
-            out.push(hit(
-                k,
-                reason,
-                rec,
-                put_back_met(records[rec], fs, &put_back),
-            ));
-        }
-        // The wider rule: what ours changes, removes or puts back (not what it follows).
-        let changed = ours(
-            fp.touches
-                .iter()
-                .map(|(x, _)| x)
-                .filter(|x| !fp.follows.contains(*x))
-                .chain(&fp.removes)
-                .chain(&fp.overwrites)
-                .collect(),
-        );
-        let first = theirs.iter().position(|f| {
-            f.as_ref()
-                .is_some_and(|fs| fs.iter().any(|f| changed.iter().any(|x| meets(x, f))))
-        });
-        if let Some(rec) = first {
-            let changes = met(records[rec], &changed);
-            out.push(hit(k, reasons::CHANGED_SINCE_SEEN, rec, changes));
-        }
-        created.extend(fp.creates.iter().cloned());
-    }
-    out
-}
-
-fn hit(op: usize, reason: &'static str, rec: usize, changes: Vec<Change>) -> Hit {
-    Hit {
-        op,
-        reason,
-        rec,
-        changes,
-        shifts: Vec::new(),
-    }
-}
-
-/// Whether `y` is `x` or nested in it (`x/…`).
-fn within(x: &str, y: &str) -> bool {
-    y == x || y.strip_prefix(x).is_some_and(|r| r.starts_with('/'))
-}
-
-/// Whether `f` touched, created or removed `x` or an entity nested in it.
-fn meets(x: &str, f: &Footprint) -> bool {
-    f.touches.iter().any(|(y, _)| within(x, y))
-        || f.creates.iter().chain(&f.removes).any(|y| within(x, y))
-}
-
-/// The changes of record `c` on the entities `names` (or nested in them).
-fn met(c: &CommittedTx, names: &[String]) -> Vec<Change> {
-    c.diff
-        .changes
-        .iter()
-        .filter(|ch| names.iter().any(|x| within(x, &ch.id)))
-        .cloned()
-        .collect()
-}
-
-/// The changes of record `c` (`fs`: its ops' footprints) on what ours puts back (`names`): of
-/// one of them or nested in it, on a put-back track or timeline, or made by an op that placed
-/// something on one (a marker's change names neither: its op uses the timeline).
-fn put_back_met(c: &CommittedTx, fs: &[Footprint], names: &[String]) -> Vec<Change> {
-    let on = |ch: &Change, x: &String| {
-        let f = usize::try_from(ch.op).ok().and_then(|o| fs.get(o));
-        within(x, &ch.id)
-            || ch.track.as_ref() == Some(x)
-            || ch.timeline.as_ref() == Some(x)
-            || f.is_some_and(|f| f.tracks.contains(x) || f.uses.contains(x))
-    };
-    c.diff
-        .changes
-        .iter()
-        .filter(|ch| names.iter().any(|x| on(ch, x)))
-        .cloned()
-        .collect()
 }
