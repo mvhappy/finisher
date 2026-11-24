@@ -15,7 +15,8 @@
 //   in reach. Checked at stage 4 (`reach.ts`) and again in the runtime's serialised resume.
 // - **`resendReturned`**: the texts of the last `notice {steerReturned}` of the session's last
 //   run, in order, joined as the runtime joins held steers (`\n\n`), become the resume's prompt,
-//   with the newest `clientContext` among them (#319) unless the resume carries its own.
+//   with the newest `clientContext` among them (#319) unless the resume carries its own (an
+//   empty one: none).
 import type { ClientContext, FinError, Principal, Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { joinSaid, type Said, said } from "./client-context.ts";
@@ -67,13 +68,16 @@ export async function returnedSteers(store: AgentStore, s: Session): Promise<Sai
   return joinSaid(texts);
 }
 
-/** A resume's prompt: `given`, or (`resendReturned`) the steers handed back; never both. `context`, the call's, wins over a returned one. */
+/**
+ * A resume's prompt: `given`, or (`resendReturned`) the steers handed back; never both. A call
+ * that supplies `context` decides it, an empty one meaning "no context": the returned steers'
+ * context is used only when the call has none.
+ */
 export async function resendPrompt(store: AgentStore, s: Session, given: string | undefined, resendReturned: boolean, context?: ClientContext): Promise<Said | undefined> {
   if (!resendReturned) return given === undefined ? undefined : said(given, context);
   if (given !== undefined) throw finError("INVALID_REQUEST", "a resume takes a prompt or resendReturned, not both", { field: "resendReturned", reason: "promptAndResend" }, "drop one of them");
   const back = await returnedSteers(store, s);
-  const own = said(back.text, context);
-  return own.context === undefined ? back : own;
+  return context === undefined ? back : said(back.text, context);
 }
 
 /** A resume's prompt for `by` (`resumeDenied` first): read in the resume's turn, before its `UserPrompt` hook (7F). */

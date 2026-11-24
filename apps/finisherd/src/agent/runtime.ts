@@ -31,7 +31,7 @@ import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
 import { cardRefusal, raiseWithRoom } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
-import { providerText, type Said, said, SentContexts } from "./client-context.ts";
+import { providerText, returnedSaid, type Said, said } from "./client-context.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
 import { AgentCoreTag } from "./core.ts";
@@ -76,7 +76,6 @@ export class Runtime extends RuntimeEngine {
   readonly #rollbacks: Rollbacks | undefined;
   readonly #contexts = new HookContexts({ session: (id) => this.store.get(id), activeRun: (id) => this.store.activeRun(id), live: (id) => this.lives.get(id), append: (n) => this.append(n), queued: (id, t, p) => this.#limits.hold(id, { text: t }, p), background: (id, what, f) => this.background(id, what, f), log: (m, d) => this.log(m, d) });
   readonly #order = new CommandOrder();
-  readonly #sent = new SentContexts();
   readonly #conversation = conversationOps({ lives: this.lives, adapter: (h) => this.adapter(h), open: (s) => this.ensureLive(s), close: (id) => this.stopLive(id), append: (n) => this.append(n) });
 
   constructor(deps: Deps) {
@@ -422,7 +421,6 @@ export class Runtime extends RuntimeEngine {
     this.core.reviewLink.sessionEnded(applied.session);
     this.deps.hooks?.sessionEnd(applied.session);
     this.#contexts.forget(sessionId);
-    this.#sent.forget(sessionId);
     // Its model grants (#399): a resume keeps them, so a resumed session is not audited again.
     this.deps.gateway?.forget(sessionId);
   }
@@ -571,11 +569,9 @@ export class Runtime extends RuntimeEngine {
     }
   }
 
-  /** Every node: a `steerReturned` notice without its hook context, held again (`HookContexts.returned`), its steers' typed text and context back (`SentContexts`). */
+  /** Every node: a `steerReturned` notice without its hook context, held again (`HookContexts.returned`), its steers' typed text and context back from their nodes (`returnedSaid`). */
   protected override async append(n: NewNode): Promise<Appended> {
-    const a = await super.append(this.#contexts.returned(this.#sent.returned(n)));
-    this.#sent.stored(n, a.node.id);
-    return a;
+    return super.append(this.#contexts.returned(await returnedSaid(n, (sessionId, id) => this.store.stored(sessionId, id))));
   }
 
   /** `fin note` (7G Task 7): a node stored and published to `agent.watch` like the others. */

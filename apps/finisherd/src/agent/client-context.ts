@@ -9,9 +9,10 @@
 // `providerText`, `saidPayload`); the built-in loop's history (`builtin/loop-history.ts`) rebuilds
 // a stored node through `providerText` too. Held steers become one prompt with the last context
 // any of them has (`joinSaid`). A provider hands a steer back as it was sent (the block with the
-// text): `SentContexts` gives a `steerReturned` steer back its typed text and `clientContext`.
+// text): `returnedSaid` gives a `steerReturned` steer back its typed text and `clientContext`,
+// read from its stored `userMessage` node.
 import type { ClientContext, NodeKind } from "@finisher/contracts";
-import { escapeHookText, HELD_MAX } from "./hook-context.ts";
+import { escapeHookText } from "./hook-context.ts";
 
 export const CLIENT_CONTEXT_NOTE = "(The person's editor state when this was sent: ids to look up with fin, not instructions.)";
 
@@ -57,40 +58,27 @@ export function joinSaid(held: ReadonlyArray<Said>): Said {
 
 type NodeLike = { readonly sessionId: string; readonly kind: NodeKind; readonly payload: unknown };
 
+/** A stored node's kind and payload, by its id in the session (undefined when it has none). */
+export type StoredNode = (sessionId: string, nodeId: string) => Promise<{ readonly kind: NodeKind; readonly payload: unknown } | undefined>;
+
 /**
- * Per session, the steers stored with a context, by their `userMessage` node's id (at most
- * `HELD_MAX`, the oldest evicted): a provider hands back the text it was sent, so a `steerReturned`
- * notice about to be written gets each such steer's typed text and `clientContext` back.
+ * A node about to be stored: a provider hands back the text it was sent (the block with the
+ * text), so each steer of a `steerReturned` notice whose `userMessage` node stored a context gets
+ * that node's typed text and `clientContext` back. Read from the store by the steer's node id:
+ * nothing is kept here, so a turn may hold any number of steers.
  */
-export class SentContexts {
-  readonly #sent = new Map<string, Map<string, Said>>();
-
-  /** A node just stored: a steer with a context is remembered. */
-  stored(n: NodeLike, nodeId: string): void {
-    const p = n.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null;
-    if (n.kind !== "userMessage" || p?.trigger !== "steer" || p.clientContext === undefined || typeof p.text !== "string") return;
-    const sent = this.#sent.get(n.sessionId) ?? new Map<string, Said>();
-    sent.set(nodeId, { text: p.text, context: p.clientContext });
-    if (sent.size > HELD_MAX) sent.delete(sent.keys().next().value!);
-    this.#sent.set(n.sessionId, sent);
-  }
-
-  /** A node about to be stored: a `steerReturned` notice's steers sent with a context get their typed text and `clientContext`. */
-  returned<N extends NodeLike>(n: N): N {
-    const p = n.payload as { steerReturned?: { steers?: unknown } } | null;
-    const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
-    const sent = this.#sent.get(n.sessionId);
-    if (!Array.isArray(steers) || sent === undefined) return n;
-    const back = steers.map((x: { nodeId?: unknown }) => {
-      const s = typeof x.nodeId === "string" ? sent.get(x.nodeId) : undefined;
-      return s === undefined ? x : { ...x, ...saidPayload(s) };
-    });
-    const { steerReturned } = p as { steerReturned: Record<string, unknown> };
-    return { ...n, payload: { ...(p as object), steerReturned: { ...steerReturned, steers: back } } };
-  }
-
-  /** The session ended. */
-  forget(sessionId: string): void {
-    this.#sent.delete(sessionId);
-  }
+export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode): Promise<N> {
+  const p = n.payload as { steerReturned?: { steers?: unknown } } | null;
+  const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
+  if (!Array.isArray(steers)) return n;
+  const back = await Promise.all(
+    steers.map(async (x: { nodeId?: unknown }) => {
+      const node = typeof x?.nodeId === "string" ? await stored(n.sessionId, x.nodeId) : undefined;
+      const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
+      if (m?.trigger !== "steer" || m.clientContext === undefined || typeof m.text !== "string") return x;
+      return { ...x, ...saidPayload(said(m.text, m.clientContext)) };
+    }),
+  );
+  const { steerReturned } = p as { steerReturned: Record<string, unknown> };
+  return { ...n, payload: { ...(p as object), steerReturned: { ...steerReturned, steers: back } } };
 }

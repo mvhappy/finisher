@@ -62,6 +62,19 @@ describe("the built-in loop's history", () => {
     const texts = JSON.stringify(historyFromNodes(nodes, LOOP_LIMITS));
     expect(texts).toContain(JSON.stringify(`caption these too\n\n${clientContextBlock(ctx("c2"))}`).slice(1, -1));
   });
+
+  test("an untaken steer of one run is never replayed for the next run's", () => {
+    const ctx = (id: string) => ({ selection: [{ kind: "item" as const, id }] });
+    const nodes = [
+      { id: "n1", seq: 1, runId: "r1", kind: "userMessage", payload: { text: "first", trigger: "prompt" } },
+      { id: "n2", seq: 2, runId: "r1", kind: "userMessage", payload: { text: "stale", trigger: "steer", clientContext: ctx("old") } },
+      { id: "n3", seq: 3, runId: "r2", kind: "userMessage", payload: { text: "second", trigger: "prompt" } },
+      { id: "n4", seq: 4, runId: "r2", kind: "userMessage", payload: { text: "fresh", trigger: "steer" } },
+      { id: "n5", seq: 5, runId: "r2", kind: "notice", payload: { steersTaken: { count: 1 } } },
+    ] as unknown as Node[];
+    const users = historyFromNodes(nodes, LOOP_LIMITS).flatMap((m) => (m.role === "user" ? [(m as unknown as { content: Array<{ text: string }> }).content[0]!.text] : []));
+    expect(users).toEqual(["first", "second", "fresh"]);
+  });
 });
 
 test("client_context_times_are_bounded", async () => {
@@ -268,6 +281,43 @@ describe("delivery to the provider and the node", () => {
     await run(p.runtime.resume(session.id, PEOPLE, undefined, true, CTX2));
     await until(() => p.adapter.log.turns.length === 2, "the resend");
     expect(p.adapter.log.turns[1]!.text).toBe(WITH("trim\n\ntidy", CTX2));
+  });
+
+  test("returned_steer_beyond_64_keeps_typed_text_and_context", async () => {
+    // A Claude Code turn may hold any number of steers: each comes back as typed, the first too.
+    const p = harness([HOLDING]);
+    await p.runtime.boot();
+    const { session } = await run(p.runtime.start({ projectId: "P1", prompt: "first" }, PEOPLE, META));
+    await until(() => p.adapter.log.turns.length === 1, "the turn");
+    const texts = Array.from({ length: 65 }, (_, i) => `s${i}`);
+    for (const [i, t] of texts.entries()) await run(p.runtime.steer(session.id, t, PEOPLE, i === 64 ? CTX2 : CTX));
+    await run(p.runtime.interrupt(session.id, PEOPLE));
+    // So many steers make a large notice: stored as a blob.
+    const notices = () => store.nodes(session.id).filter((n) => n.kind === "notice");
+    await until(() => notices().some((n) => n.blobRef !== undefined || (n.payload as { steerReturned?: unknown } | undefined)?.steerReturned !== undefined), "handed back");
+    const all = await Promise.all(notices().map((n) => store.payload(n) as Promise<{ steerReturned?: { steers: Array<Record<string, unknown>> } } | null>));
+    const back = all.flatMap((x) => (x?.steerReturned === undefined ? [] : [x.steerReturned.steers]))[0]!;
+    expect(back.length).toBe(65);
+    expect({ text: back[0]!.text, clientContext: back[0]!.clientContext }).toEqual({ text: "s0", clientContext: CTX });
+    expect(back.every((x, i) => x.text === texts[i])).toBe(true);
+    await run(p.runtime.resume(session.id, PEOPLE, undefined, true));
+    await until(() => p.adapter.log.turns.length === 2, "the resend");
+    expect(p.adapter.log.turns[1]!.text).toBe(WITH(texts.join("\n\n"), CTX2));
+  });
+
+  test("resend_with_explicit_empty_context_sends_none", async () => {
+    const p = harness([HOLDING]);
+    await p.runtime.boot();
+    const { session } = await run(p.runtime.start({ projectId: "P1", prompt: "first" }, PEOPLE, META));
+    await until(() => p.adapter.log.turns.length === 1, "the turn");
+    await run(p.runtime.steer(session.id, "trim", PEOPLE, CTX));
+    await run(p.runtime.interrupt(session.id, PEOPLE));
+    await until(() => returned(session.id).length === 1, "handed back");
+    // The call's own context, even an empty one ("no context"), wins over the returned one.
+    await run(p.runtime.resume(session.id, PEOPLE, undefined, true, { selection: [] }));
+    await until(() => p.adapter.log.turns.length === 2, "the resend");
+    expect(p.adapter.log.turns[1]!.text).toBe("trim");
+    expect(said(session.id).at(-1)).toEqual({ text: "trim", trigger: "prompt" });
   });
 
   test("history_rebuild_equals_delivered_text", async () => {
