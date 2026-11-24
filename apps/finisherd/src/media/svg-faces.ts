@@ -7,10 +7,10 @@
 // `media/fonts.rs`), checked as it checks them: the server's font cache's `<cache>/<sha256>` (a
 // regular file, not a link, of at most 64 MiB, whose bytes hash to its name), else a manifest font
 // asset file of that SHA-256 as the look's opener (`open_original`) takes it (an absolute path, its
-// recorded size, mtime and file id: `isRecorded`, on Windows the file index as the opener's
-// `FileIdInfo` id, a ReFS 128-bit id not compared) whose bytes hash to it; a file failing that
-// is passed over for the next (#130 review, 4: a corrupt cache file never shadows a good asset
-// file). A face with none is left out, as the look cannot draw it either (its family's part skip
+// recorded size, mtime and file id, checked by that opener itself through fin-node
+// `originalMatches`, #583: on Windows the whole `FileIdInfo` id, a ReFS 128-bit one too) whose
+// bytes hash to it; a file failing that is passed over for the next (#130 review, 4: a corrupt
+// cache file never shadows a good asset file). A face with none is left out, as the look cannot draw it either (its family's part skip
 // there is `faceMissing`, not retryable, when none of its faces has bytes). A file's hash is kept
 // by its identity (`identOf`), so an unchanged font is read once.
 import { createHash } from "node:crypto";
@@ -18,6 +18,7 @@ import { constants } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { SvgFace, SvgFacesRefused } from "@finisher/core-types";
+import { originalMatches } from "@finisher/fin-node";
 import { CHUNK, identOf, MAX_FONT_FILE_BYTES } from "./font-stage.ts";
 
 /** fin-graphics' generic families (never pinned). */
@@ -100,28 +101,17 @@ interface Recorded {
 }
 
 /**
- * Whether `st` is the recorded file, as fin-library's `Expect::matches`: the inode as 8 big-endian
- * bytes; on Windows the opener's 16-byte `FileIdInfo` id, which Node's `ino` (libuv: the handle's
- * 64-bit file index) is on NTFS and SMB: its low half, little-endian, the high half zero. A
- * 128-bit id (ReFS) is beyond what Node reads, so it is not compared (only size and mtime are).
+ * The SHA-256 of the regular file at `path` (at most 64 MiB), or none; with `recorded` (a
+ * manifest's asset file) only when the look worker's own opener takes it as that file (fin-node
+ * `originalMatches`, #583), checked before a kept hash is used.
  */
-export function isRecorded(st: { size: bigint; mtimeNs: bigint; ino: bigint }, r: Recorded, platform: NodeJS.Platform = process.platform): boolean {
-  if (r.size !== undefined && st.size !== BigInt(r.size)) return false;
-  if (r.mtimeNs !== undefined && st.mtimeNs.toString() !== r.mtimeNs) return false;
-  if (r.fileId == null) return true;
-  const want = Buffer.from(r.fileId, "base64");
-  if (platform !== "win32") return want.length === 8 && want.readBigUInt64BE(0) === st.ino;
-  if (want.length !== 16) return false;
-  return want.readBigUInt64LE(8) !== 0n || want.readBigUInt64LE(0) === st.ino;
-}
-
-/** The SHA-256 of the regular file at `path` (at most 64 MiB, and the `recorded` file), or none. */
-async function sha256Of(path: string, recorded: Recorded): Promise<string | undefined> {
+async function sha256Of(path: string, recorded: Recorded | undefined): Promise<string | undefined> {
   let h: FileHandle | undefined;
   try {
     h = await open(path, NO_FOLLOW);
     const st = await h.stat({ bigint: true });
-    if (!st.isFile() || st.size > BigInt(MAX_FONT_FILE_BYTES) || !isRecorded(st, recorded)) return undefined;
+    if (!st.isFile() || st.size > BigInt(MAX_FONT_FILE_BYTES)) return undefined;
+    if (recorded !== undefined && !(await originalMatches(path, recorded))) return undefined;
     const id = identOf(st);
     const known = hashes.get(id);
     if (known !== undefined) return known;
@@ -154,8 +144,8 @@ export async function faceSources(faces: ReadonlyArray<SvgFace>, manifest: Manif
   const out: FaceSource[] = [];
   for (const f of faces) {
     const candidates = [
-      ...(cache === undefined || !SHA256.test(f.sha256) ? [] : [{ path: join(cache, f.sha256), recorded: {} }]),
-      ...files.filter((x) => x.sha256 === f.sha256 && isAbsolute(x.original.path)).map((x) => ({ path: x.original.path, recorded: x.original })),
+      ...(cache === undefined || !SHA256.test(f.sha256) ? [] : [{ path: join(cache, f.sha256), recorded: undefined }]),
+      ...files.filter((x) => x.sha256 === f.sha256 && isAbsolute(x.original.path)).map((x) => ({ path: x.original.path, recorded: x.original as Recorded | undefined })),
     ];
     for (const c of candidates) {
       if ((await sha256Of(c.path, c.recorded)) !== f.sha256) continue;
