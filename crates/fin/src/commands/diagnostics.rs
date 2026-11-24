@@ -283,7 +283,7 @@ fn project(backend: &dyn Backend, g: &Globals, a: &ProjectArgs) -> Result<Value,
 
 /// The journal is suspended: `JOURNAL_UNAVAILABLE`, its `fix` naming the reason (`report.code`).
 fn suspended(report: &Value) -> CoreError {
-    let code = report["code"].as_str().unwrap_or("IO");
+    let code = report["code"].as_str().unwrap_or("JOURNAL_IO");
     let fix = match code {
         "JOURNAL_UNWRITABLE" => {
             "make <server-data>/events a writable directory (and not a file), then restart finisherd"
