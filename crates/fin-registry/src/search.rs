@@ -4,12 +4,15 @@
 //! signs it, and the target name is `<publisher>/<name>/<version>.finpkg`. A listing this host
 //! would refuse is marked, not hidden (#428): `incompatible` is the `PLUGIN_HOST_API` details
 //! the plan would give, from the one check the validator makes ([`fin_plugin_api::incompatible`]),
-//! and `platformExcluded` its `PLUGIN_PLATFORM` details ([`fin_plugin_api::platform_excluded`],
-//! #481).
+//! `platformExcluded` its `PLUGIN_PLATFORM` details ([`fin_plugin_api::platform_excluded`],
+//! #481), and `nodeExcluded` its `PLUGIN_NODE_VERSION` details, from the signed `node` range
+//! ([`fin_plugin_api::node_excluded`], #535).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fin_plugin_api::{FeatureId, Incompatible, Platform, PlatformExcluded, PluginId, PluginKind};
+use fin_plugin_api::{
+    FeatureId, Incompatible, NodeExcluded, Platform, PlatformExcluded, PluginId, PluginKind,
+};
 use schemars::JsonSchema;
 use semver::{Version, VersionReq};
 use serde::Serialize;
@@ -25,14 +28,17 @@ pub struct SearchQuery {
     pub kind: Option<PluginKind>,
 }
 
-/// What the searching host announces: its feature ids, its host API version and its platform
+/// What the searching host announces: its feature ids, its host API version, its platform
 /// (`fin-node` passes `host_features()`, `host_api()` and the platform plan validation uses;
-/// `None` when plugins cannot target it); `fin-registry` itself stays host-agnostic.
+/// `None` when plugins cannot target it) and the Node it runs plugins on (the one plan
+/// validation uses; `None` when unknown, which marks nothing); `fin-registry` itself stays
+/// host-agnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostCaps {
     pub features: BTreeSet<FeatureId>,
     pub host_api: Version,
     pub platform: Option<Platform>,
+    pub node: Option<Version>,
 }
 
 /// One published version.
@@ -51,6 +57,9 @@ pub struct VersionInfo {
     /// The signed `requires` (sorted), absent for a legacy package (#428).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<Vec<FeatureId>>,
+    /// The signed Node range of a node plugin, absent for any other runtime (#535).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
     /// The target name, its signed length and SHA-256.
     pub target: String,
     pub length: u64,
@@ -76,6 +85,10 @@ pub struct Listing {
     /// absent when it would not. A listing may carry both marks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform_excluded: Option<PlatformExcluded>,
+    /// Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details, #535); absent
+    /// when it would not, or when this host's Node is unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_excluded: Option<NodeExcluded>,
 }
 
 /// Everything a registry signs about one plugin.
@@ -128,6 +141,7 @@ fn packages_by(
             manifest_sha256: p.manifest_sha256,
             bytes_unpacked: p.bytes_unpacked,
             requires: p.requires,
+            node: p.node,
             target: t.name.clone(),
             length: t.length,
             sha256: t.sha256.clone(),
@@ -170,6 +184,12 @@ pub(crate) fn search(
             );
             let platform_excluded =
                 fin_plugin_api::platform_excluded(latest.kind, &latest.platforms, host.platform);
+            // `packages` lists only targets whose `node`, when present, parses.
+            let node = latest
+                .node
+                .as_deref()
+                .and_then(|n| VersionReq::parse(n).ok());
+            let node_excluded = fin_plugin_api::node_excluded(node.as_ref(), host.node.as_ref());
             Some(Listing {
                 registry_id: registry_id.to_string(),
                 id,
@@ -179,6 +199,7 @@ pub(crate) fn search(
                 license: latest.license.clone(),
                 incompatible,
                 platform_excluded,
+                node_excluded,
             })
         })
         .collect()
