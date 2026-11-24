@@ -77,6 +77,13 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
   const stopCode = (id: string, opts?: Parameters<PluginHostHooks["stop"]>[1]) => (deps.host === undefined ? Effect.void : deps.host.stop(id, opts));
+  /**
+   * Set when the start sweep could not delete the plans a previous process stored (#580): the
+   * plans this process made since. Any other plan is refused at approval instead, so a failed
+   * sweep keeps its rule without blocking start, whatever the clock did across the restart.
+   */
+  let madeHere: Set<string> | undefined;
+  const stagedHere = (e: Effect.Effect<InstallPlan, FinError>) => Effect.tap(e, (p) => Effect.sync(() => madeHere?.add(p.planId)));
 
   /**
    * Revokes the versions of registry `id` a signed `disable` advisory names (any principal's
@@ -106,7 +113,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (refused !== undefined) return yield* Effect.fail(refused);
       const registry = yield* registryFor(deps, req, installed);
       const revoked = yield* refreshForPlan(registry, by);
-      return { plan: yield* stagePlan(deps, req, by, registry), revoked };
+      return { plan: yield* stagedHere(stagePlan(deps, req, by, registry)), revoked };
     });
 
   /** Steps 1–4 of an approval (see the file comment); the caller holds the lock. */
@@ -118,6 +125,12 @@ export function makeLifecycle(deps: LifecycleDeps) {
         tables.deletePlan(row.id);
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} expired`, { reason: "expired", expiresAt: row.expiresAt }, "Make a new plan."));
+      }
+      if (madeHere !== undefined && !madeHere.has(row.id)) {
+        // Its slot of `TOO_MANY_PLANS` is freed too, as an expired plan's is.
+        tables.deletePlan(row.id);
+        yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
+        return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} was made before the server started`, { reason: "beforeStart" }, "Make a new plan."));
       }
       // The row's `human` is whether a person was present at the plan (`Asker.present`, #242).
       if (!row.human || !by.present) {
@@ -233,7 +246,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         .filter((p) => p.registryId === id && p.source === "registry" && p.kind === "content" && p.autoUpdate && p.state !== "revoked")
         .filter((p) => tables.installedRootMatches(p.id));
       for (const p of rows) {
-        const staged = yield* Effect.option(stagePlan(deps, { id: p.id, update: true, registry: id }, by, id, true));
+        const staged = yield* Effect.option(stagedHere(stagePlan(deps, { id: p.id, update: true, registry: id }, by, id, true)));
         if (staged._tag === "None") continue;
         const plan = staged.value;
         if (!autoUpdatable(plan)) {
@@ -424,18 +437,23 @@ export function makeLifecycle(deps: LifecycleDeps) {
      * Deletes expired plans' rows and fin-registry's expired staging; returns how many. At start
      * (`atStart`) every plan goes with its staged files: one a previous process stored may have
      * been recorded as a person's under an older build's rule (#242 review); a plan lives ten
-     * minutes, so a restart only asks for a new one.
+     * minutes, so a restart only asks for a new one. When the database refuses that delete,
+     * the sweep fails and those plans are refused at approval instead (#580).
      */
     sweep: ({ atStart = false }: { readonly atStart?: boolean } = {}): Effect.Effect<number, FinError> =>
       Effect.gen(function* () {
         let n = 0;
         if (atStart) {
-          for (const id of tables.deleteAllPlans()) {
+          // A failure of the database is an error, not a defect: start goes on (`registries.ts`
+          // logs it) and plans stored before now are refused at approval (#580).
+          const ids = yield* Effect.try({ try: () => tables.deleteAllPlans(), catch: toFinError }).pipe(Effect.tapError(() => Effect.sync(() => (madeHere ??= new Set()))));
+          for (const id of ids) {
             yield* Effect.ignore(attempt(() => native.discardPlan(id)));
             n++;
           }
         }
-        return n + (yield* attempt(() => native.sweep())) + tables.deleteExpiredPlans(clock());
+        n += yield* attempt(() => native.sweep());
+        return n + (yield* Effect.try({ try: () => tables.deleteExpiredPlans(clock()), catch: toFinError }));
       }),
   };
 }
