@@ -62,7 +62,7 @@ export interface AgentRpcDeps {
 /** The session the calling credential is (its id); `SESSION_NOT_FOUND` for any other. */
 function selfOf(store: AgentStore, options: object): Effect.Effect<Session, FinError> {
   const p = chainOf(options)?.principal;
-  const s = p !== undefined && isAgentSession(p) ? store.get(p.id) : undefined;
+  const s = p != null && isAgentSession(p) ? store.get(p.id) : undefined;
   return s === undefined
     ? Effect.fail(finError("SESSION_NOT_FOUND", "this credential is not an agent session's", {}, "Run this from inside an agent session."))
     : Effect.succeed(s);

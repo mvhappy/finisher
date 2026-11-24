@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultScopes, type FinError, HUMAN_ONLY, type Principal, type Probe, type Scope, SCOPES, WRITE_RPCS } from "@finisher/contracts";
 import { probe } from "@finisher/fin-node";
-import { type FinRpcTag, mayCall, PrincipalKind, RPC_SCOPES, ruleOf } from "@finisher/contracts";
+import { type FinRpcTag, mayCall, PrincipalKind, RPC_SCOPES, type RuleFacts, ruleOf } from "@finisher/contracts";
 import { Effect, Exit, Stream } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { unauthenticated } from "../src/auth/handshake.ts";
@@ -947,8 +947,20 @@ const DEVICE_ONLY_PAYLOADS: Partial<Record<FinRpcTag, ReadonlyArray<Record<strin
 describe("mayCall (arch D53, #309)", () => {
   test("mayCall_agrees_with_the_chain", async () => {
     // The real stage 2 (`authorize`) over every tag × kind × `human` × scope set, with nothing to
-    // resolve (no facts, no paths, every project): `mayCall` answers as the chain does.
-    const resolvedOf = (payload: unknown) => ({ payload, projects: [], paths: [], probePaths: [], facts: {} });
+    // resolve but each resolved fact a rule reads (no paths, every project): `mayCall` answers
+    // as the chain does, and cannot ignore what was resolved.
+    const resolvedOf = (payload: unknown, facts: RuleFacts) => ({ payload, projects: [], paths: [], probePaths: [], facts });
+    const FACTS: ReadonlyArray<RuleFacts> = [
+      {},
+      { attached: true },
+      { reopens: true },
+      { kindScopes: ["project.write"] },
+      { job: "own" },
+      { job: "other" },
+      { protectedTarget: true },
+      { protectedTarget: false },
+      { commandWrites: true },
+    ];
     const principals: Principal[] = PrincipalKind.literals.flatMap((kind) =>
       [true, false].flatMap((human) => [
         { kind, id: `${kind}-all`, scopes: [...SCOPES], projects: "*" as const, branches: "*" as const, human },
@@ -968,14 +980,16 @@ describe("mayCall (arch D53, #309)", () => {
       const payloads = [{}, SAMPLE_PAYLOADS[tag], ...(DEVICE_ONLY_PAYLOADS[tag] ?? [])];
       for (const p of principals) {
         for (const payload of payloads) {
-          const exit = await Effect.runPromiseExit(authorize(tag, p, payload, resolvedOf(payload), projects));
-          const chain = Exit.isSuccess(exit);
-          const at = `${tag} × ${p.id} human=${p.human} ${JSON.stringify(payload)}`;
-          // A refusal is a stage-2 answer, never a defect.
-          if (!chain) expect(code(exit), at).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY|CONSENT_UI_ONLY)$/);
-          expect(mayCall(p, tag, payload), at).toBe(chain);
-          counts[chain ? "accepted" : "refused"] += 1;
-          if (code(exit) === "CONSENT_UI_ONLY") counts.deviceOnlyRefused += 1;
+          for (const facts of FACTS) {
+            const exit = await Effect.runPromiseExit(authorize(tag, p, payload, resolvedOf(payload, facts), projects));
+            const chain = Exit.isSuccess(exit);
+            const at = `${tag} × ${p.id} human=${p.human} ${JSON.stringify(payload)} ${JSON.stringify(facts)}`;
+            // A refusal is a stage-2 answer, never a defect.
+            if (!chain) expect(code(exit), at).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY|CONSENT_UI_ONLY)$/);
+            expect(mayCall(p, tag, payload, facts), at).toBe(chain);
+            counts[chain ? "accepted" : "refused"] += 1;
+            if (code(exit) === "CONSENT_UI_ONLY") counts.deviceOnlyRefused += 1;
+          }
         }
       }
     }
