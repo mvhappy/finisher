@@ -93,4 +93,15 @@ async function restore(x: { nodeId?: unknown }, sessionId: string, stored: Store
   return { ...x, ...saidPayload(said(m.text, m.clientContext)) };
 }
 
-const isClientContext = Schema.is(ClientContext);
+/** Whether `x` is a context the contract accepts (a stored or adapter-given one may not be). */
+export const isClientContext = Schema.is(ClientContext);
+
+/** The steers of a stored `steerReturned` notice as `Said`s: only entries with string text, each
+ * with its context when the contract accepts it; anything else a malformed notice holds is skipped. */
+export function storedSteers(steerReturned: unknown): Said[] {
+  const steers = (steerReturned as { steers?: unknown } | null)?.steers;
+  if (!Array.isArray(steers)) return [];
+  return steers.flatMap((x: { text?: unknown; clientContext?: unknown } | null) =>
+    typeof x === "object" && x !== null && typeof x.text === "string" ? [said(x.text, isClientContext(x.clientContext) ? x.clientContext : undefined)] : [],
+  );
+}

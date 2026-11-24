@@ -19,7 +19,7 @@
 //   empty one: none).
 import type { ClientContext, FinError, Principal, Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
-import { joinSaid, type Said, said } from "./client-context.ts";
+import { joinSaid, type Said, said, storedSteers } from "./client-context.ts";
 import type { AgentStore } from "./store.ts";
 
 export const PARENT_INTERRUPT = "parentInterrupt";
@@ -60,8 +60,7 @@ export async function returnedSteers(store: AgentStore, s: Session): Promise<Sai
       from = page.at(-1)!.seq + 1;
     }
   }
-  const steers = (last as { steers?: ReadonlyArray<{ text?: unknown; clientContext?: ClientContext } | null> } | undefined)?.steers ?? [];
-  const texts = steers.flatMap((x) => (typeof x?.text === "string" ? [said(x.text, x.clientContext)] : []));
+  const texts = storedSteers(last);
   if (texts.length === 0) {
     throw finError("INVALID_REQUEST", "the session's last run handed no steers back", { field: "resendReturned", reason: "noSteerReturned", sessionId: s.id }, "resume it with a prompt instead");
   }
