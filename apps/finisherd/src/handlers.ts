@@ -25,8 +25,6 @@ import { askerOf } from "./plugins/rpc.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { CommittedTx } from "@finisher/core-types";
 import { assetProbe } from "./handlers-asset.ts";
-import { observingArchive, observingMerge } from "./reviews/conflicts.ts";
-import { principalKey } from "./reviews/workflow.ts";
 import { assembleHandlers, type HandlerCtx, handlersOf, makeHandlerCtx } from "./handler-ctx.ts";
 import { HANDLER_MODULES } from "./generated/handlers-index.ts";
 
@@ -39,7 +37,7 @@ const purgeReason = (selector: unknown): string =>
 
 /** The handlers still written here, over one transport's context (#230 Task 6 moves them into feature modules). */
 export const inlineHandlers = (ctx: HandlerCtx) => {
-  const { registry, fonts, diagnostics, connections, engine, agents, reviews, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, hooks, plugins, agentRuntime } = ctx;
+  const { registry, fonts, diagnostics, connections, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, hooks, plugins, agentRuntime } = ctx;
   return handlersOf({
     // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
     "project.create": ({ dir, name, rate, idemKey }) =>
@@ -93,23 +91,6 @@ export const inlineHandlers = (ctx: HandlerCtx) => {
           withMeta(options, (m) => registry.history(payload.projectId, "recover", payload, m)),
         ),
       ),
-    "branch.create": (payload, options) =>
-      guard("branch.create", withMeta(options, (m) => registry.history(payload.projectId, "branchCreate", payload, m))),
-    "branch.list": ({ projectId, all }) => guard("branch.list", registry.branches(projectId, all === true)),
-    "branch.set": (payload, options) =>
-      guard("branch.set", withMeta(options, (m) => registry.history(payload.projectId, "branchSet", payload, m).pipe(observingArchive(reviews.workflow, principalKey(principalOf(options)), payload)))),
-    "history.undo": (payload, options) =>
-      guard("history.undo", withMeta(options, (m) => registry.history(payload.projectId, "undo", payload, m))),
-    "history.redo": (payload, options) =>
-      guard("history.redo", withMeta(options, (m) => registry.history(payload.projectId, "redo", payload, m))),
-    "history.checkpoint": (payload, options) =>
-      guard("history.checkpoint", withMeta(options, (m) => registry.history(payload.projectId, "checkpoint", payload, m))),
-    "history.merge": (payload, options) =>
-      guard("history.merge", withMeta(options, (m) => registry.history(payload.projectId, "merge", payload, m).pipe(observingMerge(reviews.workflow, principalKey(principalOf(options)), payload)))),
-    "history.cherryPick": (payload, options) =>
-      guard("history.cherryPick", withMeta(options, (m) => registry.history(payload.projectId, "cherryPick", payload, m))),
-    "history.revert": (payload, options) =>
-      guard("history.revert", withMeta(options, (m) => registry.history(payload.projectId, "revert", payload, m))),
     // 5E: a rejection that outlives the review. Audited with a count only: no review text, no txIds.
     "history.drop": (payload, options) =>
       guard(
@@ -128,7 +109,6 @@ export const inlineHandlers = (ctx: HandlerCtx) => {
     "project.acknowledgeSalvage": ({ projectId, copy }, options) =>
       guard("project.acknowledgeSalvage", withCredential(options, (meta) => Effect.map(registry.acknowledgeSalvage(projectId, copy, meta), (acknowledged) => ({ acknowledged })))),
     "tx.get": ({ projectId, txId }) => guard("tx.get", registry.txGet(projectId, txId)),
-    "history.log": ({ projectId, branch, before, limit }) => guard("history.log", registry.historyLog(projectId, branch, before, limit)),
     "eval.frame": ({ projectId, branch, timeline, at, rev }) =>
       guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
     "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>

@@ -9,6 +9,7 @@ import { rpcHandlers as m_auth$device_rpc } from "../auth/device-rpc.ts";
 import { rpcHandlers as m_auth$rpc } from "../auth/rpc.ts";
 import { rpcHandlers as m_branch_seen_rpc } from "../branch-seen-rpc.ts";
 import { rpcHandlers as m_env$rpc } from "../env/rpc.ts";
+import { rpcHandlers as m_history_rpc } from "../history-rpc.ts";
 import { rpcHandlers as m_hooks$rpc } from "../hooks/rpc.ts";
 import { rpcHandlers as m_jobs$rpc } from "../jobs/rpc.ts";
 import { rpcHandlers as m_library$rpc } from "../library/rpc.ts";
@@ -32,6 +33,7 @@ export const HANDLER_MODULES = [
   ["auth/rpc.ts", m_auth$rpc],
   ["branch-seen-rpc.ts", m_branch_seen_rpc],
   ["env/rpc.ts", m_env$rpc],
+  ["history-rpc.ts", m_history_rpc],
   ["hooks/rpc.ts", m_hooks$rpc],
   ["jobs/rpc.ts", m_jobs$rpc],
   ["library/rpc.ts", m_library$rpc],
