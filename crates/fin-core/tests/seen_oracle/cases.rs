@@ -413,3 +413,43 @@ fn a_linked_move_is_not_read_back() {
     let got = commutes(&log, (0, 2), &ours);
     assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
 }
+
+/// Bob appends c3 to `t4` past a gap, then slides it a frame on. Ours overwrites up to where
+/// c3 was before his slide: in the base, a frame short of it, nothing of his under it.
+/// Applied below his records, ours abuts c3 when his slide is replayed, which moves the edge
+/// of ours' new item with c3: his record meets an entity that did not exist when he wrote it
+/// (#635, seed 1105 of the placement runner).
+#[test]
+fn bobs_slide_replayed_after_ours_moves_ours_new_edge() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![], vec![], vec![12, 37]],
+        linked: false,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let gs = [
+        Insert {
+            t: 3,
+            k: None,
+            off: 8,
+            len: 3,
+            overwrite: false,
+            kind: 0,
+        },
+        Slide { t: 3, k: 2, n: 1 },
+    ];
+    let ours = [Insert {
+        t: 3,
+        k: Some(1),
+        off: 19,
+        len: 20,
+        overwrite: true,
+        kind: 0,
+    }];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false, false]);
+    let got = commutes(&log, (0, 2), &ours);
+    assert!(matches!(got, Ok(Case::Met)), "{got:?}");
+}

@@ -39,6 +39,10 @@ pub enum Case {
     Copied,
     /// Passed; ours ripples, and the window's records, replayed unmapped, do not commute.
     Rippled,
+    /// Passed; a record of bob's, replayed after ours, changed an entity ours made (a slide
+    /// moving the edge of its new neighbour), which did not exist when he wrote it: the sides
+    /// differ only on ours' new entities (#635).
+    Met,
 }
 
 /// A history of alice's and bob's records (`alice[i]`: whose), each record whose `undo[i]` is
@@ -295,7 +299,11 @@ pub fn strip(p: &Project, ids: &[String]) -> Project {
 /// the real order comes after it (#608). The pair itself stays (removing an item can dissolve
 /// its neighbours' link group, which his put-back rebuilds), and what his other ops and
 /// records did to the item is compared (#635).
-pub fn replay(p: &Project, c: &fin_core::CommittedTx, as_was: &[String]) -> Option<Project> {
+pub fn replay(
+    p: &Project,
+    c: &fin_core::CommittedTx,
+    as_was: &[String],
+) -> Option<fin_core::Applied> {
     let mut tx = c.tx.clone();
     for op in &mut tx.ops {
         if let Op::ItemRestore(r) = op
@@ -305,9 +313,7 @@ pub fn replay(p: &Project, c: &fin_core::CommittedTx, as_was: &[String]) -> Opti
             r.item = now;
         }
     }
-    fin_core::apply_committed(p, &tx, &c.bindings)
-        .ok()
-        .map(|a| a.project)
+    fin_core::apply_committed(p, &tx, &c.bindings).ok()
 }
 
 /// Item `id` in `p`.
@@ -483,7 +489,14 @@ pub fn commutes_ops(
         below.as_ref().err(),
         sent.ops
     );
+    // The ids ours' new entities take below bob's records (the same at the base: both sides
+    // allocate after `union`).
+    let ours_new: Vec<String> = below
+        .as_ref()
+        .map(|a| a.bindings.values().cloned().collect())
+        .unwrap_or_default();
     let mut left = below.ok().map(|a| a.project);
+    let mut met_ours = false;
     // Ours applies only after bob's records (his removal of a style let our unpin of its
     // font run): his records enabled it, and it overwrites nothing of his. Not when one of
     // them made an entity ours names: ours would then write what another author created.
@@ -505,6 +518,13 @@ pub fn commutes_ops(
         let next = left
             .as_ref()
             .and_then(|p| replay(p, &log.records[r], &as_was));
+        met_ours |= next.as_ref().is_some_and(|a| {
+            a.diff
+                .changes
+                .iter()
+                .any(|ch| ch.change != fin_core::ChangeKind::Added && ours_new.contains(&ch.id))
+        });
+        let next = next.map(|a| a.project);
         // A record of bob's that no longer runs after ours, though it changed nothing ours
         // writes (its footprint): it depended on what ours takes away (a copy of a style ours
         // removes, an item bob took off a track ours removes). Nothing of his is lost.
@@ -527,6 +547,11 @@ pub fn commutes_ops(
         .collect();
     if left.as_ref().map(|p| strip(p, &made)) == right.as_ref().map(|p| strip(p, &made)) {
         return Ok(Case::Copied);
+    }
+    if met_ours
+        && left.as_ref().map(|p| strip(p, &ours_new)) == right.as_ref().map(|p| strip(p, &ours_new))
+    {
+        return Ok(Case::Met);
     }
     if !own.diff.shifts.is_empty() {
         return Ok(Case::Rippled);

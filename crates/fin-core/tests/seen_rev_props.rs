@@ -117,7 +117,7 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 const CHECKED_MIN: usize = 15;
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
-/// reindexed, renamed, copied): more means the oracle checks less than it claims. Measured
+/// reindexed, renamed, copied, met): more means the oracle checks less than it claims. Measured
 /// under 0.3% (#608: ten runs of 4096 cases); the ceiling leaves room for a 512-case run.
 const EXCUSED_MAX: usize = 2;
 
@@ -127,6 +127,7 @@ struct Tally {
     checked: usize,
     refused: usize,
     rippled: usize,
+    met: usize,
     copied: usize,
     appended: usize,
     enabled: usize,
@@ -143,7 +144,8 @@ impl Tally {
             "only {} of {cases} {what} cases reached the check",
             self.checked
         );
-        let excused = self.enabled + self.depends + self.reindexed + self.renamed + self.copied;
+        let excused =
+            self.enabled + self.depends + self.reindexed + self.renamed + self.copied + self.met;
         assert!(
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
@@ -157,6 +159,7 @@ fn tally(t: &std::cell::RefCell<Tally>, c: Case) {
         Case::Checked => t.checked += 1,
         Case::Refused => t.refused += 1,
         Case::Rippled => t.rippled += 1,
+        Case::Met => t.met += 1,
         Case::Copied => t.copied += 1,
         Case::Appended => t.appended += 1,
         Case::Enabled => t.enabled += 1,
