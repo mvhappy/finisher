@@ -118,7 +118,13 @@ afterEach(async () => {
   for (const e of engines.splice(0)) await e.close();
   // In one hook, so a leak fails the test that made it (never the next one).
   const closed = await closedByGc();
-  const left = openUnder(tmp);
+  // A released copy may still be closing its handle on the threadpool: give it up to 1 s, so
+  // only a handle that stays open fails (a loaded host must not flake the check).
+  let left = openUnder(tmp);
+  for (let waited = 0; left.length > 0 && waited < 1000; waited += 20) {
+    await new Promise((r) => setTimeout(r, 20));
+    left = openUnder(tmp);
+  }
   rmSync(tmp, { recursive: true, force: true });
   expect({ closedByGc: closed, leftOpen: left }, "FileHandles the test's copies did not close").toEqual({ closedByGc: [], leftOpen: [] });
 });
