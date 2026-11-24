@@ -267,6 +267,8 @@ fn caption_animation_style_param() {
         name: "S".into(),
         from: Some("preset:bold".into()),
         set: BTreeMap::new(),
+        safe_area: None,
+        origin: None,
     }
     .into();
     let p = apply(&p, vec![add]).project;

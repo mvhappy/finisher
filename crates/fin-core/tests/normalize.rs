@@ -188,16 +188,19 @@ fn normalize_makes_insert_values_canonical() {
 }
 
 /// CORE-3: an older schema is committed at the current one only when every step up is an
-/// identity for client txs. Since 8 → 9 (arch D40) none is: a tx at 2 to 8 is left at its
+/// identity for client txs. Since 8 → 9 (arch D40) no tx at 2 to 8 is: it is left at its
 /// schema and the apply refuses it `SCHEMA_VERSION` naming both, until `fin` and the WASM
-/// client adopt `upcast_client_tx` (sub-project 9). Newer and unknown versions likewise.
+/// client adopt `upcast_client_tx` (sub-project 9). Newer and unknown versions likewise. A tx
+/// at 9 crosses only the additive 9 → 10 (#316) and is committed at 10.
 #[test]
 fn client_tx_at_an_older_schema_is_refused_by_the_apply() {
     let p = with_clips(&[5, 5]);
-    for v in (0..SCHEMA_VERSION)
-        .filter(|&v| v != 1)
-        .chain([SCHEMA_VERSION + 1])
-    {
+    let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
+    t.schema_version = 9;
+    let n = normalize(t).unwrap();
+    assert_eq!(n.schema_version, SCHEMA_VERSION);
+    apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client).unwrap();
+    for v in (0..9).filter(|&v| v != 1).chain([SCHEMA_VERSION + 1]) {
         let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
         t.schema_version = v;
         let n = normalize(t).unwrap();

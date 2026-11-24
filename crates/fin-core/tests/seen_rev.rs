@@ -611,6 +611,8 @@ fn style_made_from_one_changed_since() {
             name: id.trim_start_matches('$').into(),
             from: from.map(str::to_string),
             set: Default::default(),
+            safe_area: None,
+            origin: None,
         }
         .into()
     };

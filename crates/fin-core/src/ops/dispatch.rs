@@ -168,6 +168,7 @@ pub(crate) fn prunes(op: &Op) -> bool {
                 | Op::StyleAdd(_)
                 | Op::StyleSet(_)
                 | Op::StyleRemove(_)
+                | Op::StyleSetSafeArea(_)
                 | Op::FontPin(_)
                 | Op::FontUnpin(_)
                 | Op::FontRepin(_)
@@ -288,6 +289,7 @@ ops_table! {
     StyleAdd => style_add,
     StyleSet => style_set,
     StyleRemove => style_remove,
+    StyleSetSafeArea => style_set_safe_area,
     FontPin => font_pin,
     FontUnpin => font_unpin,
     FontRepin => font_repin,

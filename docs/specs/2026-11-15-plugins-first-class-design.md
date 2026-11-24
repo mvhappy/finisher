@@ -124,6 +124,8 @@ Gates 3 and 4 need nothing that is not built. Gate 1 can run today for `@finishe
 
 *Design (2026-11-23, #316; plan `2026-11-23-arch-vocabularies.md` Task 1):* the names now read **frozen v1 tables** (`fin-core::captions::frozen_v1`, never edited) on render and on replay (a `style.add` from a preset and a reset to a default replayed against the running release's tables too), so no release moves a committed caption; `captions::presets` is the catalogue builders offer. Copying built-ins into the record on apply is the same plan's Task 4; the row stays open until then.
 
+*As built (2026-11-24, #316; plan Task 4; model schema 10):* row done. Builders copy a built-in preset into a project style (`CaptionStyle.origin` its name, provenance only) and a safe zone into `CaptionStyle.safeArea`; a stored name keeps its frozen v1 meaning. Host features `model:captionstyle.safeArea`, `model:captionstyle.origin`, `model:style.setSafeArea`; the SDK's recorded set gains `SafeArea` and `StyleSetSafeArea`.
+
 **Each new bundled pack needs a row in `fin-core`'s closed `BUNDLED_PLUGINS` name table** (`crates/fin-core/src/events/plugin_names.rs`, pl §11; today it holds `finisher/captions-basic` only), in the batch that adds the pack.
 
 **No kernel fallback hides a disabled pack.** With `@finisher/formats` disabled, `fin render` without a template it can resolve fails with `NAME_UNQUALIFIED` and the pack to enable in its `fix`; the kernel keeps no template of its own once that pack exists (until then, under question 2's fallback, 6E's compiled-in templates remain). The same holds for roles: with `@finisher/agents` disabled, `editor` does not resolve.
@@ -400,7 +402,7 @@ Whatever canonical state, a render or a session depends on is, at the moment of 
 
 | Thing | At use | Precedent (as built or planned) |
 |---|---|---|
-| Caption style | copied into the project by `style.add` (pack styles; built-in presets with arch D48's plan) | pl §4.2, built 8A |
+| Caption style | copied into the project by `style.add` (pack styles and built-in presets, with the safe zone as `safeArea` and the source as `origin`) | pl §4.2, built 8A; built-ins #316 |
 | Font | pinned by hash (`font.pin`) | 4C |
 | Format template | resolved and copied into the render job's params | 6E plan (`RenderParams.template`, "resolved, copied in") |
 | Ducking rule | compiled into gain keyframes | media §8.5 |
@@ -411,9 +413,7 @@ Whatever canonical state, a render or a session depends on is, at the moment of 
 
 So two machines with different plugins, layers and profiles agree on every committed project, and a render takes the same inputs and parameters on both: what still differs is only what media §13.4 already allows (GPU and encoder variance within the tolerance tiers, the backend each machine's capabilities choose). One stated exception: an effect ABI 2 input in `artifact` mode (§3.3). Layering needs no merge semantics in `fin-core`, and no layer is ever consulted by eval, replay or sync. **Decision C1.**
 
-**Decided (owner, 2026-11-19; arch D48):** the rule covers caption presets and safe zones: applying a built-in preset (`preset:<name>`) or a safe zone copies it into the record, and the name is kept as provenance only. As built a caption names its preset and a style its safe zone, and eval reads `fin-core`'s current tables (§2.5), so until the plan that builds arch D48 lands they are a second exception to this rule.
-
-*Design (2026-11-23, #316; plan `2026-11-23-arch-vocabularies.md` Task 1):* until copying lands (that plan's Task 4), a stored preset or zone name means the frozen v1 tables (`fin-core::captions::frozen_v1`), never the running release's catalogue, so the exception no longer lets a release change a committed project; animation presets are kinds, frozen as code.
+**Decided (owner, 2026-11-19; arch D48):** the rule covers caption presets and safe zones: applying a built-in preset (`preset:<name>`) or a safe zone copies it into the record, and the name is kept as provenance only. *As built (2026-11-24, #316; model schema 10):* no exception remains: builders copy built-ins (the table's caption-style row), and a name stored before copying, or sent directly, means the frozen v1 tables (`fin-core::captions::frozen_v1`), never the running release's catalogue; animation presets are kinds, frozen as code.
 
 ### 4.2 Layers
 

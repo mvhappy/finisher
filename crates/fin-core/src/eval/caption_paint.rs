@@ -5,8 +5,9 @@
 //! **The layout box** is written down here once, and both the measurer's request
 //! ([`captions::caption_request`](crate::captions::caption_request): the wrap width) and the
 //! paint's origin use it. On a frame of the timeline's resolution, with `zone` the style's
-//! safe zone ([`safe_box`] of the frozen v1 zone the name means, [`frozen_v1::zone`]) and `p`
-//! the background's padding (0 without a background):
+//! safe zone (its copied area when it has one, [`area_box`], arch D48; else [`safe_box`] of the
+//! frozen v1 zone its name means, [`frozen_v1::zone`]) and `p` the background's padding (0
+//! without a background):
 //!
 //! - the box is `[zone.x + p, zone.y + p, max(zone.width − 2p, 0), max(zone.height − 2p, 0)]`;
 //!   lines are wrapped at its width and aligned inside it, so the layout's left edge is the
@@ -24,7 +25,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::captions::{frozen_v1, safe_box};
+use crate::captions::{area_box, frozen_v1, safe_box};
 use crate::eval::parse_colour;
 use crate::model::{Anchor, CaptionStyle, Resolution};
 
@@ -80,10 +81,14 @@ fn padding(style: &CaptionStyle) -> f64 {
         .map_or(frozen_v1::NO_BOX_PADDING, |b| b.padding)
 }
 
-/// The style's safe zone `[x, y, width, height]` on `resolution`, or `None` for an unknown
-/// zone. The name reads the frozen v1 table (arch D48), never the catalogue.
+/// The style's safe zone `[x, y, width, height]` on `resolution`: its copied area when it has
+/// one (#316), else the zone its name means in the frozen v1 table (arch D48), never the
+/// catalogue; `None` for an unknown name without an area.
 fn zone(style: &CaptionStyle, resolution: Resolution) -> Option<[f64; 4]> {
-    frozen_v1::zone(&style.safe_zone).map(|z| safe_box(z, resolution))
+    match &style.safe_area {
+        Some(area) => Some(area_box(area, resolution)),
+        None => frozen_v1::zone(&style.safe_zone).map(|z| safe_box(z, resolution)),
+    }
 }
 
 /// The layout box (module docs) and the zone height the offset is a fraction of. The whole
