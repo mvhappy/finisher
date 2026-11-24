@@ -8583,7 +8583,8 @@ export interface FormatTemplate {
    */
   name: string;
   /**
-   * A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).
+   * A caption safe-zone name: a pack template's from the catalogue
+   * (`fin_core::captions::presets::safe_zones`), a first-party one a frozen v1 zone.
    */
   safeZone?: string;
   /**

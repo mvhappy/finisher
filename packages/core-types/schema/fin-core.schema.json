@@ -7884,7 +7884,7 @@
           "type": "string"
         },
         "safeZone": {
-          "description": "A caption safe-zone preset (`fin_core::captions::presets::safe_zones`).",
+          "description": "A caption safe-zone name: a pack template's from the catalogue\n(`fin_core::captions::presets::safe_zones`), a first-party one a frozen v1 zone.",
           "type": "string"
         },
         "title": {
