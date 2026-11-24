@@ -730,7 +730,7 @@ offline. Read-only (`OLD_LAYOUT`) folders are never converted.
 
 ## Task 16: specs
 
-- [ ] 16.1 Mark built, with this plan's designs, in: arch spec D39 and D40 rows, §4 rule 5,
+- [x] 16.1 Mark built, with this plan's designs, in: arch spec D39 and D40 rows, §4 rule 5,
   §6.2, §6.6, §6.7; sub-project 4 §2 principle 6, §3.1 (`m0012`, the class rule), §3.2 (step
   classes, the floor fields, the tolerant read, 8 → 9), §3.11, §4.9.5 (correct the stage-1
   table row, see "Spec contradictions"), §4.9.6, §5.7; media spec §3.1, §7.2, §9.1;
