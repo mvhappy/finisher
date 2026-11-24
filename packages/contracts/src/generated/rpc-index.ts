@@ -24,7 +24,7 @@ export const FEATURE_RULES = {
   ...m_workspace.RULES,
 };
 
-/** The tags of their streams, spread into `STREAM_RPCS` (`diagnostics.ts`). */
+/** The tags of their streams, spread into `STREAM_RPCS` (`stream-rpcs.ts`). */
 export const FEATURE_STREAMS: ReadonlyArray<string> = [
   ...m_device.STREAMS,
   ...m_media.STREAMS,

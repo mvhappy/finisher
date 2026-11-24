@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { defaultScopes, type Principal, PrincipalKind, PrincipalSchema } from "./auth.ts";
 import { Schema } from "effect";
 import { RPCS as DEVICE_RPCS } from "./rpc/device.ts";
-import { STREAM_RPCS } from "./diagnostics.ts";
+import { STREAM_RPCS } from "./stream-rpcs.ts";
 import { RPCS as REVIEW_RPCS } from "./rpc/review.ts";
 import { FinRpcs } from "./rpc.ts";
 import { RULE_WHO } from "./principal-is.ts";
