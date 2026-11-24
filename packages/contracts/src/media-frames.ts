@@ -1,4 +1,4 @@
-// 6B-2 Task 16 (Decision 17): the `media.frames` RPC's payload and answer, spread into `MEDIA_RPCS`.
+// 6B-2 Task 16 (Decision 17): the `media.frames` RPC's payload and answer, the RPC is `rpc/media.ts`'s.
 import { Schema } from "effect";
 
 /**

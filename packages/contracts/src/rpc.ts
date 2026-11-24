@@ -19,8 +19,6 @@ import {
   RebuildReportSchema,
   VerifyReportSchema,
 } from "./generated/schemas.ts";
-import { DEVICE_RPCS } from "./device-rpcs.ts";
-import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { AssetProbePayload, AssetProbeSuccess } from "./workspace.ts";
 import {
   AudioPlanSchema,
@@ -33,9 +31,8 @@ import {
   FontsPlanSchema,
   FramePlanSchema,
 } from "./media.ts";
-import { MEDIA_RPCS } from "./media-rpcs.ts";
 import { BRANCH_SEEN_RPCS } from "./branch-seen.ts";
-import { MODEL_RPCS } from "./analysis-models.ts";
+import { FEATURE_RPCS } from "./generated/rpc-index.ts";
 import {
   AgentApprovalAnswerPayload,
   AgentApprovalAnswerSuccess,
@@ -495,7 +492,6 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("fonts.status", { payload: Schema.Struct({}), success: FontStatusSchema, error: FinError }),
   Rpc.make("fonts.fetch", { payload: FontsFetchPayload, success: FontStatusSchema, error: FinError }),
   Rpc.make("fonts.plan", { payload: FontsPlanPayload, success: FontsPlanSchema, error: FinError }),
-  ...MEDIA_RPCS, // `media.look`, `media.capabilities` (6A), `media.cache.*`, `media.probeDeep` (6B-1; `media-rpcs.ts`)
   // 5C-2: the job engine (spec §6.7). Others' jobs and jobs out of reach are `JOB_NOT_FOUND`.
   Rpc.make("jobs.submit", { payload: JobsSubmitPayload, success: JobViewSchema, error: FinError }),
   Rpc.make("jobs.get", { payload: JobIdPayload, success: JobViewSchema, error: FinError }),
@@ -587,7 +583,6 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.account.confirm", { payload: AgentAccountConfirmPayload, success: AgentAccountConfirmSuccess, error: FinError }),
   Rpc.make("training.closedTargets.get", { payload: Schema.Struct({}), success: TrainingClosedTargetsSuccess, error: FinError }),
   Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
-  ...DEVICE_RPCS, // 5B: pairing, devices, the environment and settings writes (`device-rpcs.ts`)
-  ...REVIEW_RPCS, // 5E: the review workflow, its policy and `history.drop` (`review-rpcs.ts`)
-  ...MODEL_RPCS, // 8C: the model manager (`analysis-models.ts`)
+  // The contract's feature modules (`rpc/<feature>.ts`: media, devices, reviews, models; #230).
+  ...FEATURE_RPCS,
 );
