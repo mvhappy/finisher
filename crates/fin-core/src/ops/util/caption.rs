@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use crate::captions::{MAX_CAPTION_WORDS, PRESET_PREFIX, find_style};
+use crate::captions::{MAX_CAPTION_WORDS, PRESET_PREFIX, find_style, frozen_v1};
 use crate::error::CoreError;
 use crate::layout::check_words;
 use crate::model::{
@@ -166,10 +166,12 @@ pub(crate) fn check_caption(
 }
 
 /// The style a project style was made from, for `style.add`: `from`'s fields, or the default.
+/// A preset and the default are the frozen v1 values ([`frozen_v1`], arch D48), so a replayed
+/// `style.add` builds the writer's style on every release.
 pub(crate) fn base_style(project: &Project, from: Option<&str>) -> Result<CaptionStyle, CoreError> {
     match from {
         Some(f) => Ok(find_style(project, f)?.clone()),
-        None => Ok(CaptionStyle::default()),
+        None => Ok(frozen_v1::default_style()),
     }
 }
 

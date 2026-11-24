@@ -7,7 +7,8 @@
 // - Secrets: the file `SecretStore` (none on Windows before 5B) behind `ModelGateway`, whose
 //   grants and refusals are audited as `grant`.
 // - Adapters: the built-in loop (`BuiltinAdapter` on `LocalModelGateway`, which holds both presets' clients, `nodes` for resume,
-//   `index` for its write/read split) and its tools under `tools.builtin`; the scripted `fake`
+//   `index` for its write/read split) and its tools under `tools.builtin` (its workspace tools
+//   decided by the provider permissions first, `builtin/workspace-rules.ts`); the scripted `fake`
 //   harness only in a test-hooks build run with `FIN_TEST_HOOKS=1`.
 // - The runtime gets the core's journal (Task 10) and boots (crash recovery, the outbox, the
 //   credential reconcile, then its timers) before the transports serve; it closes on shutdown.
@@ -28,7 +29,6 @@ import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
 import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approvals.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
-import { waitingOnApprovals } from "./builtin/approval-wait.ts";
 import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
 import { remember } from "./remember.ts";
@@ -38,7 +38,7 @@ import { localClient, type ModelClient, openrouterClient } from "./builtin/compa
 import { finIndex } from "./builtin/fin-tool.ts";
 import { indexOf, ShellAttribution } from "./cli/attribution.ts";
 import { BuiltinAdapter } from "./builtin/loop.ts";
-import { builtinTools } from "./builtin/tools.ts";
+import { builtinExecutor } from "./builtin/workspace-rules.ts";
 import { BUNDLED_CATALOGUE, Catalogue } from "./catalogue/catalogue.ts";
 import { OpenRouterPrices } from "./catalogue/prices.ts";
 import type { AgentCore } from "./core.ts";
@@ -428,9 +428,20 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       // Session events and context delivery (7F Task 6).
       hooks: hookWiring.session,
       sessionEvents: hookWiring.session,
-      // A `fin` call that meets a card waits on it (7B Task 5).
+      // A `fin` call that meets a card waits on it (7B Task 5); a workspace tool call is decided
+      // by the provider permissions first (#371, `builtin/workspace-rules.ts`).
       tools: {
-        builtin: waitingOnApprovals(builtinTools({ finPath, projectDirOf: d.registry.dirOf, ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }) }), () => approvals),
+        builtin: builtinExecutor({
+          finPath,
+          projectDirOf: d.registry.dirOf,
+          ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }),
+          permissions,
+          approvals: () => approvals,
+          store: core.store,
+          key,
+          withdraw: (id) => runtime.withdrawApproval(id),
+          now: () => core.clock.now(),
+        }),
         ...(d.options?.fakeTools === undefined ? {} : { fake: d.options.fakeTools }),
       },
       ...(d.options?.afterChildOpened === undefined ? {} : { afterChildOpened: d.options.afterChildOpened }),

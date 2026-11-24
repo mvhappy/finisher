@@ -280,23 +280,23 @@ fn limits_refused() {
     p.sample = FramesSample::Times {
         times: vec![r(0, 1); 4097],
     };
-    assert_eq!(field(p), "sample.times");
+    assert_eq!(field(p), "sample.times.times");
     let mut p = ok.clone();
     p.sample = FramesSample::Times {
         times: vec![r(-1, 2)],
     };
-    assert_eq!(field(p), "sample.times");
+    assert_eq!(field(p), "sample.times.times");
     let mut p = ok.clone();
     p.sample = FramesSample::Times { times: vec![] };
-    assert_eq!(field(p), "sample.times");
+    assert_eq!(field(p), "sample.times.times");
     // A stride of at least 1; a rate above 0 and at most 60.
     let mut p = ok.clone();
     p.sample = FramesSample::Stride { every_frames: 0 };
-    assert_eq!(field(p), "sample.everyFrames");
+    assert_eq!(field(p), "sample.stride.everyFrames");
     for fps in [r(0, 1), r(-1, 1), r(61, 1), r(60_001, 1000)] {
         let mut p = ok.clone();
         p.sample = FramesSample::Rate { fps };
-        assert_eq!(field(p), "sample.fps");
+        assert_eq!(field(p), "sample.rate.fps");
     }
     // A range only with a rate, and start < end, start ≥ 0.
     let mut p = ok.clone();

@@ -225,6 +225,7 @@ pub fn send(sess: &mut Session, s: &mut Server, tx_id: &str) -> CommittedTx {
 /// state: nothing pending, the committed state the server's head.
 pub fn drain(sess: &mut Session, s: &mut Server) {
     catch_up(sess, s);
+    let expect = drawn(sess);
     while let Some(row) = sess.pending().first().cloned() {
         // A sent one the server has not answered yet: its frozen form, as a retry would.
         if row.state == fin_wasm::core::pending::State::Queued {
@@ -238,6 +239,53 @@ pub fn drain(sess: &mut Session, s: &mut Server) {
         catch_up(sess, s);
     }
     assert_converged(sess, s);
+    assert_drawn_committed(expect, sess, s);
+}
+
+/// What a caught-up session draws: the speculative state and each pending tx's speculative
+/// bindings (`None` while one is not drawn).
+pub struct Drawn {
+    pub project: Project,
+    pub bindings: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+pub fn drawn(sess: &Session) -> Option<Drawn> {
+    let mut bindings = BTreeMap::new();
+    for row in sess.pending() {
+        let b = sess.pending_bindings(&row.tx_id)?.clone();
+        bindings.insert(row.tx_id, b);
+    }
+    Some(Drawn {
+        project: sess.speculative().clone(),
+        bindings,
+    })
+}
+
+/// Once every tx drawn in `expect` was committed with no foreign record in between, the store's
+/// head is the state that was drawn (modulo the ids each allocated): the queue drawn is what the
+/// store commits (#585). Reads the session's events.
+pub fn assert_drawn_committed(expect: Option<Drawn>, sess: &mut Session, s: &Server) {
+    let Some(expect) = expect else { return };
+    let ev = events(sess);
+    let mut spec = BTreeMap::new();
+    let mut real = BTreeMap::new();
+    for e in ev.as_array().unwrap() {
+        let tx_id = e["txId"].as_str().unwrap();
+        let Some(b) = expect.bindings.get(tx_id) else {
+            continue;
+        };
+        assert_ne!(e["type"], "dropped", "{tx_id} was drawn, then dropped: {e}");
+        if e["type"] == "resolved" {
+            for (ph, id) in e["bindings"].as_object().unwrap() {
+                if let Some(mine) = b.get(ph) {
+                    let key = format!("{tx_id}{ph}");
+                    spec.insert(key.clone(), mine.clone());
+                    real.insert(key, id.as_str().unwrap().to_string());
+                }
+            }
+        }
+    }
+    assert_same(&expect.project, &spec, &s.head(), &real, "the drawn queue");
 }
 
 pub fn assert_converged(sess: &Session, s: &Server) {

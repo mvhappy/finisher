@@ -1,6 +1,6 @@
-// The media job calls of `Engine` (re-exported and merged into the class by `index.d.ts`): the
+// The media job calls of `Engine` (re-exported by `index.d.ts`, merged into the class by `engine.d.ts`): the
 // inputs `finisherd`'s media kinds prepare before a worker runs, and an export's pre-submit
-// facts. Types only; the calls are `Engine` methods in `index.js`.
+// facts. Types only; the calls are `Engine` methods in `engine.js`.
 
 /** The optional inputs of `Engine.prepareMediaJob`. */
 export interface PrepareMediaOptions {

@@ -6,8 +6,9 @@
 //! - **Two states.** `committed` is the server's state at the session's rev; `speculative` is it
 //!   with the queue drawn. Frames and audio evaluate `speculative`; the state hash stays the
 //!   committed one. With nothing drawn the speculative state *is* the committed one.
-//! - **What a pending transaction is.** A client `Tx` with a client-made `txId`, applied as the
-//!   server applies a client's ([`fin_core::ApplyMode::Client`], ids from
+//! - **What a pending transaction is.** A client `Tx` with a client-made `txId`, normalized as
+//!   the store commits one ([`fin_core::normalize`]: a schema-1 shape upgraded) and applied as
+//!   the server applies a client's ([`fin_core::ApplyMode::Client`], ids from
 //!   [`fin_core::MemIds::after`], the session's measurer). Its `argsHash` is `blake3:<hex>` of
 //!   the compact JSON of its ops as proposed, computed once, so a resend is recognised and a
 //!   reuse is `IDEM_KEY_REUSED`.
@@ -28,7 +29,8 @@
 //!   send form before it is sent, its ops rebased to the head and `baseRev` the committed rev.
 //! - **Rebase (Task 4).** The sent tx is predicted with the server's own function
 //!   (`rebase_tx_env` from its `baseRev` over the records since, under the session's measurer):
-//!   the mapped intent and the state equal the store's modulo allocated ids. The queue is drawn
+//!   the mapped intent and the state equal the store's modulo allocated ids, and it is drawn so
+//!   ([`crate::core::pending_exact`]). The queue is drawn
 //!   as one transaction rebased over the records since its frame (the concat construction of the
 //!   step 4.0 spike, #321). An own record replaces its prediction whatever it says
 //!   (`resolved {txId, rev, bindings}`), and the rest continue from it; every record recomputes
@@ -41,7 +43,8 @@
 //! - **Bounds.** At most [`PENDING_MAX`] txs and [`PENDING_MAX_BYTES`] of op JSON
 //!   (`PENDING_FULL {limit, have, what}`); past [`PREDICTION_WINDOW`] records since its
 //!   `baseRev` the sent tx is no longer predicted by the server's function (still `sent`, drawn
-//!   from its last prediction) until its answer.
+//!   from its last prediction; still held if it was) until its answer. A held queue past as many
+//!   records since its frame drops the txs behind the sent one (`PENDING_FULL` of `records`).
 //! - **In memory only.** Nothing here survives a reload (mobile decisions §1.4). A client on
 //!   `patches.subscribe` holds none: pending ops need `ops.subscribe`'s records.
 
@@ -51,8 +54,9 @@ use fin_core::{CommittedTx, CoreError, Op, Project, TextMeasurer, Tx};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::core::pending_exact::Exact;
 use crate::core::pending_names::{localize, strip_ops};
-use crate::core::pending_rebase::{Exact, Frame};
+use crate::core::pending_rebase::Frame;
 use crate::core::pending_refs::{Drawn, Ref, decode, invalid, not_found};
 use crate::core::session::Generation;
 
@@ -267,9 +271,9 @@ fn reused(tx_id: &str, why: &str) -> CoreError {
         .with_fix("give each proposal a new txId")
 }
 
-/// `PENDING_FULL {limit, have, what}`: the queue would hold `have` of `what` (`transactions` or
-/// `bytes` of op JSON), past `limit`.
-fn full(limit: usize, have: usize, what: &str) -> CoreError {
+/// `PENDING_FULL {limit, have, what}`: the queue would hold `have` of `what` (`transactions`,
+/// `bytes` of op JSON, or `records` under a held queue), past `limit`.
+pub(super) fn full(limit: usize, have: usize, what: &str) -> CoreError {
     CoreError::new(
         "PENDING_FULL",
         format!("the pending queue would hold {have} {what}, past its limit of {limit}"),
@@ -300,12 +304,11 @@ impl Pending {
 
     /// The sent tx's prediction by the server's own function, while it has one.
     pub fn sent_prediction(&self) -> Option<SentPrediction<'_>> {
-        let e = self.entries.first().filter(|e| e.frozen.is_some())?;
-        let (project, bindings) = self.exact.as_ref()?.prediction.as_ref()?;
+        let x = self.prediction()?;
         Some(SentPrediction {
-            tx_id: &e.tx_id,
-            project,
-            bindings,
+            tx_id: &self.entries[0].tx_id,
+            project: &x.applied.project,
+            bindings: &x.applied.bindings,
         })
     }
 
@@ -366,13 +369,24 @@ impl Pending {
             .collect();
         let ord = self.next_ord;
         let (form, refs) = decode(p.ops, &drawn, ord)?;
-        self.entries.push(Entry {
+        // As the store commits a client tx: a schema-1 shape upgraded, values canonical (#574).
+        let normal = fin_core::normalize(Tx {
             tx_id: p.tx_id,
             author: p.author,
             branch: p.branch,
+            base_rev: rev,
             schema_version: p.schema_version,
+            ops: form,
+            args_hash: None,
+            via: None,
+        })?;
+        self.entries.push(Entry {
+            tx_id: normal.tx_id,
+            author: normal.author,
+            branch: normal.branch,
+            schema_version: normal.schema_version,
             ord,
-            form,
+            form: normal.ops,
             refs,
             args_hash,
             bytes: ops_json.len(),
@@ -414,6 +428,15 @@ impl Pending {
         self.remove(i, None);
         self.predict(committed, rev, m, i);
         Ok(())
+    }
+
+    /// Recomputes the queue under a new measurer `m` (#573): what it accepts or refuses may
+    /// change (a caption that overflows now is dropped; a sent tx held under the old one may be
+    /// predicted again).
+    pub fn remeasure(&mut self, committed: &Project, rev: u64, m: Option<&dyn TextMeasurer>) {
+        if !self.entries.is_empty() {
+            self.predict(committed, rev, m, 0);
+        }
     }
 
     /// The tx to send: frozen once sent; else the head of the queue, drawn, rebased to the head
@@ -529,11 +552,12 @@ impl Pending {
                 self.remember(&c.tx.tx_id, rev, &c.bindings);
                 self.remove(i, None);
                 self.records.push(c.clone());
+                self.check_window(committed, rev);
                 self.predict(committed, rev, m, 0);
             }
             None => {
                 self.records.push(c.clone());
-                self.check_window();
+                self.check_window(committed, rev);
                 self.predict(committed, rev, m, 0);
             }
         }

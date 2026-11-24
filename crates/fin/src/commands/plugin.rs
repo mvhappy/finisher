@@ -298,6 +298,9 @@ pub fn registry(backend: &dyn Backend, cmd: &RegistryCmd) -> Result<Value, CoreE
     }
 }
 
+#[path = "plugin_out.rs"]
+pub mod out;
+
 #[cfg(test)]
 mod tests {
     use super::split_version;

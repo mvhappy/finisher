@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
-import { defaultScopes } from "./auth.ts";
+import { defaultScopes, type Principal, PrincipalKind, PrincipalSchema } from "./auth.ts";
+import { Schema } from "effect";
 import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
-import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { RULE_WHO } from "./principal-is.ts";
+import { mayCall, needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
 import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
 import { isDryRunCommit } from "./tx-commit.ts";
 
@@ -365,4 +367,64 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
     ].sort(),
   );
   for (const tag of declared) expect((RPC_SCOPES as Record<string, { branchDefault?: string }>)[tag]!.branchDefault, tag).toBe("main");
+});
+
+// Arch D53 (#309): rules name who may call them; no rule spells a kind list.
+test("no rule names a kind list", () => {
+  for (const [tag, rule] of Object.entries(RPC_SCOPES)) {
+    expect(Object.keys(rule), tag).not.toContain("kinds");
+    const only = (rule as { only?: string }).only;
+    if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
+  }
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(18);
+});
+
+/** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */
+function chainStage2(p: Principal, tag: keyof typeof RPC_SCOPES, payload: unknown): boolean {
+  const r = ruleOf(tag);
+  if (r.only !== undefined && !RULE_WHO[r.only].kinds.includes(p.kind)) return false;
+  if (p.kind !== "device" && r.deviceOnly?.(payload as never) === true) return false;
+  const required = requiredScopes(tag, payload);
+  if (!p.human && required.some((s) => HUMAN_ONLY.has(s))) return false;
+  return required.every((s) => p.scopes.includes(s));
+}
+
+test("mayCall agrees with the chain's stage-2 answer", () => {
+  const people = new Set(["local", "console", "device"]);
+  const principals: Principal[] = PrincipalKind.literals.flatMap((kind) => [
+    { kind, id: `${kind}-1`, scopes: SCOPES, projects: "*", branches: "*", human: people.has(kind) },
+    { kind, id: `${kind}-2`, scopes: defaultScopes(kind), projects: "*", branches: "*", human: people.has(kind) },
+  ]);
+  const training = { purpose: "training", value: "on" };
+  let refused = 0;
+  for (const tag of Object.keys(RPC_SCOPES) as (keyof typeof RPC_SCOPES)[]) {
+    for (const p of principals) {
+      for (const payload of tag === "diagnostics.consent" ? [{}, training] : [{}]) {
+        const want = chainStage2(p, tag, payload);
+        expect(mayCall(p, tag, payload), `${tag} × ${p.id} ${JSON.stringify(payload)}`).toBe(want);
+        if (!want) refused += 1;
+      }
+    }
+  }
+  expect(refused).toBeGreaterThan(0);
+  // The device-only payload: a device may send it, the console (which holds every scope) may not.
+  const as = (kind: Principal["kind"]): Principal => ({ kind, id: kind, scopes: SCOPES, projects: "*", branches: "*", human: true });
+  expect(mayCall(as("device"), "diagnostics.consent", training)).toBe(true);
+  expect(mayCall(as("console"), "diagnostics.consent", training)).toBe(false);
+  expect(mayCall(as("console"), "diagnostics.consent", { ...training, value: "off" })).toBe(true);
+  // A rule predicate refuses whatever scopes are held.
+  expect(mayCall(as("console"), "agent.self", {})).toBe(false);
+  expect(mayCall({ ...as("agent"), human: false }, "agent.self", {})).toBe(true);
+});
+
+test("a principal decodes with and without a subject; encoded without one it has no subject key", () => {
+  const base = { kind: "local", id: "local", scopes: ["project.read"], projects: "*", branches: "*", human: true };
+  const decode = Schema.decodeUnknownSync(PrincipalSchema);
+  const encode = Schema.encodeSync(PrincipalSchema);
+  expect(decode({ ...base, subject: "owner" })).toEqual({ ...base, subject: "owner" });
+  const bare = decode(base);
+  expect(bare).toEqual(base);
+  expect(Object.keys(encode(bare))).not.toContain("subject");
+  expect(encode(decode({ ...base, subject: "owner" }))).toEqual({ ...base, subject: "owner" });
+  expect(() => decode({ ...base, subject: "Owner" })).toThrow();
 });

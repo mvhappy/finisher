@@ -1523,6 +1523,7 @@ dependencies = [
 name = "fin-plugin-api"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fin-core",
  "fin-schema-subset",
  "schemars",

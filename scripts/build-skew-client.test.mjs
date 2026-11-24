@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileS
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot } from "./gate-helpers.mjs";
+import { seamMissing } from "./build-skew-client.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./build-skew-client.mjs", import.meta.url));
 const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
@@ -168,6 +169,20 @@ test("builds_into_target_subdir_only", () => {
   assert.equal(git(root, "status", "--porcelain"), "");
 });
 
+test("a hook's GIT_DIR / GIT_INDEX_FILE do not redirect the parent's git calls", () => {
+  const { root, old } = repo();
+  const other = repo().root;
+  const e = env({ GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git/index"), GIT_WORK_TREE: other });
+  const r = run(root, e);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(worktrees(root).length, 2);
+  assert.equal(worktrees(other).length, 1);
+  assert.ok(existsSync(join(e.target, "skew-client", old, "built.json")));
+  const clean = run(root, e, "--clean");
+  assert.equal(clean.code, 0, clean.out);
+  assert.equal(worktrees(root).length, 1);
+});
+
 test("the default profile dirs and a target inside the checkout are refused", () => {
   const { root } = repo();
   const cases = [
@@ -285,4 +300,42 @@ test("too little free disk refuses before building", () => {
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /SKEW_BUILD_DISK: /);
   assert.deepEqual(logLines(e), []);
+});
+
+test("a .js seam is checked by import: a comment, an alias or a call line is not an export", async () => {
+  const seam = { "w.js": ["Session", "Session.fromSnapshot", "Session.stateHash"] };
+  const cases = {
+    // The class only inside a comment and a template string.
+    comment: "// export class Session { static fromSnapshot() {} stateHash() {} }\nexport const t = `export class Session { stateHash() {} }`;\n",
+    // `Session` exported under another class's name.
+    alias: "class Session {\n  static fromSnapshot() {}\n  stateHash() {}\n}\nclass Other {}\nexport { Other as Session };\n",
+    // `stateHash(` only as a call line inside another method.
+    call: "export class Session {\n  static fromSnapshot() {}\n  apply(tx) {\n    stateHash(tx);\n  }\n}\nfunction stateHash() {}\n",
+  };
+  const want = {
+    comment: ["w.js: Session", "w.js: Session.fromSnapshot", "w.js: Session.stateHash"],
+    alias: ["w.js: Session.fromSnapshot", "w.js: Session.stateHash"],
+    call: ["w.js: Session.stateHash"],
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    const src = fixtureRoot({ "w.js": text });
+    assert.deepEqual(await seamMissing(src, seam), want[name], name);
+  }
+});
+
+test("a .js seam finds getters and statics without running them; a .ts seam keeps the text check", async () => {
+  const src = fixtureRoot({
+    // A wasm-bindgen getter that would throw on the bare prototype, and a module that throws on
+    // import is reported, not crashed on.
+    "w.js": "export class Session {\n  static fromSnapshot() {}\n  get rev() { throw new Error('no init'); }\n  stateHash() {}\n}\n",
+    "bad.js": "throw new Error('boom');\n",
+    "i.ts": "export interface PreviewRpc {\n  call(): void;\n}\n",
+  });
+  const missing = await seamMissing(src, {
+    "w.js": ["Session", "Session.fromSnapshot", "Session.rev", "Session.stateHash"],
+    "bad.js": ["X"],
+    "i.ts": ["PreviewRpc", "Missing"],
+    "gone.js": ["Y"],
+  });
+  assert.deepEqual(missing, ["bad.js: X (import failed: boom)", "i.ts: Missing", "gone.js: Y (file missing)"]);
 });
