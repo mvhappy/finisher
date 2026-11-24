@@ -183,6 +183,7 @@ impl Tree {
             std::fs::create_dir_all(project.join(d)).unwrap();
         }
         std::fs::write(project.join("finisher.project.json"), "{}").unwrap();
+        std::fs::write(project.join("finisher.remembered.json"), "{}").unwrap();
         Tree {
             _tmp: tmp,
             root,
@@ -541,6 +542,16 @@ fn protected_roots_are_refused_before_the_log() {
         (
             grant(
                 &t.project.join("finisher.project.json"),
+                SID_A,
+                MODIFY,
+                "session:s1",
+            ),
+            "PATH_NOT_ALLOWED",
+        ),
+        // A project's remembered rules (#678).
+        (
+            grant(
+                &t.project.join("finisher.remembered.json"),
                 SID_A,
                 MODIFY,
                 "session:s1",
