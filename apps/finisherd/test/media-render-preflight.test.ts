@@ -315,6 +315,35 @@ describe("layer verdicts before export moves onto Pictures (Task 19)", () => {
       ["n1", "cap1", "g1", "i1"].map((item, i) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", kind: ["nested", "caption", "graphic", "image"][i] } })),
     );
   });
+
+  test("a generator item is LAYER_UNAVAILABLE {reason: notYet} (arch D47: no source until 8H)", () => {
+    const refs: RangeRefs = { assets: [], fonts: [], unmeasured: [], items: [{ item: "gen1", kind: "generator", assets: [] }] };
+    expect(layerFacts(refs)).toEqual([{ code: "LAYER_UNAVAILABLE", item: "gen1", details: { reason: "notYet", kind: "generator" } }]);
+  });
+
+  test("both sides of each listed transition are LAYER_UNAVAILABLE {reason: notYet, transition, transitionKind}, an audio track's too", () => {
+    const refs: RangeRefs = {
+      assets: ["a1"],
+      fonts: [],
+      unmeasured: [],
+      items: [
+        { item: "c1", kind: "clip", assets: ["a1"] },
+        { item: "c2", kind: "clip", assets: ["a1"] },
+        { item: "s1", kind: "clip", assets: ["a1"] },
+        { item: "s2", kind: "clip", assets: ["a1"] },
+      ],
+      transitions: [
+        { id: "tr1", between: ["c1", "c2"], kind: "@acme/fx:wipe" },
+        { id: "tr2", between: ["s1", "s2"], kind: "@acme/fx:swoosh" },
+      ],
+    };
+    const side = (item: string, transition: string, transitionKind: string) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", transition, transitionKind } });
+    expect(layerFacts(refs)).toEqual([side("c1", "tr1", "@acme/fx:wipe"), side("c2", "tr1", "@acme/fx:wipe"), side("s1", "tr2", "@acme/fx:swoosh"), side("s2", "tr2", "@acme/fx:swoosh")]);
+  });
+
+  test("a range without transitions (an older engine's refs) has no transition facts", () => {
+    expect(layerFacts({ assets: [], fonts: [], unmeasured: [], items: [] })).toEqual([]);
+  });
 });
 
 describe("templates", () => {
