@@ -180,6 +180,22 @@
     "reason": "Resolves an absolute media or font original (the user's file wherever it is, host links such as macOS /var included); the file is then opened through fin_library::open_for_read and its fingerprint or SHA-256 checked through that handle. Never a library path."
   },
   {
+    "path": "crates/fin-node/src/media/materialise.rs",
+    "reason": "The local materialiser (#327) stats the media cache's entry directories and the server's font cache, and reads an entry's own meta.json (the host's folders), never a library path; originals and font files go through fin-library's opener."
+  },
+  {
+    "path": "crates/fin-node/src/media/materialise_tests.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-workers/src/media/bound_tests.rs",
+    "reason": "Tests build and inspect temporary job directories by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-workers/src/media/sources_tests.rs",
+    "reason": "Canonicalises the temporary directory a missing proxy entry is named under; never a library path."
+  },
+  {
     "path": "crates/fin-node/tests/media_cache.rs",
     "reason": "Tests build and inspect temporary cache trees by path; none is a library reader."
   },

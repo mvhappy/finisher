@@ -379,13 +379,13 @@ fn bind_local(
             .remove(&input.name)
             .ok_or_else(|| unbound(&input.name))?;
         let place = place_of(bound)?;
-        let fits = match (&place, input.name.scheme()) {
-            (Place::Absent(_), _) => true,
-            (Place::File(_), Scheme::Asset | Scheme::Font) => true,
-            (Place::Dir(_), Scheme::Cache | Scheme::Fonts) => true,
-            (Place::Library { .. }, Scheme::Library) => true,
-            _ => false,
-        };
+        let fits = matches!(
+            (&place, input.name.scheme()),
+            (Place::Absent(_), _)
+                | (Place::File(_), Scheme::Asset | Scheme::Font)
+                | (Place::Dir(_), Scheme::Cache | Scheme::Fonts)
+                | (Place::Library { .. }, Scheme::Library)
+        );
         if !fits {
             return Err(invalid(
                 BINDING_FILE,

@@ -1,4 +1,6 @@
 //! `sources.rs`'s unit tests.
+// Canonicalises a temporary directory (`scripts/clippy-allow.json`).
+#![allow(clippy::disallowed_methods)]
 
 use super::*;
 use crate::media::bound::Inputs;

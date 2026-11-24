@@ -23,7 +23,7 @@ mod read;
 mod state;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fin_media::backend::VendorClass;
 use fin_media::cache::{CacheKey, EntryFile, EntryMeta, KeyInput, PROXY_540, PROXY_1080, Recipe};
@@ -125,7 +125,10 @@ fn the_1080_entry_is_listed_with_its_directory_and_pinned_for_the_job() {
         (p.tier, p.codec, p.key.as_str()),
         (ProxyTier::Preview, ProxyCodec::Av1, key.as_str())
     );
-    let dir = Path::new(&p.dir);
+    // Named, not placed (#327): the materialiser binds `cache:<key>` under the cache's root.
+    assert_eq!(p.input.as_str(), format!("cache:{key}"));
+    let dir = c.entry_dir(&fin_media::cache::CacheKey::parse(&key).unwrap());
+    let dir = dir.as_path();
     assert!(dir.is_absolute());
     assert_eq!(dir.file_name().unwrap().to_str().unwrap(), key);
     assert_eq!(

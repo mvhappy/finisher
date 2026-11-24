@@ -129,6 +129,10 @@ fn main() {
         g.subschema_for::<fin_media::jobs::TestMatteProducerResult>();
         g.subschema_for::<fin_media::jobs::JobSnapshot>();
         g.subschema_for::<fin_media::jobs::RenderManifest>();
+        // A media job's inputs by name and their binding (#327).
+        g.subschema_for::<fin_media::jobs::JobInputs>();
+        g.subschema_for::<fin_media::jobs::InputBinding>();
+        g.subschema_for::<fin_media::jobs::PcmRef>();
         // The media cache (6B-1 Task 13): `meta.json`, the key input, `media.cache.status|gc`.
         g.subschema_for::<fin_media::cache::EntryMeta>();
         g.subschema_for::<fin_media::cache::KeyInput>();

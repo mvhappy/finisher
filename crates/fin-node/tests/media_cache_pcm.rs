@@ -23,7 +23,7 @@ mod read;
 mod state;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fin_media::backend::VendorClass;
 use fin_media::cache::{CacheKey, EntryFile, EntryMeta, KeyInput};
@@ -134,17 +134,13 @@ fn the_pcm48_entry_is_listed_with_its_files_and_pinned_for_the_job() {
         found.keys().map(String::as_str).collect::<Vec<_>>(),
         ["fp1"]
     );
-    let (entry, files) = &found["fp1"];
+    let entry = &found["fp1"];
     assert_eq!(entry.key, key);
-    let dir = Path::new(&entry.dir);
+    // Named, not placed (#327): the materialiser binds `cache:<key>` under the cache's root.
+    assert_eq!(entry.input.as_str(), format!("cache:{key}"));
+    let dir = c.entry_dir(&fin_media::cache::CacheKey::parse(&key).unwrap());
     assert!(dir.is_absolute() && dir.join("meta.json").is_file());
-    assert_eq!(
-        files,
-        &[
-            dir.join("meta.json").to_string_lossy().into_owned(),
-            dir.join(chunk_name(0)).to_string_lossy().into_owned()
-        ]
-    );
+    assert!(dir.join(chunk_name(0)).is_file());
     assert_eq!(c.pins_of(&key).unwrap(), ["job:j1"]);
     assert!(c.pins_of(&older).unwrap().is_empty());
     assert!(c.pins_of(&other).unwrap().is_empty());

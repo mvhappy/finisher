@@ -6,10 +6,10 @@ Stack: one branch, one commit per task; only the top merges into sp4c-edit-bread
 Status:
 - Task 2 (fin-media types: InputName, JobInputs, InputBinding, manifest v2): done.
 - Task 3 (fin-workers opens by name, `bound.rs`, replay binds from the job dir): done.
-- Task 4 (fin-node: portable manifest, `materialise.rs`, napi `materialiseMediaInputs`): open.
+- Task 4 (fin-node: portable manifest, `materialise.rs`, napi `materialiseMediaInputs`): done.
 - Task 5 (finisherd: `JobInputMaterialiser`, workerParams, no reads in extra): open.
 
-Next step: Task 4 in fin-node (the workspace does not build until it lands).
+Next step: Task 5 in finisherd (prepares no longer take roots; kinds must materialise).
 
 Blockers/questions: none.
 

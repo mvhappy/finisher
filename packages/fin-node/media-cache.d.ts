@@ -49,6 +49,8 @@ export declare class MediaCache {
   close(): Promise<void>;
   /** Where the entry `key` lives (whether or not it exists); `null` for a malformed key. */
   entryDir(key: string): string | null;
+  /** The cache's root: entry `k` is `<root>/<k[0..2]>/<k>` (#327: what the materialiser binds a `cache:<key>` input under). */
+  readonly root: string;
   /**
    * The entry, its last use set to now; `null` when there is none or its directory is gone.
    * A hit records nothing else: a consumer (6B-1 Tasks 14–17) then calls `serve(key, projects)`
@@ -88,18 +90,19 @@ export declare class MediaCache {
   readFile(key: string, file: string, offset: number, len: number): Promise<Buffer | null>;
   /**
    * Lists, in the job's `in/manifest.json` (`inDir`, written by `prepareMediaJob`), the `1080`
-   * proxy of each asset's fingerprint the index holds (`ManifestAsset.proxies`: tier, key,
-   * absolute directory, codec), pinned for `holder` (`job:<id>`; release it when the job
-   * ends). Each listed entry is a hit: it now serves `projects` (the job's, as `serve`), so they
-   * reach it and pin it while open. Resolves to the files a worker reads from those entries (absolute, for the job's
-   * `reads`): none when no asset has a proxy, and then the manifest is left as it is.
+   * proxy of each asset's fingerprint the index holds (`ManifestAsset.proxies`: tier, key, its
+   * input `cache:<key>`, codec; each input added to `in/inputs.json`), pinned for `holder`
+   * (`job:<id>`; release it when the job ends). Each listed entry is a hit: it now serves
+   * `projects` (the job's, as `serve`), so they reach it and pin it while open. Resolves to the
+   * inputs added (the materialiser binds them under `root`): none when no asset has a proxy,
+   * and then the manifest is left as it is.
    */
   attachProxies(inDir: string, holder: string, projects: ReadonlyArray<string>): Promise<string[]>;
   /**
-   * 6C Task 21: fills the `pcm` of the job's `in/manifest.json` (by asset id: `{key, dir}`) with the
-   * current `pcm48` entry of each asset's fingerprint, pinned for `holder` (`job:<id>`; release it
-   * when the job ends) and serving `projects`. Resolves to the files a worker reads from those
-   * entries (absolute, for the job's `reads`): none when no asset has one.
+   * 6C Task 21: fills the `pcm` of the job's `in/manifest.json` (by asset id: `{key, input}`) with
+   * the current `pcm48` entry of each asset's fingerprint (its input added to `in/inputs.json`),
+   * pinned for `holder` (`job:<id>`; release it when the job ends) and serving `projects`.
+   * Resolves to the inputs added: none when no asset has one.
    */
   attachPcm(inDir: string, holder: string, projects: ReadonlyArray<string>): Promise<string[]>;
   /**

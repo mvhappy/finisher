@@ -61,7 +61,7 @@ fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
             asset: asset.into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            input: InputName::asset(&asset).unwrap(),
+            input: InputName::asset(asset).unwrap(),
             proxies: Vec::new(),
         }],
         fonts: ManifestFonts::default(),
@@ -70,7 +70,7 @@ fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
     write_manifest(
         &job,
         &m,
-        &binding([(InputName::asset(&asset).unwrap(), bound_file(path))]),
+        &binding([(InputName::asset(asset).unwrap(), bound_file(path))]),
     );
     job
 }

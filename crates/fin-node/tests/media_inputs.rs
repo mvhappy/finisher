@@ -12,8 +12,11 @@
 
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+mod inputs_view;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[path = "../src/media/materialise.rs"]
+mod materialise;
 #[path = "../src/media/roots.rs"]
 mod roots;
 
@@ -57,36 +60,45 @@ mod tests {
         }
     }
 
-    /// [`super::inputs::manifest_original`] of schema 8's stored path (a `legacy` location).
+    use super::inputs_view::{Manifest, source_files, view};
+
+    /// [`super::materialise::original_here`] of schema 8's stored path (a `legacy` location),
+    /// as `(file, refusal)`.
     fn manifest_original(
         dir: &std::path::Path,
         stored: &str,
         fingerprint: &str,
-    ) -> (Option<fin_media::jobs::OriginalFile>, Option<String>) {
+    ) -> (Option<fin_media::jobs::BoundFile>, Option<String>) {
         let roots = Roots::project_only(dir);
-        super::inputs::manifest_original(&roots, &AssetLocation::legacy(stored), fingerprint)
+        let loc = AssetLocation::legacy(stored);
+        match super::materialise::original_here(&roots, &loc, fingerprint) {
+            Ok(f) => (Some(f), None),
+            Err(why) => (None, why.map(str::to_owned)),
+        }
     }
 
-    /// [`super::inputs::build_manifest`] with the project folder alone mapped.
+    /// [`super::inputs::build_manifest`], bound with the project folder alone mapped.
     fn build_manifest(
         p: &fin_core::Project,
         dir: &std::path::Path,
         plans: &[FramePlan],
         font_cache: Option<&std::path::Path>,
-    ) -> fin_media::jobs::RenderManifest {
-        super::inputs::build_manifest(p, &Roots::project_only(dir), plans, font_cache)
+    ) -> Manifest {
+        let built = super::inputs::build_manifest(p, plans, font_cache.is_some()).unwrap();
+        view(&built, &Roots::project_only(dir), font_cache)
     }
 
-    /// [`super::inputs::build_manifest_for`] with the project folder alone mapped.
+    /// [`super::inputs::build_manifest_for`], bound with the project folder alone mapped.
     fn build_manifest_for(
         p: &fin_core::Project,
         dir: &std::path::Path,
         assets: &std::collections::BTreeSet<String>,
         fonts: &std::collections::BTreeSet<String>,
         font_cache: Option<&std::path::Path>,
-    ) -> fin_media::jobs::RenderManifest {
-        let roots = Roots::project_only(dir);
-        super::inputs::build_manifest_for(p, &roots, assets, fonts, font_cache)
+    ) -> Manifest {
+        let built =
+            super::inputs::build_manifest_for(p, assets, fonts, font_cache.is_some()).unwrap();
+        view(&built, &Roots::project_only(dir), font_cache)
     }
 
     fn plan(layers: Vec<Layer>) -> FramePlan {
@@ -395,19 +407,19 @@ mod tests {
     }
 
     /// `(asset, granted, refused)` of each asset a manifest lists.
-    fn verdicts(m: &fin_media::jobs::RenderManifest) -> Vec<(String, bool, Option<String>)> {
+    fn verdicts(m: &Manifest) -> Vec<(String, bool, Option<String>)> {
         m.assets
             .iter()
             .map(|a| (a.asset.clone(), a.original.is_some(), a.refused.clone()))
             .collect()
     }
 
-    fn look(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+    fn look(p: &fin_core::Project, dir: &std::path::Path) -> Manifest {
         let layers = p.assets.keys().map(|id| layer(Some(id))).collect();
         build_manifest(p, dir, &[plan(layers)], None)
     }
 
-    fn render(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+    fn render(p: &fin_core::Project, dir: &std::path::Path) -> Manifest {
         let ids = p.assets.keys().cloned().collect();
         let fonts = p
             .assets

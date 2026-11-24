@@ -1,46 +1,31 @@
-//! The pure parts of a media job's inputs (plan 6A Task 12): the plan hashes, the assets the
-//! plans reference, the manifest and the atomic writes. Nothing here touches the store or
-//! napi, so the unit tests below run natively.
+//! The pure parts of a media job's inputs (plan 6A Task 12; #327): the plan hashes, the assets
+//! the plans reference, the manifest and the input list, and the atomic writes. Nothing here
+//! touches the store, the file system's originals or napi, so the unit tests below run natively.
 //!
 //! - **Plan samples** (Decision 4): [`plan_hash`] is the worker's `plan_hash` (BLAKE3 of the
 //!   plan's compact JSON); `evalFrame` answers the same bytes.
-//! - **The manifest** lists the assets the plans reference and no others. `original` is the
-//!   file the asset's location leads to under this server's roots ([`super::roots::find`],
-//!   then [`super::locate`]) with the facts the worker's
-//!   opener checks (size, mtime, file id), or `null` when no regular file is there (Decision 5)
-//!   or when the host refuses it (`refused`, never granted): a path climbing out of the project
-//!   (`escapes`), a link that leads nowhere (`link`), a directory whose listing is not local
-//!   (`cloudOnly`: the worker treats it as gone, so a look may use its proxy, owner answer 4),
-//!   a library or linked folder this server has no folder for (`unmapped`), or a file reached by
-//!   resolving links (a `legacy` absolute path, or a relative one through a linked folder) or
-//!   below a library or linked folder whose fingerprint, read through the opened handle with
-//!   the algorithm its tag names, is not the model's or which is empty (`changed`: a crafted
-//!   project cannot forge the fingerprint of a file it has not read). Those facts are the handle's (the opener checks them against it), serialised as
-//!   [`fin_library::Expect`] so the encodings are the opener's.
-//! - **Font files** are a face the job may use (a pinned face for a look, the range's faces for
-//!   a render) found the same way whose bytes hash to the face's SHA-256 (`font_file`): the
-//!   worker is granted nothing else from a font asset.
+//! - **The manifest** lists the assets the plans reference and no others, each naming its
+//!   original as an input (`asset:<id>`), and the font files of the faces the job may use (a
+//!   pinned face for a look, the range's faces for a render), one `font:<assetId>` per asset
+//!   that pins the face. **The input list** (`in/inputs.json`) carries each input's source (a
+//!   location relative to its root; a `legacy` asset only says so) and identity. Neither names a
+//!   place on this machine: `materialise.rs` binds them, from [`Built::legacy`] for a `legacy`
+//!   asset's stored string.
 //! - **Writes** go to a temporary name created exclusively and are renamed over the target, so
 //!   a half-written file is never read and a link planted at the final name is replaced, not
 //!   followed.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
 use std::path::Path;
 
-use super::locate::{CHANGED, IO, Located, deny_dataless, refusal};
-use super::roots::{Roots, find};
-
 use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
-use fin_core::{AssetKind, AssetLocation, CoreError, Project};
-use fin_library::types::Expect;
+use fin_core::{Asset, AssetKind, AssetRoot, CoreError, Project};
 use fin_media::jobs::{
-    FontFileRef, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, ManifestProxy,
-    OriginalFile, RenderManifest,
+    CacheEntry, FontFileRef, InputIdentity, InputKind, InputName, InputSource, JobInput, JobInputs,
+    MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, ManifestProxy, RenderManifest,
+    portable_location,
 };
-use fin_probe::FileMeta;
 use serde::Serialize;
-use serde_json::json;
 
 /// BLAKE3 of the plan's compact JSON (plan 6A Decision 4), lowercase hex; the `media` worker
 /// computes the same.
@@ -94,99 +79,96 @@ pub fn referenced_assets(plans: &[FramePlan]) -> BTreeSet<String> {
     out
 }
 
-/// `found`'s file through the library's opener: from its root by its chain, no link followed,
-/// the handle's identity checked against `expect`, a placeholder never hydrated.
-fn open(found: &Located, expect: &Expect) -> Result<File, Option<&'static str>> {
-    fin_library::open_for_read(&found.root, &found.rel, expect, false).map_err(|e| refusal(&e))
+/// A manifest, the input list it names, and the stored strings of its `legacy` assets by
+/// asset id (host-only: `materialise.rs` binds them; neither document carries them).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Built {
+    pub manifest: RenderManifest,
+    pub inputs: JobInputs,
+    pub legacy: BTreeMap<String, String>,
 }
 
-/// `path` with `expect` as a manifest carries it: `Expect`'s own serde form holds the encodings
-/// (`mtimeNs` decimal, `fileId` base64); the device is the host's check, not the worker's (it
-/// opens the file from its own folder).
-fn wire(path: &Path, expect: &Expect) -> Option<OriginalFile> {
-    let mut wire = serde_json::to_value(expect).ok()?;
-    wire["path"] = json!(path.to_str()?);
-    wire.as_object_mut()?.remove("dev");
-    serde_json::from_value(wire).ok()
+/// The input of asset `a`'s file (an original, or a font file with its pinned `sha256`), and its
+/// stored string when its location is `legacy`.
+fn input_of(a: &Asset, font: Option<&str>) -> Result<(JobInput, Option<String>), CoreError> {
+    let (location, legacy) = portable_location(&a.location);
+    let (name, source) = match font {
+        None => (
+            InputName::asset(&a.id)?,
+            InputSource::Asset {
+                asset: a.id.clone(),
+                location,
+                legacy,
+            },
+        ),
+        Some(sha) => (
+            InputName::font(&a.id)?,
+            InputSource::Font {
+                asset: a.id.clone(),
+                location,
+                legacy,
+                sha256: sha.to_owned(),
+            },
+        ),
+    };
+    let input = JobInput {
+        name,
+        kind: InputKind::File,
+        source,
+        identity: Some(InputIdentity {
+            fingerprint: a.fingerprint.clone(),
+            content_hash: a.content_hash.clone(),
+            size: None,
+        }),
+    };
+    let stored = (a.location.root == AssetRoot::Legacy).then(|| a.location.path.clone());
+    Ok((input, stored))
 }
 
-/// The original of an asset at `location` under `roots` with the model's `fingerprint`, as a
-/// manifest lists it: `(original, refused)` (module docs; `(None, None)` when no regular file is
-/// there). Look, listen, render and every asset job take their originals from here.
-pub fn manifest_original(
-    roots: &Roots,
-    location: &AssetLocation,
-    fingerprint: &str,
-) -> (Option<OriginalFile>, Option<String>) {
-    match granted(roots, location, fingerprint) {
-        Ok(file) => (Some(file), None),
-        Err(why) => (None, why.map(str::to_owned)),
+/// `asset`'s original as a manifest names it, its input, and its stored `legacy` string.
+pub fn asset_input(a: &Asset) -> Result<(ManifestAsset, JobInput, Option<String>), CoreError> {
+    let (input, stored) = input_of(a, None)?;
+    let m = ManifestAsset {
+        asset: a.id.clone(),
+        kind: a.kind,
+        fingerprint: a.fingerprint.clone(),
+        input: input.name.clone(),
+        proxies: Vec::new(),
+    };
+    Ok((m, input, stored))
+}
+
+/// The font cache's input (`fonts`).
+pub fn fonts_input() -> JobInput {
+    JobInput {
+        name: InputName::fonts(),
+        kind: InputKind::Dir,
+        source: InputSource::Fonts {},
+        identity: None,
     }
 }
 
-fn granted(
-    roots: &Roots,
-    location: &AssetLocation,
-    fingerprint: &str,
-) -> Result<OriginalFile, Option<&'static str>> {
-    deny_dataless().map_err(|_| Some(IO))?;
-    let found = find(roots, location)?;
-    let expect = found.expect().ok_or(None)?;
-    if found.verify {
-        // Reached by resolving links, or below a folder that is not the project's: a crafted
-        // project could name any file the server can read, but only one whose bytes it has read
-        // carries its fingerprint (renders already require the match: plan 6E Task 7a). An
-        // empty file's is its size (and for `fp1` its mtime) alone.
-        if expect.size == 0 {
-            return Err(Some(CHANGED));
-        }
-        let mut file = open(&found, &expect)?;
-        let meta = file.metadata().map_err(|_| Some(CHANGED))?;
-        // By the algorithm the stored value's tag names (`fp1` for a `legacy` asset).
-        let same = fin_probe::fingerprint_matches(fingerprint, &mut file, FileMeta::of(&meta));
-        if !same.unwrap_or(false) {
-            return Err(Some(CHANGED));
-        }
-    }
-    wire(&found.path, &expect).ok_or(None)
-}
-
-/// The file of font asset `a` as the manifest lists it, or `None`: [`find`] refuses its
-/// location or finds no regular file (a cloud placeholder is never read), it is over
-/// `fin_fonts::MAX_FILE_SIZE`, or its bytes are not the face its asset pins (`sha256`). A font
-/// asset's path is the project's to say, so without this check a crafted project could name any
-/// file the server can read with a cached face's sha256 and have the cold worker granted it.
-/// The bytes are read through the opener with the facts the manifest carries, so the worker's
-/// open finds the file that was hashed. A face left out is one the worker cannot use: its
-/// captions are unmeasured there, as a look reports a face whose bytes are missing.
-fn font_file(roots: &Roots, location: &AssetLocation, sha256: &str) -> Option<OriginalFile> {
-    use std::io::Read;
-    deny_dataless().ok()?;
-    let found = find(roots, location).ok()?;
-    let expect = found.expect()?;
-    if expect.size == 0 || expect.size > fin_fonts::MAX_FILE_SIZE {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    open(&found, &expect)
-        .ok()?
-        .take(fin_fonts::MAX_FILE_SIZE + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let ok = bytes.len() as u64 == expect.size && fin_fonts::sha256_hex(&bytes) == sha256;
-    ok.then(|| wire(&found.path, &expect)).flatten()
+/// A media-cache entry's input (`cache:<key>`).
+pub fn cache_input(key: &str, entry: CacheEntry) -> Result<JobInput, CoreError> {
+    Ok(JobInput {
+        name: InputName::cache(key)?,
+        kind: InputKind::Dir,
+        source: InputSource::Cache {
+            key: key.to_owned(),
+            entry,
+        },
+        identity: None,
+    })
 }
 
 /// The manifest for `plans` over `project` (spec §4.2): the referenced assets, once each in id
 /// order, and the files of the faces the project pins (every face a caption can ask for, its
-/// fallbacks included), each checked by `font_file`. `roots`: where locations lead on this
-/// server; `font_cache` is the server's font cache root.
+/// fallbacks included). `font_cache`: the job reads the server's font cache.
 pub fn build_manifest(
     project: &Project,
-    roots: &Roots,
     plans: &[FramePlan],
-    font_cache: Option<&Path>,
-) -> RenderManifest {
+    font_cache: bool,
+) -> Result<Built, CoreError> {
     let pinned: BTreeSet<&str> = project
         .fonts
         .pins
@@ -195,7 +177,6 @@ pub fn build_manifest(
         .collect();
     manifest_of(
         project,
-        roots,
         &referenced_assets(plans),
         |sha| pinned.contains(sha),
         font_cache,
@@ -203,149 +184,133 @@ pub fn build_manifest(
 }
 
 /// The manifest of a render over a whole range (plan 6E Decision 8): exactly `assets` (what
-/// `eval::range::references` found, not what sampled plans show), once each in id order, an
-/// asset whose original is not a regular file listed with `original: null` (never dropped), and
-/// the font files of the faces in `fonts` (their SHA-256s). It never lists a proxy: a render
-/// reads originals only (owner answer 4).
+/// `eval::range::references` found, not what sampled plans show), once each in id order (one
+/// whose original is not here is bound absent, never dropped), and the font files of the faces
+/// in `fonts` (their SHA-256s). It never lists a proxy: a render reads originals only (owner
+/// answer 4).
 pub fn build_manifest_for(
     project: &Project,
-    roots: &Roots,
     assets: &BTreeSet<String>,
     fonts: &BTreeSet<String>,
-    font_cache: Option<&Path>,
-) -> RenderManifest {
-    manifest_of(
-        project,
-        roots,
-        assets,
-        |sha| fonts.contains(sha),
-        font_cache,
-    )
+    font_cache: bool,
+) -> Result<Built, CoreError> {
+    manifest_of(project, assets, |sha| fonts.contains(sha), font_cache)
 }
 
 fn manifest_of(
     project: &Project,
-    roots: &Roots,
     ids: &BTreeSet<String>,
     font: impl Fn(&str) -> bool,
-    font_cache: Option<&Path>,
-) -> RenderManifest {
-    let assets = ids
-        .iter()
-        .filter_map(|id| {
-            let a = project.assets.get(id)?;
-            let (original, refused) = manifest_original(roots, &a.location, &a.fingerprint);
-            Some(ManifestAsset {
-                asset: id.clone(),
-                kind: a.kind,
-                fingerprint: a.fingerprint.clone(),
-                original,
-                proxies: Vec::new(),
-                refused,
-            })
-        })
-        .collect();
-    let mut files: Vec<FontFileRef> = project
+    font_cache: bool,
+) -> Result<Built, CoreError> {
+    let mut inputs = Vec::new();
+    let mut legacy = BTreeMap::new();
+    let mut assets = Vec::new();
+    for a in ids.iter().filter_map(|id| project.assets.get(id)) {
+        let (m, input, stored) = asset_input(a)?;
+        assets.push(m);
+        inputs.push(input);
+        legacy.extend(stored.map(|s| (a.id.clone(), s)));
+    }
+    // Every font asset that pins a face the job may use: several may pin one face, and the
+    // worker tries each (the binding leaves out one whose bytes are not the face).
+    let mut files = Vec::new();
+    for a in project
         .assets
         .values()
         .filter(|a| a.kind == AssetKind::Font)
-        .filter_map(|a| {
-            let sha256 = &a.font.as_ref()?.sha256;
-            if !font(sha256) {
-                return None;
-            }
-            Some(FontFileRef {
-                sha256: sha256.clone(),
-                original: font_file(roots, &a.location, sha256)?,
-            })
-        })
-        .collect();
-    files.sort_by(|a, b| (&a.sha256, &a.original.path).cmp(&(&b.sha256, &b.original.path)));
-    RenderManifest {
-        version: MANIFEST_VERSION,
-        assets,
-        fonts: ManifestFonts {
-            cache: font_cache.and_then(|p| p.to_str()).map(str::to_owned),
-            files,
-        },
-        pcm: Default::default(),
+    {
+        let Some(sha256) = a.font.as_ref().map(|f| &f.sha256) else {
+            continue;
+        };
+        if !font(sha256) {
+            continue;
+        }
+        let (input, stored) = input_of(a, Some(sha256))?;
+        files.push(FontFileRef {
+            sha256: sha256.clone(),
+            input: input.name.clone(),
+        });
+        inputs.push(input);
+        legacy.extend(stored.map(|s| (a.id.clone(), s)));
     }
-}
-
-/// The files a worker opens from `manifest` (the assets' originals and the font files), sorted,
-/// once each: the job's `sources`, which the kind grants.
-pub fn source_files(manifest: &RenderManifest) -> Vec<String> {
-    let mut out: Vec<String> = manifest
-        .assets
-        .iter()
-        .filter_map(|a| a.original.as_ref().map(|o| o.path.clone()))
-        .chain(manifest.fonts.files.iter().map(|f| f.original.path.clone()))
-        .collect();
-    out.sort();
-    out.dedup();
-    out
+    files.sort_by(|a, b| (&a.sha256, &a.input).cmp(&(&b.sha256, &b.input)));
+    if font_cache {
+        inputs.push(fonts_input());
+    }
+    Ok(Built {
+        manifest: RenderManifest {
+            version: MANIFEST_VERSION,
+            assets,
+            fonts: ManifestFonts {
+                cache_input: font_cache.then(InputName::fonts),
+                files,
+            },
+            pcm: Default::default(),
+        },
+        inputs: JobInputs::new(inputs),
+        legacy,
+    })
 }
 
 /// `manifest` with each asset's `proxies` set from `found` (by fingerprint; an asset with no
-/// entry there keeps none).
-pub fn with_proxies(manifest: &mut RenderManifest, found: &BTreeMap<String, Vec<ManifestProxy>>) {
+/// entry there keeps none), and each listed entry's input added to `inputs`.
+pub fn with_proxies(
+    manifest: &mut RenderManifest,
+    inputs: &mut JobInputs,
+    found: &BTreeMap<String, Vec<ManifestProxy>>,
+) -> Result<(), CoreError> {
     for a in &mut manifest.assets {
         a.proxies = found.get(&a.fingerprint).cloned().unwrap_or_default();
+        for p in &a.proxies {
+            inputs.add(cache_input(&p.key, CacheEntry::Proxy)?);
+        }
     }
+    Ok(())
 }
 
 /// `manifest`'s `pcm` set from `found` (by fingerprint: each asset whose fingerprint has an
-/// entry), and the files a worker reads from those entries (absolute, sorted, once each).
+/// entry), and each entry's input added to `inputs`.
 pub fn with_pcm(
     manifest: &mut RenderManifest,
-    found: &BTreeMap<String, (ManifestPcm, Vec<String>)>,
-) -> Vec<String> {
+    inputs: &mut JobInputs,
+    found: &BTreeMap<String, ManifestPcm>,
+) -> Result<(), CoreError> {
     manifest.pcm.clear();
-    let mut files = Vec::new();
     for a in &manifest.assets {
-        if let Some((entry, f)) = found.get(&a.fingerprint) {
+        if let Some(entry) = found.get(&a.fingerprint) {
             manifest.pcm.insert(a.asset.clone(), entry.clone());
-            files.extend(f.iter().cloned());
+            inputs.add(cache_input(&entry.key, CacheEntry::Pcm48)?);
         }
     }
-    files.sort();
-    files.dedup();
-    files
+    Ok(())
 }
 
-/// The files a worker reads from the proxy entries `manifest` lists (absolute, sorted, once
-/// each): the job's `reads`.
-pub fn proxy_files(manifest: &RenderManifest) -> Vec<String> {
-    let mut out: Vec<String> = manifest
-        .assets
-        .iter()
-        .flat_map(|a| &a.proxies)
-        .flat_map(|p| {
-            ["proxy.mp4", "table.bin", "meta.json"]
-                .map(|f| Path::new(&p.dir).join(f).to_string_lossy().into_owned())
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
+/// The job's `dir/inputs.json`, read as [`read_manifest`] reads.
+pub fn read_inputs(dir: &Path) -> Result<JobInputs, CoreError> {
+    read_in(dir, "inputs.json")
 }
 
 /// The job's `dir/manifest.json`, read as `write_json` writes: through `fin_shm`'s checked
 /// open, below the job directory with the host's own links above it resolved.
 pub fn read_manifest(dir: &Path) -> Result<RenderManifest, CoreError> {
+    read_in(dir, "manifest.json")
+}
+
+fn read_in<T: serde::de::DeserializeOwned>(dir: &Path, name: &str) -> Result<T, CoreError> {
     use std::io::Read;
     let dir = match (dir.parent(), dir.file_name()) {
         (Some(job), Some(last)) => fin_shm::JobDir::resolve(job)?.root.join(last),
         _ => dir.to_path_buf(),
     };
     let cap = 16 << 20;
-    let file = fin_shm::checked_open(&dir.join("manifest.json"), cap)?;
+    let file = fin_shm::checked_open(&dir.join(name), cap)?;
     let mut text = Vec::new();
     file.take(cap)
         .read_to_end(&mut text)
-        .map_err(|e| CoreError::new("IO_ERROR", format!("cannot read manifest.json: {e}")))?;
+        .map_err(|e| CoreError::new("IO_ERROR", format!("cannot read {name}: {e}")))?;
     serde_json::from_slice(&text)
-        .map_err(|e| CoreError::new("JOB_INPUT_INVALID", format!("manifest.json: {e}")))
+        .map_err(|e| CoreError::new("JOB_INPUT_INVALID", format!("{name}: {e}")))
 }
 
 /// Writes `value` as `dir/name` (compact JSON) through `fin_shm::write_input`: a temporary
@@ -364,53 +329,5 @@ pub fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fin_media::jobs::{ProxyCodec, ProxyTier};
-
-    fn asset(id: &str, fp: &str) -> ManifestAsset {
-        ManifestAsset {
-            asset: id.into(),
-            kind: AssetKind::Media,
-            fingerprint: fp.into(),
-            original: None,
-            proxies: Vec::new(),
-            refused: None,
-        }
-    }
-
-    fn proxy(dir: &str) -> ManifestProxy {
-        ManifestProxy {
-            tier: ProxyTier::Preview,
-            key: "k".repeat(64),
-            dir: dir.into(),
-            codec: ProxyCodec::Av1,
-        }
-    }
-
-    #[test]
-    fn proxies_are_set_by_fingerprint_and_their_files_listed_once() {
-        let mut m = RenderManifest {
-            version: MANIFEST_VERSION,
-            assets: vec![asset("a1", "fpA"), asset("a2", "fpB"), asset("a3", "fpA")],
-            fonts: ManifestFonts::default(),
-            pcm: Default::default(),
-        };
-        let found = BTreeMap::from([("fpA".to_string(), vec![proxy("/c/ab/key")])]);
-        with_proxies(&mut m, &found);
-        assert_eq!(m.assets[0].proxies, [proxy("/c/ab/key")]);
-        assert!(m.assets[1].proxies.is_empty());
-        assert_eq!(m.assets[2].proxies, [proxy("/c/ab/key")]);
-        assert_eq!(
-            proxy_files(&m),
-            [
-                Path::new("/c/ab/key").join("meta.json").to_str().unwrap(),
-                Path::new("/c/ab/key").join("proxy.mp4").to_str().unwrap(),
-                Path::new("/c/ab/key").join("table.bin").to_str().unwrap(),
-            ]
-        );
-        // Run again with nothing found: the manifest holds no proxies.
-        with_proxies(&mut m, &BTreeMap::new());
-        assert!(m.assets.iter().all(|a| a.proxies.is_empty()));
-    }
-}
+#[path = "inputs_tests.rs"]
+mod tests;
