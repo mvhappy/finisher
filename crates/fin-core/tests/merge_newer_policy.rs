@@ -9,7 +9,10 @@ mod common;
 
 use common::memlog::MemLog;
 use common::*;
-use fin_core::{CoreError, EffectAdd, InsertMode, Link, Op, ParamSet, ParamValue, Project};
+use fin_core::{
+    CoreError, EffectAdd, InsertMode, Interp, KeyframeRemove, KeyframeSet, Link, Op, ParamSet,
+    ParamValue, Project, TrackSet,
+};
 use serde_json::json;
 
 fn pack_effect() -> Op {
@@ -193,4 +196,73 @@ fn a_newer_record_switching_a_pack_effect_off_copies() {
     let mut log = log_with(&added.project, off, newer);
     log.pick("tx-e", "main", "bob", "p1")
         .unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+/// The track lock is judged before the spec a kind lacks (`ops::util::kind_params::kind_gate`),
+/// as `effect.add` does: a newer record editing a pack effect's or a generator's param on a
+/// track the target locked is the `TRACK_LOCKED` conflict the person can resolve, not an update
+/// to wait for (#607).
+#[test]
+fn a_newer_record_on_a_locked_track_is_a_lock_conflict() {
+    let added = apply_inside(&with_clips(&[4]), vec![pack_effect()]);
+    let fx = added.bindings["$fx"].clone();
+    let radius = format!("effects.{fx}.radius");
+    let set: Op = ParamSet {
+        item: "c1".into(),
+        path: radius.clone(),
+        value: Some(ParamValue::Number(3.0)),
+    }
+    .into();
+    // The time form: an imported record re-applies its resolved ops, where a key form's new
+    // key would name a key the target lacks.
+    let key: Op = KeyframeSet::timed(
+        "c1",
+        &radius,
+        secs(1),
+        ParamValue::Number(3.0),
+        Interp::Hold,
+    )
+    .into();
+    let keyed = apply_inside(&added.project, vec![key.clone()]);
+    let kf = keyed.project.timelines[0].tracks[0].items[0]
+        .common
+        .keyframes[&radius][0]
+        .id
+        .clone();
+    let unkey: Op = KeyframeRemove {
+        item: "c1".into(),
+        path: radius,
+        key: Some(kf),
+        at: None,
+    }
+    .into();
+    let lock: Op = TrackSet {
+        track: "t1".into(),
+        path: "lock".into(),
+        value: Some(ParamValue::Bool(true)),
+    }
+    .into();
+    for (genesis, op) in [
+        (with_clips(&[4]), pack_effect()),
+        (added.project.clone(), set),
+        (added.project, key),
+        (keyed.project, unkey),
+        (with_generator(), generator_edit()),
+    ] {
+        let mut log = log_with(&genesis, op, fin_core::SCHEMA_VERSION + 1);
+        log.commit("main", "tx-l", "ann", vec![lock.clone()]);
+        let head = log.state("main");
+        for e in [
+            log.merge("br", "main", "bob", "m1", false).unwrap_err(),
+            log.pick("tx-e", "main", "bob", "p1").unwrap_err(),
+        ] {
+            assert_eq!(e.code, "CONFLICT", "{e:?}");
+            assert_eq!(
+                e.details["conflicts"][0]["reason"],
+                json!("TRACK_LOCKED"),
+                "{e:?}"
+            );
+        }
+        assert_eq!(log.state("main"), head, "nothing copied");
+    }
 }

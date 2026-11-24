@@ -90,6 +90,8 @@ pub(crate) fn apply(
     let id = bindings.resolve(&k.item)?;
     let (ti, ci) = item_index(project, &id)?;
     let path = resolve_path(bindings, &k.path)?;
+    // The lock first, as `effect.add` (#607): see `keyframe_set::checked`.
+    check_unlocked(ti.get(project), Some(&id), bindings)?;
     kind_gate(&ti.get(project).items[ci], &path, bindings)?;
     let missing = || not_found("keyframe", &format!("{id} {path} {key}"));
     let i = ti.get(project).items[ci]
@@ -98,7 +100,6 @@ pub(crate) fn apply(
         .get(&path)
         .and_then(|list| list.iter().position(|x| x.id == key))
         .ok_or_else(missing)?;
-    check_unlocked(ti.get(project), Some(&id), bindings)?;
     let track = ti.get_mut(project);
     let track_id = track.id.clone();
     let keyframes = &mut track.items[ci].common.keyframes;
