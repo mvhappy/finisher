@@ -76,7 +76,8 @@ const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     row!("project.create", rpc!("project.create"), &["dir", "name"]),
-    row!("project.open", rpc!("project.open"), &["dir"]),
+    row!("project.open", rpc!("project.open"), &["dir", "projectId"]),
+    row!("project.list", rpc!("project.list"), NONE),
     row!("project.status", rpc!("project.status"), P),
     row!("project.takeover", rpc!("project.takeover"), P),
     row!("project.verify", rpc!("project.verify"), P),

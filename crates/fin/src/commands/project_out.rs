@@ -59,10 +59,24 @@ pub struct OpenOutput {
     pub resolved: OpenResolved,
 }
 
+/// The folder opened, or (`--id`) the project id the server opened (#341).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum OpenResolved {
+    Dir(OpenedDir),
+    Id(OpenedId),
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct OpenResolved {
+pub struct OpenedDir {
     pub dir: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenedId {
+    pub project_id: String,
 }
 
 /// `fin project status` and `fin project takeover`: the project's storage status
