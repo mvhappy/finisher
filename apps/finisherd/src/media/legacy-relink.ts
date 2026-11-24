@@ -13,8 +13,13 @@
 //   stream and length policies pass, and `sameContent` does not fire: the fingerprints differ);
 // - a file that is not found, or whose `fp1` no longer matches (6E's refresh owns a changed
 //   file), stays `legacy`; an undo of the update restores the `legacy` location (internal apply).
+// - Never over another's edit (review B4): the op is built from the asset as one snapshot holds
+//   it, and committed only while the head still holds it so (`expectRev` at a head read just
+//   before, which holds the asset unchanged). An asset edited meanwhile is skipped (`moved`) and
+//   tried again at the next open; one another relink converted meanwhile is `unchanged`.
 // - A read-only project (`OLD_LAYOUT`, or any other `readOnly` status) is never converted.
 import { open, stat } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { FinError } from "@finisher/contracts";
 import type { AssetLocation } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -22,7 +27,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { MAX_ASSET_URL_BYTES, contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
-import { HASH_AUTHOR } from "./hash-fill.ts";
+import { HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
 import { asLocation, locationPath, type Roots, rootsOfProject } from "./roots.ts";
 
 /** The fields of an asset `asset.update` carries over (its probe's). */
@@ -39,7 +44,7 @@ export interface LegacyRelinkDeps {
 export type RelinkOutcome =
   | { readonly asset: string; readonly relinked: true; readonly location: AssetLocation; readonly fingerprint: string; readonly rev: number; readonly txId: string }
   | { readonly asset: string; readonly unchanged: true }
-  | { readonly asset: string; readonly skipped: "missing" | "changed" | "noRoot" };
+  | { readonly asset: string; readonly skipped: "missing" | "changed" | "noRoot" | "moved" };
 
 interface AssetJson {
   readonly kind?: string;
@@ -118,7 +123,9 @@ export class LegacyRelink {
    * `asset.relink`: converts `asset` of `branch` now. `ASSET_NOT_FOUND`; `ORIGINALS_MISSING` when
    * its file is not where schema 8 found it; `ASSET_CHANGED` when the file there is not the one
    * its `fp1` names (`fin asset update` points it at a file); `unchanged: true` for an asset that
-   * is not `legacy`; `PROJECT_READ_ONLY` for a read-only project.
+   * is not `legacy` (also one another relink converted meanwhile); `CONFLICT {reason:
+   * "assetEdited"}` when another edit of the asset landed meanwhile; `PROJECT_READ_ONLY` for a
+   * read-only project.
    */
   relink(projectId: string, branch: string, asset: string): Effect.Effect<RelinkOutcome, FinError> {
     return Effect.tryPromise({
@@ -130,6 +137,7 @@ export class LegacyRelink {
         const [r] = await this.branch(projectId, branch, asset);
         if (r === undefined) throw finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset");
         if ("skipped" in r) {
+          if (r.skipped === "moved") throw finError("CONFLICT", `asset ${asset} was edited while it was relinked`, { asset, reason: "assetEdited" }, `fin asset relink ${asset} again`);
           if (r.skipped === "changed") {
             throw finError("ASSET_CHANGED", `the file of asset ${asset} changed since it was added`, { asset, reason: "fingerprint" }, `point the asset at its file: fin asset update ${asset} <path>`);
           }
@@ -152,10 +160,15 @@ export class LegacyRelink {
     const op: Record<string, unknown> = { op: "asset.update", id, kind: a.kind, location, fingerprint: file.fingerprint };
     if (file.contentHash !== undefined) op.contentHash = file.contentHash;
     for (const f of PROBE_FIELDS) if (a[f] !== undefined) op[f] = a[f];
-    // At the head now: an earlier asset's conversion moved it.
-    const snap = (await run(this.#deps.registry.snapshot(projectId, branch))) as unknown as Snap;
-    const tx = { txId: ulid(), author: HASH_AUTHOR, branch, baseRev: snap.rev, schemaVersion: snap.project.schemaVersion, ops: [op] };
-    const c = await run(this.#deps.registry.commit(projectId, tx));
-    return { asset: id, relinked: true, location, fingerprint: file.fingerprint, rev: c.rev, txId: c.tx.txId };
+    // At the head now (an earlier asset's conversion moved it), which must hold the asset as the
+    // op was built from it; committed only on that head (module docs).
+    for (let attempt = 0; ; attempt++) {
+      const snap = (await run(this.#deps.registry.snapshot(projectId, branch))) as unknown as Snap;
+      const now = snap.project.assets?.[id];
+      if (now === undefined || !isDeepStrictEqual(now, a)) return asLocation(now?.location)?.root.kind === "legacy" || now === undefined ? { asset: id, skipped: "moved" } : { asset: id, unchanged: true };
+      const tx = { txId: ulid(), author: HASH_AUTHOR, branch, baseRev: snap.rev, schemaVersion: snap.project.schemaVersion, ops: [op] };
+      const c = await run(Effect.catchIf(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev)), (e) => attempt < 2 && headMoved(e), () => Effect.succeed(undefined)));
+      if (c !== undefined) return { asset: id, relinked: true, location, fingerprint: file.fingerprint, rev: c.rev, txId: c.tx.txId };
+    }
   }
 }

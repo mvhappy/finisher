@@ -61,16 +61,30 @@ async function setup(readOnly = false) {
   utimesSync(touched, new Date(), new Date(Date.now() + 60_000));
   const commits: Array<{ author: string; branch: string; ops: Array<Record<string, unknown>> }> = [];
   let rev = 4;
+  /** Each runs once, before the next snapshot or commit: another writer's edit landing then. */
+  const hooks: { beforeSnapshot?: (() => void) | undefined; beforeCommit?: (() => void) | undefined } = {};
+  const apply = (ops: Array<Record<string, unknown>>) => {
+    for (const op of ops) {
+      const { op: _o, id, ...rest } = op;
+      assets[id as string] = { ...assets[id as string]!, ...(rest as object) } as Asset;
+    }
+    rev += 1;
+  };
   const registry = {
-    snapshot: () => Effect.succeed({ rev, project: { schemaVersion: 9, assets: structuredClone(assets) } }),
-    commit: (_: string, t: unknown) => {
+    snapshot: () => {
+      const h = hooks.beforeSnapshot;
+      hooks.beforeSnapshot = undefined;
+      h?.();
+      return Effect.succeed({ rev, project: { schemaVersion: 9, assets: structuredClone(assets) } });
+    },
+    commit: (_: string, t: unknown, _g?: unknown, meta?: { expectRev?: number }) => {
       const tx = t as { author: string; branch: string; ops: Array<Record<string, unknown>> };
+      const h = hooks.beforeCommit;
+      hooks.beforeCommit = undefined;
+      h?.();
+      if (meta?.expectRev !== undefined && meta.expectRev !== rev) return Effect.fail(finError("CONFLICT", "head moved", { reason: "headMoved", expected: meta.expectRev, head: rev }));
       commits.push(tx);
-      for (const op of tx.ops) {
-        const { op: _o, id, ...rest } = op;
-        assets[id as string] = { ...assets[id as string]!, ...(rest as object) } as Asset;
-      }
-      rev += 1;
+      apply(tx.ops);
       return Effect.succeed({ rev, tx: { txId: `t${rev}` } });
     },
     dirOf: () => dir,
@@ -81,7 +95,7 @@ async function setup(readOnly = false) {
   const locate = async (_p: string, path: string) =>
     path.startsWith(`${dir}/`) ? { root: { kind: "project" as const }, path: relative(dir, path) } : { root: { kind: "folder" as const, id: FOLDER }, path: relative(outside, path) };
   const relink = new LegacyRelink({ registry, locate });
-  return { relink, assets, commits, inProject, elsewhere, dir };
+  return { relink, assets, commits, inProject, elsewhere, dir, hooks, apply };
 }
 
 describe("legacy assets (Task 15)", () => {
@@ -123,6 +137,48 @@ describe("legacy assets (Task 15)", () => {
     await expect(flip("a4")).resolves.toMatchObject({ code: "ASSET_CHANGED", details: { asset: "a4" } });
     await expect(flip("a9")).resolves.toMatchObject({ code: "ASSET_NOT_FOUND" });
     expect(commits).toHaveLength(1);
-    void finError;
+  });
+
+  test("a user's edit landing while an asset is converted is kept (review B4)", async () => {
+    const { relink, assets, commits, hooks, apply } = await setup();
+    // The open's conversion read a2's file; before it commits, a person renames the asset.
+    let edited = false;
+    const first = { done: false };
+    hooks.beforeSnapshot = () => {
+      // The first snapshot is the loop's: the edit lands after it, before a2's commit.
+      first.done = true;
+      hooks.beforeSnapshot = () => {
+        apply([{ op: "asset.update", id: "a2", name: "Interview" }]);
+        edited = true;
+      };
+    };
+    await relink.atOpen("p");
+    expect(first.done && edited).toBe(true);
+    // a1 converted; a2 skipped (tried again at the next open), its edit intact.
+    expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1"]);
+    expect(assets.a2).toMatchObject({ name: "Interview", location: { root: { kind: "legacy" } } });
+    await relink.atOpen("p");
+    expect(commits.map((c) => c.ops[0]!.id)).toEqual(["a1", "a2"]);
+    expect(assets.a2).toMatchObject({ name: "Interview", location: { root: { kind: "folder", id: FOLDER }, path: "b.wav" } });
+  });
+
+  test("an edit landing between the head read and the commit is kept too (review B4)", async () => {
+    const { relink, assets, commits, hooks, apply } = await setup();
+    hooks.beforeCommit = () => apply([{ op: "asset.update", id: "a2", name: "Interview" }]);
+    // The commit is on the head it read (`expectRev`): refused, read again, edited: not converted.
+    await expect(Effect.runPromise(Effect.flip(relink.relink("p", "main", "a2")))).resolves.toMatchObject({ code: "CONFLICT", details: { asset: "a2", reason: "assetEdited" } });
+    expect(commits).toHaveLength(0);
+    expect(assets.a2).toMatchObject({ name: "Interview", location: { root: { kind: "legacy" } } });
+  });
+
+  test("a concurrent relink of the same asset answers unchanged (review B4)", async () => {
+    const { relink, commits, hooks, apply, elsewhere } = await setup();
+    // Another relink converts a2 after this one's snapshot, before its commit.
+    const other = { location: { root: { kind: "folder", id: FOLDER }, path: "b.wav" }, fingerprint: await fp(elsewhere, "fp2") };
+    hooks.beforeSnapshot = () => {
+      hooks.beforeSnapshot = () => apply([{ op: "asset.update", id: "a2", ...other }]);
+    };
+    expect(await Effect.runPromise(relink.relink("p", "main", "a2"))).toEqual({ asset: "a2", unchanged: true });
+    expect(commits).toHaveLength(0);
   });
 });
