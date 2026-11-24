@@ -15,7 +15,7 @@
 //   in reach. Checked at stage 4 (`reach.ts`) and again in the runtime's serialised resume.
 // - **`resendReturned`**: the texts of the last `notice {steerReturned}` of the session's last
 //   run, in order, joined as the runtime joins held steers (`\n\n`), become the resume's prompt.
-import type { FinError, Principal, Session } from "@finisher/contracts";
+import { type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { AgentStore } from "./store.ts";
 
@@ -23,13 +23,13 @@ export const PARENT_INTERRUPT = "parentInterrupt";
 
 /** The `statusReason` an `agent.session.interrupt` of `s` by `by` records. */
 export function interruptReason(s: Session, by: Principal): string {
-  if (by.kind !== "agent") return "userInterrupt";
+  if (!isAgentSession(by)) return "userInterrupt";
   return s.parent === by.id ? PARENT_INTERRUPT : "agentInterrupt";
 }
 
 /** Why `by` may not resume `s` (`SCOPE_DENIED`), or null. */
 export function resumeDenied(s: Session | undefined, by: Principal): FinError | null {
-  if (by.kind !== "agent") return null;
+  if (!isAgentSession(by)) return null;
   const deny = (reason: string, message: string, extra: Record<string, unknown> = {}) =>
     finError("SCOPE_DENIED", message, { tag: "agent.session.resume", scopes: [], principal: "agent", reason, ...extra }, "Ask a person to resume it (`finisherd agent resume <id>`).");
   if (s === undefined || s.parent !== by.id) return deny("notOwnChild", "a session resumes only its own children");

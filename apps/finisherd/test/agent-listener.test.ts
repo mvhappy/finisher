@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { Credential, CredentialFile } from "@finisher/contracts";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { AGENT_LISTENER_KINDS, type AgentListener, agentConnections, agentEndpoint, makeAgentListener, rateLimited } from "../src/agent/listener.ts";
+import { type AgentListener, agentConnections, agentEndpoint, makeAgentListener, rateLimited } from "../src/agent/listener.ts";
 import { b64u, canonicalEndpoint, helloProof, proveMac, sameMac } from "../src/auth/crypto.ts";
 import type { Link } from "../src/connections.ts";
 import { serve, StderrLogger } from "../src/main.ts";
@@ -41,10 +41,9 @@ describe("listener rules (units)", () => {
 
   test("admits_agent_and_mcp_only", () => {
     const c = agentConnections(() => "tcp:127.0.0.1:1");
-    expect([...AGENT_LISTENER_KINDS].sort()).toEqual(["agent", "mcp"]);
     expect(c.transport).toBe("agentTcp");
     for (const kind of ["agent", "mcp"]) expect(c.admits({ ...LOCAL, kind } as typeof LOCAL)).toBe(true);
-    for (const p of [LOCAL, { ...LOCAL, kind: "console" }, { ...LOCAL, kind: "device" }, ANONYMOUS]) expect(c.admits(p as typeof LOCAL)).toBe(false);
+    for (const p of [LOCAL, { ...LOCAL, kind: "console" }, { ...LOCAL, kind: "device" }, { ...LOCAL, kind: "plugin" }, ANONYMOUS]) expect(c.admits(p as typeof LOCAL)).toBe(false);
   });
 
   test("unproved_connection_is_cut_after_the_timeout", () => {
