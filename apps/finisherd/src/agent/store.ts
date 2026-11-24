@@ -11,7 +11,7 @@
 // - Crash recovery (Decision 3) is idempotent: a call gets at most one result (`nodes_call`),
 //   a session is interrupted once, and what the outbox still holds is redone at each start.
 import type { StatementSync } from "node:sqlite";
-import type { Approval, ApprovalDecision, Node, Run, Session, Usage } from "@finisher/contracts";
+import type { Approval, ApprovalDecision, Node, Run, Session, ToolCallPayload, Usage } from "@finisher/contracts";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
 import { AGENT_MIGRATIONS } from "../control/migrations/agent/index.ts";
@@ -22,7 +22,7 @@ import type { LedgerStore } from "./ledger.ts";
 import { sweepSession } from "./provider-pid.ts";
 import { initialState, next, type SessionEffect, type SessionEvent, type SessionState } from "./session.ts";
 import type { Appended, ApprovalRow, NewApproval, NewNode, NewSession, NodeRow, OutboxEffect, OutboxItem, Recovery, RunRow, RunStart, SessionQuery, SessionRow } from "./store-rows.ts";
-import { type Applied, addUsage, approvalExpired, INLINE_MAX, invalid, outboxOf, SYNTHETIC_RESULT, STORE_SQL, sessionNotFound, stateOf } from "./store-rows.ts";
+import { type Applied, addUsage, approvalExpired, invalid, outboxOf, SYNTHETIC_RESULT, STORE_SQL, sessionNotFound, stateOf } from "./store-rows.ts";
 import { sessionInsertArgs, sessionListQuery, toApproval, toNode, toRun, toSession, ZERO_USAGE } from "./store-rows.ts";
 import { outboxItems, purgeTxRows, removeSessionRows } from "./store-ledger.ts";
 import { SessionNotes } from "./notes.ts";
@@ -30,11 +30,12 @@ import { Placements } from "./workspace/placements.ts";
 import { SessionTxOutcomes } from "./store-outcomes.ts";
 import { SessionRollbacks } from "./store-rollback.ts";
 import { DbLedger, type SessionBranchState, SessionReviews, type SessionTx, SessionStates, SessionTree, SessionTxs, type TxOutcome } from "./store-tables.ts";
+import { storedForm, ToolCallSource } from "./tool-call.ts";
 
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
 
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 14, minReaderVersion: 8 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 15, minReaderVersion: 15 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */
@@ -61,6 +62,7 @@ export class AgentStore {
   readonly reviews: SessionReviews; // the review items each session asked for (7B Task 11)
   readonly notes: SessionNotes; // `fin note`'s nodes (7G Task 7)
   readonly placements: Placements; // `asset.probe {place}`'s copies (7G Task 10)
+  toolCalls = new ToolCallSource(); // where `toolCall` nodes are derived and upcast with `fin`'s index (#322; set by `wiring.ts`)
   #closed = 0; // synthetic results written since the store opened
   readonly root: string; // `<server-data>/agents`
 
@@ -268,9 +270,8 @@ export class AgentStore {
     const isCall = n.kind === "toolCall" || n.kind === "toolResult";
     if (isCall && n.callId === undefined) invalid(`a ${n.kind} node needs its call id`, { kind: n.kind });
     if (!isCall && n.callId !== undefined) invalid("only tool nodes carry a call id", { kind: n.kind });
-    const json = JSON.stringify(n.payload ?? null);
-    const bytes = Buffer.from(json, "utf8");
-    const blobRef = bytes.byteLength > INLINE_MAX ? await writeBlob(this.root, n.sessionId, bytes) : null;
+    const { inline, blob } = storedForm(n.kind, n.payload); // a large `toolCall` keeps its neutral part inline (#322)
+    const blobRef = blob === null ? null : await writeBlob(this.root, n.sessionId, blob);
     try {
       return this.#cs.tx(() => {
         this.#row(n.sessionId);
@@ -287,7 +288,7 @@ export class AgentStore {
           }
         }
         const id = this.#ids.ulid();
-        this.#insertNode(id, n.sessionId, n.runId, n.kind, n.providerId ?? null, n.callId ?? null, blobRef === null ? json : null, blobRef, this.#clock.now());
+        this.#insertNode(id, n.sessionId, n.runId, n.kind, n.providerId ?? null, n.callId ?? null, inline, blobRef, this.#clock.now());
         return { node: toNode(this.#s.nodeById!.get(id) as unknown as NodeRow), inserted: true };
       });
     } catch (e) {
@@ -315,13 +316,23 @@ export class AgentStore {
     const row = this.#s.nodeById!.get(id) as unknown as NodeRow | undefined;
     if (row === undefined || row.sessionId !== sessionId) return undefined;
     const node = toNode(row);
-    return { kind: node.kind, payload: await this.payload(node) };
+    return { kind: node.kind, payload: await (node.kind === "toolCall" ? this.toolCall(node) : this.payload(node)) };
   }
 
-  /** A node's payload, inline or read from its blob. */
+  /** A node's payload, inline or read from its blob; a `toolCall`'s only through `toolCall` (its halves may be split). */
   async payload(node: Node): Promise<unknown> {
-    if (node.blobRef === undefined) return node.payload;
-    return JSON.parse((await readBlob(this.root, node.sessionId, node.blobRef)).toString("utf8")) as unknown;
+    if (node.kind === "toolCall") invalid("a tool call's payload is read with toolCall", { nodeId: node.id });
+    return node.blobRef === undefined ? node.payload : this.#blob(node);
+  }
+
+  /** A `toolCall` node's payload as v2, from any stored form (`tool-call.ts`): the one way one is hydrated. */
+  async toolCall(node: Node): Promise<ToolCallPayload> {
+    if (node.kind !== "toolCall") invalid("not a tool call", { nodeId: node.id, kind: node.kind });
+    return this.toolCalls.read(node, node.blobRef === undefined ? undefined : await this.#blob(node), () => this.get(node.sessionId)?.harness ?? "");
+  }
+
+  async #blob(node: Node): Promise<unknown> {
+    return JSON.parse((await readBlob(this.root, node.sessionId, node.blobRef!)).toString("utf8")) as unknown;
   }
 
   #blobRefs(sessionId: string): string[] {

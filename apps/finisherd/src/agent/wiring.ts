@@ -37,6 +37,7 @@ import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
 import { finIndex } from "./builtin/fin-tool.ts";
 import { indexOf, ShellAttribution } from "./cli/attribution.ts";
+import { ToolCallSource } from "./tool-call.ts";
 import { BuiltinAdapter } from "./builtin/loop.ts";
 import { builtinExecutor } from "./builtin/workspace-rules.ts";
 import { BUNDLED_CATALOGUE, Catalogue } from "./catalogue/catalogue.ts";
@@ -198,6 +199,7 @@ const HISTORY_KINDS: ReadonlySet<Node["kind"]> = new Set(["userMessage", "assist
  * Every stored node of a session, in order, each payload the rebuild reads (`historyFromNodes`)
  * read from its blob when it is past the inline limit: a large prompt, reply, tool input or
  * result, or summary comes back byte for byte (the built-in loop rebuilds its history on resume).
+ * A `toolCall` is read as v2 whatever its stored form (`store.toolCall`, #322).
  */
 export async function allNodes(store: AgentStore, sessionId: string): Promise<Node[]> {
   const out: Node[] = [];
@@ -207,7 +209,10 @@ export async function allNodes(store: AgentStore, sessionId: string): Promise<No
     if (page.length < 1000) break;
     from = page[page.length - 1]!.seq + 1;
   }
-  for (const [i, n] of out.entries()) if (n.blobRef !== undefined && HISTORY_KINDS.has(n.kind)) out[i] = { ...n, payload: await store.payload(n) };
+  for (const [i, n] of out.entries()) {
+    if (n.kind === "toolCall") out[i] = { ...n, payload: await store.toolCall(n) };
+    else if (n.blobRef !== undefined && HISTORY_KINDS.has(n.kind)) out[i] = { ...n, payload: await store.payload(n) };
+  }
   return out;
 }
 
@@ -274,6 +279,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     }
     const secrets = openSecrets(serverData, log, d.secretBox);
     const finPath = resolveFinPath(settings);
+    // `toolCall` nodes name their commands with this `fin`'s parse once it has loaded (#322; never waited on).
+    core.store.toolCalls = new ToolCallSource(() => finIndex(finPath), finPath);
+    core.store.toolCalls.warm();
     // Every CLI harness's process goes through its session sandbox (plan 7C Task 11); what the
     // launcher observes is audited (`sandbox.violation`, spec §8.8: no path, the root kind).
     const realData = realpathSync(serverData);

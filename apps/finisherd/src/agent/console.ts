@@ -14,6 +14,7 @@ import { type CommandContext, withConnection } from "../console/commands/context
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
 import { all, type Args, has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
+import { rawOf } from "./tool-call.ts";
 
 export const SESSION_COMMANDS = new Set(["start", "ls", "list", "show", "prompt", "steer", "interrupt", "resume", "end", "rollback", "watch", "approve", "delete", "providers"]);
 
@@ -167,8 +168,12 @@ export function nodeLine(n: Node): string {
     const s = typeof v === "string" ? v : JSON.stringify(v ?? null);
     return safe(s.length > max ? `${s.slice(0, max)}…` : s);
   };
+  const large = n.blobRef === undefined ? undefined : `(large: ${n.blobRef.slice(0, 12)}…)`;
   const body = (() => {
-    if (n.blobRef !== undefined) return `(large: ${n.blobRef.slice(0, 12)}…)`;
+    // A tool call: the provider's form (`raw`); a large one's input is in its blob (#322).
+    const raw = n.kind === "toolCall" ? rawOf(n.payload) : undefined;
+    if (raw !== undefined) return `${text(raw.tool, 64)} ${raw.input === undefined && large !== undefined ? large : text(raw.input, 300)}`;
+    if (large !== undefined) return large;
     switch (n.kind) {
       case "userMessage":
         return `${p.trigger === "steer" ? "steer" : "you"}: ${text(p.text)}`;
@@ -179,8 +184,6 @@ export function nodeLine(n: Node): string {
       }
       case "reasoning":
         return text(p.text ?? p.summary ?? "(reasoning)");
-      case "toolCall":
-        return `${text(p.tool, 64)} ${text(p.input, 300)}`;
       case "toolResult":
         return `${p.ok === true ? "ok" : "failed"} ${text(p.output, 300)}`;
       case "error":

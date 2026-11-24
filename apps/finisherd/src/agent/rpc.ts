@@ -18,7 +18,7 @@
 //   branch and tries, which `fin` reads and writes in place of `fin-config.json`.
 // - The owner's settings (`agent.key.*`, `agent.local.*`, `training.closedTargets.*`) are
 //   `admin.ts`'s; no answer holds a key.
-import { type AgentWarning, type ClientContext, type FinError, isAgentSession, isConsole, isLocalCli, type Principal, type Session } from "@finisher/contracts";
+import { type AgentWarning, type ClientContext, type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import { protectedOutcome } from "../chain/protected.ts";
@@ -29,12 +29,14 @@ import { approvalHandlers } from "./approvals-rpc.ts";
 import { invalidateClaudeDetection } from "./claude/detect.ts";
 import { invalidateCodexDetection } from "./codex/detect.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
+import { evalTagRefusal } from "./eval-tag.ts";
 import { agentNote } from "./notes.ts";
 import { BUNDLED_TOPICS, guide } from "./guide.ts";
 import type { BranchReach } from "./reach.ts";
 import { rollbackGuard } from "./rollback.ts";
 import { projectsFilter, sessionInReach } from "./session-access.ts";
 import type { AgentStore } from "./store.ts";
+import { clientItem } from "./tool-call.ts";
 import { agentWarnings } from "./warnings.ts";
 import type { AgentRuntimeParts } from "./wiring.ts";
 
@@ -86,15 +88,6 @@ function selfView(store: AgentStore, s: Session) {
 
 const sync = <A>(f: () => A) => Effect.try({ try: f, catch: toFinError });
 const promised = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: toFinError });
-
-/**
- * Plan 7H Decision 12: only a person at the server (`console`, `local`) tags a session `eval`;
- * an `agent` (before a spawn) or a `device` is refused.
- */
-export function evalTagRefusal(p: Principal): FinError | undefined {
-  if (isConsole(p) || isLocalCli(p)) return undefined;
-  return finError("SCOPE_DENIED", "only a person at the server tags an eval session", { tag: "agent.session.start", scopes: [], principal: p.kind, reason: "evalTag" }, "start it from the console without eval");
-}
 
 const inReachOf = (p: Principal) => (projectId: string) => p.projects === "*" || p.projects.includes(projectId);
 
@@ -210,7 +203,8 @@ export function agentHandlers(deps: AgentRpcDeps) {
               ? Effect.fail(finError("NOT_FOUND", "the session has no such node", { sessionId, fromNode }, "watch from a node id this session's watch gave you, or from the start"))
               : Effect.succeed({ s, fromSeq: seq + 1 });
           }),
-          ({ s, fromSeq }) => runtime.watch(s.id, fromSeq).pipe(Stream.mapError((e) => lagging(deps, s.id, e))),
+          // Nodes leave in their result form: a tool call as v2, upcast if stored as v1 (#322).
+          ({ s, fromSeq }) => runtime.watch(s.id, fromSeq).pipe(Stream.mapEffect((i) => Effect.promise(() => clientItem(i, (n) => store.toolCall(n)))), Stream.mapError((e) => lagging(deps, s.id, e))),
         ),
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).

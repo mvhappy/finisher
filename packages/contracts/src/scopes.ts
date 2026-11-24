@@ -86,8 +86,9 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  *   with branch limits; 5E: protected branches);
  * - `jobProject`: the payload's `project` (a job's, 5C-2), checked for reach; unlike `project` it
  *   opens nothing, so it adds no reopen rule;
- * - `jobKind`: the payload's `kind` as that kind's own scopes (`RuleFacts.kindScopes`), for a
- *   kind clients may submit;
+ * - `jobKind`: the payload's `kind` as that kind's own scopes (`RuleFacts.kindScopes`) and the
+ *   params fields naming its branch (`RuleFacts.kindBranchFields`, #534), for a kind clients may
+ *   submit;
  * - `job`: the payload's `job` as whose it is to the caller (`RuleFacts.job`);
  * - `review` (5E): the payload's `itemId` as the item's project (reach), `source` and `target`
  *   branch ids (added to the resolved payload, so `writes: ["target"]` finds them); an unknown
@@ -97,7 +98,17 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  */
 export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
-/** Resolved facts an escalation may read. */
+/**
+ * A payload field naming a branch the call acts on, read for command rules' `where.branch` only
+ * (#533, #534): never limited by the policy stage as `writes`/`targets` are. `default`: the
+ * branch the handler reads when the field is absent (set exactly on the optional fields).
+ */
+export interface BranchField {
+  readonly field: string;
+  readonly default?: "main";
+}
+
+/** Resolved facts an escalation (and the policy stage) may read. */
 export interface RuleFacts {
   /** `project.open`: the folder's project is already open on this server (attaching). */
   readonly attached?: boolean;
@@ -124,6 +135,11 @@ export interface RuleFacts {
    * that resolves to no command (the handler answers `PLUGIN_NOT_FOUND`).
    */
   readonly commandWrites?: boolean;
+  /**
+   * `jobs.submit`: the submitted kind's `KindSpec.branchFields` (fields of `params`), for a kind
+   * clients may submit (#534); command rules read them for `where.branch`.
+   */
+  readonly kindBranchFields?: ReadonlyArray<BranchField>;
 }
 
 /** Acting on one job: one's own (or one the caller cannot see) takes `jobs.submit`, another's `jobs.control`. */
@@ -158,6 +174,13 @@ export interface RuleOf<T extends FinRpcTag> {
    * Set exactly on the RPCs whose payload has an optional `branch` (`scopes.test.ts`).
    */
   readonly branchDefault?: "main";
+  /**
+   * Payload fields naming a branch the call acts on without writing it (#533: `review.request`'s
+   * `source` and `into`), read for command rules' `where.branch` only: the policy stage's branch
+   * limits never see them (unlike `writes`/`targets`). A field's `default` is the handler's when
+   * it is absent, set exactly on the optional fields (`scopes.test.ts`).
+   */
+  readonly branchFields?: ReadonlyArray<BranchField>;
   /**
    * The scope that takes the place of `branch.protected` for a write into a protected branch
    * (5E Decision 16): `review.decide` for `history.drop` and the calls that decide a review.
@@ -214,6 +237,7 @@ export interface RpcRule {
   readonly writes?: ReadonlyArray<string>;
   readonly targets?: ReadonlyArray<string>;
   readonly branchDefault?: "main";
+  readonly branchFields?: ReadonlyArray<BranchField>;
   readonly protectedNeeds?: Scope;
   readonly author?: string;
   readonly unconfirmed?: "readOnly" | "service";
@@ -437,7 +461,7 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   // `review.write` (an agent holds it); deciding, merging and closing are `review.decide` and
   // write the item's target (`drop`, `merge` or `branchSet` records) through the guard, so agent
   // branch limits and protected branches see it like any write's. The policy is human-only.
-  "review.request": { scopes: ["review.write"], resolve: BRANCH },
+  "review.request": { scopes: ["review.write"], resolve: BRANCH, branchFields: [{ field: "source" }, { field: "into", default: "main" }] },
   "review.comment": { scopes: ["review.write"], resolve: REVIEW },
   "review.refresh": { scopes: ["review.write"], resolve: REVIEW },
   "review.list": { scopes: ["project.read"], resolve: PROJECT },

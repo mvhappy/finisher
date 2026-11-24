@@ -11,7 +11,7 @@
 // any of them has (`joinSaid`). A provider hands a steer back as it was sent (the block with the
 // text): `returnedSaid` gives a `steerReturned` steer back its typed text and `clientContext`,
 // read from its stored `userMessage` node.
-import { ClientContext, type NodeKind } from "@finisher/contracts";
+import { ClientContext, type KnownNodeKind } from "@finisher/contracts";
 import { Schema } from "effect";
 import { escapeHookText } from "./hook-context.ts";
 
@@ -57,10 +57,10 @@ export function joinSaid(held: ReadonlyArray<Said>): Said {
   return said(held.map((h) => h.text).join("\n\n"), last?.context);
 }
 
-type NodeLike = { readonly sessionId: string; readonly kind: NodeKind; readonly payload: unknown };
+type NodeLike = { readonly sessionId: string; readonly kind: KnownNodeKind; readonly payload: unknown };
 
 /** A stored node's kind and payload, by its id in the session (undefined when it has none). */
-export type StoredNode = (sessionId: string, nodeId: string) => Promise<{ readonly kind: NodeKind; readonly payload: unknown } | undefined>;
+export type StoredNode = (sessionId: string, nodeId: string) => Promise<{ readonly kind: KnownNodeKind; readonly payload: unknown } | undefined>;
 
 /**
  * A node about to be stored: a provider hands back the text it was sent (the block with the
