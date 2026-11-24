@@ -381,6 +381,17 @@ describe("returnedSaid", () => {
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: null } }));
     expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "odd", text: "a + block" }]);
   });
+
+  test("a stored context's unknown fields are dropped on the restored entry (#606)", async () => {
+    const sel = [{ kind: "item", id: "c1" }];
+    const notice = {
+      sessionId: "s1",
+      kind: "notice" as const,
+      payload: { steerReturned: { steers: [{ nodeId: "n1", text: "a + block" }] } },
+    };
+    const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: { selection: sel, extra: "x", playhead: "1/2" } } }));
+    expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "n1", text: "a", clientContext: { selection: sel, playhead: "1/2" } }]);
+  });
 });
 
 describe("contextOf", () => {

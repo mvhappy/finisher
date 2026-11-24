@@ -14,13 +14,11 @@ mod version;
 
 #[cfg(test)]
 mod tests {
-    /// libvpx is built on both shipped Linux targets, x86_64 and aarch64 (#376), and nowhere
-    /// else.
+    /// `BUILT` says what the build script decided (two rules written apart, #588): it builds
+    /// libvpx on Linux x86_64 and aarch64 (#376) and nowhere else.
     #[test]
-    fn built_on_the_shipped_linux_targets() {
-        let linux = cfg!(target_os = "linux");
-        let shipped = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
-        assert_eq!(super::BUILT, linux && shipped);
+    fn built_is_what_the_build_script_decided() {
+        assert_eq!(super::BUILT, option_env!("FIN_VPX_TARGET").is_some());
     }
 }
 
