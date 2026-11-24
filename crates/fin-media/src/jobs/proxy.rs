@@ -31,6 +31,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::inputs::InputName;
 use super::invalid;
 use crate::backend::VendorClass;
 use crate::backend_audio::{AUDIO_BACKENDS, AudioBackendEntry};
@@ -137,15 +138,17 @@ pub enum ToneMapped {
     Shader,
 }
 
-/// A library file the `proxy540` stage hands the worker (5D Decision 39): the library's
-/// canonical root, the file's raw chain below it and the `Expect` the opener checks, in
-/// `fin-library`'s wire forms (`RawRel`, `Expect`), which the worker decodes.
+/// A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
+/// library's root by name (`library:<library>`, #327: the binding holds the root here and the
+/// facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
+/// (`RawRel`), which the worker decodes. `expect` and `hydrate` are what the host binds from
+/// its catalogue (the worker reads the binding's).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProxyLibraryFile {
     pub library: String,
-    /// The library's canonical root (absolute).
-    pub root: String,
+    /// `library:<library>`.
+    pub input: InputName,
     /// `fin-library`'s `RawRel`: `{components: [<base64>]}`.
     pub rel: Value,
     /// `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.
@@ -153,6 +156,16 @@ pub struct ProxyLibraryFile {
     /// The library hydrates cloud-only files when read.
     #[serde(default)]
     pub hydrate: bool,
+}
+
+impl ProxyLibraryFile {
+    /// `input` names `library`'s root.
+    pub fn check(&self) -> Result<(), CoreError> {
+        match InputName::library(&self.library) {
+            Ok(n) if n == self.input => Ok(()),
+            _ => Err(invalid("file.input", "library:<library>".into())),
+        }
+    }
 }
 
 /// `media.proxy` v1: a proxy of the source whose content is `fingerprint`, at `tier`, in
@@ -217,6 +230,7 @@ impl ProxyParams {
                     "name exactly one source: asset or file".into(),
                 ));
             }
+            (None, Some(f)) => f.check()?,
             _ => {}
         }
         if self.fingerprint.is_empty() || self.fingerprint.len() > 256 {

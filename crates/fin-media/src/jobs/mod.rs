@@ -3,15 +3,16 @@
 //!
 //! - `in/snapshot.json` is a [`JobSnapshot`] (plan 6A Decision 2): the project at
 //!   `(branch, rev)`, as `fin-node`'s `snapshot` returns it, with the branch beside it.
-//! - `in/manifest.json` is a [`RenderManifest`] (spec §4.2): what each asset the snapshot
-//!   references is on this machine, and the font bytes captions may use.
+//! - `in/manifest.json` is a [`RenderManifest`] (spec §4.2): the input each asset the snapshot
+//!   references is read from, and the font inputs captions may use; `in/inputs.json` lists the
+//!   inputs and `in/inputs.local.json` binds them where the worker runs ([`inputs`], #327).
 //! - `media.look` v1 takes [`LookParams`] and answers [`LookResult`]; each frame is also an
 //!   `item` (`"0"`, `"1"`, … in `at` order) whose value is its [`LookFrame`].
 
 //!
 //! One module per job family's types: [`look`] (`media.look`), [`caps`]
 //! (`media.capabilities` v2, 6B-1), [`probe`] (`media.probeDeep`, 6B-1),
-//! [`manifest`] (the job inputs), [`proxy`] (`media.proxy`, 6B-1), [`thumbs`] (`media.thumbs`, 6B-1), [`pcm`]
+//! [`manifest`] and [`inputs`] (the job inputs), [`proxy`] (`media.proxy`, 6B-1), [`thumbs`] (`media.thumbs`, 6B-1), [`pcm`]
 //! (`media.pcm`, 6C), [`wave`] (`media.waveform`, 6C), [`listen`] (`media.listen`, 6C),
 //! [`svg_check`] (`media.svgCheck`, 6D), [`template_check`] (`media.templateCheck`, 6D),
 //! [`matte`] (`media.matteEncode`, 6D), [`frames`] (`media.frames`, 6B-2), [`render`]
@@ -21,6 +22,7 @@
 pub mod caps;
 pub mod encoder_quality;
 pub mod frames;
+pub mod inputs;
 pub mod listen;
 pub mod look;
 pub mod manifest;
@@ -40,6 +42,7 @@ pub mod wave;
 pub use caps::*;
 pub use encoder_quality::*;
 pub use frames::*;
+pub use inputs::*;
 pub use listen::*;
 pub use look::*;
 pub use manifest::*;
