@@ -28,7 +28,7 @@ import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus 
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PROXY, decodersOf, encodeRefusal, intraOk, proxyCodec, withGuidance } from "../jobs/kinds/media.proxy.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -165,7 +165,7 @@ export function proxyUnavailable(asset: string, tier: ProxyTier, job?: string): 
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the proxy job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the proxy job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 /** The item's `ProxyResult` of a succeeded job. */
@@ -203,7 +203,7 @@ export class MediaProxyTag extends Context.Service<MediaProxyTag, { readonly cap
 export function scrubPath(e: FinError, path: string, asset: string): FinError {
   const hide = (v: string): string => v.split(path).join(`asset ${asset}'s file`);
   const details = isObj(e.details) ? Object.fromEntries(Object.entries(e.details).filter(([k]) => k !== "path").map(([k, v]) => [k, typeof v === "string" ? hide(v) : v])) : {};
-  return finError(e.code, hide(e.message), { ...details, asset }, e.fix === undefined ? undefined : hide(e.fix));
+  return finErrorRaw(e.code, hide(e.message), { ...details, asset }, e.fix === undefined ? undefined : hide(e.fix));
 }
 
 export function makeProxyService(deps: ProxyServiceDeps): ProxyService {

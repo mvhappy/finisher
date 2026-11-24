@@ -23,7 +23,7 @@ import { actsForAgent, type FinError, isAgentSession, type JobOwner, type JobVie
 import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
 import { renderFactsDigest, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { type HookAt, type HookEngine, hookBlockedError, type SessionNotices } from "../hooks/engine.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
@@ -119,7 +119,7 @@ export function refusalError(report: PreflightReport): FinError {
   if (first === undefined) return finError("INTERNAL", "a preflight refusal without a refusal", {});
   const more = rest.length === 0 ? "" : ` (and ${rest.length} more: ${rest.map((r) => r.code).join(", ")})`;
   const details = typeof first.details === "object" && first.details !== null ? first.details : {};
-  return finError(first.code, `${first.message}${more}`, { ...details, refusals: report.refusals, warnings: report.warnings }, first.fix);
+  return finErrorRaw(first.code, `${first.message}${more}`, { ...details, refusals: report.refusals, warnings: report.warnings }, first.fix);
 }
 
 /** Whether the media cache holds a current `1080` proxy of an asset's content (by its model fingerprint), serving `projectId`. */
@@ -136,7 +136,7 @@ export const confinedPrincipal = actsForAgent;
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
   const e = job.error;
-  return Effect.fail(e == null ? finError("JOB_FAILED", `the export ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix));
+  return Effect.fail(e == null ? finError("JOB_FAILED", `the export ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }
 
 /**
