@@ -32,21 +32,27 @@ pub use unix::NativeSource;
 #[cfg(windows)]
 pub use windows::NativeSource;
 
-/// Whether two open handles are the same file: device and inode on Unix; on Windows the volume
-/// serial and the 128-bit file id (`FileIdInfo`), which a file renamed over the path does not
-/// share however alike its size and mtime. A handle whose facts cannot be read is not the same.
+/// Whether two open handles are the same file ([`file_identity`]), which a file renamed over the
+/// path does not share however alike its size and mtime. A handle whose facts cannot be read is
+/// not the same.
 pub fn same_file(a: &std::fs::File, b: &std::fs::File) -> bool {
+    matches!((file_identity(a), file_identity(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// An open handle's file identity: device and inode on Unix; on Windows the volume serial and
+/// the 128-bit file id (`FileIdInfo`, as the opener reads it). `None` when its facts cannot be
+/// read.
+pub fn file_identity(f: &std::fs::File) -> Option<(u64, u128)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let (Ok(x), Ok(y)) = (a.metadata(), b.metadata()) else {
-            return false;
-        };
-        x.dev() == y.dev() && x.ino() == y.ino()
+        let m = f.metadata().ok()?;
+        Some((m.dev(), u128::from(m.ino())))
     }
     #[cfg(windows)]
     {
-        matches!((win::file_id(a), win::file_id(b)), (Ok(x), Ok(y)) if x == y)
+        let (serial, id) = win::file_id(f).ok()?;
+        Some((serial, u128::from_le_bytes(id)))
     }
 }
 
