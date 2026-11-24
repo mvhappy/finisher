@@ -463,8 +463,9 @@ fn failed_platform_decoder_dropped() {
 fn hung_platform_decoder_dropped_in_time() {
     // A wedged platform decoder cannot hold up `media.capabilities`: its fixture's decode is
     // abandoned at the deadline, the decoder dropped, and the report provisional. The bound is
-    // the deadline plus what the same probe takes with a healthy decoder here (#588: under
-    // emulation, or beside a parallel suite, every probe is slower; a hold-up is still caught).
+    // what the same probe takes with a healthy decoder here (#588: under emulation, or beside a
+    // parallel suite, every probe is slower) plus less than two deadlines, so a decoder waited
+    // out once per row instead of dropped after the first still fails on any host.
     let started = Instant::now();
     probe::probe(&av1_platform(DecodeBehaviour::Correct));
     let healthy = started.elapsed();
@@ -472,7 +473,7 @@ fn hung_platform_decoder_dropped_in_time() {
     let r = probe::probe(&av1_platform(DecodeBehaviour::Hang));
     let took = started.elapsed();
     assert!(took >= DECODE_DEADLINE, "{took:?}");
-    let bound = DECODE_DEADLINE * 2 + healthy * 3;
+    let bound = DECODE_DEADLINE * 3 / 2 + healthy * 2;
     assert!(took < bound, "{took:?} (healthy probe {healthy:?})");
     for row in rows(&r, Av1) {
         assert_eq!(names(row, Direction::Decode), ["dav1d"], "{row:?}");
