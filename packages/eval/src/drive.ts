@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
+import { finSuffix } from "./eval-tag.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
 import { checkSignIn, GuardError, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
@@ -182,7 +183,7 @@ class Driver {
     this.resultsFile = join(o.runDir, "runs.jsonl");
     this.guard = o.guard ?? NO_GUARD;
     this.log = o.log ?? (() => {});
-    const tag = o.finBlake3 === undefined ? "" : `+fin=${o.finBlake3.slice(0, 12)}`;
+    const tag = o.finBlake3 === undefined ? "" : finSuffix(o.finBlake3);
     this.plans = o.tasks.flatMap((t) => o.harnesses.map((h) => ({ h, t, variant: `${h.variant}${tag}` })));
   }
 

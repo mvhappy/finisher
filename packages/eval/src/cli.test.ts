@@ -50,6 +50,12 @@ describe("pnpm eval run and resume", () => {
       [["run", "--cli", "codex"], "not built yet (plan 7H Task 10)"],
       [["run", "--cli", "local"], "local:<model>"],
       [["run", "--cli", "fake:maybe"], "oracle or null"],
+      // The variant is checked before a run starts, not by each session's INVALID_REQUEST (#581).
+      [["run", "--cli", "local:bad model"], "--cli local:bad model: variant"],
+      [["plan", "--cli", "local:bad model"], "--cli local:bad model: variant"],
+      [["run", "--cli", `local:${"m".repeat(300)}`], "eval tag"],
+      [["run", "--cli", "claude:sonnet[1m]"], "runs.jsonl"],
+      [["run", "--cli", `local:${"m".repeat(152)}`, "--fin", "nowhere/fin"], "+fin="],
       [["run", "--cli", "fake", "--frob"], "unknown option --frob"],
       [["run", "--cli", "fake", "--repeat", "r1"], "not built yet"],
       [["resume"], "name one run id"],

@@ -29,6 +29,7 @@ import { createInterface } from "node:readline/promises";
 import { join, resolve } from "node:path";
 import { blake3Of, findBinary, loadTasks, newRunId, readPlan, type RunPlan, writePlan } from "./attempts.ts";
 import { type DriveResult, drive, type Harness, type LoadedTask, MET_NEEDS } from "./drive.ts";
+import { finSuffix, RUN_ID, variantProblem } from "./eval-tag.ts";
 import { claudeCodeHarness } from "./harness/claude-code.ts";
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, stopDeadRunServer, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
@@ -191,6 +192,12 @@ async function prepare(o: { root: string; clis: readonly string[]; endpoint?: st
   const removed = scrubEnv(process.env);
   const harnesses = await Promise.all(o.clis.map((c) => harnessOf(c, { endpoint: o.endpoint, claudePath: o.claudePath })));
   if (new Set(harnesses.map((h) => h.cli)).size !== harnesses.length) throw new UsageError("a CLI is named twice");
+  // The variant each session's eval tag carries, checked before anything starts (#581).
+  const suffix = o.fin === undefined ? "" : finSuffix("0".repeat(64));
+  harnesses.forEach((h, i) => {
+    const why = variantProblem(`${h.variant}${suffix}`);
+    if (why !== undefined) throw new UsageError(`--cli ${o.clis[i]}: ${why}${suffix === "" ? "" : ` (with the candidate's +fin=<hash>)`}`);
+  });
   const finEval = findBinary("fin-eval", o.root);
   const fin = o.fin ?? findBinary("fin", o.root);
   const tasks = loadTasks(o.tasksDir, finEval, o.only).map((t) => ({ ...t, task: { ...t.task, budget: clampBudget(t.task.budget) } }));
@@ -303,7 +310,7 @@ export function evalRun(args: readonly string[], out: CliOut, defaultRoot: strin
     if (clis.length === 0) throw new UsageError("name at least one --cli");
     const root = resolve(o.values.get("--root")?.[0] ?? defaultRoot);
     const runId = o.values.get("--run-id")?.[0] ?? newRunId();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(runId)) throw new UsageError(`--run-id ${runId} is not a plain name`);
+    if (!RUN_ID.test(runId)) throw new UsageError(`--run-id ${runId} is not a plain name`);
     const used = runIdUse(root, runId);
     if (used !== undefined) throw new UsageError(`run id ${runId} is used already (${used}): resume that run (pnpm eval resume ${runId}) or pick another --run-id`);
     const caps = capsOfArgs(o);

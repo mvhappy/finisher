@@ -684,6 +684,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
   - Narrow agent and plugin scopes, delivered as credentials and never via env.
   - Devices can be listed and revoked.
   - **Decided (owner, 2026-11-19; D53):** the principal gains an optional `subject` (the person); UI and handlers gate on scopes, never on principal kind, and the kind checks that remain sit behind named predicates; plugin data is keyed by subject or session (§14.4). The open core has no roles or membership tables. Not built: a principal is `kind`, `id`, scopes, project and branch reach and `human`. Design: where a subject comes from locally (the owner, paired devices) and the predicates, in the plan that builds D53.
+  - *Note (7H, #581):* an eval session's tag (`agent.session.start` `eval`, plan 7H Decision 12) is taken from a `console` or `local` principal and refused from `agent` and `device`, a kind check behind the named predicate `evalTagRefusal`; `local` may set it, consistent with the local trust model (a local caller is the owner's own machine).
 - **Transport:**
   - local socket and `127.0.0.1` locally;
   - TLS remotely with a self-signed certificate pinned at pairing (desktop shell and native clients);
