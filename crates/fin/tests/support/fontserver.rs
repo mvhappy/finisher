@@ -182,13 +182,7 @@ pub fn test_native_dir() -> PathBuf {
 
 /// Why the font tests cannot run (no test-hooks fin-node binary), if they cannot.
 pub fn why_no_test_hooks() -> Option<String> {
-    let has = std::fs::read_dir(test_native_dir())
-        .map(|d| {
-            d.flatten()
-                .any(|e| e.file_name().to_string_lossy().ends_with(".node"))
-        })
-        .unwrap_or(false);
-    (!has).then(|| {
+    (!super::has_node_binary(&test_native_dir())).then(|| {
         "no test-hooks fin-node binary (run `pnpm --filter @finisher/fin-node build:test`)".into()
     })
 }

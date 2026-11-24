@@ -18,12 +18,12 @@
 // cancelled with `fin job cancel` (no file at the destination); a proxied clip's original moved
 // away (`ORIGINALS_MISSING` from `--check` and from `fin render`, exit 3, while `fin look` still
 // draws it from the proxy with an `originalOffline` notice, skipping nothing and matching the
-// look of the original) and restored with a new mtime
-// (`ASSET_CHANGED`); and the journal's `job.done` (`media.encoder` names `svt-av1`) with the leak
+// look of the original) and restored with a new mtime (unchanged: the fingerprint has no mtime),
+// then with a byte more (`ASSET_CHANGED`); and the journal's `job.done` (`media.encoder` names `svt-av1`) with the leak
 // grep over `events/`. `E2E_RENDER_BLESS=1` rewrites the goldens (refused under CI). Needs a GPU
 // adapter (`FIN_GPU`); without one the scenario is skipped, unless `FIN_REQUIRE_GPU=1`.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { trustProject } from "./hooks-lib.mjs";
@@ -377,11 +377,18 @@ export async function run() {
       assertEqual(sizes, [[640, 360], [640, 360]], "the default look's size from the original and from the proxy");
     });
 
-    await timed(10, "the original restored with a new mtime: ASSET_CHANGED", () => {
+    await timed(10, "the original restored with a new mtime: unchanged; with other bytes: ASSET_CHANGED", () => {
       renameSync(join(tmp, "b-away.mp4"), join(project, "b.mp4"));
       const later = new Date(Date.now() + 60_000);
       utimesSync(join(project, "b.mp4"), later, later);
-      const e = refused(fr(["render", "--check", "--template", "av1-web", "--overwrite"]), 3, "ASSET_CHANGED", "the touched original");
+      // The fingerprint (`fp2`) is the size and sampled bytes, not the mtime (arch D40; media
+      // spec §9.1): a file touched alone is the same original.
+      const touched = fr(["render", "--check", "--template", "av1-web", "--overwrite"]);
+      need(touched.status === 0, `the touched original was refused: ${touched.text} ${touched.stderr}`);
+      assertEqual(touched.json?.preflight?.refusals ?? [], [], "the touched original's preflight refusals");
+      // One more byte is another size, so another fingerprint.
+      appendFileSync(join(project, "b.mp4"), Buffer.from([0]));
+      const e = refused(fr(["render", "--check", "--template", "av1-web", "--overwrite"]), 3, "ASSET_CHANGED", "the changed original");
       need(e.details?.asset === id("a2") || assetsOf(e).includes(id("a2")), `ASSET_CHANGED does not name a2: ${JSON.stringify(e)}`);
     });
 
