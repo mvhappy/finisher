@@ -17,9 +17,11 @@
 //   detached waiter until the job ends, at most `LOOK_DETACHED_HOLDS` per server (the queue's,
 //   which remembers their jobs); past that, such a job no direct waiter holds is failed instead;
 // - `running`: left alone (the kind's `timeoutS` bounds it).
-// A look whose submit joins a job already held that way, or paused, or queued under a
-// `pause {all}`, stops at once (`stalled: paused`), its own input let go: each back-off cycle of a
-// paused fingerprint never stages, waits or holds again. An engine without `get` and `failQueued`
+// A look never submits while a `pause {all}` holds dispatch (it stops at once, `stalled: paused`:
+// no job is left queued for no one, to fail `JOB_INPUT_INVALID` after the resume), and one whose
+// submit joins a job already held that way, or paused, or queued under a `pause {all}` (one that
+// landed meanwhile), stops at once too, its own input let go: each back-off cycle of a paused
+// fingerprint never waits or holds again. An engine without `get` and `failQueued`
 // (tests' fakes) has no backstop.
 import type { FinError, JobView } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -135,4 +137,10 @@ export function waitEnd(engine: CheckEngine, job: JobView, timeoutMs: number, ru
   if (run.look.queue.holds(id) || userPaused(engine, job)) return Effect.succeed({ stalled: "paused" });
   const since = Date.now();
   return endOf(engine, id, timeoutMs, run.look.sliceMs, () => backstop(engine, id, since, run));
+}
+
+/** `submit`, then `waitEnd`; a look submits nothing while a `pause {all}` holds dispatch (module docs). */
+export function submitAndWait(engine: CheckEngine, submit: () => Effect.Effect<JobView, FinError>, timeoutMs: number, run?: LookRun): Effect.Effect<LookEnd, FinError> {
+  if (run !== undefined && engine.pausedAll === true) return Effect.succeed({ stalled: "paused" });
+  return Effect.flatMap(submit(), (job) => waitEnd(engine, job, timeoutMs, run));
 }

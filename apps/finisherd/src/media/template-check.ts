@@ -43,7 +43,7 @@
 // found by then (the gate's, a twin's) starts no job, and a job it submits keeps its slot and
 // its staged input until the job has ended, past any wait (a queued job has no bound of its
 // own). Past `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off. A look's
-// job still queued `TEMPLATE_LOOK_BACKOFF_MS` past its submit is cancelled unless a probe or the
+// job still queued `TEMPLATE_LOOK_BACKOFF_MS` past its submit is failed (`failQueued`) unless a probe or the
 // gate waits on it, and one a user paused is left paused, its stage held apart until it ends; the
 // look moves on and backs the fingerprint off either way (the backstop, #569, `look-check-wait.ts`).
 // `asset.probe` and the commit gate call `check` directly, never behind looks, and stop waiting
@@ -65,7 +65,7 @@ import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { LOOK_CHECKS_QUEUED, type LookCheckQueue, makeLookCheckQueue } from "./look-check-queue.ts";
-import { type CheckEngine, type LookWait, makeWaiters, once, waitEnd } from "./look-check-wait.ts";
+import { type CheckEngine, type LookWait, makeWaiters, once, submitAndWait } from "./look-check-wait.ts";
 import { memoryPolicy } from "./svg-check-verdict.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 import { readBinding } from "../jobs/materialiser.ts";
@@ -229,7 +229,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const looks = deps.looks ?? makeLookCheckQueue(deps.queueMax ?? LOOK_CHECKS_QUEUED);
   /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
-  /** Probes' and the gate's waits per BLAKE3 (the job's dedupe): a look's backstop never cancels a job they wait on. */
+  /** Probes' and the gate's waits per BLAKE3 (the job's dedupe): a look's backstop never fails a job they wait on. */
   const direct = makeWaiters();
   let versions: ReturnType<typeof mediaVersions> | undefined;
   let bound: CheckEngine | undefined;
@@ -302,8 +302,8 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     return Effect.gen(function* () {
       hold(blake3, stage);
       const params = { ...(asset === undefined ? {} : { asset }), fingerprint, blake3 };
-      const job = yield* engine.submit(owner, { kind: MEDIA_TEMPLATE_CHECK, params, maxAttempts: 1 });
-      const end = yield* waitEnd(engine, job, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(blake3) });
+      const submit = () => engine.submit(owner, { kind: MEDIA_TEMPLATE_CHECK, params, maxAttempts: 1 });
+      const end = yield* submitAndWait(engine, submit, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(blake3) });
       if ("job" in end) return end.job;
       return yield* Effect.fail(templateUnchecked(fingerprint, end.stalled === "cancelled" ? "cancelled" : "timeout", undefined, asset));
     }).pipe(

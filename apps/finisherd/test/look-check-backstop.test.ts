@@ -264,15 +264,15 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
     await until(() => looks.detached === 0 && s.stageFiles() === 0);
   }, 30_000);
 
-  test("a look submitting under a pause of every job stops at once and holds nothing", async () => {
+  test("a look under a pause of every job submits nothing and holds nothing", async () => {
     const looks = makeLookCheckQueue();
     const s = kind.make({ waitMs: 50, looks });
     const path = kind.file("submitted-paused");
     const fp = await fingerprintOf(path);
     s.fake.pauseAll(true);
     await s.ensure(fp, path);
-    // Submitted, never waited on, nothing held.
-    expect([s.fake.calls.submit, s.fake.calls.wait, s.fake.calls.get, s.fake.calls.failQueued, looks.detached, s.stageFiles()]).toEqual([1, 0, 0, 0, 0, 0]);
+    // Never submitted (no job left queued for no one), nothing held.
+    expect([s.fake.calls.submit, s.fake.calls.wait, s.fake.calls.get, s.fake.calls.failQueued, looks.detached, s.stageFiles()]).toEqual([0, 0, 0, 0, 0, 0]);
     expect(await s.backedOff(fp, path)).toBe(true);
   }, 30_000);
 });

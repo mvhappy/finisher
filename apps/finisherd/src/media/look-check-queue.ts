@@ -10,7 +10,7 @@
 
 /** Looks' checks waiting or running at most: past it, a look starts nothing (a later look asks again). */
 export const LOOK_CHECKS_QUEUED = 64;
-/** Detached holds of paused jobs' inputs at most (#569): past it, such a job is cancelled instead. */
+/** Detached holds of paused jobs' inputs at most (#569): past it, such a job is failed instead. */
 export const LOOK_DETACHED_HOLDS = 64;
 
 export interface LookCheckQueue {
