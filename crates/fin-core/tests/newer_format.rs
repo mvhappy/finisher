@@ -1,7 +1,8 @@
 //! Arch D39 (#298, plan arch-schema9 Task 2): a value written by a newer Finisher is "update
 //! needed" (`NEWER_FORMAT`, naming both versions and the step's class), never damage
 //! (`REPLAY_FAILED`, `INVALID_FORMAT`); the floor a writer stamps beside the version is
-//! omitted while it equals the version, so every byte written at the current schema stays.
+//! omitted while it equals the version, and written since the first additive step (9 → 10,
+//! #316).
 
 mod common;
 
@@ -64,6 +65,7 @@ fn newer(e: &CoreError, kind: &str, version: u32, floor: u32, class: &str) {
 fn newer_record_without_a_floor_is_breaking() {
     let mut v = record_value();
     v["schemaVersion"] = json!(S + 1);
+    v.as_object_mut().unwrap().remove("minSchemaVersion");
     newer(
         &upcast_record(v).unwrap_err(),
         "record",
@@ -159,16 +161,21 @@ fn replaying_a_newer_intent_is_newer_format() {
     apply_committed(&project(), &r.intent, &r.bindings).unwrap();
 }
 
-/// At the current schema the floor equals the version, so nothing carries it: the record and
-/// snapshot bytes are what they were before the floor existed.
+/// Since the first additive step (9 → 10, #316) the floor is below the version, so a record
+/// written now carries it right after `schemaVersion`; an older version's floor is omitted (it
+/// equals that version). The project JSON never holds one: a snapshot's floor is beside it
+/// (`SNAPSHOT_FLOOR_KEY`, in the store's row or a `.fsnap` header).
 #[test]
 fn the_floor_is_omitted_while_it_equals_the_version() {
-    assert_eq!(MIN_READER_SCHEMA, S, "until the first additive step");
-    assert_eq!(floor_for(S), None);
+    assert_eq!((MIN_READER_SCHEMA, S), (9, 10));
+    assert_eq!((floor_for(S), floor_for(S - 1)), (Some(9), None));
     let r = sample();
-    assert_eq!(r.min_schema_version, None);
+    assert_eq!(r.min_schema_version, Some(9));
     let text = String::from_utf8(encode_record(&r)).unwrap();
-    assert!(!text.contains("minSchemaVersion"), "{text}");
+    assert!(
+        text.contains("\"schemaVersion\":10,\"minSchemaVersion\":9"),
+        "{text}"
+    );
     let snap = serde_json::to_string(&project()).unwrap();
     assert!(!snap.contains(SNAPSHOT_FLOOR_KEY), "{snap}");
 

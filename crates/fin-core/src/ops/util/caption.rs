@@ -29,6 +29,18 @@ pub(crate) fn check_style_value(
     check_value(project, spec, path, value, bindings)
 }
 
+/// `INVALID_RANGE {path}` for a copied area or an origin out of its structural bounds
+/// ([`crate::model::SafeArea::check`]); the message is the check's, so a pack's style file
+/// (`captions::parse_style_file`) reports the same words.
+pub(crate) fn bounds_error(e: crate::model::BoundsError) -> CoreError {
+    invalid_range(
+        e.message,
+        json!({ "path": e.path }),
+        "keep the insets inside the reference size (at most 16384 px each), a zone name of at \
+         most 64 bytes and an origin of 1 to 128 bytes",
+    )
+}
+
 /// A style's name: 1 to 64 characters (policy).
 pub(crate) fn check_name(name: &str, bindings: &Bindings) -> Result<(), CoreError> {
     let v = ParamValue::Text(name.to_string());

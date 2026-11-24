@@ -13,8 +13,8 @@ use common::*;
 use fin_core::history::LogRec;
 use fin_core::upgrade::{RECORD_FLOOR_KEY, read_record};
 use fin_core::{
-    ApplyMode, Link, MemIds, Op, Project, Resolution, TimelineAdd, TimelineRemove, TrackAdd,
-    TrackKind, TrackRemove, apply_tx_mode, encode_record,
+    ApplyMode, Link, MemIds, Op, Project, Resolution, SCHEMA_VERSION, TimelineAdd, TimelineRemove,
+    TrackAdd, TrackKind, TrackRemove, apply_tx_mode, encode_record,
 };
 use serde_json::{Value, json};
 
@@ -206,7 +206,7 @@ fn timeline_with_a_pack_transition_removed_then_restored() {
     replays_to(&undone, &gone, &before);
 }
 
-/// The skew: a later, additive record (`schemaVersion` 10, floor 9) whose `track.restore`
+/// The skew: a later, additive record (one schema up, with this reader's floor) whose `track.restore`
 /// holds a pack kind this reader has never seen is read with no op skipped, and replays the
 /// whole track. A schema-8 reader refuses the 9 record as breaking.
 #[test]
@@ -234,9 +234,9 @@ fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
         .to_string()
         .replace("@acme/fx:wipe", "@future/pack:ripple");
     later = serde_json::from_str(&text).unwrap();
-    later["schemaVersion"] = json!(10);
-    later[RECORD_FLOOR_KEY] = json!(9);
-    later["intent"]["schemaVersion"] = json!(10);
+    later["schemaVersion"] = json!(SCHEMA_VERSION + 1);
+    later[RECORD_FLOOR_KEY] = json!(SCHEMA_VERSION);
+    later["intent"]["schemaVersion"] = json!(SCHEMA_VERSION + 1);
     let (read, partial) = read_record(later).unwrap();
     assert_eq!(partial, None, "applied in full, no skipped op");
     assert!(matches!(read.resolved[0], Op::TrackRestore(_)));
@@ -247,13 +247,10 @@ fn reader_at_9_keeps_a_track_restore_holding_an_unknown_pack_kind() {
     let t = &a.project.timelines[0].tracks.last().unwrap().transitions[0];
     assert_eq!(t.kind.as_str(), "@future/pack:ripple");
     assert_eq!(t.params.len(), 1);
-    // The 9 record carries no lower floor: a schema-8 reader refuses it whole.
+    // The record carries no floor below 9: a schema-8 reader refuses it whole.
     let v = stored(&undone);
-    assert_eq!(v["schemaVersion"], 9);
-    assert!(
-        v.get(RECORD_FLOOR_KEY).is_none(),
-        "the floor is the version"
-    );
+    assert_eq!(v["schemaVersion"], SCHEMA_VERSION);
+    assert_eq!(v[RECORD_FLOOR_KEY], 9, "the floor is 9");
 }
 
 /// What a schema-8 value with a transition new in 9 is: damage (`INVALID_FORMAT`), not a shape to
@@ -312,10 +309,13 @@ fn a_schema_8_value_holding_a_pack_transition_is_invalid_format() {
                     "schemaVersion": 8, "ops": [op.clone()] },
         "resolved": [op], "inverse": [], "bindings": {}
     });
-    assert_eq!(fin_core::upcast_record(rec).unwrap().schema_version, 9);
+    assert_eq!(
+        fin_core::upcast_record(rec).unwrap().schema_version,
+        SCHEMA_VERSION
+    );
 }
 
-/// Design G: later records (schema 10, floor 9) holding shapes the wide grammar and
+/// Design G: later records (one schema up, with this reader's floor) holding shapes the wide grammar and
 /// policy-only params admit: a qualified kind in the wide grammar (`@acme/fx:Wipe`), and a
 /// built-in with params (`dissolve {softness: 0.5}`). Each `track.restore` is read with no op
 /// skipped and puts back the track, its items and the transition's params as written.
@@ -347,9 +347,9 @@ fn reader_at_9_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
             .replace("\"@acme/fx:wipe\"", &format!("{kind:?}"))
             .replace("{\"angle\":45.0}", &params.to_string());
         let mut later: Value = serde_json::from_str(&text).unwrap();
-        later["schemaVersion"] = json!(10);
-        later[RECORD_FLOOR_KEY] = json!(9);
-        later["intent"]["schemaVersion"] = json!(10);
+        later["schemaVersion"] = json!(SCHEMA_VERSION + 1);
+        later[RECORD_FLOOR_KEY] = json!(SCHEMA_VERSION);
+        later["intent"]["schemaVersion"] = json!(SCHEMA_VERSION + 1);
         let (read, partial) = read_record(later).unwrap();
         assert_eq!(partial, None, "{kind}: read in full");
         let (a, skipped) =
@@ -374,7 +374,7 @@ fn reader_at_9_keeps_later_track_restores_of_wide_kinds_and_builtin_params() {
     }
 }
 
-/// The skew of a `timeline.restore`: a later record (schema 10, floor 9) whose restored
+/// The skew of a `timeline.restore`: a later record (one schema up, with this reader's floor) whose restored
 /// timeline holds a pack kind this reader has never seen, with a parameter it has no spec for,
 /// is read with no op skipped and puts back the timeline, its items and the transition.
 #[test]
@@ -426,9 +426,9 @@ fn reader_at_9_keeps_a_later_timeline_restore_holding_an_unknown_pack_kind() {
         .to_string()
         .replace("@acme/fx:wipe", "@future/pack:ripple");
     let mut later: Value = serde_json::from_str(&text).unwrap();
-    later["schemaVersion"] = json!(10);
-    later[RECORD_FLOOR_KEY] = json!(9);
-    later["intent"]["schemaVersion"] = json!(10);
+    later["schemaVersion"] = json!(SCHEMA_VERSION + 1);
+    later[RECORD_FLOOR_KEY] = json!(SCHEMA_VERSION);
+    later["intent"]["schemaVersion"] = json!(SCHEMA_VERSION + 1);
     let (read, partial) = read_record(later).unwrap();
     assert_eq!(partial, None, "applied in full, no skipped op");
     assert!(matches!(read.resolved[0], Op::TimelineRestore(_)));

@@ -54,11 +54,15 @@ pub struct CaptionSource {
 /// - `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision
 ///   29) and how lines are set;
 /// - `stroke`, `background` and `highlight` (the spoken word's colour) are optional;
-/// - `position` places the block inside the safe zone `safeZone` (a v1 name, read from
+/// - `position` places the block inside its safe zone: `safeArea` when the style has one (a
+///   copied zone, arch D48, #316), else the v1 zone `safeZone` names (read from
 ///   `fin_core::captions::frozen_v1::zones`);
 /// - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
 ///   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
-/// - `animation` (schema 7) is the words' animation preset; absent is `none`.
+/// - `animation` (schema 7) is the words' animation preset; absent is `none`;
+/// - `origin` (schema 10) is provenance only: the built-in (`preset:<name>`) or pack style
+///   (`@publisher/pack:<name>`) the style was copied from. Eval, replay and validation never
+///   read it, and an edit keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptionStyle {
@@ -86,6 +90,114 @@ pub struct CaptionStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "CaptionAnimation")]
     pub animation: Option<CaptionAnimation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SafeArea")]
+    pub safe_area: Option<SafeArea>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub origin: Option<String>,
+}
+
+/// The largest reference size and inset of a [`SafeArea`], px.
+pub const MAX_SAFE_AREA_PX: u32 = 16_384;
+/// The longest [`SafeArea::zone`], bytes.
+pub const MAX_SAFE_AREA_ZONE_BYTES: usize = 64;
+/// The longest [`CaptionStyle::origin`], bytes.
+pub const MAX_STYLE_ORIGIN_BYTES: usize = 128;
+
+/// A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at
+/// the reference size `width × height`, scaled to the timeline by axis as a named zone is
+/// (`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.
+///
+/// Structural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a
+/// pack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,
+/// `left + right < width`, `top + bottom < height`, `zone` at most
+/// [`MAX_SAFE_AREA_ZONE_BYTES`] bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SafeArea {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub zone: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub top: u32,
+    pub bottom: u32,
+    pub left: u32,
+    pub right: u32,
+}
+
+/// Why a [`SafeArea`] or an origin breaks its bounds: the path (`safeArea.left`, `origin`)
+/// and a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundsError {
+    pub path: &'static str,
+    pub message: String,
+}
+
+impl SafeArea {
+    /// The structural bounds (type docs); the first broken one.
+    pub fn check(&self) -> Result<(), BoundsError> {
+        let err = |path: &'static str, message: String| Err(BoundsError { path, message });
+        let max = MAX_SAFE_AREA_PX;
+        for (path, v, min) in [
+            ("safeArea.width", self.width, 1),
+            ("safeArea.height", self.height, 1),
+            ("safeArea.top", self.top, 0),
+            ("safeArea.bottom", self.bottom, 0),
+            ("safeArea.left", self.left, 0),
+            ("safeArea.right", self.right, 0),
+        ] {
+            if v < min || v > max {
+                return err(path, format!("{path} is {v}, outside {min} to {max} px"));
+            }
+        }
+        // Each at most 16,384: the sums cannot overflow.
+        if self.left + self.right >= self.width {
+            return err(
+                "safeArea.left",
+                format!(
+                    "the left and right insets ({} + {} px) leave nothing of the width {} px",
+                    self.left, self.right, self.width
+                ),
+            );
+        }
+        if self.top + self.bottom >= self.height {
+            return err(
+                "safeArea.top",
+                format!(
+                    "the top and bottom insets ({} + {} px) leave nothing of the height {} px",
+                    self.top, self.bottom, self.height
+                ),
+            );
+        }
+        if let Some(zone) = &self.zone
+            && zone.len() > MAX_SAFE_AREA_ZONE_BYTES
+        {
+            return err(
+                "safeArea.zone",
+                format!(
+                    "safeArea.zone is {} bytes, more than {MAX_SAFE_AREA_ZONE_BYTES}",
+                    zone.len()
+                ),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// A style's `origin`: 1 to [`MAX_STYLE_ORIGIN_BYTES`] bytes (structural).
+pub fn check_style_origin(origin: &str) -> Result<(), BoundsError> {
+    if origin.is_empty() || origin.len() > MAX_STYLE_ORIGIN_BYTES {
+        return Err(BoundsError {
+            path: "origin",
+            message: format!(
+                "origin is {} bytes, outside 1 to {MAX_STYLE_ORIGIN_BYTES}",
+                origin.len()
+            ),
+        });
+    }
+    Ok(())
 }
 
 impl Default for CaptionStyle {

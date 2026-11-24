@@ -253,13 +253,14 @@ mod tests {
 
     /// The window: the current schema and every older one from 2 read (through the
     /// identities and the 8 → 9 step); schema 1 and a newer one do not. `client_tx_upgrades`
-    /// (the identity-only rule `fin` and the WASM client keep until sub-project 9) stops at 8.
+    /// (the identity-only rule `fin` and the WASM client keep until sub-project 9) stops at 8
+    /// and reads 9 (the additive 9 → 10).
     #[test]
     fn the_window_reaches_back_to_2() {
         assert!(client_ops_readable(SCHEMA_VERSION));
         for v in 2..SCHEMA_VERSION {
             assert!(client_ops_readable(v), "{v}");
-            assert!(!super::super::client_tx_upgrades(v), "{v}");
+            assert_eq!(super::super::client_tx_upgrades(v), v == 9, "{v}");
         }
         assert!(!client_ops_readable(1) && !client_ops_readable(SCHEMA_VERSION + 1));
         let ops = json!([{ "op": "marker.add", "id": "m" }]);
@@ -267,10 +268,10 @@ mod tests {
     }
 
     /// Plan arch-schema9 Task 8.2: schema-8 ops without asset ops come out unchanged (and a
-    /// tx stamped 9); ops stamped 2 reach 9 through the identities and the step.
+    /// tx stamped the current version); ops stamped 2 reach it through the identities and the
+    /// step.
     #[test]
     fn schema_8_ops_without_assets_come_out_unchanged() {
-        assert_eq!(SCHEMA_VERSION, 9);
         let ops = json!([
             { "op": "marker.add", "timeline": "t1", "id": "$m", "at": "1", "label": "x" },
             { "op": "param.set", "item": "c1", "path": "opacity", "value": 0.5 },
@@ -282,7 +283,10 @@ mod tests {
             assert_eq!(upcast_client_ops(from, ops.clone()).unwrap(), ops, "{from}");
             let mut tx = json!({ "kind": "tx", "schemaVersion": from, "ops": ops });
             upcast_client_tx(&mut tx).unwrap();
-            assert_eq!((&tx["schemaVersion"], &tx["ops"]), (&json!(9), &ops));
+            assert_eq!(
+                (&tx["schemaVersion"], &tx["ops"]),
+                (&json!(SCHEMA_VERSION), &ops)
+            );
         }
     }
 

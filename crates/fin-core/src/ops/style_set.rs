@@ -1,7 +1,9 @@
 //! `style.set`: sets one path of a project style, or resets it with no `value` (plan 4C Task
 //! 18). Presets are read only (`INVALID_OP`). An unknown path and a value of the wrong shape
 //! are structural; the range is policy. The diff records the style's parameter; the inverse
-//! sets the old value.
+//! sets the old value. A set or reset of `safeZone` also drops the style's copied area (#316,
+//! arch D48; `params::set_style`): the diff then records `safeArea` too, and the inverse is the
+//! old name's `style.set` followed by a `style.setSafeArea` of the old area.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -10,7 +12,7 @@ use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{ParamValue, Project};
 use crate::ops::util::{OpDiff, check_name, check_style_value, project_style, wrong_op};
-use crate::ops::{Bindings, Op};
+use crate::ops::{Bindings, Op, StyleSetSafeArea};
 use crate::params::set_style;
 use crate::rebase::{Footprint, Touch};
 use crate::time::Rational;
@@ -63,17 +65,33 @@ pub(crate) fn apply(
     let Some(style) = project.styles.get_mut(&id) else {
         return Err(crate::ops::util::not_found("style", &id));
     };
+    let old_area = style.safe_area.clone();
     let old = set_style(style, &s.path, value)?;
+    let cleared = old_area.is_some() && style.safe_area.is_none();
     diff.record_path_of(EntityKind::Style, &id, None, &s.path);
-    Ok(vec![
+    let mut inverse = vec![
         StyleSet {
-            style: id,
+            style: id.clone(),
             path: s.path.clone(),
             value: old,
         }
         .into(),
-    ])
+    ];
+    if cleared {
+        diff.record_path_of(EntityKind::Style, &id, None, SAFE_AREA);
+        inverse.push(
+            StyleSetSafeArea {
+                style: id,
+                area: old_area,
+            }
+            .into(),
+        );
+    }
+    Ok(inverse)
 }
+
+/// The diff path of a style's copied area.
+const SAFE_AREA: &str = "safeArea";
 
 /// Sets the style's parameter `path`.
 pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
@@ -95,9 +113,14 @@ pub(crate) fn offsets_mut(_op: &mut Op) -> Vec<(String, &mut Rational)> {
     Vec::new()
 }
 
-/// The inverse is one `style.set`.
-pub(crate) fn inverse_len(_op: &Op, _own: &Diff) -> usize {
-    1
+/// The inverse is one `style.set`, and a `style.setSafeArea` when the op dropped an area (its
+/// diff records `safeArea`).
+pub(crate) fn inverse_len(_op: &Op, own: &Diff) -> usize {
+    1 + usize::from(
+        own.changes
+            .iter()
+            .any(|c| c.path.as_deref() == Some(SAFE_AREA)),
+    )
 }
 
 /// The wire name.

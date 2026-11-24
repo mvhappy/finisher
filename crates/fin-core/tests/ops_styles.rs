@@ -1,5 +1,7 @@
 //! Caption styles (plan 4C Task 18, Decision 28): `style.add|set|remove`. Presets are read
-//! only; a project style is `st<n>`; a style a caption uses cannot go (`STYLE_IN_USE`).
+//! only; a project style is `st<n>`; a style a caption uses cannot go (`STYLE_IN_USE`). A
+//! style's copied safe area and origin (#316, arch D48): `style.add {safeArea, origin}` and
+//! `style.setSafeArea`, and how they meet `safeZone`.
 
 mod common;
 
@@ -12,8 +14,8 @@ use fin_core::captions::presets::preset;
 use fin_core::rebase::{Touch, footprint, split_diff};
 use fin_core::{
     Anchor, ApplyMode, CaptionBlock, CaptionStyle, ChangeKind, CoreError, EntityKind, InsertMode,
-    ItemBody, ItemInsert, MemIds, Op, ParamValue, Project, StyleAdd, StyleRemove, StyleSet, Track,
-    TrackKind, Word, apply_tx_mode,
+    ItemBody, ItemInsert, MemIds, Op, ParamValue, Project, Resolution, SafeArea, StyleAdd,
+    StyleRemove, StyleSet, StyleSetSafeArea, Track, TrackKind, Word, apply_tx_mode,
 };
 
 fn num(x: f64) -> ParamValue {
@@ -33,6 +35,8 @@ fn add(id: &str, name: &str, from: Option<&str>, set: &[(&str, ParamValue)]) -> 
             .iter()
             .map(|(k, v)| ((*k).to_string(), v.clone()))
             .collect(),
+        safe_area: None,
+        origin: None,
     }
     .into()
 }
@@ -353,4 +357,376 @@ fn style_edits_conflict_and_merge() {
     // A caption inserted with a style removed meanwhile: REMOVED.
     let e = rebase_over(&p, vec![remove("st1")], vec![caption_insert("st1")]).unwrap_err();
     assert_eq!(conflict_reason(&e), "REMOVED");
+}
+
+/// An area at 1080×1920 with insets `top`, `right`, `bottom`, `left`.
+fn area(top: u32, right: u32, bottom: u32, left: u32) -> SafeArea {
+    SafeArea {
+        zone: None,
+        width: 1080,
+        height: 1920,
+        top,
+        bottom,
+        left,
+        right,
+    }
+}
+
+fn set_area(style: &str, area: Option<SafeArea>) -> Op {
+    StyleSetSafeArea {
+        style: style.into(),
+        area,
+    }
+    .into()
+}
+
+fn add_pinned(name: &str, area: Option<SafeArea>, origin: Option<&str>) -> Op {
+    StyleAdd {
+        id: "$st".into(),
+        name: name.into(),
+        from: None,
+        set: BTreeMap::new(),
+        safe_area: area,
+        origin: origin.map(str::to_string),
+    }
+    .into()
+}
+
+/// [`styled`] with `st1`'s area set to `area(10, 20, 30, 40)`.
+fn with_area() -> Project {
+    apply(&styled(), vec![set_area("st1", Some(area(10, 20, 30, 40)))]).project
+}
+
+/// Areas that break the structural bounds, each with the path the refusal names.
+fn bad_areas() -> Vec<(SafeArea, &'static str)> {
+    let a = area(0, 0, 0, 0);
+    vec![
+        (area(0, 540, 0, 540), "safeArea.left"),
+        (area(960, 0, 960, 0), "safeArea.top"),
+        (
+            SafeArea {
+                width: 0,
+                ..a.clone()
+            },
+            "safeArea.width",
+        ),
+        (
+            SafeArea {
+                height: 0,
+                ..a.clone()
+            },
+            "safeArea.height",
+        ),
+        (
+            SafeArea {
+                width: 16_385,
+                ..a.clone()
+            },
+            "safeArea.width",
+        ),
+        (
+            SafeArea {
+                width: 20_000,
+                left: 16_385,
+                ..a.clone()
+            },
+            "safeArea.width",
+        ),
+        (
+            SafeArea {
+                zone: Some("z".repeat(65)),
+                ..a
+            },
+            "safeArea.zone",
+        ),
+    ]
+}
+
+#[test]
+fn style_add_with_area_and_origin() {
+    let p = project();
+    let op = add_pinned("Bold", Some(area(1, 2, 3, 4)), Some("preset:bold"));
+    let a = golden_apply(&p, vec![op.clone()]);
+    let s = &a.project.styles["st1"];
+    assert_eq!(s.safe_area, Some(area(1, 2, 3, 4)));
+    assert_eq!(s.origin.as_deref(), Some("preset:bold"));
+    assert_eq!(s.safe_zone, CaptionStyle::default().safe_zone);
+    assert_eq!(a.inverse, vec![remove("st1")]);
+    ids_cover_every_id_in_json(&op);
+    // Kept when the style is edited, and by a copy of it.
+    let b = apply(
+        &a.project,
+        vec![
+            set("st1", "text.size", Some(num(50.0))),
+            add("$c", "Copy", Some("st1"), &[]),
+        ],
+    );
+    for id in ["st1", "st2"] {
+        let s = &b.project.styles[id];
+        assert_eq!(
+            (s.origin.as_deref(), s.safe_area.as_ref()),
+            (Some("preset:bold"), Some(&area(1, 2, 3, 4)))
+        );
+    }
+    // A removal's undo brings both back.
+    let c = golden_apply(&a.project, vec![remove("st1")]);
+    assert_eq!(undo(&c).styles["st1"], a.project.styles["st1"]);
+    // The area lands after `set`: a `safeZone` in `set` does not clear it.
+    let op: Op = StyleAdd {
+        set: [("safeZone".to_string(), text("tiktok"))].into(),
+        ..match add_pinned("Z", Some(area(1, 2, 3, 4)), None) {
+            Op::StyleAdd(x) => x,
+            _ => unreachable!(),
+        }
+    }
+    .into();
+    let s = &apply(&p, vec![op]).project.styles["st1"];
+    assert_eq!(
+        (s.safe_zone.as_str(), s.safe_area.as_ref()),
+        ("tiktok", Some(&area(1, 2, 3, 4)))
+    );
+    // Bounds are structural: refused in replay too. The origin is 1 to 128 bytes.
+    for (bad, path) in bad_areas() {
+        for r in [
+            try_apply(&p, vec![add_pinned("X", Some(bad.clone()), None)]),
+            replay(&p, vec![add_pinned("X", Some(bad.clone()), None)]),
+        ] {
+            let e = r.unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details["path"]),
+                ("INVALID_RANGE", &serde_json::json!(path))
+            );
+        }
+    }
+    for origin in ["", &"o".repeat(129)] {
+        let e = replay(&p, vec![add_pinned("X", None, Some(origin))]).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["path"]),
+            ("INVALID_RANGE", &serde_json::json!("origin"))
+        );
+    }
+    apply(&p, vec![add_pinned("X", None, Some(&"o".repeat(128)))]);
+}
+
+#[test]
+fn set_safe_area_sets_clears_and_undoes() {
+    let p = styled();
+    let op = set_area("st1", Some(area(10, 20, 30, 40)));
+    let a = golden_apply(&p, vec![op.clone()]);
+    assert_eq!(
+        a.project.styles["st1"].safe_area,
+        Some(area(10, 20, 30, 40))
+    );
+    assert_eq!(a.inverse, vec![set_area("st1", None)]);
+    let c = &a.diff.changes[0];
+    assert_eq!(
+        (c.kind, c.id.as_str(), c.change, c.path.as_deref()),
+        (
+            EntityKind::Style,
+            "st1",
+            ChangeKind::Updated,
+            Some("safeArea")
+        )
+    );
+    // It touches `safeZone` too, so it conflicts with a concurrent `style.set safeZone`.
+    assert_eq!(
+        fp(&op, &a).touches,
+        [
+            ("st1".to_string(), Touch::Param("safeZone".into())),
+            ("st1".to_string(), Touch::Param("safeArea".into())),
+        ]
+    );
+    ids_cover_every_id_in_json(&op);
+    // Cleared, with an inverse that puts it back.
+    let b = golden_apply(&a.project, vec![set_area("st1", None)]);
+    assert_eq!(b.project.styles["st1"].safe_area, None);
+    assert_eq!(b.inverse, vec![set_area("st1", Some(area(10, 20, 30, 40)))]);
+    // Presets are read only; unknown styles NOT_FOUND; a placeholder of the tx resolves.
+    assert_eq!(
+        code(try_apply(&p, vec![set_area("preset:bold", None)])),
+        "INVALID_OP"
+    );
+    assert_eq!(
+        code(try_apply(&p, vec![set_area("st9", None)])),
+        "NOT_FOUND"
+    );
+    let c = apply(
+        &p,
+        vec![
+            add("$s", "New", None, &[]),
+            set_area("$s", Some(area(1, 1, 1, 1))),
+        ],
+    );
+    assert_eq!(c.project.styles["st2"].safe_area, Some(area(1, 1, 1, 1)));
+    // Two concurrent area sets: SAME_PARAM; an area against a zone set: SAME_PARAM.
+    for theirs in [
+        set_area("st1", Some(area(1, 1, 1, 1))),
+        set("st1", "safeZone", Some(text("tiktok"))),
+    ] {
+        let e = rebase_over(&p, vec![theirs], vec![op.clone()]).unwrap_err();
+        assert_eq!(conflict_reason(&e), "SAME_PARAM");
+    }
+}
+
+#[test]
+fn set_safe_area_refuses_insets_wider_than_the_reference() {
+    let p = styled();
+    for (bad, path) in bad_areas() {
+        for r in [
+            try_apply(&p, vec![set_area("st1", Some(bad.clone()))]),
+            replay(&p, vec![set_area("st1", Some(bad.clone()))]),
+        ] {
+            let e = r.unwrap_err();
+            assert_eq!(e.code, "INVALID_RANGE", "{path}");
+            assert_eq!(e.details["path"], path);
+            assert!(e.fix.is_some());
+        }
+    }
+    // The widest insets that leave one pixel, and the largest reference, are accepted.
+    apply(&p, vec![set_area("st1", Some(area(959, 539, 960, 540)))]);
+    let big = SafeArea {
+        zone: Some("z".repeat(64)),
+        width: 16_384,
+        height: 16_384,
+        top: 0,
+        bottom: 16_383,
+        left: 16_383,
+        right: 0,
+    };
+    apply(&p, vec![set_area("st1", Some(big))]);
+}
+
+#[test]
+fn style_set_safe_zone_clears_the_area_and_undo_restores_both() {
+    let p = with_area();
+    let op = set("st1", "safeZone", Some(text("tiktok")));
+    let a = golden_apply(&p, vec![op.clone()]);
+    let s = &a.project.styles["st1"];
+    assert_eq!(
+        (s.safe_zone.as_str(), s.safe_area.as_ref()),
+        ("tiktok", None)
+    );
+    assert_eq!(
+        a.inverse,
+        vec![
+            set("st1", "safeZone", Some(text("generic-9x16"))),
+            set_area("st1", Some(area(10, 20, 30, 40))),
+        ]
+    );
+    let paths: Vec<_> = a.diff.changes.iter().map(|c| c.path.as_deref()).collect();
+    assert_eq!(paths, [Some("safeZone"), Some("safeArea")]);
+    // Without an area the inverse is the one `style.set`.
+    let b = golden_apply(&styled(), vec![op]);
+    assert_eq!(
+        b.inverse,
+        vec![set("st1", "safeZone", Some(text("generic-9x16")))]
+    );
+    // Another path leaves the area.
+    let c = golden_apply(&p, vec![set("st1", "maxLines", Some(num(3.0)))]);
+    assert_eq!(
+        c.project.styles["st1"].safe_area,
+        Some(area(10, 20, 30, 40))
+    );
+}
+
+#[test]
+fn style_reset_safe_zone_clears_the_area() {
+    let p = apply(
+        &with_area(),
+        vec![
+            set("st1", "safeZone", Some(text("reels"))),
+            set_area("st1", Some(area(1, 2, 3, 4))),
+        ],
+    )
+    .project;
+    let a = golden_apply(&p, vec![set("st1", "safeZone", None)]);
+    let s = &a.project.styles["st1"];
+    assert_eq!(
+        (s.safe_zone.as_str(), s.safe_area.as_ref()),
+        ("generic-9x16", None)
+    );
+    assert_eq!(
+        a.inverse,
+        vec![
+            set("st1", "safeZone", Some(text("reels"))),
+            set_area("st1", Some(area(1, 2, 3, 4))),
+        ]
+    );
+}
+
+#[test]
+fn caption_override_of_safe_zone_wins_over_the_style_area() {
+    use fin_core::captions::resolve_style;
+    use fin_core::eval::layout_width;
+    let res = Resolution {
+        width: 1080,
+        height: 1920,
+    };
+    let p = with_area();
+    let block = |overrides: &[(&str, ParamValue)]| CaptionBlock {
+        words: vec![Word {
+            text: "hi".into(),
+            start: secs(0),
+            end: secs(1),
+        }],
+        style: "st1".into(),
+        overrides: overrides
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .collect(),
+        source: None,
+    };
+    // Without an override the area lays out: 1080 − 20 − 40.
+    let own = resolve_style(&p, &block(&[])).unwrap();
+    assert_eq!(layout_width(&own, res), Some(1020.0));
+    // An override of `safeZone` drops the area in the resolved copy: the named zone renders.
+    let over = resolve_style(&p, &block(&[("safeZone", text("tiktok"))])).unwrap();
+    assert_eq!(
+        (over.safe_zone.as_str(), over.safe_area.as_ref()),
+        ("tiktok", None)
+    );
+    assert_eq!(layout_width(&over, res), Some(840.0));
+    // The stored style keeps its area; an override is by v1 name only.
+    assert!(p.styles["st1"].safe_area.is_some());
+    let mut ins = caption_insert("st1");
+    if let Op::ItemInsert(i) = &mut ins
+        && let ItemBody::Caption { block } = &mut i.body
+    {
+        block
+            .overrides
+            .insert("safeArea".into(), text("1080x1920:0,0,0,0"));
+    }
+    assert_eq!(code(try_apply(&p, vec![ins])), "PARAM_UNKNOWN");
+}
+
+#[test]
+fn set_safe_area_leaves_the_zone_name() {
+    let p = apply(&styled(), vec![set("st1", "safeZone", Some(text("reels")))]).project;
+    let a = golden_apply(&p, vec![set_area("st1", Some(area(1, 2, 3, 4)))]);
+    assert_eq!(a.project.styles["st1"].safe_zone, "reels");
+    let b = golden_apply(&a.project, vec![set_area("st1", None)]);
+    assert_eq!(b.project.styles["st1"].safe_zone, "reels");
+}
+
+#[test]
+fn pack_file_area_and_op_area_share_bounds() {
+    use fin_core::captions::parse_style_file;
+    let file = |area: &SafeArea| {
+        let mut v = serde_json::to_value(CaptionStyle {
+            name: "Pack".into(),
+            ..CaptionStyle::default()
+        })
+        .unwrap();
+        v.as_object_mut().unwrap().remove("id");
+        v["safeArea"] = serde_json::to_value(area).unwrap();
+        serde_json::to_vec(&v).unwrap()
+    };
+    let p = styled();
+    for (bad, path) in bad_areas() {
+        let op = try_apply(&p, vec![set_area("st1", Some(bad.clone()))]).unwrap_err();
+        let parsed = parse_style_file(&file(&bad)).unwrap_err();
+        assert_eq!(parsed, op.message, "{path}");
+    }
+    let ok = parse_style_file(&file(&area(1, 2, 3, 4))).unwrap();
+    assert_eq!(ok.safe_area, Some(area(1, 2, 3, 4)));
 }

@@ -4783,7 +4783,7 @@
           "type": "object"
         },
         "StyleAdd": {
-          "description": "`style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.",
+          "description": "`style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset\nor pack style a copy records, with its copied `safeArea`, #316) and its font key.",
           "properties": {
             "font": {
               "type": [
@@ -4811,6 +4811,13 @@
             "name": {
               "type": "string"
             },
+            "origin": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pack": {
               "anyOf": [
                 {
@@ -4820,6 +4827,9 @@
                   "type": "null"
                 }
               ],
+              "default": null
+            },
+            "safeArea": {
               "default": null
             },
             "set": {
@@ -4889,7 +4899,7 @@
           "type": "string"
         },
         "StyleSet": {
-          "description": "`style.set`: `value` a `ParamValue`, `font` the style's font key after it.",
+          "description": "`style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied\n`safeArea` and `font` key after it.",
           "properties": {
             "font": {
               "type": [
@@ -4910,6 +4920,9 @@
             },
             "path": {
               "type": "string"
+            },
+            "safeArea": {
+              "default": null
             },
             "style": {
               "type": "string"
@@ -10889,7 +10902,7 @@
           "type": "object"
         },
         "StyleAdd": {
-          "description": "`style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.",
+          "description": "`style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset\nor pack style a copy records, with its copied `safeArea`, #316) and its font key.",
           "properties": {
             "font": {
               "type": [
@@ -10917,6 +10930,13 @@
             "name": {
               "type": "string"
             },
+            "origin": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pack": {
               "anyOf": [
                 {
@@ -10926,6 +10946,9 @@
                   "type": "null"
                 }
               ],
+              "default": null
+            },
+            "safeArea": {
               "default": null
             },
             "set": {
@@ -10995,7 +11018,7 @@
           "type": "string"
         },
         "StyleSet": {
-          "description": "`style.set`: `value` a `ParamValue`, `font` the style's font key after it.",
+          "description": "`style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied\n`safeArea` and `font` key after it.",
           "properties": {
             "font": {
               "type": [
@@ -11016,6 +11039,9 @@
             },
             "path": {
               "type": "string"
+            },
+            "safeArea": {
+              "default": null
             },
             "style": {
               "type": "string"
@@ -37589,7 +37615,7 @@
           "type": "object"
         },
         "StyleAdd": {
-          "description": "`style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.",
+          "description": "`style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset\nor pack style a copy records, with its copied `safeArea`, #316) and its font key.",
           "properties": {
             "font": {
               "type": [
@@ -37617,6 +37643,13 @@
             "name": {
               "type": "string"
             },
+            "origin": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pack": {
               "anyOf": [
                 {
@@ -37626,6 +37659,9 @@
                   "type": "null"
                 }
               ],
+              "default": null
+            },
+            "safeArea": {
               "default": null
             },
             "set": {
@@ -37744,8 +37780,18 @@
             "name": {
               "type": "string"
             },
+            "origin": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pinned": {
               "type": "boolean"
+            },
+            "safeArea": {
+              "default": null
             },
             "safeZone": {
               "type": "string"
@@ -38184,7 +38230,7 @@
           "type": "object"
         },
         "StyleSet": {
-          "description": "`style.set`: `value` a `ParamValue`, `font` the style's font key after it.",
+          "description": "`style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied\n`safeArea` and `font` key after it.",
           "properties": {
             "font": {
               "type": [
@@ -38205,6 +38251,9 @@
             },
             "path": {
               "type": "string"
+            },
+            "safeArea": {
+              "default": null
             },
             "style": {
               "type": "string"

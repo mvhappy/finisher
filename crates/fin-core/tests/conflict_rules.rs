@@ -857,6 +857,14 @@ fn every_op_has_a_footprint() {
             }
             Op::StyleAdd(a) => f.creates == [a.id.clone()] && f.uses.is_empty(),
             Op::StyleSet(s) => f.touches == [(s.style.clone(), Touch::Param(s.path.clone()))],
+            // #316: it conflicts with a `style.set safeZone`, and records its own path.
+            Op::StyleSetSafeArea(s) => {
+                f.touches
+                    == [
+                        (s.style.clone(), Touch::Param("safeZone".into())),
+                        (s.style.clone(), Touch::Param("safeArea".into())),
+                    ]
+            }
             Op::StyleRemove(r) => {
                 f.removes == [r.style.clone()] && f.touches == [(r.style.clone(), Touch::Exists)]
             }
@@ -923,7 +931,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 55);
+    assert_eq!(seen.len(), 56);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.
@@ -996,6 +1004,8 @@ fn styles_and_fonts(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
         name: "S".into(),
         from: Some("preset:bold".into()),
         set: Default::default(),
+        safe_area: None,
+        origin: None,
     }
     .into();
     let pin: Op = FontPinOp {
@@ -1014,6 +1024,15 @@ fn styles_and_fonts(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
                 style: "st1".into(),
                 path: "color".into(),
                 value: None,
+            }
+            .into(),
+            vec![],
+        ),
+        (
+            styled.clone(),
+            fin_core::StyleSetSafeArea {
+                style: "st1".into(),
+                area: None,
             }
             .into(),
             vec![],

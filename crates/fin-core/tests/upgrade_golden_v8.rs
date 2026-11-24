@@ -14,7 +14,7 @@ fn golden(name: &str) -> Value {
 
 #[test]
 fn the_step_to_9_is_breaking() {
-    assert_eq!(SCHEMA_VERSION, 9);
+    assert_eq!(SCHEMA_VERSION, 10);
     assert_eq!(step_class(8), Some(StepClass::Breaking));
     assert_eq!(MIN_READER_SCHEMA, 9);
 }
@@ -27,7 +27,10 @@ fn snapshot_v8_upcasts_to_the_v9_golden() {
     let v8 = golden("snapshot_v8.json");
     let want = golden("snapshot_v9.json");
     let got = upcast_snapshot(v8.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&got).unwrap(), want);
+    // The frozen v9 golden, then the additive 9 → 10 (#316), which only stamps the version.
+    let mut current = want.clone();
+    current["schemaVersion"] = json!(SCHEMA_VERSION);
+    assert_eq!(serde_json::to_value(&got).unwrap(), current);
     for (id, asset) in &got.assets {
         assert_eq!(asset.location.root, AssetRoot::Legacy, "{id}");
         assert_eq!(
@@ -55,7 +58,10 @@ fn snapshot_v8_upcasts_to_the_v9_golden() {
 fn records_v8_upcast_to_the_v9_goldens() {
     for name in ["add", "update", "other"] {
         let v8 = golden(&format!("record_v8_{name}.json"));
-        let want = golden(&format!("record_v9_{name}.json"));
+        let mut want = golden(&format!("record_v9_{name}.json"));
+        // The additive 9 → 10 (#316) only stamps the version, the intent's too.
+        want["schemaVersion"] = json!(SCHEMA_VERSION);
+        want["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
         let got = serde_json::to_value(upcast_record(v8).unwrap()).unwrap();
         for key in [
             "txId",

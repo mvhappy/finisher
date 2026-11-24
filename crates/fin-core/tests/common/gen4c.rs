@@ -229,6 +229,8 @@ pub fn base4c(s: &Shape) -> Project {
             name: "Big".into(),
             from: None,
             set: BTreeMap::from([("text.size".into(), ParamValue::Number(80.0))]),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         BinAdd {
@@ -1097,6 +1099,8 @@ impl World {
                     name: format!("S{v}"),
                     from,
                     set: BTreeMap::from([("text.size".into(), ParamValue::Number(v as f64))]),
+                    safe_area: None,
+                    origin: None,
                 }
                 .into()
             }

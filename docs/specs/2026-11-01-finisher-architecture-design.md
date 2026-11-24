@@ -536,6 +536,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - Word timings from the **aligned** transcript (§13) → blocks → line breaking → style preset → per-word animation.
 - Platform safe zones drive layout and QA.
 - **Decided (owner, 2026-11-19; D48):** a caption preset and its safe zones are copied into the record when applied, so a later release cannot move existing captions; the preset's name may be kept as provenance only. Design: which preset fields the record copies, in the plan that builds D48.
+  - *As built (2026-11-24, #316; model schema 10, the first additive step):* applying a preset makes a project style holding every value, its `origin` the preset's name; a zone is copied as the style's `safeArea` (insets at a reference size). Names stored before copying read frozen v1 tables (sub-project 4 §5.5).
 
 ### 12.5 Lottie and SVG
 

@@ -20,6 +20,9 @@
 //! fingerprint and `contentHash`, and `asset.hash`; arch D40) has [`snapshot_v8`] and
 //! [`record_v8`], frozen: each asset's `path` becomes a `legacy` location, verbatim, and the
 //! client-op step from 8 ([`client_ops`]) refuses a schema-8 `asset.add` or `asset.update`.
+//! Version 10 (a caption style's copied `safeArea` and `origin`, and `style.setSafeArea`; arch
+//! D48) is the first additive step: the shared identity, for records, snapshots and client
+//! txs, and the floor stays 9.
 //! Adding version
 //! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
 //! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
@@ -197,20 +200,22 @@ mod tests {
     use super::*;
 
     /// A schema bump decides whether its step is an identity for client txs: the table names
-    /// every step from 2 up to 7, and 8 → 9 is left out on purpose (a client-op step reads it,
-    /// plan arch-schema9 Task 8 point 6); a new step fails here until it is decided.
+    /// every step from 2 up to 7, 8 → 9 is left out on purpose (a client-op step reads it,
+    /// plan arch-schema9 Task 8 point 6), and 9 → 10 (additive, #316) is in; a new step fails
+    /// here until it is decided.
     #[test]
     fn client_identity_table_decides_every_step() {
-        assert_eq!(CLIENT_TX_IDENTITY_FROM, &[2, 3, 4, 5, 6, 7]);
+        assert_eq!(CLIENT_TX_IDENTITY_FROM, &[2, 3, 4, 5, 6, 7, 9]);
         assert_eq!(
             SCHEMA_VERSION,
-            9,
+            10,
             "decide the step from {}",
             SCHEMA_VERSION - 1
         );
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        // Every older schema now crosses the non-identity step from 8.
-        assert!((1..SCHEMA_VERSION).all(|v| !client_tx_upgrades(v)));
+        // A tx at 9 is one at 10; every older schema crosses the non-identity step from 8.
+        assert!(client_tx_upgrades(9));
+        assert!((1..9).all(|v| !client_tx_upgrades(v)));
         assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
     }
 
@@ -429,14 +434,13 @@ mod tests {
               "contentHash": format!("blake3:{}", "b".repeat(64)) }
         ]);
         let mut v = golden_v0();
-        v["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["schemaVersion"] = json!(9);
         v["author"] = json!("fixture");
         v["committedAt"] = json!(1_700_000_000_000_i64);
-        v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["intent"]["schemaVersion"] = json!(9);
         v["intent"]["ops"] = ops.clone();
         v["resolved"] = ops;
         v.as_object_mut().unwrap().remove("actor");
-        assert_eq!(SCHEMA_VERSION, 9);
         let record = upcast_record(v.clone()).unwrap();
         assert_eq!(record.resolved[1].name(), "asset.hash");
         let e = upcast(v, RECORD_STEPS, 8, "record").unwrap_err();
@@ -460,10 +464,10 @@ mod tests {
                     "kind": "@acme/fx:wipe", "duration": "1", "params": { "angle": 45.0 } }),
         ] {
             let mut v = golden_v0();
-            v["schemaVersion"] = json!(SCHEMA_VERSION);
+            v["schemaVersion"] = json!(9);
             v["author"] = json!("fixture");
             v["committedAt"] = json!(1_700_000_000_000_i64);
-            v["intent"]["schemaVersion"] = json!(SCHEMA_VERSION);
+            v["intent"]["schemaVersion"] = json!(9);
             v["intent"]["ops"] = json!([op.clone()]);
             v["resolved"] = json!([op]);
             v.as_object_mut().unwrap().remove("actor");

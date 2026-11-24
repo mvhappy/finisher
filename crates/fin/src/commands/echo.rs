@@ -51,7 +51,6 @@ const INPUT_ONLY: &[&str] = &[
     "track.move",
     "track.set",
     "caption.split",
-    "caption.style",
     "style.remove",
     "item.link",
     "transition.remove",
@@ -263,6 +262,11 @@ impl<'a> Ctx<'a> {
                 set(map, "words", words);
             }
             "transition.set" => self.transitions(map),
+            // The style the commit gave the caption: a preset's copy (#316) is the commit's.
+            "caption.style" => {
+                let i = self.find("caption.setStyle", &[("item", &args["item"])]);
+                set(map, "style", i.map(|i| self.ops[i]["style"].clone()));
+            }
             "style.add" | "style.set" => {
                 let style = map.get("style").and_then(Value::as_str).unwrap_or_default();
                 let font = self.after(None).and_then(|p| {
