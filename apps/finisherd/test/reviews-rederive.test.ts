@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { controlDbPath } from "../src/control/db.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { addAsset, commit, connectProved, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { fakeFp2 } from "./support/media.ts";
 
 let tmp: string;
 let serverData: string;
@@ -48,7 +49,7 @@ afterEach(async () => {
 });
 
 const call = async <A>(tag: string, payload: object): Promise<A> => ok<A>(await local.call(tag, payload));
-const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+const edit = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: fakeFp2(txId) });
 const AGENT = "agent:01jc0000000000000000000agt";
 const MCP = "mcp:01jc0000000000000000000mcp";
 

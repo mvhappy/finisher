@@ -13,6 +13,7 @@ import { serve, StderrLogger } from "../src/main.ts";
 import { journalReviewVerdicts, MAX_VERDICT_TX_IDS, verdictBy, verdictEntries } from "../src/reviews/verdicts.ts";
 import { entries } from "./support/agent-journal.ts";
 import { addAsset, commit, confirmed, connectProved, hello, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { fakeFp2 } from "./support/media.ts";
 
 const ITEM: ReviewItem = {
   id: "01jc00000000000000000item1",
@@ -116,7 +117,7 @@ async function agentClient(file: CredentialFile): Promise<NdjsonClient> {
   return client;
 }
 
-const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+const edit = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: fakeFp2(txId) });
 
 /** Review text the tests look for everywhere it must not be. */
 const TITLE = "Secret-Title-Words";

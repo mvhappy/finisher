@@ -11,6 +11,7 @@ import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { serve, StderrLogger } from "../src/main.ts";
 import { addAsset, commit, connectProved, type Exit, minted, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { fakeFp2 } from "./support/media.ts";
 
 let tmp: string;
 let serverData: string;
@@ -39,7 +40,7 @@ afterEach(async () => {
 
 const code = (e: Exit): string | undefined => (e.ok ? undefined : e.error.code);
 const call = async <A>(tag: string, payload: object): Promise<A> => ok<A>(await local.call(tag, payload));
-const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+const edit = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: fakeFp2(txId) });
 /** The clip `project()` inserted, as minted (ids carry the device tag). */
 let clip = "";
 const del = () => ({ op: "clip.delete", clip });

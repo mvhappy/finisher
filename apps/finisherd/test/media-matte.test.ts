@@ -510,22 +510,23 @@ describe("onSucceeded", () => {
 
   describe("a failed commit removes no file, which a record may name (#388)", () => {
     const protectedMain = () => host(caller(U(3), { denyBranches: ["main"] }));
-    /** Adds the placed file to `p` as a media asset whose stored path is `spell(file)`. */
-    const nameIt = async (p: Project, spell: (file: string) => string): Promise<void> => {
+    /**
+     * Adds the placed file to `p` as a media asset. Schema 9 (arch D40) names it one way only, by
+     * its project location (schema 8's absolute and `./` spellings are a client's no more).
+     */
+    const nameIt = async (p: Project): Promise<void> => {
       const file = join(p.dir, "assets", matteFiles(p)[0]!);
       const pr = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video: unknown };
-      const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number };
-      const op = { op: "asset.add", id: "$b", path: spell(file), kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
-      await p.engine.commit(JSON.stringify({ txId: "named", author: "test", branch: "main", baseRev: head.rev, schemaVersion: 7, ops: [op] }));
+      const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number; project: { schemaVersion: number } };
+      const location = { root: { kind: "project" }, path: `assets/${basename(file)}` };
+      const op = { op: "asset.add", id: "$b", location, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+      await p.engine.commit(JSON.stringify({ txId: "named", author: "test", branch: "main", baseRev: head.rev, schemaVersion: head.project.schemaVersion, ops: [op] }));
     };
 
-    test.each([
-      ["an absolute path", (f: string) => f],
-      ["a ./ path", (f: string) => `./assets/${basename(f)}`],
-    ])("a file an asset names by %s is kept", async (_, spell) => {
+    test("a file an asset names is kept", async () => {
       const p = await project(mkdtempSync(join(work, "sd-")));
       // Another write names the placed file, then this job's commit fails.
-      const commit: Project["registry"]["commit"] = () => Effect.promise(() => nameIt(p, spell)).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
+      const commit: Project["registry"]["commit"] = () => Effect.promise(() => nameIt(p)).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
       const { file, run } = await hook({ txId: "txn1", p, projects: { commit } });
       expect((await run()).error?.code).toBe("CONFLICT");
       expect(existsSync(file), "an asset names the file").toBe(true);
@@ -536,7 +537,7 @@ describe("onSucceeded", () => {
       // Named, then undone, then this job's commit fails: no head names it, the log does.
       const commit: Project["registry"]["commit"] = () =>
         Effect.promise(async () => {
-          await nameIt(p, (f) => f);
+          await nameIt(p);
           await p.engine.undo(JSON.stringify({ txId: "un", author: "test", branch: "main" }));
         }).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
       const { file, run } = await hook({ txId: "txh9", p, projects: { commit } });
