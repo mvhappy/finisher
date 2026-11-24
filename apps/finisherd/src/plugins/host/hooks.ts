@@ -38,7 +38,7 @@
 //   cancelled) `unavailable`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type JobView } from "@finisher/contracts";
+import { actsForAgent, type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, isAgentSession, type JobView } from "@finisher/contracts";
 import type { HookContribution, JobRights, Permission, PluginHookRequest } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { JobEngine } from "../../jobs/api.ts";
@@ -184,7 +184,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
 
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
   const receives = (row: InstalledFull, at: HookAt, rights: JobRights): string | undefined => {
-    if (row.source === "dev" && (at.principal.kind === "agent" || at.principal.kind === "mcp")) return "a developer plugin never gets an agent's events";
+    if (row.source === "dev" && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
     if (at.projectId === undefined) return rights.projects === "all" ? undefined : "a server-scoped event reaches only rights over every project";
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
@@ -251,7 +251,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (entry === undefined) return notReceived("the plugin does not declare this handler");
       const grants = d.tables.grants(row.id).map((g) => JSON.parse(g) as Permission);
       if (!grants.some((g) => g.perm === "hooks:observe" && g.hooks.includes(h.event))) return notReceived("hooks:observe for the event is not granted");
-      const rights = d.rightsOf(at.principal, grants, at.principal.kind === "agent" ? sessionReach(at.session) : undefined);
+      const rights = d.rightsOf(at.principal, grants, isAgentSession(at.principal) ? sessionReach(at.session) : undefined);
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).

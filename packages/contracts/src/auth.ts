@@ -29,7 +29,7 @@ const PrincipalFields = Schema.Struct({
 
 /** A principal; a `subject` on a kind that is no person's is refused, so `isPerson` cannot be fooled. */
 export const PrincipalSchema = PrincipalFields.check(
-  Schema.makeFilter((p: typeof PrincipalFields.Type) => p.subject === undefined || SUBJECT_KINDS.has(p.kind), {
+  Schema.makeFilter((p: typeof PrincipalFields.Type) => p.subject === undefined || SUBJECT_KINDS.has(p.kind), { // kind-check: the schema rule of who carries a subject
     expected: "a subject on a person's principal only (local, console, device)",
   }),
 );

@@ -279,7 +279,7 @@ export class SessionCredentials {
   reconcile(): number {
     let n = 0;
     for (const c of this.#d.credentials.list()) {
-      if (c.kind !== "agent" || c.absoluteExpiryAt !== undefined || !SESSION_LABEL.test(c.label)) continue;
+      if (c.kind !== "agent" || c.absoluteExpiryAt !== undefined || !SESSION_LABEL.test(c.label)) continue; // kind-check: a credential row
       const s = this.#d.store.get(c.id);
       if (s !== undefined && s.status !== "ended") continue;
       try {

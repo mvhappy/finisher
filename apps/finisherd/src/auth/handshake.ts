@@ -95,7 +95,7 @@ export class Handshake {
   }
 
   #keyOf(ref: CredentialRef): { key: Buffer; principal: Principal; ended?: "revoked" | "expired" } | undefined {
-    switch (ref.kind) {
+    switch (ref.kind) { // kind-check: a credential ref
       case "local":
         return { key: this.deps.keys.local, principal: LOCAL };
       case "console":
