@@ -22,7 +22,7 @@ export function encodeProbe(probe: unknown, row: ProbeRowFields): Uint8Array | n
     const p = { ...(probe as Record<string, unknown>) };
     if (p.fingerprint === row.fp && row.fp !== null) delete p.fingerprint;
     if (p.size === row.size) delete p.size;
-    if (p.kind === row.kind && row.kind !== null) delete p.kind;
+    if (p.kind === row.kind && row.kind !== null) delete p.kind; // kind-check: a probe kind
     value = p;
   }
   const body = deflateRawSync(Buffer.from(JSON.stringify(value), "utf8"));

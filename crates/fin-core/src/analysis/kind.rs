@@ -7,6 +7,14 @@
 //! there, since fin-core does not depend on it) and `<kind>` `[a-z][A-Za-z0-9]{0,63}`. Which
 //! plugin may produce or read which kind, and the device-name and case rules on `<kind>`, are
 //! manifest validation's (`fin-plugin-api`).
+//!
+//! A pack kind's cache directory is `@<publisher>/<name>/<kind dir>/`
+//! ([`ArtifactKind::dir_segments`]), `<kind dir>` being `<kind>` with each ASCII uppercase `X`
+//! written `_x` (#460; [`encode_pack_kind_dir`]): `<kind>` carries case and two spellings
+//! (`faces`, `fAces`) are two kinds, but a case-insensitive file system would make them one
+//! directory. `_` is outside the kind grammar, so the map is one-to-one and every directory name
+//! is lowercase (at most 127 bytes); a lowercase kind is its own directory name.
+//! [`decode_pack_kind_dir`] takes back only a name the encoding makes, for the cache's adoption.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -122,6 +130,43 @@ pub fn pack_kind_name_ok(s: &str) -> bool {
         && b.iter().all(u8::is_ascii_alphanumeric)
 }
 
+/// The directory name of a pack kind's `<kind>` (module docs): each ASCII uppercase `X` becomes
+/// `_x` (`fAces` → `f_aces`); a name without uppercase is itself.
+pub fn encode_pack_kind_dir(kind: &str) -> Cow<'_, str> {
+    if !kind.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Cow::Borrowed(kind);
+    }
+    let mut out = String::with_capacity(kind.len() * 2);
+    for c in kind.chars() {
+        if c.is_ascii_uppercase() {
+            out.push('_');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// The `<kind>` whose directory name is `dir`, only for a name [`encode_pack_kind_dir`] makes
+/// of a valid kind: no uppercase, each `_` before a lowercase letter, and the decoded name a
+/// pack kind (`f_aces` → `fAces`; `fAces`, `f_`, `f__a`, `_a`, `f_1` are none).
+pub fn decode_pack_kind_dir(dir: &str) -> Option<String> {
+    let mut out = String::with_capacity(dir.len());
+    let mut bytes = dir.bytes();
+    while let Some(b) = bytes.next() {
+        match b {
+            b'_' => match bytes.next() {
+                Some(l) if l.is_ascii_lowercase() => out.push(char::from(l.to_ascii_uppercase())),
+                _ => return None,
+            },
+            b'a'..=b'z' | b'0'..=b'9' => out.push(char::from(b)),
+            _ => return None,
+        }
+    }
+    (pack_kind_name_ok(&out) && encode_pack_kind_dir(&out) == dir).then_some(out)
+}
+
 /// The plugin id's pattern.
 const PLUGIN_ID_PATTERN: &str = "@[a-z0-9][a-z0-9-]{1,38}/[a-z0-9][a-z0-9-]{1,63}";
 
@@ -203,14 +248,20 @@ impl ArtifactKind {
     }
 
     /// The cache directories the kind's entries live under (#313 Decision 4): a built-in's
-    /// name (`transcript`), or `@<publisher>`, `<name>`, `<kind>` for a pack's (no `:` in any
-    /// segment; no collision, since a built-in name never starts with `@`).
-    pub fn dir_segments(&self) -> Vec<&str> {
+    /// name (`transcript`), or `@<publisher>`, `<name>`, `<kind>` for a pack's, `<kind>`
+    /// encoded by [`encode_pack_kind_dir`] (#460: `fAces` is `f_aces`, so two spellings are two
+    /// directories on every file system). No `:` in any segment; no collision, since a
+    /// built-in name never starts with `@`.
+    pub fn dir_segments(&self) -> Vec<Cow<'_, str>> {
         match self {
-            ArtifactKind::Builtin(b) => vec![b.as_str()],
+            ArtifactKind::Builtin(b) => vec![Cow::Borrowed(b.as_str())],
             ArtifactKind::Pack { plugin, name } => {
                 let (publisher, pname) = plugin.split_once('/').unwrap_or((plugin, ""));
-                vec![publisher, pname, name]
+                vec![
+                    Cow::Borrowed(publisher),
+                    Cow::Borrowed(pname),
+                    encode_pack_kind_dir(name),
+                ]
             }
         }
     }

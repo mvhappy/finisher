@@ -1,6 +1,14 @@
 //! Plain Rust: the session, the sampling rules and the verdicts, with no JS types, so they run
 //! and are tested natively and reproduce the committed hashes on wasm32 (Decision 2).
 
+pub mod pending;
+mod pending_exact;
+mod pending_names;
+mod pending_rebase;
+mod pending_refs;
+mod pending_resolve;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod pending_tests;
 pub mod session;
 
 /// The crate's name as the wasm module's hosts report it.

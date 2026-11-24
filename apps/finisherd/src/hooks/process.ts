@@ -371,7 +371,7 @@ export function windowsHookEnv(tmp: string, systemRoot: string): Record<string, 
 /** The `hook` profile's input: canonical paths, the program (and `node`'s folder) readable. */
 async function hookInput(h: ResolvedHook, program: string, file: string, req: HookRequest, tmp: string, serverData: string, base: readonly string[], timeoutMs: number, granted?: FinGrant): Promise<HookInput> {
   // A server-scoped event's hook reads no project.
-  const projectDir = req.project === undefined ? undefined : await canonical(req.project.dir);
+  const projectDir = req.project?.dir === undefined ? undefined : await canonical(req.project.dir);
   const prog = await canonical(program);
   const hookFile = await canonical(file);
   // The program is read through `toolchains` unless it is the hook's own file or project content.

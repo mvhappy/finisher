@@ -68,7 +68,8 @@ napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = { version = "3", default-features = false, features = ["strict"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Exact floats in what plugins and clients read (#511): the feature fin-core enables, declared here too.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # 5B Task 2: the vault's OS keychain (macOS Keychain, Windows Credential Manager, the Secret
 # Service on Linux through the pure-Rust `zbus`; MIT OR Apache-2.0). Pinned exactly; the
 # `dbus` backends (libdbus is AFL-2.1 OR GPL-2.0+) are never enabled.
@@ -134,9 +135,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 sha2 = "0.11"
 # `tests/cert.rs` decodes the pairing QR code back to its link (MIT OR Apache-2.0; tests only).
 rqrr = { version = "0.11", default-features = false }
+# `tests/media_inputs.rs` canonicalizes its roots to the plain form the server answers in, not
+# Windows' verbatim `\\?\` one (#490; already in the tree for fin-probe).
+dunce = "1"
 
 # `tests/pipe_server.rs` (5A Task 11): restricted tokens, an AppContainer child, the pipe's
-# descriptor read back.
+# descriptor read back; `tests/render_facts.rs` reads a locked database through a mapped view.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_Storage_FileSystem",
@@ -147,6 +151,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }

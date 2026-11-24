@@ -5,7 +5,7 @@
 //! the first good read it means both off (fail closed).
 
 use std::path::Path;
-use std::sync::atomic::Ordering::{Relaxed, Release};
+use std::sync::atomic::Ordering::Relaxed;
 
 use fin_core::events::{Basis, Purpose, Purposes};
 use schemars::JsonSchema;
@@ -383,9 +383,10 @@ impl Journal {
 
     /// Applies a new raw `privacy` section (the settings watch). An unusable one keeps the
     /// last good settings and changes nothing (no new consent, no `rev` bump); its warning is
-    /// returned. A change stores the new gate at once, so callers stop building payloads for
-    /// a withdrawn purpose, then journals `consent.changed` under the old consent on the
-    /// control channel, which never drops.
+    /// returned. A change sends `consent.changed` (under the old consent) on the control
+    /// channel, which never drops, and stores the new gate right after, under the same hold
+    /// (`Handle::control_storing`, #521): callers then stop building payloads for a withdrawn
+    /// purpose, and nothing stamped under the new gate is written before `consent.changed`.
     pub fn apply_settings(&self, privacy: Option<&Value>) -> Option<String> {
         let h = self.h.as_ref()?;
         let mut c = h.sh.lock_consent();
@@ -418,10 +419,8 @@ impl Journal {
             basis: next.basis,
         };
         // What was queued before the new gate is handled before `consent.changed`; what is
-        // recorded under it, after.
-        let seen = h.seen();
-        h.sh.word.store(pack(stamp), Release);
-        h.control_after(seen, Control::Consent { from, to: next });
+        // recorded under it, after: the control message goes first, then the word (#521).
+        h.control_storing(Control::Consent { from, to: next }, Some(pack(stamp)));
         warning
     }
 

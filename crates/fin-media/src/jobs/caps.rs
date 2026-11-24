@@ -134,11 +134,11 @@ pub enum GuidanceCode {
     LaterBatch,
 }
 
-/// The sub-project 6 batch that closes a `laterBatch` gap.
+/// The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is
+/// libvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`
+/// for entries already written.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum Batch {
-    #[serde(rename = "6B-2")]
-    B6b2,
     #[serde(rename = "6C")]
     B6c,
     #[serde(rename = "6D")]

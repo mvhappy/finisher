@@ -777,6 +777,25 @@ describe("an interrupted call that was not allowed: its group is reaped (owner 2
     expect(w.kills.map((k) => k.signal)).toEqual(["SIGKILL"]);
   });
 
+  withFake("SIGINT makes the CLI exit without a result (#395): the pending reap is acted on at the exit", async () => {
+    // The request is ignored; SIGINT stops the call (its `user-rejected` result) and the CLI
+    // exits 130 with no `result`, the exit-130 path (TODO(7D Task 0 Step 1)).
+    const w = await openWatched({ onInterrupt: "ignore", onSigint: "exitWithoutResult", ...spawning({ hookAnswersFirst: true }) }, { interruptWaitMs: 300, sigintGraceMs: 5000 });
+    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+    const pid = await child();
+    await run(w.provider.interrupt());
+    await waitFor(w, "exited");
+    await until(() => (alive(pid) ? undefined : true), 10_000);
+    // Exactly one notice, before `exited`.
+    const at = w.events.map((e, i) => (e.type === "notice" && e.name === "reapedAfterInterrupt" ? i : -1)).filter((i) => i >= 0);
+    expect(at).toHaveLength(1);
+    expect(w.events[at[0]!]).toEqual({ type: "notice", name: "reapedAfterInterrupt", details: { harness: "claudeCode", toolUseId: "r1" } });
+    expect(at[0]).toBeLessThan(w.events.findIndex((e) => e.type === "exited"));
+    expect(w.events.find((e) => e.type === "exited")).toEqual({ type: "exited", code: 130, signal: null });
+    expect(w.events.some((e) => e.type === "turnFailed" || (e.type === "notice" && e.name === "unapprovedTool"))).toBe(false);
+    expect(w.kills.map((k) => k.signal)).toEqual(["SIGINT", "SIGKILL"]);
+  });
+
   withFake("an allowed call stopped mid-run is not reaped: its background child lives on", async () => {
     const w = await openWatched(spawning(), { interruptWaitMs: 5000 });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));

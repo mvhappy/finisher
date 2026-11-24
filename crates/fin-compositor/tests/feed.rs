@@ -405,7 +405,13 @@ mod gpu {
         let Some(gpu) = gpu() else { return };
         let info = gpu.info();
         let g: FeedGpu = gpu.feed_gpu();
-        assert_eq!(g.driver_id, info.driver_id);
+        // An adapter without driver strings (Metal: every Mac's is the empty digest) is
+        // identified by its backend, name and OS build instead (#448); any other by its driver.
+        if info.driver_id == fin_media::frames::gpu::EMPTY_DRIVER_ID {
+            assert_ne!(g.driver_id, info.driver_id);
+        } else {
+            assert_eq!(g.driver_id, info.driver_id);
+        }
         assert_eq!(g.driver_id.len(), 16);
         assert!(
             g.driver_id

@@ -13,12 +13,13 @@ use fin_core::events::payloads::AdapterPinSource;
 use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
 use fin_media::jobs::{LookResult, MediaCapabilities};
-use media_support::{Fixture, av1_decoder, gpu_or_skip, r, worker_env};
+use media_support::{Fixture, av1_decoder, gpu_or_skip, host_env, r};
 use serde_json::json;
 use support::{Job, Proc, Run, no_calls, spawn_with};
 
+/// A worker as the capability probe's runs: no pin but the run's own (the probe is what pins).
 fn warm_worker() -> Proc {
-    let mut p = spawn_with(&["media", "--warm"], &worker_env());
+    let mut p = spawn_with(&["media", "--warm"], &host_env());
     p.hello();
     p
 }
@@ -269,7 +270,8 @@ fn capabilities_name_the_gpu_by_numbers_only() {
         assert_eq!(h264["decode"], "none");
         assert_eq!(
             h264["guidance"],
-            json!([{ "code": "laterBatch", "batch": "6B-2" }, { "code": "codecPlugin" }])
+            // Decoding and exporting H.264 both take the codec plugin on Linux (6B-2 Task 10).
+            json!([{ "code": "codecPlugin" }, { "code": "codecPlugin" }])
         );
         assert_eq!(event["encoders"], json!([svt]));
         // Linux AAC is built (6C), so its row has backends and no guidance (residual 19).

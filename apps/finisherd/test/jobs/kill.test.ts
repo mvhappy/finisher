@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { processGone, until } from "../support/jobs.ts";
+import { unconfinedHost } from "../support/sandbox-env.ts";
 
 const CHILD = fileURLToPath(new URL("../support/engine-child.ts", import.meta.url));
 const WIN = process.platform === "win32";
@@ -102,6 +103,8 @@ async function rowsOf(c: EngineChild): Promise<{ rows: Row[]; jobsDir: string[] 
 
 describe("finisherd death", () => {
   test("finisherd_kill_leaves_no_process", { timeout: 60_000 }, async () => {
+    // test.spawn starts a child and a grandchild; the worker profile allows one process (7C plan Task 19, #424).
+    unconfinedHost();
     const data = serverData();
     const c = engineChild(data, 'test.spawn={"detach":"none","out":"pids.json"}', "test.hang={}");
     const ready = await c.next("ready");
@@ -120,6 +123,8 @@ describe("finisherd death", () => {
   });
 
   test("restart_after_kill_interrupts_and_sweeps", { timeout: 60_000 }, async () => {
+    // test.spawn starts a child and a grandchild; the worker profile allows one process (7C plan Task 19, #424).
+    unconfinedHost();
     const data = serverData();
     const first = engineChild(data, 'test.spawn={"detach":"none","out":"pids.json"}', "test.hang={}");
     await first.next("ready");

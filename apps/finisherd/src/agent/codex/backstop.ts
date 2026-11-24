@@ -17,7 +17,10 @@
 //      allowed none (denied, still waiting, withdrawn or expired).
 //   2a. `patchChanged`: Finisher allowed a patch, but its item named a change (`item/started`,
 //      `item/fileChange/patchUpdated`, `item/completed`) no allowed card showed: a new path, or
-//      another kind or diff for a shown path (`changeDigest`; fail closed).
+//      another kind or diff for a shown path (`changeDigest`; fail closed). **S2, the guard** for a
+//      change the answer's check (S1, `permissions.ts` `patchChangedWhileAsked`) missed: S1 reads
+//      only the changes the session has handled, which lag what Codex sent (`#forwarded` is
+//      async), so S1 is best effort; S2 runs after the write and stops the instance.
 //   3. `guardianDenied`, auto mode only (the guardian is off in manual mode, so a review there
 //      is ignored): the guardian's last review of the item did not approve it and Finisher
 //      allowed none. *Not in AM-4's list* (Task 10's call, fail closed): Codex ran past its
@@ -35,8 +38,10 @@
 //   when it arrives: once Finisher was asked about a write to the item, each write takes one
 //   allowed `writeStdin` callback; a write with none left while one was declined (or is still
 //   waiting) is stray `notAllowed` (tool `write_stdin`). Any other write with none left is stray
-//   `unapproved` in manual mode (`launch.ts` turns `write_stdin_approval` on for every command
-//   role there, so Codex skipped the ask); in auto mode it is not judged (the guardian's).
+//   `unapproved` in manual mode (`launch.ts` forces `write_stdin_approval` on with `-c` for every
+//   command role there, over the user's `config.toml`, and the probe reads it back on, so Codex
+//   skipped the ask; S3: that 0.167.0 asks before every non-empty write is unverified signed in);
+//   in auto mode it is not judged (the guardian's).
 // - **Not routed:** the user's own MCP tools (`mcpToolCall`, owner 2026-11-14) and a web search
 //   with it on: no request ever names them, so only rule 1 applies.
 import type { ProviderEvent } from "@finisher/contracts";

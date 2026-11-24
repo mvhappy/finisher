@@ -133,6 +133,7 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
         profile: Profile::Plugin,
         write,
         read: ReadPolicy::Only(read),
+        files: vec![],
         protect: vec![store],
         deny_read: deny,
         unix_sockets: vec![],

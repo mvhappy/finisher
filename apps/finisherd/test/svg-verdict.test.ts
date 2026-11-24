@@ -15,8 +15,9 @@ import type { SvgCheckResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
-import { type CheckEngine, type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
-import { makeSvgVerdicts, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
+import { type CheckEngine, type EnsureOutcome, makeSvgChecks } from "../src/media/svg-check.ts";
+import type { SvgVerdict } from "../src/media/svg-check-verdict.ts";
+import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_READ_LIMIT, SVG_STAMP_GRANULARITY_MS, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
 
 let dir: string;
@@ -213,7 +214,10 @@ describe("media.svgVerdict", () => {
     const path = join(dir, "h.svg");
     writeFileSync(path, svg("#abc"));
     const verdicts = new Map<string, SvgVerdict>([[hashOf(svg("#abc")), pass(hashOf(svg("#abc")), "fp1:h")]]);
-    const { deps, digested } = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
+    const fixed = fixture({ h: { id: "h", kind: "svg", path: "h.svg", fingerprint: "fp1:h" } }, verdicts);
+    const digested = fixed.digested;
+    // The file settled long ago (a hash of a file stamped this lately is not kept: the racy rule).
+    const deps: SvgVerdictDeps = { ...fixed.deps, now: () => Date.now() + 60_000 };
     expect((await ok(deps, "h")).state).toBe("pass");
     expect((await ok(deps, "h")).state).toBe("pass");
     expect(digested).toHaveLength(1);
@@ -222,6 +226,28 @@ describe("media.svgVerdict", () => {
     utimesSync(path, new Date(), new Date(Date.now() + 5_000));
     expect(await ok(deps, "h")).toEqual({ state: "checking", blake3: hashOf(svg("#abcdef")) });
     expect(digested).toHaveLength(2);
+  });
+
+  test("svg_verdict_racy_stamp_is_hashed_again", async () => {
+    // A file system with coarse stamps (FAT's 2 s, exFAT's 10 ms, a kernel tick): a same-size
+    // rewrite in the tick of the stamp keeps the file's identity. Its hash is trusted only once the
+    // stamp is older than [`SVG_STAMP_GRANULARITY_MS`] when the read starts (git's racy-index rule;
+    // #277), so the rewrite's bytes are hashed, never the old bytes' BLAKE3 answered.
+    let clock = 1_700_000_000_000;
+    const stamp = BigInt(clock) * 1_000_000n;
+    const id = { dev: 1n, ino: 77n, size: BigInt(svg("#aaaaaa").length), mtimeNs: stamp, ctimeNs: stamp };
+    let bytes = svg("#aaaaaa");
+    const { deps, digested } = fixture({ r: { id: "r", kind: "svg", path: "racy.svg", fingerprint: "fp1:r" } }, new Map());
+    const hooked: SvgVerdictDeps = { ...deps, now: () => clock, fs: { stat: async () => id, read: async () => new TextEncoder().encode(bytes) } };
+    expect(await ok(hooked, "r")).toEqual({ state: "checking", blake3: hashOf(svg("#aaaaaa")) });
+    bytes = svg("#bbbbbb");
+    expect(await ok(hooked, "r")).toEqual({ state: "checking", blake3: hashOf(svg("#bbbbbb")) });
+    expect(digested).toHaveLength(2);
+    // Past the granularity the stamp would have moved with any rewrite: the hash is kept and trusted.
+    clock += SVG_STAMP_GRANULARITY_MS + 1;
+    expect((await ok(hooked, "r")).blake3).toBe(hashOf(svg("#bbbbbb")));
+    expect((await ok(hooked, "r")).blake3).toBe(hashOf(svg("#bbbbbb")));
+    expect(digested).toHaveLength(3);
   });
 
   test("svg_verdict_default_digest_is_blake3", async () => {
@@ -317,6 +343,27 @@ describe("media.svgVerdict", () => {
     expect(two).toMatchObject({ kind: "unchecked", error: { code: "SVG_UNCHECKED", details: { reason: "workerUnavailable" } } });
   });
 
+  test.skipIf(process.platform === "win32")("svg_check_ensure_with_blake3_stages_a_regular_file_only", async () => {
+    // svg-check's own `ensure` given the caller's BLAKE3 (`media.svgVerdict`): a link or a FIFO
+    // swapped in after the caller's hash is never staged (6D's lstat rule, as the look's hash in
+    // place; #277): the file is not the bytes hashed, `changed`.
+    writeFileSync(join(dir, "real.svg"), svg("#303030"));
+    symlinkSync(join(dir, "real.svg"), join(dir, "linked.svg"));
+    execFileSync("mkfifo", [join(dir, "piped.svg")]);
+    const staged: string[] = [];
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(dir, "sd-")),
+      stage: async (from, to) => (staged.push(from), copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:l" })),
+    });
+    const blake3 = hashOf(svg("#303030"));
+    expect(await checks.ensure("fp1:l", join(dir, "linked.svg"), blake3)).toEqual({ kind: "changed" });
+    expect(await checks.ensure("fp1:l", join(dir, "piped.svg"), blake3)).toEqual({ kind: "changed" });
+    expect(staged).toEqual([]);
+    // A regular file is staged as before (no engine here: unchecked).
+    expect((await checks.ensure("fp1:l", join(dir, "real.svg"), blake3)).kind).toBe("unchecked");
+    expect(staged).toEqual([join(dir, "real.svg")]);
+  });
+
   test("svg_verdict_unchecked_keeps_the_cause", async () => {
     writeFileSync(join(dir, "t.svg"), svg("#333"));
     const timeout: EnsureOutcome = { kind: "unchecked", error: finError("SVG_UNCHECKED", "the SVG could not be checked (timeout)", { fingerprint: "fp1:t", reason: "timeout", cause: "WAIT_TIMEOUT" }) };
@@ -373,6 +420,13 @@ describe("media.svgVerdict", () => {
     }
   });
 
+  test.skipIf(process.platform === "win32")("svg_verdict_original_open_flags", () => {
+    // The open never follows a link, never waits on a FIFO, and never makes a terminal swapped in
+    // after the lstat the daemon's controlling one (as fin-probe's `open.rs`; #277).
+    for (const flag of [constants.O_NOFOLLOW, constants.O_NONBLOCK, constants.O_NOCTTY]) expect(ORIGINAL_FLAGS & flag).toBe(flag);
+    expect(ORIGINAL_FLAGS & (constants.O_WRONLY | constants.O_RDWR)).toBe(0);
+  });
+
   test("svg_verdict_failure_is_only_the_bytes_own", async () => {
     // A failed check carries no BLAKE3: one that ended with a failure not kept under these bytes'
     // (the file changed while it was staged) is never theirs. Only their own kept failure answers.
@@ -419,5 +473,43 @@ describe("media.svgVerdict", () => {
     expect(next).toEqual({ state: "fail", blake3: first.blake3, code: "ASSET_CHANGED" });
     expect(submitted).not.toBe(first.blake3);
     expect((await checks.verdict(submitted))?.ok).toBe(true);
+  });
+
+  // #275: the client's raster converts with no faces (fin-wasm's `rasterSvg`), so its answer is
+  // the faceless verdict of the bytes: a pass kept only for pinned faces is never answered, and
+  // the check started is the faceless one.
+  test("svg_verdict_answers_the_faceless_verdict_only", async () => {
+    writeFileSync(join(dir, "fc.svg"), svg("#f0c"));
+    const submitted: Array<Record<string, unknown>> = [];
+    const engine = {
+      submit: (_owner: unknown, spec: { params: { blake3: string; faces?: unknown } }) => {
+        submitted.push(spec.params);
+        return Effect.succeed({ id: `j-fc${submitted.length}` });
+      },
+      wait: () => {
+        const p = submitted.at(-1) as { blake3: string; faces?: unknown };
+        const result = { fingerprint: "fp1:fc", blake3: p.blake3, size: { width: 64, height: 32 }, fonts: ["Test Sans"], raster: { width: 4096, height: 2048 }, ...(p.faces === undefined ? {} : { faces: p.faces }), millis: 1 };
+        return Effect.succeed([{ id: `j-fc${submitted.length}`, state: "succeeded", result }]);
+      },
+    } as unknown as CheckEngine;
+    const checks = makeSvgChecks({
+      serverData: mkdtempSync(join(dir, "sd-")),
+      engine: () => engine,
+      stage: async (from, to) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: "fp1:fc" })),
+    });
+    const faces = [{ sha256: "a".repeat(64), face: 0, path: "/fonts/a.ttf" }];
+    await Effect.runPromise(checks.check("fp1:fc", join(dir, "fc.svg"), faces));
+    expect(submitted).toHaveLength(1);
+    const { deps } = fixture({ fc: { id: "fc", kind: "svg", path: "fc.svg", fingerprint: "fp1:fc" } }, new Map());
+    const real: SvgVerdictDeps = { registry: deps.registry, checks };
+    const first = await ok(real, "fc");
+    expect(first.state).toBe("checking");
+    let next = first;
+    for (let i = 0; i < 100 && next.state === "checking"; i++) {
+      await settle();
+      next = await ok(real, "fc");
+    }
+    expect(next).toEqual({ state: "pass", blake3: first.blake3, raster: { width: 4096, height: 2048 } });
+    expect(submitted.at(-1)).toEqual({ fingerprint: "fp1:fc", blake3: first.blake3 });
   });
 });

@@ -9,6 +9,7 @@ import { posix, win32 } from "node:path";
 import type { Harness, Session } from "@finisher/contracts";
 import { childEnv, NEVER_PASSED, secretName } from "../env.ts";
 import { finError } from "../errors.ts";
+import { SCOPE_ENV, SCOPE_VALUE } from "../sandbox/marked-sweep.ts";
 import { isGitBashPath } from "./claude/git-bash.ts";
 import { CLI_HOME_ENV } from "./cli-home.ts";
 import { PROVIDER_DIR_ENV, type SessionDirs } from "./session-dirs.ts";
@@ -270,8 +271,9 @@ const isKey = (k: string) => /_API_KEY$/i.test(k);
  * `GIT_CONFIG_NOSYSTEM=1`; `FIN_PROJECT_DIR` is absolute; no name of `NEVER_IN_SESSION` and no
  * key (names in any case); nothing outside the allow-list, `LC_*`, the session's names,
  * `FIN_CALL` and `opts.extra`; `FIN_CALL` and the extra names with their fixed values
- * (`EXTRA_VALUES`). With `opts.expect` (the
- * sandbox's `env`), every session name has its value exactly. 7D and 7E call it on every launch
+ * (`EXTRA_VALUES`); the sandbox's marker `FIN_SANDBOX_SCOPE` (`sandbox/marked-sweep.ts`) admitted
+ * when present, 32 lowercase hex characters. With `opts.expect` (the sandbox's `env`), every
+ * session name has its value exactly, the marker too where the sandbox has one. 7D and 7E call it on every launch
  * environment.
  */
 export function assertSessionEnv(env: Readonly<Record<string, string | undefined>>, s: Pick<Session, "id" | "harness">, opts: AssertOptions = {}): void {
@@ -300,6 +302,11 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     // `FIN_CALL` for every harness but Claude Code, whose calls no process of Finisher's runs (7D Task 20).
     const callId = k === "FIN_CALL" && s.harness !== "claudeCode";
     if (value !== undefined && (extra.has(k) || callId) && !value(v, env)) fail("a wrong value", k);
+    // The sandbox's marker (`sandbox/marked-sweep.ts`, issue #478): set by the sandbox, never an adapter.
+    if (k === SCOPE_ENV) {
+      if (!SCOPE_VALUE.test(v)) fail("a wrong value", k);
+      continue;
+    }
     if (extra.has(k) && !keys.has(k)) continue;
     if (secretName(k)) fail("a secret", k);
     if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || callId)) fail("a variable outside the session's", k);
@@ -353,6 +360,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
   if (!host && !path.isAbsolute(need("FIN_PROJECT_DIR"))) fail("not an absolute folder", "FIN_PROJECT_DIR");
   if (opts.expect !== undefined) {
     for (const k of keys) if (!cliNames.has(k) && k !== homeVar && env[k] !== opts.expect[k]) fail("not the sandbox's value", k);
+    if (opts.expect[SCOPE_ENV] !== undefined && env[SCOPE_ENV] !== opts.expect[SCOPE_ENV]) fail("not the sandbox's value", SCOPE_ENV);
   }
 }
 
@@ -360,7 +368,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
  * Throws `SANDBOX_ENV` unless `add` (one process's `SpawnOptions.env`) only names what `harness`
  * may add (`harnessExtra`): never a name of `NEVER_IN_SESSION` or a key, never a session name
  * (`sessionKeys`, `SESSION_ONLY`: a process cannot move its credential, server, project,
- * temporary, provider or git directories), nothing outside the harness's list; names compared in
+ * temporary, provider or git directories, nor its marker), nothing outside the harness's list; names compared in
  * any case. The merged environment is then held to `assertSessionEnv` as a whole, which checks
  * the values (`EXTRA_VALUES`).
  */
@@ -374,7 +382,7 @@ export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Se
     // Names in any case: Windows reads `fin_session` as `FIN_SESSION`.
     if (neverInSession(k)) fail("a variable that never passes", k);
     if (isKey(k)) fail("a secret", k);
-    if (hasFolded(session, k) || hasFolded(SESSION_ONLY, k)) fail("a session variable", k);
+    if (hasFolded(session, k) || hasFolded(SESSION_ONLY, k) || hasFolded([SCOPE_ENV], k)) fail("a session variable", k);
     if (!allowed.includes(k)) fail("a variable outside the harness's", k);
   }
 }

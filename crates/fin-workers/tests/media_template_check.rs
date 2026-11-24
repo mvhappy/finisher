@@ -234,11 +234,13 @@ fn many_bound_slots_stay_fast() {
 /// layer, a `Scalar3`; `LottieParser::parse(LottieSlot*)` dereferences the property it never
 /// made), so applying the template's own value for one at load crashes it. No test hook: the
 /// real template ends the throwaway worker, which finisherd maps to `TEMPLATE_INVALID {reason:
-/// crashed}`.
+/// crashed}`. On macOS (Apple silicon, Apple clang) the worker sees the slot refused instead
+/// (thorvg's result 1, #264) and answers `TEMPLATE_INVALID {reason: slots}`: it fails either way.
 #[cfg(unix)]
 #[test]
 fn a_3d_orientation_slot_crashes_the_check() {
     use std::os::unix::process::ExitStatusExt;
+    use support::End;
     let mut t = template("ok", false);
     t["ddd"] = json!(1);
     t["layers"][1]["ddd"] = json!(1);
@@ -246,8 +248,19 @@ fn a_3d_orientation_slot_crashes_the_check() {
     t["slots"]["orient"] = json!({ "p": { "a": 0, "k": [10, 20, 30] } });
     let mut p = cold();
     let _job = start(&mut p, &t);
-    let status = p.wait();
-    assert!(status.signal().is_some(), "{status:?}");
+    match p.drive(no_calls).end {
+        End::Died(status) => assert!(status.signal().is_some(), "{status:?}"),
+        End::Error(e) if cfg!(target_os = "macos") => {
+            assert_eq!(e.code, "TEMPLATE_INVALID", "{e:?}");
+            assert_eq!(
+                (&e.details["reason"], &e.details["slot"]),
+                (&json!("slots"), &json!("orient")),
+                "{e:?}"
+            );
+            assert!(p.wait().success(), "and the worker exits cleanly");
+        }
+        end => panic!("a crash, got {end:?}"),
+    }
 }
 
 #[test]

@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import type { FinError, Node, Principal, Session, WatchItem } from "@finisher/contracts";
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { sandboxStatus } from "@finisher/fin-node";
+import { agentEnforced, sandboxEnv, unconfinedHost } from "./support/sandbox-env.ts";
 import { Budget, DEFAULT_BUDGET } from "../src/agent/budget.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { credentialPath, MODE_SCOPES, SessionCredentials } from "../src/agent/credentials.ts";
@@ -386,10 +388,21 @@ describe("10, 12, 13", () => {
   });
 
   test("a start answers the unsandboxed warning (owner decision F2)", async () => {
+    unconfinedHost();
     const h = harness(FakeAdapter([idleScript]));
     await h.runtime.boot();
     const started = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
     expect(started.warnings).toEqual([expect.objectContaining({ code: "SANDBOX_DISABLED", details: expect.objectContaining({ profile: "agent" }) })]);
+    expect(started.session.status).toBe("idle");
+  });
+
+  test("with the agent row forced, a start answers no warning (twin, #425)", async ({ skip }) => {
+    sandboxEnv({ ready: "agent" });
+    agentEnforced(sandboxStatus(), "start warning twin", skip);
+    const h = harness(FakeAdapter([idleScript]));
+    await h.runtime.boot();
+    const started = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    expect(started.warnings).toEqual([]);
     expect(started.session.status).toBe("idle");
   });
 });

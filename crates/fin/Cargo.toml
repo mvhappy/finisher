@@ -35,6 +35,8 @@ fin-core = { path = "../fin-core" }
 fin-plugin-api = { path = "../fin-plugin-api" }
 # `fin project rebuild` with no server running rebuilds the database in-process.
 fin-store = { path = "../fin-store" }
+# `fin asset update` of a pinned font: whether the moved pins' glyph metrics changed (7G OD11).
+fin-text = { path = "../fin-text" }
 getrandom = "0.3"
 hmac = "0.13"
 # Unix domain sockets and Windows named pipes with blocking IO (0BSD OR Apache-2.0).
@@ -75,4 +77,7 @@ fin-sandbox = { path = "../fin-sandbox" }
 fin-probe = { path = "../fin-probe", features = ["fixtures"] }
 fin-testfonts = { path = "../fin-testfonts" }
 tempfile = "3"
+# `tests/cli_render_diag.rs` names an `--out` as a person types it: the plain form, not Windows'
+# verbatim `\\?\` one, which the server refuses (#490; already in the tree for fin-probe).
+dunce = "1"
 

@@ -19,8 +19,8 @@
 //!   the reader decodes, re-syncs, consumed tag frames and LAME delay included;
 //! - a FLAC, AIFF or CAF file that states no length (STREAMINFO's 0 samples): its packets.
 //!
-//! The reader borrows the probe's handle, which bounds every read by the file's length; a
-//! panic in a reader is caught by the caller (`MEDIA_CORRUPT`, as for MP4).
+//! Every read goes through the probe's bounded handle (`bounded.rs`: a file that grows meanwhile
+//! reads as it was); a panic in a reader is caught by the caller (`MEDIA_CORRUPT`, as for MP4).
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -36,6 +36,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 
+use crate::bounded::Bounded;
 use crate::{Probe, io_error, ogg_opus, unsupported};
 
 /// The audio containers this module reads.
@@ -111,32 +112,28 @@ pub(crate) fn sniff(head: &[u8]) -> Option<AudioKind> {
     }
 }
 
-/// The probe's handle as symphonia's source: every read goes to the borrowed handle, bounded by
-/// its length.
-struct Src<'a, R> {
-    r: &'a mut R,
-    len: u64,
-}
+/// The bounded handle as symphonia's source.
+struct Src<'a, 'b, R>(&'a mut Bounded<'b, R>);
 
-impl<R: Read> Read for Src<'_, R> {
+impl<R: Read> Read for Src<'_, '_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.r.read(buf)
+        self.0.read(buf)
     }
 }
 
-impl<R: Seek> Seek for Src<'_, R> {
+impl<R: Seek> Seek for Src<'_, '_, R> {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        self.r.seek(to)
+        self.0.seek(to)
     }
 }
 
-impl<R: Read + Seek + Send + Sync> MediaSource for Src<'_, R> {
+impl<R: Read + Seek + Send + Sync> MediaSource for Src<'_, '_, R> {
     fn is_seekable(&self) -> bool {
         true
     }
 
     fn byte_len(&self) -> Option<u64> {
-        Some(self.len)
+        Some(self.0.len())
     }
 }
 
@@ -170,11 +167,11 @@ fn sym_error(e: SymError, path: &Path, kind: AudioKind) -> CoreError {
 }
 
 pub(crate) fn probe<R: Read + Seek + Send + Sync>(
-    file: &mut R,
-    size: u64,
+    file: &mut Bounded<'_, R>,
     path: &Path,
     kind: AudioKind,
 ) -> Result<Probe, CoreError> {
+    let size = file.len();
     if kind == AudioKind::Ogg && !ogg_ends_on_eos(file, size, path)? {
         return Err(corrupt(
             path,
@@ -193,10 +190,7 @@ pub(crate) fn probe<R: Read + Seek + Send + Sync>(
     };
     file.seek(SeekFrom::Start(0))
         .map_err(|e| io_error(path, &e))?;
-    let src = Src {
-        r: &mut *file,
-        len: size,
-    };
+    let src = Src(&mut *file);
     let mss = MediaSourceStream::new(Box::new(src), MediaSourceStreamOptions::default());
     let mut format = symphonia::default::get_probe()
         .probe(

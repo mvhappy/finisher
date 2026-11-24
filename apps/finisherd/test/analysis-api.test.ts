@@ -126,15 +126,47 @@ describe("AnalysisCache over napi", () => {
     }
     const cache = await open();
     const text = JSON.stringify({ faces: [] });
-    const args = { ...job(r, text), artifact: ref };
+    // The producing analyzer's `artifactSchema` (#451), passed by the host with each commit.
+    const schema = {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        faces: {
+          type: "array",
+          items: { type: "object", additionalProperties: false, required: ["atMs"], properties: { atMs: { type: "integer" } } },
+        },
+      },
+    };
+    const bare = { ...job(r, text), artifact: ref };
+    const args = { ...bare, schema };
+    // Without it a pack kind's commit is the host's mistake, refused before the file is read.
+    await expect(cache.commit(bare)).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+      details: { reason: "artifactSchema", cache: "analysis" },
+    });
+    // A built-in's commit takes none.
+    await expect(cache.commit({ ...job(recipe("fp1", 9)), schema })).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+      details: { reason: "artifactSchema" },
+    });
+    // A copy outside it: the problems by path and keyword, no value.
+    const off = { ...job(r, JSON.stringify({ faces: [{ atMs: "x" }] })), artifact: ref, schema };
+    await expect(cache.commit(off)).rejects.toMatchObject({
+      code: "PLUGIN_OUTPUT_INVALID",
+      details: { reason: "schema", rule: "artifactSchema", problems: [{ path: "/faces/0/atMs", reason: "type" }], truncated: false },
+    });
     expect(await cache.commit(args)).toMatchObject({ existed: false, entry: { artifact: ref, kind } });
     const file = cache.fileOf(ref)!;
-    expect(file).toBe(join(realpathSync(join(serverData, "cache", "analysis")), "@acme", "vision", "faces", `${ref.slice(-16)}.json`));
+    // Compared by its tail: on Windows the binding answers the canonical `\\?\` form of the same path.
+    expect(file.endsWith(join("cache", "analysis", "@acme", "vision", "faces", `${ref.slice(-16)}.json`))).toBe(true);
     expect(readFileSync(file, "utf8")).toBe(text);
+    // #460: `<kind>`'s uppercase letters are `_` and the lowercase letter in its directory name.
+    const mixed = analysisArtifactRef(r, "@acme/vision:fAces");
+    expect(cache.fileOf(mixed)?.endsWith(join("cache", "analysis", "@acme", "vision", "f_aces", `${ref.slice(-16)}.json`))).toBe(true);
     expect(await cache.find("fp1", kind)).toMatchObject({ artifact: ref });
     await expect(cache.find("fp1", "nonsense")).rejects.toMatchObject({ code: "INVALID_REQUEST" });
     expect(await cache.status()).toMatchObject({ entries: 1, byKind: { [kind]: 1 } });
-    const array = { ...job(recipe("fp1", 2), "[1]"), artifact: analysisArtifactRef(recipe("fp1", 2), kind) };
+    const array = { ...job(recipe("fp1", 2), "[1]"), artifact: analysisArtifactRef(recipe("fp1", 2), kind), schema };
     await expect(cache.commit(array)).rejects.toMatchObject({ code: "PLUGIN_OUTPUT_INVALID", details: { reason: "schema", rule: "object" } });
   });
 

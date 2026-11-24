@@ -37,13 +37,14 @@ pub enum Gap {
     HevcExportPlugin,
     /// H.264 export on Linux: no OS encoder (and GPU encoders never export, F3).
     H264ExportPluginLinux,
-    /// Linux H.264, HEVC and VP9 decode: VA-API (and libvpx for VP9) come with 6B-2.
-    LinuxDecodeLater,
     /// Windows AAC: the OS codec comes with 6C's Media Foundation task (16); Linux AAC-LC is
     /// built (6C Decision 9) and macOS's is AudioToolbox (6C Task 15).
     OsAacLater,
     /// HE-AAC decode on Linux: symphonia decodes AAC-LC only (6C Decision 9).
     HeAacPluginLinux,
+    /// H.264 and HEVC decode on Linux: Finisher has no decoder of its own for them (6B-2 OD1);
+    /// the codec plugin decodes them.
+    H26xPluginLinux,
 }
 
 /// Every gap, in declaration order.
@@ -58,9 +59,9 @@ pub const GAPS: &[Gap] = &[
     Gap::ProResPlugin,
     Gap::HevcExportPlugin,
     Gap::H264ExportPluginLinux,
-    Gap::LinuxDecodeLater,
     Gap::OsAacLater,
     Gap::HeAacPluginLinux,
+    Gap::H26xPluginLinux,
 ];
 
 /// One row of the table.
@@ -164,12 +165,6 @@ pub const fn row(gap: Gap) -> GuidanceRow {
             "Linux has no OS H.264 encoder: the codec plugin exports H.264 (proxies are made \
              in AV1)",
         ),
-        Gap::LinuxDecodeLater => r(
-            C::LaterBatch,
-            Some(Batch::B6b2),
-            DECODE,
-            "Linux decodes this codec from sub-project 6B-2 (VA-API; libvpx for VP9)",
-        ),
         Gap::OsAacLater => r(
             C::LaterBatch,
             Some(Batch::B6c),
@@ -181,6 +176,12 @@ pub const fn row(gap: Gap) -> GuidanceRow {
             None,
             DECODE,
             "Linux decodes AAC-LC only: the codec plugin decodes HE-AAC and HE-AAC v2",
+        ),
+        Gap::H26xPluginLinux => r(
+            C::CodecPlugin,
+            None,
+            DECODE,
+            "Finisher has no built-in H.264 or HEVC decoder on Linux: the codec plugin decodes them",
         ),
     }
 }

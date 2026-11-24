@@ -25,6 +25,8 @@ definePlugin({
       return { reply: "context", text: `hello ${req.session?.id}` };
     },
     quiet: () => undefined,
+    // What the handler is given of the project (#439: never an old host's folder).
+    project: (req) => ({ reply: "context", text: JSON.stringify(req.project) }),
     view: async (_req, host) => ({ reply: "context", text: await host.view() }),
     untyped: () => JSON.parse('{"reply": "modify", "payload": {"command": "history.list"}}'),
     extra: () => JSON.parse('{"reply": "allow", "payload": {}}'),

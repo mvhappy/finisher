@@ -232,10 +232,36 @@ fn fastfail() -> ! {
     }
 }
 
+/// Process creation alone: `fork`, and the child `_exit`s at once. A refusal is then the
+/// creation step's (`fork: …`), never an `exec` that failed after a process was made (#424).
+#[cfg(unix)]
+fn fork_step() -> std::io::Result<()> {
+    // SAFETY: the child only calls `_exit`, which is async-signal-safe.
+    match unsafe { libc::fork() } {
+        -1 => Err(std::io::Error::last_os_error()),
+        // SAFETY: ends the child at once, running nothing of the parent's.
+        0 => unsafe { libc::_exit(0) },
+        pid => {
+            let mut status = 0;
+            // SAFETY: reaps the child just made, by pid.
+            unsafe { libc::waitpid(pid, &mut status, 0) };
+            Ok(())
+        }
+    }
+}
+
+/// `e` with the step that failed in front (`fork: …`, `spawn: …`).
+fn step(what: &'static str) -> impl Fn(std::io::Error) -> std::io::Error {
+    move |e| std::io::Error::new(e.kind(), format!("{what}: {e}"))
+}
+
 /// Starts the double-forked sleeper of `test.spawn` and the `spawn` helper: a middle process
 /// (`--test-spawn-mid`) that leaves the group with `setsid` if asked, starts the grandchild
-/// (`--test-sleep`), prints its pid and exits. Returns `(mid, grandchild)`.
+/// (`--test-sleep`), prints its pid and exits. Returns `(mid, grandchild)`. On Unix process
+/// creation is tried first on its own ([`fork_step`]); an error names its step.
 pub(crate) fn spawn_grandchild(detach: Detach, sleep_ms: u64) -> std::io::Result<(u32, u32)> {
+    #[cfg(unix)]
+    fork_step().map_err(step("fork"))?;
     let exe = std::env::current_exe()?;
     let detach = match detach {
         Detach::None => "none",
@@ -248,7 +274,8 @@ pub(crate) fn spawn_grandchild(detach: Detach, sleep_ms: u64) -> std::io::Result
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .map_err(step("spawn"))?;
     let mut line = String::new();
     BufReader::new(mid.stdout.take().expect("piped")).read_line(&mut line)?;
     let mid_pid = mid.id();

@@ -24,7 +24,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeFixture } from "./fixture.mjs";
+import { testHooksFinNode, writeFixture } from "./fixture.mjs";
 import { addedIds } from "./ids.mjs";
 import { keyer } from "./diagnostics-lib.mjs";
 import {
@@ -277,7 +277,16 @@ export async function run() {
       refused(finRaw(sd, project, ["wait", queued], tempEnv), "JOB_FAILED", "waiting on a cancelled job", 4);
       assertEqual(local(["job", "resume", "--all"]), {}, "local resumes dispatch");
       const status = await consoleRpc(server, "server.status", {}, { confirm: false });
-      assertEqual([status.jobs.caps.sandboxed, status.warnings.some((w) => w.code === "SANDBOX_DISABLED")], [false, true], "server.status: job caps and the sandbox warning");
+      // The job host follows this host's mechanism: the worker profile is enforced where Landlock
+      // and seccomp are (Linux, #424) and warns elsewhere; sandboxed needs plugin enforced too.
+      const host = (await testHooksFinNode()).sandboxStatus();
+      const enforced = (p) => host[p].kind === "enforced";
+      const workerWarns = status.warnings.some((w) => ["SANDBOX_DISABLED", "SANDBOX_UNAVAILABLE"].includes(w.code) && w.details?.profile === "worker");
+      assertEqual(
+        [status.jobs.caps.sandboxed, status.jobs.caps.profiles.worker === "enforced", workerWarns],
+        [enforced("worker") && enforced("plugin"), enforced("worker"), !enforced("worker")],
+        `server.status: job caps and the worker sandbox warning (host status ${JSON.stringify(host)})`,
+      );
     }
 
     step(6, "a squatted socket is untrusted; a restart rotates the keys; expiry; fin across the restart");

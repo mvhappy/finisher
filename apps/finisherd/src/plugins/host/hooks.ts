@@ -22,7 +22,9 @@
 // - **The run:** a `plugin.hook` v1 job (`jobs/kinds/plugin.hook.ts`) owned by the event's
 //   principal, `via` the plugin, its rights the principal ∩ the grants (`rights.ts`; an agent's
 //   branch reach its session's subtree; `systemInvoker` for system events), on the key's warm
-//   process; params `HookRun {handler, request}` (a payload over `PLUGIN_HOOK_PAYLOAD_BYTES` sent
+//   process; params `HookRun {handler, request}` (`PluginHookRequest`: the project by id, never its
+//   folder, #439; every path string in the payload its file name, #511, `forHandler`; a payload
+//   over `PLUGIN_HOOK_PAYLOAD_BYTES` after that sent
 //   as `{payloadOmitted, bytes}`, so the job's start fits the envelope's 1 MiB line). Cancelled at
 //   the manifest's `timeoutS` counted from the submit (a `timeout` failure), or when the server
 //   stops. Its host calls pin no branch: `project.snapshot`/`project.view` are refused (the
@@ -37,8 +39,9 @@
 //   cancelled) `unavailable`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type JobView } from "@finisher/contracts";
-import type { HookContribution, HookRequest, JobRights, Permission } from "@finisher/core-types";
+import { actsForAgent, type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, isAgentSession, type JobView } from "@finisher/contracts";
+import type { HookContribution, JobRights, Permission, PluginHookRequest } from "@finisher/core-types";
+import { pluginRedactPaths } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { JobEngine } from "../../jobs/api.ts";
 import { HOOK_KIND } from "../../jobs/kinds/plugin.hook.ts";
@@ -48,7 +51,7 @@ import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
-import { type Invoker, reaches } from "./rights.ts";
+import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
 
 /** A handler's timeout without one in its manifest, and the most it may give (`DEFAULT_HOOK_TIMEOUT_S`, `MAX_HOOK_TIMEOUT_S`). */
 export const DEFAULT_HOOK_TIMEOUT_S = 10;
@@ -68,7 +71,7 @@ export interface PluginHooksDeps {
   readonly serverData: string;
   readonly tables: Pick<PluginTables, "installed" | "installedFull" | "grants">;
   /** `PluginHost.rightsOf`: the invoker ∩ the grants under its class's generation now. */
-  readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: string) => JobRights;
+  readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach) => JobRights;
 }
 
 export interface PluginHooks extends PluginHookSource {
@@ -122,10 +125,24 @@ export function jobFailure(e: { readonly code: string; readonly details?: unknow
   }
 }
 
-/** `req` with a payload too large for one envelope line replaced, as a command hook's stdin does. */
-function sized(req: HookRequest): HookRequest {
-  const bytes = Buffer.byteLength(JSON.stringify(req.payload ?? null));
-  return bytes > PLUGIN_HOOK_PAYLOAD_BYTES ? { ...req, payload: { payloadOmitted: true, bytes } } : req;
+/**
+ * `req` as its plugin handler receives it: every string in its payload outside the project is
+ * its file name (#511, `fin_core::plugin_paths::redact_value`; once per event payload, `memo`),
+ * then a payload too large for one envelope line replaced, as a command hook's stdin does, by
+ * the redacted size. Throws when the payload cannot be redacted: it is never sent as it was.
+ */
+export function forHandler(req: PluginHookRequest, memo: WeakMap<object, string>): PluginHookRequest {
+  const p = req.payload;
+  if (p === undefined) return req;
+  const keyed = typeof p === "object" && p !== null;
+  let json = keyed ? memo.get(p) : undefined;
+  if (json === undefined) {
+    // Lone surrogates (a cut emoji) as U+FFFD: serde refuses them, and that would fail every guard.
+    json = pluginRedactPaths(JSON.stringify(p, (_k, v: unknown) => (typeof v === "string" ? v.toWellFormed() : v)));
+    if (keyed) memo.set(p, json);
+  }
+  const bytes = Buffer.byteLength(json);
+  return bytes > PLUGIN_HOOK_PAYLOAD_BYTES ? { ...req, payload: { payloadOmitted: true, bytes } } : { ...req, payload: JSON.parse(json) as unknown };
 }
 
 export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
@@ -183,18 +200,29 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
 
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
   const receives = (row: InstalledFull, at: HookAt, rights: JobRights): string | undefined => {
-    if (row.source === "dev" && (at.principal.kind === "agent" || at.principal.kind === "mcp")) return "a developer plugin never gets an agent's events";
+    if (row.source === "dev" && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
     if (at.projectId === undefined) return rights.projects === "all" ? undefined : "a server-scoped event reaches only rights over every project";
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
 
-  const runJob = async (e: NonNullable<typeof engine>, h: ConfiguredHook, row: InstalledFull, timeoutS: number, req: HookRequest, at: HookAt, rights: JobRights, signal?: AbortSignal): Promise<HookRun> => {
+  /** Each event payload's redacted JSON, shared by the event's handlers (#511). */
+  const redacted = new WeakMap<object, string>();
+
+  const runJob = async (e: NonNullable<typeof engine>, h: ConfiguredHook, row: InstalledFull, timeoutS: number, req: PluginHookRequest, at: HookAt, rights: JobRights, signal?: AbortSignal): Promise<HookRun> => {
+    let request: PluginHookRequest;
+    try {
+      request = forHandler(req, redacted);
+    } catch (x) {
+      // Under the handler's `onTimeout`: a guard blocks; the payload is never sent unredacted.
+      const code = (x as Partial<FinError> | null)?.code;
+      return failure("unavailable", typeof code === "string" ? `payload ${code}` : "payload");
+    }
     let job: JobView;
     try {
       job = await Effect.runPromise(
         e.submit(
           { kind: at.principal.kind, id: at.principal.id },
-          { kind: HOOK_KIND, params: { handler: h.id, request: sized(req) }, ...(at.projectId === undefined ? {} : { project: at.projectId }), via: { plugin: `${row.id}@${row.version}` }, rights, priority: "interactive", maxAttempts: 1 },
+          { kind: HOOK_KIND, params: { handler: h.id, request }, ...(at.projectId === undefined ? {} : { project: at.projectId }), via: { plugin: `${row.id}@${row.version}` }, rights, priority: "interactive", maxAttempts: 1 },
         ),
       );
     } catch (x) {
@@ -250,7 +278,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (entry === undefined) return notReceived("the plugin does not declare this handler");
       const grants = d.tables.grants(row.id).map((g) => JSON.parse(g) as Permission);
       if (!grants.some((g) => g.perm === "hooks:observe" && g.hooks.includes(h.event))) return notReceived("hooks:observe for the event is not granted");
-      const rights = d.rightsOf(at.principal, grants, at.principal.kind === "agent" ? at.session?.rootBranch : undefined);
+      const rights = d.rightsOf(at.principal, grants, isAgentSession(at.principal) ? sessionReach(at.session) : undefined);
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).

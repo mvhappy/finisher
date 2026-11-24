@@ -930,6 +930,39 @@ fn the_worker_shape_cannot_fork_exec_or_reach_the_network() {
     assert!(Command::new("/usr/bin/true").status().unwrap().success());
 }
 
+/// The OS build a worker keys a Metal feed by (`fin_media::frames::gpu::os_build`) is
+/// readable under the production worker policy (#596): every profile's base allows
+/// `/System/Library` (`SYSTEM_READ`) and the worker only ever denies server data, so a
+/// confined media worker and the host derive the same `FeedGpu` and no `media.frames` request
+/// is re-keyed. The control, a system file outside that base, is denied.
+#[test]
+fn the_worker_shape_reads_the_os_build() {
+    let (_d, t) = tempdir();
+    for d in ["data/jobs/j1/in", "data/jobs/j1/out", "data/jobs/j1/tmp"] {
+        std::fs::create_dir_all(t.join(d)).unwrap();
+    }
+    let input = fin_sandbox::WorkerInput {
+        tmp: t.join("data/jobs/j1/tmp"),
+        caches: vec![],
+        devices: vec![],
+        server_data: t.join("data"),
+        scope: fin_sandbox::WorkerScope::Cold {
+            job_dir: t.join("data/jobs/j1"),
+            sources: vec![],
+        },
+    };
+    let policy = for_os::worker(Os::Macos, &input).unwrap();
+    let plist = "/System/Library/CoreServices/SystemVersion.plist";
+    let (sandboxed, unsandboxed) = macos_support::both(&t, &policy, &["read", plist]);
+    assert_eq!(
+        sandboxed,
+        Outcome::Ran(None),
+        "{plist} under the worker policy"
+    );
+    assert_eq!(unsandboxed, Outcome::Ran(None), "{plist} unsandboxed");
+    assert_denied(&t, &policy, &["read", "/usr/share/dict/README"]);
+}
+
 #[test]
 fn the_plugin_shape_keeps_out_of_personal_folders_and_apple_events() {
     let t = Tree::new();

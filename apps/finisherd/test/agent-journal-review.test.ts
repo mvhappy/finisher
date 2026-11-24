@@ -11,6 +11,7 @@ import { chatBody, type ModelRequest } from "../src/agent/builtin/request.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentJournal, type JournalSink, resultCodeOf } from "../src/agent/journal.ts";
 import { hashOf, type MessagesDelta, type ReplayTurn, replayBodies, splitRequest } from "../src/agent/journal-content.ts";
+import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
 import { agentEntries, CONTENT_FIELDS, content, EMPTY_STORE, type Entry, flush, openStores, P1, type Stores, session, usage } from "./support/agent-journal.ts";
 
 let dir: string;
@@ -116,7 +117,7 @@ describe("B1: provenance in the trace store", () => {
     j.session(ss.id, ss, "started", null);
     // A CLI harness reports usage from its stream: no capture.
     j.turn({ session: ss, runId: RUN, usage: usage({ costBasis: "subscription" }) });
-    j.toolCall({ session: ss, runId: RUN, callId: "01JC0000000000000000000001", providerId: "p1", tool: "Bash", input: { command: "fin view" } });
+    j.toolCall({ session: ss, runId: RUN, callId: "01JC0000000000000000000001", providerId: "p1", call: neutralOf("Bash", { command: "fin view" }, contextOf("claudeCode")) });
     j.toolResult({ sessionId: ss.id, runId: RUN, callId: "01JC0000000000000000000001", ok: true, output: { stdout: "ok" }, synthetic: false });
     j.session(ss.id, ss, "ended", null);
     await flush(s);
@@ -245,7 +246,7 @@ describe("consent and codes", () => {
     const j = newJournal(s, s.traces, { ...EMPTY_STORE, get: () => ss });
     j.session(ss.id, ss, "started", null);
     await turns(s, j);
-    j.toolCall({ session: ss, runId: RUN, callId: "01JC0000000000000000000001", providerId: "p1", tool: "fin", input: { argv: ["view"] } });
+    j.toolCall({ session: ss, runId: RUN, callId: "01JC0000000000000000000001", providerId: "p1", call: neutralOf("fin", { argv: ["view"] }, contextOf("builtin")) });
     j.toolResult({ sessionId: ss.id, runId: RUN, callId: "01JC0000000000000000000001", ok: true, output: { text: "ok" }, synthetic: false });
     await flush(s);
     const t = agentEntries(dir, "agent-traces");
@@ -305,5 +306,58 @@ describe("saved prompts", () => {
     for (const sub of ["events", "agent-traces"] as const) {
       expect(of(agentEntries(dir, sub), "agent.session")[0]?.payload.trigger, sub).toBe("savedPrompt");
     }
+  });
+});
+
+describe("eval sessions (plan 7H Task 6)", () => {
+  const tag = { runId: "2026-11-23-a1", taskId: "title-card", variant: "fake:oracle" };
+
+  test("journal_trigger_eval: the journaled agent.session carries trigger eval and none of the tag", async () => {
+    const s = stores(TRAINING);
+    const ss = session({ trigger: "eval", eval: tag });
+    const j = newJournal(s, s.traces, { ...EMPTY_STORE, get: () => ss });
+    j.session(ss.id, ss, "started", null);
+    j.session(ss.id, ss, "ended", null);
+    await flush(s);
+    const es = of(agentEntries(dir, "events"), "agent.session");
+    expect(es.map((e) => [e.payload.phase, e.payload.trigger])).toEqual([["started", "eval"], ["ended", "eval"]]);
+    // Not content: the entries name the trigger, never the run, the task or the variant.
+    for (const e of es) {
+      expect(hasContent(e)).toBe(false);
+      for (const v of Object.values(tag)) expect(JSON.stringify(e)).not.toContain(v);
+    }
+  });
+
+  test("eval_never_feeds_training (Decision 12): with training on, an eval session's turns, calls, results, approvals and phases, and its child's, write nothing to agent-traces", async () => {
+    const s = stores(TRAINING);
+    const root = session({ trigger: "eval", eval: tag });
+    // A child inherits its root's tag (`runtime.start`): its phases say `subagent`.
+    const child = session({ id: "01JS0000000000000000000002", trigger: "eval", eval: tag, parent: root.id, rootSession: root.id, depth: 1 });
+    const plain = session({ id: "01JS0000000000000000000003" });
+    const byId = new Map([root, child, plain].map((x) => [x.id, x]));
+    const approval = { id: "01JA0000000000000000000001", sessionId: "", kind: "rule", status: "answered", decision: "allow", by: "user", requestedAt: 1, answeredAt: 2, expiresAt: 10, subject: { command: "checkpoint", text: "checkpoint" } };
+    const j = newJournal(s, s.traces, { ...EMPTY_STORE, get: (id: string) => byId.get(id) });
+    const sent = body(req(CONV[0]!));
+    for (const [n, ss] of [root, child, plain].entries()) {
+      const run = `01JR000000000000000000000${n + 2}`;
+      const call = `01JC000000000000000000000${n + 2}`;
+      j.session(ss.id, ss, "started", null);
+      j.capture({ session: ss, runId: run, request: sent, response: { chunks: [{ choices: [{ delta: { content: "ok" } }] }], stopReason: "endTurn", latencyMs: 5 } });
+      j.turn({ session: ss, runId: run, usage: usage() });
+      j.toolCall({ session: ss, runId: run, callId: call, providerId: "p1", call: neutralOf("fin", { argv: ["view"] }, contextOf("builtin")) });
+      j.toolResult({ sessionId: ss.id, runId: run, callId: call, ok: true, output: { stdout: "ok" }, synthetic: false });
+      j.approval({ session: ss, approval: { ...approval, id: `01JA000000000000000000000${n + 2}`, sessionId: ss.id } as never });
+      j.session(ss.id, ss, "ended", null);
+    }
+    await flush(s);
+    const traced = agentEntries(dir, "agent-traces");
+    // The plain session is recorded with its content: the gate is the tag, not the consent.
+    expect(traced.length).toBeGreaterThan(0);
+    expect(traced.some(hasContent)).toBe(true);
+    expect(traced.every((e) => JSON.stringify(e).includes(plain.id))).toBe(true);
+    // The diagnostics journal still has the eval sessions' metadata.
+    const events = of(agentEntries(dir, "events"), "agent.session");
+    expect(events.filter((e) => e.payload.sessionId === child.id).map((e) => e.payload.trigger)).toEqual(["subagent", "subagent"]);
+    expect(events.filter((e) => e.payload.sessionId === root.id).map((e) => e.payload.trigger)).toEqual(["eval", "eval"]);
   });
 });

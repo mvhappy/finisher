@@ -25,7 +25,7 @@ mod sample;
 mod transform;
 
 pub(crate) use com::{Hr, Mfplat, Missing, hide_media_foundation, startup};
-pub(crate) use d3d::{D3d, adapter, adapters, dxva};
+pub(crate) use d3d::{D3d, adapter, adapters, default_luid, dxva, video_device};
 pub(crate) use enumerate::{Found, Side, enumerate};
 pub(crate) use os::ltsc;
 pub(crate) use props::CodecApi;

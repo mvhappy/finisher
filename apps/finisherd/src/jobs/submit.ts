@@ -2,7 +2,7 @@
 // the kind's project rules, `maxAttempts`, files, pools and stuck pools), answered from an equal
 // `idemKey` of the same scope (D3: another scope is `IDEM_KEY_REUSED`, a finished job replays) or an active `dedupeKey`, refused past the queue limit or the owner's own limit
 // (5C-2 review M4), then inserted, indexed and dispatched in its own turn. `wait` resolves once all (or `any`) of the jobs finished, or fails `WAIT_TIMEOUT`.
-import { type FinError, isJobRights, JOB_OWNER_LIMIT, type JobOwner, type JobRights, type JobView } from "@finisher/contracts";
+import { type FinError, isJobRights, JOB_OWNER_LIMIT, type JobOwner, type JobRights, type JobView, samePrincipal } from "@finisher/contracts";
 import { validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
@@ -117,7 +117,7 @@ function pluginJobRights(kind: string, owner: JobOwner, spec: SubmitSpec): void 
   if (spec.via === undefined || spec.via.plugin === "") throw finError("INVALID_REQUEST", `a ${kind} job names its plugin`, { field: "via", kind });
   if (!isJobRights(spec.rights)) throw finError("INVALID_REQUEST", `a ${kind} job carries its rights`, { field: "rights", kind });
   const p = spec.rights.principal;
-  if (p.kind !== owner.kind || p.id !== owner.id) throw finError("INVALID_REQUEST", `a ${kind} job's rights are its owner's`, { field: "rights", kind });
+  if (!samePrincipal(p, owner)) throw finError("INVALID_REQUEST", `a ${kind} job's rights are its owner's`, { field: "rights", kind });
 }
 
 export function waitJobs(e: Engine, ids: ReadonlyArray<string>, opts: { readonly any?: boolean; readonly timeoutMs: number }): Effect.Effect<ReadonlyArray<JobView>, FinError> {

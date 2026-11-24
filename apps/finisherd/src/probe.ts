@@ -1,10 +1,12 @@
 // `asset.probe`'s probe (review of Task 5, M2; the dangling-symlink finding after it).
 import type { FinError, Principal, Probe } from "@finisher/contracts";
-import { libraryProbeFile, probe, probeAsMatte, probeBeneath } from "@finisher/fin-node";
+import { assetCheck, libraryProbeFile, probe, probeAsMatte, probeBeneath } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { pathNotAllowed } from "./chain/fixes.ts";
 import { type ChainProjects, inside, libraryReach, rootsOf } from "./chain/resolve.ts";
-import { attemptJson, finError } from "./errors.ts";
+import { attempt, attemptJson, finError } from "./errors.ts";
+import type { CataloguedFile } from "./library/reach.ts";
+import { LIMITS } from "@finisher/contracts/limits";
 
 const TAG = "asset.probe";
 
@@ -36,7 +38,10 @@ export function probeFor(
   return as === "matte" ? Effect.flatMap(probed, (p) => attemptJson<Probe>(async () => probeAsMatte(JSON.stringify(p), path))) : probed;
 }
 
-function probeFile(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string, stage: string | undefined): Effect.Effect<Probe, FinError> {
+/** How `asset.probe` opens a file for a principal: a catalogued library file, a plain open, or beneath a root. */
+type Route = { readonly via: "library"; readonly row: CataloguedFile } | { readonly via: "plain" } | { readonly via: "beneath"; readonly root: string };
+
+function routeOf(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<Route, FinError> {
   return Effect.gen(function* () {
     // 5D Decision 47: a catalogued library file is read through the opener with its row, for
     // every principal that reaches its library; `probe(path)` never opens a library file.
@@ -50,16 +55,53 @@ function probeFile(principal: Principal | undefined, deps: ChainProjects, projec
       if (row.offline) {
         return yield* Effect.fail(finError("LIBRARY_OFFLINE", "the file's library is offline", { library: row.library }, "Wait for the library to come back, or ask the owner of this Finisher server to check its folder."));
       }
-      return yield* attemptJson<Probe>(() => libraryProbeFile(row.root, row.rel, row.expect, row.hydrate, path, stage));
+      return { via: "library", row } as const;
     }
     // "Restricted" is decided by `rootsOf` alone, as the chain decides it (review of Task 7, L3).
     const roots = principal === undefined ? [] : yield* rootsOf(principal, deps, projectId);
-    if (roots === undefined) return yield* attemptJson<Probe>(() => probe(path, stage));
+    if (roots === undefined) return { via: "plain" } as const;
     // The innermost root that holds it (projects' folders may nest).
     const root = roots.filter((r) => inside(path, r)).sort((a, b) => b.length - a.length)[0];
     if (root === undefined) return yield* Effect.fail(pathNotAllowed(TAG, path));
-    return yield* Effect.mapError(attemptJson<Probe>(() => probeBeneath(root, path, stage)), (e) =>
-      e.code === "PATH_NOT_ALLOWED" ? pathNotAllowed(TAG, path) : e,
-    );
+    return { via: "beneath", root } as const;
   });
+}
+
+const beneathRefused = (path: string) => (e: FinError) => (e.code === "PATH_NOT_ALLOWED" ? pathNotAllowed(TAG, path) : e);
+
+function probeFile(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string, stage: string | undefined): Effect.Effect<Probe, FinError> {
+  return Effect.flatMap(routeOf(principal, deps, projectId, path), (route) => {
+    switch (route.via) {
+      case "library":
+        return attemptJson<Probe>(() => libraryProbeFile(route.row.root, route.row.rel, route.row.expect, route.row.hydrate, path, stage));
+      case "plain":
+        return attemptJson<Probe>(() => probe(path, stage));
+      case "beneath":
+        return Effect.mapError(attemptJson<Probe>(() => probeBeneath(route.root, path, stage)), beneathRefused(path));
+    }
+  });
+}
+
+/**
+ * The limits of `path` for `principal` (plan 7G Decision 10), opened as `probeFor` opens it,
+ * from its size and first bytes only, **before anything probes it**: `ASSET_TOO_LARGE {path, size,
+ * max, kind}` (2 GiB a media file or image, 16 MiB an SVG or Lottie template) or
+ * `ASSET_TYPE_UNSUPPORTED {path, detected?}` (a type outside fin-probe's allow-list). A catalogued
+ * library file is opened only by its catalogue's opener (5D Decision 20), so its size is checked
+ * from the probe's answer instead (`probeLimit`, before any check worker runs).
+ */
+export function assetLimits(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<void, FinError> {
+  return Effect.flatMap(routeOf(principal, deps, projectId, path), (route) => {
+    if (route.via === "library") return Effect.void;
+    const root = route.via === "beneath" ? route.root : undefined;
+    return Effect.asVoid(Effect.mapError(attempt(() => assetCheck(root, path)), beneathRefused(path)));
+  });
+}
+
+/** `ASSET_TOO_LARGE` for a probe answer over its kind's limit (`@finisher/contracts/limits`), as fin-probe words it. */
+export function probeLimit(probed: Pick<Probe, "kind" | "size">, path: string): FinError | undefined {
+  const kind = probed.kind === "matte" ? "media" : probed.kind;
+  const max = (LIMITS.assetMaxBytes as Record<string, number>)[kind];
+  if (max === undefined || probed.size <= max) return undefined;
+  return finError("ASSET_TOO_LARGE", `the file is ${probed.size} bytes; a ${kind} asset is at most ${max} bytes`, { path, size: probed.size, max, kind }, `use a smaller file: a ${kind} asset is at most ${Math.floor(max / 2 ** 20)} MiB`);
 }

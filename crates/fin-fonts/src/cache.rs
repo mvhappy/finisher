@@ -23,6 +23,7 @@ use fin_core::CoreError;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::file_id::{self, FileId};
 use crate::{MAX_FILE_SIZE, hex, is_sha256, lock, now_ms};
 
 /// Temps older than this are swept: 24 h.
@@ -46,26 +47,13 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The device and inode on Unix; on Windows the creation time (std has no stable file
-/// index there), which a replacing write changes.
-#[cfg(unix)]
-type FileId = (u64, u64);
-#[cfg(not(unix))]
-type FileId = Option<SystemTime>;
-
-#[cfg(unix)]
-fn file_id(meta: &fs::Metadata) -> FileId {
-    use std::os::unix::fs::MetadataExt;
-    (meta.dev(), meta.ino())
-}
-
-#[cfg(not(unix))]
-fn file_id(meta: &fs::Metadata) -> FileId {
-    meta.created().ok()
-}
-
-fn stamp(meta: &fs::Metadata) -> Option<Stamp> {
-    Some((meta.len(), meta.modified().ok()?, file_id(meta)))
+/// What a verification is kept under; `None` (nothing kept, the next use hashes) without an
+/// mtime or a file id ([`file_id::usable`]).
+fn stamp(meta: &fs::Metadata, id: FileId) -> Option<Stamp> {
+    if !file_id::usable(&id) {
+        return None;
+    }
+    Some((meta.len(), meta.modified().ok()?, id))
 }
 
 /// SHA-256 of the file at `path`.
@@ -129,9 +117,9 @@ impl FontCache {
             self.note_mismatch(sha256);
             return None;
         }
+        let st = stamp(&meta, file_id::of_file(&file, &meta));
         let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
         file.take(MAX_FILE_SIZE + 1).read_to_end(&mut bytes).ok()?;
-        let st = stamp(&meta);
         let known = st.is_some()
             && st.map(|s| s.0) == Some(bytes.len() as u64)
             && guard(&self.verified).get(sha256) == st.as_ref();
@@ -154,10 +142,11 @@ impl FontCache {
         if !is_sha256(sha256) {
             return false;
         }
-        let Ok(meta) = fs::metadata(self.path(sha256)) else {
+        let path = self.path(sha256);
+        let Ok(meta) = fs::metadata(&path) else {
             return false;
         };
-        let st = stamp(&meta);
+        let st = stamp(&meta, file_id::of_path(&path, &meta));
         (st.is_some() && guard(&self.verified).get(sha256) == st.as_ref())
             || self.get(sha256).is_some()
     }
@@ -286,7 +275,9 @@ impl FontCache {
             };
             match linked {
                 Ok(()) => {
-                    let st = fs::metadata(&target).ok().and_then(|m| stamp(&m));
+                    let st = fs::metadata(&target)
+                        .ok()
+                        .and_then(|m| stamp(&m, file_id::of_path(&target, &m)));
                     self.mark_verified(sha256, st);
                     return Ok(());
                 }

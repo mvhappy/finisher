@@ -34,10 +34,12 @@ export function rpc(t: TestEngine, opts: { readonly slots?: CallSlots; readonly 
     ...("jobs" in opts ? (opts.jobs === undefined ? {} : { jobs: opts.jobs }) : { jobs: chainJobs(t.engine) }),
   }) as unknown as Record<string, (p: unknown, o: unknown) => unknown>;
   let next = 1;
-  const as = (principal: Principal) => {
+  /** `principal`'s connection; `pid`, its peer process (asked once `connections.useLineage` is set). */
+  const as = (principal: Principal, pid?: number) => {
     const id = next++;
     connections.attach(id, { close() {}, closeAfterReply() {}, terminate() {} });
     connections.get(id)!.principal = principal;
+    if (pid !== undefined) Object.assign(connections.get(id)!, { peer: { pid } });
     const options = { client: { id }, headers: {} };
     return {
       call: (tag: string, payload: unknown) => Effect.runPromiseExit(chained[tag]!(payload, options) as Effect.Effect<unknown, FinError>),
@@ -49,7 +51,7 @@ export function rpc(t: TestEngine, opts: { readonly slots?: CallSlots; readonly 
       stream: (payload: unknown) => chained["jobs.watch"]!(payload, options) as Stream.Stream<JobWatchEvent, FinError>,
     };
   };
-  return { as, audited, slots };
+  return { as, audited, slots, connections };
 }
 
 export const err = (exit: Exit.Exit<unknown, FinError>): FinError | undefined =>

@@ -13,11 +13,14 @@ import { currentSandboxStatus, sandboxWarnings } from "../src/sandbox/status.ts"
 import { sandboxWarning, serverStatus } from "../src/server-admin.ts";
 import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
 import { A, agent, B, code, err, normalised, rpc } from "./support/jobs-rpc.ts";
+import { unconfinedHost } from "./support/sandbox-env.ts";
 
 afterEach(() => closeTestEngines());
 
 describe("jobs RPCs", () => {
   test("ownership_and_reach: others' jobs and jobs out of reach answer as unknown ones", async () => {
+    // Asserts an unconfined host (`caps.sandboxed: false`) (7C plan Task 19, #424).
+    unconfinedHost();
     const t = await testEngine();
     const { as } = rpc(t);
     const local = as(LOCAL);

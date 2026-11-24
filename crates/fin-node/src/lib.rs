@@ -47,6 +47,7 @@ use serde_json::json;
 
 mod acl_broker;
 mod analysis;
+mod asset_place;
 mod auto;
 mod bundled;
 mod cert;
@@ -96,7 +97,12 @@ mod vault;
 mod worker;
 
 pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
-pub use create_beneath::{CreateBeneathTask, create_beneath};
+#[cfg(feature = "test-hooks")]
+pub use asset_place::asset_stage_rewrite_for_test;
+pub use asset_place::{AssetPlaceTask, asset_check, asset_place, asset_stage};
+pub use create_beneath::{
+    CreateBeneathTask, MkdirBeneathTask, RootIdentity, create_beneath, mkdir_beneath,
+};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
 pub use jobhost::{
@@ -112,12 +118,12 @@ pub use library::{
 pub use library::{library_probe_hang_for_test, library_probe_started_for_test};
 pub use media::cache::{MediaCache, media_cache_open};
 pub use media::commit_job_output;
-pub use media::frames::{media_feed_gpu, media_feed_size, media_frames_plan};
+pub use media::frames::{media_feed_gpu, media_feed_size, media_frames_check, media_frames_plan};
 pub use media::matte_job::place_content_once;
 pub use media::pcm::{media_pcm_plan, media_wave_plan};
 pub use media::preview::media_preview_frames_plan;
 pub use media::proxy::{media_proxy_plan, media_versions};
-pub use media::thumbs::media_thumbs_plan;
+pub use media::thumbs::{media_thumbs_check, media_thumbs_plan};
 pub use models::ModelStore;
 pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};

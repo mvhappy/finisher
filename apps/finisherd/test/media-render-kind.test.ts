@@ -255,7 +255,8 @@ const publicMode = (): number => {
   writeFileSync(probeFile, "");
   const m = statSync(probeFile).mode & 0o777;
   rmSync(probeFile);
-  return 0o644 & m;
+  // Windows takes no mode: the file is as writable as any new one there (#489).
+  return process.platform === "win32" ? m : 0o644 & m;
 };
 
 describe("the kind", () => {
@@ -1000,7 +1001,9 @@ describe("review fixes", () => {
     }
   });
 
-  test("render_commit_unsupported_fs_typed", { timeout: 600_000 }, async () => {
+  // A file system without hard links matters only to the Unix no-replace commit (link, then
+  // unlink); Windows moves without replacing in one call (`MoveFileExW`), so the hook is Unix-only.
+  test.skipIf(process.platform === "win32")("render_commit_unsupported_fs_typed", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
     hooks.commitNoLinks(true);

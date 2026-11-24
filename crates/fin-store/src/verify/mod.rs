@@ -226,11 +226,18 @@ pub(crate) fn run(s: &Subject) -> VerifyReport {
             checks.push(guarded("diffs_match", || r.diffs));
         }
         None => {
+            // A seeded rebuild replays only above its seed (#384): name what it took from it.
+            let unreplayed = crate::diffs::pending_all(s.conn).unwrap_or_default();
+            let skipped = if unreplayed.is_empty() {
+                "a rebuild replays while it imports; fin project verify runs this check"
+            } else {
+                "a seeded rebuild did not replay through its seed (unreplayed: the seed's seq by branch); fin project verify runs this check"
+            };
             for name in ["replay_matches_live", "diffs_match"] {
                 checks.push(Check {
                     name: name.to_string(),
                     ok: true,
-                    details: json!({ "skipped": "a rebuild replays while it imports; fin project verify runs this check" }),
+                    details: json!({ "skipped": skipped, "unreplayed": unreplayed }),
                 });
             }
         }

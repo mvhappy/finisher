@@ -4,7 +4,8 @@
 use fin_core::analysis::{
     ArtifactKind, ArtifactRef, BuiltinArtifactKind, FeedRef, MarkSet, Provider,
     RESERVED_DEVICE_NAMES, Recipe, RecipeInput, RecipeSpec, RuntimeClass, Segment, Span, TWord,
-    Transcript, TranscriptModels, WordTiming, marks, plugin_id_ok,
+    Transcript, TranscriptModels, WordTiming, decode_pack_kind_dir, encode_pack_kind_dir,
+    is_device_name, marks, plugin_id_ok,
 };
 use fin_core::{CaptionSource, CoreError};
 use proptest::prelude::*;
@@ -147,7 +148,11 @@ fn artifact_kind_grammar() {
         let (publisher, pname) = plugin[1..].split_once('/').unwrap();
         assert_eq!(
             k.dir_segments(),
-            [&format!("@{publisher}")[..], pname, name]
+            [
+                &format!("@{publisher}")[..],
+                pname,
+                kind_dir_of(name).as_str()
+            ]
         );
     }
     for b in BuiltinArtifactKind::ALL {
@@ -186,6 +191,96 @@ fn artifact_kind_grammar() {
             serde_json::from_value::<ArtifactKind>(json!(bad)).is_err(),
             "{bad:?}"
         );
+    }
+}
+
+/// The directory name of a pack kind's `<kind>`, spelled out independently of fin-core: each
+/// ASCII uppercase `X` becomes `_x` (#460).
+fn kind_dir_of(name: &str) -> String {
+    name.chars()
+        .flat_map(|c| {
+            if c.is_ascii_uppercase() {
+                vec!['_', c.to_ascii_lowercase()]
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn two_spellings_of_a_pack_kind_are_two_directories_on_every_os() {
+    // #460: `<kind>` carries case; its directory name does not (each uppercase `X` is `_x`).
+    let segs = |s: &str| -> Vec<String> {
+        let k = ArtifactKind::parse(s).unwrap();
+        k.dir_segments()
+            .into_iter()
+            .map(|c| c.into_owned())
+            .collect()
+    };
+    assert_eq!(segs("@acme/vision:faces"), ["@acme", "vision", "faces"]);
+    assert_eq!(segs("@acme/vision:fAces"), ["@acme", "vision", "f_aces"]);
+    assert_eq!(
+        segs("@acme/vision:faceBoxes2"),
+        ["@acme", "vision", "face_boxes2"]
+    );
+    // The longest: 64 characters, 63 of them uppercase, is a 127-byte name, and decodes back.
+    let long = format!("a{}", "B".repeat(63));
+    let long_dir = format!("a{}", "_b".repeat(63));
+    assert_eq!(long_dir.len(), 127);
+    for (kind, dir) in [
+        ("faces", "faces"),
+        ("fAces", "f_aces"),
+        ("faceBoxes2", "face_boxes2"),
+        ("x", "x"),
+        ("aB1C", "a_b1_c"),
+        (long.as_str(), long_dir.as_str()),
+    ] {
+        assert_eq!(encode_pack_kind_dir(kind), dir, "{kind}");
+        assert_eq!(decode_pack_kind_dir(dir).as_deref(), Some(kind), "{dir}");
+    }
+    assert!(!encode_pack_kind_dir("faces").eq_ignore_ascii_case(&encode_pack_kind_dir("fAces")));
+    // Only canonical names decode: no uppercase, every `_` before a lowercase letter, and the
+    // decoded name a pack kind.
+    for bad in [
+        "",
+        "fAces", // an un-encoded mixed-case name (an interim build's)
+        "Faces",
+        "f_",
+        "f__a",
+        "_a",
+        "f_1",
+        "f_A",
+        "fa-ces",
+        "fa.ces",
+        "1faces",
+        "façes",
+        &format!("a{}", "_b".repeat(64)), // decodes to 65 characters
+        &format!("a{}", "b".repeat(64)),
+    ] {
+        assert_eq!(decode_pack_kind_dir(bad), None, "{bad:?}");
+    }
+}
+
+proptest! {
+    #[test]
+    fn the_kind_directory_encoding_round_trips(kind in "[a-z][A-Za-z0-9]{0,63}") {
+        let dir = encode_pack_kind_dir(&kind);
+        prop_assert!(!dir.bytes().any(|b| b.is_ascii_uppercase()));
+        prop_assert!(dir.len() <= 127);
+        prop_assert_eq!(dir.as_ref(), kind_dir_of(&kind));
+        prop_assert_eq!(decode_pack_kind_dir(&dir), Some(kind.clone()));
+        // An encoded name is a device name only when the kind already is (`artifactKindReserved`).
+        prop_assert!(!is_device_name(&dir) || is_device_name(&kind));
+    }
+
+    #[test]
+    fn only_canonical_kind_directories_decode(dir in "[a-zA-Z0-9_]{0,12}") {
+        if let Some(kind) = decode_pack_kind_dir(&dir) {
+            let again = encode_pack_kind_dir(&kind).into_owned();
+            prop_assert_eq!(again, dir);
+            prop_assert!(fin_core::analysis::pack_kind_name_ok(&kind));
+        }
     }
 }
 

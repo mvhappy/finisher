@@ -21,7 +21,7 @@ import { addAsset, commit, confirmed, insert, type NdjsonClient, ok, tx } from "
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const ARGS = {
   type: "object",
-  properties: { op: { type: "string", enum: ["command"] }, out: { type: "string", maxLength: 100000 } },
+  properties: { op: { type: "string", enum: ["command"] }, out: { type: "string", maxLength: 100000 }, read: { type: "boolean" } },
   required: ["op"],
   additionalProperties: false,
 };
@@ -30,6 +30,8 @@ const COMMANDS = [
   { name: "look", title: "cmd.look", args: ARGS },
 ];
 const txOut = (ops: unknown[]): string => JSON.stringify({ kind: "tx", ops });
+/** The ids of the server's plugin.command jobs. */
+const commandJobs = async (c: NdjsonClient): Promise<string[]> => ok<{ jobs: Array<{ id: string }> }>(await c.call("jobs.list", { kind: "plugin.command" })).jobs.map((j) => j.id).sort();
 
 let dir: string;
 let server: AgentServer;
@@ -82,8 +84,8 @@ async function setUp() {
   return { local, projectId };
 }
 
-const run = (c: NdjsonClient, projectId: string, name: string, out: string, more: Record<string, unknown> = {}) =>
-  c.call("plugin.command.run", { projectId, name, args: { op: "command", out }, ...more });
+const run = (c: NdjsonClient, projectId: string, name: string, out: string, more: Record<string, unknown> = {}, args: Record<string, unknown> = {}) =>
+  c.call("plugin.command.run", { projectId, name, args: { op: "command", out, ...args }, ...more });
 
 describe("plugin commands on a server", () => {
   test("handlers_live_runs_and_commits: the real handlers list, run, dry-run and commit with via", async () => {
@@ -124,10 +126,13 @@ describe("plugin commands on a server", () => {
     const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: mine.txId }));
     expect(stamped).toBe(record.tx.author);
     expect(stamped).toBe(`agent:editor:${opened.session.id}`);
-    const refused = code(await run(a, projectId, "plugin:@test/probe/edit", txOut(ops), { branch: "main" }));
-    expect(["BRANCH_NOT_ALLOWED", "PROJECT_NOT_FOUND"]).toContain(refused);
-    // A transaction with no ops is refused alike (spec 8 §24.4: only the write is skipped).
-    expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([]), { branch: "main" }))).toBe(refused);
+    // Refused before its snapshot is read or a job runs (#532), a dry run and an empty transaction alike.
+    const jobs = await commandJobs(local);
+    for (const [out, more] of [[txOut(ops), {}], [txOut(ops), { dryRun: true }], [txOut([]), {}]] as const) {
+      const e = await run(a, projectId, "plugin:@test/probe/edit", out, { branch: "main", ...more });
+      expect(e.ok ? undefined : { code: e.error.code, tag: (e.error.details as { tag?: string }).tag }).toEqual({ code: "BRANCH_NOT_ALLOWED", tag: "plugin.command.run" });
+    }
+    expect(await commandJobs(local)).toEqual(jobs);
 
     // A rule that asks before `tx.commit`: the host's dry run is a dry run to the policy (no card),
     // the real commit asks a person.
@@ -139,7 +144,8 @@ describe("plugin commands on a server", () => {
     expect(dry).toMatchObject({ outcome: "data", dryRun: true });
     expect(server.core.store.approvals(opened.session.id).length).toBe(before);
     expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5, asset)]), { branch: root }))).toBe("APPROVAL_PENDING");
-    // The card names the plugin command (from the host's `via`), not just the RPC.
+    // The card names the command of the rule that asked (here the session's `ask rpc:tx.commit`);
+    // the plugin command's name comes from the host's `via` and is evaluated with it.
     const card = server.core.store.approvals(opened.session.id).at(-1)!;
     expect((card.subject as { command: string }).command).toBe("rpc:tx.commit");
     // An empty transaction asks as any commit does; its dry run, as any dry run, does not.
@@ -153,19 +159,63 @@ describe("plugin commands on a server", () => {
     expect(code(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(15, 5, asset)]), { branch: root }))).toBe("RULE_DENIED");
   });
 
-  test("plan_session_command_answers_as_before_7g (7G Task 13 review): the host's plugin.command job passes the mode", async () => {
+  test("plan_session_runs_read_plugin_command (#21): a read-only command reads the plan session's base branch, and only it", async () => {
+    const { local, projectId } = await setUp();
+    // A base other than `main`: the session's reach is that branch, not the default one.
+    const base = ok<{ branch: { id: string; head: number } }>(await local.call("branch.create", { projectId, txId: "b-base", author: "ann", name: "base", from: "main" })).branch;
+    const opened = await open(server.core, local, projectId, { mode: "plan", base: base.id });
+    const a = await server.agent(opened.credentialPath);
+    // The host's plugin.command job passes the mode (`via`), and its rights reach the base read-only.
+    const read = '{"kind":"data","value":{"rev":$REV}}';
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: base.id }, { read: true }))).toEqual({ outcome: "data", data: { rev: base.head } });
+    // Another branch is out of its reach: refused before its snapshot is read or a job runs.
+    const before = await commandJobs(local);
+    for (const more of [{}, { branch: "main" }]) {
+      const e = await run(a, projectId, "plugin:@test/probe/look", read, more, { read: true });
+      expect(e.ok ? undefined : e.error.code).toBe("BRANCH_NOT_ALLOWED");
+    }
+    expect(await commandJobs(local)).toEqual(before);
+  });
+
+  test("edit_session_read_command_outside_subtree (#532): refused before its snapshot is read or a job runs", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId);
+    const root = opened.session.rootBranch!;
+    const a = await server.agent(opened.credentialPath);
+    const read = '{"kind":"data","value":{"rev":$REV}}';
+    // Its own branch: the command runs.
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: root }, { read: true })).outcome).toBe("data");
+    // A branch inside its subtree (made from its root): the command runs there too.
+    const child = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-child", author: "ann", name: "child", from: root })).branch;
+    expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: child.id }, { read: true })).outcome).toBe("data");
+    // `main` (outside its subtree), named or by default: refused in read words, and no plugin.command job is submitted.
+    const before = await commandJobs(local);
+    for (const more of [{}, { branch: "main" }]) {
+      const e = await run(a, projectId, "plugin:@test/probe/look", read, more, { read: true });
+      expect(e.ok ? undefined : { code: e.error.code, tag: (e.error.details as { tag?: string }).tag, read: e.error.message.includes("may not read") }).toEqual({ code: "BRANCH_NOT_ALLOWED", tag: "plugin.command.run", read: true });
+    }
+    expect(await commandJobs(local)).toEqual(before);
+  });
+
+  test("plan_session_write_plugin_command_refused (#21): a writing command is refused by the chain before it runs; nothing is committed", async () => {
     const { local, projectId } = await setUp();
     const opened = await open(server.core, local, projectId, { mode: "plan" });
     const a = await server.agent(opened.credentialPath);
-    const e = await run(a, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}');
-    // Never the mode's refusal (the host's job carries `via`, admitted as before 7G). As before 7G
-    // it is refused for its rights: a plan session has no root branch, and an agent's job rights
-    // must carry one (`isJobRights`; Gitea #21). The same command from draft runs.
-    expect(code(e)).not.toBe("MODE_FORBIDS");
-    expect(e.ok ? undefined : { code: e.error.code, field: (e.error.details as { field?: string }).field }).toEqual({ code: "INVALID_REQUEST", field: "rights" });
-    const draft = await open(server.core, local, projectId, { mode: "draft" });
-    const d = await server.agent(draft.credentialPath);
-    expect(ok<PluginCommandRunResult>(await run(d, projectId, "plugin:@test/probe/look", '{"kind":"data","value":{"n":2}}'))).toEqual({ outcome: "data", data: { n: 2 } });
+    const heads = async () => ok<{ branches: Array<{ id: string; head: number }> }>(await local.call("branch.list", { projectId, all: true })).branches.map((b) => [b.id, b.head]);
+    const before = await heads();
+    const jobs = await commandJobs(local);
+    for (const more of [{}, { dryRun: true }]) {
+      const e = await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5)]), more);
+      // The plugin has project:write; a writing command escalates to project.write, which a plan
+      // session never holds, so the chain refuses it before the host resolves rights or runs anything
+      // (behind it, the host's own check would answer PLUGIN_PERMISSION_DENIED: plan rights hold no project.write).
+      expect(e.ok ? undefined : { code: e.error.code, details: e.error.details }).toEqual({ code: "SCOPE_DENIED", details: { principal: "agent", scopes: ["project.write"], tag: "plugin.command.run" } });
+    }
+    // Neither ran the plugin: no plugin.command job was submitted.
+    expect(await commandJobs(local)).toEqual(jobs);
+    // A read-only command whose answer is a transaction is refused too.
+    expect(code(await run(a, projectId, "plugin:@test/probe/look", txOut([insert(5, 5)])))).toBe("PLUGIN_TX_INVALID");
+    expect(await heads()).toEqual(before);
   });
 
   test("command_runs_are_journaled: plugin.command with training args, txId and op counts; refusals too; no raw plugin id", async () => {

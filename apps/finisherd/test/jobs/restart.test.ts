@@ -114,17 +114,17 @@ describe("restart", () => {
     const onSucceeded = (ctx: SucceededCtx<never, never>): Effect.Effect<void, FinError> =>
       Effect.suspend(() => {
         const dir = join(data, "jobs", ctx.job.id);
-        calls.push({ rerun: ctx.rerun, dir: existsSync(dir), marker: existsSync(join(dir, "marks", "hook-was-here")) });
+        calls.push({ rerun: ctx.rerun, dir: existsSync(dir), marker: existsSync(join(dir, "out", "marks", "hook-was-here")) });
         if (calls.length > 1) return Effect.void;
         // Half-way through: it leaves a trace in the directory, then the engine dies.
         return Effect.promise(async () => {
-          const fh = await ctx.open("marks/hook-was-here", "w");
+          const fh = await ctx.open("out/marks/hook-was-here", "w");
           await fh.writeFile("1");
           await fh.close();
           crashed = first?.crash();
         }).pipe(Effect.andThen(Effect.never));
       });
-    const files = [{ name: "marks/", mode: "write" as const }];
+    const files = [{ name: "out/marks/", mode: "write" as const }];
     const opts = { serverData: data, testKinds: { overrides: { "test.echo": { onSucceeded: onSucceeded as never, files } } } };
     first = await testEngine(opts);
     const v = await first.submit("test.echo", { value: 1 });

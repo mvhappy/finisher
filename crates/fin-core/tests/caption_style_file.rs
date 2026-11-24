@@ -1,6 +1,7 @@
 //! A caption style file (8A Task 12a): `CaptionStyle` JSON without an `id`.
 
-use fin_core::captions::{parse_style_file, presets};
+use fin_core::captions::parse_style_file;
+use fin_core::captions::presets::presets;
 use serde_json::{Value, json};
 
 fn bold() -> Value {

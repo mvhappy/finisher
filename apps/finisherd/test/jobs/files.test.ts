@@ -37,12 +37,12 @@ describe("job files", () => {
             onSucceeded: (ctx) =>
               Effect.sync(() => {
                 const dir = join(t.serverData, "jobs", ctx.job.id);
-                seen.size = statSync(join(dir, "out.bin")).size;
+                seen.size = statSync(join(dir, "out", "out.bin")).size;
                 if (!win) {
                   seen.dir = mode(dir);
                   seen.tmp = mode(join(dir, "tmp"));
                   seen.out = mode(join(dir, "out"));
-                  seen.bin = mode(join(dir, "out.bin"));
+                  seen.bin = mode(join(dir, "out", "out.bin"));
                 }
               }),
           },
@@ -54,7 +54,7 @@ describe("job files", () => {
     const files = (v.result as { files: Array<{ name: string; bytes: number }> }).files;
     expect(files).toEqual([
       expect.objectContaining({ name: "in/data.txt", mode: "read", bytes: "prepared by test.files\n".length }),
-      expect.objectContaining({ name: "out.bin", mode: "write", bytes: 4096 }),
+      expect.objectContaining({ name: "out/out.bin", mode: "write", bytes: 4096 }),
     ]);
     expect(seen.size).toBe(4096);
     // Windows: the directory inherits the jobs root's owner-only DACL (`ensurePrivateDir`).
@@ -134,6 +134,21 @@ describe("job files", () => {
     const { readFileSync } = await import("node:fs");
     expect(readFileSync(join(dir, "a", "r.bin"), "utf8")).toBe("12345678");
     expect(readFileSync(join(dir, "w.bin"))).toEqual(Buffer.alloc(8));
+  });
+
+  test("emptying_a_writable_directory_keeps_what_the_kind_declares_inside_it", async () => {
+    // Listed inner first: the outer directory is still emptied before them (#424 review).
+    const dir = tmp();
+    const files = [
+      { name: "out/a/f.bin", bytes: 4, mode: "readWrite" },
+      { name: "out/a/b/", mode: "write" },
+      { name: "out/a/", mode: "write" },
+    ] as const;
+    await createFiles(dir, files);
+    await writeFile(join(dir, "out", "a", "stale"), "x");
+    await createFiles(dir, files);
+    expect(readdirSync(join(dir, "out", "a")).sort()).toEqual(["b", "f.bin"]);
+    expect(statSync(join(dir, "out", "a", "f.bin")).size).toBe(4);
   });
 
   test("job_dir_removed_after_failure", async () => {

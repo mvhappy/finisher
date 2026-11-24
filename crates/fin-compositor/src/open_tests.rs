@@ -5,7 +5,9 @@ use serde_json::json;
 use wgpu::{Backend, Backends, DeviceType};
 
 use super::*;
-use crate::pick::tests::{AMD, MESA, MICROSOFT, RADEON_IGPU, RX9070XT, dual_amd_dx12, facts};
+use crate::pick::tests::{
+    AMD, MESA, MICROSOFT, NVIDIA, RADEON_IGPU, RX9070XT, dual_amd_dx12, facts,
+};
 
 const RX: AdapterPin = AdapterPin {
     backend: Backend::Dx12,
@@ -376,4 +378,116 @@ fn the_probe_ranks_a_discrete_gpu_before_the_backend_set() {
     );
     assert_eq!(f.source, AdapterPinSource::Probe);
     assert_eq!(s.calls().len(), 4);
+}
+
+/// A Linux machine's Vulkan adapters: a discrete NVIDIA GPU and lavapipe.
+fn nvidia_and_lavapipe() -> Vec<AdapterFacts> {
+    vec![
+        facts(Backend::Vulkan, DeviceType::DiscreteGpu, NVIDIA, 0x2684),
+        facts(Backend::Vulkan, DeviceType::Cpu, MESA, 0),
+    ]
+}
+
+/// A device opener that refuses every GPU (as a confined worker's NVIDIA driver does with
+/// `/dev/nvidia*` denied) and records what it was asked to open.
+fn gpu_denied(
+    asked: &RefCell<Vec<DeviceType>>,
+) -> impl FnMut(&AdapterFacts) -> Result<u32, String> + '_ {
+    move |a: &AdapterFacts| {
+        asked.borrow_mut().push(a.device_type);
+        if a.is_cpu() {
+            Ok(a.device)
+        } else {
+            Err(format!("no device on {:#x}", a.vendor))
+        }
+    }
+}
+
+/// #424: under `auto` without a pin, a GPU that enumerates but gives no device falls back to
+/// the software adapter of the same enumeration, and the pick says so (`softwareFallback`).
+#[test]
+fn auto_falls_back_to_software_when_the_gpu_gives_no_device() {
+    let s = Script::new(vec![nvidia_and_lavapipe()]);
+    let found = choose(AdapterChoice::Auto, &[Backends::PRIMARY], &mut |b| {
+        s.enumerate(b)
+    })
+    .unwrap();
+    assert_eq!(found.facts.vendor, NVIDIA);
+    let asked = RefCell::new(Vec::new());
+    let (f, device) = open_device(found, &mut gpu_denied(&asked)).unwrap();
+    assert_eq!(*asked.borrow(), [DeviceType::DiscreteGpu, DeviceType::Cpu]);
+    assert_eq!((f.facts.vendor, device), (MESA, 0));
+    assert_eq!(f.pick, AdapterPick::SoftwareFallback);
+    assert_eq!(f.source, AdapterPinSource::None);
+    assert_eq!(f.seen, 2);
+    let note = f.fallback.as_deref().unwrap();
+    assert!(note.contains("no device on 0x10de"), "{note}");
+}
+
+/// The probe's GPU (`pinSource: probe`) that gives no device falls back too, and the software
+/// adapter it lands on is never pinned.
+#[test]
+fn a_probed_gpu_that_gives_no_device_falls_back_unpinned() {
+    let s = Script::new(vec![nvidia_and_lavapipe()]);
+    let found = probe(
+        AdapterChoice::Auto,
+        &[Backends::PRIMARY],
+        &mut |b| s.enumerate(b),
+        &mut |_| {},
+        &PROBE_WAIT,
+    )
+    .unwrap();
+    assert_eq!(found.source, AdapterPinSource::Probe);
+    let asked = RefCell::new(Vec::new());
+    let (f, _) = open_device(found, &mut gpu_denied(&asked)).unwrap();
+    assert_eq!(
+        (f.facts.vendor, f.pick, f.source),
+        (MESA, AdapterPick::SoftwareFallback, AdapterPinSource::None)
+    );
+}
+
+/// An explicit choice keeps failing: a named backend or a pin never draws on another adapter,
+/// and `auto` with no software adapter has nothing to fall back to.
+#[test]
+fn explicit_choices_and_a_missing_software_adapter_do_not_fall_back() {
+    let nvidia = AdapterPin {
+        backend: Backend::Vulkan,
+        vendor: NVIDIA,
+        device: 0x2684,
+    };
+    let s = Script::new(vec![nvidia_and_lavapipe()]);
+    let forced = choose(
+        AdapterChoice::Backend(Backends::VULKAN),
+        &[Backends::VULKAN],
+        &mut |b| s.enumerate(b),
+    )
+    .unwrap();
+    let pinned = choose_pinned(
+        AdapterChoice::Auto,
+        nvidia,
+        &mut |b| s.enumerate(b),
+        &mut |_| {},
+        &PIN_RETRY,
+    )
+    .unwrap();
+    let gpu_only = Script::new(vec![vec![nvidia_and_lavapipe()[0].clone()]]);
+    let alone = choose(AdapterChoice::Auto, &[Backends::PRIMARY], &mut |b| {
+        gpu_only.enumerate(b)
+    })
+    .unwrap();
+    for (name, found, source) in [
+        ("forced", forced, AdapterPinSource::None),
+        ("pinned", pinned, AdapterPinSource::Env),
+        ("no software adapter", alone, AdapterPinSource::None),
+    ] {
+        let asked = RefCell::new(Vec::new());
+        let e = open_device(found, &mut gpu_denied(&asked)).unwrap_err();
+        assert_eq!(*asked.borrow(), [DeviceType::DiscreteGpu], "{name}");
+        assert_eq!(e.source, source, "{name}");
+        assert!(
+            e.error.contains("no device on 0x10de"),
+            "{name}: {}",
+            e.error
+        );
+    }
 }

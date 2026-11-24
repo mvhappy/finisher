@@ -16,6 +16,7 @@ mod ink;
 mod intern;
 mod measure;
 mod memo;
+mod metrics;
 mod shape;
 mod system;
 #[cfg(test)]
@@ -31,6 +32,7 @@ use serde_json::json;
 
 pub use info::{FaceInfo, MIN_OTHER, font_info};
 pub use intern::{intern, interned, interned_count};
+pub use metrics::{FaceMetrics, face_metrics};
 pub use shape::{Glyph, Shaped, ShapedText, ShapedWord};
 
 /// Font bytes by SHA-256 (lowercase hex). The provider returns only bytes it has verified to

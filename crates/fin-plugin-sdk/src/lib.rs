@@ -55,17 +55,22 @@ pub mod hook;
 pub mod host;
 mod macros;
 pub mod model;
+mod open_at;
 pub mod prelude;
 pub mod roots;
 pub mod runtime;
 pub mod snapshot;
 
 pub use command::{CommandCall, Plugin};
+/// A hook handler's request: the plugin protocol's [`PluginHookRequest`], which names the project
+/// by id only (no absolute host path reaches a plugin, #439). The command hooks' request, with
+/// the project's folder, is `fin_plugin_api::protocol::HookRequest`.
+///
+/// [`PluginHookRequest`]: fin_plugin_api::protocol::PluginHookRequest
+pub use fin_plugin_api::protocol::PluginHookRequest as HookRequest;
 pub use fin_plugin_api::protocol::calls::{Header, HttpMethod, HttpRequest, LogLevel as Level};
 pub use fin_plugin_api::protocol::errors::codes;
-pub use fin_plugin_api::protocol::{
-    CommandOut, HookEvent, HookReply, HookRequest, PluginContext, PluginError,
-};
+pub use fin_plugin_api::protocol::{CommandOut, HookEvent, HookReply, PluginContext, PluginError};
 pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};
 pub use roots::{DirEntry, EntryKind, FileMode, HandleFile};

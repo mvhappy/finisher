@@ -23,8 +23,9 @@ use ulid::Ulid;
 
 use crate::blobs::Blobs;
 use crate::consent::ConsentState;
-use crate::control::{Control, Data, Pending, SAMPLE_BYTES, gate_of, unpack};
+use crate::control::{Control, Data, Pending, SAMPLE_BYTES, Stamp, gate_of, unpack};
 use crate::files::FileMeta;
+use crate::handle::Drops;
 use crate::stats::Windows;
 use crate::{JournalError, MAX_ENTRY_BYTES, Shared, encode};
 
@@ -301,9 +302,15 @@ impl Writer {
         }
     }
 
-    /// An entry of the journal's own (stats, drops), under the consent in force now.
+    /// An entry of the journal's own (stats, drops), stamped with the consent the writer has
+    /// handled (a newer gate word's rev would put it ahead of its `consent.changed`, #521),
+    /// narrowed by the gate in [`Writer::write`].
     pub fn write_own(&mut self, source: Source, payload: AnyPayload, ts: u64) -> bool {
-        let stamp = unpack(self.sh.word.load(Acquire));
+        let stamp = Stamp {
+            purposes: self.state.purposes(),
+            rev: self.state.rev,
+            basis: self.state.basis,
+        };
         let bytes = encode::entry_bytes(None, &payload);
         self.write(Pending {
             ts,
@@ -320,7 +327,7 @@ impl Writer {
     pub fn report_drops(&mut self, force: bool) {
         if self.suspended.is_some()
             || self.gate().is_empty()
-            || self.sh.drop_count.load(Relaxed) == 0
+            || self.sh.pending_drops().count == 0
             || (!force
                 && self
                     .last_drops
@@ -329,8 +336,7 @@ impl Writer {
             return;
         }
         self.last_drops = Some(Instant::now());
-        let count = self.sh.drop_count.swap(0, Relaxed);
-        let bytes = self.sh.drop_bytes.swap(0, Relaxed);
+        let Drops { count, bytes } = self.sh.take_drops();
         let now = self.now();
         let since = std::mem::replace(&mut self.drops_since, now);
         let p = JournalDropped {

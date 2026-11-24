@@ -173,7 +173,7 @@ export interface EncoderQuality {
   readonly record: (answer: MediaCapabilities, result: EncoderQualityResult) => void;
   /** A kept answer: checks its unchecked hardware encoders (one job at a time). */
   readonly answered: (answer: MediaCapabilities) => void;
-  /** Drops the current results of `answer`'s hardware encoders and checks them again; the job's id, or `undefined` when none was needed. */
+  /** Drops the current results of `answer`'s hardware encoders and checks them again; the job's id (a new one, or the check already running), or `undefined` when none was needed. */
   readonly requalify: (answer: MediaCapabilities) => Effect.Effect<string | undefined, FinError>;
   /** The check in flight settles (tests). */
   readonly settled: () => Promise<void>;
@@ -220,6 +220,8 @@ export function encoderQuality(deps: {
     // None yet, or unreadable: checked again.
   }
   let inflight: Promise<void> | undefined;
+  /** The job `inflight` waits for: a requalify meanwhile names it (#286). */
+  let inflightJob: string | undefined;
   /** Keys a job this run already failed to check (not retried until the next run or a requalify). */
   const failedKeys: QualityKey[] = [];
   const save = (): void => {
@@ -266,8 +268,10 @@ export function encoderQuality(deps: {
       if (engine === undefined) return yield* Effect.die("no job engine");
       const job = yield* engine.submit(OWNER, { kind: MEDIA_ENCODER_QUALITY, params: { encoders } });
       const keys = rows(answer).flatMap(({ row, key }) => (encoders.some((e) => e.backend === row.backend && e.codec === row.codec) ? [key] : []));
+      inflightJob = job.id;
       inflight = Effect.runPromiseExit(engine.wait([job.id], { timeoutMs: WAIT_MS })).then((exit) => {
         inflight = undefined;
+        inflightJob = undefined;
         const done = Exit.isSuccess(exit) ? exit.value[0] : undefined;
         if (done?.state === "succeeded") {
           try {
@@ -297,7 +301,8 @@ export function encoderQuality(deps: {
       failedKeys.splice(0, failedKeys.length);
       if (keyed.length === 0) return Effect.succeed(undefined);
       save();
-      if (inflight !== undefined) return Effect.succeed(undefined);
+      // A check already running is the one to wait for (its keys' results are kept as they come).
+      if (inflight !== undefined) return Effect.succeed(inflightJob);
       return submit(answer, keyed.map(({ row }) => ({ backend: row.backend, codec: row.codec })));
     });
   const checking = (answer: MediaCapabilities, codec: string): ReadonlyArray<string> => {

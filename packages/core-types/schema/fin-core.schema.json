@@ -207,6 +207,11 @@
           "const": "pinned",
           "description": "`FIN_GPU_ADAPTER` named it (`<backend>:<vendor>:<device>`, hex ids).",
           "type": "string"
+        },
+        {
+          "const": "softwareFallback",
+          "description": "`FIN_GPU=auto` without a pin: the GPU chosen enumerated but gave no device (a confined\nworker denied its device nodes), so a CPU adapter of the same enumeration was opened.",
+          "type": "string"
         }
       ]
     },
@@ -257,7 +262,7 @@
           "$ref": "#/$defs/ApprovalDecision"
         },
         "kind": {
-          "$ref": "#/$defs/ApprovalKind"
+          "$ref": "#/$defs/StoredName"
         },
         "latencyMs": {
           "format": "uint64",
@@ -384,7 +389,7 @@
       "description": "`agent.session`: a session started, resumed, was interrupted or ended.",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "mode": {
           "$ref": "#/$defs/AgentMode"
@@ -420,10 +425,10 @@
           "$ref": "#/$defs/SessionTotals"
         },
         "trigger": {
-          "$ref": "#/$defs/SessionTrigger"
+          "$ref": "#/$defs/StoredName"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -440,7 +445,7 @@
       "type": "object"
     },
     "AgentToolCall": {
-      "description": "`agent.toolCall`: the agent called a tool. `callId` is the `FIN_CALL` its `fin` run\ncarries; `command` names the `fin` command when the tool ran `fin`.",
+      "description": "`agent.toolCall` (v2): the agent called a tool. `callId` is the `FIN_CALL` its `fin` run\ncarries.",
       "properties": {
         "args": {
           "allOf": [
@@ -459,14 +464,20 @@
         "callId": {
           "$ref": "#/$defs/IdRef"
         },
-        "command": {
-          "$ref": "#/$defs/Name"
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/StoredName"
+          },
+          "type": "array"
+        },
+        "opaque": {
+          "type": "boolean"
         },
         "provenance": {
           "$ref": "#/$defs/Provenance"
         },
         "tool": {
-          "$ref": "#/$defs/Name"
+          "$ref": "#/$defs/StoredName"
         },
         "turnId": {
           "$ref": "#/$defs/IdRef"
@@ -576,7 +587,7 @@
           "type": "integer"
         },
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "inputTokens": {
           "format": "uint64",
@@ -689,7 +700,7 @@
           "$ref": "#/$defs/Hashed"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -1078,6 +1089,9 @@
           ],
           "description": "The kind of artifact it makes (one per job in 8C)."
         },
+        "artifactSchema": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
         "defaults": {
           "description": "The params' defaults: an object of values of `params` (its `required` aside). The host\nmerges a request over them (`resolveAnalyzerParams`) and hashes the resolved values."
         },
@@ -1089,7 +1103,7 @@
           "$ref": "#/$defs/AnalyzerInputs"
         },
         "kv": {
-          "description": "The version of that kind's format it writes (the transcript is kv 1).",
+          "description": "The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,\nthe version of its `artifactSchema`: every analyzer of the manifest making the kind\ndeclares the same.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -1383,15 +1397,6 @@
         "allow",
         "deny",
         "expired"
-      ],
-      "type": "string"
-    },
-    "ApprovalKind": {
-      "enum": [
-        "rule",
-        "budget",
-        "provider",
-        "plugin"
       ],
       "type": "string"
     },
@@ -1936,7 +1941,7 @@
       "type": "object"
     },
     "AudioItem": {
-      "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order. An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over the same span.",
+      "description": "One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the\ntimeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with\nthe pieces of the item's whole evaluation: where the range clips the item, the first may\nstart before `from` and the last end after `to` (read them only within the span). An\nitem of a nested timeline lists the nested items it sounds through in `via`, outermost\nfirst (its `item` and `track` are its own, on the nested timeline). `effects` are its\nenabled effects with their numbers as segments over `[from, to)`, or over\n`[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.",
       "properties": {
         "asset": {
           "type": "string"
@@ -2273,9 +2278,8 @@
       "type": "string"
     },
     "Batch": {
-      "description": "The sub-project 6 batch that closes a `laterBatch` gap.",
+      "description": "The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is\nlibvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`\nfor entries already written.)",
       "enum": [
-        "6B-2",
         "6C",
         "6D",
         "6E",
@@ -3006,7 +3010,7 @@
       "type": "object"
     },
     "CaptionStyle": {
-      "description": "A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a\nproject style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a name from\n  `fin_core::captions::safe_zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
+      "description": "A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in\n`fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths\nare px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a v1 name, read from\n  `fin_core::captions::frozen_v1::zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
       "properties": {
         "animation": {
           "$ref": "#/$defs/CaptionAnimation"
@@ -3767,6 +3771,46 @@
         "project",
         "branch",
         "rev"
+      ],
+      "type": "object"
+    },
+    "CommitAnswer": {
+      "description": "`tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:\ntrue`) whose txId is already committed `deduped: true`: the answer is that commit, not a\nplan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).\nAbsent otherwise, so a commit's answer is the bare `CommittedTx`.",
+      "properties": {
+        "bindings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "deduped": {
+          "type": "boolean"
+        },
+        "diff": {
+          "$ref": "#/$defs/Diff"
+        },
+        "link": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Link"
+            }
+          ],
+          "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tx": {
+          "$ref": "#/$defs/Tx"
+        }
+      },
+      "required": [
+        "rev",
+        "tx",
+        "diff",
+        "bindings"
       ],
       "type": "object"
     },
@@ -6283,7 +6327,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 1,
+              "const": 2,
               "type": "integer"
             },
             "payload": {
@@ -7877,7 +7921,7 @@
           "type": "string"
         },
         "safeZone": {
-          "description": "A caption safe-zone preset (`fin_core::captions::safe_zones`).",
+          "description": "A caption safe-zone name: a pack template's from the catalogue\n(`fin_core::captions::presets::safe_zones`), a first-party one a frozen v1 zone.",
           "type": "string"
         },
         "title": {
@@ -9268,10 +9312,10 @@
       ]
     },
     "HookProject": {
-      "description": "The project an event belongs to.",
+      "description": "The project an event belongs to, as a command hook reads it.",
       "properties": {
         "dir": {
-          "description": "The project folder (read-only to the hook).",
+          "description": "The project folder (read-only to the hook). The host always sends it to a command hook\n(one whose project is not open on the server does not run); never to a plugin\n([`PluginHookProject`]).",
           "type": "string"
         },
         "id": {
@@ -9279,8 +9323,7 @@
         }
       },
       "required": [
-        "id",
-        "dir"
+        "id"
       ],
       "type": "object"
     },
@@ -9338,7 +9381,7 @@
       ]
     },
     "HookRequest": {
-      "description": "What a hook reads: one JSON line on stdin, then EOF (Decision 9).",
+      "description": "What a command hook reads: one JSON line on stdin, then EOF (Decision 9).",
       "properties": {
         "event": {
           "$ref": "#/$defs/HookEvent"
@@ -9383,7 +9426,7 @@
           "type": "string"
         },
         "request": {
-          "$ref": "#/$defs/HookRequest"
+          "$ref": "#/$defs/PluginHookRequest"
         }
       },
       "required": [
@@ -13413,6 +13456,14 @@
         },
         "license": {
           "type": "string"
+        },
+        "platformExcluded": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PlatformExcluded"
+            }
+          ],
+          "description": "Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);\nabsent when it would not. A listing may carry both marks."
         },
         "registryId": {
           "type": "string"
@@ -18014,6 +18065,32 @@
       ],
       "type": "string"
     },
+    "PlatformExcluded": {
+      "additionalProperties": false,
+      "description": "Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.",
+      "properties": {
+        "platform": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Platform"
+            }
+          ],
+          "description": "This host's platform."
+        },
+        "platforms": {
+          "description": "The package's platforms, sorted by spelling, once each.",
+          "items": {
+            "$ref": "#/$defs/Platform"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "platforms",
+        "platform"
+      ],
+      "type": "object"
+    },
     "PluginCommand": {
       "description": "`plugin.command`: one run of a plugin command (`plugin.command.run`).",
       "properties": {
@@ -18512,6 +18589,57 @@
         "handle",
         "path",
         "mode"
+      ],
+      "type": "object"
+    },
+    "PluginHookProject": {
+      "description": "The project an event belongs to, as a plugin handler reads it: its id, never its folder\n(#439). An older host's `dir` is ignored.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PluginHookRequest": {
+      "description": "What a plugin handler reads (a [`HookRun`]'s request): [`HookRequest`] whose project is a\n[`PluginHookProject`], without the folder (#439).",
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/HookEvent"
+        },
+        "payload": {
+          "description": "The event's payload (over the job envelope's limit: `{payloadOmitted: true, bytes}`)."
+        },
+        "project": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PluginHookProject"
+            }
+          ],
+          "description": "As [`HookRequest::project`], without its folder."
+        },
+        "session": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/HookSession"
+            }
+          ],
+          "description": "As [`HookRequest::session`]."
+        },
+        "v": {
+          "description": "[`HOOK_PROTOCOL_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event",
+        "v",
+        "payload"
       ],
       "type": "object"
     },
@@ -20176,7 +20304,7 @@
       "description": "A session's provenance, as the agent-trace store stamps it on every content entry that is\nnot a session or a turn (those carry the same fields flat).",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "model": {
           "$ref": "#/$defs/Name"
@@ -20188,7 +20316,7 @@
           "$ref": "#/$defs/Name"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -21124,7 +21252,7 @@
           ]
         },
         "reason": {
-          "description": "`missing`, `corrupt` or `manual`.",
+          "description": "`missing`, `corrupt`, `manual` or `seedDiffers`.",
           "type": "string"
         },
         "rebuiltThrough": {
@@ -23964,6 +24092,12 @@
       ],
       "type": "object"
     },
+    "StoredName": {
+      "description": "A name from a static table (fin-core events::names), or one a newer build wrote that this build's table lacks (kept when a stored entry is read; arch D51, D39).",
+      "pattern": "^[a-z][A-Za-z0-9_./-]{0,63}$",
+      "type": "string",
+      "x-fin-class": "meta"
+    },
     "StripIndex": {
       "additionalProperties": false,
       "description": "`strip.json`: where each time of the source is in the sprites.",
@@ -24141,6 +24275,13 @@
           "description": "The BLAKE3 (hex) of the whole input, as the host staged it.",
           "type": "string"
         },
+        "faces": {
+          "description": "The faces the text is converted with, each font file in [`svg_check_font`] (the job's\ngrant): the check refuses (`JOB_INPUT_INVALID`) a file missing or not of its SHA-256,\nnever converting with fewer. None: text lays out nothing. Part of the verdict's key.",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
         "fingerprint": {
           "type": "string"
         }
@@ -24157,6 +24298,13 @@
         "blake3": {
           "description": "BLAKE3 of the bytes checked (hex): a look draws only these bytes.",
           "type": "string"
+        },
+        "faces": {
+          "description": "The faces the text was converted with (the params', sorted): what a look's listing of\nthis pass names ([`SvgChecked::faces`]).",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
         },
         "fingerprint": {
           "type": "string"
@@ -24214,6 +24362,21 @@
         "blake3": {
           "type": "string"
         },
+        "faces": {
+          "description": "The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with\nthose of them the project pins, never another (a pinned family whose faces are not here\ndraws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`, or\n`facesRefused` / `faceMissing`, not retryable: `fin-workers`' `media/svgs.rs`).",
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
+        "facesRefused": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SvgFacesRefused"
+            }
+          ],
+          "description": "The faces whose check of these bytes was refused and kept (`SVG_UNSAFE`, `SVG_INVALID`):\na pinned family of one of them draws nothing, a part skip `LAYER_UNAVAILABLE {reason:\nsvgUnchecked, why: facesRefused}` that a retry meets again (no check of them starts)."
+        },
         "fingerprint": {
           "type": "string"
         },
@@ -24252,6 +24415,49 @@
       "required": [
         "version",
         "checks"
+      ],
+      "type": "object"
+    },
+    "SvgFace": {
+      "additionalProperties": false,
+      "description": "A face an SVG's text is converted with: a pinned font file, by its SHA-256 (64 lowercase hex\ndigits), and the face's index in it. Lists of faces are sorted and without duplicates.",
+      "properties": {
+        "face": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "face"
+      ],
+      "type": "object"
+    },
+    "SvgFacesRefused": {
+      "additionalProperties": false,
+      "description": "A kept refusal of a faced check ([`SvgChecked::faces_refused`]): the faces it named, and the\nrefusal's code and `details.reason`.",
+      "properties": {
+        "code": {
+          "description": "`SVG_UNSAFE` or `SVG_INVALID`.",
+          "type": "string"
+        },
+        "faces": {
+          "items": {
+            "$ref": "#/$defs/SvgFace"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "faces",
+        "code"
       ],
       "type": "object"
     },
@@ -27216,15 +27422,6 @@
       ],
       "type": "object"
     },
-    "Weights": {
-      "description": "The model's weights class, from the catalogue at the time (§12.7).",
-      "enum": [
-        "open",
-        "closed",
-        "unknown"
-      ],
-      "type": "string"
-    },
     "Widening": {
       "description": "One permission an update widens: the same `perm`, granting more.",
       "properties": {
@@ -27844,6 +28041,46 @@
           "required": [
             "kind",
             "workerDir"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A helper process of one job (sp5 §6.4, plan 7C Task 19): its own `tmp/` and its own\nfiles at their modes, never the job directory wholesale, `in/` or `out/` themselves, or\nanother helper's directory.",
+          "properties": {
+            "helperDir": {
+              "description": "`<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.",
+              "type": "string"
+            },
+            "jobDir": {
+              "description": "The job directory: `<serverData>/jobs/<jobId>` (cold) or\n`<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).",
+              "type": "string"
+            },
+            "kind": {
+              "const": "helper",
+              "type": "string"
+            },
+            "read": {
+              "default": [],
+              "description": "Its read files (under `<jobDir>/in/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "write": {
+              "default": [],
+              "description": "Its write and read-write files (under `<jobDir>/out/`), one rule per file.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "jobDir",
+            "helperDir"
           ],
           "type": "object"
         }

@@ -148,6 +148,13 @@ pub fn rules_for(
     resolve: &Resolve,
     program: Option<&Path>,
 ) -> Result<Vec<Rule>, ApplyError> {
+    // Seatbelt grants a path as a subpath: a file root could become a directory's subtree, so a
+    // policy with file roots (a helper's files) is refused for every caller (#424).
+    if !policy.files.is_empty() {
+        return Err(ApplyError::NotSupported(
+            "a file root (a helper's files) is not mapped on macOS".into(),
+        ));
+    }
     let res = |ps: &[PathBuf], u| -> Result<Vec<PathBuf>, ApplyError> {
         ps.iter().map(|p| resolve(p, u)).collect()
     };

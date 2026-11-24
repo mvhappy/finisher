@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { CallCtx } from "../../src/jobs/kinds.ts";
 import { recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, processGone, testEngine, until } from "../support/jobs.ts";
+import { unconfinedHost } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
 
@@ -25,7 +26,7 @@ describe("helpers", () => {
     const kinds = sent.map((s) => s.msg.t);
     expect(kinds.indexOf("attach")).toBeLessThan(kinds.indexOf("start"));
     const start = sent.find((s) => s.msg.t === "start")?.msg;
-    expect(start?.t === "start" ? start.helpers : undefined).toEqual([{ id: "test", kind: "codec", files: ["helper.bin"] }]);
+    expect(start?.t === "start" ? start.helpers : undefined).toEqual([{ id: "test", kind: "codec", files: ["out/helper.bin"] }]);
     expect(t.sink.done[0]).toMatchObject({ helpers: 1 });
   });
 
@@ -38,8 +39,8 @@ describe("helpers", () => {
         overrides: {
           "test.helper": {
             files: [
-              { name: "helper.bin", bytes: 4096, mode: "readWrite" },
-              { name: "worker-only.bin", bytes: 16, mode: "write" },
+              { name: "out/helper.bin", bytes: 4096, mode: "readWrite" },
+              { name: "out/worker-only.bin", bytes: 16, mode: "write" },
             ],
           },
         },
@@ -47,13 +48,32 @@ describe("helpers", () => {
     });
     expect((await t.runJob("test.helper", { helper: "ok" })).state).toBe("succeeded");
     const attach = sent.find((s) => s.msg.t === "attach")?.msg;
-    expect(attach?.t === "attach" ? attach.files?.map((f) => f.name) : undefined).toEqual(["helper.bin"]);
+    expect(attach?.t === "attach" ? attach.files?.map((f) => f.name) : undefined).toEqual(["out/helper.bin"]);
     const start = sent.find((s) => s.msg.t === "start")?.msg;
-    expect(start?.t === "start" ? start.files?.map((f) => f.name) : undefined).toEqual(["helper.bin", "worker-only.bin"]);
+    expect(start?.t === "start" ? start.files?.map((f) => f.name) : undefined).toEqual(["out/helper.bin", "out/worker-only.bin"]);
     // Its grants: its own temp directory and its own file; not the job directory (9b review L4).
     const helper = reqs.find((r) => r.role === "helper");
     expect(helper?.grants?.map((g) => g.mode)).toEqual(["readWrite", "readWrite"]);
     expect(helper?.cwd).toMatch(/helpers[\\/]test$/);
+  });
+
+  test("a_helper_given_a_directory_fails_the_job_before_it_starts", async () => {
+    // A kind's helpers may be a function of its params, so the engine refuses it too (#424 review).
+    const reqs: JobSpawnRequest[] = [];
+    const t = await testEngine({
+      jobHost: recordingHost(reqs),
+      testKinds: {
+        overrides: {
+          "test.helper": {
+            files: [{ name: "out/scratch/", mode: "write" }],
+            helpers: () => [{ kind: "codec", id: "test", profile: "worker", files: ["out/scratch/"] }],
+          },
+        },
+      },
+    });
+    const v = await t.runJob("test.helper", { helper: "ok" }, { maxAttempts: 1 });
+    expect(v).toMatchObject({ state: "failed", error: { code: "JOB_FAILED", details: { helper: "test", file: "out/scratch/" } } });
+    expect(reqs.some((r) => r.role === "helper")).toBe(false);
   });
 
   test("helper_exit_early_is_helper_failed", async () => {
@@ -66,6 +86,8 @@ describe("helpers", () => {
   });
 
   test.skipIf(process.platform === "win32")("helpers_die_with_the_job", async () => {
+    // The helper starts a grandchild; the worker profile allows one process (7C plan Task 19, #424).
+    unconfinedHost();
     let pids: { worker: number; mid: number; grandchild: number } | undefined;
     const t = await testEngine({
       testKinds: {
@@ -73,7 +95,7 @@ describe("helpers", () => {
           "test.helper": {
             onSucceeded: (ctx) =>
               Effect.promise(async () => {
-                const fh = await ctx.open("helper.bin");
+                const fh = await ctx.open("out/helper.bin");
                 try {
                   pids = JSON.parse((await fh.readFile("utf8")).replace(/\0+$/, "")) as typeof pids;
                 } finally {

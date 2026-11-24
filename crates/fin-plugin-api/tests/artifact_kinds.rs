@@ -2,6 +2,8 @@
 //! (`@pub/name:<kind>`) and reads built-in kinds and its own; built-in kinds stay bare and
 //! declarable by any code plugin; the manifest field id `field:analyzers[].artifact.qualified`;
 //! the protocol carries fin-core's kind; fin-core's plugin-id grammar equals `PluginId::parse`.
+//! A pack kind's analyzer declares the kind's `artifactSchema` (#451), in 8B's schema subset, with
+//! the field id `field:analyzers[].artifactSchema`.
 
 mod support;
 
@@ -16,15 +18,51 @@ use support::{MemFiles, check_with, ctx, fixture, reasons, set};
 
 const A: &str = "/contributes/analyzers/0";
 const QUALIFIED: &str = "field:analyzers[].artifact.qualified";
+const SCHEMA: &str = "field:analyzers[].artifactSchema";
 
 fn speech() -> Value {
     fixture("speech")
 }
 
-/// The speech fixture (`@finisher/speech`) making `kind`, requiring what it uses.
+/// A pack kind's format: `{faces: [{atMs, box?}]}`.
+fn faces_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["faces"],
+        "properties": {
+            "faces": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["atMs"],
+                    "properties": {
+                        "atMs": { "type": "integer", "minimum": 0 },
+                        "box": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// The speech fixture (`@finisher/speech`) making `kind` in the format [`faces_schema`],
+/// requiring what it uses.
 fn making(kind: &str) -> Value {
     let v = set(speech(), &format!("{A}/artifact"), json!(kind));
-    set(v, "/requires", json!(["kind:analyzers", QUALIFIED]))
+    let v = set(v, &format!("{A}/artifactSchema"), faces_schema());
+    set(v, "/requires", json!(["kind:analyzers", QUALIFIED, SCHEMA]))
+}
+
+/// `v` without the first analyzer's `artifactSchema`.
+fn without_schema(mut v: Value) -> Value {
+    v.pointer_mut(A)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("artifactSchema");
+    v
 }
 
 fn bundled(v: &Value) -> Result<Manifest, Vec<Invalid>> {
@@ -166,6 +204,7 @@ fn one_manifests_kinds_differ_beyond_case() {
     // Nor is a pack kind spelled like a built-in.
     let v = with_second(making("@finisher/speech:transcript"), |a| {
         a["artifact"] = json!("transcript");
+        a.as_object_mut().unwrap().remove("artifactSchema");
     });
     assert_eq!(reasons(bundled(&v)), Vec::<String>::new());
     // A kind read clashes with one made.
@@ -196,7 +235,7 @@ fn the_qualified_field_is_a_derivable_host_feature() {
     let v = set(
         making("@finisher/speech:faces"),
         "/requires",
-        json!(["kind:analyzers"]),
+        json!(["kind:analyzers", SCHEMA]),
     );
     let errs = errors(&v);
     assert_eq!(errs.len(), 1, "{errs:?}");
@@ -218,19 +257,177 @@ fn the_qualified_field_is_a_derivable_host_feature() {
 
 #[test]
 fn a_legacy_manifest_with_a_qualified_kind_is_undeclared() {
-    // No `requires`: a legacy 1.x manifest using a feature added after the freeze.
+    // No `requires`: a legacy 1.x manifest using features added after the freeze.
+    let mut v = making("@finisher/speech:faces");
+    v.as_object_mut().unwrap().remove("requires");
+    let errs = errors(&v);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("featureUndeclared"));
+    assert_eq!(errs[0].path(), Some("/requires"));
+    assert_eq!(errs[0].details["features"], json!([QUALIFIED, SCHEMA]));
+    // The same manifest with built-in kinds is valid as before.
+    assert_eq!(reasons(bundled(&speech())), Vec::<String>::new());
+}
+
+// A pack kind's artifact schema (#451).
+
+#[test]
+fn a_pack_kind_declares_its_schema() {
+    let m = bundled(&making("@finisher/speech:faces")).expect("valid");
+    assert_eq!(
+        m.contributes.analyzers[0]
+            .artifact_schema
+            .as_ref()
+            .map(|s| s.as_value().clone()),
+        Some(faces_schema())
+    );
+    // Missing for a pack kind.
+    let errs = errors(&without_schema(making("@finisher/speech:faces")));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].code, "PLUGIN_MANIFEST_INVALID");
+    assert_eq!(errs[0].reason(), Some("artifactSchemaMissing"));
+    assert_eq!(errs[0].path(), Some(&format!("{A}/artifactSchema")[..]));
+    // The speech fixture (a built-in `transcript`, no schema) validates as before.
+    assert_eq!(reasons(bundled(&speech())), Vec::<String>::new());
+}
+
+#[test]
+fn a_builtin_kind_declares_no_schema() {
+    let v = set(speech(), &format!("{A}/artifactSchema"), faces_schema());
+    let v = set(v, "/requires", json!(["kind:analyzers", SCHEMA]));
+    let errs = errors(&v);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("artifactSchemaBuiltin"));
+    assert_eq!(errs[0].path(), Some(&format!("{A}/artifactSchema")[..]));
+}
+
+#[test]
+fn a_present_null_schema_does_not_parse() {
+    // On a built-in it is not the absent field (no way around `artifactSchemaBuiltin` and
+    // `featureUndeclared`); on a pack kind it is a refusal of the value, not a missing schema.
+    let v = set(speech(), &format!("{A}/artifactSchema"), Value::Null);
+    assert_eq!(reasons(bundled(&v)), ["schema"]);
     let v = set(
-        speech(),
-        &format!("{A}/artifact"),
-        json!("@finisher/speech:faces"),
+        making("@finisher/speech:faces"),
+        &format!("{A}/artifactSchema"),
+        Value::Null,
+    );
+    assert_eq!(reasons(bundled(&v)), ["schema"]);
+}
+
+#[test]
+fn a_schema_outside_the_subset_is_refused() {
+    for (schema, at, problem) in [
+        (json!({ "type": "object" }), "", "additionalProperties"),
+        (
+            json!({ "type": "array", "items": { "type": "string" } }),
+            "/type",
+            "topType",
+        ),
+        (
+            json!({ "type": "object", "additionalProperties": false,
+                    "properties": { "x": { "type": "null" } } }),
+            "/properties/x/type",
+            "type",
+        ),
+        (
+            json!({ "type": "object", "additionalProperties": false, "$ref": "#/x" }),
+            "/$ref",
+            "keyword",
+        ),
+    ] {
+        let v = set(
+            making("@finisher/speech:faces"),
+            &format!("{A}/artifactSchema"),
+            schema.clone(),
+        );
+        let errs = errors(&v);
+        assert_eq!(errs.len(), 1, "{schema}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("artifactSchema"), "{schema}");
+        assert_eq!(errs[0].path(), Some(&format!("{A}/artifactSchema")[..]));
+        assert_eq!(errs[0].details["at"], at, "{schema}");
+        assert_eq!(errs[0].details["problem"], problem, "{schema}");
+    }
+}
+
+#[test]
+fn one_kinds_analyzers_agree_on_kv_and_schema() {
+    // The same kind, kv and schema: fine.
+    let v = with_second(making("@finisher/speech:faces"), |_| {});
+    assert_eq!(reasons(bundled(&v)), Vec::<String>::new());
+    // Another kv: reported on the later analyzer.
+    let v = with_second(making("@finisher/speech:faces"), |a| a["kv"] = json!(2));
+    let errs = errors(&v);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("artifactSchemaMismatch"));
+    assert_eq!(errs[0].path(), Some("/contributes/analyzers/1/kv"));
+    assert_eq!(errs[0].details["kind"], "@finisher/speech:faces");
+    // Another schema.
+    let v = with_second(making("@finisher/speech:faces"), |a| {
+        a["artifactSchema"]["required"] = json!([]);
+    });
+    let errs = errors(&v);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("artifactSchemaMismatch"));
+    assert_eq!(
+        errs[0].path(),
+        Some("/contributes/analyzers/1/artifactSchema")
+    );
+    // Another kind may differ in both.
+    let v = with_second(making("@finisher/speech:faces"), |a| {
+        a["artifact"] = json!("@finisher/speech:hands");
+        a["kv"] = json!(3);
+        a["artifactSchema"]["required"] = json!([]);
+    });
+    assert_eq!(reasons(bundled(&v)), Vec::<String>::new());
+}
+
+#[test]
+fn schema_descriptions_are_message_keys_in_the_catalogue() {
+    let v = set(
+        making("@finisher/speech:faces"),
+        &format!("{A}/artifactSchema/properties/faces/description"),
+        json!("speech.artifact.faces"),
+    );
+    let errs = errors(&v);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("messageKeyMissing"));
+    assert_eq!(
+        errs[0].path(),
+        Some(&format!("{A}/artifactSchema/properties/faces/description")[..])
+    );
+    assert_eq!(errs[0].details["key"], "speech.artifact.faces");
+    // In the catalogue: valid.
+    let en = json!({
+        "speech.param.language": "Language",
+        "speech.param.endRule": "End rule",
+        "speech.model.vad": "Finds speech",
+        "speech.model.asrEn": "Transcribes English",
+        "speech.model.asr": "Transcribes other languages",
+        "speech.model.align": "Aligns words",
+        "speech.artifact.faces": "Faces",
+    });
+    let files = MemFiles::speech().with("i18n/en.json", en.to_string().as_bytes());
+    assert_eq!(
+        reasons(check_with(&v, &files, &ctx(SourceClass::Bundled))),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_schema_field_is_a_derivable_host_feature() {
+    assert!(HOST_FEATURES.iter().any(|f| f.id().as_str() == SCHEMA));
+    assert!(!LEGACY_MINORS.iter().any(|(_, f)| f.id().as_str() == SCHEMA));
+    let v = set(
+        making("@finisher/speech:faces"),
+        "/requires",
+        json!(["kind:analyzers", QUALIFIED]),
     );
     let errs = errors(&v);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].reason(), Some("featureUndeclared"));
     assert_eq!(errs[0].path(), Some("/requires"));
-    assert_eq!(errs[0].details["features"], json!([QUALIFIED]));
-    // The same manifest with built-in kinds is valid as before.
-    assert_eq!(reasons(bundled(&speech())), Vec::<String>::new());
+    assert_eq!(errs[0].details["features"], json!([SCHEMA]));
 }
 
 #[test]

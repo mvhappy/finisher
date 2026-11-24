@@ -175,6 +175,21 @@ fn no_device(
     }))
 }
 
+/// The adapter's device and queue.
+fn request_device(
+    adapter: &wgpu::Adapter,
+) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
+    let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("fin-compositor"),
+        required_features: wgpu::Features::empty(),
+        required_limits: limits,
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        trace: wgpu::Trace::Off,
+    }))
+}
+
 impl Gpu {
     /// Opens the adapter `choice` names, without a pin ([`open::choose`]).
     pub fn new(choice: AdapterChoice) -> Result<Gpu, CoreError> {
@@ -212,21 +227,20 @@ impl Gpu {
         Gpu::open(GpuRequest::from_env()?, probe)
     }
 
+    /// Opens `found`'s device, or under `auto` without a pin its software spare when the GPU
+    /// gives none ([`open::open_device`], #424).
     fn finish(choice: AdapterChoice, found: open::Found<wgpu::Adapter>) -> Result<Gpu, CoreError> {
+        let (found, (device, queue)) = open::open_device(found, &mut request_device)
+            .map_err(|f| no_device(choice, f.source, &f.error))?;
+        if let Some(why) = &found.fallback {
+            eprintln!(
+                "fin-compositor: {why}; drawing on the software adapter (pick softwareFallback)"
+            );
+        }
         let adapter = found.adapter;
         let info = adapter.get_info();
         let luid = crate::luid::of(&adapter);
         let software = info.device_type == wgpu::DeviceType::Cpu;
-        let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("fin-compositor"),
-            required_features: wgpu::Features::empty(),
-            required_limits: limits,
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            trace: wgpu::Trace::Off,
-        }))
-        .map_err(|e| no_device(choice, found.source, &e))?;
         let lost = Arc::new(Mutex::new(None));
         let sink = Arc::clone(&lost);
         device.set_device_lost_callback(move |reason, message| {

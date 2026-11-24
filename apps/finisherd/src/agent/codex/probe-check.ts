@@ -26,7 +26,9 @@
 //   `FEATURE_POLICY`, and the `role`/`reviewer` rows the role and mode turn off, Task 9S), the
 //   effective `config.features.F` is `false` (`sleep_tool` is `{enabled: false}`-shaped in its
 //   origin: `features.sleep_tool.enabled`) **and** its origin is `sessionFlags`. A `default` row
-//   is the user's; so is a `role` row the role keeps on. A `reviewer` row in auto mode must be on
+//   is the user's; so is a `role` row the role keeps on, except one the plan forces on
+//   (`enabledFeatures`: `write_stdin_approval` for a manual command role, Gitea #480), whose
+//   effective value must be on **and** come from `sessionFlags`. A `reviewer` row in auto mode must be on
 //   (AM-10: the guardian the thread's `auto_review` relies on; the user's `config.toml` turning
 //   it off would leave the reviewer's fallback unverified on the pin). **`experimentalFeature/list` is not read**: on
 //   0.167.0 it still reports `unified_exec` (and six removed rows) `enabled` under `--disable`
@@ -165,12 +167,14 @@ const sessionFlags = (o: unknown): boolean => plain(o) && plain(o.name) && o.nam
 
 /** A feature's effective value is off: `false`, or a table with `enabled: false`. */
 const featureOff = (v: unknown): boolean => v === false || (plain(v) && v.enabled === false);
+/** A feature's effective value is on: `true`, or a table with `enabled: true`. */
+const featureOn = (v: unknown): boolean => v === true || (plain(v) && v.enabled === true);
 
 /** The config layer types 0.167.0 knows (`ConfigLayerSource`); another is refused (drift). */
 const LAYER_TYPES: ReadonlySet<string> = new Set(["packagedDefaults", "mdm", "system", "enterpriseManaged", "user", "project", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"]);
 
 /** `config/read {includeLayers: true}` (as sent) against the plan. */
-export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "startParams" | "mode">): FinError | null {
+export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tools" | "disabledFeatures" | "enabledFeatures" | "startParams" | "mode">): FinError | null {
   if (!plain(raw) || !plain(raw.config)) return versionError("config", "Codex's config/read has no config");
   const { config } = raw;
   const origins = raw.origins;
@@ -193,6 +197,11 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
   for (const f of plan.disabledFeatures) {
     if (!Object.hasOwn(features, f) || !featureOff(features[f])) return isolation(`feature:${f}`, `feature ${f} is not off`);
     if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not off by Finisher's flags`);
+  }
+  // Gitea #480: every `-c features.F=true` on, from Finisher's flags (manual mode's stdin ask).
+  for (const f of plan.enabledFeatures) {
+    if (!Object.hasOwn(features, f) || !featureOn(features[f])) return isolation(`feature:${f}`, `feature ${f} is not on`);
+    if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not on by Finisher's flags`);
   }
   // AM-10: in auto mode the guardian's rows stay on, whoever would turn them off.
   if (plan.mode === "auto") {

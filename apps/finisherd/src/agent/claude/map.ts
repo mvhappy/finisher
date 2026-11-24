@@ -33,7 +33,7 @@
 //   preceded); the session stops the instance (`session.ts`). In auto mode a call Finisher was
 //   never asked about is the CLI's own allow, a `harnessDecision` before its `toolCompleted`. A
 //   refusal (`is_error`, a `permission_denials` entry) is no completion.
-import type { FinError, ProviderEvent } from "@finisher/contracts";
+import type { FinError, KnownToolKind, ProviderEvent } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { AutoCalls, type Stray } from "./auto.ts";
 export { reapedNotices } from "./auto.ts";
@@ -42,6 +42,16 @@ import type { AssistantMsg, CliLine, RateLimit, ResultMsg, UserMsg } from "./pro
 import { ClaudeUsage, type UsageSource } from "./usage.ts";
 
 export type { UsageSource } from "./usage.ts";
+
+/**
+ * The kind of each Claude Code tool a session may run (a `toolCall` node's, #322; `tool-call.ts`):
+ * every `CLI_TOOLS` name and `Skill`. Its MCP tools (`mcp__<server>__<tool>`) are `mcp`; any other
+ * name is `other`.
+ */
+export const TOOL_KINDS: Readonly<Record<string, KnownToolKind>> = {
+  Bash: "shell", Read: "read", LS: "read", Write: "write", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit",
+  Glob: "search", Grep: "search", WebFetch: "webFetch", WebSearch: "webSearch", Skill: "other",
+};
 
 type Event = ProviderEvent;
 

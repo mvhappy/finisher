@@ -11,6 +11,7 @@ import { Effect, Exit } from "effect";
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../src/errors.ts";
 import { byIdAnswer } from "../src/project-list.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 type Exit = Awaited<ReturnType<NdjsonClient["call"]>>;
 const codeOf = (e: Exit) => (e.ok ? "ok" : e.error.code);
@@ -175,7 +176,7 @@ describe("project.open by id", () => {
     rmSync(a.dir, { recursive: true, force: true });
     const elsewhere = join(tmp, "Elsewhere");
     renameSync(join(tmp, "Beta-gone"), elsewhere);
-    symlinkSync(elsewhere, a.dir);
+    symlinkSync(elsewhere, a.dir, DIR_LINK);
     const linked = await d.call("project.open", { projectId: a.id });
     expect(detailsOf(linked)).toEqual({ projectId: a.id, reason: "changed" });
     expect(JSON.stringify(linked)).not.toContain(elsewhere);

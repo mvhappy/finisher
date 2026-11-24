@@ -101,6 +101,11 @@ export class Helpers {
     for (const spec of specs) {
       const program = this.#env.registry.helper(spec.kind, spec.id);
       if (program === undefined || !ID.test(spec.id)) throw helperFailed(spec, "WORKER_UNAVAILABLE", "no such helper is registered");
+      // Files only: a directory would be granted with its whole subtree (#424 review).
+      const dir = spec.files.find((name) => name.endsWith("/"));
+      if (dir !== undefined) {
+        throw finError("JOB_FAILED", `the ${spec.kind} helper ${spec.id} names the directory ${dir}; a helper is granted files only`, { helper: spec.id, file: dir }, "list the helper's files one by one");
+      }
       const dirs = helperDirs(this.#dirs, spec.id);
       await mkdirSafe(this.#dirs.job, `helpers/${spec.id}/tmp`);
       const p: Proc = { spec, program, dirs, calls: undefined as unknown as CallRouter, attached: false, exited: false };
@@ -169,7 +174,7 @@ export class Helpers {
         if (e.type === "hello") {
           const h = e.hello;
           // A helper's hello names no family and no worker kinds (9b review L4).
-          if (h.role !== "helper" || h.id !== p.spec.id || h.kind !== p.spec.kind || (h.family ?? "") !== "" || (h.kinds ?? []).length > 0) {
+          if (h.role !== "helper" || h.id !== p.spec.id || h.kind !== p.spec.kind || (h.family ?? "") !== "" || (h.kinds ?? []).length > 0) { // kind-check: a helper kind
             const what = h.family === undefined || h.family === "" ? "" : ` of family ${h.family}`;
             const err = helperFailed(p.spec, "WORKER_PROTOCOL_MISMATCH", `its hello names ${h.role} ${h.kind ?? "?"}:${h.id ?? "?"}${what}`);
             this.#failed(err);

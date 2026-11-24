@@ -10,6 +10,7 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { TxSetAsideSchema } from "./tx-set-aside.ts";
 import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
 import {
+  CommitAnswerSchema,
   CommittedTxSchema,
   CompactReportSchema,
   PatchRecordSchema,
@@ -20,6 +21,7 @@ import {
 } from "./generated/schemas.ts";
 import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
+import { AssetProbePayload, AssetProbeSuccess } from "./workspace.ts";
 import {
   AudioPlanSchema,
   EvalAudioPayload,
@@ -40,6 +42,7 @@ import {
   AgentApprovalWaitSuccess,
   AgentApprovalListPayload,
   AgentApprovalListSuccess,
+  AgentProvidersPayload,
   AgentProvidersSuccess,
   AgentSelfSuccess,
   AgentSelfTryPayload,
@@ -265,26 +268,8 @@ export const ProjectRefSuccess = Schema.Struct({
   rev: Schema.Number,
 });
 
-/**
- * Protocol 2: the probe is for `projectId` (reach: in that project's folder for an agent or MCP
- * principal; a device's allowed roots, 5B Decision 32). `as: "matte"` (6D Decision 22) probes a
- * video file as a `matte` asset (its video stream; audio ignored; no video is refused).
- * `branch` (6D Task 14): the branch the asset will be added on (an id, a name or
- * `<name>#<id>`; default `main`), whose font pins an SVG's text families must all be in.
- */
-export const AssetProbePayload = Schema.Struct({
-  projectId: Schema.String,
-  path: Schema.String,
-  as: Schema.optional(Schema.Literal("matte")),
-  branch: Schema.optional(Schema.String),
-});
-/**
- * What `asset.probe` answers: fin-probe's `Probe` (generated, as its schema): the asset kind
- * its bytes show and that kind's fields, absent ones omitted; for MP4/MOV `media`, fin-media's
- * `MediaInfo` (display size, rotation, colour, HDR, VFR; never in `asset.add`).
- */
+// `asset.probe`'s payload and answer (`Probe` + `placed?`) live in `workspace.ts` (7G Task 10).
 export { ProbeSchema };
-export const AssetProbeSuccess = ProbeSchema;
 
 /**
  * What a client read a branch at: the database's `incarnation` (new after every rebuild) and
@@ -306,6 +291,12 @@ const ExpectRev = Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isG
 export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
+/**
+ * `tx.commit`'s answer, passed through, typed as the generated `CommitAnswer`: the `CommittedTx`,
+ * and on a plan whose txId is already committed `deduped: true` (that commit, not a plan;
+ * announced as `tx.commit.dryRun.deduped`, #617).
+ */
+export const TxCommitSuccess = CommitAnswerSchema;
 
 export const SnapshotGetPayload = Schema.Struct({
   projectId: Schema.String,
@@ -441,11 +432,12 @@ export const FinRpcs = RpcGroup.make(
    * import are not gated. `dryRun: true` (spec 4 §4.9.7 question 10; `server.hello` announces
    * `tx.commit.dryRun`): the `CommittedTx` the commit would make (its minted bindings under the
    * project's tag), nothing kept, claimed or published, the write guard still checked, the
-   * template gate not run; it needs only `project.read`. Errors are the commit's.
+   * template gate not run; it needs only `project.read`. Errors are the commit's. A plan of a txId
+   * already committed answers that commit with `deduped: true` (`tx.commit.dryRun.deduped`, #617).
    */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,
-    success: CommittedTxSchema,
+    success: TxCommitSuccess,
     error: FinError,
   }),
   Rpc.make("snapshot.get", {
@@ -569,7 +561,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.approval.list", { payload: AgentApprovalListPayload, success: AgentApprovalListSuccess, error: FinError }),
   Rpc.make("agent.approval.answer", { payload: AgentApprovalAnswerPayload, success: AgentApprovalAnswerSuccess, error: FinError }),
   Rpc.make("agent.approval.wait", { payload: AgentApprovalWaitPayload, success: AgentApprovalWaitSuccess, error: FinError }),
-  Rpc.make("agent.providers", { payload: Schema.Struct({}), success: AgentProvidersSuccess, error: FinError }),
+  Rpc.make("agent.providers", { payload: AgentProvidersPayload, success: AgentProvidersSuccess, error: FinError }),
   Rpc.make("agent.self", { payload: Schema.Struct({}), success: AgentSelfSuccess, error: FinError }),
   Rpc.make("agent.self.try", { payload: AgentSelfTryPayload, success: AgentSelfSuccess, error: FinError }),
   Rpc.make("agent.context", { payload: AgentContextPayload, success: AgentContextSuccess, error: FinError }), // 7G Task 6

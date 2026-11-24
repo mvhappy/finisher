@@ -159,6 +159,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         profile: Profile::Agent,
         write,
         read: ReadPolicy::Only(read),
+        files: vec![],
         protect,
         deny_read: deny,
         unix_sockets,

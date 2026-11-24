@@ -132,6 +132,23 @@ pub enum WorkerScope {
         #[serde(default)]
         library_roots: Vec<PathBuf>,
     },
+    /// A helper process of one job (sp5 §6.4, plan 7C Task 19): its own `tmp/` and its own
+    /// files at their modes, never the job directory wholesale, `in/` or `out/` themselves, or
+    /// another helper's directory.
+    #[serde(rename_all = "camelCase")]
+    Helper {
+        /// The job directory: `<serverData>/jobs/<jobId>` (cold) or
+        /// `<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).
+        job_dir: PathBuf,
+        /// `<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.
+        helper_dir: PathBuf,
+        /// Its read files (under `<jobDir>/in/`), one rule per file.
+        #[serde(default)]
+        read: Vec<PathBuf>,
+        /// Its write and read-write files (under `<jobDir>/out/`), one rule per file.
+        #[serde(default)]
+        write: Vec<PathBuf>,
+    },
 }
 
 /// A code plugin's process (sp8 §16.1, plan 7C Decisions 9 and 21).

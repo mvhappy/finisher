@@ -28,8 +28,12 @@ export interface EffectOptions {
   readonly roots: readonly string[];
   /** Definitions passed through as `Schema.Unknown` typed as their generated type (not walked). */
   readonly opaque: readonly string[];
-  /** The module the generated TypeScript types are imported from. */
-  readonly typesModule: string;
+  /**
+   * The module the generated TypeScript types are imported from, or `null` when the schemas go
+   * into the types' own file: then the types are referred to by name and nothing is imported, so
+   * the caller puts `EFFECT_IMPORT` at the top of that file.
+   */
+  readonly typesModule: string | null;
   /** The generated TypeScript (`src/generated/index.ts`): every definition must be exported there. */
   readonly typesSource: string;
   /** The file's banner comment. */
@@ -53,10 +57,14 @@ function shapeKeys(s: Json): string[] {
 
 class Unhandled extends Error {}
 
+/** The import the emitted schemas need (emitted by `effectSchemas` unless `typesModule` is null). */
+export const EFFECT_IMPORT = `import { Schema } from "effect";`;
+
 /** Emits the Effect schemas of `roots` and their `$ref` closure. */
 export function effectSchemas(doc: { $defs?: Record<string, unknown> }, o: EffectOptions): string {
   const defs = doc.$defs ?? {};
   const opaque = new Set(o.opaque);
+  const t = o.typesModule === null ? "" : "T.";
   const deps = new Map<string, Set<string>>();
   const code = new Map<string, string>();
 
@@ -68,7 +76,7 @@ export function effectSchemas(doc: { $defs?: Record<string, unknown> }, o: Effec
     }
     const used = new Set<string>();
     code.set(name, ""); // guards against revisiting while walking
-    const expr = opaque.has(name) ? `opaque<T.${name}>()` : translate(defs[name], name, used, defs);
+    const expr = opaque.has(name) ? `opaque<${t}${name}>()` : translate(defs[name], name, used, defs);
     code.set(name, expr);
     deps.set(name, used);
     for (const d of used) visit(d);
@@ -78,8 +86,7 @@ export function effectSchemas(doc: { $defs?: Record<string, unknown> }, o: Effec
   const order = topological(deps);
   const out = [
     o.banner,
-    `import type * as T from ${JSON.stringify(o.typesModule)};`,
-    `import { Schema } from "effect";`,
+    ...(o.typesModule === null ? [] : [`import type * as T from ${JSON.stringify(o.typesModule)};`, EFFECT_IMPORT]),
     "",
     "type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;",
     "/** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */",
@@ -88,7 +95,7 @@ export function effectSchemas(doc: { $defs?: Record<string, unknown> }, o: Effec
   ];
   for (const name of order) {
     out.push(`export const ${name}Schema = ${code.get(name)};`);
-    out.push(`export const ${lower(name)}Matches: Same<typeof ${name}Schema.Type, T.${name}> = true;`);
+    out.push(`export const ${lower(name)}Matches: Same<typeof ${name}Schema.Type, ${t}${name}> = true;`);
   }
   return `${out.join("\n")}\n`;
 }

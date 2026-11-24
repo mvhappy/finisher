@@ -2,7 +2,7 @@
 // 20, 31–40). A family's crate registers its `FamilySpec`, its kinds' `KindSpec`s and its
 // helpers' `HelperProgram`s here; the engine reads them. Params are validated by Rust
 // (`validateJobParams`), never here.
-import { type FinError, type FinErrorData, type HelperSpec, type JobOwner, type JobRights, type JobView, type JobVia, type MappedFile, type Priority, SCOPES } from "@finisher/contracts";
+import { type BranchField, type FinError, type FinErrorData, type HelperSpec, type JobOwner, type JobRights, type JobView, type JobVia, type MappedFile, type Priority, SCOPES } from "@finisher/contracts";
 import type { FileHandle } from "node:fs/promises";
 import type { Effect } from "effect";
 import type { JobError as JobErrorMsg } from "@finisher/core-types";
@@ -54,6 +54,12 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly paramsReach?: (params: P, job: { readonly project?: string | undefined }) => ReadonlyArray<string>;
   /** A job of this kind names its `project` (`INVALID_REQUEST {field: project}` otherwise; review M3). */
   readonly requiresProject?: boolean;
+  /**
+   * The `params` fields naming the branch a job of this kind acts on (#534), each with the
+   * default its code reads when absent: command rules read them for `where.branch` on
+   * `jobs.submit`. Required for every `rpc` kind; `[]`: it names none.
+   */
+  readonly branchFields?: ReadonlyArray<BranchField>;
   readonly resources: OrFn<P, ReadonlyArray<PoolName>>;
   readonly warm?: boolean;
   readonly defaultPriority: Priority;
@@ -436,6 +442,18 @@ export function validateMappedFiles(files: ReadonlyArray<MappedFile>): string[] 
   return errors;
 }
 
+/**
+ * Why a helper's files are refused: one names a directory (`…/`). A helper is granted each of
+ * its files as itself, and Landlock grants a directory with its whole subtree (#424 review).
+ */
+export function helperDirectoryError(helpers: ReadonlyArray<HelperSpec>): string | undefined {
+  for (const h of helpers) {
+    const dir = h.files.find((name) => name.endsWith("/"));
+    if (dir !== undefined) return `helper ${h.id}: ${JSON.stringify(dir)} is a directory; a helper is granted files only`;
+  }
+  return undefined;
+}
+
 function refuse(what: string): never {
   throw new Error(`job registry: ${what}`);
 }
@@ -478,12 +496,17 @@ export function makeKindRegistry(): KindRegistry {
         const f = families.get(k.family) as FamilySpec;
         if (f.profile === "plugin" || f.pluginId !== undefined) refuse(`kind ${k.kind}: a plugin family's kind cannot be submitted by RPC (sub-project 8)`);
         if (typeof k.paramsReach !== "function") refuse(`kind ${k.kind}: an rpc kind declares paramsReach`);
+        if (k.branchFields === undefined) refuse(`kind ${k.kind}: an rpc kind declares branchFields (\`[]\`: none)`);
       }
       // `crashRestarts` (6C Task 18) is for a cold batch: its one-item count is checked per job.
       if (k.crashRestarts === true && (k.batch === undefined || k.warm === true)) refuse(`kind ${k.kind}: crashRestarts needs a cold batch kind`);
       if (k.files !== undefined && typeof k.files !== "function") {
         const errors = validateMappedFiles(k.files);
         if (errors.length > 0) refuse(`kind ${k.kind}: ${errors.join("; ")}`);
+      }
+      if (k.helpers !== undefined && typeof k.helpers !== "function") {
+        const bad = helperDirectoryError(k.helpers);
+        if (bad !== undefined) refuse(`kind ${k.kind}: ${bad}`);
       }
       kinds.set(k.kind, k as KindSpec);
     },

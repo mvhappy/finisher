@@ -8,8 +8,8 @@
 // text and tool calls form one assistant message, followed by its results in call order, each
 // rendered with the same limits as live. Calls the loop answered itself come from its
 // `localToolResult` notices (at their place in the reply), and steers enter where its
-// `steersTaken` notices say. (Not rebuilt: a turn's facts, which are not stored, and the exact
-// text of an interrupted call's result, which recovery writes.) The nodes of a rolled-back run
+// `steersTaken` notices say; a result recovery wrote reads as the live `INTERRUPTED_RESULT`.
+// (Not rebuilt: a turn's facts, which are not stored.) The nodes of a rolled-back run
 // (`rolledBack`, 7B Task 8) are left out: the conversation is as it was at the end of the run
 // the session was rolled back to. A `summary` node (7B Decision 24) replaces every message of
 // the runs before its own with the summary's message, as the loop did live; before it the
@@ -19,8 +19,9 @@
 // context (7F Decision 16) is joined back: the `hookContext` notices of a run before its first
 // `userMessage`, as the block after its text, and a steer of context (`trigger: "hook"`) as a steer.
 import type { ClientContext, Node } from "@finisher/contracts";
-import { clientContextBlock } from "../client-context.ts";
+import { providerText, said } from "../client-context.ts";
 import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
+import { rawOf } from "../tool-call.ts";
 import { summaryMessage } from "./compact.ts";
 import type { ImageRef, ModelMessage, ToolCall, ToolImages } from "./request.ts";
 
@@ -40,6 +41,14 @@ export interface CutLimits {
 
 /** What a call without a result is answered with, live and rebuilt alike. */
 export const INTERRUPTED_RESULT = JSON.stringify({ ok: false, code: "SESSION_INTERRUPTED" });
+
+/**
+ * A result recovery wrote (`SYNTHETIC_RESULT`: its `code` at the top level, no `output`), as the
+ * live loop answers a call without a result: `{"ok":false,"code":…}` (#373).
+ */
+function recoveredResult(p: Record<string, unknown>): string | undefined {
+  return p.synthetic === true && p.output === undefined && typeof p.code === "string" ? JSON.stringify({ ok: false, code: p.code }) : undefined;
+}
 
 /** A tool result as the model reads it: JSON, cut to head + note + tail past `resultBytes`. */
 export function renderResult(providerId: string, a: { readonly ok: boolean; readonly output: unknown }, l: CutLimits): string {
@@ -100,7 +109,8 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     runs.push(run);
   };
   let run = "";
-  const steers: string[] = [];
+  /** Steers not yet taken, each with its run: a run takes only its own (`steersTaken`). */
+  const steers: { readonly run: string; readonly text: string }[] = [];
   /** `hookContext` texts of the run whose first message is still to come. */
   const context: { run: string; item: HookContextItem }[] = [];
   /** Runs whose first `userMessage` (the turn's text) was read. */
@@ -164,12 +174,11 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     const p = (n.payload ?? {}) as Record<string, unknown>;
     switch (n.kind) {
       case "userMessage": {
-        // The editor's state the message was sent with (#319), right after its text, as the provider got it.
-        const client = clientContextBlock(p.clientContext as ClientContext | undefined);
-        const text = (typeof p.text === "string" ? p.text : "") + (client === "" ? "" : `\n\n${client}`);
+        // The editor's state the message was sent with (#319), right after its text: what the runtime sent (`providerText`).
+        const text = providerText(said(typeof p.text === "string" ? p.text : "", p.clientContext as ClientContext | undefined));
         if (opened.has(run) && (p.trigger === "steer" || p.trigger === "hook")) {
           // A steer enters the conversation where the loop took it (`steersTaken`).
-          steers.push(text);
+          steers.push({ run, text });
           break;
         }
         flush();
@@ -197,7 +206,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         if (typeof taken === "number" && taken > 0) {
           flush();
           write();
-          put({ role: "user", content: [{ type: "text", text: steers.splice(0, taken).join("\n\n") }] }, run);
+          const own = steers.filter((s) => s.run === run).slice(0, taken);
+          for (const s of own) steers.splice(steers.indexOf(s), 1);
+          if (own.length > 0) put({ role: "user", content: [{ type: "text", text: own.map((s) => s.text).join("\n\n") }] }, run);
         }
         const local = p.localToolResult as { providerId?: unknown; tool?: unknown; arguments?: unknown; index?: unknown; content?: unknown } | undefined;
         if (local && typeof local.providerId === "string" && typeof local.index === "number" && typeof local.content === "string") {
@@ -216,13 +227,16 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         open().text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
         break;
       }
-      case "toolCall":
+      case "toolCall": {
         if (n.providerId === undefined) break;
-        open().slots.push({ call: { id: n.providerId, name: typeof p.tool === "string" ? p.tool : "fin", arguments: p.input === undefined ? "{}" : (JSON.stringify(p.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
+        // Rebuilt from the provider's form only (v1 or v2, #322): the stored input serialised again.
+        const raw = rawOf(n.payload);
+        open().slots.push({ call: { id: n.providerId, name: raw?.tool ?? "fin", arguments: raw?.input === undefined ? "{}" : (JSON.stringify(raw.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
         break;
+      }
       case "toolResult": {
         if (n.providerId === undefined) break;
-        const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);
+        const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : recoveredResult(p) ?? renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);
         // Its own call: the one stored with its call id; without one (either side), the newest
         // unanswered call of the id in its run. A result no call takes is left out.
         const id = n.providerId;

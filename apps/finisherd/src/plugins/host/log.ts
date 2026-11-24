@@ -3,9 +3,12 @@
 // characters a space) and named by the plugin's keyed id (a bundled plugin by its name), so
 // the server log carries no third-party id in the clear. `log`: at most 4 KiB a message and
 // 20 messages a second per process, the rest counted and reported once the window allows
-// again; stderr: at most 64 KiB a minute per process, likewise counted.
+// again; stderr: at most 64 KiB a minute per process, likewise counted. The host's folders
+// (the home, the temp folder, server data: `addLogRoots`) go whole, spaces and all (#531).
 import { createHmac, randomBytes } from "node:crypto";
-import { stripPaths } from "../scrub.ts";
+import { realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { rootStripper, stripPluginPaths } from "../scrub.ts";
 
 export const LOG_MESSAGE_BYTES = 4096;
 export const LOG_PER_SECOND = 20;
@@ -19,12 +22,50 @@ export type ServerLog = (level: ServerLogLevel, message: string) => void;
 /** C0, DEL, C1, line and paragraph separators and bidi controls. */
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
 
+/** A folder as given and as resolved (a link such as macOS's `/var` → `/private/var`). */
+const bothForms = (dir: string): string[] => {
+  try {
+    return [dir, realpathSync(dir)];
+  } catch {
+    return [dir];
+  }
+};
+
+const baseRoots = [...bothForms(homedir()), ...bothForms(tmpdir())];
+/** Added roots, counted: a host that closes takes out only what no other host still adds. */
+const added = new Map<string, number>();
+let stripLogRoots = rootStripper(baseRoots);
+const recompile = (): void => {
+  stripLogRoots = rootStripper([...baseRoots, ...added.keys()]);
+};
+
+/**
+ * Adds folders no log line names (the server's data folder), beside the home and the temp
+ * folder; answers a function that takes them out again (a host that stops, a test).
+ */
+export function addLogRoots(dirs: readonly string[]): () => void {
+  const mine = [...new Set(dirs.flatMap(bothForms))].filter((d) => !baseRoots.includes(d));
+  for (const d of mine) added.set(d, (added.get(d) ?? 0) + 1);
+  if (mine.length > 0) recompile();
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    for (const d of mine) {
+      const n = (added.get(d) ?? 1) - 1;
+      if (n <= 0) added.delete(d);
+      else added.set(d, n);
+    }
+    if (mine.length > 0) recompile();
+  };
+}
+
 /** `text` scrubbed and cut to `max` UTF-8 bytes (an ellipsis marks a cut). */
 export function scrubLogText(text: string, max = LOG_MESSAGE_BYTES): string {
   // Control characters (C0, DEL, C1, line and paragraph separators, bidi controls) become a space.
   // At most `max` UTF-16 units go through the scrub (a UTF-8 byte is at least one of them).
   const truncated = text.length > max * 2;
-  const flat = stripPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "));
+  const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "), stripLogRoots);
   const size = Buffer.byteLength(flat);
   if (!truncated && size <= max) return flat;
   if (size <= max - 3) return `${flat}…`;

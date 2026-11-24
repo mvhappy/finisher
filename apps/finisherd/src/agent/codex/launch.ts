@@ -19,7 +19,8 @@
 //   9S): `off` where it would bypass Finisher's design (each gets `--disable`, which outranks the
 //   user's `config.toml`), `default` where the user's configuration or Codex decides, `role` for
 //   Codex's shell and its snapshot (on for a role that runs commands, AM-9), `reviewer` for the
-//   guardian (on in auto mode, AM-10). A row a re-pin adds and the table lacks fails the launch:
+//   guardian (on in auto mode, AM-10); `write_stdin_approval` is forced on (`-c`) for a command
+//   role in manual mode (`forcedFeatures`, Gitea #480). A row a re-pin adds and the table lacks fails the launch:
 //   a new feature is decided at the re-pin.
 // - **The role prompt goes over the protocol** (`developerInstructions`), never argv or a file in
 //   the workspace (spec §4.6). Budget facts go in each turn's first input item (§4.1), not here.
@@ -72,6 +73,8 @@ export interface CodexLaunch {
   readonly startParams: Closed<ThreadStartParams>;
   /** The `--disable` features, in `features.txt` order: the probe reads each back (Task 8). */
   readonly disabledFeatures: string[];
+  /** The `-c features.F=true` features (`forcedFeatures`): the probe reads each back on, from Finisher's flags. */
+  readonly enabledFeatures: string[];
   readonly tools: CodexTools;
   /**
    * A session's app server runs on the user's own Codex home (plan 7D Task 19, spec §8.6.1): its
@@ -268,6 +271,20 @@ export function disabledFeatures(text: string, c: FeatureContext): string[] {
 
 const VENDOR = new URL("../../../../../vendor/codex/", import.meta.url);
 
+/**
+ * The `role` rows Finisher turns on itself for `c` (`-c features.F=true`, a `sessionFlags` value
+ * above the user's `config.toml`), Gitea #480. `write_stdin_approval` for a command role in manual
+ * mode: there the backstop (`backstop.ts`) kills a stdin write no `writeStdin` callback allowed as
+ * `unapproved`, so a user's `[features] write_stdin_approval = false` (Codex then writes unasked)
+ * would make the first interactive write a stray kill. Auto mode keeps the user's or Codex's
+ * value, as the plain CLI: there a write no callback named is the guardian's and the sandbox's and
+ * is not judged `unapproved`; one whose callback Finisher denied or still holds stays `notAllowed`
+ * in either mode (`backstop.ts`), so forcing the ask would change only who is asked.
+ */
+export function forcedFeatures(c: FeatureContext): string[] {
+  return c.commands && c.mode === "manual" ? ["write_stdin_approval"] : [];
+}
+
 /** `vendor/codex/pin.json`'s version. */
 export function codexPinFacts(): CodexPinFacts {
   const pin = JSON.parse(readFileSync(new URL("pin.json", VENDOR), "utf8")) as { version: string };
@@ -424,6 +441,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
   const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned), { commands: tools.commands, mode: o.mode });
+  const enabled = forcedFeatures({ commands: tools.commands, mode: o.mode });
   const config = [
     ...FIXED_CONFIG,
     `web_search="${tools.webSearch ? "live" : "disabled"}"`,
@@ -433,6 +451,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     // user's shell rc exports on top (Q5(b), owner, 2026-11-18; AM-15).
     `shell_environment_policy.set=${tomlTable(spec.env)}`,
     SUBAGENTS_OFF,
+    ...enabled.map((f) => `features.${f}=true`),
     ...(o.host === true ? [] : tmpExclusions(thread.sandbox, spec.env, os)),
   ];
   // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
@@ -446,7 +465,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     serviceName: "finisher",
     config: {},
   };
-  return { argv, mode: o.mode, codexSandbox: probe.codexSandbox, env, startParams, disabledFeatures: disabled, tools, cliHome: o.host !== true };
+  return { argv, mode: o.mode, codexSandbox: probe.codexSandbox, env, startParams, disabledFeatures: disabled, enabledFeatures: enabled, tools, cliHome: o.host !== true };
 }
 
 /**

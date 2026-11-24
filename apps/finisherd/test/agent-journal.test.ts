@@ -13,10 +13,11 @@ import { openrouterClient } from "../src/agent/builtin/compat.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { commandOfArgv } from "../src/agent/command-of.ts";
-import { AgentJournal, codeOf } from "../src/agent/journal.ts";
+import { AgentJournal, type ApprovalMeta, codeOf, type JournalSink, type SessionMeta, type TurnMeta } from "../src/agent/journal.ts";
 import { BLOB_MAX, type MessagesDelta, replayBodies } from "../src/agent/journal-content.ts";
 import type { SessionPlan, SessionPlanner, ToolCall, ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { AgentStore } from "../src/agent/store.ts";
+import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import {
   agentEntries,
@@ -69,6 +70,8 @@ async function until(f: () => boolean | Promise<boolean>, what: string, ms = 500
 }
 
 const hasContent = (e: Entry) => CONTENT_FIELDS.some((f) => f in e.payload);
+/** A built-in `fin` call as the runtime announces it: its node's neutral payload (#322). */
+const builtinCall = (input: unknown) => neutralOf("fin", input, contextOf("builtin"));
 const of = (es: Entry[], kind: string) => es.filter((e) => e.kind === kind);
 
 // A whole scripted session through the runtime ------------------------------------------------
@@ -240,14 +243,15 @@ describe("provenance and attribution", () => {
     }
   });
 
-  test("tool calls and results: FIN_CALL id, turn link, command, txIds from session_txs, exact attribution", async () => {
+  test("tool calls and results: FIN_CALL id, turn link, commands, txIds from session_txs, exact attribution", async () => {
     const s = stores(TRAINING);
     const { ids } = await scriptedSessions(s, [{ plan: CLOSED, projectId: P1, script: script() }]);
     const d = agentEntries(dir, "events");
     const call = of(d, "agent.toolCall")[0]!;
     const result = of(d, "agent.toolResult")[0]!;
     const turns = of(d, "agent.turn");
-    expect(call.payload).toMatchObject({ tool: "fin", command: "item.trim", turnId: turns[0]!.payload.turnId });
+    expect(call).toMatchObject({ kv: 2, payload: { tool: "fin", commands: ["item.trim"], turnId: turns[0]!.payload.turnId } });
+    expect(call.payload).not.toHaveProperty("command");
     expect(call.ctx).toMatchObject({ project: P1, actor: { kind: "agent", session: ids[0], call: call.payload.callId } });
     expect(result.payload).toMatchObject({ callId: call.payload.callId, ok: true, attribution: "exact" });
     expect(result.payload.txIds).toHaveLength(1);
@@ -255,7 +259,11 @@ describe("provenance and attribution", () => {
     expect(turns.map((t) => t.payload.seq)).toEqual([1, 2]);
     // The trace store holds the same entries with their content.
     const t = agentEntries(dir, "agent-traces");
-    expect(content(dir, of(t, "agent.toolCall")[0]!.payload.args)).toEqual({ argv: ["item", "trim", "c1", "--end", "-1"] });
+    // The content is the neutral part's commands and the provider's raw form (#322).
+    expect(content(dir, of(t, "agent.toolCall")[0]!.payload.args)).toEqual({
+      commands: [{ id: "item.trim", argv: ["item", "trim", "c1", "--end", "-1"] }],
+      raw: { tool: "fin", input: { argv: ["item", "trim", "c1", "--end", "-1"] } },
+    });
     expect(of(t, "agent.toolResult")[0]!.payload.txIds).toEqual(result.payload.txIds);
     // Its sessions' phases too, and every call and result carries the session's provenance.
     expect(of(t, "agent.session").map((e) => e.payload.phase)).toEqual(["started", "ended"]);
@@ -361,7 +369,7 @@ describe("content", () => {
     const calls = ["01JC0000000000000000000001", "01JC0000000000000000000002", "01JC0000000000000000000003"];
     const outputs = [{ text: "small" }, { text: "x".repeat(6 * 1024) }, { text: "y".repeat(5 * 1024 * 1024) }];
     calls.forEach((callId, i) => {
-      j.toolCall({ session: ss, runId: "01JR0000000000000000000001", callId, providerId: `p${i}`, tool: "fin", input: { argv: ["view"] } });
+      j.toolCall({ session: ss, runId: "01JR0000000000000000000001", callId, providerId: `p${i}`, call: builtinCall({ argv: ["view"] }) });
       j.toolResult({ sessionId: ss.id, runId: "01JR0000000000000000000001", callId, ok: true, output: outputs[i], synthetic: false });
     });
     await flush(s);
@@ -384,7 +392,7 @@ describe("content", () => {
     for (const ss of sessions) {
       for (let k = 0; k < 6; k++) {
         const callId = `01JC${String(++n).padStart(22, "0")}`;
-        j.toolCall({ session: ss, runId: `${ss.id.slice(0, 24)}RR`, callId, providerId: `p${n}`, tool: "fin", input: { argv: ["view"] } });
+        j.toolCall({ session: ss, runId: `${ss.id.slice(0, 24)}RR`, callId, providerId: `p${n}`, call: builtinCall({ argv: ["view"] }) });
         j.toolResult({ sessionId: ss.id, runId: `${ss.id.slice(0, 24)}RR`, callId, ok: true, output: { text: "z".repeat(3000) }, synthetic: false });
       }
       j.session(ss.id, ss, "ended", null);
@@ -410,7 +418,7 @@ describe("delivery", () => {
     const ss = session();
     const { j } = agentJournal(s, { ...EMPTY_STORE, get: () => ss });
     const callId = "01JC0000000000000000000001";
-    j.toolCall({ session: ss, runId: "R", callId, providerId: "p", tool: "workspace_read", input: {} });
+    j.toolCall({ session: ss, runId: "R", callId, providerId: "p", call: neutralOf("workspace_read", {}, contextOf("builtin")) });
     j.toolResult({ sessionId: ss.id, runId: "R", callId, ok: true, output: {}, synthetic: false });
     j.toolResult({ sessionId: ss.id, runId: "R", callId, ok: false, output: { code: "SESSION_INTERRUPTED" }, synthetic: true });
     const other = "01JC0000000000000000000002";
@@ -472,3 +480,96 @@ describe("delivery", () => {
     expect(commandOfArgv("x")).toBeUndefined();
   });
 });
+
+describe("agent.toolCall v2 in the neutral shape (#322 Task 6)", () => {
+  const CALL = "01JC0000000000000000000001";
+  const claude = (input: unknown) => neutralOf("Bash", input, contextOf("claudeCode"));
+
+  test("a Claude Code Bash call running two fins journals tool: shell and both commands", async () => {
+    const s = stores(TRAINING);
+    const ss = session({ harness: "claudeCode", provider: "anthropic", model: "claude-opus-5-5" });
+    const { j } = agentJournal(s, { ...EMPTY_STORE, get: () => ss });
+    const input = { command: "fin clip insert --asset a1 && fin item trim c1 --end -1" };
+    j.toolCall({ session: ss, runId: "R", callId: CALL, providerId: "toolu_1", call: claude(input) });
+    await flush(s);
+    const d = of(agentEntries(dir, "events"), "agent.toolCall");
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ kv: 2, payload: { callId: CALL, tool: "shell", commands: ["clip.insert", "item.trim"] } });
+    expect(d[0]!.payload).not.toHaveProperty("opaque");
+    expect(d[0]!.payload).not.toHaveProperty("command");
+    expect(d.filter(hasContent)).toEqual([]);
+    const t = of(agentEntries(dir, "agent-traces"), "agent.toolCall")[0]!;
+    expect(t.payload).toMatchObject({ tool: "shell", commands: ["clip.insert", "item.trim"], provenance: { harness: "claudeCode" } });
+    expect(content(dir, t.payload.args)).toEqual({
+      commands: [
+        { id: "clip.insert", argv: ["clip", "insert", "--asset", "a1"] },
+        { id: "item.trim", argv: ["item", "trim", "c1", "--end", "-1"] },
+      ],
+      raw: { tool: "Bash", input },
+    });
+  });
+
+  test("a line outside the shell grammar journals opaque: true", async () => {
+    const s = stores(DIAGNOSTICS_ONLY);
+    const ss = session({ harness: "claudeCode", provider: "anthropic", model: "claude-opus-5-5" });
+    const { j } = agentJournal(s, { ...EMPTY_STORE, get: () => ss });
+    j.toolCall({ session: ss, runId: "R", callId: CALL, providerId: "toolu_1", call: claude({ command: "fin $(cat x)" }) });
+    j.toolCall({ session: ss, runId: "R", callId: "01JC0000000000000000000002", providerId: "toolu_2", call: neutralOf("Read", { file_path: "a.txt" }, contextOf("claudeCode")) });
+    await flush(s);
+    const [opaque, read] = of(agentEntries(dir, "events"), "agent.toolCall");
+    expect(opaque!.payload).toMatchObject({ tool: "shell", opaque: true });
+    expect(opaque!.payload).not.toHaveProperty("commands");
+    expect(read!.payload).toMatchObject({ tool: "read" });
+    expect(read!.payload).not.toHaveProperty("opaque");
+  });
+
+  test("past 16 commands the entry lists the first 16; its content keeps every one (#322 review)", async () => {
+    const s = stores(TRAINING);
+    const ss = session({ harness: "claudeCode", provider: "anthropic", model: "claude-opus-5-5" });
+    const { j } = agentJournal(s, { ...EMPTY_STORE, get: () => ss });
+    const line = Array.from({ length: 20 }, () => "fin undo").join(" && ");
+    j.toolCall({ session: ss, runId: "R", callId: CALL, providerId: "toolu_1", call: claude({ command: line }) });
+    await flush(s);
+    const d = of(agentEntries(dir, "events"), "agent.toolCall")[0]!;
+    expect(d.payload.commands).toEqual(Array(16).fill("undo"));
+    const t = of(agentEntries(dir, "agent-traces"), "agent.toolCall")[0]!;
+    expect((content(dir, t.payload.args) as { commands: unknown[] }).commands).toHaveLength(20);
+  });
+
+  test("the writer's kind lists are the closed ones: a typo does not compile (#322 review)", () => {
+    // @ts-expect-error: no such harness
+    const harness: SessionMeta["harness"] = "builtn";
+    // @ts-expect-error: no such weights class
+    const weights: TurnMeta["weights"] = "opn";
+    // @ts-expect-error: no such trigger
+    const trigger: SessionMeta["trigger"] = "cron";
+    // @ts-expect-error: no such approval kind
+    const kind: ApprovalMeta["kind"] = "quota";
+    expect([harness, weights, trigger, kind]).toHaveLength(4);
+  });
+
+  test("argsHash is over the raw input, exactly as before #322", () => {
+    const sent: { kind: string; kv: number; payload: Record<string, unknown> }[] = [];
+    const sink: JournalSink = {
+      enabled: true,
+      training: false,
+      recordsProject: () => true,
+      record: (kind: string, kv: number, _ctx: string, payload: string) => void sent.push({ kind, kv, payload: JSON.parse(payload) }),
+      attachBlob: () => {
+        throw new Error("no blob");
+      },
+    } as unknown as JournalSink;
+    const ss = session();
+    const j = new AgentJournal({ diagnostics: sink, traces: { ...sink, enabled: false } as JournalSink, store: EMPTY_STORE, ids: systemIds(manualClock()), clock: manualClock() });
+    j.toolCall({ session: ss, runId: "R", callId: CALL, providerId: "p", call: builtinCall({ argv: ["item", "trim", "c1", "--end", "-1"] }) });
+    j.toolCall({ session: ss, runId: "R", callId: "01JC0000000000000000000002", providerId: "p2", call: builtinCall(undefined) });
+    // The unkeyed hashes the pre-#322 journal sent for these two inputs (JSON text of the input, `null` for none).
+    expect(sent.map((e) => [e.kind, e.payload.argsHash])).toEqual([
+      ["agent.toolCall", ARGS_HASH_TRIM],
+      ["agent.toolCall", ARGS_HASH_NONE],
+    ]);
+  });
+});
+
+const ARGS_HASH_TRIM = "blake3:97918e0cf176eed67cb06fa9bf6fc9ebba225202228d3a25f84be2074bcac023";
+const ARGS_HASH_NONE = "blake3:03f88b99c3d8073bba8948d6e762aac443b265f606cc05abd4d172f03a4def6a";

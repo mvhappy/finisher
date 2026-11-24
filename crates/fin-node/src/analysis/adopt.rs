@@ -3,8 +3,17 @@
 //! adopted when its meta parses strictly, names it, its recipe recomputes its id and the
 //! artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one);
 //! anything else under a kind's directory is deleted. A built-in kind's directory is `<kind>/`,
-//! a pack kind's `@<publisher>/<name>/<kind>/` (#313); a name at the root or at the `@` levels
-//! that is not a kind's (or its plugin id's) is left alone. Never fails the open over a leftover.
+//! a pack kind's `@<publisher>/<name>/<kind>/` (#313), `<kind>` read back by
+//! `decode_pack_kind_dir` (#460: `f_aces/` is `fAces`); a name at the root or at the `@` levels
+//! that is not a kind's (or its plugin id's) is left alone, a `<kind>` name that does not
+//! decode too (an interim build's un-encoded `fAces/` among them). Never fails the open over a
+//! leftover; a path it cannot read (not gone: `NotFound`, `ENOTDIR`, `ELOOP`) fails it as
+//! `CACHE_IO`, its rows and files kept (#510). A row-less pair is deleted only when a file is
+//! missing, is no file the cache makes (a link, not regular, hard-linked, over its cap) or fails
+//! a check; one it cannot read (permissions, `EMFILE`, `EIO`) is kept with a warning and tried
+//! again at the next open (#538). An adopted artifact's content is not validated: neither a
+//! built-in's fin-core type nor a pack kind's `artifactSchema` (#451; fin-node reads no
+//! manifest, and the artifact passed both at its commit), only its size, BLAKE3 and recipe.
 
 // The cache's own files under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -14,7 +23,9 @@ use std::io::Read;
 use std::path::Path;
 
 use fin_core::CoreError;
-use fin_core::analysis::{ArtifactKind, ArtifactRef, BuiltinArtifactKind, plugin_id_ok};
+use fin_core::analysis::{
+    ArtifactKind, ArtifactRef, BuiltinArtifactKind, decode_pack_kind_dir, plugin_id_ok,
+};
 use serde::Serialize;
 
 use super::commit::{MAX_ARTIFACT_BYTES, META_CAP, Meta};
@@ -49,7 +60,11 @@ impl Cache {
             }
         }
         for id in self.index.refs()? {
-            let present = ArtifactRef::parse(&id).is_ok_and(|r| self.present(&r));
+            // A row whose files cannot be read is not gone: the open fails, nothing changed (#510).
+            let present = match ArtifactRef::parse(&id) {
+                Ok(r) => self.present(&r)?,
+                Err(_) => false,
+            };
             if !present {
                 self.index.delete(&id)?;
                 out.dropped += 1;
@@ -66,7 +81,8 @@ impl Cache {
         Ok(out)
     }
 
-    /// `@<publisher>/`: every `<name>/<kind>/` under it that parses as a pack kind; any other
+    /// `@<publisher>/`: every `<name>/<kind>/` under it whose `<kind>` decodes
+    /// (`decode_pack_kind_dir`, canonical names only) to a pack kind of a plugin id; any other
     /// name at these two levels, and anything there that is not a directory, is left alone (as
     /// an unknown name at the root is).
     fn adopt_publisher(
@@ -82,9 +98,11 @@ impl Cache {
                 continue;
             }
             let plugin_dir = pub_dir.join(&name);
-            for (kind_name, is_dir) in list(&plugin_dir)? {
-                if let Ok(kind) = ArtifactKind::parse(&format!("{plugin}:{kind_name}")) {
-                    self.adopt_kind(kind, &plugin_dir.join(&kind_name), is_dir, now, out)?;
+            for (dir_name, is_dir) in list(&plugin_dir)? {
+                let kind = decode_pack_kind_dir(&dir_name)
+                    .and_then(|k| ArtifactKind::parse(&format!("{plugin}:{k}")).ok());
+                if let Some(kind) = kind {
+                    self.adopt_kind(kind, &plugin_dir.join(&dir_name), is_dir, now, out)?;
                 }
             }
         }
@@ -130,7 +148,8 @@ impl Cache {
                 continue;
             }
             match self.verify(&r) {
-                Some(meta) => {
+                Verdict::Valid(meta) => {
+                    let meta = *meta;
                     let entry = Entry {
                         artifact: r.clone(),
                         kind: kind.clone(),
@@ -145,47 +164,102 @@ impl Cache {
                     self.index.insert(&entry, &[])?;
                     out.adopted += 1;
                 }
-                None => {
+                Verdict::Invalid => {
                     let _ = remove_any(&self.file_of(&r));
                     let _ = remove_any(&self.meta_of(&r));
                     out.deleted += 1;
                 }
+                Verdict::Unreadable(why) => out.warnings.push(format!(
+                    "cannot read the cached artifact {r}, kept without a row: {why}"
+                )),
             }
         }
         Ok(())
     }
 
-    /// An artifact without a row: its meta parses (strictly), names it, its recipe recomputes
-    /// its id, and the artifact file has the meta's size and BLAKE3.
-    fn verify(&self, r: &ArtifactRef) -> Option<Meta> {
+    /// An artifact without a row: valid when its meta parses (strictly), names it, its recipe
+    /// recomputes its id, and the artifact file has the meta's size and BLAKE3; invalid when a
+    /// file is missing, is no cache file (`opened`) or fails one of those checks; unreadable on
+    /// any other error (#538).
+    fn verify(&self, r: &ArtifactRef) -> Verdict {
         let mut text = Vec::new();
-        fin_shm::checked_open(&self.meta_of(r), META_CAP)
-            .ok()?
-            .read_to_end(&mut text)
-            .ok()?;
-        let meta: Meta = serde_json::from_slice(&text).ok()?;
+        let meta = match opened(fin_shm::checked_open(&self.meta_of(r), META_CAP)) {
+            Ok(f) => f,
+            Err(v) => return v,
+        };
+        if let Err(e) = meta.take(META_CAP + 1).read_to_end(&mut text) {
+            return Verdict::Unreadable(e.to_string());
+        }
+        let Ok(meta) = serde_json::from_slice::<Meta>(&text) else {
+            return Verdict::Invalid;
+        };
         if meta.artifact != r.to_string() || meta.recipe.check().is_err() {
-            return None;
+            return Verdict::Invalid;
         }
         if &meta.recipe.artifact_ref(r.kind.clone()) != r || meta.bytes > MAX_ARTIFACT_BYTES {
-            return None;
+            return Verdict::Invalid;
         }
-        let file = fin_shm::checked_open(&self.file_of(r), meta.bytes).ok()?;
+        let file = match opened(fin_shm::checked_open(&self.file_of(r), meta.bytes)) {
+            Ok(f) => f,
+            Err(v) => return v,
+        };
         let mut hasher = blake3::Hasher::new();
         let mut n = 0u64;
         let mut reader = file.take(meta.bytes + 1);
         let mut buf = vec![0u8; 1 << 16];
         loop {
-            let got = reader.read(&mut buf).ok()?;
+            let got = match reader.read(&mut buf) {
+                Ok(got) => got,
+                Err(e) => return Verdict::Unreadable(e.to_string()),
+            };
             if got == 0 {
                 break;
             }
             n += got as u64;
             hasher.update(&buf[..got]);
         }
-        (n == meta.bytes && hasher.finalize().to_hex().as_str() == meta.content_blake3)
-            .then_some(meta)
+        if n == meta.bytes && hasher.finalize().to_hex().as_str() == meta.content_blake3 {
+            Verdict::Valid(Box::new(meta))
+        } else {
+            Verdict::Invalid
+        }
     }
+}
+
+/// What [`Cache::verify`] found of a pair without a row.
+enum Verdict {
+    /// Adopted.
+    Valid(Box<Meta>),
+    /// Deleted: a file is missing, is no cache file, or fails a content check.
+    Invalid,
+    /// Kept and warned about (why, without a host path): it may be readable at the next open.
+    Unreadable(String),
+}
+
+/// A `checked_open` of a pair's file: a missing file, or one the cache never makes (a link at
+/// a segment, not a regular file, hard-linked, over the cap), is [`Verdict::Invalid`] and is
+/// deleted without following a link; any other refusal (`io`, `busy`: permissions, `EMFILE`,
+/// `EIO`; `changed`: replaced while opened, as a restore running beside the open does) is
+/// [`Verdict::Unreadable`].
+fn opened(open: Result<std::fs::File, CoreError>) -> Result<std::fs::File, Verdict> {
+    open.map_err(|e| {
+        let reason = e.details["reason"].as_str().unwrap_or("");
+        if matches!(
+            reason,
+            "missing" | "link" | "notRegular" | "hardLinked" | "overCap"
+        ) {
+            return Verdict::Invalid;
+        }
+        // `details.cause` is an OS error code or an `ErrorKind`; `e.message` names the host path.
+        let cause = e.details["cause"].as_str().map(|c| match c.parse::<i32>() {
+            Ok(code) => std::io::Error::from_raw_os_error(code).to_string(),
+            Err(_) => c.to_string(),
+        });
+        Verdict::Unreadable(match cause {
+            Some(cause) => format!("{reason}: {cause}"),
+            None => reason.to_string(),
+        })
+    })
 }
 
 /// The names in `dir`, each with whether it is a real directory (links are not followed).
@@ -196,7 +270,18 @@ fn list(dir: &Path) -> Result<Vec<(String, bool)>, CoreError> {
     for e in read {
         let e =
             e.map_err(|e| cache_io("io", format!("the analysis cache could not be listed: {e}")))?;
-        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        // An unknown type is an error, never "not a folder" (that name would be removed); a
+        // name gone since the listing is skipped.
+        let is_dir = match e.file_type() {
+            Ok(t) => t.is_dir(),
+            Err(e) if super::store::gone(&e) => continue,
+            Err(e) => {
+                return Err(cache_io(
+                    "io",
+                    format!("the analysis cache could not be listed: {e}"),
+                ));
+            }
+        };
         out.push((e.file_name().to_string_lossy().into_owned(), is_dir));
     }
     out.sort();

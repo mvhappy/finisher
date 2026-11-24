@@ -53,6 +53,11 @@ fn main() {
     // MSVC's traditional one passes `__VA_ARGS__` on as one argument (C2059).
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         cfg.cflag("/Zc:preprocessor");
+        // The `cmake` crate's flags replace CMake's Release ones, `/DNDEBUG` with them, and
+        // without `NDEBUG` `svt_malloc.h` turns on `DEBUG_MEMORY_USAGE`: a 128 MiB static table
+        // (`g_mem_entry`) in every binary that links the encoder, committed at load on Windows
+        // (a worker over a 64 MiB job limit before its hello, #514), and a lock per allocation.
+        cfg.cflag("/DNDEBUG");
     }
     let dst = cfg
         .profile("Release")

@@ -184,6 +184,11 @@ pub(crate) struct ExportState {
 /// server's to export on its next open (the restart shortcut), and others wait out staleness
 /// as before.
 pub(crate) fn close(store: &mut Store, now: Instant) -> Result<ExportReport, StoreError> {
+    // A twin exports nothing and releases nothing (spec 4 §4.9.1, `crate::devices::twin`).
+    if store.shared_refusal().is_some() {
+        store.drop_shared();
+        return Ok(ExportReport::default());
+    }
     let report = export_pending(store, now, true)?;
     let flushed =
         report.error.is_none() && pending_branches(&store.conn).is_ok_and(|b| b.is_empty());
@@ -213,6 +218,20 @@ pub(crate) fn export_with<A: StoreAccess>(
     force: bool,
 ) -> Result<Option<ExportReport>, StoreError> {
     let mut report = ExportReport::default();
+    // A twin found (here, or by another project of this server id since the tick began)
+    // exports nothing: the lease is dropped first (spec 4 §4.9.1).
+    let Some(shared) = access.with(|s| {
+        let shared = s.shared_refusal().is_some();
+        if shared {
+            s.drop_shared();
+        }
+        shared
+    }) else {
+        return Ok(None);
+    };
+    if shared {
+        return Ok(Some(report));
+    }
     // Segments the chain waits for that vanished from the folder go back first (SYNC-2).
     let Some(()) = restore::restore_with(access, now)? else {
         return Ok(None);
@@ -231,8 +250,12 @@ pub(crate) fn export_with<A: StoreAccess>(
         }
         return Ok(Some(report));
     }
+    let Some(twin) = access.with(|s| s.twin_mark()) else {
+        return Ok(None);
+    };
     let swept = sweep.map(|mut t| {
-        t.sweep(&temp_dirs(&dirs_of), now, &|| fence.quick_check().is_ok());
+        let fenced = || fence.quick_check().is_ok() && !twin.marked();
+        t.sweep(&temp_dirs(&dirs_of), now, &fenced);
         t
     });
     let Some(branches) = access.with(|s| after_sweep(s, now, force, swept)) else {
@@ -379,6 +402,7 @@ fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, Stor
         dir: segments_root(&store.project_dir).join(branch),
         retry,
         fence: store.export.lease.fence(),
+        twin: store.twin_mark(),
         #[cfg(any(test, feature = "test-hooks"))]
         fail_at: store.export.fail_at,
         #[cfg(any(test, feature = "test-hooks"))]

@@ -44,7 +44,8 @@ export type ActorKind = "user" | "agent" | "plugin" | "system" | "unknown";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AdapterPick".
  */
-export type AdapterPick = "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned";
+export type AdapterPick =
+  "onlyOne" | "preferredType" | "tieBreak" | "software" | "forced" | "pinned" | "softwareFallback";
 /**
  * Where the adapter's identity came from (6D): `none` when the worker chose by [`AdapterPick`]
  * alone, `env` when `FIN_GPU_ADAPTER` named it (set by `finisherd` from the first capability
@@ -80,17 +81,12 @@ export type DecidedBy = "user" | "policy";
  */
 export type ApprovalDecision = "allow" | "deny" | "expired";
 /**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ApprovalKind".
- */
-export type ApprovalKind = "rule" | "budget" | "provider" | "plugin";
-/**
- * What runs the agent.
+ * A name from a static table (fin-core events::names), or one a newer build wrote that this build's table lacks (kept when a stored entry is read; arch D51, D39).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Harness".
+ * via the `definition` "StoredName".
  */
-export type Harness = "builtin" | "claudeCode" | "codex" | "fake" | "plugin";
+export type StoredName = string;
 /**
  * A name from code or a static table (fin-core events::names); "other" for a value not in the table.
  *
@@ -103,13 +99,6 @@ export type Name = string;
  * via the `definition` "Hashed".
  */
 export type Hashed = string;
-/**
- * The model's weights class, from the catalogue at the time (§12.7).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Weights".
- */
-export type Weights = "open" | "closed" | "unknown";
 /**
  * Large or structured content (the agent kinds): inline JSON, or a [`BlobRef`] when
  * it would not fit an entry (Decision 20).
@@ -148,6 +137,13 @@ export type FinEndpoint =
       kind: "pipe";
     };
 /**
+ * What runs the agent.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Harness".
+ */
+export type Harness = "builtin" | "claudeCode" | "codex" | "fake" | "plugin";
+/**
  * The session's mode (§6.1).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -171,13 +167,6 @@ export type Code = string;
  * via the `definition` "SignIn".
  */
 export type SignIn = "plan" | "key" | "unknown";
-/**
- * What started the session.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SessionTrigger".
- */
-export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
 /**
  * How a tool result's txIds were joined to its call (§12.3).
  *
@@ -1270,12 +1259,14 @@ export type Direction = "decode" | "encode";
  */
 export type CapLevel = "hw" | "sw" | "none";
 /**
- * The sub-project 6 batch that closes a `laterBatch` gap.
+ * The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is
+ * libvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`
+ * for entries already written.)
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Batch".
  */
-export type Batch = "6B-2" | "6C" | "6D" | "6E" | "6F" | "6G";
+export type Batch = "6C" | "6D" | "6E" | "6F" | "6G";
 /**
  * What a gap in the report is about: one closed table (`fin-codecs`' `probe/guidance.rs`
  * holds the text).
@@ -1977,7 +1968,7 @@ export type EventPayload =
     }
   | {
       kind: "agent.toolCall";
-      kv: 1;
+      kv: 2;
       payload: AgentToolCall;
     }
   | {
@@ -2688,6 +2679,13 @@ export type ListenNote =
       samples: number;
     };
 /**
+ * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Platform".
+ */
+export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "LogLevel".
  */
@@ -2713,13 +2711,6 @@ export type LookSource = "proxy" | "original";
  * via the `definition` "PluginId".
  */
 export type PluginId = string;
-/**
- * The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Platform".
- */
-export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
 /**
  * How a code plugin runs (spec §3.2). `python` and `wasm` are after v1.
  *
@@ -3093,6 +3084,13 @@ export type SandboxMechanism =
  */
 export type SandboxProfile = "agent" | "hook" | "worker" | "plugin";
 /**
+ * What started the session.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionTrigger".
+ */
+export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
+/**
  * Where an undo takes a unit's inverse from ([`UnitEntry::source`]).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3207,6 +3205,26 @@ export type WorkerScope =
        * `<serverData>/jobs/<name>`.
        */
       workerDir: string;
+    }
+  | {
+      /**
+       * `<jobDir>/helpers/<id>`; the input's `tmp` is its `tmp/`.
+       */
+      helperDir: string;
+      /**
+       * The job directory: `<serverData>/jobs/<jobId>` (cold) or
+       * `<serverData>/jobs/warm-…/jobs/<jobId>` (a warm worker's visiting job).
+       */
+      jobDir: string;
+      kind: "helper";
+      /**
+       * Its read files (under `<jobDir>/in/`), one rule per file.
+       */
+      read?: string[];
+      /**
+       * Its write and read-write files (under `<jobDir>/out/`), one rule per file.
+       */
+      write?: string[];
     };
 
 export interface FinCore {
@@ -3293,7 +3311,7 @@ export interface AgentApproval {
   approvalId: IdRef;
   by: DecidedBy;
   decision: ApprovalDecision;
-  kind: ApprovalKind;
+  kind: StoredName;
   latencyMs: number;
   provenance?: Provenance;
   sessionId: IdRef;
@@ -3307,11 +3325,11 @@ export interface AgentApproval {
  * via the `definition` "Provenance".
  */
 export interface Provenance {
-  harness: Harness;
+  harness: StoredName;
   model: Name;
   modelHash?: Hashed;
   provider: Name;
-  weights: Weights;
+  weights: StoredName;
 }
 /**
  * Large content, stored as a blob (Decision 20): its content address, its length and its
@@ -3382,7 +3400,7 @@ export interface AgentInput {
  * via the `definition` "AgentSession".
  */
 export interface AgentSession {
-  harness: Harness;
+  harness: StoredName;
   mode: AgentMode;
   model: Name;
   modelHash?: Hashed;
@@ -3394,8 +3412,8 @@ export interface AgentSession {
   sessionId: IdRef;
   signIn?: SignIn;
   totals?: SessionTotals;
-  trigger: SessionTrigger;
-  weights: Weights;
+  trigger: StoredName;
+  weights: StoredName;
 }
 /**
  * A session's totals at `ended`.
@@ -3413,8 +3431,8 @@ export interface SessionTotals {
   wallS: number;
 }
 /**
- * `agent.toolCall`: the agent called a tool. `callId` is the `FIN_CALL` its `fin` run
- * carries; `command` names the `fin` command when the tool ran `fin`.
+ * `agent.toolCall` (v2): the agent called a tool. `callId` is the `FIN_CALL` its `fin` run
+ * carries.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AgentToolCall".
@@ -3423,9 +3441,10 @@ export interface AgentToolCall {
   args?: Body;
   argsHash: Hashed;
   callId: IdRef;
-  command?: Name;
+  commands?: StoredName[];
+  opaque?: boolean;
   provenance?: Provenance;
-  tool: Name;
+  tool: StoredName;
   turnId: IdRef;
 }
 /**
@@ -3465,7 +3484,7 @@ export interface AgentTurn {
   capture: Capture;
   costBasis: CostBasis;
   costMicros?: number;
-  harness: Harness;
+  harness: StoredName;
   inputTokens: number;
   latencyMs: number;
   messagesDelta?: Body;
@@ -3488,7 +3507,7 @@ export interface AgentTurn {
   turnId: IdRef;
   upstream?: Name;
   upstreamHash?: Hashed;
-  weights: Weights;
+  weights: StoredName;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3799,6 +3818,7 @@ export interface AnalyzerContribution {
    * The kind of artifact it makes (one per job in 8C).
    */
   artifact: ArtifactKind;
+  artifactSchema?: SchemaSubset;
   /**
    * The params' defaults: an object of values of `params` (its `required` aside). The host
    * merges a request over them (`resolveAnalyzerParams`) and hashes the resolved values.
@@ -3810,7 +3830,9 @@ export interface AnalyzerContribution {
   id: string;
   inputs: AnalyzerInputs;
   /**
-   * The version of that kind's format it writes (the transcript is kv 1).
+   * The version of that kind's format it writes (the transcript is kv 1). For a pack's kind,
+   * the version of its `artifactSchema`: every analyzer of the manifest making the kind
+   * declares the same.
    */
   kv: number;
   /**
@@ -5849,14 +5871,15 @@ export interface Fonts {
   };
 }
 /**
- * A caption style: a built-in preset (`preset:<name>`, `fin_core::captions::presets`) or a
- * project style (`st<n>`, made by `style.add`). Lengths are px at the timeline resolution.
+ * A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in
+ * `fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths
+ * are px at the timeline resolution.
  *
  * - `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision
  *   29) and how lines are set;
  * - `stroke`, `background` and `highlight` (the spoken word's colour) are optional;
- * - `position` places the block inside the safe zone `safeZone` (a name from
- *   `fin_core::captions::safe_zones`);
+ * - `position` places the block inside the safe zone `safeZone` (a v1 name, read from
+ *   `fin_core::captions::frozen_v1::zones`);
  * - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
  *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
  * - `animation` (schema 7) is the words' animation preset; absent is `none`.
@@ -6113,10 +6136,13 @@ export interface ParamSegment {
 }
 /**
  * One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the
- * timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order. An
+ * timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with
+ * the pieces of the item's whole evaluation: where the range clips the item, the first may
+ * start before `from` and the last end after `to` (read them only within the span). An
  * item of a nested timeline lists the nested items it sounds through in `via`, outermost
  * first (its `item` and `track` are its own, on the nested timeline). `effects` are its
- * enabled effects with their numbers as segments over the same span.
+ * enabled effects with their numbers as segments over `[from, to)`, or over
+ * `[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioItem".
@@ -6984,6 +7010,29 @@ export interface CommandRun {
    * rebuild that reaches `rev` again in a newer history is never served from an older one.
    */
   snapshot?: string;
+}
+/**
+ * `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
+ * true`) whose txId is already committed `deduped: true`: the answer is that commit, not a
+ * plan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).
+ * Absent otherwise, so a commit's answer is the bare `CommittedTx`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommitAnswer".
+ */
+export interface CommitAnswer {
+  bindings: {
+    [k: string]: string;
+  };
+  deduped?: boolean;
+  diff: Diff;
+  /**
+   * The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a
+   * link would double the size of every `CommittedTx`.
+   */
+  link?: Link;
+  rev: number;
+  tx: Tx;
 }
 /**
  * What one compaction run did (serialised camelCase; `waiting` and `abandoned` as
@@ -8553,7 +8602,8 @@ export interface FormatTemplate {
    */
   name: string;
   /**
-   * A caption safe-zone preset (`fin_core::captions::safe_zones`).
+   * A caption safe-zone name: a pack template's from the catalogue
+   * (`fin_core::captions::presets::safe_zones`), a first-party one a frozen v1 zone.
    */
   safeZone?: string;
   /**
@@ -9233,20 +9283,22 @@ export interface HookInput {
   toolchains?: string[];
 }
 /**
- * The project an event belongs to.
+ * The project an event belongs to, as a command hook reads it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookProject".
  */
 export interface HookProject {
   /**
-   * The project folder (read-only to the hook).
+   * The project folder (read-only to the hook). The host always sends it to a command hook
+   * (one whose project is not open on the server does not run); never to a plugin
+   * ([`PluginHookProject`]).
    */
-  dir: string;
+  dir?: string;
   id: string;
 }
 /**
- * What a hook reads: one JSON line on stdin, then EOF (Decision 9).
+ * What a command hook reads: one JSON line on stdin, then EOF (Decision 9).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookRequest".
@@ -9299,7 +9351,43 @@ export interface HookSession {
  */
 export interface HookRun {
   handler: string;
-  request: HookRequest;
+  request: PluginHookRequest;
+}
+/**
+ * What a plugin handler reads (a [`HookRun`]'s request): [`HookRequest`] whose project is a
+ * [`PluginHookProject`], without the folder (#439).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHookRequest".
+ */
+export interface PluginHookRequest {
+  event: HookEvent;
+  /**
+   * The event's payload (over the job envelope's limit: `{payloadOmitted: true, bytes}`).
+   */
+  payload: unknown;
+  /**
+   * As [`HookRequest::project`], without its folder.
+   */
+  project?: PluginHookProject;
+  /**
+   * As [`HookRequest::session`].
+   */
+  session?: HookSession;
+  /**
+   * [`HOOK_PROTOCOL_VERSION`].
+   */
+  v: number;
+}
+/**
+ * The project an event belongs to, as a plugin handler reads it: its id, never its folder
+ * (#439). An older host's `dir` is ignored.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHookProject".
+ */
+export interface PluginHookProject {
+  id: string;
 }
 /**
  * `start`: the job, its limits, its mapped files, its helpers and directories.
@@ -10455,11 +10543,32 @@ export interface Listing {
   kind: PluginKind;
   latest: string;
   license: string;
+  /**
+   * Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);
+   * absent when it would not. A listing may carry both marks.
+   */
+  platformExcluded?: PlatformExcluded;
   registryId: string;
   /**
    * Versions offered to new installs (not yanked), oldest first.
    */
   versions: string[];
+}
+/**
+ * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PlatformExcluded".
+ */
+export interface PlatformExcluded {
+  /**
+   * This host's platform.
+   */
+  platform: Platform;
+  /**
+   * The package's platforms, sorted by spelling, once each.
+   */
+  platforms: Platform[];
 }
 /**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never
@@ -12472,7 +12581,7 @@ export interface RebuildReport {
    */
   problem?: string | null;
   /**
-   * `missing`, `corrupt` or `manual`.
+   * `missing`, `corrupt`, `manual` or `seedDiffers`.
    */
   reason: string;
   /**
@@ -13142,7 +13251,24 @@ export interface SvgCheckParams {
    * The BLAKE3 (hex) of the whole input, as the host staged it.
    */
   blake3: string;
+  /**
+   * The faces the text is converted with, each font file in [`svg_check_font`] (the job's
+   * grant): the check refuses (`JOB_INPUT_INVALID`) a file missing or not of its SHA-256,
+   * never converting with fewer. None: text lays out nothing. Part of the verdict's key.
+   */
+  faces?: SvgFace[];
   fingerprint: string;
+}
+/**
+ * A face an SVG's text is converted with: a pinned font file, by its SHA-256 (64 lowercase hex
+ * digits), and the face's index in it. Lists of faces are sorted and without duplicates.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgFace".
+ */
+export interface SvgFace {
+  face: number;
+  sha256: string;
 }
 /**
  * What a passing check answers.
@@ -13155,6 +13281,11 @@ export interface SvgCheckResult {
    * BLAKE3 of the bytes checked (hex): a look draws only these bytes.
    */
   blake3: string;
+  /**
+   * The faces the text was converted with (the params', sorted): what a look's listing of
+   * this pass names ([`SvgChecked::faces`]).
+   */
+  faces?: SvgFace[];
   fingerprint: string;
   /**
    * The font families usvg asked for (`svgFonts`), sorted.
@@ -13188,11 +13319,39 @@ export interface SvgCheckResult {
  */
 export interface SvgChecked {
   blake3: string;
+  /**
+   * The faces the check converted with ([`SvgCheckResult::faces`]): the look converts with
+   * those of them the project pins, never another (a pinned family whose faces are not here
+   * draws nothing, a part skip `LAYER_UNAVAILABLE {reason: svgUnchecked, why: otherFaces}`, or
+   * `facesRefused` / `faceMissing`, not retryable: `fin-workers`' `media/svgs.rs`).
+   */
+  faces?: SvgFace[];
+  /**
+   * The faces whose check of these bytes was refused and kept (`SVG_UNSAFE`, `SVG_INVALID`):
+   * a pinned family of one of them draws nothing, a part skip `LAYER_UNAVAILABLE {reason:
+   * svgUnchecked, why: facesRefused}` that a retry meets again (no check of them starts).
+   */
+  facesRefused?: SvgFacesRefused;
   fingerprint: string;
   /**
    * The raster the check drew: a look's raster is at most this on each axis.
    */
   raster: Size;
+}
+/**
+ * A kept refusal of a faced check ([`SvgChecked::faces_refused`]): the faces it named, and the
+ * refusal's code and `details.reason`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SvgFacesRefused".
+ */
+export interface SvgFacesRefused {
+  /**
+   * `SVG_UNSAFE` or `SVG_INVALID`.
+   */
+  code: string;
+  faces: SvgFace[];
+  reason?: string;
 }
 /**
  * `in/svg-checks.json` of a `media.look`: the passing checks of the manifest's SVG assets.

@@ -72,6 +72,7 @@ pub fn worker_in(
             (vec![i.tmp.clone(), job_dir.join("out")], read)
         }
         WorkerScope::Warm { library_roots, .. } => (vec![i.tmp.clone()], library_roots.clone()),
+        WorkerScope::Helper { .. } => return Err(plan::HELPER_NOT_MAPPED.into()),
     };
     let groups = vec![
         group(write, &own, MODIFY, Scope::Owner),

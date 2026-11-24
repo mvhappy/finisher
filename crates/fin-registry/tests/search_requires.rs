@@ -8,14 +8,14 @@ mod support;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use fin_plugin_api::{FeatureId, Manifest, PluginId, host_api, host_features};
+use fin_plugin_api::{FeatureId, Manifest, Platform, PluginId, host_api, host_features};
 use fin_registry::editor::SigningKey;
 use fin_registry::registry::{Registry, RegistryConfig, RootSource};
 use fin_registry::search::{HostCaps, Listing, SearchQuery};
 use fin_registry::target::{TargetCustom, custom_for};
 use fin_registry::tuf::sha256_hex;
 use serde_json::{Map, Value, json};
-use support::plans::{Fx, content, default_files};
+use support::plans::{Fx, code, content, default_files};
 use support::tuf::Reg;
 
 fn ids(list: &[&str]) -> Vec<FeatureId> {
@@ -26,6 +26,8 @@ fn this_host() -> HostCaps {
     HostCaps {
         features: host_features(),
         host_api: host_api(),
+        // As the plan's validation context (`support::plans::ctx`).
+        platform: Some(Platform::LinuxX64),
     }
 }
 
@@ -222,6 +224,7 @@ fn search_marks_what_this_host_would_refuse() {
             .into_iter()
             .collect::<BTreeSet<_>>(),
         host_api: semver::Version::new(1, 2, 0),
+        platform: None,
     };
     let older = reg.search(&SearchQuery::default(), &old);
     assert_eq!(
@@ -383,5 +386,75 @@ fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
             r.clock.as_ref()
         )
         .is_ok()
+    );
+}
+
+/// A code plugin for `platforms` (each with an exec), as the plan's fixture builds it.
+fn native(platforms: &[&str]) -> Value {
+    let mut m = code("@acme/tool", "1.0.0", json!([]));
+    m["platforms"] = json!(platforms);
+    let exec: Map<String, Value> = platforms
+        .iter()
+        .map(|p| ((*p).to_string(), json!("bin/tool")))
+        .collect();
+    m["runtime"] = json!({ "type": "native", "exec": exec });
+    m
+}
+
+#[test]
+fn search_marks_a_platform_the_plan_refuses_with_its_details() {
+    // Parity (#481): the listing's `platformExcluded` is the plan's `PLUGIN_PLATFORM` details,
+    // though the signed list is in another order than the manifest's.
+    let fx = Fx::new();
+    let t = fx.target(&native(&["win32-x64", "darwin-arm64"]), &default_files());
+    let mut custom = t.custom.to_map();
+    // `forge` names each target; the fixture's id would rename it.
+    custom.remove("id");
+    let e = fx.plan_target(t).unwrap_err();
+    assert_eq!(e.code, "PLUGIN_PLATFORM");
+    assert_eq!(
+        Value::Object(e.details.clone()),
+        json!({ "platforms": ["darwin-arm64", "win32-x64"], "platform": "linux-x64" })
+    );
+    custom.insert("platforms".into(), json!(["darwin-arm64", "win32-x64"]));
+    let (mut r, acme) = with_legacy();
+    forge(
+        &mut r,
+        &acme,
+        "tool",
+        "1.0.0",
+        Value::Object(custom.clone()),
+    );
+    // A platform it lists, and a content pack whatever it lists: no mark.
+    let mut fits = custom.clone();
+    fits.insert("platforms".into(), json!(["linux-x64", "win32-x64"]));
+    forge(&mut r, &acme, "fits", "1.0.0", Value::Object(fits));
+    let mut pack = custom;
+    pack.insert("kind".into(), json!("content"));
+    forge(&mut r, &acme, "pack", "1.0.0", Value::Object(pack));
+    let reg = added(&r);
+    let all = reg.search(&SearchQuery::default(), &this_host());
+    let tool = by_id(&all, "@acme/tool");
+    assert_eq!(
+        serde_json::to_value(tool.platform_excluded.as_ref().unwrap()).unwrap(),
+        Value::Object(e.details.clone())
+    );
+    assert!(tool.incompatible.is_none());
+    assert!(by_id(&all, "@acme/fits").platform_excluded.is_none());
+    assert!(by_id(&all, "@acme/pack").platform_excluded.is_none());
+    // The JSON a client reads.
+    assert_eq!(
+        serde_json::to_value(tool).unwrap()["platformExcluded"],
+        Value::Object(e.details)
+    );
+    // A host whose platform is unknown marks nothing.
+    let unknown = HostCaps {
+        platform: None,
+        ..this_host()
+    };
+    assert!(
+        by_id(&reg.search(&SearchQuery::default(), &unknown), "@acme/tool")
+            .platform_excluded
+            .is_none()
     );
 }

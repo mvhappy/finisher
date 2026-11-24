@@ -190,9 +190,6 @@ fn model_path_has_no_dir() {
 const PATH_PROPS: &[&str] = &["dir", "dirs", "lib"];
 /// The types whose `path` is relative to a handle.
 const PATH_OK: &[&str] = &["FileRef", "PluginFile"];
-/// `HookProject.dir` reaches `plugin.hook` jobs as an absolute project path; escalated to the
-/// owner (issue #439), the one named exception until it is decided.
-const EXCEPTIONS: &[(&str, &str)] = &[("HookProject", "dir")];
 
 /// Every `(definition, property)` pair of `defs` that names a host path.
 fn path_props(defs: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
@@ -203,7 +200,7 @@ fn path_props(defs: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
                     for name in props.keys() {
                         let bad = PATH_PROPS.contains(&name.as_str())
                             || (name == "path" && !PATH_OK.contains(&def));
-                        if bad && !EXCEPTIONS.contains(&(def, name.as_str())) {
+                        if bad {
                             out.push((def.to_owned(), name.clone()));
                         }
                     }
@@ -265,14 +262,28 @@ fn no_plugin_facing_type_carries_a_host_path() {
         "PluginContext",
         "ModelPath",
         "AnalyzeRun",
-        "HookProject",
+        "PluginHookRequest",
+        "PluginHookProject",
         "FileRef",
     ] {
         assert!(defs.contains_key(t), "{t} is walked");
     }
+    // No exception (owner decision 2026-11-23, #439): a `plugin.hook` job's request is the
+    // plugin type, and the command hooks' `HookRequest`/`HookProject` (with `dir`) are not
+    // plugin-facing.
     assert_eq!(path_props(&defs), Vec::<(String, String)>::new());
-    // The exception still exists; once #439 drops `HookProject.dir`, drop it from EXCEPTIONS.
-    assert!(defs["HookProject"]["properties"].get("dir").is_some());
+    for t in ["HookRequest", "HookProject"] {
+        assert!(
+            !defs.contains_key(t),
+            "{t} is a command hook's, not a plugin's"
+        );
+    }
+    let props: Vec<&String> = defs["PluginHookProject"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(props, ["id"]);
     // The walk itself finds what it looks for.
     let mut planted = defs.clone();
     planted.insert(

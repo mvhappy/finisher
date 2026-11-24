@@ -272,6 +272,10 @@ impl Store {
         let fenced = if dry_run {
             None
         } else {
+            // A twin answers `SERVER_ID_SHARED`, not the lease it released (spec 4 §4.9.1).
+            if let Some(e) = self.shared_refusal() {
+                return Err(e);
+            }
             if let Some(reason) = self.read_only() {
                 return Err(crate::import::read_only_error(&self.project_id, reason));
             }
@@ -352,10 +356,23 @@ impl Store {
         }
         // Held through the commit: a credential ended meanwhile waits for it (`crate::guard`).
         let _live = crate::guard::live_credential(&self.guard)?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(f) = self.before_commit.take() {
+            f();
+        }
         txn.commit()?;
         self.heads.get_mut().extend(staged);
         self.write_outcome = Some(WriteOutcome::Written);
         Ok(Some(out))
+    }
+}
+
+impl Store {
+    /// Test hook: the next write runs `f` once it holds its credential's read lock, just
+    /// before the SQLite commit (a write in flight, `crate::guard`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn before_next_commit_for_test(&mut self, f: impl FnOnce() + Send + 'static) {
+        self.before_commit = Some(Box::new(f));
     }
 }
 

@@ -13,6 +13,9 @@ import { AgentStore, SERVER_RESTART } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { credentialPath } from "../src/agent/credentials.ts";
 import { FinTool, makeRuntime, META, PEOPLE, TEST_PRICING } from "./support/runtime-doubles.ts";
+import type { ModelClient } from "../src/agent/builtin/compat.ts";
+import type { ModelRequest } from "../src/agent/builtin/request.ts";
+import { type GrantAudit, LocalModelGateway } from "../src/secrets/gateway.ts";
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 let dir: string;
@@ -613,5 +616,29 @@ describe("agent runtime", () => {
     expect(tool.calls.map((c) => (c.input as { argv: string[] }).argv[0])).toEqual(["log"]);
     expect(readdirSync(commits)).toEqual([trim.callId]);
     expect(store.nodes(id).filter((n) => n.kind === "toolResult" && n.callId === trim.callId).map((n) => payload(n).code)).toEqual(["SESSION_INTERRUPTED"]);
+  });
+
+  test("model_grants_forgotten_at_the_end_only (#399): a resume is not audited again, an end leaves no entry", async () => {
+    const audit: GrantAudit[] = [];
+    // A local client that only sends: each request is a use (`onSend`), audited once per session.
+    const sends: ModelClient = { preset: "local", warnings: [], wireBody: () => ({}), stream: async function* (_req, _key, _signal, onSend) { onSend?.(); } };
+    const gateway = new LocalModelGateway(undefined, { isRunning: () => true }, { record: (g) => audit.push(g) }, clock, () => sends);
+    const use = async (sessionId: string) => {
+      for await (const _ of gateway.client({ projectId: "P1", sessionId, preset: "local" }).stream({} as ModelRequest));
+    };
+    const h = harness(FakeAdapter([fixture("simple"), fixture("simple")]), { gateway });
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+    await until(idle(session.id), "idle");
+    await use(session.id);
+    await run(h.runtime.interrupt(session.id, PEOPLE));
+    await run(h.runtime.resume(session.id, PEOPLE, "again"));
+    await until(idle(session.id), "idle after resume");
+    await use(session.id);
+    expect(audit.map((g) => g.sessionId)).toEqual([session.id]);
+    await run(h.runtime.end(session.id, PEOPLE));
+    // Nothing of it is kept: a use with its id is a first use again.
+    await use(session.id);
+    expect(audit.map((g) => g.sessionId)).toEqual([session.id, session.id]);
   });
 });

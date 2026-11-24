@@ -9,7 +9,7 @@
 //   `remember` on it is refused `notRememberable`.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Approval, FinError, Node, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -22,6 +22,7 @@ import { HARNESS_POLICY, ProviderRequests, type RequestContext, type RequestEven
 import type { RuleSource } from "../src/agent/rules.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { cardPath } from "./support/card-path.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
 
 const KEY = Buffer.alloc(32, 7);
@@ -159,7 +160,7 @@ describe("the harness policy (AM-0 carriers)", () => {
       const { c, answers } = ctx(harness);
       await r.handle(c, req("Read", { file_path: "/data/x" }));
       expect(answers, harness).toEqual([]);
-      expect(subjects, harness).toEqual([expect.objectContaining({ command: "tool:Read(/data/x)", rule: "harness.ask", layer: "local" })]);
+      expect(subjects, harness).toEqual([expect.objectContaining({ command: `tool:Read(${cardPath(resolve("/data/x"))})`, rule: "harness.ask", layer: "local" })]);
       expect(r.waiting, harness).toBe(1);
     }
   });

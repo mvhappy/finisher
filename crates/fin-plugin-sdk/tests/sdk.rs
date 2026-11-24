@@ -134,7 +134,8 @@ impl Plugin for HookPlugin {
 
     fn hook(&mut self, host: &Host, call: HookCall) -> Result<HookReply, PluginError> {
         self.seen.push(call.handler.clone());
-        let req = &call.request;
+        // The exported `HookRequest` is the plugin's request, which has no project folder (#439).
+        let req: &fin_plugin_sdk::fin_plugin_api::protocol::PluginHookRequest = &call.request;
         match call.handler.as_str() {
             "guard" => Ok(match req.payload["command"].as_str() {
                 Some("history.delete") => HookReply::Block {
@@ -150,6 +151,9 @@ impl Plugin for HookPlugin {
             }),
             "view" => Ok(HookReply::Context {
                 text: host.view(None)?,
+            }),
+            "where" => Ok(HookReply::Context {
+                text: serde_json::to_string(&req.project).unwrap(),
             }),
             _ => Err(call.unknown()),
         }
@@ -174,7 +178,7 @@ fn request(event: &str, payload: Value) -> Value {
     json!({
         "event": event, "v": 1,
         "session": { "id": "s1", "role": "editor", "mode": "plan", "harness": "builtin" },
-        "project": { "id": "p1", "dir": "/projects/p1" },
+        "project": { "id": "p1" },
         "payload": payload
     })
 }
@@ -907,6 +911,21 @@ fn hook_handler_round_trip() {
     assert_eq!(
         result(m),
         json!({ "reply": "context", "text": "timeline: 2 items" })
+    );
+    assert_eq!(host.recv(), WorkerMsg::Ready {});
+    // The handler reads the project without a folder (#439); an older host's `dir` is ignored.
+    host.send(&hook("j2a", "where", request("PreCommand", json!({}))));
+    assert_eq!(
+        result(host.recv()),
+        json!({ "reply": "context", "text": r#"{"id":"p1"}"# })
+    );
+    assert_eq!(host.recv(), WorkerMsg::Ready {});
+    let mut old = request("PreCommand", json!({}));
+    old["project"]["dir"] = json!("/projects/p1");
+    host.send(&hook("j2b", "where", old));
+    assert_eq!(
+        result(host.recv()),
+        json!({ "reply": "context", "text": r#"{"id":"p1"}"# })
     );
     assert_eq!(host.recv(), WorkerMsg::Ready {});
     // A request without session or project (a server-scoped event) decodes.

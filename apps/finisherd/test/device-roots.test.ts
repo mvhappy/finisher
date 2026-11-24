@@ -14,6 +14,7 @@ import { defaultProjectRoots, readServerSettings } from "../src/net/server-setti
 import { pairDevice, type TestDevice } from "./support/device.ts";
 import { connectProved, type NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";
 import type { WsClient } from "./support/ws-client.ts";
+import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 
 let tmp: string;
 let roots: string;
@@ -95,7 +96,7 @@ describe("a device's roots over a server", () => {
     // Read and refused for what it is, not where it is.
     expect(codeOf(await exitOf(ws, "asset.probe", { projectId, path: join(dir, "note.txt") }))).toBe("UNSUPPORTED_CONTAINER");
     // A symlink inside the open folder to a file outside every root.
-    symlinkSync(join(tmp, "outside.txt"), join(dir, "alias.txt"));
+    symlinkOrSkip(join(tmp, "outside.txt"), join(dir, "alias.txt"), false);
     expect(codeOf(await exitOf(ws, "asset.probe", { projectId, path: join(dir, "alias.txt") }))).toBe("PATH_NOT_ALLOWED");
     expect(codeOf(await exitOf(ws, "asset.probe", { projectId, path: join(tmp, "outside.txt") }))).toBe("PATH_NOT_ALLOWED");
     expect(codeOf(await exitOf(ws, "project.recover", { projectId, importDir: join(tmp, "Elsewhere") }))).toBe("PATH_NOT_ALLOWED");
@@ -141,7 +142,7 @@ describe("a device's roots over a server", () => {
     renameSync(join(tmp, "Closed"), join(tmp, "Closed-moved"));
     expect(codeOf(await exitOf(ws, "project.open", { projectId: outside }))).toBe("PATH_NOT_ALLOWED");
     // A link in its place: refused as the recorded folder, never as where the link leads.
-    symlinkSync(join(tmp, "Closed-moved"), join(tmp, "Closed"));
+    symlinkSync(join(tmp, "Closed-moved"), join(tmp, "Closed"), DIR_LINK);
     const linked = await exitOf(ws, "project.open", { projectId: outside });
     expect(codeOf(linked)).toBe("PATH_NOT_ALLOWED");
     expect(JSON.stringify(linked)).not.toContain("Closed-moved");
@@ -150,7 +151,7 @@ describe("a device's roots over a server", () => {
   test("symlink_out_of_root_refused (canonical paths)", async () => {
     const { ws } = await deviceWs();
     mkdirSync(join(tmp, "Target"));
-    symlinkSync(join(tmp, "Target"), join(roots, "link"));
+    symlinkSync(join(tmp, "Target"), join(roots, "link"), DIR_LINK);
     expect(codeOf(await exitOf(ws, "project.create", { dir: join(roots, "link", "P"), name: "P", rate: "30" }))).toBe("PATH_NOT_ALLOWED");
   });
 
@@ -198,7 +199,7 @@ describe("rootsOf (units)", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-roots-")));
     try {
       mkdirSync(join(dir, "real"));
-      symlinkSync(join(dir, "real"), join(dir, "alias"));
+      symlinkSync(join(dir, "real"), join(dir, "alias"), DIR_LINK);
       const got = await Effect.runPromise(rootsOf(principal("device", "*"), deps({ allowedRoots: () => Effect.succeed([join(dir, "alias"), join(dir, "gone")]) })));
       expect(got).toEqual([join(dir, "real")]);
       expect(await Effect.runPromise(rootsOf(principal("device", "*"), deps()))).toEqual([]);

@@ -101,7 +101,7 @@ fn lexical<'a>(parts: impl Iterator<Item = Component<'a>>) -> PathBuf {
 }
 
 /// Windows `canonicalize` answers `\\?\C:\…` / `\\?\UNC\…`: back to `C:\…` / `\\server\…`.
-fn strip_verbatim(path: PathBuf) -> PathBuf {
+pub(crate) fn strip_verbatim(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         let text = path.to_string_lossy();
@@ -124,6 +124,34 @@ pub fn resolve_checked_str(path: &str) -> Result<PathBuf, CoreError> {
 
 pub fn resolve_str(path: &str) -> PathBuf {
     resolve(Path::new(path))
+}
+
+/// The file a path names, as a keyed write hashes it into `argsHash` (sub-project 4 §3.11,
+/// #610, #622): the path [`resolve`]d, then its deepest existing ancestor canonical (symlinks
+/// resolved; on Windows without the `\\?\` prefix) with the missing names below it as given.
+/// While the file exists that is its canonical path; once it is gone, still the same path, as
+/// long as the folders leading to it are unchanged. Two limits (a retry then gets
+/// IDEM_KEY_REUSED, failing safe): a leaf that is itself a symlink names its target while
+/// both exist, and `<folder>/<link name>` once either is gone; on a case-insensitive file
+/// system (macOS, Windows) an existing leaf takes its on-disk spelling (case; Windows 8.3 short
+/// names expanded; macOS NFC/NFD), a missing one keeps the typed name, so `clips/a.mp4` for
+/// `Clips/A.MP4` hashes differently once the file is gone.
+pub fn named_file(path: &str) -> PathBuf {
+    let abs = resolve_str(path);
+    let mut base = abs.as_path();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(base) {
+            let real = strip_verbatim(real);
+            return match abs.strip_prefix(base) {
+                Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
+                _ => real,
+            };
+        }
+        match base.parent() {
+            Some(up) => base = up,
+            None => return abs,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -204,6 +232,52 @@ mod tests {
         assert_eq!(e.code, "USAGE");
         // `resolve` falls back to removing `..` as written.
         assert_eq!(resolve(&real.join("file/../x")), real.join("x"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_named_file_keeps_its_canonical_folder_once_it_is_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(real.join("d")).unwrap();
+        std::os::unix::fs::symlink(real.join("d"), real.join("link")).unwrap();
+        let named = |p: &str| named_file(&real.join(p).display().to_string());
+        // Existing: canonical, as `canonicalize` answers.
+        std::fs::write(real.join("d/a.mp4"), b"x").unwrap();
+        assert_eq!(named("link/a.mp4"), real.join("d/a.mp4"));
+        let existing = real.join("link/a.mp4");
+        assert_eq!(
+            named_file(&existing.display().to_string()),
+            std::fs::canonicalize(&existing).unwrap()
+        );
+        // Gone: the same path, its folder still resolved through the symlink.
+        std::fs::remove_file(real.join("d/a.mp4")).unwrap();
+        assert_eq!(named("link/a.mp4"), real.join("d/a.mp4"));
+        // A chain of missing folders is kept as written below the deepest existing one.
+        assert_eq!(named("link/n1/n2/a.mp4"), real.join("d/n1/n2/a.mp4"));
+        // `..` is resolved first (`resolve`): through the symlink before it, and lexically
+        // after the deepest existing folder, where it cancels a missing name.
+        assert_eq!(named("link/../d/a.mp4"), real.join("d/a.mp4"));
+        assert_eq!(named("link/missing/../b.mp4"), real.join("d/b.mp4"));
+        assert_eq!(named("missing/../b.mp4"), real.join("b.mp4"));
+        // An existing folder is named without a trailing separator.
+        assert_eq!(named("link"), real.join("d"));
+    }
+
+    /// A leaf that is itself a symlink names its target while both exist, and the link's own
+    /// path once it dangles (a documented limit of [`named_file`], #622): pinned so a change is
+    /// deliberate.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_leaf_symlink_hashes_its_own_path_once_it_dangles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap();
+        std::fs::write(real.join("target.mp4"), b"x").unwrap();
+        std::os::unix::fs::symlink(real.join("target.mp4"), real.join("leaf.mp4")).unwrap();
+        let leaf = real.join("leaf.mp4").display().to_string();
+        assert_eq!(named_file(&leaf), real.join("target.mp4"));
+        std::fs::remove_file(real.join("target.mp4")).unwrap();
+        assert_eq!(named_file(&leaf), real.join("leaf.mp4"));
     }
 
     #[test]

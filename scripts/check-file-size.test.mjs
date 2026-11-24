@@ -68,3 +68,16 @@ test("the vendored cros-codecs copy is upstream's code, not ours: exempt (6B-2 T
   assert.match(r.out, /crates\/a\/src\/codec\/av1\/parser\.rs: 601 lines/);
   assert.doesNotMatch(r.out, /third_party/);
 });
+
+test("hand-written C under crates/ is capped; libvpx's generated config and third_party/ are not (6B-2 Task 9)", () => {
+  const r = gate(fixtureRoot({
+    "crates/a/shim/big.c": lines(601),
+    "crates/fin-vpx-sys/shim/fin_vpx.h": lines(601),
+    "crates/fin-vpx-sys/config/x86_64-unknown-linux-gnu/vpx_dsp_rtcd.h": lines(953),
+    "third_party/libvpx/vp9/x.c": lines(900),
+  }));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /crates\/a\/shim\/big\.c: 601 lines/);
+  assert.match(r.out, /crates\/fin-vpx-sys\/shim\/fin_vpx\.h: 601 lines/);
+  assert.doesNotMatch(r.out, /config|third_party/);
+});

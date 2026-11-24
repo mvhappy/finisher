@@ -21,31 +21,33 @@
 //
 // **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
 // `agent.session.start` (never for a resumed session), with a CLI's sign-in read from the run's
-// server just then (`agent.providers`), `afterSession` after the result of every
-// session that started, and after a refused start (the guard counted it: its stop rules apply as
-// to a session that ended infra, so a signed-out CLI stops); either may stop the CLI or the run.
-// Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
-// (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
+// server just then (`agent.providers`), `afterSession` after the result of every session that
+// started, and after a refused start or a crash during the start (the guard counted it: its stop
+// rules apply as to a session that ended infra, so a signed-out CLI stops); either may stop the
+// CLI or the run. Infra before the start (setup, a crash) never reaches `afterSession`.
+// `pnpm eval run|resume` (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the
+// driver's own tests.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
+import { finSuffix } from "./eval-tag.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
-import { checkSignIn, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
+import { checkSignIn, GuardError, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
 import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
-import { type AgentCli, type EvalServer, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
+import { type AgentCli, type EvalServer, armNoChildren, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
+import { listSessions } from "./session-list.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
 import { resolveTask, usesTag } from "./tag.ts";
 
 /**
- * Task 6: the server takes `eval {runId, taskId, variant}` on `agent.session.start` (and records
- * `trigger: eval`) once Task 6 lands; until then the start payload must not carry it (the
- * contract refuses unknown keys). Task 6: set this to true and assert the tag in the driver test.
+ * The server takes `eval {runId, taskId, variant}` on `agent.session.start` and records the
+ * session with `trigger: eval` (Task 6, Decision 12), so every eval session is tagged.
  */
-export const EVAL_TAG_SUPPORTED = false;
+export const EVAL_TAG_SUPPORTED = true;
 
 /** What the server can do that a task may need (`needs`); unmet needs skip the task. Task 12 adds `8C`. */
 export const MET_NEEDS: ReadonlySet<string> = new Set<string>();
@@ -183,7 +185,7 @@ class Driver {
     this.resultsFile = join(o.runDir, "runs.jsonl");
     this.guard = o.guard ?? NO_GUARD;
     this.log = o.log ?? (() => {});
-    const tag = o.finBlake3 === undefined ? "" : `+fin=${o.finBlake3.slice(0, 12)}`;
+    const tag = o.finBlake3 === undefined ? "" : finSuffix(o.finBlake3);
     this.plans = o.tasks.flatMap((t) => o.harnesses.map((h) => ({ h, t, variant: `${h.variant}${tag}` })));
   }
 
@@ -263,6 +265,7 @@ class Driver {
     if (this.server === undefined) {
       const attached = await attachServer(this.dataDir);
       if (attached !== undefined) {
+        armNoChildren(this.dataDir); // an older runner's server may have none (#464)
         this.server = attached;
         this.boot = { queue: undefined, scripts: [], opens: 0 };
         for (const h of this.o.harnesses) await h.afterStart?.(attached);
@@ -389,11 +392,12 @@ class Driver {
     const pDir = resolvePortable(stored, this.o.runDir);
     let sessionId = state.sessionId;
     let resumed = sessionId !== undefined;
+    // The guard counted a start that gave no session id yet: a crash during it is a counted session too.
+    let counted = false;
     try {
       if (sessionId === undefined) {
         // A session started before its `started` line was written is found here, not started again.
-        const listed = await consoleCall<{ sessions: Array<{ id: string }> }>(server, "agent.session.list", { projectId }, false);
-        sessionId = listed.sessions[0]?.id; // newest first
+        sessionId = (await listSessions(server, projectId)).find((s) => s.parent === undefined)?.id; // newest first; never a child
         if (sessionId !== undefined) {
           resumed = true;
           this.log(`eval: ${key} found its session ${sessionId} (started before the runner stopped)`);
@@ -404,6 +408,8 @@ class Driver {
             this.log(`eval: ${key} not started: ${v.reason}`);
             return v.stop === "run" ? "stopRun" : "stopCli";
           }
+          counted = true;
+          armNoChildren(this.dataDir); // the deny, written again right before the start (#464)
           const started = await this.start(i, p, attempt, projectId);
           if (typeof started !== "string") {
             this.log(`eval: ${key} start refused: ${started.refused}`);
@@ -417,11 +423,24 @@ class Driver {
       const waited = await this.wait(sessionId, task, resumed);
       if (waited === "crashed") return this.infra(p, attempt, "SERVER_CRASHED", sessionId);
       crashPoint("afterEnd");
+      await this.noChildren(key, projectId, sessionId);
       return await this.score(p, attempt, { server: this.server!, sessionId, projectId, projectDir: pDir, keyDir, dir, words });
     } catch (e) {
-      if (this.server?.dead() ?? true) return this.infra(p, attempt, "SERVER_CRASHED", sessionId);
+      if (this.server?.dead() ?? true) return this.infra(p, attempt, "SERVER_CRASHED", sessionId ?? (counted ? REFUSED_SESSION : undefined));
       throw e;
     }
+  }
+
+  /**
+   * Decision 17 (#464): a child session the server reports in the key's project was counted by no
+   * guard, so the run stops (`EVAL_CHILD_SESSION`), the session ended first (which ends its children).
+   */
+  async noChildren(key: string, projectId: string, sessionId: string): Promise<void> {
+    const server = this.server!;
+    const children = (await listSessions(server, projectId)).filter((s) => s.parent !== undefined).map((s) => s.id);
+    if (children.length === 0) return;
+    await consoleCall(server, "agent.session.end", { sessionId }).catch(() => undefined);
+    throw new GuardError("EVAL_CHILD_SESSION", `${key}: the server reports child sessions of the eval session (${children.join(", ")}) that no guard counted: the run stops`);
   }
 
   /**
@@ -431,7 +450,8 @@ class Driver {
    */
   async signIn(server: EvalServer, harness: string): Promise<SignInCheck> {
     try {
-      const { providers } = await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", {}, false);
+      // `fresh` (#474): the CLIs asked again, not detection's 30 s cache, which the start then reads.
+      const { providers } = await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", { fresh: true }, false);
       return checkSignIn(harness, providers);
     } catch (e) {
       if (server.dead()) throw e;
@@ -463,7 +483,7 @@ class Driver {
       title: `eval ${t.id}`,
       prompt: t.brief,
       ...(Object.keys(budget).length > 0 ? { budget } : {}),
-      // Task 6: the tag goes on the start payload (Decision 12).
+      // The tag goes on the start payload (Decision 12, Task 6).
       ...(EVAL_TAG_SUPPORTED ? { eval: { runId: this.o.runId, taskId: t.id, variant: p.variant } } : {}),
     };
     let started: { session: { id: string } };

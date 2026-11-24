@@ -25,6 +25,8 @@ pub(super) struct StepIo {
     pub(super) retry: Option<Attempt>,
     pub(super) prep: Prep,
     pub(super) fence: Fence,
+    /// Checked with the fence: a twin marked by another project of the id stops the step.
+    pub(super) twin: crate::devices::TwinMark,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(super) fail_at: Option<super::FailPoint>,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -64,6 +66,9 @@ impl StepIo {
         let Ok(lease_epoch) = self.fence.check() else {
             return (Outcome::Stopped { keep: self.retry }, false);
         };
+        if self.twin.marked() {
+            return (Outcome::Stopped { keep: self.retry }, false);
+        }
         // Never through a link (`crate::reserved`): checked before `create_dir_all`, which
         // would follow one, and after it.
         let made = no_links(&self.dir)
@@ -110,8 +115,8 @@ impl StepIo {
         }
         #[cfg(any(test, feature = "test-hooks"))]
         self.hooks.at(crate::tick::hooks::TickPoint::ExportWrite);
-        // The fence, right before the write.
-        if !self.fence.check().is_ok_and(|e| a.epoch <= e) {
+        // The fence, right before the write: the lease, and no twin marked since (#523).
+        if !self.fence.check().is_ok_and(|e| a.epoch <= e) || self.twin.marked() {
             return Outcome::Stopped { keep: Some(a) };
         }
         if let Err(e) = no_links(dir) {

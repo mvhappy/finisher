@@ -152,6 +152,8 @@ pub const EMOJI_SCRIPT: &str = "Zsye";
 /// the regional indicators too), Miscellaneous Symbols and Dingbats (U+2600–U+27BF), the
 /// emoji in Miscellaneous Technical and Arrows (U+2300–U+23FF, U+2B00–U+2BFF), the CJK emoji
 /// U+3030, U+303D, U+3297, U+3299, and VS16 (U+FE0F). Text-default symbols such as © are not.
+/// A classification of font planning: render-versioned behaviour (`RENDER_VERSION`), not a
+/// table value.
 pub fn is_emoji(c: char) -> bool {
     matches!(u32::from(c),
         0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2300..=0x23FF | 0x2B00..=0x2BFF

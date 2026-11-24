@@ -77,8 +77,32 @@ pub fn place_content_once(from: &Path, dir: &Path, prefix: &str, ext: &str) -> i
             "a placed name's prefix and extension are plain",
         ));
     }
+    place_content_named(from, dir, |hash| format!("{prefix}{hash}{ext}"))
+}
+
+/// [`place_content_once`] under the name `name_of(blake3)` gives (plan 7G Decision 9: a
+/// workspace file as `assets/<stem>-<blake3:16>.<ext>`). The name must be a plain file name
+/// that is a function of the hash for the chain to stay write-once (module docs): callers
+/// derive it from the hash and their own fixed parts only. A file already under it must hold
+/// the same bytes (hashed again, the whole hash compared): otherwise `InvalidData`.
+pub fn place_content_named(
+    from: &Path,
+    dir: &Path,
+    name_of: impl FnOnce(&str) -> String,
+) -> io::Result<Placed> {
     let hash = blake3_file(from)?;
-    let name = format!("{prefix}{hash}{ext}");
+    let name = name_of(&hash);
+    if name.is_empty()
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "a placed name is a plain file name",
+        ));
+    }
     let to = dir.join(&name);
     if place_once(from, &to)? {
         return Ok(Placed {

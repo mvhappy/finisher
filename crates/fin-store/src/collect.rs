@@ -51,6 +51,10 @@ impl Store {
     /// the in-memory one before the rename (`PROJECT_READ_ONLY`, reason `LEASE_LOST`, when
     /// the lease went since the last tick).
     pub fn set_collect(&mut self, policy: CollectPolicy) -> Result<(), StoreError> {
+        // A twin writes nothing to the folder (spec 4 §4.9.1).
+        if let Some(e) = self.shared_refusal() {
+            return Err(e);
+        }
         if let Some(reason) = self.read_only() {
             return Err(crate::import::read_only_error(&self.project_id, reason));
         }

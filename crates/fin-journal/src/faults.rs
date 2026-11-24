@@ -51,6 +51,12 @@ impl Faults {
 
     #[inline]
     pub(crate) fn park_if_paused(&self) {}
+
+    #[inline]
+    pub(crate) fn mid_send(&self) {}
+
+    #[inline]
+    pub(crate) fn mid_consent(&self) {}
 }
 
 #[cfg(feature = "test-hooks")]
@@ -85,6 +91,19 @@ mod hooks {
         purge_park_rename: AtomicBool,
         pause: Mutex<Pause>,
         cv: Condvar,
+        /// The next data send parks between its enqueue and its count ([`Faults::park_next_send`]).
+        send: Mutex<SendPark>,
+        send_cv: Condvar,
+        /// The next consent change parks between its two halves ([`Faults::park_next_consent`]).
+        consent: Mutex<SendPark>,
+        consent_cv: Condvar,
+    }
+
+    #[derive(Debug, Default)]
+    struct SendPark {
+        armed: bool,
+        parked: bool,
+        released: bool,
     }
 
     impl Faults {
@@ -258,6 +277,89 @@ mod hooks {
         pub(crate) fn check_panic(&self) {
             if self.panic_next.swap(false, Ordering::SeqCst) {
                 panic!("injected writer panic");
+            }
+        }
+
+        /// The next data message a caller sends parks after its enqueue, before it is counted
+        /// (a producer preempted there), until [`Faults::release_send`].
+        pub fn park_next_send(&self) {
+            *self.lock_send() = SendPark {
+                armed: true,
+                ..SendPark::default()
+            };
+        }
+
+        /// Waits until a send is parked (at most `timeout`).
+        pub fn wait_send_parked(&self, timeout: Duration) -> bool {
+            let g = self.lock_send();
+            let (g, _) = self
+                .send_cv
+                .wait_timeout_while(g, timeout, |p| !p.parked)
+                .unwrap_or_else(|e| e.into_inner());
+            g.parked
+        }
+
+        /// Lets the parked send go on.
+        pub fn release_send(&self) {
+            self.lock_send().released = true;
+            self.send_cv.notify_all();
+        }
+
+        fn lock_send(&self) -> std::sync::MutexGuard<'_, SendPark> {
+            self.send.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        pub(crate) fn mid_send(&self) {
+            let mut g = self.lock_send();
+            if !std::mem::take(&mut g.armed) {
+                return;
+            }
+            g.parked = true;
+            self.send_cv.notify_all();
+            while !g.released {
+                g = self.send_cv.wait(g).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+
+        /// The next consent change (`Journal::apply_settings`) parks between its two halves
+        /// (the gate word and the `consent.changed` control message) until
+        /// [`Faults::release_consent`].
+        pub fn park_next_consent(&self) {
+            *self.lock_consent() = SendPark {
+                armed: true,
+                ..SendPark::default()
+            };
+        }
+
+        /// Waits until a consent change is parked (at most `timeout`).
+        pub fn wait_consent_parked(&self, timeout: Duration) -> bool {
+            let g = self.lock_consent();
+            let (g, _) = self
+                .consent_cv
+                .wait_timeout_while(g, timeout, |p| !p.parked)
+                .unwrap_or_else(|e| e.into_inner());
+            g.parked
+        }
+
+        /// Lets the parked consent change go on.
+        pub fn release_consent(&self) {
+            self.lock_consent().released = true;
+            self.consent_cv.notify_all();
+        }
+
+        fn lock_consent(&self) -> std::sync::MutexGuard<'_, SendPark> {
+            self.consent.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        pub(crate) fn mid_consent(&self) {
+            let mut g = self.lock_consent();
+            if !std::mem::take(&mut g.armed) {
+                return;
+            }
+            g.parked = true;
+            self.consent_cv.notify_all();
+            while !g.released {
+                g = self.consent_cv.wait(g).unwrap_or_else(|e| e.into_inner());
             }
         }
 

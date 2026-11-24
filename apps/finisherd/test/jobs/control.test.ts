@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { closeTestEngines, failure, hostOf, OWNER, processGone, procOf, run, testEngine, type TestEngine, until } from "../support/jobs.ts";
+import { unconfinedHost } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
 
@@ -23,6 +24,8 @@ describe("cancel", () => {
   });
 
   test.skipIf(process.platform === "win32")("cancel_running_kills_tree", async () => {
+    // test.spawn starts a child and a grandchild; the worker profile allows one process (7C plan Task 19, #424).
+    unconfinedHost();
     const t = await testEngine();
     const v = await t.submit("test.spawn", { detach: "none", out: "pids.json" });
     const file = join(t.serverData, "jobs", v.id, "pids.json");

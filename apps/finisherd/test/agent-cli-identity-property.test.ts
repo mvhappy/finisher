@@ -201,6 +201,7 @@ for (const mode of [false, true]) {
   test(`property: every alias of a protected file is refused (${mode ? "unconfined" : "confined"})`, () => {
     const r = ruleFor(rule, mode);
     let checked = 0;
+    const byKind: Record<string, number> = {};
     fc.assert(
       fc.property(fc.nat(fixture.protectedFiles.length - 1), fc.constantFrom(...KINDS), fc.nat(50), (ti, kind, pick) => {
         const target = fixture.protectedFiles[ti]!;
@@ -210,11 +211,14 @@ for (const mode of [false, true]) {
         // and another CLI's home is outside the scope.
         if (!mode && (kind === "hardlink" || !confinedScope(target))) return;
         checked++;
+        byKind[kind] = (byKind[kind] ?? 0) + 1;
         expect(cliHomeVerdict(r, ws, "Read", { file_path: s.path }, s.env), `${kind} ${s.path}`).not.toBe(false);
       }),
       { seed: SEED, numRuns: 400 },
     );
     expect(checked).toBeGreaterThan(50);
+    // #480: the `/proc/self/cwd` spelling (its `..` walk from the real cwd) ran, not only the total.
+    if (HOST === "linux") expect(byKind.procCwd ?? 0, JSON.stringify(byKind)).toBeGreaterThan(0);
   });
 
   test(`property: the read exceptions and the workspace stay allowed through their own aliases (${mode ? "unconfined" : "confined"})`, () => {

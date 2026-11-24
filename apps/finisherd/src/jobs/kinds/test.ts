@@ -54,7 +54,7 @@ export const testOnCall: OnCall = (ctx, method, params) => {
 // Test kinds may be submitted by RPC (5C-2's tests drive `jobs.submit` with them); their params
 // name no paths, so every params object agrees with any project.
 const noPaths = (): ReadonlyArray<string> => [];
-const base = { family: "test", version: 1, scopes: [], rpc: true, paramsReach: noPaths, resources: ["cpu"], defaultPriority: "normal", qos: "normal", timeoutS: 600 } as const;
+const base = { family: "test", version: 1, scopes: [], rpc: true, paramsReach: noPaths, branchFields: [], resources: ["cpu"], defaultPriority: "normal", qos: "normal", timeoutS: 600 } as const;
 
 function kind<P>(k: Partial<KindSpec<P>> & { readonly kind: string }): KindSpec<P> {
   return { ...base, ...k } as KindSpec<P>;
@@ -122,9 +122,10 @@ export function registerTestKinds(
     kind<TestFilesParams>({
       kind: "test.files",
       files: [
+        // Under `in/` and `out/` only, as the worker profile grants (spec 7 §8.10; #424).
         { name: "in/data.txt", mode: "read" },
-        { name: "out.bin", bytes: 4096, mode: "write" },
-        { name: "out/", mode: "write" },
+        { name: "out/out.bin", bytes: 4096, mode: "write" },
+        { name: "out/scratch/", mode: "write" },
       ],
       prepare: (ctx) =>
         Effect.tryPromise({
@@ -148,8 +149,8 @@ export function registerTestKinds(
     kind({ kind: "test.exitAfterResult" }),
     kind<TestHelperParams>({
       kind: "test.helper",
-      files: [{ name: "helper.bin", bytes: 4096, mode: "readWrite" }],
-      helpers: [{ kind: "codec", id: "test", profile: "worker", files: ["helper.bin"] }],
+      files: [{ name: "out/helper.bin", bytes: 4096, mode: "readWrite" }],
+      helpers: [{ kind: "codec", id: "test", profile: "worker", files: ["out/helper.bin"] }],
     }),
     kind({ kind: "test.badHello", family: "testbad" }),
     kind<TestFailParams>({ kind: "test.fail" }),

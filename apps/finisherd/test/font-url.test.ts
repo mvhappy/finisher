@@ -28,6 +28,7 @@ import { makeMediaHttp } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
 import { fastFingerprint } from "./support/media.ts";
+import { symlinkOrSkip } from "./support/link-or-skip.ts";
 
 const agentOf = (id: string, projects: Principal["projects"]): Principal => ({ kind: "agent", id, scopes: ["project.read"], projects, branches: "*", human: false });
 const NOBODY = agentOf("01agentnoneeeeeeeeeeeeeeee", []);
@@ -213,7 +214,7 @@ describe("font URLs", () => {
     expect(r.logs.join("\n")).toMatch(/hashMismatch/);
     // A link in the cache is not followed.
     rmSync(join(r.fontsDir, sha(NOT_CACHED)));
-    symlinkSync(join(r.fontsDir, sha(PINNED)), join(r.fontsDir, sha(NOT_CACHED)));
+    symlinkOrSkip(join(r.fontsDir, sha(PINNED)), join(r.fontsDir, sha(NOT_CACHED)), false);
     expect((await r.fail(LOCAL, sha(NOT_CACHED))).details).toMatchObject({ reason: "notFetched" });
   });
 
@@ -352,7 +353,7 @@ describe("faces pinned from a font asset", () => {
     const elsewhere = join(tmp, "elsewhere.ttf");
     writeFileSync(elsewhere, FROM_ASSET);
     rmSync(r.assetFile);
-    symlinkSync(elsewhere, r.assetFile);
+    symlinkOrSkip(elsewhere, r.assetFile, false);
     expect((await r.get((await r.url(LOCAL, sha(FROM_ASSET))).url)).body.equals(FROM_ASSET)).toBe(true);
     // The cache, when it holds the file, serves first (as the native measurer reads it).
     writeFileSync(join(r.fontsDir, sha(FROM_ASSET)), FROM_ASSET);

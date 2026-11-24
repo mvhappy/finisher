@@ -126,6 +126,29 @@ describe("agentProcessOf", () => {
     expect(agentMatchOf(500, table(TREE, []).deps, null)).toBeUndefined();
   });
 
+  test("a walk that runs out still matches by namespace", () => {
+    // #252: the namespace fallback comes before `walkTooDeep`, for a chain past the bound and
+    // for a loop alike: a peer in the session's PID namespace is that session's.
+    const deep: Record<number, Proc> = { ...TREE };
+    for (let i = 0; i < MAX_WALK + 5; i++) deep[1000 + i] = { ppid: i === 0 ? 1 : 1000 + i - 1, start: 100n + BigInt(i), ns: "pid:[42]" };
+    const ns = { own: "pid:[1]", children: { 200: "pid:[42]" } };
+    expect(agentMatchOf(1000 + MAX_WALK + 4, table(deep, [CLI], ns).deps)).toEqual(CLI);
+    const loop = { ...TREE, 10: { ppid: 11, start: 5n, ns: "pid:[42]" }, 11: { ppid: 10, start: 5n, ns: "pid:[42]" } };
+    expect(agentMatchOf(10, table(loop, [CLI], ns).deps)).toEqual(CLI);
+    // Outside the session's namespace the same walks are not cleared.
+    expect(agentMatchOf(10, table(loop, [CLI], { own: "pid:[1]", children: { 200: "pid:[43]" } }).deps)).toEqual({ unverified: "walkTooDeep" });
+  });
+
+  test("a record whose process died still refuses an unverifiable peer", () => {
+    // Review of #252: a descendant can outlive its CLI, so a record left on disk keeps a peer
+    // the walk cannot clear refused until the sweep removes it (fail closed).
+    const dead = [{ session: "S9", pid: 900, start: "t:90" }];
+    expect(agentMatchOf(999, table(TREE, dead).deps)).toEqual({ unverified: "peerGone" });
+    expect(agentMatchOf(500, table(TREE, [{ ...CLI, start: "t:19" }]).deps, null)).toEqual({ unverified: "peerGone" });
+    // A peer the walk clears is still cleared.
+    expect(agentMatchOf(500, table(TREE, dead).deps, 50n)).toBeUndefined();
+  });
+
   test("reparented_parent_is_followed", () => {
     // Review should-fix 1: 300's parent 250 ends during the walk and 300 is re-parented to the
     // CLI (a subreaper, as the Linux launcher is): the walk reads 300 again and follows.
@@ -145,6 +168,19 @@ describe("agentProcessOf", () => {
     // A parent gone with the child not re-parented (yet): the walk ends there, no match.
     const gone: LineageDeps = { ...t.deps, info: (pid) => (pid === 250 ? undefined : t.deps.info(pid)) };
     expect(agentMatchOf(400, gone)).toBeUndefined();
+    // #252: the child read again is another process (its pid reused, another start): its
+    // parent is not followed.
+    const seen = new Map<number, number>();
+    const reused: LineageDeps = {
+      ...t.deps,
+      info: (pid) => {
+        seen.set(pid, (seen.get(pid) ?? 0) + 1);
+        if (pid === 250) return undefined;
+        if (pid === 300 && seen.get(300)! > 1) return { ppid: 200, start: 31n };
+        return t.deps.info(pid);
+      },
+    };
+    expect(agentMatchOf(400, reused)).toBeUndefined();
   });
 
   test("ended_session_no_longer_matches", () => {
