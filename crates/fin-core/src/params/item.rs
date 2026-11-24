@@ -418,9 +418,10 @@ pub(super) fn find(
         };
         return slot_spec(template.unwrap_or(&empty), asset, slot);
     }
-    // A generator's params have no spec until 8H pins its pack (arch D47, #314): describe and
-    // list callers are refused here; the writing ops store them without one
-    // (`ops::util::kind_params`).
+    // A generator's params have no spec until 8H pins its pack (arch D47, #314): a lookup of
+    // one is refused here (`reason: notYet`), path by path, so a describer of the item's other
+    // paths is not (no CLI or host command lists an item's paths; `fin schema param` lists the
+    // registry). The writing ops store them without a spec (`ops::util::kind_params`).
     if path.starts_with("params.") && matches!(item.body, ItemBody::Generator { .. }) {
         return Err(generator_not_yet(item, path));
     }

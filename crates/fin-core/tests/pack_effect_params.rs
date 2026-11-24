@@ -357,3 +357,62 @@ fn records_of_existing_shapes_replay_and_undo() {
     let gone = run(&written.project, vec![rm], ApplyMode::Replay).unwrap();
     assert_eq!(undo(&gone), written.project);
 }
+
+/// An effect's `enabled` is its switch, not a kind param: a client switches a pack effect off
+/// and on through the registry's bool rule, and no mode keys or sets a non-bool on it.
+#[test]
+fn a_pack_effects_enabled_is_its_switch_in_every_mode() {
+    let (p, fx) = with_pack_effect();
+    let path = format!("effects.{fx}.enabled");
+    let off: Op = ParamSet {
+        item: "c1".into(),
+        path: path.clone(),
+        value: Some(ParamValue::Bool(false)),
+    }
+    .into();
+    let a = apply(&p, vec![off]);
+    assert!(!a.project.timelines[0].tracks[0].items[0].common.effects[0].enabled);
+    assert_eq!(undo(&a), p);
+    let key: Op = KeyframeSet {
+        item: "c1".into(),
+        path: path.clone(),
+        key: Some("$k".into()),
+        at: Some(secs(1)),
+        value: ParamValue::Number(1.0),
+        interp: Interp::Hold,
+    }
+    .into();
+    let text: Op = ParamSet {
+        item: "c1".into(),
+        path: path.clone(),
+        value: Some(ParamValue::Text("off".into())),
+    }
+    .into();
+    for mode in [ApplyMode::Client, ApplyMode::Internal] {
+        for op in [key.clone(), text.clone()] {
+            let e = run(&p, vec![op], mode).expect_err("a non-bool enabled");
+            assert_ne!(e.code, "PARAM_UNKNOWN", "{mode:?}: {e:?}");
+        }
+    }
+}
+
+/// The client refusals of a pack effect say why: there is no spec yet (`reason: notYet`), which
+/// a copy of a newer record maps to `NEWER_FORMAT`.
+#[test]
+fn pack_effect_refusals_are_not_yet() {
+    let e = try_apply(&with_clips(&[4]), vec![add()]).unwrap_err();
+    assert_eq!(e.details["reason"], json!("notYet"), "{e:?}");
+    let (p, fx) = with_pack_effect();
+    let set: Op = ParamSet {
+        item: "c1".into(),
+        path: format!("effects.{fx}.radius"),
+        value: Some(ParamValue::Number(3.0)),
+    }
+    .into();
+    let e = try_apply(&p, vec![set]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("PARAM_UNKNOWN", &json!("notYet")),
+        "{e:?}"
+    );
+}

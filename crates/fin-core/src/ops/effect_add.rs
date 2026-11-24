@@ -4,7 +4,7 @@
 //! Decision 10), since a split copies effects with their ids.
 //!
 //! An `at` past the end is structural (`INVALID_RANGE`); an unknown kind is client policy
-//! (`PARAM_UNKNOWN`; internal applies and replay take it within the structural bounds of
+//! (`PARAM_UNKNOWN {reason: notYet}`; internal applies and replay take it within the bounds of
 //! [`crate::ops::util::kind_params`]: at most 256 params, names, finite floats, existing
 //! assets); for a known kind each param must be one of its (structural) with a value of its
 //! shape (structural) and range (policy). `enabled` is not a param: added effects are

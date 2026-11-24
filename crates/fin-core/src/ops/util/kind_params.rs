@@ -1,8 +1,9 @@
 //! The parameters of a kind-named entity (a generator item's `params`, schema 9, arch D47; an
 //! effect of a pack's kind), before 8H pins the pack whose `ParamSpec`s validate them:
 //! **policy-only**. A client edit of one (a set, a key set or removed) is
-//! `INVALID_OP {reason: notYet}` for a generator's and `PARAM_UNKNOWN` for a pack effect's
-//! ([`kind_gate`]); replay and internal applies store any value of the shape, so a later
+//! `INVALID_OP {reason: notYet}` for a generator's and `PARAM_UNKNOWN {reason: notYet}` for a
+//! pack effect's ([`kind_gate`]; its `enabled` is the registry's bool switch, not a kind
+//! param); replay and internal applies store any value of the shape, so a later
 //! schema's records (or an undo) never fail or skip on them. The client's value rules
 //! (`PARAM_ANIMATED`, Bézier ranges) never bind them: no client reaches them. Only
 //! structural bounds hold in every mode, so a stored map stays bounded and addressable:
@@ -123,13 +124,16 @@ pub(crate) fn generator_param<'a>(item: &Item, path: &'a str) -> Option<&'a str>
 }
 
 /// Whether `path` is `effects.<fx>.<param>` of an effect of `item` of a kind this build has
-/// no spec for (a pack's until 8H).
+/// no spec for (a pack's until 8H). Its `enabled` is not: that is every effect's own switch,
+/// the registry's bool in every mode.
 fn pack_effect_param(item: &Item, path: &str) -> bool {
-    effect_path(path).is_some_and(|(fx, _)| {
-        item.common
-            .effects
-            .iter()
-            .any(|e| e.id == fx && pack_kind(&e.kind))
+    effect_path(path).is_some_and(|(fx, name)| {
+        name != "enabled"
+            && item
+                .common
+                .effects
+                .iter()
+                .any(|e| e.id == fx && pack_kind(&e.kind))
     })
 }
 
@@ -137,7 +141,7 @@ fn pack_effect_param(item: &Item, path: &str) -> bool {
 /// a kind-named param (a generator's `params.<name>`, a pack effect's `effects.<fx>.<name>`)
 /// a replay or internal apply may write, its name checked; `false` for any other path. From a
 /// client a kind-named param is refused: `INVALID_OP {reason: notYet}` for a generator's,
-/// `PARAM_UNKNOWN` (the registry's answer) for a pack effect's.
+/// `PARAM_UNKNOWN {reason: notYet}` (the registry's answer) for a pack effect's.
 pub(crate) fn kind_gate(item: &Item, path: &str, bindings: &Bindings) -> Result<bool, CoreError> {
     let name = match generator_param(item, path) {
         Some(name) => name,
@@ -154,7 +158,7 @@ pub(crate) fn kind_gate(item: &Item, path: &str, bindings: &Bindings) -> Result<
         };
         let refused = crate::params::find(&scope, path).err().unwrap_or_else(|| {
             CoreError::new("PARAM_UNKNOWN", format!("{path} has no spec yet"))
-                .with_details(json!({ "path": path }))
+                .with_details(json!({ "reason": "notYet", "path": path }))
         });
         return Err(about_item(refused, &item.id));
     }

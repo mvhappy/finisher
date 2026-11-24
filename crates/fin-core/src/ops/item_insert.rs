@@ -28,7 +28,8 @@
 //! - `generator` (schema 9, arch D47) goes on video tracks (a client's rule,
 //!   `TRACK_KIND_MISMATCH {reason: notYet}`); the assets its params name exist (structural).
 //!   A client may not create one until 8H (`INVALID_OP {reason: notYet}`); replay and
-//!   internal applies (restores, undo) take it on any track;
+//!   internal applies (restores, undo) take it on any track, for symmetry with transitions
+//!   (a generator that sounds would be a schema step);
 //! - a graphic's slots must be its template's (`SLOT_UNKNOWN`) with values of the slot's kind
 //!   (`PARAM_TYPE`), both structural, in range (policy; plan 4C Task 11).
 
@@ -139,8 +140,11 @@ pub(crate) fn check_body(
     };
     // Replay stops here. The track kind an item fits (`want`) is policy, not structure, and for
     // a generator the client's alone (`reason: notYet`): one on an audio or caption track
-    // replays, and is restored by an undo, as written, so a later schema may allow one (an
-    // audio generator) without its records or their inverses failing or skipping here.
+    // replays, and is restored by an undo, as written. That is for symmetry with transitions
+    // (a pack kind takes any track in replay and internal applies), not a promise: an audio
+    // generator itself (audio effects, `audio.*` params, masks on it) is a schema step, as
+    // every model rule outside D47's pack kinds and their params is (sub-project 4 spec,
+    // Task 3/5 design note).
     if !bindings.policy() {
         return Ok(());
     }
