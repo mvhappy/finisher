@@ -19,12 +19,14 @@
 //      (5C-2 review M2: `SCOPE_DENIED {reason: reach}`).
 // Reach to a path outside a principal's roots is granted by one catalogued library row (5D).
 // A device's roots are the server's allowed roots (5B Decision 32, `rootsOf`).
+import { isAbsolute } from "node:path";
 import {
   baseScopes,
   escalatedScopes,
   type FinError,
   type FinRpcTag,
   HUMAN_ONLY,
+  isAgentSession,
   isDevice,
   type Principal,
   requiredScopes,
@@ -143,13 +145,22 @@ export function authorize(
           const row = yield* deps.libraryFile(p);
           if (row !== undefined && libraryReach(principal, row.library)) continue;
         }
-        return yield* Effect.fail(pathNotAllowed(tag, shown));
+        return yield* Effect.fail(pathNotAllowed(tag, shown, { linked: linkedOut(shown, p, roots), agent: isAgentSession(principal) }));
       }
     }
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
     // Resolve's refusals that name what only a caller in reach may see (#503: a link's target).
     if (resolved.afterReach !== undefined) return yield* Effect.fail(resolved.afterReach);
   });
+}
+
+/**
+ * Whether `shown`, the path as sent, is inside one of `roots` by name while `p`, where it leads,
+ * is not (#620): a link on the way leads outside. A relative path is the project's (no `..`).
+ */
+function linkedOut(shown: string, p: string, roots: ReadonlyArray<string>): boolean {
+  if (shown === p) return false;
+  return isAbsolute(shown) ? roots.some((r) => inside(shown, r)) : !shown.split(/[\\/]/).includes("..");
 }
 
 /**
