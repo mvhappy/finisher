@@ -734,12 +734,14 @@ describe("no_rpc_reaches_auto_merge", () => {
     try {
       const local = await connectProved({ info, serverData }, "local");
       clients.push(local);
-      // A project, an agent's branch and an open review of it.
+      // A project, a branch and an open review of it. A person's principal may not write as an
+      // agent (`reservedAuthor`, arch D44), so `local` writes the branch under a person's name;
+      // the auto-merge checks never read the author.
       const { projectId } = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
       ok(await commit(local, projectId, tx("m0", 0, [asset("m0")])));
-      const made = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: "b1", author: AGENT_AUTHOR, name: "feature", from: "main" }));
+      const made = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" }));
       const headOf = async (id: string) => ok<{ branches: BranchView[] }>(await local.call("branch.list", { projectId, all: true })).branches.find((b) => b.id === id)!.head;
-      for (const t of ["f1", "f2"]) ok(await commit(local, projectId, { ...tx(t, await headOf(made.branch.id), [asset(t)]), branch: made.branch.id, author: AGENT_AUTHOR }));
+      for (const t of ["f1", "f2"]) ok(await commit(local, projectId, { ...tx(t, await headOf(made.branch.id), [asset(t)]), branch: made.branch.id, author: "ann" }));
       const { item } = ok<{ item: ReviewItem }>(await local.call("review.request", { projectId, source: "feature", title: "Please look" }));
       const callers: ReadonlyArray<[string, NdjsonClient]> = [["local", local]];
       // Closing the item would leave `review.merge` nothing to merge: it goes after the merge.
