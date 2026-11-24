@@ -1,88 +1,56 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs, isAgentSession, isDevice, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
-import { Effect, Option, Stream } from "effect";
+import { FinRpcs, isDevice, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
+import { Effect, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
-import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
-import { TicketsTag } from "./auth/tickets.ts";
-import { CredentialsTag } from "./auth/credentials.ts";
+import { revokeSelf } from "./auth/handshake.ts";
 import { KEY_BYTES } from "./auth/crypto.ts";
 import { revokeCredential, rotateMaster } from "./auth/revoke.ts";
 import { deviceHandlers } from "./auth/device-rpc.ts";
-import { PairingTag } from "./auth/pairing.ts";
-import { DeviceAccessTag } from "./net/remote-wiring.ts";
-import { RemoteListenerTag } from "./net/remote.ts";
-import { defaultProjectRoots, readServerSettings } from "./net/server-settings.ts";
 import { settingsHandlers } from "./net/settings-rpc.ts";
-import { EnvironmentTag, envMoved } from "./env/descriptor.ts";
+import { envMoved } from "./env/descriptor.ts";
 import { envHandlers } from "./env/rpc.ts";
-import { chainOf, credentialOf, withChain, writeGuardOf } from "./chain/chain.ts";
+import { chainOf, withChain } from "./chain/chain.ts";
 import { byIdAnswer, createProject, openTarget, projectListHandlers } from "./project-list.ts";
 import { patchStream } from "./patch-stream.ts";
 import { withoutVia } from "./chain/client-via.ts";
-import { AuditTag } from "./control/audit.ts";
-import { ConnectionRegistryTag, ConnectionsTag } from "./connections.ts";
 import { issueChallenge, mayChallenge, noteMinted } from "./auth/challenges.ts";
-import { actorFor, type CallMeta, Diagnostics } from "./diagnostics.ts";
 import { ticketRefused } from "./chain/authorize.ts";
-import { cliLineage } from "./agent/cli-lineage.ts";
 import { finError, toFinError } from "./errors.ts";
-import { agentAsk as agentAskPort } from "./agent/approvals.ts";
-import { AgentCoreTag } from "./agent/core.ts";
-import { type PlaceDeps, placingCommit } from "./agent/workspace/place.ts";
-import { withOutcomes } from "./agent/outcomes.ts";
-import { agentChainHooks, BranchReach, PathReach } from "./agent/reach.ts";
-import { withReviewLink } from "./agent/review-link.ts";
+import { placingCommit } from "./agent/workspace/place.ts";
 import { agentHandlers } from "./agent/rpc.ts";
-import { workspaceDeps, workspaceHandlers } from "./agent/workspace/rpc.ts";
-import { type GcRequest, gcListRefusal } from "./agent/workspace/gc.ts";
-import { commandRules, renderMinutes } from "./agent/rules.ts";
+import { workspaceHandlers } from "./agent/workspace/rpc.ts";
 import { rulesHandlers } from "./agent/rules-rpc.ts";
 import { SavedPrompts } from "./agent/saved-prompts.ts";
 import { savedPromptHandlers } from "./agent/saved-prompts-rpc.ts";
-import { AgentRuntimeTag } from "./agent/wiring.ts";
-import { agentBranchLimitsExcept, stampedAuthor, whoamiAuthor } from "./chain/policy.ts";
+import { stampedAuthor, whoamiAuthor } from "./chain/policy.ts";
 import { branchSeenHandlers, seedFirstWrite } from "./branch-seen.ts";
-import { protectedBranches } from "./chain/protected.ts";
-import { Fonts } from "./fonts.ts";
 import { hooksHandlers } from "./hooks/rpc.ts";
-import { JobEngineTag } from "./jobs/layer.ts";
 import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
-import { MediaCacheTag } from "./media/cache.ts";
-import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
+import { mediaUrl } from "./media/cap-tokens.ts";
 import { previewHandlers } from "./media/preview-rpc.ts";
 import { assetFileHandlers } from "./media/asset-file-rpc.ts";
-import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
 import { templates as mediaTemplates } from "./media/templates.ts";
 import { look as mediaLook } from "./media/look.ts";
 import { probeDeep } from "./media/probe-deep.ts";
-import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { reprobe } from "./media/reprobe.ts";
 import { matteEncode } from "./media/matte.ts";
 import { testHooks } from "@finisher/fin-node";
-import { requireAbsolute, requireAbsoluteOpt } from "./paths.ts";
+import { requireAbsoluteOpt } from "./paths.ts";
 import { dropPayload, metaJson } from "./history.ts";
-import { LibraryServiceTag } from "./library/layer.ts";
-import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
 import { askerOf, pluginHandlers } from "./plugins/rpc.ts";
-import { modelRpcsLive } from "./analysis/wiring.ts";
-import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
-import { SvgChecksTag } from "./media/svg-check.ts";
-import { TemplateChecksTag } from "./media/template-check.ts";
+import { commandHandlers } from "./plugins/host/command-rpc.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { CommittedTx, PluginCommandRunRequest } from "@finisher/core-types";
-import { PluginsTag } from "./plugins/registries.ts";
 import { assetProbe } from "./handlers-asset.ts";
-import { ProjectRegistry } from "./projects.ts";
-import { type AdminDeps, auditList, auditPurge, ServerControlTag, serverStatus, serverStop } from "./server-admin.ts";
-import { reporterFor } from "./sandbox/status.ts";
+import { auditList, auditPurge, serverStatus, serverStop } from "./server-admin.ts";
 import { observingArchive, observingMerge } from "./reviews/conflicts.ts";
 import { principalKey } from "./reviews/workflow.ts";
 import { reviewHandlers } from "./reviews/rpc.ts";
-import { ReviewsTag } from "./reviews/service.ts";
+import { makeHandlerCtx } from "./handler-ctx.ts";
 
 /** The RPC tags this server implements. */
 export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
@@ -93,151 +61,23 @@ export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS, ...SERVER_FEATU
 const purgeReason = (selector: unknown): string =>
   selector === "all" ? "all" : selector !== null && typeof selector === "object" && "before" in selector ? "before" : "project";
 
-/** Defects (thrown exceptions, bugs) become `INTERNAL` instead of an RPC defect frame. */
-const defectsAsErrors = <A, R>(self: Effect.Effect<A, FinError, R>) =>
-  Effect.catchDefect(self, (defect) => Effect.fail(toFinError(defect)));
-
 /**
- * The handlers of one transport: built once per transport (`Layer.fresh`), with that transport's
- * `Connections`. The journal's source and a call's actor come from the call's principal
- * (`sourceOf`, `actorFor`; 5A Decision 27), never from the transport. Every non-stream call is
- * timed into `rpc.stats` (`guard`); the stream handlers do not use it. Every RPC passes the
+ * The handlers of one transport, over its context (`makeHandlerCtx`, `handler-ctx.ts`): built once
+ * per transport (`Layer.fresh`), with that transport's `Connections`. Every RPC passes the
  * middleware chain first (`withChain`, 5A Task 5): authentication, resolvers, scopes, reach and
- * policy; every write takes the chain's guard to the store (`meta`).
+ * policy; every write takes the chain's guard to the store (`withMeta`).
  */
 export const HandlersLive = FinRpcs.toLayer(
   Effect.gen(function* () {
-    const registry = yield* ProjectRegistry;
-    const fonts = yield* Fonts;
-    const diagnostics = yield* Diagnostics;
-    const connections = yield* ConnectionsTag;
-    const handshake = yield* HandshakeTag;
-    const audit = yield* AuditTag;
-    const plugins = yield* PluginsTag;
-    const engine = yield* JobEngineTag;
-    const tickets = yield* TicketsTag;
-    const everyConnection = yield* ConnectionRegistryTag;
-    const credentials = yield* CredentialsTag;
-    const library = yield* LibraryServiceTag;
-    const jobEngine = yield* JobEngineTag;
-    const agents = yield* AgentCoreTag;
-    // Task AM-Q6: a person's principal from a session's CLI's own processes (`agent/cli-lineage.ts`).
-    everyConnection.useLineage(cliLineage(agents.store.root));
-    const agentRuntime = yield* AgentRuntimeTag;
-    const reviews = yield* ReviewsTag;
-    const environment = yield* EnvironmentTag;
-    const pairing = yield* PairingTag;
-    const deviceAccess = yield* DeviceAccessTag;
-    const remoteListener = yield* RemoteListenerTag;
-    const mediaCache = yield* MediaCacheTag;
-    const capTokens = yield* CapTokensTag;
-    // Plugin commands (sp8b Task 9): served only where the plugin host runs.
-    const pluginCommands = Option.getOrUndefined(yield* Effect.serviceOption(PluginCommandsTag));
-    // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
-    const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
-    const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
-    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id), indexedDirOf: (id) => registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
-    const admin: AdminDeps = {
-      control: yield* ServerControlTag,
-      audit,
-      connections: everyConnection,
-      journalEnabled: () => diagnostics.enabled(),
-      jobCaps: () => jobEngine.workers().caps,
-      sandboxReporter: reporterFor(diagnostics.journal),
-      ...(pluginCommands?.enabledCode === undefined ? {} : { enabledCodePlugins: pluginCommands.enabledCode }),
-      hooks: () => agentRuntime.hookWiring.engine.stats(),
-    };
-    /** The principal the chain bound to this call (`anonymous` outside it: fail closed). */
-    const principalOf = (options: object) => chainOf(options)?.principal ?? connections.principalOf((options as { client: { id: number } }).client.id);
-    const guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => diagnostics.timed(tag, defectsAsErrors(self));
-    /**
-     * `f` with a write's `metaJson`: its actor and the chain's write guard. A write that did not
-     * pass the chain, or a branch-limited principal's write without an allow-list, is a defect
-     * (`INTERNAL`), never an open guard (review of Task 5, H1 and L3).
-     */
-    const withMeta = <A>(options: { readonly headers: unknown }, f: (meta: CallMeta) => Effect.Effect<A, FinError>) =>
-      Effect.flatMap(writeGuardOf(options), (guard) => f({ ...actorFor(principalOf(options), options.headers), guard }));
-    /**
-     * `f` with a `metaJson` whose guard names only the caller's credential, for the changes made
-     * outside `Store::write` (review of 5A Tasks 8–9, L1): refused once the credential is ended.
-     * A call that did not pass the chain is a defect, as a write's is.
-     */
-    const withCredential = <A>(options: { readonly headers: unknown }, f: (meta: CallMeta) => Effect.Effect<A, FinError>) =>
-      Effect.suspend(() => {
-        const c = chainOf(options);
-        if (c === undefined) return Effect.die(new Error("a credential-checked call reached its handler without the chain"));
-        const credential = credentialOf(c.principal);
-        return f({ ...actorFor(c.principal, options.headers), guard: { denyBranches: [], ...(credential === undefined ? {} : { credential }) } });
-      });
-    /** An `ok` audit row of `kind` for the call's principal (consent changes, purges). */
-    const auditAs = (options: object, kind: "consent.change" | "diagnostics.purge" | "history.drop", details: Record<string, string | number>) => {
-      const p = principalOf(options);
-      audit.append({ kind, principal: { kind: p.kind, id: p.id }, outcome: "ok", details: { ...details, transport: connections.transport } });
-    };
-    /** The owner's revocations (`auth.credential.revoke`, `rotateMaster`): the one revoke path. */
-    const ownerRevoke = {
-      audit,
-      tickets,
-      connections: everyConnection,
-      revoke: (ref: { kind: "agent" | "mcp"; id: string }) => credentials.markEnded(ref, "owner"),
-      persist: () => credentials.persist(),
-    };
-    // `media.look` and `media.capabilities` (6A Task 13): jobs on the engine's `media` family.
-    const mediaDeps = { registry, engine };
-    // 6B-1 Task 14: the server's one capability cache and its proxy service, when it has them.
-    const mediaProxy = Option.getOrUndefined(yield* Effect.serviceOption(MediaProxyTag));
-    // 6E Task 25: the vetted-originals record (probes noted, commits matched), where media runs.
-    const vetted = mediaProxy?.vetted;
-    const capabilitiesOf = mediaProxy?.capabilities ?? mediaCapabilities(mediaDeps);
-    const proxiesOf = <A>(f: (p: ProxyService) => Effect.Effect<A, FinError>): Effect.Effect<A, FinError> =>
-      mediaProxy === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "proxies are not served here", { feature: "mediaProxy" })) : f(mediaProxy.proxies);
-    const ownerOf = (options: object) => {
-      const p = principalOf(options);
-      return { kind: p.kind, id: p.id };
-    };
-    const projects = {
-      isOpen: registry.isOpen,
-      dirOf: registry.dirOf,
-      indexedDirOf: registry.indexedDirOf,
-      resolveBranch: registry.resolveBranch,
-      branches: (projectId: string) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
-      // 5D Decision 47: reach to a library file is a catalogued row, never a path prefix.
-      libraryFile: (path: string) => cataloguedAt(library, path),
-      ...(mediaProxy?.rootDirs === undefined ? {} : { assetRoots: mediaProxy.rootDirs }), // arch D40: where a commit's locations lead
-      // 5B Decision 32: a device's roots, read live (`settings.write` changes them).
-      allowedRoots: () =>
-        Effect.sync(() => [
-          ...(admin.control.serverData === undefined ? defaultProjectRoots() : readServerSettings(admin.control.serverData).projectRoots),
-          ...library.registry.list().map((l) => l.root),
-          ...registry.openDirs(),
-        ]),
-    };
-    // Agent sessions (7A Task 7): branch reach over their root's subtree, path reach over their
-    // project folder and its libraries, the server's author, `session_txs` after every write.
-    const reach = new BranchReach(agents.store, agents.lineage, projects);
-    // Then the outcome tracker (Task 11), once the session's own rows are written.
-    // Then the review link (7B Task 11): a session's `review.request` is recorded and `branchReady` emitted.
-    const workspace = workspaceDeps({ registry, store: agents.store, now: agents.clock.now, audit, transport: connections.transport }); // 7G Task 11
-    const tracked = withOutcomes(agentChainHooks({ reach, paths: new PathReach(agents.store, projects), sessions: agents.store, clock: agents.clock.now, attribution: agentRuntime.attribution, gcList: (tag, payload) => (tag === "workspace.gc" ? gcListRefusal(workspace, payload as GcRequest) : undefined) }), agents.outcomes, projects);
-    // Then `PostCommand` and `PostMerge` (7F Task 7), queued off the call's path.
-    const hooks = agentRuntime.hookWiring.wrapAfter(withReviewLink(tracked, agents.reviewLink, reach));
-    // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
-    // Then protected branches (5E Task 6), for every principal without `branch.protected`.
-    // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.
-    const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, minutes: renderMinutes(registry) }), ...agentRuntime.hookWiring.policies];
-    // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
-    const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
-    /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */
-    const defaultBranchOf = (p: { readonly kind: string; readonly id: string }) => {
-      const s = isAgentSession(p) ? agents.store.get(p.id) : undefined;
-      return s === undefined ? {} : { defaultBranch: agents.store.state(s.id).defaultBranch };
-    };
-    /** The chained handlers, for a plugin command's commit as its invoker (set below). */
-    let chained: Record<string, (payload: unknown, options: object) => Effect.Effect<unknown, FinError>> = {};
+    const ctx = yield* makeHandlerCtx;
+    const { registry, fonts, diagnostics, connections, handshake, audit, plugins, engine, tickets, everyConnection, credentials, library, jobEngine, agents } = ctx;
+    const { agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, svgChecks, templateChecks } = ctx;
+    const { placing, admin, principalOf, guard, withMeta, withCredential, auditAs, ownerRevoke, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf } = ctx;
+    const { ownerOf, projects, reach, workspace, hooks, policies, agentAsk, defaultBranchOf, models } = ctx;
     const commands = commandHandlers({
       service: pluginCommands,
       projects: registry,
-      chained: () => chained,
+      chained: () => ctx.chained.current,
       sessionOf: (p) => agents.store.get(p.id),
       authorOf: (p) => hooks.authorOf?.(p),
       cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
@@ -560,7 +400,7 @@ export const HandlersLive = FinRpcs.toLayer(
         },
       }),
       ...envHandlers({ guard, env: environment }),
-      ...(yield* modelRpcsLive({ serverData: admin.control.serverData, guard, log: (m) => void process.stderr.write(`${m}\n`) })), // 8C Task 13
+      ...models, // 8C Task 13
     }), {
       connections,
       projects,
@@ -578,7 +418,7 @@ export const HandlersLive = FinRpcs.toLayer(
       seen: { cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), resolveBranch: registry.resolveBranch }, // arch D41: an agent write's `seenRev`
       pluginCommands: { writes: (p, name) => (pluginCommands === undefined ? Effect.succeed(undefined) : pluginCommands.registry.writes(p, name)) },
     });
-    chained = served as unknown as typeof chained;
+    ctx.chained.current = served as unknown as typeof ctx.chained.current;
     return served;
   }),
 );
