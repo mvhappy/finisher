@@ -19,7 +19,7 @@ import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import type { AgentServeOptions } from "../src/agent/wiring.ts";
 import type { ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { argsHash, subjectOf } from "../src/agent/approvals.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { openControlStore } from "../src/control/db.ts";
 import { agentEntries, flush, openStores, P1 } from "./support/agent-journal.ts";
 import { AgentServer, code } from "./support/agent-server.ts";

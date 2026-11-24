@@ -39,7 +39,7 @@
 //   wire's tables scrub a name this build lacks to `other`), `opaque` a shell line not read
 //   statically; `argsHash` is still the hash of the raw input, so joins with v1 entries hold.
 import type { Approval, ApprovalKind, Harness, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
-import { FIN_ERROR_CODES } from "../console/exit-codes.ts";
+import { isKnownCode } from "@finisher/contracts/errors";
 import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, Body, SessionTotals, SessionTrigger } from "@finisher/core-types";
 import type { Journal } from "@finisher/fin-node";
 import type { Clock, Ids } from "./clock.ts";
@@ -91,11 +91,11 @@ export function codeOf(reason: string | null | undefined): string | undefined {
   return CODE.test(c) ? c : undefined;
 }
 
-/** A tool result's `code`: one of the FinError table's, else `OTHER` (free text never enters a record). */
+/** A tool result's `code`: a code of the error catalogue, else `OTHER` (free text never enters a record). */
 export function resultCodeOf(code: unknown): string | undefined {
   if (code === undefined || code === null) return undefined;
   const c = typeof code === "string" ? codeOf(code) : undefined;
-  return c !== undefined && FIN_ERROR_CODES.has(c) ? c : "OTHER";
+  return c !== undefined && isKnownCode(c) ? c : "OTHER";
 }
 
 /** A bounded map: the oldest key goes when it is full. */

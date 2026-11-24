@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probe as fileProbe } from "@finisher/fin-node";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { AgentServer } from "./support/agent-server.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 import { commit, ok, tx } from "./support/ndjson-client.ts";
