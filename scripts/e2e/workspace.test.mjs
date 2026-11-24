@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RUNNER, STEPS, edit, jsonl, script, sixEdits, specOf, svg, wavBytes } from "./workspace-lib.mjs";
@@ -45,14 +45,13 @@ test("the fake harness script runs the runner once per turn", () => {
 test("the runner writes files and runs each command, passing stdin and keeping every result", () => {
   const dir = mkdtempSync(join(tmpdir(), "e2e-workspace-test-"));
   try {
-    // A stand-in `fin`: prints its arguments and stdin as JSON; `fail` exits 4.
-    const fake = join(dir, "fin");
-    writeFileSync(fake, `#!${process.execPath}\nconst a = process.argv.slice(2); let i = ""; process.stdin.on("data", (d) => (i += d)); process.stdin.on("end", () => { console.log(JSON.stringify({ a, i })); process.exit(a[0] === "fail" ? 4 : 0); });\n`);
-    chmodSync(fake, 0o755);
+    // A stand-in `fin` (run through node, so it works everywhere): prints its arguments and stdin as JSON; `fail` exits 4.
+    const fake = join(dir, "fin.mjs");
+    writeFileSync(fake, `const a = process.argv.slice(2); let i = ""; process.stdin.on("data", (d) => (i += d)); process.stdin.on("end", () => { console.log(JSON.stringify({ a, i })); process.exit(a[0] === "fail" ? 4 : 0); });\n`);
     const cmd = join(dir, "steps.json");
     const out = join(dir, "out.json");
-    writeFileSync(cmd, JSON.stringify([{ write: { path: join(dir, "w.txt"), text: "hi" } }, { argv: ["x", "y"], stdin: "in" }, { argv: ["fail"] }]));
-    const r = spawnSync(process.execPath, ["-e", RUNNER, fake, cmd, out], { encoding: "utf8" });
+    writeFileSync(cmd, JSON.stringify([{ write: { path: join(dir, "w.txt"), text: "hi" } }, { argv: [fake, "x", "y"], stdin: "in" }, { argv: [fake, "fail"] }]));
+    const r = spawnSync(process.execPath, ["-e", RUNNER, process.execPath, cmd, out], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(readFileSync(join(dir, "w.txt"), "utf8"), "hi");
     const results = JSON.parse(readFileSync(out, "utf8"));

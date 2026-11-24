@@ -33,7 +33,7 @@ export const RUNNER = [
   "const [fin, cmdFile, outFile] = process.argv.slice(1);",
   'const steps = JSON.parse(fs.readFileSync(cmdFile, "utf8")), out = [];',
   "for (const s of steps) {",
-  "  if (s.wait) { while (!fs.existsSync(s.wait)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }", // a card is answered while the turn is live
+  "  if (s.wait) { const end = Date.now() + 120000; while (!fs.existsSync(s.wait) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }", // a card is answered while the turn is live
   "  if (s.write) fs.writeFileSync(s.write.path, s.write.text);",
   '  if (!s.argv) { out.push({ code: 0, stdout: "", stderr: "" }); continue; }',
   '  const r = cp.spawnSync(fin, s.argv, { encoding: "utf8", input: s.stdin, maxBuffer: 1 << 26 });',

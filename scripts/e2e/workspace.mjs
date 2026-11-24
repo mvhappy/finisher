@@ -170,6 +170,7 @@ export async function run() {
     const [batched, afterBatch] = await runner.run(sessionId, [{ argv: ["batch"], stdin: jsonl(batchLines) }, { argv: ["status"] }]);
     const b = ok(batched, "fin batch");
     assertEqual([b.rev, ok(afterBatch, "fin status").rev], [written + 2, written + 2], `one commit for both lines: ${batched.stdout.slice(0, 300)}`);
+    assertEqual([b.resolved?.length, typeof b.bindings?.$image1 === "string" || Object.keys(b.bindings ?? {}).length > 0], [2, true], `both lines resolved: ${batched.stdout.slice(0, 300)}`);
 
     step(7);
     const [noted, ctxAfter] = await runner.run(sessionId, [{ argv: ["note", "the intro is the weak spot"] }, { argv: ["context"] }]);
@@ -187,7 +188,7 @@ export async function run() {
     const longRender = { argv: ["render", "--from", "20", "--to", "740", "--no-wait"] };
     // One turn: the long render asks, the turn waits for the person's answer, then repeats it.
     await runner.begin(sessionId, [...drawn, longRender, { wait: gate("render") }, longRender]);
-    await waitSession(server, sessionId, ["waitingApproval"], 240_000); // a waited render comes first
+    await waitSession(server, sessionId, ["waitingApproval"], 150_000); // a waited render comes first (under the scenario deadline)
     const [pending, ...more] = (await cardsOf()).filter((c) => c.status === "open");
     assertEqual([more.length, pending.subject?.rule, pending.subject?.command], [0, "default.render-long-draft", "render"], "one open card: the long render's rule");
     assertEqual((await cardsOf()).length, 1, "the 2-minute render asked nothing");
@@ -251,6 +252,14 @@ export async function run() {
     need(done.deleted?.includes(`workspace/${sessionId}/notes/0001.md`), `the note was deleted: ${deleted.stdout.slice(0, 400)}`);
     need(!existsSync(join(project, `workspace/${sessionId}/notes/0001.md`)), "the note is gone from disk");
     assertEqual([...done.deleted].sort(), [...listed.deleted].sort(), "exactly the list a person approved was deleted");
+    // `ls` calls a file registered only when a placement of its bytes is used at the head of main or
+    // the caller's branch; gc keeps whatever any commit ever named. After step 4's undo, logo-v2.svg is
+    // an unregistered draft for `ls` and still kept by gc (the history names its placement).
+    const own = `workspace/${sessionId}/`;
+    const draftFiles = (drafts.files ?? []).map((f) => f.path).filter((p) => p.startsWith(own));
+    need(done.deleted.every((p) => draftFiles.includes(p)), `gc deleted only drafts: ${JSON.stringify({ deleted: done.deleted, draftFiles })}`);
+    assertEqual(draftFiles.filter((p) => !done.deleted.includes(p)), [`${own}logo-v2.svg`], "the one draft gc keeps is the file a commit named (undone, still in history)");
+    assertEqual(listing(workspace).filter((n) => n !== "notes").sort(), ["logo-v2.svg", "logo.svg"], "nothing else is left in the first session's workspace");
     need(existsSync(join(workspace, "logo.svg")), "the registered draft stays: only unregistered files are collected");
     assertEqual(listing(join(project, "assets")), assetsBefore, "assets/ keeps the placed files");
     assertEqual(sha(interview), interviewSha, "the linked project file is untouched");
@@ -267,6 +276,14 @@ export async function run() {
     need(typeof out === "object" && (out.$schema !== undefined || out.type !== undefined || out.properties !== undefined), `schema status --output is a schema: ${JSON.stringify(out).slice(0, 300)}`);
     log(`PASS workspace in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {
+    // A child still holding its turn (`wait`) is released, so a failure never leaves one spinning.
+    for (const name of ["render", "gc"]) {
+      try {
+        writeFileSync(join(tmp, `gate-${name}`), "stop");
+      } catch {
+        // The temp dir is gone or never made.
+      }
+    }
     try {
       ws?.close?.();
       if (server) await stopServer(server);
