@@ -80,6 +80,19 @@ pub(crate) fn run(store: &Shared, call: Call) -> Result<Reply> {
                     .map_err(reject)?;
                 return Ok(Reply::Json(encode(&plan)?));
             }
+            Call::BranchSeen {
+                branch,
+                from,
+                up_to,
+                reader,
+            } => {
+                let from = crate::tasks::parse_count("from", from)?;
+                let up_to = crate::tasks::parse_count("upTo", up_to)?;
+                let summary = s
+                    .seen_summary(&branch, from, up_to, &reader)
+                    .map_err(reject)?;
+                return Ok(Reply::Json(encode(&summary)?));
+            }
             Call::ResolveBranch { name } => {
                 return Ok(Reply::Json(encode(
                     &s.resolve_branch(&name).map_err(reject)?,
@@ -348,6 +361,25 @@ impl Engine {
     #[napi(catch_unwind)]
     pub fn review_plan(&self, req_json: String) -> AsyncTask<StoreTask> {
         self.task(Call::ReviewPlan { req_json })
+    }
+
+    /// The records of authors other than `reader` on `branch` with `from < rev <= upTo`, oldest
+    /// first, at most 20 (`branch.seen`, arch D41); resolves to the `SeenSummary` JSON
+    /// (`{head, generation, through, others, more}`). A read: it works on a follower.
+    #[napi(catch_unwind)]
+    pub fn branch_seen(
+        &self,
+        branch: String,
+        from: f64,
+        up_to: f64,
+        reader: String,
+    ) -> AsyncTask<StoreTask> {
+        self.task(Call::BranchSeen {
+            branch,
+            from,
+            up_to,
+            reader,
+        })
     }
 
     /// Lists the recoverable groups, and with `create` makes their branches (`RecoverReq`

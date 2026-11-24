@@ -93,7 +93,7 @@ fn beat_until_stopped(inner: &Inner) {
                 next = inner.now() + RETRY_AFTER;
             }
             Err(Failed::Lost(reason)) => {
-                inner.set_lost(reason);
+                inner.fence_lost(reason);
                 return;
             }
             Err(Failed::Stopped) => return,

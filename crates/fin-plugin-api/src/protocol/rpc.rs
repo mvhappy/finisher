@@ -51,6 +51,10 @@ pub struct PluginCommandRunRequest {
     /// Validate the returned transaction against the snapshot the plugin saw; commit nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
+    /// The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;
+    /// for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_rev: Option<u64>,
 }
 
 /// What became of a command run.

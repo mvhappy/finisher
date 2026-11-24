@@ -35,6 +35,11 @@ use crate::tx::{Change, CommittedTx, Shift, Tx};
 use super::conflict::{Conflict, Conflicts, reasons};
 use super::seen_entity::met;
 
+/// The most records a window may hold: one longer is not judged, `CONFLICT {reason:
+/// SEEN_TOO_OLD}` naming no record (read the branch again). It bounds the rewind's work under
+/// the store's write lock (owner decision 2026-11-24, #609).
+pub const SEEN_WINDOW_MAX: usize = 1024;
+
 /// The records of the window in rev order, split at the tx's base, and the project at that
 /// base (the frame the tx's ops and `own` diff were made in).
 #[derive(Debug, Clone, Copy)]

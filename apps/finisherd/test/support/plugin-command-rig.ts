@@ -17,6 +17,8 @@ import type { JobEngine } from "../../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../../src/jobs/events.ts";
 import { pluginCommandKind } from "../../src/jobs/kinds/plugin.command.ts";
 import { buildJobEngine } from "../../src/jobs/layer.ts";
+import type { ReadCursors } from "../../src/agent/read-cursors.ts";
+import { seedFirstWrite } from "../../src/branch-seen.ts";
 import { commandHandlers, type PluginCommandsService } from "../../src/plugins/host/command-rpc.ts";
 import type { CommandRunEvent } from "../../src/plugins/host/command-run.ts";
 import { makeCommandRegistry } from "../../src/plugins/host/commands.ts";
@@ -49,6 +51,8 @@ export interface CommandRigOptions {
   readonly protectedBranches?: ReadonlyArray<string>;
   /** Runs when the test ends (the caller's `afterEach` list). */
   readonly cleanups: Array<() => Promise<void> | void>;
+  /** Read cursors (arch D41): the chain stamps from them and the host pins them, as `handlers.ts` wires them. */
+  readonly cursors?: ReadCursors;
 }
 
 export interface CommandRig {
@@ -61,6 +65,8 @@ export interface CommandRig {
   /** The setup commits' bindings by placeholder (`$a` → the asset's whole id). */
   readonly ids: Readonly<Record<string, string>>;
   readonly runs: CommandRunEvent[];
+  /** Every `tx.commit` that reached the handler: the payload and the chain's options. */
+  readonly commits: Array<{ readonly payload: { readonly tx: Record<string, unknown> }; readonly options: Record<string, unknown> }>;
   /** Binds `p` to the rig's connection (the live invoker the chain reads). */
   as(p: Principal): void;
   call<A>(tag: string, payload: unknown): Promise<Exit.Exit<A, FinError>>;
@@ -127,7 +133,9 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
   const runs: CommandRunEvent[] = [];
   const service: PluginCommandsService = { registry, host, engine, onRun: (e) => void runs.push(e) };
   let chained: Record<string, Handler> = {};
-  const commands = commandHandlers({ service, projects, chained: () => chained, guard: (_t, self) => self });
+  const cursors = opts.cursors;
+  const commands = commandHandlers({ service, projects, chained: () => chained, guard: (_t, self) => self, ...(cursors === undefined ? {} : { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b) }) });
+  const commits: CommandRig["commits"] = [];
   const chainProjects = {
     isOpen: projects.isOpen,
     dirOf: projects.dirOf,
@@ -139,12 +147,15 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     "tx.commit": (payload, options) => {
       const { projectId: p, tx: t, generation } = payload as { projectId: string; tx: unknown; generation?: never };
       const sent = txToCommit(t, options, withoutVia);
-      return Effect.flatMap(writeGuardOf(options), (guard): Effect.Effect<unknown, FinError> => ("dryRun" in sent ? Effect.succeed(sent) : projects.commit(p, sent.tx, generation, { ...actorFor(chainOf(options)!.principal, {}), guard })));
+      commits.push({ payload: payload as never, options: options as Record<string, unknown> });
+      const seed = (plan: boolean) => (cursors === undefined ? Effect.void : seedFirstWrite(cursors, options, plan));
+      return Effect.flatMap(writeGuardOf(options), (guard): Effect.Effect<unknown, FinError> => ("dryRun" in sent ? Effect.succeed(sent) : Effect.tap(projects.commit(p, sent.tx, generation, { ...actorFor(chainOf(options)!.principal, {}), guard }), () => seed(false))));
     },
     "plugin.commands": commands["plugin.commands"] as Handler,
     "plugin.command.run": commands["plugin.command.run"] as Handler,
   };
-  chained = withChain(handlers, { connections, projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] } }) as unknown as Record<string, Handler>;
+  const seen = cursors === undefined ? {} : { seen: { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b), resolveBranch: projects.resolveBranch } };
+  chained = withChain(handlers, { connections, projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] }, ...seen }) as unknown as Record<string, Handler>;
   const call = <A>(tag: string, payload: unknown) => Effect.runPromiseExit(chained[tag]!(payload, { client: { id: 1 }, headers: {} }) as Effect.Effect<A, FinError>);
   return {
     serverData,
@@ -155,6 +166,7 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     projectId,
     ids,
     runs,
+    commits,
     as(p) {
       liveInvoker = p;
       connections.get(1)!.principal = p;

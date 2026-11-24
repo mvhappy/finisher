@@ -97,9 +97,9 @@ impl Log {
         let mut judge = Judge::new(t, own, w)?;
         rewind(&t.tx_id, self.head(), &inverses, |i, before, after| {
             assert_eq!(
-                before,
-                &self.states[first + i],
-                "rewound state before record {i}"
+                (before, after),
+                (&self.states[first + i], &self.states[first + i + 1]),
+                "rewound states around record {i}"
             );
             judge.step(i, before, after)
         })?;

@@ -98,6 +98,10 @@ export class Engine {
     return call(this.#native.reviewPlan(reqJson));
   }
 
+  branchSeen(branch, from, upTo, reader) {
+    return call(this.#native.branchSeen(branch, from, upTo, reader));
+  }
+
   takeover(confirm) {
     return call(this.#native.takeover(confirm));
   }

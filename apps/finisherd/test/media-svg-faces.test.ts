@@ -13,7 +13,7 @@ import type { SvgCheckParams, SvgCheckResult, SvgChecks as SvgChecksFile, SvgFac
 import { createHash } from "node:crypto";
 import { stagedBlake3, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Cause, Effect, Exit } from "effect";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgCheck.ts";
 import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
@@ -375,6 +375,43 @@ describe("verdicts by faces", () => {
     expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "backedOff", font: true });
     expect(f.submitted).toHaveLength(3);
     expect(await f.checks.verdict(await stagedBlake3(path), faces)).toBeUndefined();
+  });
+
+  test("a drifted font's back-off ends after hungBackoffMs: that font file is checked again", async () => {
+    const path = write(svg('<text font-family="Test Sans">n</text>'));
+    const fp = await fingerprintOf(path);
+    const refused = { id: "j", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "not the font file the check names", details: { file: `in/fonts/${sha("a")}` } } } as unknown as JobView;
+    const f = fakeChecks((p) => (p.faces === undefined ? fakeChecks().pass(p, ["Test Sans"]) : refused), { hungBackoffMs: 60_000 });
+    await f.checks.ensure(fp, path);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed", font: true });
+      const runs = f.submitted.length;
+      vi.setSystemTime(Date.now() + 59_000);
+      expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "backedOff", font: true });
+      expect(f.submitted).toHaveLength(runs);
+      vi.setSystemTime(Date.now() + 1_000);
+      expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed", font: true });
+      expect(f.submitted.length).toBeGreaterThan(runs);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("concurrent ensures of one SVG with other font files of its faces are runs of their own, never one's answer for the other (#584)", async () => {
+    const path = write(svg('<text font-family="Test Sans">o</text>'));
+    const fp = await fingerprintOf(path);
+    const f = fakeChecks();
+    await f.checks.ensure(fp, path);
+    const a = f.checks.ensure(fp, path, undefined, sources(faces, "/fonts/a.ttf"));
+    const b = f.checks.ensure(fp, path, undefined, sources(faces, "/fonts/b.ttf"));
+    // The same files: the run in flight.
+    expect(f.checks.ensure(fp, path, undefined, sources(faces, "/fonts/a.ttf"))).toBe(a);
+    expect(b).not.toBe(a);
+    expect(await Promise.all([a, b])).toEqual([
+      { kind: "verdict", verdict: expect.objectContaining({ ok: true }) },
+      { kind: "verdict", verdict: expect.objectContaining({ ok: true }) },
+    ]);
   });
 
   test("a font drift while two files of its bytes are held backs neither off: the job may have copied the other one", async () => {
