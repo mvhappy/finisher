@@ -80,15 +80,57 @@ pub fn placed(op: &Op) -> Option<(String, Rational)> {
     }
 }
 
+/// The places `op` puts items at in `frame` (the state it applies to), each with whether it
+/// is a linked move's: an insert's or move's own, and a linked move's other members', each on
+/// its own track, moved by the named item's delta.
+pub fn placements(frame: &Project, op: &Op) -> Vec<(String, Rational, bool)> {
+    let Some((track, at)) = placed(op) else {
+        return Vec::new();
+    };
+    let mut out = vec![(track, at, false)];
+    if let Op::ItemMove(m) = op
+        && let Some(item) = item_in(frame, &m.item)
+        && let Some(group) = &item.common.link
+    {
+        out[0].2 = true;
+        for t in frame.timelines.iter().flat_map(|tl| &tl.tracks) {
+            for i in t.items.iter().filter(|i| i.id != item.id) {
+                if i.common.link.as_ref() == Some(group)
+                    && let Ok(p) =
+                        m.at.checked_sub(item.start)
+                            .and_then(|d| i.start.checked_add(d))
+                {
+                    out.push((t.id.clone(), p, true));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether `op` moves a linked item of `frame`: its members move by its delta, so one op cannot
+/// put each back below a ripple of its own track.
+fn linked_move(frame: &Project, op: &Op) -> bool {
+    placements(frame, op).first().is_some_and(|x| x.2)
+}
+
 /// `t` with each place it names on a track (an insert's or move's) read back through
 /// `shifts` (bob's records', in order) there, the latest first: where it lands below them, so that his
 /// ripples, replayed after it, carry it where it is in the base (#635). The judge reads ours'
 /// position back through his shifts the same way, so an exact check, not an excuse for any
-/// difference on that track.
-pub fn unshifted(t: &fin_core::Tx, shifts: &[Vec<fin_core::Shift>]) -> fin_core::Tx {
+/// difference on that track. Not a linked move's ([`linked_move`]): its members move by the
+/// named item's delta, which a place read back on one track would change on the others.
+pub fn unshifted(
+    frame: &Project,
+    t: &fin_core::Tx,
+    shifts: &[Vec<fin_core::Shift>],
+) -> fin_core::Tx {
     use fin_core::rebase::{Assoc, StepMap};
     let mut t = t.clone();
     for op in &mut t.ops {
+        if linked_move(frame, op) {
+            continue;
+        }
         let (track, at) = match op {
             Op::ItemInsert(i) => (&i.track, &mut i.at),
             Op::ItemMove(m) => (&m.track, &mut m.at),
@@ -293,7 +335,9 @@ fn hoisted(
     let mut p = log.states[seen].clone();
     for &r in mine {
         let c = &log.records[r];
-        p = fin_core::apply_committed(&p, &c.tx, &c.bindings).ok()?.project;
+        p = fin_core::apply_committed(&p, &c.tx, &c.bindings)
+            .ok()?
+            .project;
     }
     let (start, mut shifts) = (p.clone(), Vec::new());
     for &r in theirs {
@@ -420,7 +464,7 @@ pub fn commutes_ops(
     }
     let right = apply_at(frame, &sent);
     // Ours where its author placed it, read back below bob's ripples.
-    let mut left = apply_at(&start, &unshifted(&sent, &shifts));
+    let mut left = apply_at(&start, &unshifted(frame, &sent, &shifts));
     // Ours applies only after bob's records (his removal of a style let our unpin of its
     // font run): his records enabled it, and it overwrites nothing of his. Not when one of
     // them made an entity ours names: ours would then write what another author created.
@@ -533,12 +577,28 @@ pub fn commutes_ops(
     if same_members && indexed {
         return Ok(Case::Reindexed);
     }
-    let excused = sent.ops.iter().filter_map(placed).any(|(track, p)| {
-        replayed
-            .iter()
-            .any(|&r| appended_under(log, r + 1, &track, p))
-            && only_on(left.as_ref(), right.as_ref(), &track)
-    });
+    // A place of ours at or past the end a record of bob's appended to its track (an append
+    // after an append, which the judge passes), or, for a linked move only (not read back:
+    // [`unshifted`]), at or after a shift of his there: the sides may differ on those tracks,
+    // on nothing else.
+    let under: Vec<String> = sent
+        .ops
+        .iter()
+        .flat_map(|op| placements(frame, op))
+        .filter(|(track, p, linked)| {
+            replayed.iter().any(|&r| {
+                appended_under(log, r + 1, track, *p)
+                    || *linked
+                        && log.records[r]
+                            .diff
+                            .shifts
+                            .iter()
+                            .any(|s| s.track == *track && s.from <= *p)
+            })
+        })
+        .map(|(track, _, _)| track)
+        .collect();
+    let excused = !under.is_empty() && only_on(left.as_ref(), right.as_ref(), &under);
     prop_assert!(
         excused,
         "{ORACLE}: seen {seen} from {from} base {base}\nT {:?}\nrecords {:?}\nleft {}\nright {}",
@@ -654,12 +714,12 @@ pub fn unordered(p: &Project, keep: &[List]) -> Project {
     p
 }
 
-/// Whether `left` and `right` differ on nothing but what lies on `track`.
-pub fn only_on(left: Option<&Project>, right: Option<&Project>, track: &str) -> bool {
+/// Whether `left` and `right` differ on nothing but what lies on `tracks`.
+pub fn only_on(left: Option<&Project>, right: Option<&Project>, tracks: &[String]) -> bool {
     let clear = |p: &Project| {
         let mut p = p.clone();
         for t in p.timelines.iter_mut().flat_map(|tl| &mut tl.tracks) {
-            if t.id == track {
+            if tracks.contains(&t.id) {
                 t.items.clear();
                 t.transitions.clear();
             }

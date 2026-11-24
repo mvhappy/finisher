@@ -333,3 +333,83 @@ fn an_item_bob_put_back_as_it_was_keeps_ours() {
     let got = commutes(&log, (0, log.records.len() - 1), &ours);
     assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
 }
+
+/// c1 on `t1` is linked with c2 on `t2`; bob appends to `t2`. Ours moves c1 to `t4`,
+/// overwriting: c2 goes with it to the end bob's append made, an append after an append,
+/// which the judge passes. Applied below his append, c2 is pushed on by it: the sides differ
+/// on `t2` only, where his append is under the member's place (#635).
+#[test]
+fn a_linked_member_after_bobs_append_is_excused() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12], vec![12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let gs = [Insert {
+        t: 1,
+        k: None,
+        off: 0,
+        len: 3,
+        overwrite: false,
+        kind: 0,
+    }];
+    let ours = [Move {
+        t: 0,
+        k: 0,
+        to: 3,
+        at: None,
+        off: 15,
+        overwrite: true,
+    }];
+    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
+    let got = commutes(&log, (0, 1), &ours);
+    assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
+}
+
+/// As above, bob's append is on the track ours moves c1 to (`t4`), below alice's own trim.
+/// Read back through his ripple, c1's place would change the delta its member c2 moves by,
+/// so a linked move is not read back: the sides differ on `t4` only (#635).
+#[test]
+fn a_linked_move_is_not_read_back() {
+    use G::*;
+    let s = Shape {
+        lens: vec![vec![12], vec![12], vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    };
+    let gs = [
+        Insert {
+            t: 3,
+            k: None,
+            off: 0,
+            len: 3,
+            overwrite: false,
+            kind: 0,
+        },
+        Trim {
+            t: 0,
+            k: 0,
+            start: false,
+            n: -2,
+            mode: 0,
+        },
+    ];
+    let ours = [Move {
+        t: 0,
+        k: 0,
+        to: 3,
+        at: None,
+        off: 0,
+        overwrite: true,
+    }];
+    let log = mixed(&base4c(&s), &gs, &[false, true], &[false]);
+    let got = commutes(&log, (0, 2), &ours);
+    assert!(matches!(got, Ok(Case::Appended)), "{got:?}");
+}
