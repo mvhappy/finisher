@@ -3,7 +3,7 @@
 // poll of a network root, the 4,096 cap, the triggers (max wait, a removed or late folder, links,
 // commits), the buffer and the finalizer. The chain (people only) and the project's close are
 // `workspace-watch-server.test.ts`'s.
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal, Session, WorkspaceWatchEvent } from "@finisher/contracts";
@@ -104,6 +104,7 @@ const settle = () => new Promise((r) => setTimeout(r, 150));
 /** A burst's max wait: twice the quiet period. */
 const MAX_WAIT = 4000;
 const COMMIT_MS = 250;
+const ROOT_CHECK_MS = 5000;
 const types = () => seen.map((e) => (e.type === "snapshot" ? "snapshot" : `${e.type}:${e.file.path}`));
 
 /** Starts the watch as the principal `p` and collects what it sends. */
@@ -214,7 +215,7 @@ describe("the drafts bin", () => {
     await settle();
     // Each event moved the quiet timer (a trailing one, re-armed: one pending, armed many times);
     // the burst's max wait was armed once. Nothing was reported while they ran.
-    expect(timers.ms()).toEqual([2000, MAX_WAIT]);
+    expect(timers.ms()).toEqual([2000, MAX_WAIT, ROOT_CHECK_MS]);
     expect(timers.armed.filter((ms) => ms === 2000).length).toBeGreaterThan(2);
     expect(timers.armed.filter((ms) => ms === MAX_WAIT)).toHaveLength(1);
     expect(seen).toHaveLength(1);
@@ -224,7 +225,7 @@ describe("the drafts bin", () => {
     expect(types()).toEqual(["snapshot", "changed:workspace/S1/a.png"]);
     expect(seen[1]).toMatchObject({ file: { size: 11 } });
     // The refresh ended the burst: its max wait is gone too.
-    expect(timers.pending.size).toBe(0);
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
   });
 
   test("max_wait_under_constant_writes: a log written all the time still refreshes the others", async () => {
@@ -314,9 +315,10 @@ describe("the stream's ending", () => {
 
 /** A fake `fs.watch`: what was watched, closed, and a way to fail it. */
 function fakeWatch() {
-  const w = { dirs: [] as string[], closed: 0, fail: undefined as ((e: Error) => void) | undefined };
-  const watch = (d: string) => {
+  const w = { dirs: [] as string[], closed: 0, fail: undefined as ((e: Error) => void) | undefined, hint: undefined as ((name: string | null) => void) | undefined };
+  const watch = (d: string, hint: (name: string | null) => void) => {
     w.dirs.push(d);
+    w.hint = hint;
     return {
       close: () => void w.closed++,
       on: (_: "error", f: (e: Error) => void) => void (w.fail = f),
@@ -391,7 +393,7 @@ describe("the triggers", () => {
     deps = { ...deps, watchTiming: { quietMs: 2000, timers } };
     start();
     await waitFor(() => seen.length === 1);
-    expect(timers.ms()).toEqual([]);
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     rmSync(join(dir, "workspace"), { recursive: true });
     await waitFor(() => timers.ms().includes(2000));
     timers.fireMs(2000);
@@ -402,7 +404,7 @@ describe("the triggers", () => {
     timers.fireMs(WATCH_POLL_MS);
     await waitFor(() => types().includes("added:workspace/S1/b.png"));
     // Watched again: no poll left, and a write arms the quiet period.
-    expect(timers.ms()).toEqual([]);
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     await settle();
     write("workspace/S1/c.png", "c");
     await waitFor(() => timers.ms().includes(2000));
@@ -417,7 +419,7 @@ describe("the triggers", () => {
     write("workspace/S1/a.png", "a");
     timers.fireMs(WATCH_POLL_MS);
     await waitFor(() => types().includes("added:workspace/S1/a.png"));
-    expect(timers.ms()).toEqual([]);
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     await settle();
     write("workspace/S1/b.png", "b");
     await waitFor(() => timers.ms().includes(2000));
@@ -434,7 +436,7 @@ describe("the triggers", () => {
     for (let i = 0; i < 5; i++) writeFileSync(join(outside, `x${i}`), "x");
     await settle();
     await settle();
-    expect(timers.armed).toEqual([]);
+    expect(timers.armed).toEqual([ROOT_CHECK_MS]);
     // A write in the tree still does.
     write("workspace/S1/b.png", "b");
     await waitFor(() => timers.ms().includes(2000));
@@ -490,7 +492,7 @@ describe("the triggers", () => {
     write("assets/reg-0123456789abcdef.png", "REG");
     store.placements.record({ projectId: P, path: "assets/reg-0123456789abcdef.png", blake3: blake3Hex(Buffer.from("REG")), at: 1 });
     heads.add("assets/reg-0123456789abcdef.png");
-    deps = { ...deps, watchTiming: { timers, native: false } };
+    deps = { ...deps, watchTiming: { timers, native: false, racyMs: 0 } };
     start();
     await waitFor(() => seen.length === 1);
     expect(seen[0]).toMatchObject({ files: [] });
@@ -531,7 +533,7 @@ describe("the watcher's life", () => {
     start();
     await waitFor(() => seen.length === 1);
     expect(w.dirs).toEqual([join(dir, "workspace")]);
-    expect(timers.ms()).toEqual([]);
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     w.fail?.(Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }));
     expect(w.closed).toBe(1);
     expect(timers.ms()).toEqual([WATCH_POLL_MS]);
@@ -573,5 +575,129 @@ describe("what the stream keeps", () => {
       // What this refresh saw is always kept.
       for (const file of files) expect(known.has(file.path)).toBe(true);
     }
+  });
+});
+
+describe("the re-review", () => {
+  test("root_swapped_rechecked: a folder swapped under a live watcher is found by the root check", async () => {
+    const { w, watch } = fakeWatch();
+    write("workspace/S1/a.png", "a");
+    deps = { ...deps, watchTiming: { timers, watch } };
+    start();
+    await waitFor(() => seen.length === 1);
+    // While watched, only the slow root check is pending.
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
+    // `mv workspace x && mkdir workspace`: Node's watcher goes silent.
+    renameSync(join(dir, "workspace"), join(dir, "x"));
+    write("workspace/S1/b.png", "b");
+    timers.fireMs(ROOT_CHECK_MS);
+    await waitFor(() => types().includes("added:workspace/S1/b.png") && types().includes("removed:workspace/S1/a.png"));
+    // The old watcher is closed and the new folder watched.
+    expect(w.closed).toBe(1);
+    expect(w.dirs).toEqual([join(dir, "workspace"), join(dir, "workspace")]);
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
+    // An unchanged root refreshes nothing.
+    const before = scans.calls;
+    timers.fireMs(ROOT_CHECK_MS);
+    await settle();
+    expect(scans.calls).toBe(before);
+  });
+
+  test("refresh_defect_ends_stream: a defect in a refresh ends the stream, never hangs it", async () => {
+    let reads = 0;
+    deps = {
+      ...deps,
+      watchTiming: { timers, native: false },
+      headPaths: () => {
+        if (reads++ > 0) throw new Error("boom");
+        return Effect.succeed(heads);
+      },
+    } as WatchDeps;
+    start();
+    await waitFor(() => seen.length === 1);
+    timers.fire();
+    await waitFor(() => ended !== undefined);
+  });
+
+  test("link_replacing_known_draft: a hint through a link that replaced a draft still refreshes", async () => {
+    const outside = mkdtempSync(join(work, "out-"));
+    const { w, watch } = fakeWatch();
+    write("workspace/S1/f.png", "f");
+    deps = { ...deps, watchTiming: { quietMs: 2000, timers, watch } };
+    start();
+    await waitFor(() => seen.length === 1);
+    // A new link the bin never listed: its activity is dropped.
+    symlinkSync(outside, join(dir, "workspace/S1/other"));
+    w.hint?.("S1/other/x");
+    w.hint?.("S1/other");
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
+    // `rm f.png; ln -s dir f.png`: arrives only as `rename f.png/x`.
+    unlinkSync(join(dir, "workspace/S1/f.png"));
+    symlinkSync(outside, join(dir, "workspace/S1/f.png"));
+    w.hint?.("S1/f.png/x");
+    expect(timers.ms()).toContain(2000);
+    timers.fireMs(2000);
+    await waitFor(() => types().includes("removed:workspace/S1/f.png"));
+  });
+
+  test("racy_hash_not_cached: a file changed within a second of the scan is hashed again", async () => {
+    write("workspace/S1/reg.png", "REG");
+    write("assets/reg-0123456789abcdef.png", "REG");
+    store.placements.record({ projectId: P, path: "assets/reg-0123456789abcdef.png", blake3: blake3Hex(Buffer.from("REG")), at: 1 });
+    heads.add("assets/reg-0123456789abcdef.png");
+    deps = { ...deps, watchTiming: { timers, native: false } };
+    start();
+    await waitFor(() => seen.length === 1);
+    expect(scans.hashed).toBe(1);
+    const refresh = async () => {
+      const before = scans.calls;
+      timers.fireMs(WATCH_POLL_MS);
+      await waitFor(() => scans.calls > before);
+      await settle();
+    };
+    await refresh();
+    expect(scans.hashed).toBe(2);
+    await new Promise((r) => setTimeout(r, 1100));
+    await refresh();
+    expect(scans.hashed).toBe(3);
+    await refresh();
+    expect(scans.hashed).toBe(3);
+  });
+
+  test("failing_watcher_backs_off: after three failures the stream stays on the poll", async () => {
+    const { w, watch } = fakeWatch();
+    deps = { ...deps, watchTiming: { timers, watch } };
+    mkdirSync(join(dir, "workspace"));
+    start();
+    await waitFor(() => seen.length === 1);
+    for (let i = 1; i <= 3; i++) {
+      expect(w.dirs).toHaveLength(i);
+      w.fail?.(Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }));
+      expect(timers.ms()).toEqual([WATCH_POLL_MS]);
+      timers.fireMs(WATCH_POLL_MS);
+      await settle();
+    }
+    expect(w.dirs).toHaveLength(3);
+    timers.fireMs(WATCH_POLL_MS);
+    await settle();
+    expect(w.dirs).toHaveLength(3);
+    expect(timers.ms()).toEqual([WATCH_POLL_MS]);
+  });
+
+  test("finalizer_interrupts_scan: a closed stream's refresh stops", async () => {
+    let reads = 0;
+    let interrupted = false;
+    deps = {
+      ...deps,
+      watchTiming: { timers, native: false },
+      headPaths: () => (reads++ > 0 ? Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => void (interrupted = true)))) : Effect.succeed(heads)),
+    } as WatchDeps;
+    start();
+    await waitFor(() => seen.length === 1);
+    timers.fire();
+    await waitFor(() => reads === 2);
+    await Effect.runPromise(Fiber.interrupt(fiber!));
+    fiber = undefined;
+    await waitFor(() => interrupted);
   });
 });

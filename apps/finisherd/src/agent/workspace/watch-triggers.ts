@@ -8,11 +8,16 @@
 // - **Links:** the scan never lists or enters a link, but Node's watcher watches what a link in
 //   the tree names (one level of it: a folder link's own entries, not its subfolders). An event
 //   whose path passes through a link is dropped here, so a link to a busy folder outside costs a
-//   few `lstat`s per event, never a refresh. The watch it holds on the link's target stays.
-// - **Removed or late folder:** a watcher whose `workspace/` is gone or replaced (Linux reports
-//   `rename`, never `error`) is closed at the next refresh and the poll stands in, as it does for
-//   a failing watcher (`ENOSPC`) and a folder not there yet (before the project's first
-//   session); on a local root each poll tick tries to watch again and, once it does, stops.
+//   few `lstat`s per event (remembered until the burst ends or the next root check), never a
+//   refresh, unless the link stands where the bin knows a file (`known`: a draft replaced by a
+//   link, whose `rename` arrives only as `<draft>/<entry>`). The watch on the link's target stays.
+// - **Removed, swapped or late folder:** a watcher whose `workspace/` is gone or replaced (Linux
+//   reports `rename`, never `error`; after `mv workspace x && mkdir workspace` it says nothing at
+//   all) is found by its `dev`/`ino`, before each refresh and every `rootCheckMs`: it is closed,
+//   the new folder watched (else the poll stands in) and the bin refreshed. The poll also stands
+//   in for a failing watcher (`ENOSPC`) and a folder not there yet (before the project's first
+//   session); on a local root each poll tick tries to watch again and, once it does, stops. After
+//   `armTries` failures the stream stays on the poll (sparing the shared inotify budget).
 // - **Poll:** a network or sync root (any recorded storage kind but `local`) is never watched:
 //   a refresh every `pollMs`.
 // - **Commits:** a commit on main may register a draft; commits within `commitMs` of the first
@@ -40,7 +45,11 @@ export interface TriggerOptions {
   readonly maxWaitMs: number;
   readonly pollMs: number;
   readonly commitMs: number;
+  readonly rootCheckMs: number;
+  readonly armTries: number;
   readonly timers: WatchTimers;
+  /** Whether the bin knows a file at, or under, `path` (relative to `dir`, `/`-separated). */
+  readonly known?: (path: string) => boolean;
   readonly watch?: WatchFn;
   readonly refresh: () => void;
 }
@@ -53,17 +62,25 @@ export interface Triggers {
   close(): void;
 }
 
-/** Whether `name` (relative to `dir`) passes through a link: a gone path does not. */
-function throughLink(dir: string, name: string): boolean {
-  let at = dir;
+type Seen = "link" | "gone" | "other";
+
+/** The first link `name` (relative to `dir`) passes through, as a relative path; a gone path has none. */
+function linkOn(dir: string, name: string, seen: Map<string, Seen>): string | undefined {
+  const parts: string[] = [];
   for (const part of name.split(/[\\/]/)) {
     if (part === "") continue;
-    at = join(at, part);
-    const st = lstatSync(at, { throwIfNoEntry: false });
-    if (st === undefined) return false;
-    if (st.isSymbolicLink()) return true;
+    parts.push(part);
+    const rel = parts.join("/");
+    let kind = seen.get(rel);
+    if (kind === undefined) {
+      const st = lstatSync(join(dir, rel), { throwIfNoEntry: false });
+      kind = st === undefined ? "gone" : st.isSymbolicLink() ? "link" : "other";
+      if (seen.size < 4096) seen.set(rel, kind);
+    }
+    if (kind === "gone") return undefined;
+    if (kind === "link") return rel;
   }
-  return false;
+  return undefined;
 }
 
 const sameFolder = (a: BigIntStats | undefined, b: BigIntStats | undefined): boolean => a !== undefined && b !== undefined && a.isDirectory() && a.dev === b.dev && a.ino === b.ino;
@@ -73,12 +90,15 @@ export function armTriggers(o: TriggerOptions): Triggers {
   const watchFn = o.watch ?? nodeWatch;
   let closed = false;
 
+  // What the hints' paths are (`linkOn`), until the burst ends or the next root check.
+  const seen = new Map<string, Seen>();
   let cancelQuiet: (() => void) | undefined;
   let cancelMax: (() => void) | undefined;
   const burstEnds = (): void => {
     cancelQuiet?.();
     cancelMax?.();
     cancelQuiet = cancelMax = undefined;
+    seen.clear();
     o.refresh();
   };
   const hint = (): void => {
@@ -89,31 +109,58 @@ export function armTriggers(o: TriggerOptions): Triggers {
 
   let watcher: Watcher | undefined;
   let watched: BigIntStats | undefined;
+  let cancelCheck: (() => void) | undefined;
+  let failures = 0;
   const disarm = (): void => {
+    cancelCheck?.();
     watcher?.close();
-    watcher = watched = undefined;
+    watcher = watched = cancelCheck = undefined;
   };
   const arm = (): boolean => {
+    if (failures >= o.armTries) return false;
     try {
       const st = lstatSync(o.dir, { bigint: true, throwIfNoEntry: false });
       // A link is never watched (the scan would not follow it either).
       if (st?.isDirectory() !== true) return false;
       const w = watchFn(o.dir, (name) => {
         if (closed || watcher !== w) return;
-        if (name !== null && name !== "" && throughLink(o.dir, name)) return;
+        if (name !== null && name !== "") {
+          const link = linkOn(o.dir, name, seen);
+          if (link !== undefined && o.known?.(link) !== true) return;
+        }
         hint();
       });
       watcher = w;
       watched = st;
       w.on("error", () => {
         if (watcher !== w) return;
+        failures++;
         disarm();
         poll();
       });
+      cancelCheck = timers.every(o.rootCheckMs, () => {
+        seen.clear();
+        if (moved()) o.refresh();
+      });
       return true;
     } catch {
+      failures++;
       return false;
     }
+  };
+  /** Whether the watched folder is gone or replaced: then it is watched again, or polled. */
+  const moved = (): boolean => {
+    if (watcher === undefined) return false;
+    let now: BigIntStats | undefined;
+    try {
+      now = lstatSync(o.dir, { bigint: true, throwIfNoEntry: false });
+    } catch {
+      now = undefined;
+    }
+    if (sameFolder(now, watched)) return false;
+    disarm();
+    if (!o.watchable || !arm()) poll();
+    return true;
   };
 
   let cancelPoll: (() => void) | undefined;
@@ -138,18 +185,7 @@ export function armTriggers(o: TriggerOptions): Triggers {
         o.refresh();
       });
     },
-    checkRoot: () => {
-      if (watcher === undefined) return;
-      let now: BigIntStats | undefined;
-      try {
-        now = lstatSync(o.dir, { bigint: true, throwIfNoEntry: false });
-      } catch {
-        now = undefined;
-      }
-      if (sameFolder(now, watched)) return;
-      disarm();
-      poll();
-    },
+    checkRoot: () => void moved(),
     close: () => {
       closed = true;
       cancelQuiet?.();
