@@ -15,13 +15,7 @@ export { HUMAN_ONLY, SCOPES, ScopeSchema } from "./scope-names.ts";
 export type { Scope } from "./scope-names.ts";
 export type { BranchField, ResolverName, RuleFacts, RuleFor, RulesFor } from "./rpc/rule.ts";
 
-/** The `library.set` fields only a person changes (`library.admin`; the only ones audited). */
-export const LIBRARY_ADMIN_FIELDS = ["hydrate", "bandwidthMiBs", "acceptVolume", "acceptUnmounted", "acceptEmptyRoot", "aliases"] as const;
-
 export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
-
-/** Acting on one job: one's own (or one the caller cannot see) takes `jobs.submit`, another's `jobs.control`. */
-const jobControl = (facts: RuleFacts): ReadonlyArray<Scope> => (facts.job === "other" ? ["jobs.control"] : ["jobs.submit"]);
 
 /** The rule of RPC `T` (`RuleFor` over the contract's RPC of that tag). */
 export type RuleOf<T extends FinRpcTag> = RuleFor<Rpc.ExtractTag<RpcGroup.Rpcs<typeof FinRpcs>, T>>;
@@ -55,30 +49,6 @@ const PROJECT: ReadonlyArray<ResolverName> = ["project"];
  * and the writers with `WRITE_RPCS`.
  */
 export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
-  // The job engine (5C-2, spec §6.7). None writes through the store's guard (no `writes`); none of
-  // the job scopes is human-only, but a kind's own scopes join `jobs.submit` and may be (then the
-  // confirmation applies by default). Ownership and reach are the handler's (`jobs/access.ts`).
-  "jobs.submit": { scopes: ["jobs.submit"], resolve: ["jobProject", "jobKind"], escalate: (_, facts) => facts.kindScopes ?? [] },
-  "jobs.get": { scopes: ["jobs.read"], resolve: ["job"] },
-  "jobs.list": { scopes: ["jobs.read"], resolve: ["jobProject"] },
-  "jobs.wait": { scopes: ["jobs.read"] },
-  "jobs.watch": { scopes: ["jobs.read"] },
-  "jobs.cancel": { scopes: ["jobs.read"], resolve: ["job"], escalate: (_, facts) => jobControl(facts) },
-  // `{all}` and `jobs.workers` act on every project's jobs and processes: `jobs.control` and a
-  // principal that reaches every project (review M2).
-  "jobs.pause": {
-    scopes: ["jobs.read"],
-    resolve: ["job"],
-    escalate: (p, facts) => (p.all === true ? ["jobs.control"] : jobControl(facts)),
-    allProjects: (p) => p.all === true,
-  },
-  "jobs.resume": {
-    scopes: ["jobs.read"],
-    resolve: ["job"],
-    escalate: (p, facts) => (p.all === true ? ["jobs.control"] : jobControl(facts)),
-    allProjects: (p) => p.all === true,
-  },
-  "jobs.workers": { scopes: ["jobs.control"], allProjects: () => true },
   // Plugins and registries (sub-project 8A Decision 29). Reads and refreshes are open to any
   // principal with `plugin.read` (a refresh by a non-human installs nothing); the registries
   // themselves are the owner's (`plugin.admin` is human-only).
@@ -111,25 +81,6 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   // agent sessions hold no `plugin.read`, and `fin @<id> <command>` maps its line by the list).
   "plugin.commands": { scopes: ["project.read"] },
   "plugin.command.run": { branchDefault: "main", scopes: ["project.read"], resolve: ["project", "branch", "pluginCommand"], escalate: (_, facts) => (facts.commandWrites === true ? ["project.write"] : []) },
-  // Libraries (5D Decision 47). Adding and removing are the owner's, with a challenge code in the
-  // console; `library.set` needs `library.scan` for the ordinary fields and `library.admin`
-  // (human-only) for the ones only a person decides. Everything that reads needs `library.read`
-  // and reaches the libraries the caller reads (`libraryReach`); a scan also needs `jobs.submit`,
-  // and so does hashing candidates, which submits jobs.
-  "library.add": { scopes: ["library.admin"], resolve: ["libraryRoot"] },
-  "library.remove": { scopes: ["library.admin"] },
-  "library.set": {
-    scopes: ["library.scan"],
-    escalate: (p) => (LIBRARY_ADMIN_FIELDS.some((f) => p[f] !== undefined) ? ["library.admin"] : []),
-  },
-  "library.list": { scopes: ["library.read"] },
-  "library.status": { scopes: ["library.read"] },
-  "library.files": { scopes: ["library.read"] },
-  "library.file": { scopes: ["library.read"] },
-  "library.search": { scopes: ["library.read"] },
-  "library.lookup": { scopes: ["library.read"], escalate: (p) => (p.hashCandidates === true ? ["library.scan", "jobs.submit"] : []) },
-  "library.scan": { scopes: ["library.scan", "jobs.submit"] },
-  "library.watch": { scopes: ["library.read"] },
   ...AGENT_RPC_SCOPES,
   "training.closedTargets.get": { scopes: ["server.read"] },
   "training.closedTargets.set": { scopes: ["settings.admin"] },

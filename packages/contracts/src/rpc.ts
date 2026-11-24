@@ -67,20 +67,6 @@ import {
 } from "./agent-admin.ts";
 import { FinError } from "./errors.ts";
 import {
-  JobIdPayload,
-  JobsListOfViews,
-  JobsListPayload,
-  JobsListSuccess,
-  JobsSubmitPayload,
-  JobsTargetPayload,
-  JobsTargetSuccess,
-  JobsWaitPayload,
-  JobsWatchPayload,
-  JobsWorkersSuccess,
-  JobWatchEventSchema,
-} from "./job-rpcs.ts";
-import { JobViewSchema } from "./jobs.ts";
-import {
   PluginInfoPayload,
   PluginInfoSuccess,
   PluginListPayload,
@@ -112,29 +98,6 @@ import {
 } from "./plugin-lifecycle.ts";
 import { PluginContentGetPayload, PluginContentGetSuccess } from "./plugin-content.ts";
 import { PluginCommandRunPayload, PluginCommandRunSuccess, PluginCommandsPayload, PluginCommandsSuccess } from "./plugin-commands.ts";
-import {
-  LibraryAddPayload,
-  LibraryAddSuccess,
-  LibraryFilePayload,
-  LibraryFileSuccess,
-  LibraryFilesPayload,
-  LibraryFilesSuccess,
-  LibraryListSuccess,
-  LibraryLookupPayload,
-  LibraryLookupSuccess,
-  LibraryRemovePayload,
-  LibraryRemoveSuccess,
-  LibraryScanPayload,
-  LibraryScanSuccess,
-  LibrarySearchPayload,
-  LibrarySearchSuccess,
-  LibrarySetPayload,
-  LibrarySetSuccess,
-  LibraryStatusPayload,
-  LibraryStatusSuccess,
-  LibraryWatchEventSchema,
-  LibraryWatchPayload,
-} from "./library.ts";
 
 /**
  * Envelope types generated from the Rust types they carry (`@finisher/core-types`). The Effect
@@ -160,16 +123,6 @@ export * from "./media.ts";
 
 /** The RPCs still defined here, until each feature moves to `rpc/<feature>.ts` (#230 Task 4). */
 export const INLINE_RPCS = [
-  // 5C-2: the job engine (spec §6.7). Others' jobs and jobs out of reach are `JOB_NOT_FOUND`.
-  Rpc.make("jobs.submit", { payload: JobsSubmitPayload, success: JobViewSchema, error: FinError }),
-  Rpc.make("jobs.get", { payload: JobIdPayload, success: JobViewSchema, error: FinError }),
-  Rpc.make("jobs.list", { payload: JobsListPayload, success: JobsListSuccess, error: FinError }),
-  Rpc.make("jobs.wait", { payload: JobsWaitPayload, success: JobsListOfViews, error: FinError }),
-  Rpc.make("jobs.watch", { payload: JobsWatchPayload, success: JobWatchEventSchema, error: FinError, stream: true }),
-  Rpc.make("jobs.cancel", { payload: JobIdPayload, success: JobViewSchema, error: FinError }),
-  Rpc.make("jobs.pause", { payload: JobsTargetPayload, success: JobsTargetSuccess, error: FinError }),
-  Rpc.make("jobs.resume", { payload: JobsTargetPayload, success: JobsTargetSuccess, error: FinError }),
-  Rpc.make("jobs.workers", { payload: Schema.Struct({}), success: JobsWorkersSuccess, error: FinError }),
   // Plugins and registries (sub-project 8A Tasks 9a and 9b): the registries and what they
   // offer, then plans, approvals and the lifecycle.
   Rpc.make("registry.list", { payload: Schema.Struct({}), success: RegistryListSuccess, error: FinError }),
@@ -192,18 +145,6 @@ export const INLINE_RPCS = [
   // Plugin commands (8B Task 9): the list and a run, committed under the invoker with `Tx.via`.
   Rpc.make("plugin.commands", { payload: PluginCommandsPayload, success: PluginCommandsSuccess, error: FinError }),
   Rpc.make("plugin.command.run", { payload: PluginCommandRunPayload, success: PluginCommandRunSuccess, error: FinError }),
-  // Libraries (sub-project 5D Task 13): the owner's folders of originals, their catalogs and search.
-  Rpc.make("library.add", { payload: LibraryAddPayload, success: LibraryAddSuccess, error: FinError }),
-  Rpc.make("library.remove", { payload: LibraryRemovePayload, success: LibraryRemoveSuccess, error: FinError }),
-  Rpc.make("library.set", { payload: LibrarySetPayload, success: LibrarySetSuccess, error: FinError }),
-  Rpc.make("library.list", { payload: Schema.Struct({}), success: LibraryListSuccess, error: FinError }),
-  Rpc.make("library.status", { payload: LibraryStatusPayload, success: LibraryStatusSuccess, error: FinError }),
-  Rpc.make("library.files", { payload: LibraryFilesPayload, success: LibraryFilesSuccess, error: FinError }),
-  Rpc.make("library.file", { payload: LibraryFilePayload, success: LibraryFileSuccess, error: FinError }),
-  Rpc.make("library.search", { payload: LibrarySearchPayload, success: LibrarySearchSuccess, error: FinError }),
-  Rpc.make("library.lookup", { payload: LibraryLookupPayload, success: LibraryLookupSuccess, error: FinError }),
-  Rpc.make("library.scan", { payload: LibraryScanPayload, success: LibraryScanSuccess, error: FinError }),
-  Rpc.make("library.watch", { payload: LibraryWatchPayload, success: LibraryWatchEventSchema, error: FinError, stream: true }),
   // The agent runtime (7A Task 2): sessions, the watch stream, approvals, the session's own state.
   Rpc.make("agent.session.start", { payload: AgentSessionStartPayload, success: AgentSessionStartSuccess, error: FinError }),
   Rpc.make("agent.session.prompt", { payload: AgentSessionPromptPayload, success: AgentSessionPromptSuccess, error: FinError }),
