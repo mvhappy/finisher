@@ -96,6 +96,34 @@ test("a deferred site passes at its own path only", () => {
   assert.equal(gate(fixtureRoot({ [SRC]: line })).code, 1);
 });
 
+test("flags a principal's human read alone (#579), with file and line", () => {
+  for (const line of ["if (!p.human) refuse();", "const ok = by.human && x;", "if (rights.principal.human) ok();", "return invoker?.human === true;", "if (!principalOf(options).human) refuse();", "const { human, id } = principal;"]) {
+    const r = gate(fixtureRoot({ [SRC]: `const a = 1;\n${line}\n` }));
+    assert.equal(r.code, 1, line);
+    assert.match(r.out, /PRINCIPAL_HUMAN apps\/finisherd\/src\/x\.ts:2: /, line);
+  }
+});
+
+test("allows a human copy into a field, other objects, and a person-check reason on the line or above", () => {
+  const r = gate(
+    fixtureRoot({
+      [SRC]: [
+        "const a = { human: p.human, kind: p.kind };",
+        "if (row.human) ok();",
+        "if (row.ok) ok(); // p.human is asked through personPresent",
+        "const { kind, id } = principal;",
+        "if (!p.human) refuse(); // person-check: a display rule",
+        "// person-check: behind the chain's human-only rule",
+        "if (!by.human) refuse();",
+      ].join("\n"),
+    }),
+  );
+  assert.equal(r.code, 0, r.out);
+  // An empty reason does not count, and a marker covers only the next line.
+  assert.equal(gate(fixtureRoot({ [SRC]: "if (!p.human) refuse(); // person-check:\n" })).code, 1);
+  assert.equal(gate(fixtureRoot({ [SRC]: "// person-check: x\nconst a = 1;\nif (!p.human) refuse();\n" })).code, 1);
+});
+
 test("the repository passes", () => {
   const r = gate(repo);
   assert.equal(r.code, 0, r.out);

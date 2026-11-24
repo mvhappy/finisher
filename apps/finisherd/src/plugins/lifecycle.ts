@@ -420,13 +420,14 @@ export function makeLifecycle(deps: LifecycleDeps) {
       }),
     /**
      * The maker of plan `planId` gives it up: its row and staged files go, and its slot of
-     * `TOO_MANY_PLANS` is free again (review M3). Only the principal who made it may; anyone
-     * else, and a plan that is gone, gets `PLAN_EXPIRED` alike.
+     * `TOO_MANY_PLANS` is free again (review M3). Only the principal who made it may, and a
+     * person's plan only a person present (the same key from an agent's process may not, #579);
+     * anyone else, and a plan that is gone, gets `PLAN_EXPIRED` alike.
      */
     discard: (planId: string, by: Asker): Effect.Effect<{ discarded: true }, FinError> =>
       Effect.gen(function* () {
         const row = tables.plan(planId);
-        if (row === undefined || !samePrincipal({ kind: row.byKind, id: row.byId }, by)) {
+        if (row === undefined || !samePrincipal({ kind: row.byKind, id: row.byId }, by) || (row.human && !by.present)) {
           return yield* Effect.fail(finError("PLAN_EXPIRED", `no plan ${planId}: it expired, was used or was never made`, { reason: "missing" }, "Make a new plan."));
         }
         tables.deletePlan(row.id);

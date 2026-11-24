@@ -44,5 +44,6 @@ export const CONSOLE: Principal = Object.freeze({
  * The chain's human-only rule and every person check outside it ask this, never `human` alone.
  */
 export function personPresent(p: { readonly human: boolean }, origin: (() => AgentOrigin | undefined) | undefined): boolean {
+  // person-check: the presence predicate itself
   return p.human && origin?.() === undefined;
 }

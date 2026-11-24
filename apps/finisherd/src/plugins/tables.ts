@@ -186,7 +186,7 @@ export class PluginTables {
       deletePlan: p("DELETE FROM plugin_plans WHERE id = ?"),
       expiredPlans: p("DELETE FROM plugin_plans WHERE expiresAt <= ?"),
       allPlans: p("DELETE FROM plugin_plans RETURNING id"),
-      openPlans: p("SELECT COUNT(*) AS n FROM plugin_plans WHERE byKind = ? AND byId = ? AND expiresAt > ?"),
+      openPlans: p("SELECT COUNT(*) AS n FROM plugin_plans WHERE byKind = ? AND byId = ? AND human = ? AND expiresAt > ?"),
     };
   }
 
@@ -322,9 +322,13 @@ export class PluginTables {
     return (this.#s.allPlans!.all() as Array<{ id: string }>).map((r) => r.id);
   }
 
-  /** How many plans `by` has that have not expired at `now` (usable or not). */
-  openPlans(by: { readonly kind: string; readonly id: string }, now: number): number {
-    return Number((this.#s.openPlans!.get(by.kind, by.id, now) as { n: number }).n);
+  /**
+   * How many plans `by` has that have not expired at `now` (usable or not), counted apart for a
+   * person present and for the same key without one (an agent's process, #579): plans made from
+   * an agent's process never fill the person's cap.
+   */
+  openPlans(by: { readonly kind: string; readonly id: string; readonly present: boolean }, now: number): number {
+    return Number((this.#s.openPlans!.get(by.kind, by.id, by.present ? 1 : 0, now) as { n: number }).n);
   }
 
   /** The root of registry `id` as `control.db` records it (M1); absent when it is not added. */
