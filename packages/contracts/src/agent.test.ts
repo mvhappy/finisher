@@ -393,11 +393,13 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
     expect(payload({ projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
     expect(payload({ projectId: "p", dryRun: true })._tag).toBe("Success");
-    for (const bad of [{}, { projectId: "p", dryRun: "yes" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
+    expect(payload({ projectId: "p", expectedHash: `sha256:${"0".repeat(64)}`, challenge: "ABC123" })._tag).toBe("Success");
+    for (const bad of [{}, { projectId: "p", dryRun: "yes" }, { projectId: "p", expectedHash: "abc" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
     const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
-    expect(success({ moved: [{ ...rule, hostPath: "own" }], foreign: [], rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], rulesHash: "none" })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], rulesHash: "abc" })._tag).toBe("Failure");
+    expect(success({ moved: [{ ...rule, hostPath: "own" }], untrusted: [], foreign: [], rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
+    expect(success({ moved: [], untrusted: [{ ...rule, applies: false, hostPath: "own" }], foreign: [], rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ moved: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
+    expect(success({ moved: [], untrusted: [], foreign: [], rulesHash: "abc" })._tag).toBe("Failure");
   });
   it("a localize is confirmed, except a dry run (it changes nothing)", () => {
     expect(needsConfirmation("agent.rules.localize", { projectId: "p" })).toBe(true);
