@@ -42,7 +42,7 @@ impl StreamDesc {
 }
 
 /// Opening a decoder for `track` (its `config` record is the decoder's input).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct DecoderConfig<'a> {
     pub track: &'a VideoTrack,
     /// `track` itself when it is shared ([`DecoderConfig::shared`]): a decoder session holds
@@ -54,6 +54,19 @@ pub struct DecoderConfig<'a> {
     pub max_pixels: u32,
     /// The compositor's adapter, which a hardware decoder binds to (arch §27.3).
     pub adapter: Option<AdapterBinding>,
+}
+
+/// `shared` prints as whether it is set: it is `track` itself, which would print twice (#627).
+impl std::fmt::Debug for DecoderConfig<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecoderConfig")
+            .field("track", &self.track)
+            .field("shared", &self.shared.is_some())
+            .field("threads", &self.threads)
+            .field("max_pixels", &self.max_pixels)
+            .field("adapter", &self.adapter)
+            .finish()
+    }
 }
 
 impl<'a> DecoderConfig<'a> {

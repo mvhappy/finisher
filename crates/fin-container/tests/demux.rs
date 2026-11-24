@@ -25,6 +25,14 @@ fn r(n: i64, d: i64) -> Rational {
 }
 
 #[test]
+fn the_video_arc_is_the_video_track() {
+    let d = open(cfr(10));
+    let shared = d.video_arc().expect("a video track");
+    assert!(std::ptr::eq(d.video().unwrap(), &**shared));
+    assert_eq!(std::sync::Arc::strong_count(shared), 1);
+}
+
+#[test]
 fn cfr_round_trips_every_field() {
     let mut d = open(cfr(90));
     let info = d.info().clone();

@@ -43,7 +43,7 @@ fn at(e: CoreError, backend: &str, index: usize) -> CoreError {
 /// A demuxer, a decoder and the track's tables.
 pub struct FrameReader<R: Read + Seek> {
     demux: Demuxer<R>,
-    /// Shared with a decoder session the reader opens (#602).
+    /// The demuxer's own track, shared with the decoder session the reader opens (#602, #627).
     track: Arc<VideoTrack>,
     decoder: Box<dyn VideoDecoder>,
     /// The run in progress: the sample it began at (a sync sample) and the next one to send,
@@ -87,7 +87,7 @@ impl<R: Read + Seek> FrameReader<R> {
         max_pixels: u32,
     ) -> Result<Self, CoreError> {
         let demux = Demuxer::open(r, limits)?;
-        let track = demux.video().cloned().map(Arc::new).ok_or_else(|| {
+        let track = demux.video_arc().map(Arc::clone).ok_or_else(|| {
             CoreError::new("NOT_FOUND", "the file has no video track")
                 .with_details(json!({ "kind": "videoTrack" }))
         })?;
@@ -253,5 +253,30 @@ impl<R: Read + Seek> FrameReader<R> {
                 return Err(at(e, self.decoder.backend().0, index));
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    use fin_container::Limits;
+
+    use super::FrameReader;
+    use crate::fixture::{ClipSpec, pattern_clip};
+    use crate::registry::ProbeResult;
+
+    #[test]
+    fn the_reader_shares_the_demuxers_track() {
+        let clip = pattern_clip(&ClipSpec::default()).unwrap();
+        let r = FrameReader::open(
+            Cursor::new(clip),
+            &Limits::default(),
+            &ProbeResult::software_only(),
+        )
+        .unwrap();
+        let held = r.demux.video_arc().expect("a video track");
+        assert!(Arc::ptr_eq(&r.track, held), "one track, not a copy (#627)");
     }
 }
