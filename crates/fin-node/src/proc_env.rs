@@ -19,7 +19,8 @@
 //!   child's): their buffer ends after the arguments, an empty environment (a miss, never a hit).
 //!   After the environment the kernel pads with NULs, then its own `key=value` strings
 //!   (`ptr_munge=`, `executable_file=`…): the empty string ends the environment before them.
-//! - [`process_ids`] (macOS): every pid (`proc_listallpids`).
+//! - [`process_ids`] (macOS): every pid (`proc_listallpids`); a list that fills its buffer is
+//!   listed again with more room ([`list_with_room`]), and an error if it keeps filling it.
 //!
 //! napi-free: `tests/proc_env.rs` includes it by path; `lib.rs` binds it.
 
@@ -142,19 +143,41 @@ pub fn process_ids() -> std::io::Result<Vec<u32>> {
     }
     // Room for processes started since the count.
     let slots = usize::try_from(count).unwrap_or(0) + 256;
-    let mut pids = vec![0 as libc::pid_t; slots];
-    let bytes = libc::c_int::try_from(slots * std::mem::size_of::<libc::pid_t>())
-        .map_err(|_| std::io::Error::other("too many processes"))?;
-    // SAFETY: the kernel writes at most `bytes` bytes of pids into `pids`.
-    let got = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
-    if got < 0 {
-        return Err(std::io::Error::last_os_error());
+    list_with_room(slots, |pids| {
+        let bytes = libc::c_int::try_from(std::mem::size_of_val(pids))
+            .map_err(|_| std::io::Error::other("too many processes"))?;
+        // SAFETY: the kernel writes at most `bytes` bytes of pids into `pids`.
+        let got = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        usize::try_from(got).map_err(|_| std::io::Error::last_os_error())
+    })
+}
+
+/// How many times [`list_with_room`] lists before it gives up.
+pub const LIST_ATTEMPTS: usize = 4;
+
+/// The positive pids `list` writes into a buffer of `slots` (it returns how many it wrote). A
+/// full buffer may have cut the list short (processes started since the count), so it lists
+/// again with twice the room; still full after [`LIST_ATTEMPTS`], an error: the caller's scan is
+/// incomplete, never a short list.
+pub fn list_with_room(
+    mut slots: usize,
+    mut list: impl FnMut(&mut [i32]) -> std::io::Result<usize>,
+) -> std::io::Result<Vec<u32>> {
+    for _ in 0..LIST_ATTEMPTS {
+        let mut pids = vec![0i32; slots.max(1)];
+        let got = list(&mut pids)?;
+        if got < pids.len() {
+            pids.truncate(got);
+            return Ok(pids
+                .into_iter()
+                .filter_map(|p| u32::try_from(p).ok().filter(|p| *p > 0))
+                .collect());
+        }
+        slots = pids.len().saturating_mul(2);
     }
-    pids.truncate(usize::try_from(got).unwrap_or(0).min(slots));
-    Ok(pids
-        .into_iter()
-        .filter_map(|p| u32::try_from(p).ok().filter(|p| *p > 0))
-        .collect())
+    Err(std::io::Error::other(
+        "the process list kept filling its buffer",
+    ))
 }
 
 /// Read on macOS only (Linux has `/proc/<pid>/environ`).
