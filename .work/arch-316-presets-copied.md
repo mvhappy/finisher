@@ -13,13 +13,13 @@ copied into the project when applied; schema 10, the first additive step.
 - Review fixes, then land into `sp4c-edit-breadth`; close #316 citing the merge commit.
 
 ## Blockers/questions
-- Skew pin: integration's last schema-9 commit at review time (a3b73ec65); re-pin if
-  integration moves before landing (FIN_SKEW_PIN_MAINLINE judges it only on integration).
-- fin server tests not run here (no fin-node release build); run them before landing.
+- Skew pin at df83d268 (integration's last schema-9 commit at the last merge); re-pin if
+  integration moves before landing.
+- Base gap found: a keyed retry of a font-planning write (style.set, caption.*) echoes no
+  `resolved.fonts` (builder_fonts::plan_fonts); not from this branch. Needs a Gitea issue.
 
-## Last verification (after the #316 review fixes, integration merged at a3b73ec65)
-- cargo test: fin-core 1441/0/1; fin 748 (server tests skipped); fin-store 1105, 1 known
-  host failure (scan::non_utf8_names_are_foreign); fin-wasm 97; fin-plugin-api 147;
-  fin-plugin-sdk 43/0/1; fin-node 319/0/1.
-- clippy -D warnings: fin-core, fin-store, fin-node, fin-wasm, fin-plugin-* clean; fin
-  --no-deps fails only on output.rs dead constants from integration's #323 merge.
+## Last verification (head after the server-test fixes)
+- fin server tests: cli_idem_echo 12/12, cli_view 11/11, cli_workspace 6/6 (one thread).
+- cargo test: fin-core 1441/0/1; fin-store 1105, 1 known host failure
+  (scan::non_utf8_names_are_foreign); fin-wasm 97/0/3.
+- clippy --no-deps -D warnings: fin-core, fin-node, fin-wasm, fin-plugin-* clean.
