@@ -108,6 +108,9 @@ pub(crate) fn apply(
             ItemBody::Graphic { asset: a, .. } => asset(project, a)?.lottie.as_ref(),
             _ => None,
         };
+        // The lock first, as `effect.add`: a locked track is the conflict a person resolves,
+        // which a kind's `notYet` (an update to wait for) must not mask (#607).
+        check_unlocked(track, Some(&id), bindings)?;
         let kind_param = kind_gate(it, &path, bindings)?;
         if kind_param {
             // No spec until 8H: the structural bounds of `kind_params` only. A new name counts
@@ -126,7 +129,6 @@ pub(crate) fn apply(
         if path == "speed" {
             check_speed_value(project, ti, ci, value.as_ref(), bindings)?;
         }
-        check_unlocked(track, Some(&id), bindings)?;
         // `PARAM_ANIMATED` is the client's rule: no client sets a kind param, and its inverse
         // re-sets the stored value under keys added since.
         let animated = it.common.keyframes.get(&path).map_or(0, Vec::len);
