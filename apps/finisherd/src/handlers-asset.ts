@@ -14,7 +14,8 @@
 // the limits come first (`ASSET_TOO_LARGE`, `ASSET_TYPE_UNSUPPORTED`), and `place: true` places a
 // workspace file into `assets/` (`agent/workspace/place.ts`) instead of linking it. Arch D40: the
 // answer names the file's `location` (the root the server chose, `media/vetted.ts` `noteProbe`)
-// and echoes its canonical `path` for display.
+// and echoes its canonical `path` for display; a file name no location can hold fails the probe
+// (`INVALID_REQUEST {field: "path"}`: rename the file).
 import { join } from "node:path";
 import type { AssetProbeAnswer, FinError, Principal, Probe } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -120,7 +121,7 @@ export function assetProbe(
     return stage === undefined || stager === undefined ? run : Effect.ensuring(run, Effect.promise(() => stager.discard(stage)));
   };
   // The probe joins the ledger, and its answer names where the file is (arch D40).
-  const located = <A extends AssetProbeAnswer>(probed: A, p: string): Effect.Effect<AssetProbeAnswer> =>
+  const located = <A extends AssetProbeAnswer>(probed: A, p: string): Effect.Effect<AssetProbeAnswer, FinError> =>
     Effect.map(deps.vetted?.noteProbe(principal, projectId, p, probed.fingerprint) ?? Effect.succeed<ProbedFile | undefined>(undefined), (f) =>
       f === undefined ? probed : { ...probed, path: f.path, location: locationOf(f.root) },
     );

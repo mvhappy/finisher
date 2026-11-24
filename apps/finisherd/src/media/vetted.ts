@@ -11,8 +11,12 @@
 //   another fingerprint or older than 10 minutes vets nothing. The location is the root the
 //   file is under among the server's roots (`roots`, `media/roots.ts`, arch-schema9 Tasks 7
 //   and 9), which `asset.probe` answers: a new linked folder stays pending in the entry, and
-//   the commit that consumes it registers the folder (`linked-folders.ts`, for any principal:
-//   the record names it); an entry that expires or is never consumed drops its pending id.
+//   the commit gate registers it for the first commit that names it (`claimFolders`,
+//   `linked-folders.ts`, for any principal: a folder grants nothing); an entry that expires or
+//   is never consumed drops its pending id, and a commit naming an id no entry holds and no row
+//   maps is refused (`ASSET_ROOT_UNMAPPED`: probe the file again). Choosing and minting is one
+//   synchronous step against the ledger as it is then, and a minted folder is reserved at once,
+//   so probes at once in one new folder share its id (review of batch 2, B1).
 //   The file and each root that may hold it are read as they are spelled now (`liveSources`);
 //   a file whose real path has no UTF-8 spelling gets no root (its string names a sibling).
 //   Without the server's roots nothing is noted (a probe answers no location).
@@ -29,10 +33,12 @@
 //   runtime's `unconfinedOf`), and at start when the last run left such a session live.
 import { stat } from "node:fs/promises";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import type { Principal } from "@finisher/contracts";
+import type { FinError, Principal } from "@finisher/contracts";
 import type { AssetLocation, CommittedTx } from "@finisher/core-types";
 import { Effect } from "effect";
 import { canonicalPath, canonicalPathUtf8, realPathUtf8 } from "../chain/resolve.ts";
+import { ulid } from "../control/ulid.ts";
+import { finError, toFinError } from "../errors.ts";
 // The `media` chain registers there (its migration 0002 is the linked folders).
 import "./linked-folders.ts";
 import type { LinkedFolders, PendingFolder } from "./linked-folders.ts";
@@ -85,6 +91,9 @@ export function vettedBy(p: Pick<Principal, "kind"> | undefined): VettedBy | und
 
 const principalKey = (p: Pick<Principal, "kind" | "id">): string => `${p.kind}:${p.id}`;
 
+/** Who registers a folder a commit with no principal (the server's own) names. */
+const SERVER_ACTOR = { kind: "system", id: "server" } as const;
+
 /** A location as a ledger key: its root's kind and id and its path. */
 export const locationKey = (l: AssetLocation): string => JSON.stringify([l.root.kind, (l.root as { id?: unknown }).id ?? null, l.path]);
 
@@ -108,6 +117,8 @@ export interface ProbedFile {
 /** `asset.probe`'s recent probes, consumed by the commit that adds what was probed. */
 export class ProbeLedger {
   readonly #entries = new Map<string, Probed>();
+  /** Folders minted for a probe that has not noted its entry yet (`reserve`), by id. */
+  readonly #reserved = new Map<string, { readonly folder: PendingFolder; readonly at: number }>();
   readonly clock: () => number;
   readonly ttlMs: number;
   readonly max: number;
@@ -127,6 +138,8 @@ export class ProbeLedger {
     const key = ProbeLedger.key(projectId, locationOf(file.root), fingerprint, principalKey(principal));
     this.#entries.delete(key);
     this.#entries.set(key, { key, fileId, at: this.clock(), path: file.path, root: file.root });
+    // The entry holds its folder from now on.
+    if (file.root.kind === "folder" && file.root.pending !== undefined) this.#reserved.delete(file.root.pending.id);
     for (const k of this.#entries.keys()) {
       if (this.#entries.size <= this.max) break;
       this.#entries.delete(k);
@@ -142,12 +155,32 @@ export class ProbeLedger {
     return e;
   }
 
-  /** The linked folders live entries chose and no commit registered yet, each once. */
+  /** The linked folders live entries (and probes still choosing: `reserve`) hold and no commit registered yet, each once. */
   pending(): PendingFolder[] {
     this.#prune();
     const out = new Map<string, PendingFolder>();
+    for (const r of this.#reserved.values()) out.set(r.folder.id, r.folder);
     for (const e of this.#entries.values()) if (e.root.kind === "folder" && e.root.pending !== undefined) out.set(e.root.pending.id, e.root.pending);
     return [...out.values()];
+  }
+
+  /** The pending folder `id`, while a live entry or reservation holds it. */
+  pendingFolder(id: string): PendingFolder | undefined {
+    return this.pending().find((f) => f.id === id);
+  }
+
+  /**
+   * A folder minted for a probe that has yet to note its entry: pending from now (in the same
+   * tick as the mint, so a concurrent probe below it reuses it: review of batch 2, B1) until the
+   * entry takes it over, `release` drops it or it expires.
+   */
+  reserve(folder: PendingFolder): void {
+    this.#reserved.set(folder.id, { folder, at: this.clock() });
+  }
+
+  /** The probe noted nothing: its reservation goes (an entry that took the folder over keeps it). */
+  release(id: string): void {
+    this.#reserved.delete(id);
   }
 
   get size(): number {
@@ -158,6 +191,7 @@ export class ProbeLedger {
   #prune(): void {
     const now = this.clock();
     for (const [k, e] of this.#entries) if (now - e.at > this.ttlMs || now < e.at) this.#entries.delete(k);
+    for (const [k, r] of this.#reserved) if (now - r.at > this.ttlMs || now < r.at) this.#reserved.delete(k);
   }
 }
 
@@ -257,33 +291,58 @@ export class VettedOriginals {
   /**
    * `asset.probe` succeeded for `principal`: the file's canonical path and the root it is under
    * among the server's roots (module docs), which the probe answers; the probe joins the ledger
-   * (a regular file only). Without the server's roots, or for a file name no location can hold
-   * (logged), `undefined`: nothing is noted.
+   * (a regular file only). Without the server's roots, or when nothing was noted (not a regular
+   * file now, or a root could not be read: logged), `undefined`: the answer names no location,
+   * so no id is handed out that no entry holds. A file name no location can hold fails the probe
+   * (`INVALID_REQUEST {field: "path", reason}`: rename the file).
    */
-  noteProbe(principal: Principal | undefined, projectId: string, path: string, fingerprint: string): Effect.Effect<ProbedFile | undefined> {
+  noteProbe(principal: Principal | undefined, projectId: string, path: string, fingerprint: string): Effect.Effect<ProbedFile | undefined, FinError> {
     if (principal === undefined) return Effect.succeed(undefined);
-    return Effect.promise(async () => {
-      const file = await this.#rootOf(projectId, path);
-      if (file === undefined) return undefined;
-      const fileId = await fileIdOf(path);
-      if (fileId !== undefined) this.ledger.note(projectId, file, fingerprint, principal, fileId);
-      return file;
+    return Effect.tryPromise({
+      try: async () => {
+        const file = await this.#rootOf(projectId, path);
+        if (file === undefined) return undefined;
+        const fileId = await fileIdOf(path);
+        if (fileId !== undefined) {
+          this.ledger.note(projectId, file, fingerprint, principal, fileId);
+          return file;
+        }
+        if (file.root.kind === "folder" && file.root.pending !== undefined) this.ledger.release(file.root.pending.id);
+        return undefined;
+      },
+      catch: toFinError,
     });
   }
 
   async #rootOf(projectId: string, path: string): Promise<ProbedFile | undefined> {
     const known = this.#roots?.(projectId);
-    if (known === undefined || this.#folders === undefined) return undefined;
+    const folders = this.#folders;
+    if (known === undefined || folders === undefined) return undefined;
+    let file: string;
+    let sources: RootSources;
+    const before = this.ledger.pending();
+    const listed = folders.list();
     try {
       // Read now, and refused without a UTF-8 spelling (its string names a sibling); each root
       // that may hold the file read now too (a registry keeps the spelling it was added with).
-      const [file, project] = await Promise.all([canonicalPathUtf8(path), canonicalPathUtf8(known.project)]);
-      const sources = await liveSources(file, { project, libraries: known.libraries, folders: this.#folders.list(), pending: this.ledger.pending() }, realPathUtf8);
-      return { path: file, root: chooseRoot(file, sources) };
+      const [real, project] = await Promise.all([canonicalPathUtf8(path), canonicalPathUtf8(known.project)]);
+      file = real;
+      sources = await liveSources(file, { project, libraries: known.libraries, folders: listed, pending: before }, realPathUtf8);
     } catch (e) {
       this.#log(`media: no root was chosen for a probed file: ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
     }
+    // From here to the mint is one synchronous step (review of batch 2, B1): the folders other
+    // probes minted or registered while this one read the disk are seen (minted from canonical
+    // paths, so taken as they are), and a folder minted here is reserved before any other probe
+    // can run.
+    const seen = new Set([...before, ...listed].map((f) => f.id));
+    const isFresh = (f: { readonly id: string }): boolean => !seen.has(f.id);
+    const now = { ...sources, folders: [...sources.folders, ...folders.list().filter(isFresh)], pending: [...(sources.pending ?? []), ...this.ledger.pending().filter(isFresh)] };
+    let minted: string | undefined;
+    const root = chooseRoot(file, now, () => (minted = ulid()));
+    if (root.kind === "folder" && root.pending !== undefined && root.pending.id === minted) this.ledger.reserve(root.pending);
+    return { path: file, root };
   }
 
   /**
@@ -299,6 +358,35 @@ export class VettedOriginals {
       } catch (e) {
         this.#log(`media: the vetted-originals record was not updated for a commit: ${e instanceof Error ? e.message : String(e)}`);
       }
+    });
+  }
+
+  /**
+   * Before a commit (the registry's commit gate, `wiring.ts`: every `tx.commit`, a plugin
+   * command's included): each linked folder an op's `location` names must lead somewhere here.
+   * A registered one passes; a pending one a live entry or reservation holds, of any principal,
+   * is registered now (a folder grants nothing, and registering before the commit keeps it from
+   * expiring under it); any other (expired, minted before a restart, never minted here, or at a
+   * root another folder took) is `ASSET_ROOT_UNMAPPED {asset, root}`, and nothing commits.
+   */
+  claimFolders(tx: unknown, principal: Principal | undefined): Effect.Effect<void, FinError> {
+    return Effect.try({
+      try: () => {
+        const folders = this.#folders;
+        if (folders === undefined) return;
+        const ops = field(tx, "ops");
+        for (const op of Array.isArray(ops) ? (ops as unknown[]) : []) {
+          const root = asLocation(field(op, "location"))?.root;
+          const id = root?.kind === "folder" ? (root as { id?: unknown }).id : undefined;
+          if (typeof id !== "string" || folders.get(id) !== undefined) continue;
+          const pending = this.ledger.pendingFolder(id);
+          const done = pending === undefined ? undefined : folders.register(pending, principal ?? SERVER_ACTOR);
+          if (done === "added" || done === "known") continue;
+          const asset = field(op, "id");
+          throw finError("ASSET_ROOT_UNMAPPED", `the linked folder ${id} is not known to this server`, { ...(typeof asset === "string" ? { asset } : {}), root }, "probe the file again");
+        }
+      },
+      catch: toFinError,
     });
   }
 

@@ -74,6 +74,13 @@ async function commit(principal: Principal, ops: unknown[]): Promise<CommittedTx
   vetted.recorded(engine.projectId, c);
   return c;
 }
+/** `commit` after the server's commit gate claims the linked folders its ops name (review of batch 2, B2). */
+async function gatedCommit(principal: Principal, ops: unknown[]): Promise<CommittedTx> {
+  await Effect.runPromise(vetted.claimFolders({ ops }, principal));
+  return commit(principal, ops);
+}
+/** The gate's refusal of `ops`; nothing is committed. */
+const refused = (principal: Principal, ops: unknown[]): Promise<FinError> => Effect.runPromise(Effect.flip(vetted.claimFolders({ ops }, principal)));
 /** The `asset.add` of probe `p` at `location` (the answer's own by default). */
 const add = (p: Answer, id = "$a", location: AssetLocation | undefined = p.location) => ({ op: "asset.add", id, kind: "image", location, fingerprint: p.fingerprint, image: p.image });
 const FOLDER_ELSEWHERE = "01jf00000000000000000000ee";
@@ -92,11 +99,15 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     expect(chosen).toEqual({ path: sibling, root: { kind: "folder", id: first[0]!.id, path: "sub/b.png", pending: first[0] } });
     // The answer names the location a record holds, and the canonical path for display.
     expect(p).toMatchObject({ path: take, location: { root: { kind: "folder", id: first[0]!.id }, path: "take.png" } });
-    // A commit by another principal consumes nothing.
-    await commit(LOCAL, [add(p)]);
-    expect(folders.list()).toEqual([]);
-    await commit(CONSOLE, [add(p, "$b")]);
-    expect(folders.list()).toEqual([{ id: first[0]!.id, root: join(work, "home", "shoot"), rootKey: join(work, "home", "shoot"), createdAt: now, createdBy: "console:console" }]);
+    // A commit by another principal registers the folder a live entry holds (a folder grants
+    // nothing: review of batch 2, B2), and vets nothing; the prober's commit then consumes its probe.
+    const other = await gatedCommit(LOCAL, [add(p)]);
+    const row = { id: first[0]!.id, root: join(work, "home", "shoot"), rootKey: join(work, "home", "shoot"), createdAt: now };
+    expect(folders.list()).toEqual([{ ...row, createdBy: "local:local" }]);
+    expect(vetted.get(engine.projectId, other.bindings.$a!)).toBeUndefined();
+    const mine = await gatedCommit(CONSOLE, [add(p, "$b")]);
+    expect(folders.list()).toEqual([{ ...row, createdBy: "local:local" }]);
+    expect(vetted.get(engine.projectId, mine.bindings.$b!)).toMatchObject({ path: take, by: "person" });
     // Registered: a later probe below it names it without a pending folder.
     expect((await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint)))?.root).toEqual({ kind: "folder", id: first[0]!.id, path: "take.png" });
     // Inside the project folder: no folder at all.
@@ -104,17 +115,77 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     expect((await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, inside, p.fingerprint)))?.root).toEqual({ kind: "project", path: "media/c.png" });
   });
 
-  test("an_unconsumed_probe_leaves_no_row", async () => {
+  test("an_expired_pending_folder_is_refused_before_commit", async () => {
+    // Review of batch 2, B2: an id no live entry holds and no row maps would be offline here
+    // for good; the commit is refused and nothing is written.
     const take = png(join(work, "away", "take.png"));
     const p = await probeAs(CONSOLE, take);
     expect(vetted.ledger.pending()).toHaveLength(1);
     now += PROBE_LEDGER_TTL_MS + 1;
     expect(vetted.ledger.pending()).toEqual([]);
-    await commit(CONSOLE, [add(p)]);
+    const e = await refused(CONSOLE, [add(p)]);
+    expect(e).toMatchObject({ code: "ASSET_ROOT_UNMAPPED", details: { asset: "$a", root: p.location!.root }, fix: "probe the file again" });
     expect(folders.list()).toEqual([]);
+    expect(JSON.parse(await engine.snapshot("main")).rev).toBe(0);
     // Without the server's roots (`roots` unset) a probe chooses nothing.
     const plain = new VettedOriginals(control.db, { clock: () => now, folders });
     expect(await Effect.runPromise(plain.noteProbe(CONSOLE, engine.projectId, take, p.fingerprint))).toBeUndefined();
+  });
+
+  test("a_pending_folder_from_before_a_restart_is_refused", async () => {
+    const p = await probeAs(CONSOLE, png(join(work, "away", "take.png")));
+    // The ledger is in memory: a new server holds no entry for it.
+    vetted = new VettedOriginals(control.db, { clock: () => now, folders, roots: () => ({ project: dir, libraries: [] }) });
+    expect((await refused(CONSOLE, [add(p)])).code).toBe("ASSET_ROOT_UNMAPPED");
+    expect(folders.list()).toEqual([]);
+  });
+
+  test("a_folder_neither_registered_nor_pending_is_refused_and_a_known_one_passes", async () => {
+    const file = png(join(work, "home", "take.png"));
+    const p = JSON.parse(await probe(file)) as Probe;
+    const unknown = { root: { kind: "folder" as const, id: FOLDER_ELSEWHERE }, path: "take.png" };
+    expect((await refused(CONSOLE, [add(p, "$a", unknown)])).details).toEqual({ asset: "$a", root: unknown.root });
+    // The server's own commit gate refuses it too (a plugin command's commit passes through it).
+    const media = mediaWiring({} as never, { onDrop: () => undefined }, () => undefined, undefined, control.db);
+    const tx = { ops: [add(p, "$a", unknown)] };
+    const e = await Effect.runPromise(Effect.flip(media.commitGate(engine.projectId, { project: dir, libraries: {}, folders: {} }, tx, undefined)));
+    expect(e.code).toBe("ASSET_ROOT_UNMAPPED");
+    // Registered, or below the project: nothing to claim.
+    folders.register({ id: FOLDER_ELSEWHERE, root: join(work, "home") }, CONSOLE);
+    await gatedCommit(CONSOLE, [add(p, "$a", unknown), add(p, "$b", { root: { kind: "project" }, path: "x.png" })]);
+    expect(folders.list()).toHaveLength(1);
+  });
+
+  test("concurrent_probes_in_one_new_folder_share_one_id", async () => {
+    // Review of batch 2, B1: both probes read the ledger before either noted its probe.
+    const a = png(join(work, "x", "a.png"));
+    const b = png(join(work, "x", "b.png"));
+    const [pa, pb] = await Promise.all([probeAs(CONSOLE, a), probeAs(CONSOLE, b)]);
+    expect(pa.location!.root).toEqual(pb.location!.root);
+    expect(vetted.ledger.pending()).toHaveLength(1);
+    await gatedCommit(CONSOLE, [add(pa)]);
+    await gatedCommit(CONSOLE, [add(pb)]);
+    expect(folders.list().map((f) => f.root)).toEqual([join(work, "x")]);
+    // Direct notes too, many at once.
+    const many = await Promise.all(["c", "d", "e"].map((n) => Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, png(join(work, "y", `${n}.png`)), pa.fingerprint))));
+    expect(new Set(many.map((f) => (f?.root as { id?: string } | undefined)?.id)).size).toBe(1);
+  });
+
+  test("a_probe_that_notes_nothing_answers_no_location", async () => {
+    // Review of batch 2, B2 (c): not a regular file, so no entry: no pending id is handed out.
+    const folder = join(work, "desk", "sub");
+    mkdirSync(folder, { recursive: true });
+    expect(await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, folder, FP_OTHER))).toBeUndefined();
+    expect(vetted.ledger.pending()).toEqual([]);
+  });
+
+  test.skipIf(process.platform === "win32")("a_file_name_no_location_can_hold_fails_the_probe", async () => {
+    // Review of batch 2, item 4: the probe says why, so `fin` shows "rename the file".
+    const bad = png(join(work, "desk", "CON.png"));
+    const e = await Effect.runPromise(Effect.flip(assetProbe({ registry: { ensure: () => Effect.void, snapshot: () => Effect.die("unused") }, projects: projects(), vetted }, CONSOLE, engine.projectId, bad)));
+    expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "path", reason: "reservedName" } });
+    expect(e.fix).toMatch(/^Rename the file/);
+    expect(vetted.ledger.pending()).toEqual([]);
   });
 });
 

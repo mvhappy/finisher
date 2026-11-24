@@ -192,7 +192,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     shaderCache,
     svgChecks,
     templateChecks,
-    commitGate: templateGate({ checks: templateChecks }),
+    // Arch D40 (review of batch 2, B2): the linked folders the ops name are claimed first.
+    commitGate: ((templates: CommitGate): CommitGate => (projectId, roots, tx, reach) => Effect.andThen(vetted?.claimFolders(tx, reach?.principal) ?? Effect.void, templates(projectId, roots, tx, reach)))(templateGate({ checks: templateChecks })),
     renderHooks: new RenderHooks(),
     exportsSwept,
     rootDirs,
