@@ -45,13 +45,16 @@ describe("host-paths", () => {
     expect(hostPathOf("tool:Read(/home/u/*.key)")).toBeUndefined();
     for (const c of ["tool:Read(*/a.key)", "tool:Read(**/a.key)", "tool:Read(C*/a)", "tool:Read(sub/*.key)", "tool:Bash(/bin/*)", "tool:Read"]) expect(hostPathRule(c), c).toBeUndefined();
   });
-  test("hostPathsIn finds each host-path token of a text: `/` or a drive at the start or after a delimiter, or `file:`", () => {
+  test("hostPathsIn: every slash-bearing token outside a non-file URL counts (#672 re-check B1)", () => {
     expect(hostPathsIn("cat /home/u/.ssh/id")).toEqual(["/home/u/.ssh/id"]);
     expect(hostPathsIn("file:///home/u/notes")).toEqual(["file:///home/u/notes"]);
+    expect(hostPathsIn("FILE:///etc")).toEqual(["FILE:///etc"]);
     expect(hostPathsIn("read /home/u/proj/a.md and C:/x/y.txt")).toEqual(["/home/u/proj/a.md", "C:/x/y.txt"]);
-    expect(hostPathsIn("f(/a) x=/b, '/c' \"/d\" `/e`")).toEqual(["/a", "/b", "/c", "/d", "/e"]);
     expect(hostPathsIn("open D:\\data\\a.txt")).toEqual(["D:\\data\\a.txt"]);
-    for (const t of ["rust atomics", "https://x.y/a/b", "a/b/c", "profile: x", "https:/x", "1/2"]) expect(hostPathsIn(t), t).toEqual([]);
+    // After any separator, and relative-looking ones too: a slash in a text card may be a host path.
+    for (const t of ["path:/etc/x", "[/etc/x]", "{/etc}", "a;/etc/x", "a|/etc", "a&/etc", "a>/etc/x", "</etc/x", "*/home/u*", "@/etc/x", "-f/etc/x", "a:C:/x", "a/b/c"]) expect(hostPathsIn(t).length, t).toBeGreaterThan(0);
+    // A non-file URL is no host path; neither is text without a slash.
+    for (const t of ["rust atomics", "https://x.y/a/b", "see http://localhost/home/u now", "profile: x"]) expect(hostPathsIn(t), t).toEqual([]);
   });
   test("a path in a session's workspace holds `/workspace/<session>/` (or ends there), on either slash", () => {
     expect(inSessionWorkspace("/p/workspace/S1/a.txt", "S1")).toBe(true);
@@ -77,7 +80,9 @@ describe("scopesOf", () => {
     for (const c of ["tool:Bash(ls)", "tool:Bash(cat /p/workspace/S1/a.txt)", "tool:shell(ls -la)"]) expect(offered(c), c).toEqual(LOCAL);
   });
   test("a relative, glob or fin-command card offers every scope; a workspace card session; remember: false none", () => {
-    for (const c of ["tool:Read(a.txt)", "tool:Read(sub/*.md)", "checkpoint", "tool:WebFetch"]) expect(offered(c), c).toEqual(ALL);
+    for (const c of ["tool:Read(a.txt)", "checkpoint", "tool:WebFetch"]) expect(offered(c), c).toEqual(ALL);
+    // A slash anywhere in a tool's text may be a host path (#672 re-check B1): only narrows.
+    expect(offered("tool:Read(sub/*.md)")).toEqual(["session", "projectLocal"]);
     // A host-absolute glob is a host path too (no such card is rememberable: it holds a `*`).
     expect(offered("tool:Read(/data/*.md)")).toEqual(LOCAL);
     expect(offered("tool:workspace_read(./a.txt)", { workspace: "real" })).toEqual(SESSION);
@@ -89,7 +94,8 @@ describe("scopesOf", () => {
     expect(offered("tool:Task(read /p/workspace/S1/a.md)")).toEqual(SESSION);
     // One token outside the workspace is enough.
     expect(offered("tool:Task(diff /p/workspace/S1/a.md /home/u/b.md)")).toEqual(LOCAL);
-    for (const c of ["tool:WebSearch(rust atomics)", "tool:WebFetch(https://x.y/a/b)", "tool:Task(summarise a/b.md)"]) expect(offered(c), c).toEqual(ALL);
+    for (const c of ["tool:WebSearch(rust atomics)", "tool:WebFetch(https://x.y/a/b)"]) expect(offered(c), c).toEqual(ALL);
+    for (const c of ["tool:Task(summarise a/b.md)", "tool:mcp__x__run(path:/etc/x)", "tool:mcp__x__run(a;/etc/x)", "tool:WebFetch(FILE:///etc)"]) expect(offered(c), c).toEqual(["session", "projectLocal"]);
   });
   test("a card written with its session lists what it offers (`subjectOf`)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/workspace/S1/a.txt" }, rule: "harness.ask", layer: "local" as const };
