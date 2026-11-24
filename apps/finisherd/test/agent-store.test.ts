@@ -331,7 +331,7 @@ describe("agent store", () => {
     const idle = await store.createSession(session());
     store.apply(idle.id, { kind: "ready" });
     const open = (kind: "rule" | "provider" | "budget", subject: unknown) => store.openApproval({ sessionId: idle.id, kind, subject, argsHash: "h", expiresAt: 1 }).approval.id;
-    const plain = open("provider", { command: "tool:Read(p/a.txt)" });
+    const plain = open("provider", { command: "tool:Read(a.txt)" });
     const ws = open("provider", { command: "tool:workspace_read(./a.txt)", workspace: "real" });
     const never = open("rule", { command: "x", remember: false });
     const kept = open("provider", { command: "tool:Read(/p/b.txt)", rememberScopes: ["session"] });

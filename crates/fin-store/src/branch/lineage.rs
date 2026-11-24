@@ -514,3 +514,7 @@ pub(crate) fn tip_hash(conn: &Connection, branch: &str) -> Result<Option<String>
 #[cfg(test)]
 #[path = "lineage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod replay_tests;

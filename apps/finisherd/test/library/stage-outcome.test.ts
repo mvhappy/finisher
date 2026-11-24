@@ -45,6 +45,23 @@ describe("item fates", () => {
     expect(rescanItems(f)).toEqual(["a", "b"]);
   });
 
+  test("a_file_whose_library_has_no_folder_here_spends_an_attempt", () => {
+    // `unmapped`: the catalog is not behind, the machine is; a rescan would find the file and
+    // queue it again without end (#674). Any other FILE_NOT_FOUND still rescans.
+    const unmapped = { code: "FILE_NOT_FOUND", message: "no folder", details: { library: "l1", reason: "unmapped", fix: "map the library" } };
+    const notFound = { code: "FILE_NOT_FOUND", message: "gone", details: { library: "l1", reason: "notFound" } };
+    const job = { state: "succeeded", result: { items: {} }, itemErrors: [{ item: "a", error: unmapped }, { item: "b", error: notFound }] } as Ended;
+    const f = itemFates(job, ["a", "b"], false);
+    expect(f.get("a")).toEqual({ fate: "failed", code: "FILE_NOT_FOUND", permanent: false });
+    expect(f.get("b")).toEqual({ fate: "pending", code: "FILE_NOT_FOUND" });
+    expect(rescanItems(f)).toEqual(["b"]);
+    const base = { fp: "x", stage: "s", version: "v", at: 5 };
+    expect(rowOf(f.get("a")!, base, 1)).toMatchObject({ state: "failed", code: "FILE_NOT_FOUND", attempts: 2 });
+    // The reason is read from the job's result too (a batch kind's `itemErrors` there).
+    const inResult = { state: "succeeded", result: { items: {}, itemErrors: [{ item: "a", error: unmapped }] } } as Ended;
+    expect(itemFates(inResult, ["a"], false).get("a")).toMatchObject({ fate: "failed" });
+  });
+
   test("whole_job_failures_and_free_cancels", () => {
     expect(itemFates({ state: "failed", error: err("TEST_FAIL") } as Ended, ["a"], false).get("a")).toEqual({ fate: "failed", code: "TEST_FAIL", permanent: false });
     // A name the worker sandbox cannot grant: no retry can help, so the attempts are spent at once.

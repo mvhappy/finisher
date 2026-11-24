@@ -61,7 +61,7 @@ describe("Codex's own commands (owner D2b)", () => {
     expect((await settle(r, s.id)).status, JSON.stringify(errors(nodes(s.id)))).toBe("idle");
     const ns = content(nodes(s.id));
     expect(kinds(ns)).toEqual(["userMessage", "toolCall", "approval", "toolResult", "assistantMessage"]);
-    expect(ns[1]!.payload).toMatchObject({ tool: "shell", input: { command: "echo hi" } });
+    expect(ns[1]!.payload).toMatchObject({ v: 2, kind: "shell", commands: [], raw: { tool: "shell", input: { command: "echo hi" } } });
     expect(ns[2]!.payload).toMatchObject({ kind: "harness", providerId: "c1", decision: "allow", by: "harness", reviewer: "harness" });
     expect(ns[3]!.payload).toMatchObject({ ok: true, output: { status: "completed", exitCode: 0, output: "hi\n" } });
     // command_output_streamed_not_stored: the delta is in no node but the result.

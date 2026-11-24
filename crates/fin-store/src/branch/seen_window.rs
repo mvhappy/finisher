@@ -141,6 +141,17 @@ impl SeenRead {
         })
     }
 
+    /// `seenThrough` of `tx`, committed at `rev` (the own-records rule, #634): the largest `t` in
+    /// `[seenRev, rev]` with no record of another author in `(seenRev, t]`. The window holds every
+    /// record above `seenRev`, so nothing more is read; the history it covers is fixed under the
+    /// write lock, so another author's commit can only land above `rev`.
+    pub(crate) fn through(&self, author: &str, rev: u64) -> u64 {
+        self.records
+            .iter()
+            .find(|r| r.rev > self.seen.seen_rev && r.tx.author != author)
+            .map_or(rev, |r| r.rev - 1)
+    }
+
     /// The records of `(baseRev, head]`: what the rebase runs over.
     pub(crate) fn after(&self) -> &[CommittedTx] {
         &self.records[self.before..]

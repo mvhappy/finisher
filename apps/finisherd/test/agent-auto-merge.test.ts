@@ -27,7 +27,7 @@ import { RPC_TAGS } from "../src/handlers.ts";
 import { type JudgedVerdict, tryAutoMerge, type VerdictSource } from "../src/reviews/auto-merge.ts";
 import { entries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, confirmed, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { type FinRpcTag, SAMPLE_PAYLOADS } from "./support/payloads.ts";
 
 // The spies: every trigger the server builds counts its calls; `tryAutoMerge` is counted too.
@@ -193,7 +193,7 @@ const head = async (c: NdjsonClient, projectId: string, branch: string) => (awai
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
+  ok(await commitAtHead(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 

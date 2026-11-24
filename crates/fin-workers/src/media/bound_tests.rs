@@ -110,6 +110,23 @@ fn an_absent_input_reports_its_reason() {
     }
 }
 
+/// A library the host could not place keeps the host's reason (`unmapped`: no folder for the
+/// library here, #674); no reason is `notFound`, and a name never bound `unboundInput`.
+#[test]
+fn an_absent_library_input_reports_its_reason() {
+    let unmapped = InputName::library("unmapped").unwrap();
+    let none = InputName::library("none").unwrap();
+    let mut b = InputBinding::new();
+    b.inputs
+        .insert(unmapped.clone(), Bound::absent(Some("unmapped")));
+    b.inputs.insert(none.clone(), Bound::absent(None));
+    let inputs = bind(&listed(&[&unmapped, &none]), b).unwrap();
+    assert_eq!(inputs.library(&unmapped).unwrap_err(), "unmapped");
+    assert_eq!(inputs.library(&none).unwrap_err(), "notFound");
+    let other = InputName::library("other").unwrap();
+    assert_eq!(inputs.library(&other).unwrap_err(), "unboundInput");
+}
+
 #[test]
 fn a_name_without_a_binding_is_a_host_fault() {
     let a = InputName::asset("a").unwrap();

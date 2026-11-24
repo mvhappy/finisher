@@ -401,6 +401,23 @@ describe("agent sessions from the console", () => {
     expect(server.core.store.approval(approval.id)!.status).toBe("open");
   });
 
+  test("--remember on a card that offers no scope is refused notRememberable before the question (#672 re-check O2)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    const subject = { command: "tool:Glob(src)", rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: "tool:Glob(src) {}", remember: false };
+    const { approval } = server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:01", expiresAt: server.time.now() + 60_000 });
+    const owner = person();
+    const r = await run(["agent", "approve", approval.id, "allow", "--remember", "session"], owner);
+    expect(r.code).not.toBe(0);
+    expect(owner.asked).toEqual([]);
+    expect(r.err).toContain("notRememberable");
+    expect(server.core.store.approval(approval.id)!.status).toBe("open");
+  });
+
   test("agent rollback takes --to-run <seq> as its usage says (found by the e2e subagents scenario)", async () => {
     const local = await server.local();
     const p = await project(local);

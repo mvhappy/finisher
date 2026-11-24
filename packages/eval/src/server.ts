@@ -435,7 +435,11 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });
   const [cmd, args] = lib.serverCommand(serverData);
   const logFd = openSync(join(o.dataDir, "server.log"), "a");
-  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV }) });
+  // Windows (#488): libuv puts a child that is not detached in a job killed when the runner exits,
+  // so a killed runner would take its server with it and a resume would find none to attach to.
+  // Detached there (no console window); POSIX keeps the child in the runner's process group.
+  const win = process.platform === "win32";
+  const child = spawn(cmd, args, { cwd: REPO, stdio: ["ignore", "ignore", logFd], env: withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV }), detached: win, windowsHide: true });
   closeSync(logFd);
   // A spawn that fails (no such command) emits `error` and never `exit`.
   const exited = new Promise<number | string>((done) => {

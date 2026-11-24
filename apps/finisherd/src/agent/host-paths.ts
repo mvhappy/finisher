@@ -9,14 +9,16 @@
 //   path) are none: `remember-scopes.ts` judges them on their own.
 // - `hostPathRule`: the same, and a pattern whose fixed prefix (before its first `*`) is
 //   host-absolute (`tool:Read(/home/u/*.key)`), for rules written by hand (the stored-rule flags).
-// - `hostPathsIn`: the host-path tokens of a text card's text (an MCP tool's command, a fetched
-//   URL, a prompt): `/…` (UNC `//…` too) or a drive path `C:/…`, `C:\…` at the start or after a
-//   space, `(`, `=`, `,` or a quote, or a `file:` URL there.
+// - `hostPathsIn`: the possible host paths of a text card's text (an MCP tool's command, a fetched
+//   URL, a prompt): every whitespace- or quote-separated token holding a `/` or `\`, once URLs of
+//   another scheme than `file:` (any case) are set aside. Strict on purpose (#672 re-check B1): a
+//   path may follow any separator (`path:/etc`, `a;/etc`, `>/etc`, `*/home`), so any slash counts;
+//   a relative `a/b` loses `project` too, which only narrows.
 import { SHELL_TOOLS } from "./shell-tools.ts";
 
 const PATH_RULE = /^tool:([^(]+)\((.*)\)$/s;
 const ABSOLUTE = /^(?:[/\\]|[A-Za-z]:[/\\])/;
-const TOKEN = /(?:^|[\s(=,'"`])((?:file:|[A-Za-z]:[/\\]|\/|\\\\)[^\s'"`,()]*)/g;
+const URL = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s'"`]*/g;
 
 /** A `tool:<Tool>(<argument>)` command's tool and argument, unless the tool is a shell. */
 function argumentOf(command: string): string | undefined {
@@ -41,7 +43,8 @@ export function hostPathRule(command: string): string | undefined {
 
 /** The host-path tokens of a text (module docs), in order. */
 export function hostPathsIn(text: string): string[] {
-  return [...text.matchAll(TOKEN)].map((m) => m[1]!);
+  const rest = text.replace(URL, (u) => (/^file:/i.test(u) ? u : " "));
+  return rest.split(/[\s'"`]+/).filter((token) => /[/\\]/.test(token));
 }
 
 /** Whether `path` (host-absolute) lies in session `sessionId`'s workspace: it holds `/workspace/<sessionId>/`, or ends in `/workspace/<sessionId>`. */

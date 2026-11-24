@@ -8,7 +8,9 @@
 //! Only while this server holds the lease, the project is writable (`read_only()` is `None`:
 //! not `CATCHING_UP` after an acquisition, no fork, no conflict copy, no newer format, no
 //! import error), and a full lease check passes. Followers never compact. Losing the lease
-//! forgets every grace period observed.
+//! forgets every grace period observed. A branch whose state, or an ancestor's, rests on a
+//! seed not yet compared or found to differ (`crate::diffs::rests_on_seed`) waits in both
+//! phases (`waiting`, reason `seed`, #577); [`supersede`] is a step of the run too.
 //!
 //! # Phase 1 (per branch, [`pack`])
 //!
@@ -38,7 +40,8 @@
 //!    the genesis hash. Packs are never re-packed.
 //! 4. **Write**, each step behind a full lease check, write-once (temp → fsync → no-replace
 //!    rename → dir fsync) and read back uncached: the snapshot at the branch's exported head
-//!    (or a verified one already there), each pack (then its `segments` row, state
+//!    (unless a present one there holds the database's state; one that differs is left,
+//!    [`snapshot`]), each pack (then its `segments` row, state
 //!    `imported`: a pack carries other writers' records), then the manifest
 //!    (`compaction/<ulid>.json`, [`manifest`]). Its grace period starts now.
 //!
@@ -129,7 +132,9 @@ mod manifest;
 mod pack;
 mod phased;
 mod planned;
+mod snapshot;
 mod state;
+mod supersede;
 mod view;
 
 use std::io;

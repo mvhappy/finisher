@@ -7351,6 +7351,15 @@ export interface CommitAnswer {
    */
   link?: Link;
   rev: number;
+  /**
+   * A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
+   * in `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's
+   * cursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below
+   * the first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the
+   * next write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId
+   * and a tx without `seenRev`.
+   */
+  seenThrough?: number;
   tx: Tx;
 }
 /**
@@ -11999,6 +12008,12 @@ export interface PluginCommandRunResult {
    * A data command's value as the plugin returned it.
    */
   data?: unknown;
+  /**
+   * A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
+   * judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),
+   * so `fin plugin run` names the other author as an edit's refusal does.
+   */
+  details?: unknown;
   /**
    * A dry run: nothing was committed.
    */

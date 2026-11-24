@@ -101,6 +101,22 @@ function stagesStale(db: DatabaseSync, args: unknown): { stale: number } {
   return { stale: Number(r.changes) };
 }
 
+/**
+ * `stagesRetryUnmapped {}` (#674): the library's `failed` `FILE_NOT_FOUND` rows become `stale`
+ * with their attempts at 0, so the pump takes them again. Called once the library's folder is
+ * here again (`goOnline`; sub-project 9's map-a-library operation must call it too, #692).
+ * The catalog is the library's own, so no other library's rows move. Such a row can only be a
+ * file whose library had no folder on this machine: `itemFates` fails an item's
+ * `FILE_NOT_FOUND` only with `{reason: "unmapped"}` and sends any other to `stale` (a rescan);
+ * the stage kinds raise it per item, never for a whole job. Rows keep no details, so the code
+ * is the whole test.
+ */
+function stagesRetryUnmapped(db: DatabaseSync, args: unknown): { reset: number } {
+  if (!isObj(args) || Object.keys(args).length > 0) throw bad("stagesRetryUnmapped", "args");
+  const r = db.prepare("UPDATE stages SET state = 'stale', attempts = 0 WHERE state = 'failed' AND code = 'FILE_NOT_FOUND'").run();
+  return { reset: Number(r.changes) };
+}
+
 export interface StageRow {
   readonly fp: string;
   readonly stage: string;
@@ -138,5 +154,5 @@ function stageRows(db: DatabaseSync, args: unknown): { rows: StageRow[] } {
   return { rows: db.prepare(sql).all(...params, limit) as unknown as StageRow[] };
 }
 
-export const stageOps = { stagesStale };
+export const stageOps = { stagesStale, stagesRetryUnmapped };
 export const stageQueries = { stageRows };

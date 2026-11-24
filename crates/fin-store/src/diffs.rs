@@ -94,12 +94,74 @@ pub(crate) fn seed_rebuild_due(conn: &Connection) -> Result<bool, StoreError> {
     Ok(unexported == 0)
 }
 
-/// Whether the database at `path` recorded a differing seed: its rebuild takes no seeds.
-pub(crate) fn seeds_differed_at(path: &std::path::Path) -> bool {
+/// Whether the database at `path` recorded a differing seed, or one not yet compared with
+/// the log (`diffsPending`): its rebuild takes no seeds and replays the log (a seed that
+/// could not be compared would be taken again and fail the same way, #577).
+pub(crate) fn seeds_unsettled_at(path: &std::path::Path) -> bool {
     db::connect(path, false)
         .ok()
-        .and_then(|c| seeds_differ(&c).ok())
-        .is_some_and(|s| !s.is_empty())
+        .and_then(|c| Some(!seeds_differ(&c).ok()?.is_empty() || !pending_all(&c).ok()?.is_empty()))
+        .unwrap_or(false)
+}
+
+/// Why compaction waits for a branch that rests on a seed (#577, spec §3.9).
+pub(crate) const SEED_WAIT: &str = "seed";
+
+/// Whether the state of `branch`, or of an ancestor it forks from, rests on a seed not yet
+/// compared with the log (`diffsPending`) or found to differ (`seedDiffers`): no snapshot is
+/// written from it and compaction waits (#577, spec §3.4, §3.9).
+pub(crate) fn rests_on_seed(conn: &Connection, branch: &str) -> Result<bool, StoreError> {
+    let mut seeds = pending_all(conn)?;
+    seeds.extend(seeds_differ(conn)?);
+    on_lineage(conn, branch, &seeds)
+}
+
+/// Whether `branch` or an ancestor it forks from is a key of `seeds`.
+fn on_lineage(
+    conn: &Connection,
+    branch: &str,
+    seeds: &std::collections::BTreeMap<String, u64>,
+) -> Result<bool, StoreError> {
+    if seeds.is_empty() {
+        return Ok(false);
+    }
+    let mut at = branch.to_string();
+    // Bounded: a corrupt index with a cycle must not loop.
+    for _ in 0..1024 {
+        if seeds.contains_key(&at) {
+            return Ok(true);
+        }
+        match crate::branch::index::get(conn, &at)?.and_then(|i| i.parent) {
+            Some(p) => at = p,
+            None => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// `meta` prefix: a branch's seed that a partial replay settled without comparing (arch D39):
+/// `seedPartial.<branch>` = its seq. It lasts until the branch is rewound below it
+/// (`import::rewind::take_rows`) or the database is rebuilt.
+pub(crate) const PARTIAL_PREFIX: &str = "seedPartial.";
+
+/// The seeds a partial replay settled without comparing, by branch.
+pub(crate) fn seeds_partial(
+    conn: &Connection,
+) -> Result<std::collections::BTreeMap<String, u64>, StoreError> {
+    by_branch(conn, PARTIAL_PREFIX)
+}
+
+/// Whether `branch`'s state, or an ancestor's, rests on a seed only a partial replay settled:
+/// the supersede writes nothing for it (#577).
+pub(crate) fn rests_on_partial(conn: &Connection, branch: &str) -> Result<bool, StoreError> {
+    on_lineage(conn, branch, &seeds_partial(conn)?)
+}
+
+/// Whether no branch of the database rests on a seed not yet compared or found to differ:
+/// its state is the log's (#577; a seed only a partial replay settled is judged per branch,
+/// [`rests_on_partial`]).
+pub(crate) fn log_built(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(pending_all(conn)?.is_empty() && seeds_differ(conn)?.is_empty())
 }
 
 /// The branches whose diffs a seeded rebuild has not computed yet, with the seed's seq.
@@ -239,8 +301,10 @@ fn one_step(conn: &Connection, branch: &str, page: u64) -> Result<Step, StoreErr
 /// (#384). A matching seed's own snapshot goes off a multiple, never a branch's fork
 /// snapshot (Decision 14): a child seeded at its fork seq has no rows to replay, and that row
 /// is its start. A differing seed keeps its row and is recorded. A `partial` replay is no
-/// basis for either: the seed keeps its row unrecorded, since a cold read would otherwise start
-/// from a marked basis where the seed's row gives an unmarked one (arch D39).
+/// basis for either: the seed keeps its row, since a cold read would otherwise start from a
+/// marked basis where the seed's row gives an unmarked one (arch D39), and is recorded as not
+/// compared (`seedPartial.<branch>`, [`PARTIAL_PREFIX`]): the supersede writes nothing on it
+/// (#577).
 fn finish(
     conn: &Connection,
     branch: &str,
@@ -249,6 +313,14 @@ fn finish(
     project: &fin_core::Project,
     partial: bool,
 ) -> Result<(), StoreError> {
+    // Settled by a partial replay, not compared: the supersede writes nothing on it (#577).
+    if through > start && partial {
+        db::set_meta(
+            conn,
+            &format!("{PARTIAL_PREFIX}{branch}"),
+            &through.to_string(),
+        )?;
+    }
     if through > start && !partial {
         match db::snapshot_at(conn, branch, through)? {
             Some(seed) if seed != *project => {

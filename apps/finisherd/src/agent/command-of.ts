@@ -63,6 +63,9 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",
   "project.events",
+  // Arch D50 (#321): the editor's presence; an agent's is server-authored, `fin` has no command.
+  "presence.subscribe",
+  "presence.update",
   // Server housekeeping: the engine reopens on the next call (review #11).
   "project.close",
   "diagnostics.record",

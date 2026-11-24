@@ -39,8 +39,12 @@ export const SeenNoticeSchema = Schema.Struct({
 
 /**
  * `kept`: the server keeps this principal's cursor. `others`: the other authors' records in
- * `(from, through]`, oldest first; `through` is `upTo` when the list is complete, else the rev
- * of its last notice (`more` counts the rest; the next read continues from `through`).
+ * `(from, through]`, oldest first. One answer reads at most 1024 revs past `from` (fin-store
+ * `SEEN_SCAN_MAX`, #634): `through` is `upTo` when that part held the whole window and the list
+ * is complete; the rev of the last notice when the list was cut at `SEEN_NOTICES_MAX`; else
+ * where the scan stopped (`from + 1024`, with fewer notices listed, none possibly). `through <
+ * upTo` always means "read again from `through`". `more` counts the other authors' records past
+ * the list in the part read, not in the rest of the window (0 does not mean the window is done).
  * `generation`: the branch's, read together. `receipt`: opaque, for `branch.seen.ack`.
  */
 export const BranchSeenSuccess = Schema.Struct({

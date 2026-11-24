@@ -35,6 +35,7 @@ import { checkMoved } from "./env/moved.ts";
 import { CAPABILITIES } from "./handlers.ts";
 // Registers the `agent` control chain before the store opens (7A-2 Task 3b; 6b wires the runtime).
 import { AgentStore } from "./agent/store.ts";
+import { followCredentialsScoped } from "./agent/read-cursors.ts";
 import { systemClock, systemIds } from "./agent/clock.ts";
 import { type AgentCore, AgentCoreTag } from "./agent/core.ts";
 import { journalVerdicts, OutcomeTracker } from "./agent/outcomes.ts";
@@ -304,6 +305,7 @@ export const serve = ({
         revoke: (ref: { kind: "agent" | "mcp"; id: string }) => credentials.markEnded(ref, "expired"),
         persist: () => credentials.persist(),
       };
+      yield* followCredentialsScoped(Context.get(control, ControlStoreTag), credentials); // arch D41 (#634): ended credentials' read cursors go, now and as each ends
       yield* sweepEvery(revokeDeps, () => credentials.expired(), credentialOptions?.sweepMs ?? 60_000);
       // 5B: routes, the environment, pairing, DPoP, device tokens and their HTTP routes.
       const { routes, environment, pairing, access } = yield* wireRemoteAccess({

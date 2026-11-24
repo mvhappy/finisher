@@ -31,13 +31,15 @@ pub const FOLD_ABOVE: usize = 64;
 /// What a retired corrupt set's name gains.
 const CORRUPT_SUFFIX: &str = ".corrupt";
 
-/// One claim-set step (module docs). `None` when the store is gone.
+/// One claim-set step (module docs). `Done(false)`: it had nothing to do (a one-unit run
+/// goes on to the next step). `None` when the store is gone.
 pub(super) fn run<A: StoreAccess>(
     access: &mut A,
     planned: &Planned,
     now: Instant,
     deleted: &mut u32,
-) -> Result<Option<Step<()>>, StoreError> {
+) -> Result<Option<Step<bool>>, StoreError> {
+    let before = *deleted;
     let folder = with!(access, |s| s.folder.clone());
     let folder = folder.as_ref();
     let dir = FolderKey::devices();
@@ -75,10 +77,10 @@ pub(super) fn run<A: StoreAccess>(
             return Ok(Some(Step::Wait(format!("cannot write {name}: {e}"))));
         }
         // Its grace period starts at the next run that sees it.
-        return Ok(Some(Step::Done(())));
+        return Ok(Some(Step::Done(true)));
     }
     let Some(newest) = newest else {
-        return Ok(Some(Step::Done(())));
+        return Ok(Some(Step::Done(false)));
     };
     let key = newest.to_string();
     let since = with!(access, |s| {
@@ -92,7 +94,7 @@ pub(super) fn run<A: StoreAccess>(
     });
     let grace = with!(access, |s| state::grace_of(s, None));
     if now.saturating_duration_since(since) < grace {
-        return Ok(Some(Step::Done(())));
+        return Ok(Some(Step::Done(false)));
     }
     // What the newest set holds whole: claim files, then older sets.
     let mut doomed: Vec<String> = file_claims
@@ -120,13 +122,28 @@ pub(super) fn run<A: StoreAccess>(
         match gone {
             Ok(true) => *deleted += 1,
             Ok(false) => {}
-            Err(step) => return Ok(Some(step)),
+            Err(step) => return Ok(Some(did(step))),
         }
+    }
+    if *deleted == before {
+        return Ok(Some(Step::Done(false)));
     }
     if let Err(e) = folder.sync_dir(&dir) {
         return Ok(Some(Step::Wait(format!("cannot sync devices: {e}"))));
     }
-    Ok(Some(Step::Done(())))
+    Ok(Some(Step::Done(true)))
+}
+
+/// A delete's step as a claim-set step (`Done`: it did something).
+fn did(step: Step<()>) -> Step<bool> {
+    match step {
+        Step::Done(()) => Step::Done(true),
+        Step::Wait(w) => Step::Wait(w),
+        Step::Abandon(w) => Step::Abandon(w),
+        Step::Stopped(w) => Step::Stopped(w),
+        Step::Overtaken => Step::Overtaken,
+        Step::Gone => Step::Gone,
+    }
 }
 
 /// Retires the sets that have failed to decode for a full grace period (module docs): `None`
@@ -138,7 +155,7 @@ fn retire_corrupt<A: StoreAccess>(
     folder: &dyn SegmentStore,
     sets: &[ClaimSetName],
     all: &[Claim],
-) -> Result<Option<Step<()>>, StoreError> {
+) -> Result<Option<Step<bool>>, StoreError> {
     // Only a set read whole that does not decode counts; one that cannot be read may be fine.
     let corrupt: Vec<String> = sets
         .iter()
@@ -189,5 +206,5 @@ fn retire_corrupt<A: StoreAccess>(
     if let Err(e) = folder.sync_dir(&FolderKey::devices()) {
         return Ok(Some(Step::Wait(format!("cannot sync devices: {e}"))));
     }
-    Ok(Some(Step::Done(())))
+    Ok(Some(Step::Done(true)))
 }

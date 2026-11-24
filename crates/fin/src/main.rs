@@ -44,6 +44,7 @@ mod registry_plugins;
 mod registry_rpcs;
 mod registry_rpcs_edit;
 mod registry_settings;
+mod seen;
 mod values;
 
 use std::ffi::OsString;
@@ -100,6 +101,9 @@ use commands::{Globals, Write};
 pub(crate) struct Cli {
     #[command(flatten)]
     pub(crate) globals: Globals,
+    /// `--seen-rev` (arch D41): beside `Globals`, read by the write path.
+    #[command(flatten)]
+    pub(crate) seen: commands::seen_flag::SeenFlag,
     #[command(subcommand)]
     pub(crate) command: Option<Cmd>,
 }
@@ -330,6 +334,8 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     let (mut cli, name, row) = parse_named(args)?;
     // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
     flag_guard::check(&cli.globals, name.as_deref())?;
+    commands::seen_flag::check(&cli.seen, name.as_deref())?;
+    commands::seen_flag::set(cli.seen);
     // What the command's own row declares it answers, checked in tests (arch D54).
     output::begin(row.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
@@ -338,7 +344,12 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     let backend = || backend::select(g.project.as_deref());
     // Every write a line may also hold, through the one mapping lines use (7G Decision 3).
     let command = match cli.command.map(Write::from_cmd) {
-        Some(Ok(step)) => return commands::write(backend()?.as_ref(), g, step),
+        Some(Ok(step)) => {
+            let b = backend()?;
+            // A refusal only the caller's own records caused is planned again (arch D41).
+            let write = || commands::write(b.as_ref(), g, step.clone());
+            return seen::write::replanned(b.as_ref(), write);
+        }
         Some(Err(other)) => Some(*other),
         None => None,
     };
@@ -478,7 +489,8 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
                     "pipe UTF-8 JSONL to `fin batch`",
                 )
             })?;
-            commands::batch(backend()?.as_ref(), g, &input)
+            let b = backend()?;
+            seen::write::replanned(b.as_ref(), || commands::batch(b.as_ref(), g, &input))
         }
     }
 }

@@ -22,6 +22,7 @@ test-hooks = [
     "fin-jobs/test-hooks",
     "fin-fonts/test-hooks",
     "fin-fetch/test-hooks",
+    "fin-registry/test-hooks",
     "fin-journal/test-hooks",
     "fin-library/test-hooks",
     "fin-sandbox/test-hooks",

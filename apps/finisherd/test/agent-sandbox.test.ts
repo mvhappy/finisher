@@ -612,8 +612,9 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     // Linux and macOS launchers stay the parent and reap it (Decision 3 as amended).
     const escape = sh(`${setsid("echo $$ > pid; exec sleep 300")} >/dev/null 2>&1 < /dev/null & while [ ! -s pid ]; do sleep 0.05; done; cat pid`);
     // Without the launcher (the profile not ready on this OS): on Linux the sandbox's marker
-    // sweep finds it at the close (issue #478); on macOS it outlives the session (no structured
-    // environment read there yet).
+    // sweep finds it at the close (issue #478); on macOS it outlives the session: `sleep` is a
+    // platform binary, whose environment macOS 27 hides from the sweep (issue #527; a third-party
+    // escapee is swept: `agent-marked-sweep.test.ts`).
     const direct = await run(() => [escape], NOT_READY);
     const free = Number(direct.children[0]!.stdout.trim());
     const freeStart = free > 0 ? processStart(free) : null;

@@ -17,6 +17,8 @@
 
 pub mod advisory;
 mod atomic;
+#[cfg(feature = "test-hooks")]
+pub use atomic::without_sync;
 pub mod clock;
 pub mod editor;
 pub mod error;
