@@ -9,6 +9,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 /// `fin agent spawn`: the child at once, and its root branch (the caller's own with
@@ -21,18 +22,19 @@ pub struct SpawnOutput {
     pub branch: Option<String>,
 }
 
-/// `fin agent wait`: what became of each child waited on (`AgentSessionWaitSuccess`).
+/// `fin agent wait`: what became of each child waited on (`AgentSessionWaitSuccess`'s
+/// `children`, each id under `session`, #571 item 27).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitOutput {
-    pub children: Vec<ChildResult>,
+    pub sessions: Vec<ChildResult>,
 }
 
-/// A child's status, root branch and summary (`ChildResult`).
+/// A child's status, root branch and summary (`ChildResult`, its `child` as `session`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChildResult {
-    pub child: String,
+    pub session: String,
     pub status: SessionStatus,
     /// Why it ended or was interrupted (`briefDone`, …).
     #[serde(default)]
@@ -44,11 +46,12 @@ pub struct ChildResult {
     pub summary: Option<String>,
 }
 
-/// `fin agent ls`: the caller's children (a person's: every session of the project).
+/// `fin agent ls`: the caller's children (a person's: every session of the project), under
+/// `sessions` (#571 item 30).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LsOutput {
-    pub children: Vec<SessionBrief>,
+    pub sessions: Vec<SessionBrief>,
 }
 
 /// `fin agent stop|interrupt`, and each entry of `fin agent ls`: a session as `fin agent`
@@ -183,24 +186,25 @@ pub struct ApprovalWaitOutput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Approval {
     pub id: String,
-    pub session_id: String,
+    /// The card's session (`Approval.sessionId`).
+    pub session: String,
     pub kind: ApprovalKind,
     pub status: ApprovalStatus,
     /// What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its
     /// resolved arguments, or the budget kind and amount.
     pub subject: Value,
     pub args_hash: String,
-    pub requested_at: u64,
-    pub expires_at: u64,
+    pub requested_at: UnixMs,
+    pub expires_at: UnixMs,
     #[serde(default)]
     pub decision: Option<ApprovalDecision>,
     /// The principal that answered (`kind:id`), or `policy`.
     #[serde(default)]
     pub by: Option<String>,
     #[serde(default)]
-    pub answered_at: Option<u64>,
+    pub answered_at: Option<UnixMs>,
     #[serde(default)]
-    pub consumed_at: Option<u64>,
+    pub consumed_at: Option<UnixMs>,
 }
 
 /// What an approval is about (`ApprovalKind`).
@@ -230,10 +234,10 @@ pub enum ApprovalDecision {
     Deny,
 }
 
-/// `fin guide [<topic>]`: the caller's topics, or one topic's text; both carry `serverVersion`
-/// (`AgentGuideSuccess`).
+/// `fin guide [<topic>]`: the caller's topics, or one topic's text; both carry `serverVersion`,
+/// and `kind` says which (`AgentGuideSuccess`, #571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum GuideOutput {
     List(GuideList),
     Topic(GuideTopicOutput),

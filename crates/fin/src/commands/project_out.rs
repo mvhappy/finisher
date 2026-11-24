@@ -10,9 +10,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `fin project create`: the project made, or (`--dry-run`) the one it would make.
+/// `fin project create`: the project made, or (`--dry-run`) the one it would make; `kind`
+/// says which (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum CreateOutput {
     Created(Created),
     Planned(Planned),
@@ -59,24 +60,15 @@ pub struct OpenOutput {
     pub resolved: OpenResolved,
 }
 
-/// The folder opened, or (`--id`) the project id the server opened (#341).
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum OpenResolved {
-    Dir(OpenedDir),
-    Id(OpenedId),
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct OpenedDir {
-    pub dir: String,
-}
-
+/// The folder opened, or (`--id`) the project id the server opened (#341): one object with
+/// the one that applies (no union to tag, #571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OpenedId {
-    pub project_id: String,
+pub struct OpenResolved {
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 /// `fin project status` and `fin project takeover`: the project's storage status
@@ -115,6 +107,8 @@ pub struct RecoverOutput {
     pub imported: usize,
     pub skipped_files: Vec<SkippedFile>,
     pub dismissed: usize,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub manual: Option<String>,
     pub dry_run: bool,
 }

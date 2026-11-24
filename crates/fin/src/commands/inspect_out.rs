@@ -21,6 +21,8 @@ macro_rules! page {
                 pub $key: Vec<$row>,
                 pub total: usize,
                 pub offset: usize,
+                #[serde(deserialize_with = "crate::registry_output::nullable")]
+                #[schemars(required)]
                 pub next: Option<String>,
                 pub rev: u64,
                 $($(#[$xdoc])* pub $extra: $xty,)?
@@ -70,7 +72,11 @@ resolved! {
         pub path: String,
         #[serde(default)]
         pub location: Option<Value>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub bin: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub duration: Option<Rational>,
     }
 
@@ -78,6 +84,8 @@ resolved! {
     BinRow {
         pub id: String,
         pub name: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub parent: Option<String>,
         pub path: String,
         pub depth: usize,

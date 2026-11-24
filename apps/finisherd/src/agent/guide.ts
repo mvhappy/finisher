@@ -111,8 +111,8 @@ export function rolePromptOf(role: Role, topics: ReadonlyMap<string, Topic> = BU
 }
 
 export type GuideAnswer =
-  | { readonly serverVersion: string; readonly topics: ReadonlyArray<{ slug: string; title: string; summary: string }> }
-  | { readonly serverVersion: string; readonly topic: { slug: string; title: string; version: number; text: string } };
+  | { readonly kind: "list"; readonly serverVersion: string; readonly topics: ReadonlyArray<{ slug: string; title: string; summary: string }> }
+  | { readonly kind: "topic"; readonly serverVersion: string; readonly topic: { slug: string; title: string; version: number; text: string } };
 
 /**
  * `agent.guide`: `role` is the calling session's role (undefined for a person, who lists every
@@ -122,13 +122,13 @@ export function guide(topics: ReadonlyMap<string, Topic>, role: Role | undefined
   return Effect.suspend((): Effect.Effect<GuideAnswer, FinError> => {
     const listed = role === undefined ? [...topics.values()] : topicsOf(role, topics);
     if (topic === undefined) {
-      return Effect.succeed({ serverVersion: SERVER_VERSION, topics: listed.map(({ slug, title, summary }) => ({ slug, title, summary })) });
+      return Effect.succeed({ kind: "list", serverVersion: SERVER_VERSION, topics: listed.map(({ slug, title, summary }) => ({ slug, title, summary })) });
     }
     const t = topics.get(topic);
     if (t === undefined) {
       const slugs = listed.map((x) => x.slug);
       return Effect.fail(finError("GUIDE_TOPIC_UNKNOWN", `no guide topic named ${topic}`, { topic, topics: slugs }, "run `fin guide` for the list, then `fin guide <topic>` with one of its slugs"));
     }
-    return Effect.succeed({ serverVersion: SERVER_VERSION, topic: { slug: t.slug, title: t.title, version: t.version, text: t.text } });
+    return Effect.succeed({ kind: "topic", serverVersion: SERVER_VERSION, topic: { slug: t.slug, title: t.title, version: t.version, text: t.text } });
   });
 }

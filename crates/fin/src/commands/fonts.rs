@@ -267,6 +267,13 @@ pub fn plan(b: &mut Builder<'_>, cmd: &FontEdit) -> Result<Value, CoreError> {
             let key = font_key(&pin.family, pin.weight, pin.italic);
             let mut echo = echo_pin(&key, &pin);
             echo["fallback"] = json!(a.fallback);
+            // The same face pinned again (#571 item 22): the commit changes nothing; say so.
+            let fallback = b.work.fonts.fallback.iter().position(|k| *k == key);
+            if b.work.fonts.pins.get(&key).is_some_and(|p| p.sha256 == pin.sha256 && p.source == pin.source)
+                && a.fallback.is_none_or(|f| fallback == Some(f as usize))
+            {
+                echo["unchanged"] = json!(true);
+            }
             b.push(Op::FontPin(FontPinOp {
                 key,
                 pin,
@@ -314,8 +321,12 @@ pub fn plan(b: &mut Builder<'_>, cmd: &FontEdit) -> Result<Value, CoreError> {
                 ));
             };
             let pin = catalog_pin(&catalog, e, s)?;
-            let echo = json!({ "key": a.key, "from": { "sha256": old.sha256, "catalog": was },
-                               "to": { "sha256": pin.sha256, "catalog": version } });
+            let mut echo = json!({ "key": a.key, "from": { "sha256": old.sha256, "catalog": was },
+                                   "to": { "sha256": pin.sha256, "catalog": version } });
+            // The same file from the same catalog (#571 item 22): nothing changes; say so.
+            if old.sha256 == pin.sha256 && was == version {
+                echo["unchanged"] = json!(true);
+            }
             b.push(Op::FontRepin(FontRepin {
                 key: a.key.clone(),
                 pin,
@@ -344,6 +355,12 @@ fn state_of(file: Option<&Value>) -> Value {
     file.map_or(Value::Null, |f| f["state"]["state"].clone())
 }
 
+/// A file's state object (`fin-fonts`' `FileState`, `{state, ...}`), `null` when the server
+/// does not list it or none answers: every `state` of `fin fonts ls` is this (#571 item 21).
+fn file_state(file: Option<&Value>) -> Value {
+    file.map_or(Value::Null, |f| f["state"].clone())
+}
+
 /// One catalog entry, compactly.
 fn entry_line(e: &Value, status: &Value, detail: bool, cached_only: bool) -> Option<Value> {
     let mut lines = Vec::new();
@@ -362,7 +379,7 @@ fn entry_line(e: &Value, status: &Value, detail: bool, cached_only: bool) -> Opt
         if detail {
             v["sha256"] = s["file"]["sha256"].clone();
             v["size"] = s["file"]["size"].clone();
-            v["state"] = file.map_or(Value::Null, |f| f["state"].clone());
+            v["state"] = file_state(file);
             v["urls"] = json!(s["sources"].as_array().map_or(Vec::new(), |src| {
                 src.iter().map(|x| x["url"].clone()).collect()
             }));
@@ -391,7 +408,9 @@ fn ls(backend: &dyn Backend, globals: &Globals, a: &LsArgs) -> Result<Value, Cor
         .iter()
         .filter_map(|e| entry_line(e, &status, a.detail, a.cached))
         .collect();
-    let mut doc = json!({ "catalogVersion": catalog["catalogVersion"], "entries": list });
+    let mut doc = json!({
+        "kind": "catalog", "catalogVersion": catalog["catalogVersion"], "entries": list,
+    });
     if !a.catalog {
         // Files open projects pin that the catalog does not list (font assets).
         let files = status["files"].as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -399,7 +418,7 @@ fn ls(backend: &dyn Backend, globals: &Globals, a: &LsArgs) -> Result<Value, Cor
             .iter()
             .filter(|f| f.get("entry").is_none())
             .filter(|f| !a.cached || f["state"]["state"] == "cached")
-            .map(|f| json!({ "keys": f["keys"], "sha256": f["sha256"], "state": f["state"]["state"] }))
+            .map(|f| json!({ "keys": f["keys"], "sha256": f["sha256"], "state": f["state"] }))
             .collect();
         if !other.is_empty() {
             doc["other"] = json!(other);
@@ -443,9 +462,8 @@ fn ls_project(backend: &dyn Backend, globals: &Globals, detail: bool) -> Result<
                 "fallback": fonts.fallback.iter().position(|k| k == key),
                 "styles": styles, "captions": captions,
             });
-            if let Some(files) = &files {
-                v["state"] = state_of(files.get(&pin.sha256));
-            }
+            // `null` offline too (#571 item 21): the state is always there, an object or null.
+            v["state"] = file_state(files.as_ref().and_then(|f| f.get(&pin.sha256)));
             if detail {
                 v["sha256"] = json!(pin.sha256);
                 v["size"] = json!(pin.size);
@@ -454,7 +472,7 @@ fn ls_project(backend: &dyn Backend, globals: &Globals, detail: bool) -> Result<
             v
         })
         .collect();
-    Ok(json!({ "rev": snap.rev, "pins": pins, "fallback": fonts.fallback }))
+    Ok(json!({ "kind": "pinned", "rev": snap.rev, "pins": pins, "fallback": fonts.fallback }))
 }
 
 /// What `fonts.fetch` is asked for: a key holds `|`, a SHA-256 is 64 hex digits, anything

@@ -31,6 +31,8 @@ pub struct BranchLsOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchDefaultOutput {
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub default: Option<String>,
     #[serde(default)]
     pub branch: Option<BranchView>,
@@ -50,9 +52,9 @@ pub struct TryKeepOutput {
 }
 
 /// `fin try drop`: the archive record and the archived branch, or (`cleared`) a try branch
-/// that no longer exists forgotten.
+/// that no longer exists forgotten; `kind` says which (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum TryDropOutput {
     Archived(TryArchived),
     Cleared(TryCleared),

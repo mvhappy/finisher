@@ -1,5 +1,6 @@
 //! The writes' answers (arch D54 outputs, #325 Task 4b). Every composable write answers the
-//! same delta, [`WriteOutput`]: the commit's `rev` (or `dryRun` for a plan), its `txId`,
+//! same delta, [`WriteOutput`], tagged by `kind` (`committed` or `planned`, #571): the commit's
+//! `rev` (or `dryRun` for a plan), its `txId`,
 //! `bindings` and `diff`, and `resolved`, the command's own part (`item::out`,
 //! `caption::out`). `batch` and `apply` answer [`StepsOutput`]: `resolved` lists each step's
 //! part under its command name ([`BatchLine`], [`ApplyEdit`]), and a caption's font pins go on
@@ -30,7 +31,7 @@ pub struct Diff {
 
 /// One write command's answer: the commit, or with `--dry-run` the plan.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WriteOutput<R> {
     Committed(Committed<R>),
     Planned(Planned<R>),
@@ -45,6 +46,8 @@ pub struct Committed<R> {
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub resolved: Option<R>,
 }
 
@@ -56,12 +59,15 @@ pub struct Planned<R> {
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub resolved: Option<R>,
 }
 
-/// `batch`'s or `apply`'s answer: the commit, or with `--dry-run` the plan, of all its steps.
+/// `batch`'s or `apply`'s answer: the commit, or with `--dry-run` the plan, of all its steps,
+/// tagged by `kind` as [`WriteOutput`].
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StepsOutput<L> {
     Committed(CommittedSteps<L>),
     Planned(PlannedSteps<L>),
@@ -106,6 +112,8 @@ pub type ApplyOutput = StepsOutput<ApplyEdit>;
 pub struct Line<C, R> {
     pub line: usize,
     pub cmd: C,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub resolved: Option<R>,
     #[serde(default)]
     pub deprecated: Option<Deprecated>,
@@ -118,6 +126,8 @@ pub struct Line<C, R> {
 pub struct Edit<C, R> {
     pub index: usize,
     pub cmd: C,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub resolved: Option<R>,
     #[serde(default)]
     pub deprecated: Option<Deprecated>,
@@ -208,9 +218,9 @@ steps! {
 
 /// `fin asset reprobe`: the server's probe of the asset's file (`video` and `audio`,
 /// `fin_core`'s stream info; `deep`, the worker's decode probe with `--deep`), and its
-/// commit, the head it left `unchanged`, or the plan.
+/// commit, the head it left `unchanged`, or the plan; `kind` says which (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ReprobeOutput {
     Committed(ReprobeCommitted),
     Unchanged(ReprobeUnchanged),

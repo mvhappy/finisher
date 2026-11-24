@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 use crate::commands::job::out::JobView;
@@ -61,7 +62,7 @@ pub struct FilesOutput {
     pub stale: bool,
     pub offline: bool,
     #[serde(default)]
-    pub last_poll_at: Option<u64>,
+    pub last_poll_at: Option<UnixMs>,
 }
 
 /// `fin library show`: one file and its stage rows (`LibraryFileSuccess`).
@@ -85,7 +86,7 @@ pub struct SearchOutput {
     pub truncated: bool,
     pub stale: bool,
     #[serde(default)]
-    pub last_poll_at: Option<u64>,
+    pub last_poll_at: Option<UnixMs>,
 }
 
 /// `fin library set`: the library after the change (`LibrarySetSuccess`).
@@ -129,10 +130,10 @@ pub struct LibraryView {
     #[serde(default)]
     pub last_scan: Option<LastScan>,
     #[serde(default)]
-    pub last_poll_at: Option<u64>,
+    pub last_poll_at: Option<UnixMs>,
     pub warnings: Vec<LibraryWarning>,
     /// Milliseconds since the Unix epoch, as every time here.
-    pub created_at: u64,
+    pub created_at: UnixMs,
 }
 
 /// Where a library's root lives (`LIBRARY_STORAGES`).
@@ -205,7 +206,7 @@ pub enum FullSchedule {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LastScan {
-    pub at: u64,
+    pub at: UnixMs,
     pub mode: ScanMode,
     pub outcome: String,
     #[serde(default)]
@@ -265,7 +266,11 @@ pub struct LibraryDir {
     /// The path below the root (`""` for the root).
     pub display: String,
     pub state: String,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub code: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub placeholder: Option<String>,
     pub collision: bool,
 }
@@ -280,24 +285,44 @@ pub struct LibraryFile {
     pub name: String,
     /// The path below the root in NFC, `/`-separated.
     pub display: String,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub ext: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub kind: Option<String>,
     pub size: u64,
     /// Nanoseconds since the Unix epoch, as text.
     pub mtime_ns: String,
     pub state: FileState,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub code: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub placeholder: Option<String>,
     /// `fp1:…`, once probed.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub fp: Option<String>,
     /// `blake3:…`, once hashed on demand.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub full_hash: Option<String>,
     /// fin-probe's `Probe` as stored (`LibraryFileSchema.probe` is `Schema.Unknown`), with the
     /// row's `kind`, `fingerprint` and `size` put back; `null` until probed.
     pub probe: Value,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub probe_version: Option<u32>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub duration_ms: Option<u64>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub width: Option<u32>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub height: Option<u32>,
     /// Another file's name folds to the same key here (`NAME_COLLISION`).
     pub collision: bool,
@@ -305,6 +330,8 @@ pub struct LibraryFile {
     pub first_seen: u64,
     pub last_seen: u64,
     pub last_change: u64,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub missing_since: Option<u64>,
 }
 
@@ -329,10 +356,14 @@ pub struct FileStage {
     pub stage: String,
     pub version: String,
     pub state: String,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub code: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub job_id: Option<String>,
     pub attempts: u32,
-    pub at: u64,
+    pub at: UnixMs,
 }
 
 /// A search hit (`SearchHitSchema`): absent values are left out.

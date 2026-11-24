@@ -27,6 +27,8 @@ resolved! {
     /// One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).
     PlannedPin {
         pub op: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub key: Option<String>,
         pub source: Value,
     }
@@ -36,6 +38,8 @@ resolved! {
         pub item: String,
         pub path: String,
         pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub unit: Option<String>,
     }
 
@@ -44,7 +48,11 @@ resolved! {
     KeyframeSet {
         pub item: String,
         pub path: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub key: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub at: Option<Rational>,
         pub value: Value,
         pub interp: Value,
@@ -54,7 +62,11 @@ resolved! {
     KeyframeRemove {
         pub item: String,
         pub path: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub key: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub at: Option<Rational>,
     }
 
@@ -63,6 +75,8 @@ resolved! {
         pub item: String,
         pub kind: String,
         pub effect: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub index: Option<u32>,
         pub params: BTreeMap<String, Value>,
     }
@@ -95,6 +109,8 @@ resolved! {
     /// read and an SRT's warnings.
     CaptionImport {
         pub track: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub at: Option<Rational>,
         pub style: String,
         pub words: usize,
@@ -118,6 +134,8 @@ resolved! {
     CaptionSetText {
         pub item: String,
         pub text: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub words: Option<usize>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -136,6 +154,8 @@ resolved! {
     CaptionMerge {
         pub item: String,
         pub with: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub words: Option<usize>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -145,6 +165,8 @@ resolved! {
     CaptionStyle {
         pub item: String,
         pub style: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub overrides: Option<BTreeMap<String, Value>>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -154,8 +176,12 @@ resolved! {
     StyleAdd {
         pub style: String,
         pub name: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub from: Option<String>,
         pub set: BTreeMap<String, Value>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub font: Option<String>,
         #[serde(default)]
         pub pack: Option<StylePack>,
@@ -175,6 +201,8 @@ resolved! {
         pub style: String,
         pub path: String,
         pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub font: Option<String>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,

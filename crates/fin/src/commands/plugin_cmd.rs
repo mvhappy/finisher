@@ -241,8 +241,11 @@ fn entry(c: &PluginCommandInfo) -> Value {
     } else {
         format!("fin {id} {} {args}", c.command)
     };
+    // `plugin` is the bare id, as the answer's own `plugin` and every other output name a
+    // plugin; its version is `version` (#571 item 28).
+    let version = c.plugin.get(id.len() + 1..).unwrap_or_default();
     json!({
-        "name": c.name, "plugin": c.plugin, "command": c.command, "usage": line,
+        "name": c.name, "plugin": id, "version": version, "command": c.command, "usage": line,
         "title": c.title, "writes": c.writes, "timeoutS": c.timeout_s, "args": c.args,
     })
 }

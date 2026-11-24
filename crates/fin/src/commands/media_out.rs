@@ -36,6 +36,8 @@ pub struct CapsOutput {
     #[serde(default)]
     pub provisional: Option<bool>,
     /// `null`: no adapter can be opened, so nothing renders.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub gpu: Option<Value>,
     pub worker: Value,
     /// `--requalify`: the job checking the hardware encoders' export quality again.

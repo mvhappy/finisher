@@ -91,13 +91,14 @@ struct ServedDiff {
     shifts: Vec<Value>,
 }
 
-/// One record's summary: `{rev, txId, kind, author, branch, ops, changes, ...link}` where the
-/// link's fields (`mergeId`, `from`, `origin`, `undoes`, `reverts`, `name`, ...) are inlined
-/// and its lists capped.
+/// One record's summary: `{rev, txId, kind, author, branch, opsTotal, changesTotal, ...link}`
+/// where the link's fields (`mergeId`, `from`, `origin`, `undoes`, `reverts`, `name`, ...) are
+/// inlined and its lists capped. A page carries the counts only; `fin log <txId>` the lists
+/// (`ops`, `changes`, each with `<key>Total` when cut), so a key has one type (#571 item 3).
 fn summary(c: &Served) -> Value {
     let mut out = json!({
         "rev": c.rev, "txId": c.tx.tx_id, "kind": "edit", "author": c.tx.author,
-        "branch": c.tx.branch, "ops": c.tx.ops.len(), "changes": c.diff.changes.len(),
+        "branch": c.tx.branch, "opsTotal": c.tx.ops.len(), "changesTotal": c.diff.changes.len(),
     });
     for (k, v) in c.link.iter().flatten() {
         out[k] = v.clone();
@@ -148,7 +149,9 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &LogArgs) -> Result<Value, Cor
         }
         crate::follow::cmd(&cmd)
     });
-    Ok(json!({ "branch": branch, "head": answer["head"], "records": list, "next": next }))
+    Ok(json!({
+        "kind": "page", "branch": branch, "head": answer["head"], "records": list, "next": next,
+    }))
 }
 
 /// `fin log <txId>`: the record with its ops and diff (each list capped), or where it was set
@@ -164,7 +167,7 @@ fn show(backend: &dyn Backend, tx_id: &str) -> Result<Value, CoreError> {
         );
     }
     if let Some(aside) = answer.get("setAside") {
-        return Ok(json!({ "txId": tx_id, "setAside": aside }));
+        return Ok(json!({ "kind": "setAside", "txId": tx_id, "setAside": aside }));
     }
     record_doc(&answer)
 }
@@ -175,6 +178,10 @@ fn record_doc(answer: &Value) -> Result<Value, CoreError> {
     let c: Served = serde_json::from_value(answer.clone())
         .map_err(|e| crate::error_bounds::undecodable("tx.get", e, answer))?;
     let mut tx = summary(&c);
+    if let Some(m) = tx.as_object_mut() {
+        m.remove("opsTotal");
+        m.remove("changesTotal");
+    }
     tx["ops"] = json!(c.tx.ops);
     tx["changes"] = json!(c.diff.changes);
     tx["shifts"] = json!(c.diff.shifts);
@@ -192,7 +199,7 @@ fn record_doc(answer: &Value) -> Result<Value, CoreError> {
     if c.bindings.len() > LIST_CAP {
         tx["bindingsTotal"] = json!(c.bindings.len());
     }
-    Ok(json!({ "tx": tx }))
+    Ok(json!({ "kind": "record", "tx": tx }))
 }
 
 /// The declared outputs (arch D54, #325).
@@ -224,7 +231,7 @@ mod tests {
         assert_eq!(doc["tx"]["changes"].as_array().unwrap().len(), 1);
         assert_eq!(doc["tx"]["bindings"], json!({ "$m": "m1" }));
         let line = summary(&serde_json::from_value(record).unwrap());
-        assert_eq!(line["ops"], 2);
+        assert_eq!(line["opsTotal"], 2);
         assert_eq!(line["kind"], "edit");
         // Not a record at all is still the server's fault.
         let e = record_doc(&json!({ "rev": "x" })).unwrap_err();

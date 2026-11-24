@@ -6,6 +6,7 @@
 use fin_store::wire::ReviewPlan;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 /// `fin review request`: the item, `existing` when the pair already had an open one.
@@ -94,10 +95,10 @@ pub struct ReviewItem {
     #[serde(default)]
     pub summary: Option<String>,
     pub requested_by: RequestedBy,
-    pub created_at: i64,
-    pub updated_at: i64,
+    pub created_at: UnixMs,
+    pub updated_at: UnixMs,
     #[serde(default)]
-    pub closed_at: Option<i64>,
+    pub closed_at: Option<UnixMs>,
     #[serde(default)]
     pub closed_by: Option<String>,
     #[serde(default)]
@@ -120,7 +121,7 @@ pub struct Snapshot {
     pub target_seq: u64,
     #[serde(default)]
     pub target_hash: Option<String>,
-    pub planned_at: i64,
+    pub planned_at: UnixMs,
 }
 
 /// Who asked: the principal (`kind:id`) and the actor the call carried.
@@ -141,7 +142,7 @@ pub struct Decision {
     pub decided_by: String,
     #[serde(default)]
     pub reason: Option<String>,
-    pub at: i64,
+    pub at: UnixMs,
 }
 
 /// A comment; `at`: a rational time on the timeline.
@@ -158,7 +159,7 @@ pub struct Comment {
     pub at: Option<String>,
     #[serde(default)]
     pub tx_id: Option<String>,
-    pub created_at: i64,
+    pub created_at: UnixMs,
 }
 
 /// A drop another principal made that an accept cancelled.

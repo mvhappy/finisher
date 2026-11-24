@@ -99,8 +99,14 @@ export const JobsTargetPayload = Schema.Struct({
   job: Schema.optional(Schema.String),
   all: Schema.optional(Schema.Boolean),
 });
-/** The job's view after a pause or resume of one job; `{}` for `{all}`. */
-export const JobsTargetSuccess = Schema.Struct({ job: Schema.optional(JobViewSchema) });
+/**
+ * One shape for both forms (#571 item 23): `jobs`, the job paused or resumed (its view after;
+ * none for `{all}`), and `dispatch`, whether `{all}` holds dispatch now (`paused`) or not.
+ */
+export const JobsTargetSuccess = Schema.Struct({
+  jobs: Schema.Array(JobViewSchema),
+  dispatch: Schema.Literals(["paused", "running"]),
+});
 
 /** `jobs.workers` (`jobs.control`, and every project in reach): pools, warm workers, live processes, stuck pools, the host's caps. */
 export const JobsWorkersSuccess = Schema.Unknown;

@@ -90,6 +90,74 @@ impl<const B: bool> JsonSchema for BoolConst<B> {
     }
 }
 
+/// A timestamp: milliseconds since the Unix epoch, under a key ending in `At` (the output
+/// conventions, #571; `scripts/output-conventions.mjs`). The schema says `format: unix-ms`, and
+/// the check refuses a value from 1 to below [`UnixMs::FLOOR`] (1973-03-03 in ms, 5138 CE in
+/// seconds), so a command that answers seconds fails its test; 0 (the epoch, a "none yet" some
+/// records keep) passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct UnixMs(pub u64);
+
+impl UnixMs {
+    /// The smallest value taken: anything below is seconds (or a placeholder), not ms.
+    pub const FLOOR: u64 = 100_000_000_000;
+}
+
+impl<'de> Deserialize<'de> for UnixMs {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = u64::deserialize(d)?;
+        if v != 0 && v < Self::FLOOR {
+            return Err(serde::de::Error::custom(format!(
+                "{v} is not a timestamp in ms since the Unix epoch (seconds?)"
+            )));
+        }
+        Ok(UnixMs(v))
+    }
+}
+
+impl JsonSchema for UnixMs {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "UnixMs".into()
+    }
+    fn inline_schema() -> bool {
+        true
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "integer",
+            "format": "unix-ms",
+            "minimum": 0,
+            "description": "Milliseconds since the Unix epoch."
+        })
+    }
+}
+
+/// A warning (the output conventions, #571): the error document's shape, always in a list
+/// named `warnings`. `details` is the code's own (any JSON).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Warning {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+/// The check's half of a key that is always emitted, `null` or a value (#571 item 7): a
+/// missing key is refused (serde takes a missing `Option` as `None` unless the field says how
+/// to read it). Paired with `#[schemars(required)]`, so the schema says `required` too:
+/// `#[serde(deserialize_with = "crate::registry_output::nullable")] #[schemars(required)]`.
+pub fn nullable<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d)
+}
+
 /// A command answering one document of type `T`.
 pub const fn output_of<T: DeserializeOwned + JsonSchema>() -> Output {
     Output::Document(Shape {

@@ -82,7 +82,7 @@ fn look_no_wait_then_fin_wait_and_the_job_commands() {
     }
 
     // Dispatch paused: a look stays queued.
-    assert_eq!(ok(run(&["job", "pause", "--all"])), json!({}));
+    assert_eq!(ok(run(&["job", "pause", "--all"])), json!({ "jobs": [], "dispatch": "paused" }));
     let queued = job_id(&ok(run(&[
         "look",
         "--at",
@@ -170,7 +170,7 @@ fn look_no_wait_then_fin_wait_and_the_job_commands() {
         "{}",
         w.stdout
     );
-    assert_eq!(ok(run(&["job", "resume", "--all"])), json!({}));
+    assert_eq!(ok(run(&["job", "resume", "--all"])), json!({ "jobs": [], "dispatch": "running" }));
     // `local` holds jobs.control: it sees the agent's job too, or only its own with --mine.
     let all = ok(run(&["job", "ls"]));
     assert!(

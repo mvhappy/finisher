@@ -18,6 +18,14 @@ struct Sample {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Always {
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
+    tx_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Inner {
     n: u32,
@@ -47,6 +55,33 @@ fn check_refuses_an_unknown_key_at_any_depth() {
     assert!(top.contains("extra"), "{top}");
     let deep = (s.check)(&json!({ "id": "a", "inner": { "n": 1, "deeper": 2 } })).unwrap_err();
     assert!(deep.contains("deeper"), "{deep}");
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Stamped {
+    created_at: UnixMs,
+}
+
+#[test]
+fn a_timestamp_is_ms_and_says_so() {
+    let s = shape(output_of::<Stamped>());
+    assert_eq!((s.check)(&json!({ "createdAt": 1_764_000_000_000u64 })), Ok(()));
+    let secs = (s.check)(&json!({ "createdAt": 1_764_000_000u64 })).unwrap_err();
+    assert!(secs.contains("seconds"), "{secs}");
+    let schema = (s.schema)();
+    assert_eq!(schema["properties"]["createdAt"]["format"], "unix-ms", "{schema}");
+}
+
+#[test]
+fn a_nullable_key_always_emitted_is_required_in_schema_and_check() {
+    let s = shape(output_of::<Always>());
+    assert_eq!((s.check)(&json!({ "txId": null })), Ok(()));
+    assert_eq!((s.check)(&json!({ "txId": "t" })), Ok(()));
+    let missing = (s.check)(&json!({})).unwrap_err();
+    assert!(missing.contains("txId"), "{missing}");
+    let schema = (s.schema)();
+    assert_eq!(schema["required"], json!(["txId"]), "{schema}");
 }
 
 #[test]

@@ -18,6 +18,7 @@ use fin_plugin_api::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 use crate::registry_output::BoolConst;
@@ -168,7 +169,7 @@ pub struct InstalledRow {
     pub auto_update: bool,
     pub installed_by: String,
     /// Milliseconds since the Unix epoch.
-    pub installed_at: u64,
+    pub installed_at: UnixMs,
     /// Whole days its registry's metadata is past its expiry; absent while fresh.
     #[serde(default)]
     pub registry_stale_days: Option<u16>,
@@ -329,8 +330,9 @@ pub enum CommandsSource {
 pub struct CommandEntry {
     /// The registry name, `plugin:<id>/<command>`.
     pub name: String,
-    /// `<id>@<version>` of the enabled plugin that serves it.
+    /// The id of the enabled plugin that serves it (`@<pub>/<name>`), and its `version`.
     pub plugin: String,
+    pub version: String,
     pub command: String,
     pub usage: String,
     /// A message key in the plugin's `en` catalogue.
@@ -400,10 +402,10 @@ pub struct RegistryEntry {
     pub max_stale_days: u16,
     /// Seconds since the epoch of the last successful refresh.
     #[serde(default)]
-    pub last_refresh_at: Option<i64>,
+    pub last_refresh_at: Option<UnixMs>,
     pub added_by: String,
     /// Milliseconds since the Unix epoch (0 when unknown).
-    pub added_at: u64,
+    pub added_at: UnixMs,
     /// The last refresh this server made of it, whoever asked.
     #[serde(default)]
     pub last_refresh: Option<LastRefresh>,
@@ -427,7 +429,7 @@ pub struct TrustedVersions {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LastRefresh {
     /// Milliseconds since the Unix epoch.
-    pub at: u64,
+    pub at: UnixMs,
     pub by: String,
     pub by_human: bool,
     pub ok: bool,

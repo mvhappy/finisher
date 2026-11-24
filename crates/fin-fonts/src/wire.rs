@@ -65,6 +65,9 @@ pub enum FileState {
     #[serde(rename_all = "camelCase")]
     Failed {
         reason: String,
+        /// When the next fetch may start, ms since the Unix epoch (`retryAt`: the output
+        /// conventions, #571).
+        #[serde(rename = "retryAt")]
         retry_at_ms: i64,
     },
 }

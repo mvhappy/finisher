@@ -194,8 +194,8 @@ describe("agent.guide", () => {
     const agent = await server.agent(one.credentialPath);
     return { local, projectId, agent };
   }
-  type Listed = { serverVersion: string; topics: Array<{ slug: string; title: string; summary: string }> };
-  type One = { serverVersion: string; topic: { slug: string; title: string; version: number; text: string } };
+  type Listed = { kind: "list"; serverVersion: string; topics: Array<{ slug: string; title: string; summary: string }> };
+  type One = { kind: "topic"; serverVersion: string; topic: { slug: string; title: string; version: number; text: string } };
 
   test("guide_lists_role_topics", async () => {
     const { projectId, agent } = await setUp("colourist");
@@ -234,5 +234,12 @@ describe("agent.guide", () => {
     const { local, projectId, agent } = await setUp();
     expect(ok<Listed>(await local.call("agent.guide", { projectId })).serverVersion).toBe(SERVER_VERSION);
     expect(ok<One>(await agent.call("agent.guide", { projectId, topic: "colour-matching" })).serverVersion).toBe(SERVER_VERSION);
+  });
+
+  test("guide_answers_are_tagged_by_kind", async () => {
+    // The union's literal tag (#571): a list or one topic.
+    const { local, projectId } = await setUp();
+    expect(ok<Listed>(await local.call("agent.guide", { projectId })).kind).toBe("list");
+    expect(ok<One>(await local.call("agent.guide", { projectId, topic: "colour-matching" })).kind).toBe("topic");
   });
 });

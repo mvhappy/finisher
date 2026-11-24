@@ -345,7 +345,11 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     match command {
         None | Some(Cmd::Help { topic: None }) => Ok(map::map()),
         Some(Cmd::Help { topic: Some(t) }) if t.starts_with('@') => {
-            commands::plugin_cmd::list(backend()?.as_ref(), Some(&t))
+            // `plugin.commands`' answer, tagged as `help`'s plugin branch (#571 item 5).
+            commands::plugin_cmd::list(backend()?.as_ref(), Some(&t)).map(|mut doc| {
+                doc["kind"] = serde_json::json!("plugin");
+                doc
+            })
         }
         Some(Cmd::Help { topic: Some(t) }) => commands::schema::help(&t),
         Some(Cmd::Schema {

@@ -48,7 +48,8 @@ pub struct RegistryStatus {
     pub stale_days: Option<u16>,
     /// `maxStaleDays` from the signed root (default 7, at most 90).
     pub max_stale_days: u16,
-    /// Seconds since the epoch of the last successful refresh, `None` before the first.
+    /// Milliseconds since the epoch of the last successful refresh, `None` before the first
+    /// (`state.json` keeps seconds; converted here, the output conventions, #571).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "i64")]
     pub last_refresh_at: Option<i64>,
@@ -94,7 +95,11 @@ impl Registry {
             advisories: u32::try_from(self.advisories().len()).unwrap_or(u32::MAX),
             stale_days: repo.stale_days(clock),
             max_stale_days: repo.max_stale_days(),
-            last_refresh_at: repo.last_refresh_at().ok().flatten(),
+            last_refresh_at: repo
+                .last_refresh_at()
+                .ok()
+                .flatten()
+                .map(|s| s.saturating_mul(1000)),
         }
     }
 }

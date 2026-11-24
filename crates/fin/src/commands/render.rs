@@ -333,7 +333,7 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
     if a.list_templates {
         let answer = backend.server_call("media.templates", json!({ "purpose": purpose }))?;
         let lines = template_lines(&answer);
-        return Ok(json!({ "templates": answer["templates"], "lines": lines }));
+        return Ok(json!({ "kind": "templates", "templates": answer["templates"], "lines": lines }));
     }
     let mut req = json!({ "branch": target_branch(backend, globals)?, "purpose": purpose });
     range(backend, globals, a, &mut req)?;
@@ -362,27 +362,36 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
     let job = answer["job"].take();
     let id = text(&job["id"]);
     let next = crate::follow::cmd(&format!("wait {id}"));
+    // `job` is the job's id in every answer (#571 item 4); `fin job show` has its view.
     if a.no_wait {
-        let mut out = json!({ "job": job, "next": next });
+        let mut out = json!({ "kind": "queued", "job": id, "next": next });
         if picked.is_object() {
             out["picked"] = picked;
         }
         return Ok(out);
     }
     match render_follow::follow(&id, &job, picked_line(&picked).as_deref())? {
-        Followed::Report(result) if a.json => Ok(result["report"].clone()),
+        Followed::Report(result) if a.json => {
+            let mut report = result["report"].clone();
+            if let Some(m) = report.as_object_mut() {
+                m.insert("kind".into(), json!("report"));
+            }
+            Ok(report)
+        }
         Followed::Report(mut result) => {
             let report = result["report"].take();
             let mut lines: Vec<String> = picked_line(&picked).into_iter().collect();
             lines.extend(report_lines(&report));
-            let mut out = json!({ "job": id, "file": report["file"], "lines": lines });
+            let mut out =
+                json!({ "kind": "done", "job": id, "file": report["file"], "lines": lines });
             if picked.is_object() {
                 out["picked"] = picked;
             }
             Ok(out)
         }
         Followed::CannotRead(e) => Ok(json!({
-            "job": job,
+            "kind": "unfollowed",
+            "job": id,
             "notice": format!("this principal cannot follow the export (it needs jobs.read: {}); the job runs on", e.code),
             "next": next,
         })),
@@ -421,7 +430,7 @@ fn checked(mut answer: Value) -> Result<Value, CoreError> {
         });
     }
     lines.extend(refusal_lines(&pf["warnings"]));
-    let mut out = json!({ "preflight": pf, "lines": lines });
+    let mut out = json!({ "kind": "checked", "preflight": pf, "lines": lines });
     if picked.is_object() {
         out["picked"] = picked;
     }

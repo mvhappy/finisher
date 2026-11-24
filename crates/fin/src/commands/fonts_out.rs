@@ -11,9 +11,9 @@ use serde_json::Value;
 
 use super::super::item::out::resolved;
 
-/// `fin fonts ls`: the catalog, or with `--pinned` this branch's pins.
+/// `fin fonts ls`: the catalog, or with `--pinned` this branch's pins; `kind` says which.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FontsLsOutput {
     Catalog(FontsLsCatalog),
     Pinned(FontsLsPinned),
@@ -37,19 +37,8 @@ pub enum FileState {
     #[serde(rename_all = "camelCase")]
     Failed {
         reason: String,
-        retry_at_ms: i64,
+        retry_at: crate::registry_output::UnixMs,
     },
-}
-
-/// A [`FileState`]'s name alone, as `ls` shows it for a pin or a file the catalog does not list.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub enum FileStateName {
-    Cached,
-    Missing,
-    Queued,
-    Fetching,
-    Failed,
 }
 
 resolved! {
@@ -97,7 +86,7 @@ resolved! {
     LsOther {
         pub keys: Vec<String>,
         pub sha256: String,
-        pub state: FileStateName,
+        pub state: FileState,
     }
 
     /// `fin fonts ls --pinned` (`--detail`): the branch's pins and fallback order.
@@ -108,16 +97,19 @@ resolved! {
     }
 
     /// One pin: `source` `fin_core`'s `FontSource`, `fallback` its place in the order, and the
-    /// styles and captions using it; `state` when a server answers (`null` when it does not
-    /// list the file); with `--detail`, its file's hash, size and scripts.
+    /// styles and captions using it; `state` its file's ([`FileState`], `null` offline or when
+    /// the server does not list it); with `--detail`, its file's hash, size and scripts.
     LsPin {
         pub key: String,
         pub source: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub fallback: Option<usize>,
         pub styles: Vec<String>,
         pub captions: Vec<String>,
-        #[serde(default)]
-        pub state: Option<FileStateName>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
+        pub state: Option<FileState>,
         #[serde(default)]
         pub sha256: Option<String>,
         #[serde(default)]
@@ -132,6 +124,8 @@ resolved! {
     FontsStatusOutput {
         pub catalog_version: String,
         pub auto_fetch: bool,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub damaged: Option<Value>,
         pub files: Vec<FontFile>,
     }
@@ -153,20 +147,30 @@ resolved! {
     }
 
     /// `fonts.pin`: the key, its file and `source` (`fin_core`'s `FontSource`), and its place in
-    /// the fallback order (`null` when not given).
+    /// the fallback order (`null` when not given); `unchanged` when the face was pinned so
+    /// already (the commit changes nothing).
     FontsPin {
         pub key: String,
         pub sha256: String,
         pub source: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub fallback: Option<u32>,
+        #[serde(default)]
+        pub unchanged: Option<bool>,
     }
 
     /// `fonts.repin`: the key's file and catalog before and after; `from` `null` when the commit
-    /// cannot tell (a keyed retry).
+    /// cannot tell (a keyed retry); `unchanged` when both are the same (the commit changes
+    /// nothing).
     FontsRepin {
         pub key: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required)]
         pub from: Option<RepinFile>,
         pub to: RepinFile,
+        #[serde(default)]
+        pub unchanged: Option<bool>,
     }
 
     /// A catalog pin's file and catalog version.

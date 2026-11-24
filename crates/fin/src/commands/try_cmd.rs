@@ -57,18 +57,24 @@ fn scope(backend: &dyn Backend) -> Result<(std::path::PathBuf, String), CoreErro
 }
 
 pub fn run(backend: &dyn Backend, g: &Globals, a: &TryArgs) -> Result<Value, CoreError> {
-    if agent_session::active() && !backend.dry_run_only() {
-        return match &a.sub {
-            None => session_start(backend, g, a.name.as_deref()),
-            Some(TrySub::Keep) => session_finish(backend, g, true),
-            Some(TrySub::Drop) => session_finish(backend, g, false),
-        };
-    }
+    let session = agent_session::active() && !backend.dry_run_only();
     match &a.sub {
+        None if session => session_start(backend, g, a.name.as_deref()),
         None => start(backend, g, a.name.as_deref()),
+        Some(TrySub::Keep) if session => session_finish(backend, g, true),
         Some(TrySub::Keep) => finish(backend, g, true),
-        Some(TrySub::Drop) => finish(backend, g, false),
+        Some(TrySub::Drop) if session => session_finish(backend, g, false).map(drop_kind),
+        Some(TrySub::Drop) => finish(backend, g, false).map(drop_kind),
     }
+}
+
+/// `try drop`'s tag (#571): the try `archived`, or a gone one `cleared`.
+fn drop_kind(mut doc: Value) -> Value {
+    let kind = if doc.get("cleared").is_some() { "cleared" } else { "archived" };
+    if let Some(m) = doc.as_object_mut() {
+        m.insert("kind".into(), json!(kind));
+    }
+    doc
 }
 
 /// `branch.create` of a try from `from`. `argsHash` covers what was typed (the name and an

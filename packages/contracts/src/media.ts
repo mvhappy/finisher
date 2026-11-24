@@ -177,7 +177,7 @@ export const FontCatalogSchema = Schema.Unknown;
 export type FontCatalogPayload = FontCatalog;
 /**
  * fin-fonts' `FontsStatus`: every font file's state in this server (`cached | missing |
- * queued | fetching {bytes, total} | failed {reason, retryAtMs}`), `autoFetch` and
+ * queued | fetching {bytes, total} | failed {reason, retryAt}`), `autoFetch` and
  * `damaged`. A project's own font summary is in `project.status` (`fonts {missing, fetching,
  * failed}`, warnings `FONT_MISSING`, `FONT_FETCH_FAILED`, `FONTS_DAMAGED`).
  */

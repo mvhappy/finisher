@@ -129,6 +129,11 @@ function submitRefusal(p: Principal, req: { readonly params: unknown; readonly i
 }
 
 /** `{job} | {all: true}`, exactly one. */
+/** `jobs.pause` / `jobs.resume`'s answer (#571 item 23): the jobs touched, and dispatch's hold. */
+function targetAnswer(engine: JobEngine, jobs: ReadonlyArray<JobView>) {
+  return { jobs: [...jobs], dispatch: engine.pausedAll ? ("paused" as const) : ("running" as const) };
+}
+
 function target(req: { readonly job?: string | undefined; readonly all?: boolean | undefined }, tag: string) {
   const all = req.all === true;
   if (all === (req.job !== undefined)) {
@@ -223,10 +228,10 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
         "jobs.pause",
         Effect.gen(function* () {
           const t = yield* target(req, "jobs.pause");
-          if ("all" in t) return yield* Effect.as(engine.pause(t), {});
+          if ("all" in t) return yield* Effect.map(engine.pause(t), () => targetAnswer(engine, []));
           yield* visible(engine, principalOf(options), t.job);
           yield* engine.pause(t);
-          return { job: yield* engine.get(t.job) };
+          return targetAnswer(engine, [yield* engine.get(t.job)]);
         }),
       ),
     "jobs.resume": (req: { job?: string | undefined; all?: boolean | undefined }, options: object) =>
@@ -234,10 +239,10 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
         "jobs.resume",
         Effect.gen(function* () {
           const t = yield* target(req, "jobs.resume");
-          if ("all" in t) return yield* Effect.as(engine.resume(t), {});
+          if ("all" in t) return yield* Effect.map(engine.resume(t), () => targetAnswer(engine, []));
           yield* visible(engine, principalOf(options), t.job);
           yield* engine.resume(t);
-          return { job: yield* engine.get(t.job) };
+          return targetAnswer(engine, [yield* engine.get(t.job)]);
         }),
       ),
     "jobs.workers": () => guard("jobs.workers", Effect.sync(() => engine.workers())),

@@ -581,6 +581,7 @@ impl<'a> Builder<'a> {
         }
         super::keyframe::echo_key(&mut resolved, &committed, &owner);
         let mut doc = json!({
+            "kind": "committed",
             "rev": committed.rev,
             "txId": committed.tx.tx_id,
             "bindings": committed.bindings,

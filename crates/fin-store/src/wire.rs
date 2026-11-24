@@ -357,6 +357,8 @@ pub struct RecoverGroup {
     pub reasons: BTreeMap<String, usize>,
     pub origin: String,
     pub server: String,
+    /// Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+    #[schemars(extend("format" = "unix-ms"))]
     pub first_committed_at: i64,
     pub name: String,
     pub children: Vec<String>,

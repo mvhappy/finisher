@@ -58,6 +58,7 @@ impl Builder<'_> {
             }
         };
         let mut doc = json!({
+            "kind": "planned",
             "dryRun": true,
             "txId": tx.tx_id,
             "bindings": bindings,

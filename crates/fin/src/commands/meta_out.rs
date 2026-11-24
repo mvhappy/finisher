@@ -17,9 +17,9 @@ use serde_json::Value;
 use crate::commands::plugin::out::{CommandEntry, CommandsSource};
 
 /// `fin help`: the map (no topic), a group's or one command's entries, or (`fin help
-/// @<pub>/<name>`) a plugin's commands.
+/// @<pub>/<name>`) a plugin's commands; `kind` says which (#571 items 5 and 31).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum HelpOutput {
     Map(Box<MapOutput>),
     Group(HelpGroup),

@@ -10,9 +10,12 @@
 //!   money. `--co-writer` (arch D42): the child joins this session's own branch as a co-writer
 //!   (`branch` is that branch) instead of forking one; not in `plan` mode.
 //! - `fin agent wait <id>… [--any] [--timeout <s>]` (default and most: 90 s, a longer one is
-//!   capped) → `{children: [{child, status, reason?, branch?, summary?}]}` once every child (or,
-//!   with `--any`, one) is done; `WAIT_TIMEOUT` (exit 5) when none is, so wait again.
-//! - `fin agent ls` → the caller's children (a person's `fin`: every session of the project).
+//!   capped) → `{sessions: [{session, status, reason?, branch?, summary?}]}` once every child
+//!   (or, with `--any`, one) is done; `WAIT_TIMEOUT` (exit 5) when none is, so wait again.
+//!   (`agent.session.wait` answers `{children: [{child, …}]}`, the subagent node's payload;
+//!   `fin` names a session id `session` in every output, #571 items 27 and 30.)
+//! - `fin agent ls` → `{sessions}`: the caller's children (a person's `fin`: every session of
+//!   the project).
 //! - `fin agent send <id> <text>`: a prompt when the child is idle, a steer while it runs.
 //! - `fin agent stop <id>`: ends the child (its branch stays).
 //! - `fin agent rollback <id> --to-run <seq>`: the child back to the end of its run `<seq>`
@@ -261,6 +264,28 @@ pub fn spawn_payload(a: &SpawnArgs, brief: String) -> Result<Value, CoreError> {
     Ok(p)
 }
 
+/// `fin agent wait`'s answer: `agent.session.wait`'s `{children: [{child, …}]}` as
+/// `{sessions: [{session, …}]}` (#571 items 27 and 30).
+fn wait_view(answer: Value) -> Value {
+    let sessions: Vec<Value> = answer["children"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| {
+                    let mut c = c.clone();
+                    if let Some(m) = c.as_object_mut()
+                        && let Some(id) = m.remove("child")
+                    {
+                        m.insert("session".into(), id);
+                    }
+                    c
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    json!({ "sessions": sessions })
+}
+
 /// The `agent.session.wait` payload: the wait in ms, 1 s to 90 s (the budget table).
 pub fn wait_payload(a: &WaitArgs) -> Result<Value, CoreError> {
     let max = crate::budget::agent_wait();
@@ -325,15 +350,15 @@ pub fn run(
             // A long call with its own timeout: outside the overall deadline, as `fin wait` is.
             let mut client = Client::connect(&endpoint::resolve()?, wait + crate::budget::slack())?
                 .without_deadline();
-            client.call("agent.session.wait", payload)
+            client.call("agent.session.wait", payload).map(wait_view)
         }
         AgentCmd::Ls(_) => {
             let listed = backend.project_call("agent.session.list", json!({}))?;
-            let children: Vec<Value> = listed["sessions"]
+            let sessions: Vec<Value> = listed["sessions"]
                 .as_array()
                 .map(|a| a.iter().map(brief_view).collect())
                 .unwrap_or_default();
-            Ok(json!({ "children": children }))
+            Ok(json!({ "sessions": sessions }))
         }
         AgentCmd::Send(a) => backend.server_call(
             "agent.session.steer",

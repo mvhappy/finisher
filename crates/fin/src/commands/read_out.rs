@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// `fin look`: the frames drawn, or (`--no-wait`) the job drawing them; `timeline` and `at`
-/// as resolved.
+/// as resolved; `kind` says which (#571). A `job` is the job's id in every answer.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum LookOutput {
     Drawn(LookDrawn),
     Queued(LookQueued),
@@ -39,14 +39,14 @@ pub struct LookDrawn {
 pub struct LookQueued {
     pub timeline: String,
     pub at: Vec<Rational>,
-    /// The server's job view.
-    pub job: Value,
+    /// The job's id.
+    pub job: String,
 }
 
 /// `fin listen`: a line per measurement, the whole result (`--json`), or (`--no-wait`) the
-/// job measuring.
+/// job measuring; `kind` says which (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ListenOutput {
     Lines(ListenLines),
     Result(ListenResult),
@@ -83,8 +83,8 @@ pub struct ListenResult {
 #[serde(deny_unknown_fields)]
 pub struct ListenQueued {
     pub timeline: String,
-    /// The server's job view.
-    pub job: Value,
+    /// The job's id.
+    pub job: String,
     #[serde(default)]
     pub from: Option<Rational>,
     #[serde(default)]
@@ -93,9 +93,10 @@ pub struct ListenQueued {
 
 /// `fin render`: the templates (`--list-templates`), the preflight (`--check`, `--dry-run`),
 /// the job (`--no-wait`, or a principal that cannot follow it), the file and its lines, or the
-/// whole report (`--json`). `picked`: the template chosen when none was named.
+/// whole report (`--json`). `picked`: the template chosen when none was named. `kind` says
+/// which; `job` is the job's id in every answer (#571 items 4 and 31).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RenderOutput {
     Templates(RenderTemplates),
     Checked(RenderChecked),
@@ -153,8 +154,8 @@ pub struct RenderChecked {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderQueued {
-    /// The server's job view.
-    pub job: Value,
+    /// The job's id.
+    pub job: String,
     pub next: String,
     #[serde(default)]
     pub picked: Option<Picked>,
@@ -164,8 +165,8 @@ pub struct RenderQueued {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderUnfollowed {
-    /// The server's job view.
-    pub job: Value,
+    /// The job's id.
+    pub job: String,
     pub notice: String,
     pub next: String,
 }
@@ -233,6 +234,8 @@ pub struct RenderReport {
 pub struct ViewOutput {
     pub rev: u64,
     /// `--timeline` as given (`null`: every timeline).
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub timeline: Option<String>,
     pub lines: Vec<String>,
     pub elided: Vec<Elided>,
@@ -288,6 +291,10 @@ pub struct ViewResolved {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewRange {
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub from: Option<Rational>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub to: Option<Rational>,
 }

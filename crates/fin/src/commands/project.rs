@@ -164,7 +164,7 @@ pub fn create(
     let resolved = json!({ "dir": dir.display().to_string(), "name": a.name, "rate": rate });
     if globals.dry_run || backend.dry_run_only() {
         let project = new_project("$project".to_string(), a.name.clone(), rate)?;
-        return Ok(json!({ "dryRun": true, "project": project, "resolved": resolved }));
+        return Ok(json!({ "kind": "planned", "dryRun": true, "project": project, "resolved": resolved }));
     }
     // With a key, a create whose answer was lost (timeout, dropped connection) is sent once
     // more: the server answers a retry with the project the first one made.
@@ -174,7 +174,7 @@ pub fn create(
         }
         other => other?,
     };
-    Ok(json!({ "project": project, "resolved": resolved }))
+    Ok(json!({ "kind": "created", "project": project, "resolved": resolved }))
 }
 
 pub fn open(backend: &dyn Backend, a: &OpenArgs) -> Result<Value, CoreError> {
@@ -218,7 +218,7 @@ pub struct ListEntry {
     /// Its folder still holds it (an open one always does).
     pub available: bool,
     /// When it was last opened, in ms since the epoch.
-    pub last_opened_at: u64,
+    pub last_opened_at: crate::registry_output::UnixMs,
     /// The server's folder for it (a local-server convenience; a server may leave it out).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,

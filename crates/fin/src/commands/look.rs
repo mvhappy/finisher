@@ -160,6 +160,16 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Val
     }
     let mut answer = backend.project_call("media.look", payload)?;
     if let Some(m) = answer.as_object_mut() {
+        // `--no-wait`: the job drawing them, by its id (#571 item 4); else the frames. `kind`
+        // says which (#571).
+        let kind = match m.get("job").and_then(|j| j.get("id")).cloned() {
+            Some(id) => {
+                m.insert("job".into(), id);
+                "queued"
+            }
+            None => "drawn",
+        };
+        m.insert("kind".into(), json!(kind));
         m.insert("timeline".into(), json!(tl.id));
         m.insert("at".into(), json!(at));
     }

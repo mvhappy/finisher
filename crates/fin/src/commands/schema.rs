@@ -110,13 +110,17 @@ pub fn index(cli: &clap::Command) -> Value {
 pub fn help(topic: &str) -> Result<Value, CoreError> {
     let commands: Vec<Value> = commands().filter(|c| c.group == topic).map(entry).collect();
     if !commands.is_empty() {
-        return Ok(json!({ "group": topic, "commands": commands }));
+        return Ok(json!({ "kind": "group", "group": topic, "commands": commands }));
     }
     match registry_alias::resolve(&topic.replace(' ', ".")) {
-        Resolved::Current(c) => return Ok(json!({ "group": c.group, "commands": [entry(c)] })),
+        Resolved::Current(c) => {
+            return Ok(json!({ "kind": "group", "group": c.group, "commands": [entry(c)] }));
+        }
         Resolved::Alias(c, a) => {
             let notice = registry_alias::notice(c, a);
-            return Ok(json!({ "group": c.group, "commands": [entry(c)], "deprecated": notice }));
+            return Ok(
+                json!({ "kind": "group", "group": c.group, "commands": [entry(c)], "deprecated": notice }),
+            );
         }
         Resolved::Retired(c, a) => return Err(registry_alias::retired(c, a)),
         Resolved::Unknown => {}

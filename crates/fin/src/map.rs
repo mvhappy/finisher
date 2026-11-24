@@ -24,6 +24,7 @@ fn names_by_group() -> Vec<String> {
 
 pub fn map() -> Value {
     json!({
+        "kind": "map",
         "fin": "agent-only Finisher CLI; stdout is one JSON document, stderr is logs",
         "groups": groups(),
         "commands": names_by_group(),

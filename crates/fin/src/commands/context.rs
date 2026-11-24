@@ -177,7 +177,7 @@ pub struct Notes {
 pub struct Note {
     pub node: String,
     /// Unix ms.
-    pub at: u64,
+    pub at: crate::registry_output::UnixMs,
     pub text: String,
 }
 

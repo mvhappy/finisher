@@ -7,6 +7,7 @@
 use fin_plugin_api::protocol::JobRights;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 /// `fin job ls`: newest first; `next` when there is a further page.
@@ -18,13 +19,21 @@ pub struct LsOutput {
     pub next: Option<String>,
 }
 
-/// `fin job pause|resume`: the job's view after a pause or resume of one job, `{}` for
-/// `--all` (`JobsTargetSuccess`).
+/// `fin job pause|resume`: the jobs it touched (the one job's view after, none for `--all`)
+/// and whether `--all` holds dispatch now (`JobsTargetSuccess`, #571 item 23).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TargetOutput {
-    #[serde(default)]
-    pub job: Option<JobView>,
+    pub jobs: Vec<JobView>,
+    pub dispatch: Dispatch,
+}
+
+/// Whether `pause --all` holds dispatch.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Dispatch {
+    Paused,
+    Running,
 }
 
 /// `fin wait`: the jobs' views, in the order asked. Every one `succeeded`; with `--any`, every
@@ -84,15 +93,15 @@ pub struct JobView {
     pub item_errors: Option<Vec<JobItemError>>,
     pub warm: bool,
     /// Milliseconds since the Unix epoch, as `startedAt`, `finishedAt` and `nextRunAt`.
-    pub created_at: u64,
+    pub created_at: UnixMs,
     #[serde(default)]
-    pub started_at: Option<u64>,
+    pub started_at: Option<UnixMs>,
     /// Set once the job ended (`succeeded`, `failed`, `cancelled`, `interrupted`).
     #[serde(default)]
-    pub finished_at: Option<u64>,
+    pub finished_at: Option<UnixMs>,
     /// When a retry is due.
     #[serde(default)]
-    pub next_run_at: Option<u64>,
+    pub next_run_at: Option<UnixMs>,
 }
 
 /// A job's owner: the submitting principal's `{kind, id}`, or `system`'s (`JobOwnerSchema`).
@@ -143,7 +152,7 @@ pub struct JobProgress {
     pub unit: ProgressUnit,
     #[serde(default)]
     pub phase: Option<String>,
-    pub at: u64,
+    pub at: UnixMs,
 }
 
 /// What a job's progress counts (`ProgressUnitSchema`).

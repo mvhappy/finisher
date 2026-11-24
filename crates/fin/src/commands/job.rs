@@ -8,8 +8,8 @@
 //!   first, `{jobs, next?}`; `--mine` keeps a `jobs.control` principal to its own.
 //! - `fin job show <id>`: the job's view (a failed job is a read: exit 0).
 //! - `fin job cancel <id>`: the view once the run ended (`cancelled`, or what it ended as first).
-//! - `fin job pause|resume (<id> | --all)`: one job (`{job}`), or dispatch and every job
-//!   (`--all`, `jobs.control`).
+//! - `fin job pause|resume (<id> | --all)`: one job, or dispatch and every job (`--all`,
+//!   `jobs.control`); either answers `{jobs, dispatch}` (the job's view, none for `--all`).
 //! - `fin wait <id>… [--any] [--timeout <dur>]` (default 90 s, at most 600 s, the budget table
 //!   (D4); a duration in the time grammar; on its own connection, outside `FIN_DEADLINE_S`): `{jobs}` and exit 0 when every job (with `--any`: every one that
 //!   finished) succeeded; `JOB_FAILED` (exit 4) with `details.jobs` (each view) and
