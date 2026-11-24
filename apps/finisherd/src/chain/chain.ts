@@ -20,8 +20,12 @@
 // never the payload; a missing confirmation is `console.refused`) and counted in `rpc.stats`
 // (`timed`), never journalled.
 import {
+  actsForAgent,
   type FinError,
   type FinRpcTag,
+  isConsole,
+  isDevice,
+  isProved,
   needsConfirmation,
   PUBLIC_RPCS,
   type Principal,
@@ -77,7 +81,7 @@ export function writeGuardOf(options: object): Effect.Effect<WriteGuard> {
  * Task 7, M3). `undefined` for every other principal.
  */
 export function credentialOf(p: Principal): string | undefined {
-  return p.kind === "agent" || p.kind === "mcp" ? `${p.kind}:${p.id}` : undefined;
+  return actsForAgent(p) ? `${p.kind}:${p.id}` : undefined;
 }
 
 /**
@@ -253,9 +257,10 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       // A credential revoked after this connection proved it (or took its ticket) runs nothing (M3).
       // (`principalOf` reads a revoked one as anonymous: the connection's own record says what it was.)
       if (deps.connections.revoked(clientId)) {
-        return yield* Effect.fail(deps.connections.get(clientId)?.principal.kind === "device" ? deviceRevoked() : credentialRevoked());
+        const was = deps.connections.get(clientId)?.principal;
+        return yield* Effect.fail(was !== undefined && isDevice(was) ? deviceRevoked() : credentialRevoked());
       }
-      if (!PUBLIC_RPCS.has(tag) && principal.kind === "anonymous") return yield* Effect.fail(unauthenticated("unproved"));
+      if (!PUBLIC_RPCS.has(tag) && !isProved(principal)) return yield* Effect.fail(unauthenticated("unproved"));
       const refused = deps.refuse?.(principal);
       if (refused !== undefined) return yield* Effect.fail(refused);
       if (credentialOf(principal) !== undefined) deps.touch?.(principal);
@@ -294,10 +299,10 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       // A connection taking back a credential it minted needs no second code (M2 of the review of Tasks 8–9).
       const conn = deps.connections.get(clientId);
       // A device confirms only `server.stop` (5B, owner decision of 2026-11-08): `needsConfirmation`.
-      const mintUndo = principal.kind === "console" && undoesOwnMint(conn, tag, payload);
+      const mintUndo = isConsole(principal) && undoesOwnMint(conn, tag, payload);
       if (needsConfirmation(tag, payload, resolved.facts, principal) && !mintUndo) {
         const refusal = answerChallenge(conn, (payload as { challenge?: unknown } | null)?.challenge);
-        if (refusal !== undefined) return yield* Effect.fail(confirmationRequired(tag, refusal, principal.kind === "device" ? "app" : "console"));
+        if (refusal !== undefined) return yield* Effect.fail(confirmationRequired(tag, refusal, isDevice(principal) ? "app" : "console"));
       }
       // A credential's writes carry its own author, whatever it sent (M4; review of Tasks 8–9,
       // M1: whatever its branch limits, or it could plant an `own` branch for another; 7A
