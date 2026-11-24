@@ -415,7 +415,7 @@ fn two_reads_in_parallel_leave_a_valid_cursor() {
     let fake = Arc::new(Fake::start(&[FEATURE], move |p| {
         let n = calls.fetch_add(1, Ordering::Relaxed);
         let from = p["from"].as_u64().unwrap_or(HEAD);
-        let through = from.max(if n % 2 == 0 { 5 } else { HEAD });
+        let through = from.max(if n.is_multiple_of(2) { 5 } else { HEAD });
         Reply::Ok(json!({
             "kept": false, "from": from, "through": through, "generation": generation("g1"),
             "others": [], "more": 0, "receipt": format!("r{n}"),

@@ -27,7 +27,7 @@ person: the `fin-config.json` cursor `{rev, generation}`). Only when the server 
   person's own records are filtered from `since` (`auth.whoami`); `backend.rs` gained
   `has_feature` (plan said not edited); ack goes from `output::ok` after a successful write.
 
-## Last verification (2026-11-24, after merging integration)
-- `cargo test -p fin` (server): 56 binaries, 776 passed, 0 failed; `cli_seen` 16.
+## Last verification (2026-11-24, review fixes, integration merged: up to date)
+- `cargo test -p fin` (server): 56 binaries, 780 passed, 0 failed; `cli_seen` 18.
 - `cargo clippy -p fin --no-deps --all-targets -- -D warnings`: clean.
 - `node scripts/gates.mjs`: all 55 passed.
