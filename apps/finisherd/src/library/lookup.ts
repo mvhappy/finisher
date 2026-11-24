@@ -1,8 +1,11 @@
 // `library.lookup`, main-thread side (plan 5D Task 12, Decision 44): exact matches of
-// fingerprints (`fp1:…`, from the probe) or full hashes (`blake3:<hex>`) across the given
-// libraries. With `hashCandidates`, the present rows of every library that have the size of a
-// match but no full hash are handed to the hash service in **one job per library**
-// (`Libraries.hash`, which Task 10/11 provides), so a later lookup by hash finds their twins.
+// fingerprints or full hashes (`blake3:<hex>`) across the given libraries. A fingerprint is an
+// asset record's (arch D40, plan arch-schema9 Task 12): `fp2:…` (the probe's, which the
+// catalog holds) or `blake3:…` (an asset whose sampled value collided, found by full hash); an
+// `fp1:…` (a `legacy` asset's) or any other tag answers no match. With `hashCandidates`, the
+// present rows of every library that have the size of a match but no full hash are handed to
+// the hash service in **one job per library** (`Libraries.hash`, which Task 10/11 provides),
+// so a later lookup by hash finds their twins.
 import { FinError, type JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { ReaderClient } from "./catalog/client.ts";
@@ -41,6 +44,14 @@ export type HashSubmit = (library: string, fileIds: ReadonlyArray<number>) => Ef
 const invalid = (field: string, why: string): FinError => new FinError({ code: "INVALID_REQUEST", message: `${field}: ${why}`, details: { field } });
 const HASH = /^blake3:[0-9a-f]{64}$/;
 
+/** The catalog query for fingerprint `keys`: `fp2:` ones by `fp`, `blake3:` ones by full hash; `undefined` when none can match. */
+function byTag(keys: ReadonlyArray<string>): { fingerprints?: string[]; hashes?: string[] } | undefined {
+  const fingerprints = keys.filter((k) => k.startsWith("fp2:"));
+  const hashes = keys.filter((k) => HASH.test(k));
+  if (fingerprints.length === 0 && hashes.length === 0) return undefined;
+  return { ...(fingerprints.length === 0 ? {} : { fingerprints }), ...(hashes.length === 0 ? {} : { hashes }) };
+}
+
 export function lookupLibraries(reader: ReaderClient, req: LookupRequest, hash?: HashSubmit): Effect.Effect<LookupResult, FinError> {
   return Effect.gen(function* () {
     if ((req.fingerprints === undefined) === (req.hashes === undefined)) return yield* Effect.fail(invalid("lookup", "give fingerprints or hashes"));
@@ -53,9 +64,11 @@ export function lookupLibraries(reader: ReaderClient, req: LookupRequest, hash?:
     }
     if (req.hashCandidates === true && hash === undefined) return yield* Effect.fail(invalid("hashCandidates", "the hash service is not available"));
     const order = new Map(keys.map((k, i) => [k, i]));
+    const query = field === "hashes" ? { hashes: keys } : byTag(keys);
+    if (query === undefined) return { matches: [] };
     const found: Array<LookupMatch & { size: number }> = [];
     for (const library of req.libraries) {
-      const r = yield* reader.lookup(library, { [field]: keys });
+      const r = yield* reader.lookup(library, query);
       for (const m of r.matches) found.push({ key: m.key, library, fileId: m.file.id, relKey: m.file.relKey, display: m.display, state: m.file.state, size: m.file.size });
     }
     found.sort((a, b) => order.get(a.key)! - order.get(b.key)! || req.libraries.indexOf(a.library) - req.libraries.indexOf(b.library) || a.fileId - b.fileId);

@@ -79,8 +79,11 @@ describe("locate", () => {
     expect((await rig.t.wait(hashJob.id, WAIT)).state).toBe("succeeded");
     const hashed = await eventually(async () => (await exec(rig.catalogs.reader.file(lib, { fileId: a.id }))).matches[0]?.fullHash ?? undefined);
     expect(await Effect.runPromise(rig.svc.locate({ fullHash: hashed }))).toMatchObject({ fileId: a.id, match: "hash" });
+    // An asset whose fingerprint is its full hash (arch D40) is found by that hash; an `fp1` (a `legacy` asset's) by nothing.
+    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: hashed }))).toMatchObject({ fileId: a.id, match: "hash" });
+    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: `fp1:${a.fp!.slice(4)}` }))).toBeUndefined();
     expect(await Effect.runPromise(rig.svc.locate({ path: join(root, "sub", "none.png") }))).toBeUndefined();
-    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: "fp1:none" }))).toBeUndefined();
+    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: "fp2:none" }))).toBeUndefined();
     for (const path of ["sub/a.png", `${root}/sub/../sub/a.png`]) {
       expect((await Effect.runPromise(Effect.flip(rig.svc.locate({ path })))).code).toBe("INVALID_PATH");
     }

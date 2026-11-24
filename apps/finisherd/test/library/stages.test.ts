@@ -178,7 +178,7 @@ describe("pumping", () => {
     const rootA = join(liveRoots(), "a");
     const rootB = join(liveRoots(), "b");
     files(rootA, ["x.png"]);
-    files(rootB, ["x.png"]); // same bytes, size and mtime: the same fp1
+    files(rootB, ["x.png"]); // same bytes and size: the same fp2
     const a = await setup({ rig, root: rootA });
     const fp = (await probed(a, ["x.png"]))["x.png"]!.fp!;
     const running = await eventually(async () => active(rig)[0]);
@@ -415,7 +415,7 @@ describe("priority and restarts", () => {
     }
     // Unknown stages and fingerprints are refused.
     expect((await Effect.runPromise(Effect.flip(s.rig.svc.prioritize(last, "t.none")))).code).toBe("INVALID_REQUEST");
-    expect((await Effect.runPromise(Effect.flip(s.rig.svc.prioritize("fp1:nope", "t.a")))).code).toBe("FILE_NOT_FOUND");
+    expect((await Effect.runPromise(Effect.flip(s.rig.svc.prioritize("fp2:nope", "t.a")))).code).toBe("FILE_NOT_FOUND");
     const states = await Effect.runPromise(s.rig.svc.stageStates(last));
     expect(states.map((x) => x.stage)).toEqual(["probe", "t.a", "t.b"]);
     expect(states.every((x) => x.library === s.lib && x.state === "done")).toBe(true);

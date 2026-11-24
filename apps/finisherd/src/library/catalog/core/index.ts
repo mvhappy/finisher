@@ -4,10 +4,11 @@
 import type { ChainVersions, Migration } from "../../../control/migrations.ts";
 import { catalogCore0001 } from "./migrations/0001.ts";
 import { catalogCore0002 } from "./migrations/0002.ts";
+import { catalogCore0003 } from "./migrations/0003.ts";
 import { coreOps } from "./ops.ts";
 import { coreQueries } from "./queries.ts";
 
-export const migrations: ReadonlyArray<Migration> = [catalogCore0001, catalogCore0002];
-export const versions: ChainVersions = { formatVersion: 2, minReaderVersion: 1 };
+export const migrations: ReadonlyArray<Migration> = [catalogCore0001, catalogCore0002, catalogCore0003];
+export const versions: ChainVersions = { formatVersion: 3, minReaderVersion: 3 };
 export const ops = coreOps;
 export const queries = coreQueries;

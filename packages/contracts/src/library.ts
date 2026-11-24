@@ -187,7 +187,7 @@ export const LibraryFileSchema = Schema.Struct({
   state: FileStateSchema,
   code: Schema.NullOr(Schema.String),
   placeholder: Schema.NullOr(Schema.String),
-  /** `fp1:…`, once probed. */
+  /** `fp2:…`, once probed (arch D40). */
   fp: Schema.NullOr(Schema.String),
   /** `blake3:…`, once hashed on demand. */
   fullHash: Schema.NullOr(Schema.String),

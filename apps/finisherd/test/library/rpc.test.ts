@@ -267,7 +267,7 @@ describe("handlers", () => {
     expect((await h.fail("library.status", { id }, blind)).code).toBe("LIBRARY_NOT_FOUND");
     expect((await h.call<{ libraries: unknown[] }>("library.list", {}, blind)).libraries).toEqual([]);
     expect((await h.call<{ hits: unknown[] }>("library.search", { query: "interview" }, blind)).hits).toEqual([]);
-    expect((await h.call<{ matches: unknown[] }>("library.lookup", { fingerprints: ["fp1:00"] }, blind)).matches).toEqual([]);
+    expect((await h.call<{ matches: unknown[] }>("library.lookup", { fingerprints: ["fp2:00"] }, blind)).matches).toEqual([]);
   });
 
   test("status_warns_about_flagged_directories", { timeout: 90_000 }, async () => {
