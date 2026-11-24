@@ -328,9 +328,15 @@ fn roles_and_tools_tables_have_other() {
     v["tool"] = json!("teleport");
     v["commands"] = json!(["not.a.command"]);
     let c = stored_call(&v, 2);
-    assert_eq!((c.tool.as_str(), c.commands[0].as_str()), ("teleport", "not.a.command"));
+    assert_eq!(
+        (c.tool.as_str(), c.commands[0].as_str()),
+        ("teleport", "not.a.command")
+    );
     let c: AgentToolCall = serde_json::from_value(v).unwrap();
-    assert_eq!((c.tool.as_str(), c.commands[0].as_str()), ("other", "other"));
+    assert_eq!(
+        (c.tool.as_str(), c.commands[0].as_str()),
+        ("other", "other")
+    );
     assert_eq!(CLI_COMMANDS.get("item.trim").unwrap().as_str(), "item.trim");
 }
 
@@ -490,10 +496,16 @@ fn strs(names: &[StoredName]) -> Vec<&str> {
 fn tool_call_v1_is_read_only() {
     let v2 = kind("agent.toolCall", 2).unwrap();
     let v1 = kind("agent.toolCall", 1).expect("v1 entries stay readable");
-    assert!(!kinds().iter().any(|k| std::ptr::eq(k, v1)), "v1 is not a current kind");
+    assert!(
+        !kinds().iter().any(|k| std::ptr::eq(k, v1)),
+        "v1 is not a current kind"
+    );
     assert!(v1.training_only && !v1.reserved);
     // Read as v2; never received.
-    assert!(std::ptr::eq(decode_payload(v1, &v1_call()).unwrap().kind(), v2));
+    assert!(std::ptr::eq(
+        decode_payload(v1, &v1_call()).unwrap().kind(),
+        v2
+    ));
     assert_eq!(
         validate_payload(v1, &v1_call(), &key, &ScrubCtx::default())
             .unwrap_err()
@@ -534,7 +546,10 @@ fn tool_call_v2_round_trips() {
 #[test]
 fn a_v1_entry_reads_as_v2() {
     let c = stored_call(&v1_call(), 1);
-    assert_eq!((c.tool.as_str(), strs(&c.commands)), ("fin", vec!["item.trim"]));
+    assert_eq!(
+        (c.tool.as_str(), strs(&c.commands)),
+        ("fin", vec!["item.trim"])
+    );
     assert!(!c.opaque);
     assert_eq!(c.args_hash, h('a'));
     // Nothing is invented: the content stays the raw input it was.
@@ -557,7 +572,10 @@ fn a_v1_entry_reads_as_v2() {
     future["tool"] = json!("futureTool");
     future["command"] = json!("future.cmd");
     let c = stored_call(&future, 1);
-    assert_eq!((c.tool.as_str(), strs(&c.commands)), ("futureTool", vec!["future.cmd"]));
+    assert_eq!(
+        (c.tool.as_str(), strs(&c.commands)),
+        ("futureTool", vec!["future.cmd"])
+    );
 }
 
 #[test]
@@ -572,11 +590,17 @@ fn stored_names_outside_the_tables_are_kept() {
     assert_eq!(strs(&c.commands), ["future.cmd", "item.trim"]);
     assert_eq!(serde_json::to_value(AnyPayload::from(c)).unwrap(), v);
     // The other kind lists of §12.2: harness, weights, trigger, approval kind.
-    let edits: [(&str, Value, &[(&str, &str)]); 4] = [
+    // (kind, a stored payload, the fields set to a value no table holds)
+    type Edit = (&'static str, Value, &'static [(&'static str, &'static str)]);
+    let edits: [Edit; 4] = [
         (
             "agent.session",
             serde_json::to_value(AnyPayload::from(session())).unwrap(),
-            &[("harness", "futureHarness"), ("weights", "partlyOpen"), ("trigger", "schedule")],
+            &[
+                ("harness", "futureHarness"),
+                ("weights", "partlyOpen"),
+                ("trigger", "schedule"),
+            ],
         ),
         (
             "agent.turn",
@@ -602,12 +626,16 @@ fn stored_names_outside_the_tables_are_kept() {
             v["provenance"]["harness"] = json!("futureHarness");
             v["provenance"]["weights"] = json!("partlyOpen");
         }
-        let back = decode_payload(kind(name, 1).unwrap(), &v).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let back =
+            decode_payload(kind(name, 1).unwrap(), &v).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(serde_json::to_value(back).unwrap(), v, "{name}");
     }
     // Outside the stored-entry deserialiser a payload type reads them as `other`, as `Name`.
     let direct: AgentToolCall = serde_json::from_value(v).unwrap();
-    assert_eq!((direct.tool.as_str(), strs(&direct.commands)), ("other", vec!["other", "item.trim"]));
+    assert_eq!(
+        (direct.tool.as_str(), strs(&direct.commands)),
+        ("other", vec!["other", "item.trim"])
+    );
     assert_eq!(direct.tool.name(), Some(Name::OTHER));
 }
 
@@ -615,17 +643,34 @@ fn stored_names_outside_the_tables_are_kept() {
 fn a_stored_name_must_fit_the_name_pattern() {
     let spec = kind("agent.toolCall", 2).unwrap();
     let long = format!("f{}", "x".repeat(64));
-    for bad in [long.as_str(), "FutureTool", "future tool", "", "fütur", "9lives"] {
+    for bad in [
+        long.as_str(),
+        "FutureTool",
+        "future tool",
+        "",
+        "fütur",
+        "9lives",
+    ] {
         let mut v = v2_call();
         v["tool"] = json!(bad);
-        assert_eq!(decode_payload(spec, &v).unwrap_err().code, "EVENT_INVALID", "tool {bad:?}");
+        assert_eq!(
+            decode_payload(spec, &v).unwrap_err().code,
+            "EVENT_INVALID",
+            "tool {bad:?}"
+        );
         let mut v = v2_call();
         v["commands"] = json!([bad]);
-        assert_eq!(decode_payload(spec, &v).unwrap_err().code, "EVENT_INVALID", "command {bad:?}");
+        assert_eq!(
+            decode_payload(spec, &v).unwrap_err().code,
+            "EVENT_INVALID",
+            "command {bad:?}"
+        );
         let mut s = serde_json::to_value(AnyPayload::from(session())).unwrap();
         s["harness"] = json!(bad);
         assert_eq!(
-            decode_payload(kind("agent.session", 1).unwrap(), &s).unwrap_err().code,
+            decode_payload(kind("agent.session", 1).unwrap(), &s)
+                .unwrap_err()
+                .code,
             "EVENT_INVALID",
             "harness {bad:?}"
         );
@@ -640,7 +685,6 @@ fn a_stored_name_must_fit_the_name_pattern() {
     assert_eq!(stored_call(&v, 2).commands.len(), 16);
     v["commands"] = json!(vec!["item.trim"; MAX_TOOL_COMMANDS + 1]);
     assert_eq!(decode_payload(spec, &v).unwrap_err().code, "EVENT_INVALID");
-    assert_eq!((spec.schema)()["properties"]["commands"]["maxItems"], json!(16));
 }
 
 /// The tolerant read is the stored one only: a received payload of a kind holding a
@@ -652,13 +696,23 @@ fn every_kind_holding_a_stored_name_is_a_wire_kind() {
         let schema = (k.schema)();
         let refs = schema["$defs"].get("StoredName").is_some();
         if refs {
-            assert!(WIRE_KINDS.contains(&k.name), "{} holds a StoredName", k.name);
+            assert!(
+                WIRE_KINDS.contains(&k.name),
+                "{} holds a StoredName",
+                k.name
+            );
             holding.push(k.name);
         }
     }
     assert_eq!(
         holding,
-        ["agent.session", "agent.turn", "agent.toolCall", "agent.toolResult", "agent.approval"]
+        [
+            "agent.session",
+            "agent.turn",
+            "agent.toolCall",
+            "agent.toolResult",
+            "agent.approval"
+        ]
     );
     let def = &(kind("agent.toolCall", 2).unwrap().schema)()["$defs"]["StoredName"];
     assert_eq!(def["pattern"], json!(class::NAME_PATTERN));

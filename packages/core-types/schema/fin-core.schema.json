@@ -262,7 +262,7 @@
           "$ref": "#/$defs/ApprovalDecision"
         },
         "kind": {
-          "$ref": "#/$defs/ApprovalKind"
+          "$ref": "#/$defs/StoredName"
         },
         "latencyMs": {
           "format": "uint64",
@@ -389,7 +389,7 @@
       "description": "`agent.session`: a session started, resumed, was interrupted or ended.",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "mode": {
           "$ref": "#/$defs/AgentMode"
@@ -425,10 +425,10 @@
           "$ref": "#/$defs/SessionTotals"
         },
         "trigger": {
-          "$ref": "#/$defs/SessionTrigger"
+          "$ref": "#/$defs/StoredName"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -445,7 +445,7 @@
       "type": "object"
     },
     "AgentToolCall": {
-      "description": "`agent.toolCall`: the agent called a tool. `callId` is the `FIN_CALL` its `fin` run\ncarries; `command` names the `fin` command when the tool ran `fin`.",
+      "description": "`agent.toolCall` (v2): the agent called a tool. `callId` is the `FIN_CALL` its `fin` run\ncarries.",
       "properties": {
         "args": {
           "allOf": [
@@ -464,14 +464,20 @@
         "callId": {
           "$ref": "#/$defs/IdRef"
         },
-        "command": {
-          "$ref": "#/$defs/Name"
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/StoredName"
+          },
+          "type": "array"
+        },
+        "opaque": {
+          "type": "boolean"
         },
         "provenance": {
           "$ref": "#/$defs/Provenance"
         },
         "tool": {
-          "$ref": "#/$defs/Name"
+          "$ref": "#/$defs/StoredName"
         },
         "turnId": {
           "$ref": "#/$defs/IdRef"
@@ -581,7 +587,7 @@
           "type": "integer"
         },
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "inputTokens": {
           "format": "uint64",
@@ -694,7 +700,7 @@
           "$ref": "#/$defs/Hashed"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -1391,15 +1397,6 @@
         "allow",
         "deny",
         "expired"
-      ],
-      "type": "string"
-    },
-    "ApprovalKind": {
-      "enum": [
-        "rule",
-        "budget",
-        "provider",
-        "plugin"
       ],
       "type": "string"
     },
@@ -6290,7 +6287,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 1,
+              "const": 2,
               "type": "integer"
             },
             "payload": {
@@ -20267,7 +20264,7 @@
       "description": "A session's provenance, as the agent-trace store stamps it on every content entry that is\nnot a session or a turn (those carry the same fields flat).",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "model": {
           "$ref": "#/$defs/Name"
@@ -20279,7 +20276,7 @@
           "$ref": "#/$defs/Name"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -23488,17 +23485,6 @@
       ],
       "type": "object"
     },
-    "SessionTrigger": {
-      "description": "What started the session.",
-      "enum": [
-        "user",
-        "savedPrompt",
-        "subagent",
-        "hook",
-        "eval"
-      ],
-      "type": "string"
-    },
     "SessionUnclean": {
       "description": "A start found the previous run still open in `state.json`.",
       "properties": {
@@ -24054,6 +24040,12 @@
         "reason"
       ],
       "type": "object"
+    },
+    "StoredName": {
+      "description": "A name from a static table (fin-core events::names), or one a newer build wrote that this build's table lacks (kept when a stored entry is read; arch D51, D39).",
+      "pattern": "^[a-z][A-Za-z0-9_./-]{0,63}$",
+      "type": "string",
+      "x-fin-class": "meta"
     },
     "StripIndex": {
       "additionalProperties": false,
@@ -27378,15 +27370,6 @@
         "from"
       ],
       "type": "object"
-    },
-    "Weights": {
-      "description": "The model's weights class, from the catalogue at the time (§12.7).",
-      "enum": [
-        "open",
-        "closed",
-        "unknown"
-      ],
-      "type": "string"
     },
     "Widening": {
       "description": "One permission an update widens: the same `perm`, granting more.",

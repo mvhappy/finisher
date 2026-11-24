@@ -18,6 +18,7 @@ use super::class::BlobRef;
 pub use super::intent::{IntentTx, TxIntent};
 
 pub mod agent;
+pub mod agent_call;
 pub mod auth;
 pub mod cli;
 pub mod consent;
@@ -38,11 +39,11 @@ pub mod stats;
 pub mod storage;
 
 pub use agent::{
-    AgentApproval, AgentMode, AgentSession, AgentToolCall, AgentToolResult, AgentTurn,
-    ApprovalDecision, ApprovalKind, Attribution, Capture, CostBasis, DecidedBy, Harness,
-    MAX_TOOL_TX_IDS, Provenance, SessionPhase, SessionTotals, SessionTrigger, SignIn, StopReason,
-    TurnPurpose, Weights,
+    AgentApproval, AgentMode, AgentSession, AgentToolResult, AgentTurn, ApprovalDecision,
+    ApprovalKind, Attribution, Capture, CostBasis, DecidedBy, Harness, MAX_TOOL_TX_IDS, Provenance,
+    SessionPhase, SessionTotals, SessionTrigger, SignIn, StopReason, TurnPurpose, Weights,
 };
+pub use agent_call::{AgentToolCall, AgentToolCallV1, MAX_TOOL_COMMANDS};
 pub use auth::{AuthPair, PairOutcome, PairPlatform, PairRoute};
 pub use cli::CliCommand;
 pub use consent::ConsentChanged;

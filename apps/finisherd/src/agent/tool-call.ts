@@ -17,6 +17,8 @@
 //   is upcast with today's tables and registry (a name no command has keeps it as its id, marked
 //   `unknown`); rows are never rewritten, and a stored v2 keeps the id it was written with.
 // - **Results** carry v2 only (`clientItem`, at the RPC edge); a split node's input stays in its blob.
+// - **Journaled** (`journalOf`) as `agent.toolCall` v2: the kind, the command ids and `opaque`;
+//   the content is the commands' ids and words with `raw`; `argsHash` hashes the raw input.
 import type { KnownToolKind, Node, ToolCallPayload, ToolCommand, WatchItem } from "@finisher/contracts";
 import { ARGV_BYTES_MAX, ARGV_WORDS_MAX, NEUTRAL_MAX, TOOL_NAME_MAX } from "@finisher/contracts";
 import { REGISTRY, type Registry, resolveCommand } from "@finisher/contracts/registry";
@@ -175,6 +177,21 @@ export function readToolCall(node: Pick<Node, "payload" | "blobRef">, blob: unkn
   // A v1 call with no tool name was rebuilt as `fin` (the old builder's default): it reads as one.
   const named = isObject(v1) && typeof v1.tool === "string";
   return derive(named ? (v1.tool as string) : "fin", isObject(v1) ? v1.input : undefined, ctx, true, !named);
+}
+
+/** The most command ids one `agent.toolCall` entry lists (fin-core `MAX_TOOL_COMMANDS`). */
+export const JOURNAL_COMMANDS_MAX = 16;
+
+/** What the journal's `agent.toolCall` (v2) takes of a call announced as `p` (module docs). */
+export function journalOf(p: ToolCallPayload) {
+  return {
+    tool: p.kind as string,
+    commands: p.commands.slice(0, JOURNAL_COMMANDS_MAX).map((c) => c.id),
+    opaque: p.opaque === true,
+    /** The raw input's JSON text, as `argsHash` has hashed it since 7A (`null` for none). */
+    rawText: JSON.stringify(p.raw.input ?? null),
+    content: { commands: p.commands.map(({ id, argv, args }) => ({ id, argv, ...(args === undefined ? {} : { args }) })), raw: p.raw },
+  };
 }
 
 /** How long a failed index load is remembered before the next try. */

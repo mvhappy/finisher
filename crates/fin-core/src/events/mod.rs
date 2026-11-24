@@ -33,7 +33,7 @@ pub mod wire_agent;
 pub use class::{
     Blake3Hex, BlobHash, BlobRef, BranchId, Code, Content, ContentKind, Hashed, IdRef, KindName,
     MAX_RAW_ID, Name, NeedsHash, PathRef, PathRoot, ProjectId, RawId, ScrubCtx, Scrubbed, SrcLoc,
-    Ulid, Version,
+    StoredName, Ulid, Version,
 };
 pub use intent::{IntentTx, MAX_INTENT_ENTRY_BYTES, TxIntent};
 pub use kinds::{

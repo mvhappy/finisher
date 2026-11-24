@@ -181,7 +181,12 @@ fn tool_calls_key_args_hash_and_results_key_raw_tx_ids() {
         panic!("kind")
     };
     assert_eq!(c.args_hash, keyed(B3));
-    assert_eq!(c.commands, [StoredName::from(names::CLI_COMMANDS.get("item.trim").unwrap())]);
+    assert_eq!(
+        c.commands,
+        [StoredName::from(
+            names::CLI_COMMANDS.get("item.trim").unwrap()
+        )]
+    );
     let AnyPayload::AgentToolResult(r) = received(
         "agent.toolResult",
         json!({
@@ -400,7 +405,8 @@ fn args_hash_is_keyed_as_before() {
     assert_eq!(c.args_hash.as_str(), ARGS_HASH_V1);
     let v1 = json!({ "callId": "01JC0000000000000000000006", "turnId": "01JC0000000000000000000005",
         "tool": "fin", "command": "item.trim", "argsHash": ARGS_HASH_V1 });
-    let AnyPayload::AgentToolCall(old) = decode_payload(kind("agent.toolCall", 1).unwrap(), &v1).unwrap()
+    let AnyPayload::AgentToolCall(old) =
+        decode_payload(kind("agent.toolCall", 1).unwrap(), &v1).unwrap()
     else {
         panic!("kind")
     };
