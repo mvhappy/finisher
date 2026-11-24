@@ -2,8 +2,8 @@
 //! [--trust-checks] [--reference]` (spec §3.3): runs a `media.look` or a `media.render` job
 //! directory without a host, for bug reports and tests. The params are `--params <file>`, else
 //! `<jobdir>/in/params.json` (a render's, as its `prepare` writes them, carry a `template`: 6E
-//! plan Task 12); the inputs are the directory's `in/snapshot.json` and `in/manifest.json`, the
-//! PNGs or the export go to its `out/`. A look's `in/svg-checks.json` and
+//! plan Task 12); the inputs are the directory's `in/snapshot.json`, `in/manifest.json` and
+//! `in/inputs.json`, the PNGs or the export go to its `out/`. A look's `in/svg-checks.json` and
 //! `in/template-checks.json` are granted, as its host grants them, only with `--trust-checks`
 //! (or `--reference`): they vouch for bytes that resvg and thorvg then convert in this process,
 //! without the cold worker's timeout and address-space limit, so a directory's own claims are
@@ -16,9 +16,12 @@
 //! usage errors.
 //!
 //! A replay trusts nothing in the directory it is pointed at (review B3): `out/` must be a real
-//! directory, never a link; an output already there is refused, never overwritten; and
-//! originals open only from inside the directory unless `--originals-anywhere` is given (a
-//! manifest names absolute paths, which a bug report's does not need).
+//! directory, never a link; an output already there is refused, never overwritten; and each
+//! input is bound from the directory itself, `<jobdir>/inputs/<scheme>/<hex(id)>`, confined
+//! there with no link followed (`bound.rs`, #327), whatever `in/inputs.local.json` says. With
+//! `--originals-anywhere` the directory's own `in/inputs.local.json` is read instead (its
+//! paths are trusted: a directory of the caller's own). A job directory carries no path of the
+//! machine that wrote it, so a bug report's replays anywhere.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use fin_jobs::codec::{self, Decoded};
 use fin_jobs::worker::{Channel, run_on};
 use fin_jobs::{Dirs, FileGrant, FileMode, HostMsg, Limits, Start, StartJob, WorkerMsg};
-use fin_media::jobs::{SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE};
+use fin_media::jobs::{BINDING_FILE, INPUTS_FILE, SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE};
 use serde_json::{Value, json};
 
 use super::MediaFamily;
@@ -97,8 +100,8 @@ fn kind_of(params: &Value) -> &'static str {
 }
 
 /// The `start` a host would send for `params` over the directory `root`; with `trust_checks`
-/// the directory's check files are granted too.
-pub fn start(root: &Path, params: Value, trust_checks: bool) -> Start {
+/// the directory's check files are granted too, and with `anywhere` its binding.
+pub fn start(root: &Path, params: Value, trust_checks: bool, anywhere: bool) -> Start {
     let grant = |name: &str, mode| FileGrant {
         name: name.into(),
         path: root.join(name.trim_end_matches('/')),
@@ -116,7 +119,11 @@ pub fn start(root: &Path, params: Value, trust_checks: bool) -> Start {
     let mut files = vec![
         grant("in/snapshot.json", FileMode::Read),
         grant("in/manifest.json", FileMode::Read),
+        grant(INPUTS_FILE, FileMode::Read),
     ];
+    if anywhere {
+        files.push(grant(BINDING_FILE, FileMode::Read));
+    }
     files.extend(checks);
     files.push(grant("out/", FileMode::Write));
     Start {
@@ -173,7 +180,7 @@ pub fn main(args: &[String]) -> i32 {
     let params = read_params(&params_path).unwrap_or_else(|e| usage(&e));
     let line = codec::encode(
         1,
-        &HostMsg::Start(start(&root, params, trust_checks || reference)),
+        &HostMsg::Start(start(&root, params, trust_checks || reference, anywhere)),
     )
     .unwrap_or_else(|e| usage(&format!("the params do not fit a start: {e}")));
     let out = Capture::default();
@@ -184,8 +191,7 @@ pub fn main(args: &[String]) -> i32 {
         self_sandbox: None,
         pid: std::process::id(),
     };
-    let confine = (!anywhere).then(|| root.clone());
-    run_on(MediaFamily::replaying(confine, reference), chan);
+    run_on(MediaFamily::replaying(anywhere, reference), chan);
     let bytes = out.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let (answer, code) = answer(&bytes);
     println!("{answer}");

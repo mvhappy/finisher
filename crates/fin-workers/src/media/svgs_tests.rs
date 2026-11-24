@@ -10,11 +10,12 @@ use fin_core::eval::{ItemKind, SourceRef};
 use fin_core::model::Resolution;
 use fin_core::{AssetKind, FontFormat, FontSource, Rational};
 use fin_media::jobs::{
-    LayerReads, MANIFEST_VERSION, ManifestFonts, OriginalFile, RenderManifest, SVG_CHECKS_VERSION,
-    SvgChecked, SvgChecks, TemplateChecks,
+    Bound, BoundFile, InputBinding, InputName, LayerReads, MANIFEST_VERSION, ManifestFonts,
+    RenderManifest, SVG_CHECKS_VERSION, SvgChecked, SvgChecks, TemplateChecks,
 };
 
 use super::*;
+use crate::media::bound::Inputs;
 use crate::media::fonts::Fonts;
 
 /// Text in a pinned family (`TestSans`), white on a dark box.
@@ -23,10 +24,10 @@ const TEXT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height
   <text x="4" y="24" font-size="20" font-family="TestSans" fill="#ffffff">abc</text>
 </svg>"##;
 
-fn original(path: &std::path::Path) -> OriginalFile {
+fn original(path: &std::path::Path) -> BoundFile {
     let m = std::fs::metadata(path).unwrap();
     let ns = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
-    OriginalFile {
+    BoundFile {
         path: path.to_str().unwrap().into(),
         size: m.len(),
         mtime_ns: ns.as_nanos().to_string(),
@@ -73,6 +74,7 @@ struct Fx {
     dir: tempfile::TempDir,
     sha256: String,
     manifest: RenderManifest,
+    inputs: Inputs,
     fonts: Fonts,
     project: Project,
     svg_checks: SvgChecks,
@@ -95,18 +97,32 @@ impl Fx {
                 asset: "s".into(),
                 kind: AssetKind::Svg,
                 fingerprint: "fp-s".into(),
-                original: Some(original(&svg)),
+                input: InputName::asset("s").unwrap(),
                 proxies: Vec::new(),
-                refused: None,
             }],
             fonts: Default::default(),
             pcm: Default::default(),
         };
+        let mut b = InputBinding::new();
+        b.inputs.insert(
+            InputName::asset("s").unwrap(),
+            Bound::Present(original(&svg)),
+        );
+        b.inputs.insert(
+            InputName::fonts(),
+            Bound::PresentDir {
+                dir: cache.to_str().unwrap().into(),
+            },
+        );
+        let inputs = Inputs::of(b);
         let fonts = Fonts::new();
-        fonts.set(&ManifestFonts {
-            cache: Some(cache.to_str().unwrap().into()),
-            files: Vec::new(),
-        });
+        fonts.set(
+            &ManifestFonts {
+                cache_input: Some(InputName::fonts()),
+                files: Vec::new(),
+            },
+            &inputs,
+        );
         let mut project = fin_core::new_project("p1".into(), "p".into(), Rational::from_int(30))
             .expect("a project");
         project.fonts.pins.insert(
@@ -140,6 +156,7 @@ impl Fx {
             dir,
             sha256,
             manifest,
+            inputs,
             fonts,
             project,
             svg_checks,
@@ -150,7 +167,7 @@ impl Fx {
     fn ctx(&self) -> Ctx<'_> {
         Ctx {
             manifest: &self.manifest,
-            confine: None,
+            inputs: &self.inputs,
             fonts: &self.fonts,
             project: &self.project,
             reads: LayerReads::Originals,

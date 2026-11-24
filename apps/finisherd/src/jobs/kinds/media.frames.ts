@@ -35,6 +35,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
+import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
 export const MEDIA_FRAMES = "media.frames";
 
@@ -64,24 +65,8 @@ export function framesDedupe(p: FramesParams): string {
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "ask for a frame feed through media.frames");
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out: string[] = [];
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.push(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted (the worker reports `ORIGINALS_MISSING`).
-    }
-  }
-  return out.sort();
-}
 
 /** The paths `prepare` granted (7C `KindSpec.reads`): the original only. */
-export function framesReads(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
 /** `media.frames` v1. */
 export function mediaFramesKind(deps: FramesKindDeps): KindSpec<FramesParams, unknown> {
@@ -105,6 +90,7 @@ export function mediaFramesKind(deps: FramesKindDeps): KindSpec<FramesParams, un
     memory: (p) => mediaBatchMemory(p.display),
     files: () => [
       { name: "in/manifest.json", mode: "read" as const },
+      ...INPUT_FILES,
       { name: "out/", mode: "write" as const },
     ],
     prepare: (ctx) =>
@@ -114,17 +100,18 @@ export function mediaFramesKind(deps: FramesKindDeps): KindSpec<FramesParams, un
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const asset = p.source.asset;
-        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; sources: ReadonlyArray<string> }>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
-          engine.prepareAssetJob(roots, branch, asset, join(dirs.job, "in")),
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; legacy: Readonly<Record<string, string>> }>(p.projectId, p.branch ?? "main", (engine, branch, r) =>
+          ((roots = r), engine.prepareAssetJob(branch, asset, join(dirs.job, "in"))),
         );
         if (done.fingerprint !== p.source.fingerprint) {
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${asset} changed since the frame feed was asked for`, { asset, reason: "fingerprint" }, "ask again"));
         }
         // The original only (OD5): no `attachProxies`, so the manifest lists no proxy.
-        const reads = yield* Effect.promise(() => canonical(done.sources));
-        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report?.()) } };
+        yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
+        return { extra: { rev: done.rev, ...avoidExtra(deps.report?.()) } };
       }),
-    reads: framesReads,
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

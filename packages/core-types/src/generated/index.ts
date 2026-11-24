@@ -1356,6 +1356,36 @@ export type ShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
  */
 export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
 /**
+ * Where one input is, here.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Bound".
+ */
+export type Bound =
+  | (BoundFile & {
+      type: "present";
+    })
+  | {
+      dir: string;
+      type: "presentDir";
+    }
+  | {
+      /**
+       * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.
+       */
+      expect: unknown;
+      /**
+       * The library hydrates cloud-only files when read.
+       */
+      hydrate?: boolean;
+      root: string;
+      type: "libraryFile";
+    }
+  | {
+      reason?: string;
+      type: "absent";
+    };
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchState".
  */
@@ -1433,6 +1463,13 @@ export type Link =
  */
 export type BuiltinArtifactKind =
   "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
+/**
+ * A media-cache entry's recipe family.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CacheEntry".
+ */
+export type CacheEntry = "proxy" | "pcm48";
 /**
  * Why a `cancel` was sent.
  *
@@ -2129,6 +2166,15 @@ export type FileState =
 export type PixelFormat =
   ("rgba8" | "rgba16f") | "nv12" | "p010" | "i420" | "i420p10" | "i422" | "i422p10" | "i444" | "i444p10";
 /**
+ * An input's name: `<scheme>:<id>`, or `fonts` (module docs). The id is non-empty and holds no
+ * `/`, `\`, NUL or control character (the path rules `fin-jobs` states for plugin handles);
+ * the whole name is at most [`INPUT_NAME_MAX`] bytes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputName".
+ */
+export type InputName = string;
+/**
  * Rate control: a VBR target (100 kb/s – 400 Mb/s), or one from the output's pixels a second
  * (`bppMilli / 1000 × width × height × rate`) clamped to `[minBps, maxBps]`.
  *
@@ -2340,6 +2386,54 @@ export type Retry = "never" | "backoff" | "fresh";
  * via the `definition` "HttpMethod".
  */
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+/**
+ * A file or a directory.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputKind".
+ */
+export type InputKind = "file" | "dir";
+/**
+ * Where the server takes an input from. An asset's location is given for the `project`,
+ * `library` and `folder` roots; a `legacy` asset says only `legacy` (its stored schema-8 string,
+ * often absolute, stays in the host's model, which the host looks up).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputSource".
+ */
+export type InputSource =
+  | {
+      asset: string;
+      legacy?: boolean;
+      location?: AssetLocation;
+      type: "asset";
+    }
+  | {
+      asset: string;
+      legacy?: boolean;
+      location?: AssetLocation;
+      /**
+       * The SHA-256 the font asset pins.
+       */
+      sha256: string;
+      type: "font";
+    }
+  | {
+      entry: CacheEntry;
+      key: string;
+      type: "cache";
+    }
+  | {
+      library: string;
+      /**
+       * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
+       */
+      rel: unknown;
+      type: "library";
+    }
+  | {
+      type: "fonts";
+    };
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanAction".
@@ -6479,6 +6573,30 @@ export interface BackendRef {
   codec: VideoCodec;
 }
 /**
+ * A file a worker opens, with what it looked like when it was bound.
+ *
+ * `path` may be absolute anywhere on the machine (a `legacy` asset's stored path) and the
+ * directories above the file may be links: **by design** only the file itself is opened
+ * no-follow and checked against these facts. The binding is the host's, written from the
+ * project's own model, never from anything a worker or a client sent in the job; `--replay`
+ * never trusts it (it binds from the job directory). The worker opens it through
+ * `fin-library`'s no-follow opener, which refuses it once its size, mtime or file id changed
+ * (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are encoded as
+ * `fin-library`'s `Expect` encodes them (a decimal string; standard base64).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BoundFile".
+ */
+export interface BoundFile {
+  fileId?: string;
+  mtimeNs: string;
+  /**
+   * Absolute.
+   */
+  path: string;
+  size: number;
+}
+/**
  * The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
  * its `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a
  * retry of a committed create answers with that create, `dry_run` false).
@@ -8628,39 +8746,15 @@ export interface FontCatalog {
   fallback: string[];
 }
 /**
- * A project font asset's file and the SHA-256 its asset pins.
+ * A project font asset's file (`font:<assetId>`) and the SHA-256 its asset pins. Several assets
+ * may pin one SHA: each is listed, and the worker tries them in order.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FontFileRef".
  */
 export interface FontFileRef {
-  original: OriginalFile;
+  input: InputName;
   sha256: string;
-}
-/**
- * A file a worker opens, with what it looked like when the manifest was written.
- *
- * `path` may be absolute anywhere on the machine (the model stores the path the user gave:
- * plan 6A Decision 5) and the directories above the file may be links: **by design** only the
- * file itself is opened no-follow and checked against these facts. The manifest is the host's,
- * written from the project's own model, never from anything a worker or a client sent in the
- * job; `--replay` of a directory that is not the caller's own is the exception, and confines
- * originals to the directory (`--originals-anywhere` lifts that). The worker
- * opens it through `fin-library`'s no-follow opener, which refuses it once its size, mtime or
- * file id changed (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are
- * encoded as `fin-library`'s `Expect` encodes them (a decimal string; standard base64).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "OriginalFile".
- */
-export interface OriginalFile {
-  fileId?: string;
-  mtimeNs: string;
-  /**
-   * Absolute.
-   */
-  path: string;
-  size: number;
 }
 /**
  * One font file. `entry` and `style` name its catalog style, when the catalog lists it;
@@ -9642,6 +9736,38 @@ export interface Incompatible {
   range: string;
 }
 /**
+ * `in/inputs.local.json` (module docs): each name's place where the worker runs.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputBinding".
+ */
+export interface InputBinding {
+  inputs: {
+    [k: string]: Bound;
+  };
+  /**
+   * [`BINDING_VERSION`].
+   */
+  version: number;
+}
+/**
+ * What a file input must be.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputIdentity".
+ */
+export interface InputIdentity {
+  /**
+   * The whole file's BLAKE3 (`blake3:<hex>`), once the asset is hashed (schema 9).
+   */
+  contentHash?: string;
+  /**
+   * The asset's fingerprint in the model.
+   */
+  fingerprint: string;
+  size?: number;
+}
+/**
  * What a person approves: made by [`super::make_plan`], kept in `staging/<planId>/plan.json`
  * beside the staged tree, committed by [`crate::store::Store::commit`].
  *
@@ -9966,6 +10092,37 @@ export interface JobHostTiming {
   hungMs?: number;
   killWaitMs?: number;
   rssSampleMs?: number;
+}
+/**
+ * One input of a job.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobInput".
+ */
+export interface JobInput {
+  /**
+   * What the file must be, for the two file sources.
+   */
+  identity?: InputIdentity;
+  kind: InputKind;
+  name: InputName;
+  source: InputSource;
+}
+/**
+ * `in/inputs.json` (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobInputs".
+ */
+export interface JobInputs {
+  /**
+   * Once each, in name order.
+   */
+  inputs: JobInput[];
+  /**
+   * [`INPUTS_VERSION`].
+   */
+  version: number;
 }
 /**
  * A group memory rule (Decision 20).
@@ -11048,12 +11205,13 @@ export interface Publisher {
 export interface ManifestAsset {
   asset: string;
   fingerprint: string;
-  kind: AssetKind;
   /**
-   * The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it
-   * is missing or may not be granted.
+   * The original (`asset:<id>`). The binding says where it is, or why it is absent (6A's
+   * refusals: `escapes`, `link`, `changed`, … which the worker's `ORIGINALS_MISSING {reason}`
+   * says; none: `notFound`).
    */
-  original?: OriginalFile | null;
+  input: InputName;
+  kind: AssetKind;
   /**
    * The proxies the media cache holds for this asset's fingerprint when the manifest was
    * written (spec §4.2 "from 6B"; plan 6B-1 Task 16), pinned for the job's life by the host.
@@ -11061,12 +11219,6 @@ export interface ManifestAsset {
    * does not ask for originals; [`ManifestAsset::proxy_for`]).
    */
   proxies?: ManifestProxy[];
-  /**
-   * Why `original` is `null` when the host refused it rather than found nothing there: 6A's
-   * reason (`escapes`: a stored relative path that leaves the project folder, never granted
-   * to a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.
-   */
-  refused?: string;
 }
 /**
  * One proxy entry of the media cache (`cache/media/<key[0..2]>/<key>/`): `proxy.mp4`,
@@ -11078,9 +11230,9 @@ export interface ManifestAsset {
 export interface ManifestProxy {
   codec: ProxyCodec;
   /**
-   * The entry's directory on this machine, absolute.
+   * The entry's directory (`cache:<key>`).
    */
-  dir: string;
+  input: InputName;
   /**
    * The entry's cache key.
    */
@@ -11096,9 +11248,9 @@ export interface ManifestProxy {
  */
 export interface ManifestFonts {
   /**
-   * `<server-data>/fonts`.
+   * `<server-data>/fonts` (`fonts`).
    */
-  cache?: string;
+  cacheInput?: InputName;
   files?: FontFileRef[];
 }
 /**
@@ -11111,9 +11263,9 @@ export interface ManifestFonts {
  */
 export interface ManifestPcm {
   /**
-   * The entry's directory on this machine, absolute.
+   * The entry's directory (`cache:<key>`).
    */
-  dir: string;
+  input: InputName;
   /**
    * The entry's cache key.
    */
@@ -11630,9 +11782,11 @@ export interface PcmParams {
   recipe: PcmRecipe;
 }
 /**
- * A library file the `proxy540` stage hands the worker (5D Decision 39): the library's
- * canonical root, the file's raw chain below it and the `Expect` the opener checks, in
- * `fin-library`'s wire forms (`RawRel`, `Expect`), which the worker decodes.
+ * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
+ * library's root by name (`library:<library>`, #327: the binding holds the root here and the
+ * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
+ * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
+ * from its registry and catalogue (the worker reads the binding's).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyLibraryFile".
@@ -11646,15 +11800,32 @@ export interface ProxyLibraryFile {
    * The library hydrates cloud-only files when read.
    */
   hydrate?: boolean;
+  /**
+   * `library:<library>`.
+   */
+  input: InputName;
   library: string;
   /**
    * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
    */
   rel: unknown;
   /**
-   * The library's canonical root (absolute).
+   * The library's canonical root (absolute). Host only: the materialiser binds it, and the
+   * worker's params never carry it (`workerParams`, #327).
    */
-  root: string;
+  root?: string;
+}
+/**
+ * `in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding
+ * places. Written when the host found the entry when the job was asked for; an entry gone since
+ * is bound absent (the worker decodes).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PcmRef".
+ */
+export interface PcmRef {
+  input: InputName;
+  key: string;
 }
 /**
  * What `media.pcm` v1 answers for its item (the fingerprint).
@@ -13048,9 +13219,9 @@ export interface RenderManifest {
  */
 export interface ManifestFonts1 {
   /**
-   * `<server-data>/fonts`.
+   * `<server-data>/fonts` (`fonts`).
    */
-  cache?: string;
+  cacheInput?: InputName;
   files?: FontFileRef[];
 }
 /**
@@ -14312,7 +14483,7 @@ export interface WaveParams {
    */
   key: string;
   /**
-   * The source's `pcm48` entry the host found (its directory is in `in/pcm.json`).
+   * The source's `pcm48` entry the host found (its input is in `in/pcm.json`).
    */
   pcmKey?: string;
   /**

@@ -5,11 +5,13 @@
 #![allow(clippy::disallowed_methods)]
 
 use super::*;
+use crate::media::bound::{Inputs, inputs_for};
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_core::Interp;
 use fin_core::eval::{GainSegment, PanSegment};
-use fin_media::jobs::OriginalFile;
-use fin_media::jobs::{ManifestAsset, ManifestFonts, ManifestPcm};
+use fin_media::jobs::{
+    BoundFile, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm,
+};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -18,7 +20,7 @@ fn s(n: i64) -> Rational {
 }
 
 /// A 20 s stereo 1 kHz WAV in `dir`.
-fn original(dir: &Path) -> OriginalFile {
+fn original(dir: &Path) -> BoundFile {
     let dir = std::fs::canonicalize(dir).unwrap();
     let path = dir.join("long.wav");
     let pcm: Vec<f32> = (0..20 * 48_000)
@@ -41,7 +43,7 @@ fn original(dir: &Path) -> OriginalFile {
         dev: None,
     };
     let wire = serde_json::to_value(&expect).unwrap();
-    OriginalFile {
+    BoundFile {
         path: path.to_str().unwrap().into(),
         size: wire["size"].as_u64().unwrap(),
         mtime_ns: wire["mtimeNs"].as_str().unwrap().into(),
@@ -52,20 +54,31 @@ fn original(dir: &Path) -> OriginalFile {
     }
 }
 
-fn manifest(o: OriginalFile, pcm: Option<ManifestPcm>) -> RenderManifest {
-    RenderManifest {
+/// The manifest of asset `a1` (its original `o`, its `pcm48` entry `pcm`), and its inputs
+/// (`a1`'s original present, the entry's directory `pcm_dir` when given).
+fn manifest(
+    o: BoundFile,
+    pcm: Option<ManifestPcm>,
+    pcm_dir: Option<&Path>,
+) -> (RenderManifest, Inputs) {
+    let a = ManifestAsset {
+        asset: "a1".into(),
+        kind: fin_core::AssetKind::Media,
+        fingerprint: "fp".into(),
+        input: InputName::asset("a1").unwrap(),
+        proxies: Vec::new(),
+    };
+    let mut inputs = inputs_for(&[(a.clone(), Some(o))]);
+    if let (Some(p), Some(dir)) = (&pcm, pcm_dir) {
+        inputs = inputs.with_dir(&p.input, dir);
+    }
+    let m = RenderManifest {
         version: MANIFEST_VERSION,
-        assets: vec![ManifestAsset {
-            asset: "a1".into(),
-            kind: fin_core::AssetKind::Media,
-            fingerprint: "fp".into(),
-            original: Some(o),
-            proxies: Vec::new(),
-            refused: None,
-        }],
+        assets: vec![a],
         fonts: ManifestFonts::default(),
         pcm: pcm.into_iter().map(|p| ("a1".to_string(), p)).collect(),
-    }
+    };
+    (m, inputs)
 }
 
 /// Item `k` of `a1` over `[k·len, (k + 1)·len)` from source time `k·len`: consecutive cuts of
@@ -131,10 +144,10 @@ fn run_pass(opener: &mut Opener<'_>, plan: &AudioPlan) -> fin_media::jobs::Liste
 #[test]
 fn cuts_of_one_original_at_increasing_offsets_decode_it_about_once() {
     let tmp = tempfile::tempdir().unwrap();
-    let m = manifest(original(tmp.path()), None);
+    let (m, inputs) = manifest(original(tmp.path()), None, None);
     let mut opener = Opener {
         manifest: &m,
-        confine: None,
+        inputs: &inputs,
         mode: Mode::Listen,
         verdicts: BTreeMap::new(),
         counters: Rc::default(),
@@ -162,20 +175,17 @@ fn cuts_of_one_original_at_increasing_offsets_decode_it_about_once() {
 #[test]
 fn a_cached_entry_that_fails_to_open_falls_back_to_the_decode() {
     let tmp = tempfile::tempdir().unwrap();
+    let key = "0".repeat(64);
     let gone = ManifestPcm {
-        key: "0".repeat(64),
-        dir: std::fs::canonicalize(tmp.path())
-            .unwrap()
-            .join("gone")
-            .to_str()
-            .unwrap()
-            .into(),
+        key: key.clone(),
+        input: InputName::cache(&key).unwrap(),
     };
-    let m = manifest(original(tmp.path()), Some(gone));
+    let dir = std::fs::canonicalize(tmp.path()).unwrap().join("gone");
+    let (m, inputs) = manifest(original(tmp.path()), Some(gone), Some(&dir));
     // As if the entry verified, then went before its open.
     let mut opener = Opener {
         manifest: &m,
-        confine: None,
+        inputs: &inputs,
         mode: Mode::Listen,
         verdicts: BTreeMap::from([("a1".to_string(), Verdict::Cached)]),
         counters: Rc::default(),

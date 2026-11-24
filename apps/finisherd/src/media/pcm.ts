@@ -298,7 +298,9 @@ function stageParams(f: StageFile): PcmParams {
     layout: p.layout,
     decoderClass: p.decoderClass,
     key: p.key,
-    file: { library: f.library, root: f.root, rel: f.rel, expect: f.expect, hydrate: f.hydrate },
+    // The worker names the library's root (#327); the root itself is the host's, which the
+    // materialiser binds and the worker's params leave out.
+    file: { library: f.library, input: `library:${f.library}`, root: f.root, rel: f.rel, expect: f.expect, hydrate: f.hydrate },
   };
 }
 

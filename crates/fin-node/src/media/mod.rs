@@ -4,10 +4,13 @@
 //!
 //! - [`Engine::prepare_media_job`]: on the engine's worker thread, snapshots a branch head,
 //!   evaluates the frame plan at every requested time (with the server's shared measurer),
-//!   and writes `snapshot.json` ([`fin_media::jobs::JobSnapshot`]), `manifest.json`
-//!   ([`fin_media::jobs::RenderManifest`]) and, when given the job's params, `params.json`
-//!   (with the plan samples filled) into the job's `in/` directory. Resolves to
-//!   `{rev, planSamples, sources}` (the files the worker opens).
+//!   and writes `snapshot.json` ([`fin_media::jobs::JobSnapshot::for_worker`]),
+//!   `manifest.json` ([`fin_media::jobs::RenderManifest`]), `inputs.json` (the inputs it
+//!   names) and, when given the job's params, `params.json` (with the plan samples filled)
+//!   into the job's `in/` directory. Resolves to `{rev, planSamples, legacy}` (`legacy`: the
+//!   stored strings of its `legacy` assets, which only the materialiser reads).
+//! - [`materialise::materialise_media_inputs`] (#327): binds a job's inputs where they are on
+//!   this server (`in/inputs.local.json`) and answers the read grants.
 //! - `Engine::prepare_asset_job` (`asset_job.rs`, 6B-1 Task 11): the manifest of one asset,
 //!   for `media.probeDeep`.
 //! - [`commit_job_output`]: `fin_shm::commit_output` as an async call. The kind's
@@ -49,6 +52,7 @@ pub mod frames;
 mod inputs;
 pub mod listen;
 mod locate;
+pub mod materialise;
 pub mod matte_job;
 mod matte_stage;
 pub mod original_match;
@@ -83,16 +87,13 @@ struct Prepared {
     /// The rev of the snapshot written (the branch's head when it was read).
     rev: u64,
     plan_samples: Vec<PlanSample>,
-    /// Every file the manifest makes the worker open (the assets' originals and the project's
-    /// font files), as the manifest names them: the kind grants each to the worker (plan 7C
-    /// Task 7).
-    sources: Vec<String>,
+    /// The stored strings of the job's `legacy` assets, by asset id: the materialiser's, never
+    /// a job document's (#327).
+    legacy: std::collections::BTreeMap<String, String>,
 }
 
 /// The inputs of one `prepareMediaJob` call.
 struct Request {
-    /// The `Roots` JSON the assets' locations resolve under.
-    roots: String,
     branch: String,
     timeline: String,
     at: Vec<String>,
@@ -128,7 +129,6 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
             Ok::<_, Error>(p)
         })
         .transpose()?;
-    let roots = roots::parse(&req.roots).map_err(reject)?;
     let (rev, project) = with_store(store, |s| s.snapshot(&req.branch).map_err(reject))?;
     let measurer = store.fonts.manager().measurer();
     let mut plans = Vec::with_capacity(times.len());
@@ -147,42 +147,29 @@ fn prepare(store: &Shared, req: Request) -> Result<String> {
         });
         plans.push(plan);
     }
-    let manifest = inputs::build_manifest(&project, &roots, &plans, req.font_cache.as_deref());
+    let built =
+        inputs::build_manifest(&project, &plans, req.font_cache.is_some()).map_err(reject)?;
     let dir = &req.input_dir;
-    inputs::write_json(
-        dir,
-        "snapshot.json",
-        &JobSnapshot {
-            branch: req.branch.clone(),
-            rev,
-            project,
-        },
-    )
-    .map_err(reject)?;
-    inputs::write_json(dir, "manifest.json", &manifest).map_err(reject)?;
+    let snapshot = JobSnapshot::for_worker(req.branch.clone(), rev, project);
+    inputs::write_json(dir, "snapshot.json", &snapshot).map_err(reject)?;
+    inputs::write_json(dir, "manifest.json", &built.manifest).map_err(reject)?;
+    inputs::write_json(dir, "inputs.json", &built.inputs).map_err(reject)?;
     if let Some(mut p) = params {
         p.plan_samples = samples.clone();
         inputs::write_json(dir, "params.json", &p).map_err(reject)?;
     }
-    let mut sources: Vec<String> = manifest
-        .assets
-        .iter()
-        .filter_map(|a| a.original.as_ref().map(|o| o.path.clone()))
-        .chain(manifest.fonts.files.iter().map(|f| f.original.path.clone()))
-        .collect();
-    sources.sort();
-    sources.dedup();
     encode(&Prepared {
         rev,
         plan_samples: samples,
-        sources,
+        legacy: built.legacy,
     })
 }
 
 /// The optional inputs of `prepareMediaJob`.
 #[napi(object)]
 pub struct PrepareMediaOptions {
-    /// The server's font cache root, recorded in the manifest.
+    /// The server's font cache root: given, the job reads it (the manifest names the `fonts`
+    /// input; the materialiser binds it).
     pub font_cache: Option<String>,
     /// The job's `LookParams` as JSON: `params.json` is these with the plan samples filled in.
     pub params_json: Option<String>,
@@ -190,18 +177,17 @@ pub struct PrepareMediaOptions {
 
 #[napi]
 impl Engine {
-    /// Writes `snapshot.json`, `manifest.json` and (with `options.paramsJson`, the job's
-    /// `LookParams`) `params.json` into `inputDir` (the job's `in/` directory, which must
-    /// exist) for a render of `timeline` on `branch` at each time of `at` (rational seconds),
-    /// the originals found under `roots` (the `Roots` JSON, `media/roots.ts` `rootsOf`), and
-    /// resolves to `{rev, planSamples}` JSON: the rev snapshotted and the plan hash at
-    /// every time.
+    /// Writes `snapshot.json`, `manifest.json`, `inputs.json` and (with `options.paramsJson`,
+    /// the job's `LookParams`) `params.json` into `inputDir` (the job's `in/` directory, which
+    /// must exist) for a render of `timeline` on `branch` at each time of `at` (rational
+    /// seconds), and resolves to `{rev, planSamples, legacy}` JSON: the rev snapshotted, the
+    /// plan hash at every time and the stored strings of the `legacy` assets (for
+    /// `materialiseMediaInputs`, which binds the inputs).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_media_job<'e>(
         &self,
         env: &'e Env,
-        roots: String,
         branch: String,
         timeline: String,
         at: Vec<String>,
@@ -212,7 +198,6 @@ impl Engine {
         let (font_cache, params_json) =
             options.map_or((None, None), |o| (o.font_cache, o.params_json));
         let req = Request {
-            roots,
             branch,
             timeline,
             at,
@@ -222,6 +207,54 @@ impl Engine {
         };
         self.offload(env, move || prepare(&store, req))
     }
+}
+
+/// [`materialise::materialise_dir`] on the libuv pool.
+pub struct MaterialiseTask {
+    dir: PathBuf,
+    request: String,
+}
+
+impl Task for MaterialiseTask {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<String> {
+        let (dir, request) = (&self.dir, &self.request);
+        guarded(
+            || {
+                let req: materialise::LocalRequest =
+                    serde_json::from_str(request).map_err(|e| {
+                        reject(
+                            CoreError::new("INVALID_REQUEST", format!("request: {e}"))
+                                .with_details(
+                                    json!({ "field": "request", "reason": e.to_string() }),
+                                ),
+                        )
+                    })?;
+                materialise::materialise_dir(dir, req).map_err(reject)
+            },
+            || {},
+        )
+    }
+
+    fn resolve(&mut self, _env: Env, output: String) -> Result<String> {
+        Ok(output)
+    }
+}
+
+/// Binds the inputs of the media job whose `in/` directory is `inputDir` where they are on this
+/// server and writes `in/inputs.local.json` (with `request.inputs`, writes that list as
+/// `in/inputs.json` first; else binds the list `prepare` wrote). `request` is the
+/// `LocalRequest` JSON: `{inputs?, roots?, legacy?, fontCache?, cacheRoot?, libraries?}`.
+/// Resolves to `{reads, absent: [{input, reason}]}` JSON: the files and folders to grant, and
+/// the inputs bound absent. On the libuv pool.
+#[napi(catch_unwind, ts_return_type = "Promise<string>")]
+pub fn materialise_media_inputs(input_dir: String, request: String) -> AsyncTask<MaterialiseTask> {
+    AsyncTask::new(MaterialiseTask {
+        dir: input_dir.into(),
+        request,
+    })
 }
 
 /// [`fin_shm::commit_output_with`] on the libuv pool.

@@ -3,9 +3,9 @@
 // committed into the media cache.
 // - A batch of one item, the fingerprint. The source is a project asset (`prepare` writes the
 //   one-asset manifest and fails `ASSET_CHANGED` when the fingerprint moved).
-// - **From the asset's `pcm48` entry** when `pcmKey` names one the cache holds: `prepare` writes
-//   `in/pcm.json {key, dir}` (the entry's canonical directory) and grants the worker the entry's
-//   files, read only. The worker verifies the entry and reads the original instead when it is not
+// - **From the asset's `pcm48` entry** when `pcmKey` names one: `prepare` writes
+//   `in/pcm.json {key, input}` (`cache:<key>`, #327) and the materialiser binds the entry's
+//   directory (absent when it is gone) and grants the worker its files, read only. The worker verifies the entry and reads the original instead when it is not
 //   usable (evicted meanwhile, changed), so no pin is held: the bytes are the same either way.
 // - Priority `background`, `qos: background`, pool `cpu`; memory `batch`'s `min(4 GiB, 25 %)`.
 // - Identity (`dedupe`): the cache key. `crashRestarts` and `rememberPoison` as `media.pcm`: a worker
@@ -17,7 +17,7 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import type { EntryMeta, WaveParams } from "@finisher/core-types";
+import type { JobInput, WaveParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
@@ -28,6 +28,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
+import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
 export const MEDIA_WAVEFORM = "media.waveform";
 
@@ -51,40 +52,8 @@ export function waveDedupe(p: WaveParams): string {
 const invalid = (field: string, why: string): FinError =>
   finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "ask for a waveform through media.waveform");
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out: string[] = [];
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.push(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted (the worker reports it).
-    }
-  }
-  return out.sort();
-}
 
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
-/**
- * The `pcm48` entry `key` as `{dir, files}` (canonical paths of `meta.json` and the chunks), or
- * `undefined` when the cache does not hold it.
- */
-async function pcmEntry(cache: MediaCache | undefined, key: string): Promise<{ readonly dir: string; readonly files: string[] } | undefined> {
-  if (cache === undefined) return undefined;
-  try {
-    const meta = (await cache.lookup(key)) as EntryMeta | null;
-    const dir = cache.entryDir(key);
-    if (meta === null || dir == null) return undefined;
-    const real = await realpath(dir);
-    return { dir: real, files: ["meta.json", ...meta.files.map((f) => f.name)].map((n) => join(real, n)) };
-  } catch {
-    return undefined;
-  }
-}
 
 /** `media.waveform` v1. */
 export function mediaWaveformKind(deps: WaveKindDeps): KindSpec<WaveParams, unknown> {
@@ -107,29 +76,33 @@ export function mediaWaveformKind(deps: WaveKindDeps): KindSpec<WaveParams, unkn
     rememberPoison: true,
     crashRestarts: true,
     memory: BATCH_MEMORY,
-    files: (p) => [{ name: "in/manifest.json", mode: "read" as const }, ...(p.pcmKey == null ? [] : [{ name: "in/pcm.json", mode: "read" as const }]), { name: "out/", mode: "write" as const }],
+    files: (p) => [{ name: "in/manifest.json", mode: "read" as const }, ...INPUT_FILES, ...(p.pcmKey == null ? [] : [{ name: "in/pcm.json", mode: "read" as const }]), { name: "out/", mode: "write" as const }],
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
-        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; sources: ReadonlyArray<string> }>(p.projectId, p.branch ?? "main", (engine, branch, roots) =>
-          engine.prepareAssetJob(roots, branch, p.asset, join(dirs.job, "in")),
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<{ rev: number; fingerprint: string; legacy: Readonly<Record<string, string>> }>(p.projectId, p.branch ?? "main", (engine, branch, r) =>
+          ((roots = r), engine.prepareAssetJob(branch, p.asset, join(dirs.job, "in"))),
         );
         if (done.fingerprint !== p.fingerprint) {
           return yield* Effect.fail(finError("ASSET_CHANGED", `asset ${p.asset} changed since its waveform was asked for`, { asset: p.asset, reason: "fingerprint" }, "ask for the waveform again"));
         }
-        const entry = p.pcmKey == null ? undefined : yield* Effect.promise(() => pcmEntry(deps.cache(), p.pcmKey!));
+        // The source's `pcm48` entry, named (`in/pcm.json`) and bound by the materialiser: one gone
+        // since the ask is bound absent, and the worker decodes.
+        const add: JobInput[] = [];
         if (p.pcmKey != null) {
-          // An entry gone since the ask: an empty directory, which the worker does not use.
-          const ref = JSON.stringify({ key: p.pcmKey, dir: entry?.dir ?? "" });
+          const input = `cache:${p.pcmKey}`;
+          const ref = JSON.stringify({ key: p.pcmKey, input });
           yield* Effect.tryPromise({ try: () => writeFile(join(dirs.job, "in", "pcm.json"), ref, { flag: "wx", mode: 0o600 }), catch: toFinError });
+          add.push({ name: input, kind: "dir", source: { type: "cache", key: p.pcmKey, entry: "pcm48" } });
         }
-        const reads = yield* Effect.promise(() => canonical([...done.sources, ...(entry?.files ?? [])]));
-        return { extra: { rev: done.rev, reads } };
+        yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy, add, ...(deps.cache()?.root === undefined ? {} : { cacheRoot: deps.cache()!.root }) });
+        return { extra: { rev: done.rev } };
       }),
-    reads: readsOf,
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

@@ -25,7 +25,7 @@ use fin_graphics::image::{DecodedImage, ImageColour, ImageLimits, decode};
 use fin_media::Size;
 use serde_json::{Value, json};
 
-use super::open_cache::{missing, open_original_in};
+use super::open_cache::missing;
 use super::pictures::Ctx;
 
 /// The decoded images a warm worker keeps (Decision 12).
@@ -143,13 +143,14 @@ fn picture_of<'a>(
         .manifest
         .asset(asset)
         .ok_or_else(|| missing(asset, "notInManifest", None))?;
-    let o = a
-        .original
-        .as_ref()
-        .ok_or_else(|| missing(asset, "missing", None))?;
+    let o = ctx
+        .inputs
+        .file(&a.input)
+        .map_err(|_| missing(asset, "missing", None))?;
     // Opened every time, so a file gone or changed since it was cached is not drawn.
-    let file =
-        open_original_in(o, ctx.confine).map_err(|r| missing(asset, r.reason, Some(&r.message)))?;
+    let file = o
+        .open()
+        .map_err(|r| missing(asset, r.reason, Some(&r.message)))?;
     let i = match s.lookup(&a.fingerprint) {
         Some(i) => i,
         None => {
@@ -181,19 +182,19 @@ mod tests {
     use fin_graphics::image::icc;
     use fin_graphics::image::testing::{self, Meta};
     use fin_media::jobs::{
-        LayerReads, MANIFEST_VERSION, ManifestAsset, OriginalFile, RenderManifest,
+        BoundFile, InputName, LayerReads, MANIFEST_VERSION, ManifestAsset, RenderManifest,
     };
 
     use super::*;
     use crate::media::fonts::Fonts;
 
-    fn write(path: &Path, bytes: &[u8]) -> OriginalFile {
+    fn write(path: &Path, bytes: &[u8]) -> BoundFile {
         let mut f = std::fs::File::create(path).unwrap();
         f.write_all(bytes).unwrap();
         f.sync_all().unwrap();
         let m = f.metadata().unwrap();
         let ns = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
-        OriginalFile {
+        BoundFile {
             path: path.to_str().unwrap().into(),
             size: m.len(),
             mtime_ns: ns.as_nanos().to_string(),
@@ -201,21 +202,29 @@ mod tests {
         }
     }
 
-    fn asset(id: &str, fp: &str, original: Option<OriginalFile>) -> ManifestAsset {
-        ManifestAsset {
+    fn asset(
+        id: &str,
+        fp: &str,
+        original: Option<BoundFile>,
+    ) -> (ManifestAsset, Option<BoundFile>) {
+        let a = ManifestAsset {
             asset: id.into(),
             kind: AssetKind::Image,
             fingerprint: fp.into(),
-            original,
+            input: InputName::asset(id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
-        }
+        };
+        (a, original)
     }
 
-    fn with_ctx<T>(assets: Vec<ManifestAsset>, f: impl FnOnce(&Ctx<'_>) -> T) -> T {
+    fn with_ctx<T>(
+        assets: Vec<(ManifestAsset, Option<BoundFile>)>,
+        f: impl FnOnce(&Ctx<'_>) -> T,
+    ) -> T {
+        let inputs = crate::media::bound::inputs_for(&assets);
         let manifest = RenderManifest {
             version: MANIFEST_VERSION,
-            assets,
+            assets: assets.into_iter().map(|(a, _)| a).collect(),
             fonts: Default::default(),
             pcm: Default::default(),
         };
@@ -227,7 +236,7 @@ mod tests {
         let template_checks = Default::default();
         let ctx = Ctx {
             manifest: &manifest,
-            confine: None,
+            inputs: &inputs,
             fonts: &fonts,
             project: &project,
             svg_checks: &svg_checks,

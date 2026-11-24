@@ -16,7 +16,7 @@ use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
 use fin_media::jobs::{
     GpuAdapter, JobSnapshot, LayerReads, LookFrame, LookParams, LookResult, LookSkipped, LookStats,
-    MANIFEST_VERSION, RenderManifest, SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE,
+    SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE,
 };
 use serde_json::{Value, json};
 
@@ -126,17 +126,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     let dir = inputs::job_dir(ctx)?;
     let snapshot: JobSnapshot = inputs::read_json(ctx, &dir, "in/snapshot.json", SNAPSHOT_CAP)?;
-    let manifest: RenderManifest = inputs::read_json(ctx, &dir, "in/manifest.json", MANIFEST_CAP)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(JobError::new(
-            "JOB_INPUT_INVALID",
-            format!(
-                "manifest version {} (this worker reads {MANIFEST_VERSION})",
-                manifest.version
-            ),
-        )
-        .with_details(json!({ "file": "in/manifest.json", "version": manifest.version })));
-    }
+    let manifest = super::bound::manifest_and_inputs(ctx, &dir, warm)?;
     // The passing `media.svgCheck`s of the manifest's SVG assets (6D Decision 13): none
     // listed, none drawn.
     // And of its template assets (landing review of b8cbee63, S1): a template is loaded only
@@ -148,7 +138,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .unwrap_or_default(),
     };
     inputs::out_dir(ctx, &dir)?;
-    warm.fonts.set(&manifest.fonts);
+    warm.fonts.set(&manifest.fonts, warm.sources.inputs());
     warm.sources.forget_failures();
     let device_reused = warm.gpu.is_some();
     let on_reference = warm.reference;

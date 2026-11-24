@@ -265,6 +265,7 @@ impl PcmParams {
                     "name exactly one source: asset or file".into(),
                 ));
             }
+            (None, Some(f)) => f.check()?,
             _ => {}
         }
         if self.fingerprint.is_empty() || self.fingerprint.len() > 256 {

@@ -95,11 +95,12 @@ async function setup(opts: { status?: "disabled"; proxyReads?: (extra: unknown) 
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const run = <A>(f: () => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f()) as A, catch: toFinError });
   const unknown = () => Effect.fail(toFinError(new Error("unknown project")));
-  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch"> = {
+  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch" | "rootsOf"> = {
     onBranch: (id, branch, f) => (id === pid ? run(() => f(p.engine, branch, JSON.stringify(p.roots))) : unknown()),
     prepareMediaJob: (id, branch, timeline, at, inputDir, fontCache, paramsJson) =>
-      id === pid ? run(() => p.engine.prepareMediaJob(JSON.stringify(p.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })) : unknown(),
+      id === pid ? run(() => p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })) : unknown(),
     dirOf: (id) => (id === pid ? dir : undefined),
+    rootsOf: (id) => (id === pid ? p.roots : undefined),
   };
   const reqs: JobSpawnRequest[] = [];
   const deps = { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } };
@@ -315,11 +316,19 @@ describe.skipIf(process.platform === "win32")("libraryFileReads", () => {
 
 describe("a library file whose name is not UTF-8", () => {
   const b64 = (s: string | Buffer) => Buffer.from(s).toString("base64");
-  const file = { root: "/lib", rel: { components: [b64("a"), b64(Buffer.from([0x63, 0xe9, 0x2e, 0x6d, 0x70, 0x34]))] } };
+  const file = { library: "l", input: "library:l", root: "/lib", rel: { components: [b64("a"), b64(Buffer.from([0x63, 0xe9, 0x2e, 0x6d, 0x70, 0x34]))] }, expect: {} };
   const kind = (confined: boolean) =>
     mediaProxyKind({ serverData: work, projects: { onBranch: () => Effect.die("unused") } as never, cache: () => undefined, report: () => undefined, workerConfined: () => confined });
   const prepare = (confined: boolean) =>
-    Effect.runPromise(Effect.result(kind(confined).prepare!({ job: { params: { file, fingerprint: "fp", key: "k" } } } as never) as Effect.Effect<unknown, FinError>));
+    Effect.runPromise(
+      Effect.result(
+        kind(confined).prepare!({
+          job: { params: { file, fingerprint: "fp", key: "k" } },
+          // The engine's materialiser (#327): binds the library's root; grants nothing here (a name the host cannot spell).
+          materialise: () => Effect.succeed({ reads: [], absent: [] }),
+        } as never) as Effect.Effect<unknown, FinError>,
+      ),
+    );
 
   test("fails up front with INVALID_PATH and rename guidance when the worker is confined", async () => {
     expect(unnameable(file.rel)).toBe(true);
@@ -334,6 +343,6 @@ describe("a library file whose name is not UTF-8", () => {
   test("runs unconfined, where the worker opens the raw name itself", async () => {
     const r = (await prepare(false)) as { _tag: string; success?: unknown };
     expect(r._tag).toBe("Success");
-    expect(r.success).toEqual({ extra: { reads: [] } });
+    expect(r.success).toEqual({ extra: {} });
   });
 });

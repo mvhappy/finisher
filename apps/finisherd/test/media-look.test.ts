@@ -62,10 +62,11 @@ async function setup(engineOpts: Partial<JobEngineOptions> = {}): Promise<Setup>
       projectId !== p.engine.projectId
         ? Effect.fail(toFinError(new Error("unknown project")))
         : Effect.tryPromise({
-            try: async () => JSON.parse(await p.engine.prepareMediaJob(JSON.stringify(p.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })),
+            try: async () => JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, paramsJson: paramsJson ?? null })),
             catch: toFinError,
           }),
     dirOf: (projectId: string) => (projectId === p.engine.projectId ? p.dir : undefined),
+    rootsOf: (projectId: string) => (projectId === p.engine.projectId ? p.roots : undefined),
   };
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects }), ...engineOpts });
   const deps: MediaRpcDeps = {

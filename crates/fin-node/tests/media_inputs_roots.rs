@@ -11,8 +11,12 @@
 
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+mod inputs_view;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[allow(dead_code)]
+#[path = "../src/media/materialise.rs"]
+mod materialise;
 #[path = "../src/media/roots.rs"]
 mod roots;
 
@@ -22,7 +26,19 @@ use std::path::{Path, PathBuf};
 
 use fin_core::{AssetLocation, Rational};
 use fin_probe::FileMeta;
-use inputs::{build_manifest_for, manifest_original};
+use inputs_view::view;
+
+/// [`materialise::original_here`] as `(file, refusal)`.
+fn manifest_original(
+    roots: &Roots,
+    loc: &AssetLocation,
+    fp: &str,
+) -> (Option<fin_media::jobs::BoundFile>, Option<String>) {
+    match materialise::original_here(roots, loc, fp) {
+        Ok(f) => (Some(f), None),
+        Err(why) => (None, why.map(str::to_owned)),
+    }
+}
 use roots::Roots;
 
 const LIB: &str = "01jd0000000000000000000001";
@@ -197,7 +213,8 @@ fn a_render_manifest_lists_each_root_with_its_verdict() {
         p.assets.insert(a.id.clone(), a);
     }
     let ids: BTreeSet<String> = p.assets.keys().cloned().collect();
-    let m = build_manifest_for(&p, &roots, &ids, &BTreeSet::new(), None);
+    let built = inputs::build_manifest_for(&p, &ids, &BTreeSet::new(), false).unwrap();
+    let m = view(&built, &roots, None);
     let got: Vec<(&str, bool, Option<&str>)> = m
         .assets
         .iter()

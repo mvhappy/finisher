@@ -53,6 +53,7 @@ import { asError, memoryPolicy, type SvgVerdict, unchecked, verdictOf } from "./
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { type FaceSource, facesFor, facesKey, facesRefused, faceSources, sortedFaces } from "./svg-faces.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
+import { readBinding } from "../jobs/materialiser.ts";
 
 /** How long `asset.probe` waits for a check: its queue time and its own few seconds, a second
  * run after a lost staging included (one deadline, `deadline.ts`; D4). */
@@ -514,7 +515,18 @@ export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, 
       (text) => (JSON.parse(text) as { project?: { fonts?: { pins?: Record<string, object> } } }).project?.fonts?.pins,
       () => undefined,
     );
-    const resolve = (families: ReadonlyArray<string>) => faceSources(facesFor(families, pins), manifest);
+    // The manifest names its font files and the font cache; the binding places them (#327).
+    const bound = await readBinding(inDir);
+    const fonts = {
+      fonts: {
+        cache: manifest.fonts?.cacheInput == null ? null : (bound.dir(manifest.fonts.cacheInput) ?? null),
+        files: (manifest.fonts?.files ?? []).flatMap((f) => {
+          const o = bound.file(f.input);
+          return o === undefined ? [] : [{ sha256: f.sha256, original: o }];
+        }),
+      },
+    };
+    const resolve = (families: ReadonlyArray<string>) => faceSources(facesFor(families, pins), fonts);
     // Each fingerprint once, with its assets' files in order, each once: a check moves to the next
     // file when one is changed or backed off (a drifted file never starves a healthy twin), unless
     // a font file drifted (#584).
@@ -523,7 +535,8 @@ export async function writeLookSvgChecks(inDir: string, checks: Pick<SvgChecks, 
       if (a.kind !== "svg") continue;
       const paths = files.get(a.fingerprint) ?? new Set<string>();
       files.set(a.fingerprint, paths);
-      if (a.original != null) paths.add(a.original.path);
+      const original = bound.file(a.input);
+      if (original !== undefined) paths.add(original.path);
     }
     for (const [fingerprint, paths] of files) {
       const pass = await checks.lookPass(fingerprint, resolve);

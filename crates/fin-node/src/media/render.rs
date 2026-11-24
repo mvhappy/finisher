@@ -123,7 +123,7 @@ impl PrepareRenderTask {
             &read,
             &p,
             &self.input_dir,
-            self.font_cache.as_deref(),
+            self.font_cache.is_some(),
             caps.as_ref(),
             Some(&*measurer),
             self.hardware,
@@ -154,7 +154,7 @@ impl Engine {
     /// `audioPlan` filled) into `inputDir` (the job's `in/`, which must exist), the originals found
     /// under `roots` (the `Roots` JSON, `media/roots.ts` `rootsOf`), after reading the
     /// facts again at `rev`, running the preflight over them and checking them against
-    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, sources, sizeCap, qualified}` JSON. Rejects
+    /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, legacy, sizeCap, qualified}` JSON. Rejects
     /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params'), `REV_UNAVAILABLE`, the
     /// preflight's first refusal (`EXPORT_TEMPLATE_UNSUPPORTED`, `ORIGINALS_MISSING`,
     /// `ASSET_CHANGED`, `CODEC_UNAVAILABLE`, `CAPTIONS_UNMEASURED`, …), `PLAN_MISMATCH {reason:

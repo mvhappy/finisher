@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 use super::diag::{self, RunFacts};
 use super::pixels;
 use super::proxy::{Fail, entry_file, item, manifest_asset, now_ms, open_asset, write_file};
+use super::proxy_source::Refusal;
 use super::sources::micros_since;
 use super::thumbs_source::{Origin, Source};
 use super::{Warm, inputs, job_error, look, scale};
@@ -71,10 +72,11 @@ fn open(
     warm: &Warm,
 ) -> Result<(Source, Option<String>), Fail> {
     // The asset must still be this content, whichever file is read.
-    let asset = manifest_asset(ctx, dir, &p.asset, &p.fingerprint)?;
+    let (asset, bound) = manifest_asset(ctx, dir, warm, &p.asset, &p.fingerprint)?;
     let mut proxy_failed = None;
     if let Some(px) = asset.proxy(ProxyTier::Preview) {
-        match Source::proxy(px, &p.fingerprint, warm) {
+        let entry = bound.dir(&px.input).ok_or(Refusal::Missing);
+        match entry.and_then(|d| Source::proxy(px, d, &p.fingerprint, warm)) {
             Ok(s) => return Ok((s, None)),
             Err(r) => proxy_failed = Some(r.reason().to_string()),
         }

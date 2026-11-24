@@ -27,11 +27,11 @@ export interface OpenProject {
 
 const MAIN = "main";
 
-/** What `prepareMediaJob` resolves to: the rev written, the plan's BLAKE3 at each time and the files the worker opens. */
+/** What `prepareMediaJob` resolves to: the rev written, the plan's BLAKE3 at each time and the `legacy` assets' stored strings (the materialiser's, #327). */
 export interface MediaJobPrepared {
   readonly rev: number;
   readonly planSamples: ReadonlyArray<{ readonly at: string; readonly blake3: string }>;
-  readonly sources?: ReadonlyArray<string>;
+  readonly legacy?: Readonly<Record<string, string>>;
 }
 
 export interface ProjectRef {

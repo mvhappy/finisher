@@ -13,6 +13,8 @@ use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
 
+use crate::media_support::{plan_hash, worker_env};
+use crate::support::{Job, Run, bound_file, no_calls, spawn_with, write_manifest};
 use fin_audio::channels::Canonical;
 use fin_audio::loudness::{Limiter, Meter};
 use fin_audio::testing::source::MemSource;
@@ -31,15 +33,12 @@ use fin_media::backend::EncodePurpose;
 use fin_media::export::template::find;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::jobs::{
-    JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PlanSample,
-    RenderManifest, RenderParams, RenderPurpose, RenderRange, RenderResult, audio_plan_hash,
+    InputBinding, InputName, JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
+    PlanSample, RenderManifest, RenderParams, RenderPurpose, RenderRange, RenderResult,
+    audio_plan_hash,
 };
 use fin_media::testing::Yuv420;
 use fin_media::{PixelFormat, Size, VideoCodec};
-use serde_json::Value;
-
-use crate::media_support::{plan_hash, worker_env};
-use crate::support::{Job, Run, expect_of, no_calls, spawn_with};
 
 pub const KIND: &str = "media.render";
 const FILES: [&str; 3] = ["in/snapshot.json", "in/manifest.json", "out/"];
@@ -150,27 +149,17 @@ pub fn asset_id(p: &Project, path: &Path) -> String {
     a.unwrap().id.clone()
 }
 
-/// The render manifest over every asset of `p`, each with its original and no proxy.
+/// The render manifest over every asset of `p`, each read from its original and no proxy.
 pub fn manifest(p: &Project) -> RenderManifest {
     let assets = p
         .assets
         .values()
-        .map(|a| {
-            let path = Path::new(&a.location.path);
-            let e = serde_json::to_value(expect_of(path)).unwrap();
-            ManifestAsset {
-                asset: a.id.clone(),
-                kind: fin_core::AssetKind::Media,
-                fingerprint: a.fingerprint.clone(),
-                original: Some(OriginalFile {
-                    path: a.location.path.clone(),
-                    size: e["size"].as_u64().unwrap(),
-                    mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                    file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-                }),
-                proxies: Vec::new(),
-                refused: None,
-            }
+        .map(|a| ManifestAsset {
+            asset: a.id.clone(),
+            kind: fin_core::AssetKind::Media,
+            fingerprint: a.fingerprint.clone(),
+            input: InputName::asset(&a.id).unwrap(),
+            proxies: Vec::new(),
         })
         .collect();
     RenderManifest {
@@ -179,6 +168,18 @@ pub fn manifest(p: &Project) -> RenderManifest {
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     }
+}
+
+/// Every asset of `p` bound to the file its (legacy, absolute) location names.
+pub fn binding(p: &Project) -> InputBinding {
+    let mut b = InputBinding::new();
+    for a in p.assets.values() {
+        b.inputs.insert(
+            InputName::asset(&a.id).unwrap(),
+            bound_file(Path::new(&a.location.path)),
+        );
+    }
+    b
 }
 
 /// The timeline's rate and end.
@@ -241,10 +242,7 @@ pub fn job(p: &Project) -> Job {
     };
     let write = |name: &str, v: Vec<u8>| std::fs::write(job.path(name), v).unwrap();
     write("in/snapshot.json", serde_json::to_vec(&snapshot).unwrap());
-    write(
-        "in/manifest.json",
-        serde_json::to_vec(&manifest(p)).unwrap(),
-    );
+    write_manifest(&job, &manifest(p), &binding(p));
     job
 }
 

@@ -64,6 +64,7 @@ import { LOOK_CHECKS_QUEUED, makeLookCheckQueue } from "./look-check-queue.ts";
 import type { CheckEngine } from "./svg-check.ts";
 import { memoryPolicy } from "./svg-check-verdict.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
+import { readBinding } from "../jobs/materialiser.ts";
 
 /**
  * How long a probe or a commit waits for its checks, as one deadline over every run (a second
@@ -466,13 +467,18 @@ export async function writeLookTemplateChecks(inDir: string, checks: Pick<Templa
   const listed: TemplateChecked[] = [];
   if (checks !== undefined) {
     const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;
+    // The manifest names each original; the binding places it (#327).
+    const bound = await readBinding(inDir);
     const seen = new Set<string>();
     for (const a of manifest.assets) {
       if (a.kind !== "lottieTemplate" || seen.has(a.fingerprint)) continue;
       seen.add(a.fingerprint);
       const pass = await checks.passing(a.fingerprint);
       if (pass !== undefined) listed.push(pass);
-      else if (a.original != null) void checks.ensure(a.fingerprint, a.original.path);
+      else {
+        const original = bound.file(a.input);
+        if (original !== undefined) void checks.ensure(a.fingerprint, original.path);
+      }
     }
   }
   const file: TemplateChecksFile = { version: 1, checks: listed };

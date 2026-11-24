@@ -21,13 +21,13 @@ use fin_core::{
 use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::jobs::{
-    JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
-    OriginalFile, PlanSample, RenderManifest, SVG_CHECKS_VERSION, SvgChecked, SvgChecks, SvgFace,
+    InputName, JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
+    PlanSample, RenderManifest, SVG_CHECKS_VERSION, SvgChecked, SvgChecks, SvgFace,
     SvgFacesRefused,
 };
 use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
 use serde_json::Value;
-use support::{Job, expect_of, no_calls, spawn_with};
+use support::{Job, binding, bound_dir, bound_file, no_calls, spawn_with, write_manifest};
 
 const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32">
   <defs><linearGradient id="g"><stop offset="0" stop-color="#ff8000"/><stop offset="1" stop-color="#0040ff"/></linearGradient></defs>
@@ -164,33 +164,32 @@ impl Svg {
             serde_json::to_vec(&snapshot).unwrap(),
         )
         .unwrap();
-        let e = serde_json::to_value(expect_of(&self.path())).unwrap();
         let manifest = RenderManifest {
             version: MANIFEST_VERSION,
             assets: vec![ManifestAsset {
                 asset: self.asset.clone(),
                 kind: AssetKind::Svg,
                 fingerprint: "fp-svg".into(),
-                original: Some(OriginalFile {
-                    path: self.path().to_str().unwrap().into(),
-                    size: e["size"].as_u64().unwrap(),
-                    mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                    file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-                }),
-                refused: None,
+                input: InputName::asset(&self.asset).unwrap(),
                 proxies: Vec::new(),
             }],
             fonts: ManifestFonts {
-                cache: Some(self.dir.path().join("fonts").to_str().unwrap().into()),
+                cache_input: Some(InputName::fonts()),
                 files: Vec::new(),
             },
             pcm: Default::default(),
         };
-        std::fs::write(
-            job.path("in/manifest.json"),
-            serde_json::to_vec(&manifest).unwrap(),
-        )
-        .unwrap();
+        let b = binding([
+            (
+                InputName::asset(&self.asset).unwrap(),
+                bound_file(&self.path()),
+            ),
+            (
+                InputName::fonts(),
+                bound_dir(&self.dir.path().join("fonts")),
+            ),
+        ]);
+        write_manifest(&job, &manifest, &b);
         self.checked(&job, Some(&std::fs::read(self.path()).unwrap()));
         job
     }

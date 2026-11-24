@@ -26,27 +26,17 @@ use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::frames::index_bin;
 use fin_media::frames::{FEED_FILE, INDEX_FILE, chunk_name, sample_count};
 use fin_media::jobs::{
-    FeedFormat, FeedGpu, FeedMeta, FramesParams, FramesSample, FramesSource, MANIFEST_VERSION,
-    ManifestAsset, ManifestFonts, OriginalFile, RenderManifest, frames_key,
+    Bound, FeedFormat, FeedGpu, FeedMeta, FramesParams, FramesSample, FramesSource, InputName,
+    MANIFEST_VERSION, ManifestAsset, ManifestFonts, RenderManifest, frames_key,
 };
 use fin_media::testing::{Rect, read_id_rgba, read_id_y};
 use fin_media::{ColourTags, Rotation, SampleTable, Size, frame_at};
 use media_support::{av1_decoder, gpu_or_skip, worker_env};
 use serde_json::{Value, json};
-use support::{End, Ev, Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{End, Ev, Job, Proc, Run, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 fn r(n: i64, d: i64) -> Rational {
     Rational::new(n, d).unwrap()
-}
-
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
 }
 
 struct Clip {
@@ -67,30 +57,34 @@ fn clip(frames: u32, size: Size) -> Clip {
     Clip { _dir: dir, path }
 }
 
-/// The manifest naming asset `a1` (fingerprint `fp`) at `path`, or with no file.
-fn manifest(fp: &str, path: Option<&Path>) -> RenderManifest {
+/// The manifest naming asset `a1` (fingerprint `fp`).
+fn manifest(fp: &str) -> RenderManifest {
     RenderManifest {
         version: MANIFEST_VERSION,
         assets: vec![ManifestAsset {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: path.map(original),
+            input: InputName::asset("a1").unwrap(),
             proxies: vec![],
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     }
 }
 
-fn write_manifest(job: &Job, m: &RenderManifest) {
-    std::fs::write(job.path("in/manifest.json"), serde_json::to_vec(m).unwrap()).unwrap();
+/// Writes the manifest of [`manifest`] and binds `a1` to `path` (absent without one).
+fn write_job(job: &Job, fp: &str, path: Option<&Path>) {
+    let b = binding([(
+        InputName::asset("a1").unwrap(),
+        path.map_or(Bound::absent(None), bound_file),
+    )]);
+    write_manifest(job, &manifest(fp), &b);
 }
 
 fn job_for(fp: &str, path: Option<&Path>) -> Job {
     let job = Job::new();
-    write_manifest(&job, &manifest(fp, path));
+    write_job(&job, fp, path);
     job
 }
 
@@ -663,7 +657,7 @@ mod landlock {
         );
         // Granted its source: the feed is made, the same bytes as unconfined.
         let job = server_job(&srv);
-        write_manifest(&job, &manifest("fp", Some(&c.path)));
+        write_job(&job, "fp", Some(&c.path));
         let run = go_with(
             &job,
             &p,
@@ -684,7 +678,7 @@ mod landlock {
         let other = c.path.with_file_name("other.mp4");
         std::fs::copy(&c.path, &other).unwrap();
         let job = server_job(&srv);
-        write_manifest(&job, &manifest("fp", Some(&c.path)));
+        write_job(&job, "fp", Some(&c.path));
         let run = go_with(&job, &p, &[confinement(&srv, &job, &[other])]);
         assert_eq!(failed(&run)[0].1, "ORIGINALS_MISSING", "{:?}", run.events);
         assert!(!entry(&job, &p.key).join(META_FILE).exists());

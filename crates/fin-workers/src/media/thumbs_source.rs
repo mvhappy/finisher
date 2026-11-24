@@ -99,8 +99,13 @@ impl Source {
     }
 
     /// The listed proxy entry `proxy` of the content `fingerprint` (module docs).
-    pub fn proxy(proxy: &ManifestProxy, fingerprint: &str, warm: &Warm) -> Result<Source, Refusal> {
-        let o = proxy_source::open(proxy, fingerprint, &warm.backends)?;
+    pub fn proxy(
+        proxy: &ManifestProxy,
+        dir: &std::path::Path,
+        fingerprint: &str,
+        warm: &Warm,
+    ) -> Result<Source, Refusal> {
+        let o = proxy_source::open(dir, proxy, fingerprint, &warm.backends)?;
         if o.meta.render_version != RENDER_VERSION {
             return Err(Refusal::Invalid);
         }

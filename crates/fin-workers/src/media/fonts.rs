@@ -1,7 +1,8 @@
 //! The worker's measurer (plan 6A Decision 3): the same `fin-text` measurer `fin-node` uses,
 //! over the server's font cache opened read-only, then the project's font asset files the
-//! manifest lists (opened through the no-follow opener and kept only when their SHA-256 is the
-//! one their asset pins). The measurer and its font systems (keyed by the faces' SHA-256) stay
+//! manifest names (inputs the job's binding places, opened through the no-follow opener and kept
+//! only when their SHA-256 is the one their asset pins; several assets may pin one SHA, and each
+//! is tried in order). The measurer and its font systems (keyed by the faces' SHA-256) stay
 //! across jobs; each job replaces the sources.
 //!
 //! The font cache is read through `fin-library`'s no-follow opener too (plan 6B-1 Task 18, spec
@@ -26,15 +27,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fin_fonts::{MAX_FILE_SIZE, is_sha256, sha256_hex};
 use fin_library::{Expect, RawRel};
-use fin_media::jobs::{ManifestFonts, OriginalFile};
+use fin_media::jobs::ManifestFonts;
 use fin_text::FontBytes;
 
-use super::open_cache::open_original;
+use super::bound::{FileInput, Inputs};
 
 #[derive(Default)]
 struct Sources {
     cache: Option<PathBuf>,
-    files: HashMap<String, Vec<OriginalFile>>,
+    files: HashMap<String, Vec<FileInput>>,
 }
 
 /// The most font bytes [`Provider`] keeps between reads.
@@ -248,12 +249,12 @@ fn from_cache(dir: &Path, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
     )
 }
 
-/// A font asset's file `o`, through the no-follow opener (checked against its recorded facts).
-fn from_file(o: &OriginalFile, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
-    if o.size > MAX_FILE_SIZE {
+/// A font asset's file `o`, through the no-follow opener (checked against its bound facts).
+fn from_file(o: &FileInput, sha256: &str) -> Option<(Arc<[u8]>, Stamp)> {
+    if o.facts.size > MAX_FILE_SIZE {
         return None;
     }
-    read_checked(open_original(o).ok()?, sha256)
+    read_checked(o.open().ok()?, sha256)
 }
 
 impl Provider {
@@ -293,7 +294,7 @@ impl Provider {
             .or_else(|| {
                 files
                     .iter()
-                    .find_map(|o| from_file(o, sha256).map(|b| (PathBuf::from(&o.path), b)))
+                    .find_map(|o| from_file(o, sha256).map(|b| (PathBuf::from(o.path()), b)))
             })?;
         Some(Fetched {
             job,
@@ -350,20 +351,28 @@ impl Fonts {
         }
     }
 
-    /// Takes the job's font sources, keeping nothing read from the last ones (one lock).
-    pub fn set(&self, fonts: &ManifestFonts) {
+    /// Takes the job's font sources, where `inputs` binds them, keeping nothing read from the
+    /// last ones (one lock). An input not here is left out (its faces are unmeasured).
+    pub fn set(&self, fonts: &ManifestFonts, inputs: &Inputs) {
         let mut m = lock(&self.provider.memo);
         m.job += 1;
         m.kept.clear();
         m.held = 0;
-        m.sources.cache = fonts.cache.as_ref().map(PathBuf::from);
+        m.sources.cache = fonts
+            .cache_input
+            .as_ref()
+            .and_then(|n| inputs.dir(n))
+            .map(Path::to_path_buf);
         m.sources.files.clear();
         for f in &fonts.files {
+            let Ok(file) = inputs.file(&f.input) else {
+                continue;
+            };
             m.sources
                 .files
                 .entry(f.sha256.clone())
                 .or_default()
-                .push(f.original.clone());
+                .push(file.clone());
         }
     }
 

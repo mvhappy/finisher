@@ -2543,6 +2543,116 @@
         }
       ]
     },
+    "Bound": {
+      "description": "Where one input is, here.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BoundFile"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "present",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "A file, with what it looked like when it was bound."
+        },
+        {
+          "description": "A directory.",
+          "properties": {
+            "dir": {
+              "type": "string"
+            },
+            "type": {
+              "const": "presentDir",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "dir"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A library's file: its canonical root, and the facts `fin-library`'s opener checks for the\nfile the job names below it.",
+          "properties": {
+            "expect": {
+              "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`."
+            },
+            "hydrate": {
+              "default": false,
+              "description": "The library hydrates cloud-only files when read.",
+              "type": "boolean"
+            },
+            "root": {
+              "type": "string"
+            },
+            "type": {
+              "const": "libraryFile",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "root",
+            "expect"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not here: missing, or refused by the host (`reason`: `escapes`, `link`, `changed`,\n`cloudOnly`, `unmapped`, `io`; absent: not found).",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "const": "absent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BoundFile": {
+      "description": "A file a worker opens, with what it looked like when it was bound.\n\n`path` may be absolute anywhere on the machine (a `legacy` asset's stored path) and the\ndirectories above the file may be links: **by design** only the file itself is opened\nno-follow and checked against these facts. The binding is the host's, written from the\nproject's own model, never from anything a worker or a client sent in the job; `--replay`\nnever trusts it (it binds from the job directory). The worker opens it through\n`fin-library`'s no-follow opener, which refuses it once its size, mtime or file id changed\n(`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are encoded as\n`fin-library`'s `Expect` encodes them (a decimal string; standard base64).",
+      "properties": {
+        "fileId": {
+          "type": "string"
+        },
+        "mtimeNs": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute.",
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "mtimeNs"
+      ],
+      "type": "object"
+    },
     "BranchCreated": {
       "additionalProperties": false,
       "description": "The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and\nits `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a\nretry of a committed create answers with that create, `dry_run` false).",
@@ -2716,6 +2826,14 @@
         "sinceMs"
       ],
       "type": "object"
+    },
+    "CacheEntry": {
+      "description": "A media-cache entry's recipe family.",
+      "enum": [
+        "proxy",
+        "pcm48"
+      ],
+      "type": "string"
     },
     "CacheGcResult": {
       "description": "What one `gc` (or eviction pass) did.",
@@ -7614,10 +7732,10 @@
       "type": "object"
     },
     "FontFileRef": {
-      "description": "A project font asset's file and the SHA-256 its asset pins.",
+      "description": "A project font asset's file (`font:<assetId>`) and the SHA-256 its asset pins. Several assets\nmay pin one SHA: each is listed, and the worker tries them in order.",
       "properties": {
-        "original": {
-          "$ref": "#/$defs/OriginalFile"
+        "input": {
+          "$ref": "#/$defs/InputName"
         },
         "sha256": {
           "type": "string"
@@ -7625,7 +7743,7 @@
       },
       "required": [
         "sha256",
-        "original"
+        "input"
       ],
       "type": "object"
     },
@@ -9842,6 +9960,168 @@
       ],
       "type": "object"
     },
+    "InputBinding": {
+      "description": "`in/inputs.local.json` (module docs): each name's place where the worker runs.",
+      "properties": {
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Bound"
+          },
+          "type": "object"
+        },
+        "version": {
+          "description": "[`BINDING_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "inputs"
+      ],
+      "type": "object"
+    },
+    "InputIdentity": {
+      "description": "What a file input must be.",
+      "properties": {
+        "contentHash": {
+          "description": "The whole file's BLAKE3 (`blake3:<hex>`), once the asset is hashed (schema 9).",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The asset's fingerprint in the model.",
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "InputKind": {
+      "description": "A file or a directory.",
+      "enum": [
+        "file",
+        "dir"
+      ],
+      "type": "string"
+    },
+    "InputName": {
+      "description": "An input's name: `<scheme>:<id>`, or `fonts` (module docs). The id is non-empty and holds no\n`/`, `\\`, NUL or control character (the path rules `fin-jobs` states for plugin handles);\nthe whole name is at most [`INPUT_NAME_MAX`] bytes.",
+      "type": "string"
+    },
+    "InputSource": {
+      "description": "Where the server takes an input from. An asset's location is given for the `project`,\n`library` and `folder` roots; a `legacy` asset says only `legacy` (its stored schema-8 string,\noften absolute, stays in the host's model, which the host looks up).",
+      "oneOf": [
+        {
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "legacy": {
+              "type": "boolean"
+            },
+            "location": {
+              "$ref": "#/$defs/AssetLocation"
+            },
+            "type": {
+              "const": "asset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "asset"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "legacy": {
+              "type": "boolean"
+            },
+            "location": {
+              "$ref": "#/$defs/AssetLocation"
+            },
+            "sha256": {
+              "description": "The SHA-256 the font asset pins.",
+              "type": "string"
+            },
+            "type": {
+              "const": "font",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "asset",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry": {
+              "$ref": "#/$defs/CacheEntry"
+            },
+            "key": {
+              "type": "string"
+            },
+            "type": {
+              "const": "cache",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "entry"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "library": {
+              "type": "string"
+            },
+            "rel": {
+              "description": "`fin-library`'s `RawRel`: `{components: [<base64>]}`."
+            },
+            "type": {
+              "const": "library",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "library",
+            "rel"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "fonts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "InsertMode": {
       "description": "How an insert makes room (plan 4C Decision 18): `ripple` moves every later item on the\ntrack by the item's duration; `overwrite` takes the range over, removing the items inside it\nand trimming the ones overlapping its ends (an item strictly containing it is\n`OVERWRITE_SPLITS_ITEM`: split it first, `compose::overwrite`), and moves nothing else.",
       "enum": [
@@ -11523,6 +11803,57 @@
           "type": "integer"
         }
       },
+      "type": "object"
+    },
+    "JobInput": {
+      "description": "One input of a job.",
+      "properties": {
+        "identity": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputIdentity"
+            }
+          ],
+          "description": "What the file must be, for the two file sources."
+        },
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        },
+        "name": {
+          "$ref": "#/$defs/InputName"
+        },
+        "source": {
+          "$ref": "#/$defs/InputSource"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source"
+      ],
+      "type": "object"
+    },
+    "JobInputs": {
+      "description": "`in/inputs.json` (module docs).",
+      "properties": {
+        "inputs": {
+          "description": "Once each, in name order.",
+          "items": {
+            "$ref": "#/$defs/JobInput"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "[`INPUTS_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "inputs"
+      ],
       "type": "object"
     },
     "JobMedia": {
@@ -14272,19 +14603,16 @@
         "fingerprint": {
           "type": "string"
         },
-        "kind": {
-          "$ref": "#/$defs/AssetKind"
-        },
-        "original": {
-          "anyOf": [
+        "input": {
+          "allOf": [
             {
-              "$ref": "#/$defs/OriginalFile"
-            },
-            {
-              "type": "null"
+              "$ref": "#/$defs/InputName"
             }
           ],
-          "description": "The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it\nis missing or may not be granted."
+          "description": "The original (`asset:<id>`). The binding says where it is, or why it is absent (6A's\nrefusals: `escapes`, `link`, `changed`, … which the worker's `ORIGINALS_MISSING {reason}`\nsays; none: `notFound`)."
+        },
+        "kind": {
+          "$ref": "#/$defs/AssetKind"
         },
         "proxies": {
           "description": "The proxies the media cache holds for this asset's fingerprint when the manifest was\nwritten (spec §4.2 \"from 6B\"; plan 6B-1 Task 16), pinned for the job's life by the host.\nA layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that\ndoes not ask for originals; [`ManifestAsset::proxy_for`]).",
@@ -14292,25 +14620,26 @@
             "$ref": "#/$defs/ManifestProxy"
           },
           "type": "array"
-        },
-        "refused": {
-          "description": "Why `original` is `null` when the host refused it rather than found nothing there: 6A's\nreason (`escapes`: a stored relative path that leaves the project folder, never granted\nto a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.",
-          "type": "string"
         }
       },
       "required": [
         "asset",
         "kind",
-        "fingerprint"
+        "fingerprint",
+        "input"
       ],
       "type": "object"
     },
     "ManifestFonts": {
       "description": "Font bytes for captions (plan 6A Decision 3): the server's font cache, read-only, then the\nproject's font asset files by SHA-256.",
       "properties": {
-        "cache": {
-          "description": "`<server-data>/fonts`.",
-          "type": "string"
+        "cacheInput": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "`<server-data>/fonts` (`fonts`)."
         },
         "files": {
           "default": [],
@@ -14325,9 +14654,13 @@
     "ManifestPcm": {
       "description": "One `pcm48` entry of the media cache (`cache/media/<key[0..2]>/<key>/`): `meta.json` and its\nchunks (plan 6C Decision 7). The worker reads it through `audio_src::CachedSource`, which\nrecomputes the key from `meta.json` and checks every chunk's size and BLAKE3.",
       "properties": {
-        "dir": {
-          "description": "The entry's directory on this machine, absolute.",
-          "type": "string"
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "The entry's directory (`cache:<key>`)."
         },
         "key": {
           "description": "The entry's cache key.",
@@ -14336,7 +14669,7 @@
       },
       "required": [
         "key",
-        "dir"
+        "input"
       ],
       "type": "object"
     },
@@ -14346,9 +14679,13 @@
         "codec": {
           "$ref": "#/$defs/ProxyCodec"
         },
-        "dir": {
-          "description": "The entry's directory on this machine, absolute.",
-          "type": "string"
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "The entry's directory (`cache:<key>`)."
         },
         "key": {
           "description": "The entry's cache key.",
@@ -14361,7 +14698,7 @@
       "required": [
         "tier",
         "key",
-        "dir",
+        "input",
         "codec"
       ],
       "type": "object"
@@ -16716,32 +17053,6 @@
       ],
       "type": "object"
     },
-    "OriginalFile": {
-      "description": "A file a worker opens, with what it looked like when the manifest was written.\n\n`path` may be absolute anywhere on the machine (the model stores the path the user gave:\nplan 6A Decision 5) and the directories above the file may be links: **by design** only the\nfile itself is opened no-follow and checked against these facts. The manifest is the host's,\nwritten from the project's own model, never from anything a worker or a client sent in the\njob; `--replay` of a directory that is not the caller's own is the exception, and confines\noriginals to the directory (`--originals-anywhere` lifts that). The worker\nopens it through `fin-library`'s no-follow opener, which refuses it once its size, mtime or\nfile id changed (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are\nencoded as `fin-library`'s `Expect` encodes them (a decimal string; standard base64).",
-      "properties": {
-        "fileId": {
-          "type": "string"
-        },
-        "mtimeNs": {
-          "type": "string"
-        },
-        "path": {
-          "description": "Absolute.",
-          "type": "string"
-        },
-        "size": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "path",
-        "size",
-        "mtimeNs"
-      ],
-      "type": "object"
-    },
     "OriginalState": {
       "description": "The state of an asset's original file, as the worker's opener would find it.",
       "oneOf": [
@@ -17557,6 +17868,23 @@
           "type": "string"
         }
       ]
+    },
+    "PcmRef": {
+      "additionalProperties": false,
+      "description": "`in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding\nplaces. Written when the host found the entry when the job was asked for; an entry gone since\nis bound absent (the worker decodes).",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/InputName"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "input"
+      ],
+      "type": "object"
     },
     "PcmResult": {
       "additionalProperties": false,
@@ -20664,7 +20992,7 @@
     },
     "ProxyLibraryFile": {
       "additionalProperties": false,
-      "description": "A library file the `proxy540` stage hands the worker (5D Decision 39): the library's\ncanonical root, the file's raw chain below it and the `Expect` the opener checks, in\n`fin-library`'s wire forms (`RawRel`, `Expect`), which the worker decodes.",
+      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds\nfrom its registry and catalogue (the worker reads the binding's).",
       "properties": {
         "expect": {
           "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`."
@@ -20674,6 +21002,14 @@
           "description": "The library hydrates cloud-only files when read.",
           "type": "boolean"
         },
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "`library:<library>`."
+        },
         "library": {
           "type": "string"
         },
@@ -20681,13 +21017,13 @@
           "description": "`fin-library`'s `RawRel`: `{components: [<base64>]}`."
         },
         "root": {
-          "description": "The library's canonical root (absolute).",
+          "description": "The library's canonical root (absolute). Host only: the materialiser binds it, and the\nworker's params never carry it (`workerParams`, #327).",
           "type": "string"
         }
       },
       "required": [
         "library",
-        "root",
+        "input",
         "rel",
         "expect"
       ],
@@ -27685,7 +28021,7 @@
           "type": "string"
         },
         "pcmKey": {
-          "description": "The source's `pcm48` entry the host found (its directory is in `in/pcm.json`).",
+          "description": "The source's `pcm48` entry the host found (its input is in `in/pcm.json`).",
           "type": "string"
         },
         "projectId": {

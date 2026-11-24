@@ -63,7 +63,7 @@ use fin_media::jobs::{ManifestAsset, RenderManifest, TemplateChecked};
 use serde::Serialize;
 use serde_json::json;
 
-use super::open_cache::{missing, open_original_in};
+use super::open_cache::missing;
 use super::pictures::Ctx;
 
 /// The most frame bytes kept (least recently used out first; the newest always stays).
@@ -162,14 +162,15 @@ fn read(
     check: &TemplateChecked,
     ctx: &Ctx<'_>,
 ) -> Result<Vec<u8>, LayerIssue> {
-    let o = asset
-        .original
-        .as_ref()
-        .ok_or_else(|| missing(&asset.asset, "missing", None))?;
-    if o.size > READ_LIMIT {
-        return Err(limit(o.size));
+    let o = ctx
+        .inputs
+        .file(&asset.input)
+        .map_err(|_| missing(&asset.asset, "missing", None))?;
+    if o.facts.size > READ_LIMIT {
+        return Err(limit(o.facts.size));
     }
-    let f = open_original_in(o, ctx.confine)
+    let f = o
+        .open()
         .map_err(|r| missing(&asset.asset, r.reason, Some(&r.message)))?;
     let mut bytes = Vec::new();
     f.take(READ_LIMIT + 1)
@@ -179,7 +180,7 @@ fn read(
         return Err(unchecked(asset, "otherBytes"));
     }
     let size = bytes.len() as u64;
-    fin_probe::lottie::read_animation(&mut Cursor::new(bytes), size, Path::new(&o.path))
+    fin_probe::lottie::read_animation(&mut Cursor::new(bytes), size, Path::new(o.path()))
         .map_err(issue)
 }
 
@@ -244,12 +245,13 @@ fn image_file(id: &str, max: u64, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> 
         .asset(id)
         .filter(|a| a.kind == AssetKind::Image)
         .ok_or_else(|| missing(id, "notInManifest", None))?;
-    let o = a
-        .original
-        .as_ref()
-        .ok_or_else(|| missing(id, "missing", None))?;
-    let f =
-        open_original_in(o, ctx.confine).map_err(|r| missing(id, r.reason, Some(&r.message)))?;
+    let o = ctx
+        .inputs
+        .file(&a.input)
+        .map_err(|_| missing(id, "missing", None))?;
+    let f = o
+        .open()
+        .map_err(|r| missing(id, r.reason, Some(&r.message)))?;
     let mut bytes = Vec::new();
     f.take(max.saturating_add(1))
         .read_to_end(&mut bytes)

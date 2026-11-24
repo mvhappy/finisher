@@ -18,23 +18,25 @@
 //!    output, `N − 1`: the one definition, which the worker requires), each at
 //!    `frame_time(n) = from + n / rate`, so every sample is on the frame grid; and hashes the
 //!    audio plan of the whole range (`audio_plan_hash`);
-//! 4. only then writes `snapshot.json` (the project at the rev), `manifest.json` and
-//!    `params.json` (the params with `planSamples` and `audioPlan` filled) into the job's `in/`:
-//!    a refused prepare writes nothing.
+//! 4. only then writes `snapshot.json` (the project at the rev, `legacy` paths blanked),
+//!    `manifest.json`, `inputs.json` and `params.json` (the params with `planSamples` and
+//!    `audioPlan` filled) into the job's `in/`: a refused prepare writes nothing. An original
+//!    that is not here (`materialise::original_here` under the request's roots) fails it
+//!    `ORIGINALS_MISSING` first; the kind's materialiser binds the inputs after (#327).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::layout::TextMeasurer;
-use fin_core::{CoreError, Project, Rational};
+use fin_core::{CoreError, Rational};
 use fin_media::Size;
 use fin_media::export::facts::RenderFacts;
 use fin_media::export::fit;
 use fin_media::export::preflight::{self, DestinationFact, PreflightFacts};
 use fin_media::jobs::{
-    ExportFile, MediaCapabilities, PlanSample, QualifiedEncoder, RenderParams, RenderRange,
-    audio_plan_hash,
+    ExportFile, JobSnapshot, MediaCapabilities, PlanSample, QualifiedEncoder, RenderParams,
+    RenderRange, audio_plan_hash,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -51,9 +53,9 @@ pub struct Prepared {
     pub plan_samples: Vec<PlanSample>,
     /// The audio plan's hash over the range.
     pub audio_plan: String,
-    /// The files the worker opens (the originals and the font files the manifest names), for
-    /// its read grants: never a cache path.
-    pub sources: Vec<String>,
+    /// The stored strings of the `legacy` assets, by asset id, for the materialiser (which
+    /// binds the inputs and answers the read grants: never a cache path).
+    pub legacy: BTreeMap<String, String>,
     /// The largest file the export may be (Decision 16, `export::preflight::size_cap` over the
     /// template's bitrate at the output size, the range's frames and rate): the commit's cap.
     pub size_cap: u64,
@@ -105,15 +107,6 @@ fn size_cap_of(params: &RenderParams, f: &RenderFacts) -> Result<u64, CoreError>
     let out = fit::output_size(t, res)?;
     let bps = u64::from(fit::bitrate(t, out, f.range.rate)) + u64::from(t.audio.bitrate);
     Ok(preflight::size_cap(bps, f.range.frames, f.range.rate))
-}
-
-/// `snapshot.json` as `fin_media::jobs::JobSnapshot` reads it, over a borrowed project.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Snapshot<'a> {
-    branch: &'a str,
-    rev: u64,
-    project: &'a Project,
 }
 
 fn params_invalid(field: &str, message: String) -> CoreError {
@@ -193,15 +186,15 @@ pub fn agrees(
 }
 
 /// The job's inputs for `params` over `r` (the project at `params.rev`), written into
-/// `input_dir` (the job's `in/`, which must exist); see the module doc. `font_cache` is the
-/// server's font cache root, named in the manifest; `m` the server's measurer; `hardware`
+/// `input_dir` (the job's `in/`, which must exist); see the module doc. `font_cache`: the job
+/// reads the server's font cache (its manifest names it); `m` the server's measurer; `hardware`
 /// whether the job holds an `hwenc` slot (without one the plan keeps no hardware encoder, or
 /// [`no_hwenc_slot`] when nothing else serves the template).
 pub fn prepare(
     r: &Read,
     params: &RenderParams,
     input_dir: &Path,
-    font_cache: Option<&Path>,
+    font_cache: bool,
     caps: Option<&MediaCapabilities>,
     m: Option<&dyn TextMeasurer>,
     hardware: bool,
@@ -285,19 +278,17 @@ pub fn prepare(
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
     let audio_plan = audio_plan_hash(&eval_audio(&r.project, timeline, from, to)?);
-    let manifest = inputs::build_manifest_for(
-        &r.project,
-        &r.roots,
-        &f.refs.assets,
-        &f.refs.fonts,
-        font_cache,
-    );
+    let built = inputs::build_manifest_for(&r.project, &f.refs.assets, &f.refs.fonts, font_cache)?;
     // An original that went between its facts and the manifest's stat fails here, not in the
     // worker.
-    let gone: Vec<_> = manifest
+    let gone: Vec<_> = built
+        .manifest
         .assets
         .iter()
-        .filter(|a| a.original.is_none())
+        .filter(|a| {
+            let loc = &r.project.assets[&a.asset].location;
+            super::materialise::original_here(&r.roots, loc, &a.fingerprint).is_err()
+        })
         .map(|a| json!({ "asset": a.asset, "reason": "missing" }))
         .collect();
     if !gone.is_empty() {
@@ -317,19 +308,16 @@ pub fn prepare(
     }
     out.qualified = qualified.clone();
     out.software = software.clone();
-    let snapshot = Snapshot {
-        branch: &r.branch,
-        rev: r.rev,
-        project: &r.project,
-    };
+    let snapshot = JobSnapshot::for_worker(r.branch.clone(), r.rev, r.project.clone());
     inputs::write_json(input_dir, "snapshot.json", &snapshot)?;
-    inputs::write_json(input_dir, "manifest.json", &manifest)?;
+    inputs::write_json(input_dir, "manifest.json", &built.manifest)?;
+    inputs::write_json(input_dir, "inputs.json", &built.inputs)?;
     inputs::write_json(input_dir, "params.json", &out)?;
     Ok(Prepared {
         rev: r.rev,
         plan_samples,
         audio_plan,
-        sources: inputs::source_files(&manifest),
+        legacy: built.legacy,
         size_cap,
         qualified,
         software,

@@ -12,8 +12,12 @@
 mod facts;
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+mod inputs_view;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[allow(dead_code)]
+#[path = "../src/media/materialise.rs"]
+mod materialise;
 #[path = "../src/media/render_inputs.rs"]
 mod render_inputs;
 #[path = "../src/media/roots.rs"]
@@ -203,7 +207,7 @@ fn job_in(tmp: &TempDir) -> PathBuf {
 }
 
 fn run(r: &Read, p: &RenderParams, dir: &Path) -> Result<Prepared, fin_core::CoreError> {
-    prepare(r, p, dir, None, None, Some(&FakeMeasurer::default()), true)
+    prepare(r, p, dir, false, None, Some(&FakeMeasurer::default()), true)
 }
 
 fn json_of(dir: &Path, name: &str) -> Value {
@@ -435,7 +439,16 @@ fn render_manifest_has_no_proxies() {
     assert_eq!(m.assets.len(), 1);
     assert!(m.assets.iter().all(|a| a.proxies.is_empty()));
     assert!(m.pcm.is_empty(), "export reads no cache entry");
-    assert!(got.sources.iter().all(|s| !s.contains("cache")));
+    // Nor does its input list name a cache entry (#327).
+    let listed: fin_media::jobs::JobInputs =
+        serde_json::from_value(json_of(&dir, "inputs.json")).unwrap();
+    assert!(
+        listed
+            .inputs
+            .iter()
+            .all(|i| i.name.scheme() != fin_media::jobs::Scheme::Cache)
+    );
+    let _ = got;
     // The render path never asks the cache for a proxy (owner answer 4; A4's opt-in is a look's).
     for file in ["render.rs", "render_inputs.rs"] {
         let src = fs::read_to_string(
@@ -507,24 +520,19 @@ fn missing_original_in_manifest_as_null() {
         Vec::new(),
     );
     let ids = BTreeSet::from(["a1".to_string(), "a2".to_string(), "nope".to_string()]);
-    let m = inputs::build_manifest_for(
-        &p,
-        &Roots::project_only(tmp.path()),
-        &ids,
-        &BTreeSet::new(),
-        None,
-    );
+    let built = inputs::build_manifest_for(&p, &ids, &BTreeSet::new(), false).unwrap();
+    let m = inputs_view::view(&built, &Roots::project_only(tmp.path()), None);
     let got: Vec<(&str, bool)> = m
         .assets
         .iter()
         .map(|a| (a.asset.as_str(), a.original.is_some()))
         .collect();
-    // Listed with no original, never dropped; an id the project lacks has nothing to list; an
-    // asset outside the set is not listed.
+    // Listed (and bound absent) with no original, never dropped; an id the project lacks has
+    // nothing to list; an asset outside the set is not listed.
     assert_eq!(got, [("a1", true), ("a2", false)]);
     assert!(m.assets.iter().all(|a| a.proxies.is_empty()));
-    let wire = serde_json::to_value(&m).unwrap();
-    assert_eq!(wire["assets"][1]["original"], Value::Null);
+    let wire = serde_json::to_value(&built.manifest).unwrap();
+    assert_eq!(wire["assets"][1]["input"], "asset:a2");
 }
 
 #[test]
@@ -533,26 +541,44 @@ fn sources_are_originals_and_fonts_only() {
     let rd = one_clip(tmp.path(), secs(30), secs(25));
     let p = params(&rd, secs(0), secs(25));
     let dir = job_in(&tmp);
-    let cache = tmp.path().join("server-data").join("fonts");
     let got = prepare(
         &rd,
         &p,
         &dir,
-        Some(&cache),
+        true,
         None,
         Some(&FakeMeasurer::default()),
         true,
     )
     .unwrap();
     let original = tmp.path().join("media").join("a1.mov");
-    assert_eq!(got.sources, [original.to_str().unwrap()]);
-    // The font cache is the manifest's to name, never a source to grant.
+    // The manifest names the font cache and the original; neither document places them.
     let m = manifest(&dir);
-    assert_eq!(m.fonts.cache.as_deref(), cache.to_str());
     assert_eq!(
-        m.assets[0].original.as_ref().unwrap().path,
-        original.to_str().unwrap()
+        m.fonts.cache_input,
+        Some(fin_media::jobs::InputName::fonts())
     );
+    assert_eq!(m.assets[0].input.as_str(), "asset:a1");
+    // Bound by the materialiser without a font cache (an export draws no caption yet, as its
+    // kind binds it): the grants are the original alone, never a cache entry.
+    let req = materialise::LocalRequest {
+        roots: Some(Roots::project_only(tmp.path())),
+        legacy: got.legacy.clone(),
+        ..Default::default()
+    };
+    let answer: Value =
+        serde_json::from_str(&materialise::materialise_dir(&dir, req).unwrap()).unwrap();
+    assert_eq!(answer["reads"], json!([original.to_str().unwrap()]));
+    assert_eq!(
+        answer["absent"],
+        json!([{ "input": "fonts", "reason": null }])
+    );
+    let binding: fin_media::jobs::InputBinding =
+        serde_json::from_value(json_of(&dir, "inputs.local.json")).unwrap();
+    let Some(fin_media::jobs::Bound::Present(f)) = binding.inputs.get(&m.assets[0].input) else {
+        panic!("{binding:?}")
+    };
+    assert_eq!(f.path, original.to_str().unwrap());
 }
 
 // ---- the facts at the checked rev -----------------------------------------------------------
@@ -860,13 +886,8 @@ fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
         p.assets.insert(a.id.clone(), a);
     }
     let used = BTreeSet::from([sha(b"good"), sha(b"outs"), sha(b"cached face")]);
-    let m = inputs::build_manifest_for(
-        &p,
-        &Roots::project_only(&dir),
-        &BTreeSet::new(),
-        &used,
-        None,
-    );
+    let built = inputs::build_manifest_for(&p, &BTreeSet::new(), &used, false).unwrap();
+    let m = inputs_view::view(&built, &Roots::project_only(&dir), None);
     let good = dir.join("fonts").join("good.ttf");
     let files: Vec<(&str, &str)> = m
         .fonts
@@ -875,7 +896,7 @@ fn render_fonts_are_the_ranges_inside_and_hash_to_their_pin() {
         .map(|f| (f.sha256.as_str(), f.original.path.as_str()))
         .collect();
     assert_eq!(files, [(sha(b"good").as_str(), good.to_str().unwrap())]);
-    assert_eq!(inputs::source_files(&m), [good.to_str().unwrap()]);
+    assert_eq!(inputs_view::source_files(&m), [good.to_str().unwrap()]);
 }
 
 /// An answer where AV1 is encoded by SVT-AV1 and by a GPU encoder whose export check `pass`ed
@@ -979,7 +1000,7 @@ fn prepare_lists_the_qualified_encoders() {
     let caps = av1_caps_with_gpu(true);
     let tmp2 = TempDir::new().unwrap();
     let dir = job_in(&tmp2);
-    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), true).unwrap();
+    let got = prepare(&rd, &p, &dir, false, Some(&caps), Some(&m), true).unwrap();
     let names: Vec<_> = got.qualified.iter().map(|q| q.backend.as_str()).collect();
     assert_eq!(names, ["mf-hw"]);
     let q = &got.qualified[0];
@@ -999,7 +1020,7 @@ fn prepare_lists_the_qualified_encoders() {
     // A failed check: nothing qualified, software only.
     let caps = av1_caps_with_gpu(false);
     let tmp3 = TempDir::new().unwrap();
-    let got = prepare(&rd, &p, &job_in(&tmp3), None, Some(&caps), Some(&m), true).unwrap();
+    let got = prepare(&rd, &p, &job_in(&tmp3), false, Some(&caps), Some(&m), true).unwrap();
     assert!(got.qualified.is_empty());
     assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
 }
@@ -1016,7 +1037,7 @@ fn prepare_without_an_hwenc_slot_plans_no_hardware() {
     let caps = av1_caps_with_gpu(true);
     let tmp2 = TempDir::new().unwrap();
     let dir = job_in(&tmp2);
-    let got = prepare(&rd, &p, &dir, None, Some(&caps), Some(&m), false).unwrap();
+    let got = prepare(&rd, &p, &dir, false, Some(&caps), Some(&m), false).unwrap();
     assert!(got.qualified.is_empty(), "no hwenc slot, no hardware");
     assert_eq!(got.software.as_deref(), Some(&["svt-av1".to_string()][..]));
     assert!(json_of(&dir, "params.json").get("qualified").is_none());
@@ -1029,7 +1050,7 @@ fn prepare_without_an_hwenc_slot_plans_no_hardware() {
         &rd,
         &p,
         &job_in(&tmp3),
-        None,
+        false,
         Some(&gpu_only),
         Some(&m),
         false,
@@ -1044,7 +1065,7 @@ fn prepare_without_an_hwenc_slot_plans_no_hardware() {
         &rd,
         &p,
         &job_in(&tmp4),
-        None,
+        false,
         Some(&gpu_only),
         Some(&m),
         true,

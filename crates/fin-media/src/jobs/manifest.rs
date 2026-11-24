@@ -1,11 +1,14 @@
 //! The job inputs `fin-node` writes (spec §4.2): `in/snapshot.json` and `in/manifest.json`.
+//! Both name inputs ([`InputName`], listed in `in/inputs.json`), never a place on the machine
+//! (#327, arch D38).
 
 use std::collections::BTreeMap;
 
-use fin_core::{AssetKind, Project};
+use fin_core::{AssetKind, AssetRoot, CoreError, Project};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::inputs::{InputName, JobInputs};
 use super::proxy::{ProxyCodec, ProxyTier};
 
 /// `in/snapshot.json` (plan 6A Decision 2).
@@ -17,8 +20,27 @@ pub struct JobSnapshot {
     pub project: Project,
 }
 
-/// The render manifest's version.
-pub const MANIFEST_VERSION: u32 = 1;
+impl JobSnapshot {
+    /// The snapshot a worker reads: `project` with the path of every `legacy` location blanked,
+    /// for every asset, referenced or not (schema 8's string is often absolute: it stays in the
+    /// host's model, #327). Evaluation reads asset ids, never paths, so plans and their hashes
+    /// are the same with and without it.
+    pub fn for_worker(branch: String, rev: u64, mut project: Project) -> JobSnapshot {
+        for a in project.assets.values_mut() {
+            if a.location.root == AssetRoot::Legacy {
+                a.location.path.clear();
+            }
+        }
+        JobSnapshot {
+            branch,
+            rev,
+            project,
+        }
+    }
+}
+
+/// The render manifest's version: 2 names inputs (#327); a version-1 manifest is never read.
+pub const MANIFEST_VERSION: u32 = 2;
 
 /// `in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,
 /// never by the worker.
@@ -42,6 +64,42 @@ impl RenderManifest {
     pub fn asset(&self, id: &str) -> Option<&ManifestAsset> {
         self.assets.iter().find(|a| a.asset == id)
     }
+
+    /// Every input the manifest names, once each, in name order.
+    pub fn names(&self) -> Vec<&InputName> {
+        let mut out: Vec<&InputName> = self
+            .assets
+            .iter()
+            .flat_map(|a| std::iter::once(&a.input).chain(a.proxies.iter().map(|p| &p.input)))
+            .chain(self.pcm.values().map(|p| &p.input))
+            .chain(self.fonts.cache_input.iter())
+            .chain(self.fonts.files.iter().map(|f| &f.input))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// This build's version, and every input it names listed in `inputs`.
+    pub fn check(&self, inputs: &JobInputs) -> Result<(), CoreError> {
+        if self.version != MANIFEST_VERSION {
+            return Err(CoreError::new(
+                "JOB_INPUT_INVALID",
+                format!(
+                    "manifest.json is version {}, this worker reads {MANIFEST_VERSION}",
+                    self.version
+                ),
+            ));
+        }
+        match self.names().into_iter().find(|n| inputs.get(n).is_none()) {
+            Some(n) => Err(CoreError::new(
+                "JOB_INPUT_INVALID",
+                format!("manifest.json names {n}, which inputs.json does not list"),
+            )
+            .with_details(serde_json::json!({ "input": n.as_str() }))),
+            None => Ok(()),
+        }
+    }
 }
 
 /// One asset of the manifest.
@@ -51,14 +109,10 @@ pub struct ManifestAsset {
     pub asset: String,
     pub kind: AssetKind,
     pub fingerprint: String,
-    /// The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it
-    /// is missing or may not be granted.
-    pub original: Option<OriginalFile>,
-    /// Why `original` is `null` when the host refused it rather than found nothing there: 6A's
-    /// reason (`escapes`: a stored relative path that leaves the project folder, never granted
-    /// to a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<String>,
+    /// The original (`asset:<id>`). The binding says where it is, or why it is absent (6A's
+    /// refusals: `escapes`, `link`, `changed`, … which the worker's `ORIGINALS_MISSING {reason}`
+    /// says; none: `notFound`).
+    pub input: InputName,
     /// The proxies the media cache holds for this asset's fingerprint when the manifest was
     /// written (spec §4.2 "from 6B"; plan 6B-1 Task 16), pinned for the job's life by the host.
     /// A layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that
@@ -122,8 +176,8 @@ pub struct ManifestProxy {
     pub tier: ProxyTier,
     /// The entry's cache key.
     pub key: String,
-    /// The entry's directory on this machine, absolute.
-    pub dir: String,
+    /// The entry's directory (`cache:<key>`).
+    pub input: InputName,
     pub codec: ProxyCodec,
 }
 
@@ -135,31 +189,8 @@ pub struct ManifestProxy {
 pub struct ManifestPcm {
     /// The entry's cache key.
     pub key: String,
-    /// The entry's directory on this machine, absolute.
-    pub dir: String,
-}
-
-/// A file a worker opens, with what it looked like when the manifest was written.
-///
-/// `path` may be absolute anywhere on the machine (the model stores the path the user gave:
-/// plan 6A Decision 5) and the directories above the file may be links: **by design** only the
-/// file itself is opened no-follow and checked against these facts. The manifest is the host's,
-/// written from the project's own model, never from anything a worker or a client sent in the
-/// job; `--replay` of a directory that is not the caller's own is the exception, and confines
-/// originals to the directory (`--originals-anywhere` lifts that). The worker
-/// opens it through `fin-library`'s no-follow opener, which refuses it once its size, mtime or
-/// file id changed (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are
-/// encoded as `fin-library`'s `Expect` encodes them (a decimal string; standard base64).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct OriginalFile {
-    /// Absolute.
-    pub path: String,
-    pub size: u64,
-    pub mtime_ns: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    pub file_id: Option<String>,
+    /// The entry's directory (`cache:<key>`).
+    pub input: InputName,
 }
 
 /// Font bytes for captions (plan 6A Decision 3): the server's font cache, read-only, then the
@@ -167,20 +198,21 @@ pub struct OriginalFile {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestFonts {
-    /// `<server-data>/fonts`.
+    /// `<server-data>/fonts` (`fonts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String")]
-    pub cache: Option<String>,
+    #[schemars(with = "InputName")]
+    pub cache_input: Option<InputName>,
     #[serde(default)]
     pub files: Vec<FontFileRef>,
 }
 
-/// A project font asset's file and the SHA-256 its asset pins.
+/// A project font asset's file (`font:<assetId>`) and the SHA-256 its asset pins. Several assets
+/// may pin one SHA: each is listed, and the worker tries them in order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFileRef {
     pub sha256: String,
-    pub original: OriginalFile,
+    pub input: InputName,
 }
 
 #[cfg(test)]
@@ -193,12 +225,11 @@ mod tests {
             asset: "a1".into(),
             kind: AssetKind::Media,
             fingerprint: "fp".into(),
-            original: None,
-            refused: None,
+            input: InputName::asset("a1").unwrap(),
             proxies: vec![ManifestProxy {
                 tier: ProxyTier::Preview,
                 key: "k".repeat(64),
-                dir: "/c/kk/key".into(),
+                input: InputName::cache(&"k".repeat(64)).unwrap(),
                 codec: ProxyCodec::Av1,
             }],
         }

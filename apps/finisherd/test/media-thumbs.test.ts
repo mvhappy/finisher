@@ -93,7 +93,7 @@ describe("the kind", () => {
     expect(memory(params())).toEqual(BATCH_MEMORY);
     expect(memory(params({ display: { width: 3840, height: 2160 } }))).toEqual(BATCH_MEMORY_LARGE);
     const files = k.files as (p: ThumbsParams) => ReadonlyArray<{ name: string }>;
-    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "in/inputs.json", "in/inputs.local.json", "out/"]);
   });
 
   test("params are fin-media's ThumbsParams: counts, sizes and the key are checked", () => {

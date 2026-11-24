@@ -13,6 +13,9 @@ mod facts;
 mod inputs;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[allow(dead_code)]
+#[path = "../src/media/materialise.rs"]
+mod materialise;
 #[path = "../src/media/roots.rs"]
 mod roots;
 

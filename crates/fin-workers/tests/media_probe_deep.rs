@@ -15,13 +15,14 @@ use fin_core::Rational;
 use fin_jobs::HostMsg;
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
-    FirstFrame, HdrSource, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile,
+    FirstFrame, HdrSource, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
     ProbeDeepParams, ProbeDeepResult, RenderManifest,
 };
 use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
 use media_support::{CLIP_SIZE, Fixture, av1_decoder};
-use serde_json::Value;
-use support::{Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{
+    Job, Proc, Run, binding, bound_file, no_calls, spawn_with, unbind_assets, write_manifest,
+};
 
 fn params(asset: &str, fingerprint: &str) -> ProbeDeepParams {
     ProbeDeepParams {
@@ -51,16 +52,6 @@ fn result(run: &Run) -> ProbeDeepResult {
     serde_json::from_value(run.result().clone()).unwrap()
 }
 
-fn original(p: &std::path::Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
-
 /// A job whose manifest names only `asset` (fingerprint `fp`) at `path`.
 fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
     let job = Job::new();
@@ -70,18 +61,17 @@ fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
             asset: asset.into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: Some(original(path)),
+            input: InputName::asset(asset).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    write_manifest(
+        &job,
+        &m,
+        &binding([(InputName::asset(asset).unwrap(), bound_file(path))]),
+    );
     job
 }
 
@@ -212,13 +202,7 @@ fn an_original_the_host_refused_reports_its_reason() {
     // never `notFound`.
     let fx = Fixture::new();
     let job = fx.job(None);
-    let path = job.path("in/manifest.json");
-    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    for a in m["assets"].as_array_mut().unwrap() {
-        a["original"] = serde_json::Value::Null;
-        a["refused"] = "link".into();
-    }
-    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    unbind_assets(&job, Some("link"));
     let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
     let e = run.error();
     assert_eq!(e.code, "ORIGINALS_MISSING");
@@ -232,13 +216,7 @@ fn a_changed_original_says_how_to_get_it_back() {
     // back (re-add the asset, or restore the file) in `details.fix`, which finisherd lifts.
     let fx = Fixture::new();
     let job = fx.job(None);
-    let path = job.path("in/manifest.json");
-    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    for a in m["assets"].as_array_mut().unwrap() {
-        a["original"] = serde_json::Value::Null;
-        a["refused"] = "changed".into();
-    }
-    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    unbind_assets(&job, Some("changed"));
     let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
     let e = run.error();
     assert_eq!(e.details["reason"], "changed");

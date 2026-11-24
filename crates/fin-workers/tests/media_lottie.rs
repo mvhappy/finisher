@@ -26,13 +26,13 @@ use fin_graphics::lottie::{self, SlotValue, Template};
 use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::jobs::{
-    JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
-    OriginalFile, PlanSample, RenderManifest, TEMPLATE_CHECKS_FILE, TEMPLATE_CHECKS_VERSION,
-    TemplateChecked, TemplateChecks,
+    InputName, JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
+    PlanSample, RenderManifest, TEMPLATE_CHECKS_FILE, TEMPLATE_CHECKS_VERSION, TemplateChecked,
+    TemplateChecks,
 };
 use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
 use serde_json::{Value, json};
-use support::{Job, Proc, expect_of, no_calls, spawn_with};
+use support::{Job, Proc, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 /// A 100 × 100 square centred on `(cx, cy)` in `colour`; `fill` is spliced into its colour.
 fn square(cx: u32, cy: u32, colour: &str, fill: &str) -> Value {
@@ -200,30 +200,23 @@ impl Graphic {
             serde_json::to_vec(&snapshot).unwrap(),
         )
         .unwrap();
-        let e = serde_json::to_value(expect_of(&self.path())).unwrap();
         let manifest = RenderManifest {
             version: MANIFEST_VERSION,
             assets: vec![ManifestAsset {
                 asset: self.asset.clone(),
                 kind: AssetKind::LottieTemplate,
                 fingerprint: "fp-lottie".into(),
-                original: Some(OriginalFile {
-                    path: self.path().to_str().unwrap().into(),
-                    size: e["size"].as_u64().unwrap(),
-                    mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                    file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-                }),
-                refused: None,
+                input: InputName::asset(&self.asset).unwrap(),
                 proxies: Vec::new(),
             }],
             fonts: ManifestFonts::default(),
             pcm: Default::default(),
         };
-        std::fs::write(
-            job.path("in/manifest.json"),
-            serde_json::to_vec(&manifest).unwrap(),
-        )
-        .unwrap();
+        let b = binding([(
+            InputName::asset(&self.asset).unwrap(),
+            bound_file(&self.path()),
+        )]);
+        write_manifest(&job, &manifest, &b);
         self.checked(&job, Some(&std::fs::read(self.path()).unwrap()));
         job
     }

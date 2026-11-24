@@ -297,14 +297,15 @@ async function setup() {
   const pid = p.engine.projectId;
   const cache = await openCache(serverData);
   const unknown = () => Effect.fail(toFinError(new Error("unknown project")));
-  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch"> = {
+  const projects: Pick<ProjectRegistryShape, "prepareMediaJob" | "dirOf" | "onBranch" | "rootsOf"> = {
     onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
       projectId !== pid ? unknown() : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch, JSON.stringify(p.roots))) as A, catch: toFinError }),
     prepareMediaJob: (projectId, branch, timeline, at, inputDir, fontCache, paramsJson) =>
       projectId !== pid
         ? unknown()
-        : Effect.tryPromise({ try: async () => JSON.parse(await p.engine.prepareMediaJob(JSON.stringify(p.roots), branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) })), catch: toFinError }),
+        : Effect.tryPromise({ try: async () => JSON.parse(await p.engine.prepareMediaJob(branch, timeline, [...at], inputDir, { fontCache: fontCache ?? null, ...(paramsJson === undefined ? {} : { paramsJson }) })), catch: toFinError }),
     dirOf: (projectId) => (projectId === pid ? p.dir : undefined),
+    rootsOf: (projectId) => (projectId === pid ? p.roots : undefined),
   };
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => caps?.current() } }) });

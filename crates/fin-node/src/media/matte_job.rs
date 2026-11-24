@@ -25,7 +25,6 @@ use napi_derive::napi;
 use serde::Serialize;
 use serde_json::json;
 
-use super::inputs;
 use super::matte_stage::{check_start, stage_inputs};
 use super::roots::{self, Roots};
 use crate::engine::{Engine, Shared, with_store};
@@ -83,9 +82,9 @@ fn source_of(
     // project folder, a link on a relative path, a folder whose listing is not local or (for a
     // path reached through links) a file whose fingerprint is not the model's is refused here,
     // as a look's or a render's manifest refuses it.
-    let path = match inputs::manifest_original(roots, &a.location, &a.fingerprint) {
-        (Some(o), _) => PathBuf::from(o.path),
-        (None, Some(reason)) if reason == super::locate::CHANGED => {
+    let path = match super::materialise::original_here(roots, &a.location, &a.fingerprint) {
+        Ok(o) => PathBuf::from(o.path),
+        Err(Some(reason)) if reason == super::locate::CHANGED => {
             return Err(reject(
                 CoreError::new(
                     "ASSET_CHANGED",
@@ -95,8 +94,8 @@ fn source_of(
                 .with_fix("relink the asset to its file, then make the matte again"),
             ));
         }
-        (None, reason) => {
-            let reason = reason.unwrap_or_else(|| "missing".into());
+        Err(reason) => {
+            let reason = reason.unwrap_or("missing");
             return Err(reject(
                 CoreError::new(
                     "ORIGINALS_MISSING",

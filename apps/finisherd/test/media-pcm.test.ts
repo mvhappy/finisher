@@ -106,7 +106,7 @@ describe("the kind and the plan", () => {
     expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_PCM, plan(fakeFp2("a1")).key]));
     expect(k.dedupe!(params({ recipe: "pcm16m" }))).not.toBe(k.dedupe!(params()));
     const files = k.files as (p: PcmParams) => ReadonlyArray<{ name: string }>;
-    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "in/inputs.json", "in/inputs.local.json", "out/"]);
   });
 
   test("params are fin-media's PcmParams with one source and a key", () => {

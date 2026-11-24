@@ -23,6 +23,9 @@ mod index;
 mod inputs;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[allow(dead_code)]
+#[path = "../src/media/materialise.rs"]
+mod materialise;
 #[path = "../src/media/cache/read.rs"]
 mod read;
 #[path = "../src/media/roots.rs"]
@@ -45,13 +48,12 @@ use fin_media::cache::{CacheKey, EntryFile, EntryMeta, KeyInput};
 use fin_media::frames::gpu::FeedGpu;
 use fin_media::info::Size;
 use fin_media::jobs::{
-    FeedFormat, FramesParams, FramesSample, FramesSource, OriginalFile, PcmParams, PcmRecipe,
+    BoundFile, FeedFormat, FramesParams, FramesSample, FramesSource, PcmParams, PcmRecipe,
     ProxyCodec, ProxyLibraryFile, ProxyParams, ProxySourceAudio, ProxyTier, ThumbsMode,
     ThumbsParams, frames_key, pcm_key, pcm_plan_key, plan_key, plan_thumbs_key, preview_key_input,
     proxy_key, thumbs_key, wave_key, wave_key_input,
 };
 use fin_media::{AudioCodec, VideoCodec};
-use inputs::manifest_original;
 use roots::Roots;
 use serde_json::{Value, json};
 
@@ -169,7 +171,8 @@ fn library_file(path: &Path) -> ProxyLibraryFile {
     let name = path.file_name().unwrap().to_str().unwrap();
     ProxyLibraryFile {
         library: LIB.into(),
-        root: path.parent().unwrap().to_str().unwrap().into(),
+        input: fin_media::jobs::InputName::library(LIB).unwrap(),
+        root: None,
         rel: serde_json::to_value(RawRel::new(vec![name.as_bytes().to_vec()]).unwrap()).unwrap(),
         expect: json!({ "size": meta.len(), "mtimeNs": fin_probe::FileMeta::of(&meta).mtime_ns.to_string() }),
         hydrate: false,
@@ -326,7 +329,7 @@ fn identities(r: &Record, file: &Path) -> Vec<(String, String, String)> {
 /// What the worker's opener does with a grant (`fin-workers` `open_cache::open_original`): the
 /// file by name below its directory, no link followed, refused when its size, mtime or id
 /// differ from the grant's.
-fn worker_open(o: &OriginalFile) -> Result<fs::File, fin_library::OpenError> {
+fn worker_open(o: &BoundFile) -> Result<fs::File, fin_library::OpenError> {
     let path = Path::new(&o.path);
     let name = path.file_name().unwrap().to_str().unwrap();
     let rel = RawRel::new(vec![name.as_bytes().to_vec()]).unwrap();
@@ -338,10 +341,22 @@ fn worker_open(o: &OriginalFile) -> Result<fs::File, fin_library::OpenError> {
     fin_library::open_for_read(path.parent().unwrap(), &rel, &expect, false)
 }
 
-fn granted(roots: &Roots, r: &Record) -> OriginalFile {
+fn granted(roots: &Roots, r: &Record) -> BoundFile {
     let (original, why) = manifest_original(roots, &r.location, &r.fingerprint);
     assert_eq!(why, None, "{r:?}");
     original.unwrap()
+}
+
+/// [`materialise::original_here`] as `(file, refusal)`.
+fn manifest_original(
+    roots: &Roots,
+    loc: &fin_core::AssetLocation,
+    fp: &str,
+) -> (Option<BoundFile>, Option<String>) {
+    match materialise::original_here(roots, loc, fp) {
+        Ok(f) => (Some(f), None),
+        Err(why) => (None, why.map(str::to_owned)),
+    }
 }
 
 fn keys_only(ids: &[(String, String, String)]) -> Vec<(String, String)> {

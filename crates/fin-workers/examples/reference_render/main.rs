@@ -1,8 +1,8 @@
 //! The CPU reference render of a `media.look` job directory (the e2e `look` scenario's oracle,
 //! spec §13): `cargo run -p fin-workers --example reference_render -- <jobdir> [--png <file>]…`.
 //!
-//! Reads `in/params.json`, `in/snapshot.json` and `in/manifest.json` as `fin-workers media
-//! --replay` does, evaluates each time's plan (no measurer: captions are not drawn in 6A),
+//! Reads `in/params.json`, `in/snapshot.json`, `in/manifest.json` and the binding
+//! (`in/inputs.local.json`) as `fin-workers media --replay --originals-anywhere` does, evaluates each time's plan (no measurer: captions are not drawn in 6A),
 //! decodes the same source pictures (`FrameReader`, `frame_at`) and draws them with the CPU
 //! reference. Prints one JSON line: `{"frames": [{"at", "blake3", "t1"?}]}`, `blake3` being the
 //! T0 hash of the reference's RGBA8 (identical on every machine given the same decoded
@@ -29,7 +29,7 @@ use fin_codecs::{FrameReader, ProbeResult};
 use fin_compositor::{LayerIssue, SourceFrame, SourceProvider, compare, reference};
 use fin_container::Limits;
 use fin_core::eval::{Layer, eval_frame};
-use fin_media::jobs::{JobSnapshot, LookParams, RenderManifest};
+use fin_media::jobs::{Bound, InputBinding, JobSnapshot, LookParams, RenderManifest};
 use fin_media::{Size, frame_at};
 use serde_json::{Value, json};
 
@@ -38,6 +38,8 @@ mod export;
 /// Decoded pictures for the reference, read with the worker's `FrameReader` and `frame_at`.
 struct Decoded<'a> {
     manifest: &'a RenderManifest,
+    /// The job directory's binding (`in/inputs.local.json`): where each input is here.
+    binding: &'a InputBinding,
     readers: HashMap<String, FrameReader<File>>,
 }
 
@@ -55,10 +57,11 @@ impl SourceProvider for Decoded<'_> {
             .as_ref()
             .ok_or_else(|| issue("LAYER_UNAVAILABLE", json!({ "reason": "noSource" })))?;
         if !self.readers.contains_key(&s.asset) {
-            let original = self
-                .manifest
-                .asset(&s.asset)
-                .and_then(|a| a.original.as_ref())
+            let original = (self.manifest.asset(&s.asset))
+                .and_then(|a| match self.binding.inputs.get(&a.input) {
+                    Some(Bound::Present(f)) => Some(f),
+                    _ => None,
+                })
                 .ok_or_else(|| issue("ORIGINALS_MISSING", json!({ "asset": s.asset })))?;
             let file = File::open(&original.path).map_err(|e| {
                 issue(
@@ -212,6 +215,7 @@ fn main() {
     let params: LookParams = read_json(&dir.join("in/params.json"));
     let snapshot: JobSnapshot = read_json(&dir.join("in/snapshot.json"));
     let manifest: RenderManifest = read_json(&dir.join("in/manifest.json"));
+    let binding: InputBinding = read_json(&dir.join("in/inputs.local.json"));
     if !pngs.is_empty() && pngs.len() != params.at.len() {
         fail(&format!(
             "{} PNGs for {} times",
@@ -221,6 +225,7 @@ fn main() {
     }
     let mut src = Decoded {
         manifest: &manifest,
+        binding: &binding,
         readers: HashMap::new(),
     };
     let mut frames = Vec::new();

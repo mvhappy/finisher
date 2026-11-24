@@ -335,7 +335,15 @@ impl Job {
         std::fs::write(self.path(name), text).unwrap();
     }
 
+    /// The `start` of `kind` with `grants`; the job's inputs (`in/inputs.json`,
+    /// `in/inputs.local.json`, #327) are granted too when they are on disk.
     pub fn start(&self, kind: &str, params: Value, grants: &[&str]) -> Start {
+        let mut grants: Vec<&str> = grants.to_vec();
+        for f in [fin_media::jobs::INPUTS_FILE, fin_media::jobs::BINDING_FILE] {
+            if !grants.contains(&f) && self.path(f).exists() {
+                grants.insert(0, f);
+            }
+        }
         let files = grants
             .iter()
             .map(|name| FileGrant {
@@ -436,4 +444,157 @@ pub fn overlay(root: &Path, spec: Value) {
 
 pub fn no_calls(_: &str, _: &Value) -> Result<Value, JobError> {
     Ok(json!({}))
+}
+
+/// What the host's materialiser records of the file at `path` (#327): `fin_library::Expect`'s
+/// wire form of its facts, with its path.
+pub fn bound_facts(path: &Path) -> fin_media::jobs::BoundFile {
+    let e = serde_json::to_value(expect_of(path)).unwrap();
+    fin_media::jobs::BoundFile {
+        path: path.to_str().unwrap().into(),
+        size: e["size"].as_u64().unwrap(),
+        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
+        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
+    }
+}
+
+/// The file at `path`, bound present.
+pub fn bound_file(path: &Path) -> fin_media::jobs::Bound {
+    fin_media::jobs::Bound::Present(bound_facts(path))
+}
+
+/// The directory at `dir`, bound present.
+pub fn bound_dir(dir: &Path) -> fin_media::jobs::Bound {
+    fin_media::jobs::Bound::PresentDir {
+        dir: dir.to_str().unwrap().into(),
+    }
+}
+
+/// `name` as `in/inputs.json` lists it (a worker reads only its name and kind).
+pub fn job_input(name: &fin_media::jobs::InputName) -> fin_media::jobs::JobInput {
+    use fin_media::jobs::{CacheEntry, InputSource, Scheme};
+    let source = match name.scheme() {
+        Scheme::Asset => InputSource::Asset {
+            asset: name.id().into(),
+            location: None,
+            legacy: true,
+        },
+        Scheme::Font => InputSource::Font {
+            asset: name.id().into(),
+            location: None,
+            legacy: true,
+            sha256: String::new(),
+        },
+        Scheme::Cache => InputSource::Cache {
+            key: name.id().into(),
+            entry: CacheEntry::Proxy,
+        },
+        Scheme::Library => InputSource::Library {
+            library: name.id().into(),
+            rel: json!({ "components": [] }),
+        },
+        Scheme::Fonts => InputSource::Fonts {},
+    };
+    fin_media::jobs::JobInput {
+        name: name.clone(),
+        kind: name.kind(),
+        source,
+        identity: None,
+    }
+}
+
+/// Writes `in/inputs.json`, listing every input `manifest` names and every one `binding`
+/// binds, and `binding` as `in/inputs.local.json`.
+pub fn write_inputs(
+    job: &Job,
+    manifest: Option<&fin_media::jobs::RenderManifest>,
+    binding: &fin_media::jobs::InputBinding,
+) {
+    let mut names: Vec<fin_media::jobs::InputName> = binding.inputs.keys().cloned().collect();
+    if let Some(m) = manifest {
+        names.extend(m.names().into_iter().cloned());
+    }
+    let list = fin_media::jobs::JobInputs::new(names.iter().map(job_input).collect());
+    let write = |name: &str, v: Vec<u8>| std::fs::write(job.path(name), v).unwrap();
+    write(
+        fin_media::jobs::INPUTS_FILE,
+        serde_json::to_vec(&list).unwrap(),
+    );
+    write(
+        fin_media::jobs::BINDING_FILE,
+        serde_json::to_vec(binding).unwrap(),
+    );
+}
+
+/// Writes `manifest` as `in/manifest.json` and its inputs ([`write_inputs`]).
+pub fn write_manifest(
+    job: &Job,
+    manifest: &fin_media::jobs::RenderManifest,
+    binding: &fin_media::jobs::InputBinding,
+) {
+    std::fs::write(
+        job.path("in/manifest.json"),
+        serde_json::to_vec(manifest).unwrap(),
+    )
+    .unwrap();
+    write_inputs(job, Some(manifest), binding);
+}
+
+/// A binding of `pairs`.
+pub fn binding<I: IntoIterator<Item = (fin_media::jobs::InputName, fin_media::jobs::Bound)>>(
+    pairs: I,
+) -> fin_media::jobs::InputBinding {
+    let mut b = fin_media::jobs::InputBinding::new();
+    b.inputs.extend(pairs);
+    b
+}
+
+/// Binds library file `f` below `root` in `job` as the host's materialiser does (the catalogue's
+/// `expect` and `hydrate`, which `f` carries), and lists it.
+pub fn bind_library(job: &Job, f: &fin_media::jobs::ProxyLibraryFile, root: &Path) {
+    let b = binding([(
+        f.input.clone(),
+        fin_media::jobs::Bound::LibraryFile {
+            root: root.to_str().unwrap().into(),
+            expect: f.expect.clone(),
+            hydrate: f.hydrate,
+        },
+    )]);
+    write_inputs(job, None, &b);
+}
+
+/// Adds `name`, bound as `b`, to the inputs `job` lists and binds.
+pub fn add_input(job: &Job, name: fin_media::jobs::InputName, b: fin_media::jobs::Bound) {
+    let read = |f: &str| std::fs::read(job.path(f)).ok();
+    let mut list: fin_media::jobs::JobInputs = read(fin_media::jobs::INPUTS_FILE)
+        .map(|v| serde_json::from_slice(&v).unwrap())
+        .unwrap_or_else(|| fin_media::jobs::JobInputs::new(Vec::new()));
+    let mut binding: fin_media::jobs::InputBinding = read(fin_media::jobs::BINDING_FILE)
+        .map(|v| serde_json::from_slice(&v).unwrap())
+        .unwrap_or_default();
+    binding.version = fin_media::jobs::BINDING_VERSION;
+    list.add(job_input(&name));
+    binding.inputs.insert(name, b);
+    let write = |f: &str, v: Vec<u8>| std::fs::write(job.path(f), v).unwrap();
+    write(
+        fin_media::jobs::INPUTS_FILE,
+        serde_json::to_vec(&list).unwrap(),
+    );
+    write(
+        fin_media::jobs::BINDING_FILE,
+        serde_json::to_vec(&binding).unwrap(),
+    );
+}
+
+/// Rebinds every asset input of `job` absent with `reason` (the host refused or found nothing).
+pub fn unbind_assets(job: &Job, reason: Option<&str>) {
+    let path = job.path(fin_media::jobs::BINDING_FILE);
+    let mut b: fin_media::jobs::InputBinding =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for (n, bound) in b.inputs.iter_mut() {
+        if n.scheme() == fin_media::jobs::Scheme::Asset {
+            *bound = fin_media::jobs::Bound::absent(reason);
+        }
+    }
+    std::fs::write(&path, serde_json::to_vec(&b).unwrap()).unwrap();
 }

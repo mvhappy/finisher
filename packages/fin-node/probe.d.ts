@@ -70,3 +70,16 @@ export declare function stagedBlake3(stage: string): Promise<string>;
  * `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot` or `symlink`). `stage` as `probe`'s.
  */
 export declare function probeBeneath(root: string, path: string, stage?: string): Promise<string>;
+
+/**
+ * The local job-input materialiser (#327, arch D38): binds each input a media job's
+ * `in/inputs.json` lists (with `request.inputs`, that list is written there first) where it is
+ * on this server, and writes `in/inputs.local.json` (the one file of a job directory that may
+ * hold a host path). `request` is JSON: `{inputs?, roots?, legacy?, fontCache?, cacheRoot?,
+ * libraries?}` (`roots`: the `Roots` JSON value; `legacy`: a legacy asset's stored string by
+ * asset id, from the prepare's answer; `cacheRoot`: `MediaCache.root`; `libraries`: `{id: {root,
+ * expect, hydrate}}`). Resolves to `{reads, absent: [{input, reason}]}` JSON: the files and
+ * folders to grant the worker, and the inputs bound absent (6A's refusals: `escapes`, `link`,
+ * `changed`, `cloudOnly`, `unmapped`, `io`; `null`: not found).
+ */
+export declare function materialiseMediaInputs(inputDir: string, request: string): Promise<string>;

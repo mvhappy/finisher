@@ -37,6 +37,7 @@ import { symlinkOrSkip } from "./support/link-or-skip.ts";
 import { templateTwins } from "./support/fingerprint-twins.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 
 let work: string;
 const scopes: Scope.Closeable[] = [];
@@ -407,7 +408,7 @@ describe("looks: the passing check of a template's bytes", () => {
     const inDir = mkdtempSync(join(work, "in-"));
     const asset = (id: string, kind: string, fingerprint: string) => ({ asset: id, kind, fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "1" }, proxies: [] });
     const manifest = { version: 1, assets: [asset("a1", "lottieTemplate", "fp-pass"), asset("a2", "lottieTemplate", "fp-new"), asset("a3", "svg", "fp-svg")], fonts: {}, pcm: {} };
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify(manifest));
+    writeBoundManifest(inDir, manifest);
     const ensured: string[] = [];
     const checks = {
       passing: async (fp: string) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64) } : undefined),
