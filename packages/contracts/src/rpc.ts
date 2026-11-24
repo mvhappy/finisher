@@ -25,7 +25,7 @@ export * from "./media.ts";
 
 /**
  * Empty since #230 Task 4e: every RPC is in its feature module. Kept only while
- * `index.test.ts` imports it; it goes with the next change to that import.
+ * `index.test.ts` imports it (#677).
  */
 export const INLINE_RPCS = [] as const;
 
