@@ -49,7 +49,7 @@ export const HASH_OWNER: JobOwner = { kind: "system", id: "media" };
 export const HASH_READ_BPS = 64 * 1024 * 1024;
 
 /** A system commit's meta: committed only while the branch head is `rev` (else `CONFLICT {reason: headMoved}`). */
-export const ON_HEAD = (rev: number) => ({ actor: { kind: "unknown" }, expectRev: rev });
+export const ON_HEAD = (rev: number) => ({ actor: { kind: "system" }, expectRev: rev });
 
 /** The store's refusal of an `expectRev` that is no longer the head. */
 export const headMoved = (e: FinError): boolean => e.code === "CONFLICT" && (e.details as { reason?: unknown } | null | undefined)?.reason === "headMoved";
