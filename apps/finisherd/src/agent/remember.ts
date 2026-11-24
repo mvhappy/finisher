@@ -134,7 +134,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   const next = withRemembered(before, [{ id, effect: decision, command }], USE);
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
-  if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command, approvalId: a.id, createdAt: now });
+  if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command, approvalId: a.id, createdAt: now, file: "remembered" });
   try {
     replaceFile(path, next, found?.mode ?? NEW_MODE);
   } catch (e) {
@@ -185,24 +185,31 @@ function undoWrite(d: RememberDeps, w: Written): void {
 }
 
 /**
- * `agent.rules.remove` of a project remembered rule (#678 review): its entry (by id) taken out of
- * `finisher.remembered.json` (a whole rewrite, as `remember` writes it) and its record forgotten,
- * so it lifts nothing even if the line comes back. `false` when the file holds no entry of that id
- * (the record is forgotten all the same). A file that is not rules, or of another version, is refused.
+ * `agent.rules.remove` of a rule of `finisher.remembered.json` (#678 review): its entry (by id)
+ * taken out (a whole rewrite, as `remember` writes it) and then its record forgotten (a
+ * `remembered` record only), so it lifts nothing even if the line comes back. Nothing is forgotten
+ * unless the entry was taken out. `false` when the file holds no entry of that id; the id of a
+ * remembered rule of `finisher.rules.json` (a remember before #678) is refused (`inRulesFile`: edit
+ * that file and trust the project again, or `agent rules localize`); a file that is not rules, or of
+ * another version, is refused before anything changes.
  */
 export function removeRemembered(d: Pick<RememberDeps, "dirOf" | "ruleStore">, projectId: string, id: string): boolean {
   const dir = d.dirOf(projectId);
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
   const use: RulesFileUse = { field: "id", instead: "", file: REMEMBERED_FILE };
   const path = join(dir, REMEMBERED_FILE);
-  d.ruleStore.forget(projectId, id);
   const found = readRulesFile(path, use);
-  if (found === undefined) return false;
   // Validates the file as `remember` would write it (rules, this version) before changing it.
-  withRemembered(found.bytes, [], use);
-  const j = parsed(found.bytes)!;
-  const rules = j.rules.filter((r) => !(isObject(r) && r.id === id));
-  if (rules.length === j.rules.length) return false;
-  replaceFile(path, encode({ ...j, rules }), found.mode);
+  if (found !== undefined) withRemembered(found.bytes, [], use);
+  const j = found === undefined ? undefined : parsed(found.bytes)!;
+  const rules = j === undefined ? [] : j.rules.filter((r) => !(isObject(r) && r.id === id));
+  if (j === undefined || rules.length === j.rules.length) {
+    if (d.ruleStore.fileOfRecord(projectId, id) === "rules") {
+      throw finError("INVALID_REQUEST", `rule ${id} is in finisher.rules.json, not ${REMEMBERED_FILE}`, { field: "id", reason: "inRulesFile", projectId }, "edit finisher.rules.json and trust the project again, or run `finisherd agent rules localize`");
+    }
+    return false;
+  }
+  replaceFile(path, encode({ ...j, rules }), found!.mode);
+  if (d.ruleStore.fileOfRecord(projectId, id) === "remembered") d.ruleStore.forget(projectId, id);
   return true;
 }

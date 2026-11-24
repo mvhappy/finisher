@@ -165,6 +165,8 @@ export const AgentRulesLocalizePayload = Schema.Struct({
   projectId: Schema.String,
   dryRun: Schema.optionalKey(Schema.Boolean),
   expectedHash: Schema.optionalKey(RulesHash),
+  /** `finisher.remembered.json`'s hash as shown (the dry run's `rememberedHash`, #678 review); changed since is refused the same way. */
+  expectedRememberedHash: Schema.optionalKey(RulesHash),
   challenge: ChallengeField,
 });
 export const AgentRulesLocalizeSuccess = Schema.Struct({
@@ -180,6 +182,8 @@ export const AgentRulesLocalizeSuccess = Schema.Struct({
   conflicted: Schema.optionalKey(Schema.Array(ListedRule)),
   /** The file's hash afterwards (`none`: no file). */
   rulesHash: RulesHash,
+  /** `finisher.remembered.json`'s hash afterwards (`none`: no file); absent from an older server. */
+  rememberedHash: Schema.optionalKey(RulesHash),
 });
 
 /**

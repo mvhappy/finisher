@@ -264,7 +264,7 @@ describe("localize over a real control.db", () => {
   });
 
   test("no file is nothing to do; a file that is not rules is refused; an unknown project is PROJECT_NOT_FOUND", () => {
-    expect(localize()).toEqual({ moved: [], untrusted: [], foreign: [], relocated: [], rulesHash: "none" });
+    expect(localize()).toEqual({ moved: [], untrusted: [], foreign: [], relocated: [], rulesHash: "none", rememberedHash: "none" });
     writeFileSync(file(), "{ not json");
     expect(() => localize()).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "invalidRules" }) }));
     expect(() => Effect.runSync(handlers["agent.rules.localize"]({ projectId: "nope" }, {}))).toThrow();
@@ -323,8 +323,11 @@ describe("localize over a real control.db", () => {
     localize();
     expect(siblingRules()).toEqual({ version: 1, note: "team", rules: [other, { id: "rel1", effect: "allow", command: relative.command }] });
     expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [plain] });
-    // A newer server's remembered file: refused before anything is written.
-    write([relative, plain]);
+    // A newer server's remembered file: refused before anything is written (a rules-file record
+    // of its own: the first one's now names the remembered file).
+    const rel2: Entry = { id: "rel2", effect: "allow", command: "tool:Read(b.txt)" };
+    write([rel2, plain]);
+    recorded(rel2);
     trustNow();
     writeFileSync(sibling(), JSON.stringify({ version: 2, rules: [] }));
     const before = bytes();

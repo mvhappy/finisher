@@ -30,8 +30,9 @@
 //   project) only when every project the call names has its own remembered allow.
 //   **Remembered is proven, never claimed**: the rule's id, layer, project, session and command
 //   must match the server's record of the `remember` that wrote it (`agent_remembered`,
-//   `RuleStore.proves`; only allows are recorded, and trusting a file drops the records of the
-//   remembered rules it no longer holds). A rule's `source` (`approval:<id>`) is display only: files never set
+//   `RuleStore.proves`; only allows are recorded; a project record names its file and only that
+//   file proves it; trusting drops the records of the rules file's remembered rules it no longer
+//   holds, every read those of `finisher.remembered.json`'s, #678). A rule's `source` (`approval:<id>`) is display only: files never set
 //   it (the reader fills it), `agent.rules.add` writes its own, and a file rule reusing a
 //   remembered id or claiming a source matches no record of its layer and project. A project
 //   file's remembered rule lifts only while the file is trusted, as all its rules apply; one of

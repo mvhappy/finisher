@@ -132,7 +132,7 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   return 0;
 }
 
-type Localized = { moved: ListedRule[]; untrusted?: ListedRule[]; foreign: ListedRule[]; relocated?: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string };
+type Localized = { moved: ListedRule[]; untrusted?: ListedRule[]; foreign: ListedRule[]; relocated?: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string; rememberedHash?: string };
 const rules = (n: number) => `${n} rule${n === 1 ? "" : "s"}`;
 
 /** `finisherd agent rules localize <dir|id> [--dry-run] [--json]` (module docs). */
@@ -181,7 +181,7 @@ async function localize(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "agent.rules.localize",
       // What was shown: a file changed since is refused.
-      { projectId, expectedHash: plan.rulesHash },
+      { projectId, expectedHash: plan.rulesHash, ...(plan.rememberedHash === undefined ? {} : { expectedRememberedHash: plan.rememberedHash }) },
     );
   });
   show(r, true);

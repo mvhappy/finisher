@@ -35,10 +35,15 @@
 //   `**`. Every other entry, and a file of another `version`, one that is not rules, a link or
 //   unreadable, is skipped and listed (`skipped`), never a deny of everything; a file of another
 //   version is a newer server's, and an older server never reads the file at all. Its allows lift
-//   only with this server's record (`RuleStore.proves`), as every remembered allow; trusting keeps
-//   the records of remembered rules either file holds (a remember before #678 wrote the rules
-//   file), dropping the rest only when the remembered file reads whole; so does every read of the
-//   project's rules (`pruneRemembered`), so a removed entry written back lifts nothing.
+//   only with this server's record (`RuleStore.proves`), as every remembered allow. A record names
+//   its file (agent 0017, #678 review): one of this file is proven only by this file's rule and
+//   kept only while this file holds it, checked at every read of the project's rules
+//   (`pruneRemembered`), whatever the rules file holds or whether it reads; dropped nothing when
+//   this file cannot be read whole (a newer version). A hand edit is seen at this server's next
+//   read: a line deleted and put back before then (a sync, a backup) was never seen gone, so the
+//   revocation that sticks is `finisherd agent rules rm <id>` on the server that remembered it. A
+//   record of the rules file (a remember before #678) is proven only by that file and kept at
+//   trust while it holds it, as before.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
@@ -225,25 +230,25 @@ function mainRules(dir: string, trust: ProjectTrust | undefined): Omit<ProjectRu
 
 /**
  * At every read of a project's rules (`LayeredRules.project`, #678 review): drops the records of
- * this server's remembered rules that neither file holds as written any more, so one taken out by
- * hand (or by `agent.rules.remove`) and written back later lifts nothing, with no trust step in
- * between. Only when both files read whole: a rules file that cannot be read, or a remembered file
- * this server cannot read (a newer version), drops nothing.
+ * this server's remembered rules of `finisher.remembered.json` that it no longer holds as written,
+ * whatever the rules file holds or whether it reads, so one taken out by hand and written back
+ * after this read lifts nothing, with no trust step. A remembered file this server cannot read
+ * whole (a newer version) drops nothing. Rules-file records are judged at trust only (module docs).
  */
 export function pruneRemembered(store: RuleStore, projectId: string, p: ProjectRules): void {
-  if (p.reason === "unreadable" || p.reason === "invalidRules" || p.remembered.skipped.some((s) => s.id === undefined)) return;
-  if (p.status === "none" && p.rulesHash === undefined) return;
-  store.keepRemembered(projectId, [...p.rules, ...p.ignored, ...p.remembered.rules]);
+  // No folder on this server, or a remembered file this server cannot read whole: nothing to judge by.
+  if ((p.status === "none" && p.rulesHash === undefined) || p.remembered.skipped.some((s) => s.id === undefined)) return;
+  store.keepRemembered(projectId, "remembered", p.remembered.rules);
 }
 
 /**
- * Drops the records of remembered rules neither file holds as written (`RuleStore.keepRemembered`),
- * only when the remembered file reads whole: one this server cannot read (a newer version) keeps them.
+ * At trust: drops the records of the rules file's remembered rules it no longer holds as written,
+ * and of the remembered file's when it reads whole (one this server cannot read keeps them).
  */
 function keepRemembered(store: RuleStore, projectId: string, dir: string, main: readonly Rule[]): void {
+  store.keepRemembered(projectId, "rules", main);
   const sibling = readRemembered(dir);
-  if (sibling.skipped.some((s) => s.id === undefined)) return;
-  store.keepRemembered(projectId, [...main, ...sibling.rules]);
+  if (!sibling.skipped.some((s) => s.id === undefined)) store.keepRemembered(projectId, "remembered", sibling.rules);
 }
 
 /**

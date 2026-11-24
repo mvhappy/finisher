@@ -23,7 +23,10 @@
 //   is written first (`withRemembered`), and put back as it was when the rules file's write fails
 //   (best effort: the write's own error is the one reported). An id it already holds as the same
 //   allow is not written twice; one it holds with another rule is a conflict, neither moved nor
-//   written, reported (`conflicted`);
+//   written, reported (`conflicted`); its record is retagged to that file (agent 0017), so only
+//   that file proves it from then on;
+// - `expectedRememberedHash` binds the remembered file as shown too (the dry run's
+//   `rememberedHash`): changed since, `INVALID_REQUEST {field: expectedRememberedHash, reason: changed}`;
 // - the file is written once (`rules-file.ts`: atomic replace, mode kept), with the same JSON
 //   values for every other key and rule, in order, re-serialised as `remember` writes them (its
 //   bytes are the same only when it was written that way); nothing to move writes nothing (a
@@ -76,6 +79,8 @@ export interface Localized {
   /** Remembered allows not relocated: the remembered file holds their id with another rule (#678 review). */
   readonly conflicted?: ListedRule[];
   readonly rulesHash: string;
+  /** `finisher.remembered.json`'s hash (`none`: no file), afterwards: what `expectedRememberedHash` binds. */
+  readonly rememberedHash?: string;
 }
 
 const RPC = "agent.rules.localize";
@@ -96,6 +101,8 @@ const ownBy = (store: RuleStore, rule: Rule, projectId: string) => (hostPathOf(r
 export interface LocalizeOptions {
   readonly dryRun: boolean;
   readonly expectedHash?: string;
+  /** The remembered file's hash the person was shown (the dry run's `rememberedHash`, #678 review). */
+  readonly expectedRememberedHash?: string;
 }
 
 /** `agent.rules.localize` (module docs). */
@@ -108,7 +115,14 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
   if (o.expectedHash !== undefined && o.expectedHash !== hash) {
     throw finError("INVALID_REQUEST", `${RULES_FILE} changed since it was shown`, { projectId, field: "expectedHash", reason: "changed", rulesHash: hash }, "run localize again and confirm what it shows now");
   }
-  if (found === undefined) return { moved: [], untrusted: [], foreign: [], relocated: [], rulesHash: NO_FILE };
+  // The remembered file, bound as shown too: what it holds decides `relocated` and `conflicted`.
+  const siblingPath = join(dir, REMEMBERED_FILE);
+  const sibling = readRulesFile(siblingPath, SIBLING);
+  const rememberedHash = sibling === undefined ? NO_FILE : hashOf(sibling.bytes);
+  if (o.expectedRememberedHash !== undefined && o.expectedRememberedHash !== rememberedHash) {
+    throw finError("INVALID_REQUEST", `${REMEMBERED_FILE} changed since it was shown`, { projectId, field: "expectedRememberedHash", reason: "changed", rememberedHash }, "run localize again and confirm what it shows now");
+  }
+  if (found === undefined) return { moved: [], untrusted: [], foreign: [], relocated: [], rulesHash: NO_FILE, rememberedHash };
   const j = parsedRules(found.bytes);
   if (j === undefined) throw notRules(USE);
   const trust = d.ruleStore.trustOf(projectId);
@@ -133,10 +147,8 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
     else own.push({ index, rule, approvalId });
   });
   const flagged = (r: Rule, hostPath: "own" | "foreign") => ({ ...listed(r, applies), hostPath });
-  // The remembered file, read before anything is decided: an id it holds with another rule is a
-  // conflict (not moved, reported), one it holds as is is not written twice (a run cut short).
-  const siblingPath = join(dir, REMEMBERED_FILE);
-  const sibling = relocate.length === 0 ? undefined : readRulesFile(siblingPath, SIBLING);
+  // An id the remembered file holds with another rule is a conflict (not moved, reported), one it
+  // holds as is is not written twice (a run cut short).
   const heldBy = new Map<unknown, unknown>((sibling === undefined ? [] : (parsedRules(sibling.bytes)?.rules ?? [])).flatMap((r) => (isObject(r) ? [[r.id, r] as const] : [])));
   const same = (x: Own) => {
     const h = heldBy.get(x.rule.id);
@@ -144,7 +156,7 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
   };
   const conflicted = relocate.filter((x) => heldBy.has(x.rule.id) && !same(x));
   relocate.splice(0, relocate.length, ...relocate.filter((x) => !conflicted.includes(x)));
-  const answer = (rulesHash: string): Localized => ({
+  const answer = (rulesHash: string, remembered = rememberedHash): Localized => ({
     moved: applies ? own.map((x) => flagged(x.rule, "own")) : [],
     untrusted: applies ? [] : [...own.map((x) => flagged(x.rule, "own")), ...relocate.map((x) => listed(x.rule, false))],
     foreign: foreign.map((r) => flagged(r, "foreign")),
@@ -152,6 +164,7 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
     relocated: applies ? relocate.map((x) => listed(x.rule, d.ruleStore.trustOf(projectId) !== undefined, true)) : [],
     ...(conflicted.length === 0 ? {} : { conflicted: conflicted.map((x) => listed(x.rule, applies, applies)) }),
     rulesHash,
+    rememberedHash: remembered,
   });
   if (o.dryRun || !applies || own.length + relocate.length === 0) return answer(hash);
 
@@ -171,6 +184,8 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
       d.ruleStore.forget(projectId, x.rule.id);
       return { local, from: x.rule, approvalId: x.approvalId };
     });
+    // A relocated rule's record now names the remembered file (agent 0017): only that file proves it.
+    for (const x of relocate) d.ruleStore.relocated(projectId, x.rule.id);
     d.ruleStore.trust(projectId, wrote, who, now);
     if (siblingNext !== undefined) replaceFile(siblingPath, siblingNext, sibling?.mode ?? NEW_MODE);
     // Last: a failed write throws, and the transaction takes all of the above back (module docs), and the remembered file.
@@ -201,5 +216,5 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
     audit("agent.rule.add", { ruleId: x.rule.id, layer: "project", value: "allow", projectId, from: x.approvalId });
   }
   audit("agent.project.trust", { projectId, rulesHash: wrote });
-  return answer(wrote);
+  return answer(wrote, siblingNext === undefined ? rememberedHash : hashOf(siblingNext));
 }
