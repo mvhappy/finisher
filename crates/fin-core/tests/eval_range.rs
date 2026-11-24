@@ -380,6 +380,66 @@ fn references_list_pack_transitions_in_range() {
     assert_eq!(refs(&p, r("41/2"), secs(30)).transitions.len(), 1);
     let none = serde_json::to_value(refs(&p, secs(0), secs(5))).unwrap();
     assert!(none.get("transitions").is_none(), "{none}");
+    // Another bare kind this build does not draw (`swirl`) is listed too.
+    let mut swirl = p.clone();
+    swirl.timelines[0].tracks[0].transitions[1].kind =
+        fin_core::TransitionKindName::parse("swirl").unwrap();
+    assert_eq!(
+        serde_json::to_value(refs(&swirl, secs(0), secs(30)).transitions).unwrap(),
+        serde_json::json!([{ "id": "tr2", "kind": "swirl", "between": ["c2", "c3"] }]),
+    );
+    // Through a nested timeline: `tl2` holds the cuts, `tl1` shows it from 0 for 30 s.
+    let mut inner = p.timelines[0].clone();
+    inner.id = "tl2".into();
+    let outer = timeline(
+        "tl1",
+        vec![track(
+            "w1",
+            TrackKind::Video,
+            vec![nested("n1", "tl2", secs(0), secs(0), secs(30))],
+        )],
+    );
+    let nested_p = project_with(vec![outer, inner]);
+    assert_eq!(
+        serde_json::to_value(refs(&nested_p, secs(0), secs(30)).transitions).unwrap(),
+        serde_json::json!([{ "id": "tr2", "kind": "@acme/fx:Wipe", "between": ["c2", "c3"] }]),
+    );
+    assert!(refs(&nested_p, secs(0), secs(19)).transitions.is_empty());
+}
+
+/// Arch D47 review: an asset a transition's params name is an input of the range its window
+/// meets (`assets`), for any kind, through nested timelines; not outside the window.
+#[test]
+fn references_include_transition_param_assets() {
+    let clips = vec![
+        clip("c1", secs(0), secs(0), secs(10)),
+        clip("c2", secs(10), secs(10), secs(10)),
+    ];
+    let mut tl = timeline("tl1", vec![track("v1", TrackKind::Video, clips)]);
+    let mut t = crossfade("tr1", "c1", "c2", secs(2), fin_core::Curve::Linear);
+    t.kind = fin_core::TransitionKindName::parse("@acme/fx:Wipe").unwrap();
+    t.params.insert("mask".into(), asset_value("a2"));
+    tl.tracks[0].transitions = vec![t];
+    let p = project_with(vec![tl]);
+    assert_eq!(ids(&refs(&p, secs(0), secs(30)).assets), ["a1", "a2"]);
+    assert_eq!(ids(&refs(&p, r("19/2"), secs(10)).assets), ["a1", "a2"]);
+    assert_eq!(ids(&refs(&p, secs(0), secs(9)).assets), ["a1"]);
+    assert_eq!(ids(&refs(&p, secs(11), secs(20)).assets), ["a1"]);
+    let mut inner = p.timelines[0].clone();
+    inner.id = "tl2".into();
+    let outer = timeline(
+        "tl1",
+        vec![track(
+            "w1",
+            TrackKind::Video,
+            vec![nested("n1", "tl2", secs(0), secs(0), secs(20))],
+        )],
+    );
+    let nested_p = project_with(vec![outer, inner]);
+    assert_eq!(
+        ids(&refs(&nested_p, secs(0), secs(20)).assets),
+        ["a1", "a2"]
+    );
 }
 
 #[test]

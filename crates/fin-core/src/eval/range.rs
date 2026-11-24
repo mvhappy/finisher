@@ -14,6 +14,8 @@
 //!   value holds between keyframes, so the value at the range's start and at each keyframe
 //!   inside it are all it takes); the mask's matte when the matte names an asset of the
 //!   project (6D Task 4 adds `AssetKind::Matte`; before it a matte may be an artifact).
+//! - A drawn track's transition whose window meets the range brings the assets its params
+//!   name (arch D47): in `assets`, not in an item's row.
 //! - A caption block brings the faces its request names (`fonts`, sha256s) and is measured
 //!   once with `m` (its request does not depend on the time); one that does not measure is in
 //!   `unmeasured` with the reason and keys `eval_frame` would give (`noMeasurer` with no `m`).
@@ -44,7 +46,8 @@ use crate::eval::timeline_of;
 use crate::eval::transition::{TrackIndex, Window, extent};
 use crate::layout::TextMeasurer;
 use crate::model::{
-    CaptionBlock, Item, ItemBody, Project, Resolution, Timeline, TrackKind, TransitionKindName,
+    CaptionBlock, Item, ItemBody, ParamValue, Project, Resolution, Timeline, TrackKind,
+    TransitionKindName,
 };
 use crate::time::Rational;
 
@@ -338,11 +341,16 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// A transition window of `index`'s track: listed once when this build does not draw its
-    /// kind and the window meets `[lo, hi)`.
+    /// A transition window of `index`'s track that meets `[lo, hi)`: the assets its params
+    /// name are the range's, and it is listed once when this build does not draw its kind.
     fn transition(&mut self, index: &TrackIndex<'a>, w: &Window, lo: Rational, hi: Rational) {
+        if w.end <= lo || hi <= w.start {
+            return;
+        }
+        let assets = w.params.values().filter_map(ParamValue::asset);
+        self.refs.assets.extend(assets.map(str::to_string));
         let listed = self.refs.transitions.iter().any(|t| t.id == w.id);
-        if w.kind.builtin().is_some() || listed || w.end <= lo || hi <= w.start {
+        if w.kind.builtin().is_some() || listed {
             return;
         }
         let items = &index.track.items;
