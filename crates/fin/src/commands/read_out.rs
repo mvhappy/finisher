@@ -217,7 +217,8 @@ pub struct RenderReport {
     pub fell_back: Vec<Value>,
     pub verify: Value,
     pub digests: Value,
-    pub warnings: Vec<Value>,
+    /// `fin_core`'s errors as warnings: the one warning shape (#571).
+    pub warnings: Vec<crate::registry_output::Warning>,
     pub render_version: u32,
     pub audio_version: u32,
     #[serde(default)]

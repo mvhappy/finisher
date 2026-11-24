@@ -248,17 +248,26 @@ pub enum ProblemReason {
     FontCatalogRejected,
 }
 
-/// `REGISTRY_STALE`: `plugin`'s registry `registry` is `days` past its metadata's expiry.
+/// `REGISTRY_STALE` in the one warning shape (#571): `details` names the plugin, its registry
+/// and how many days that registry's metadata is past its expiry.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StaleWarning {
     pub code: String,
+    pub message: String,
+    pub details: StaleDetails,
+    pub fix: String,
+}
+
+/// A `REGISTRY_STALE` warning's details.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StaleDetails {
     pub plugin: String,
     #[serde(default)]
     pub registry: Option<String>,
     /// The plugin's `registryStaleDays`.
     pub days: u16,
-    pub fix: String,
 }
 
 /// `fin plugin suggest`: the recorded suggestion (`PluginSuggestSuccess`).
@@ -505,12 +514,13 @@ pub struct RefreshReport {
     pub warnings: Vec<RefreshWarning>,
 }
 
-/// A refresh warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`
-/// (fin-registry's `Warning`).
+/// A refresh warning `{code, message, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays,
+/// role}` (fin-registry's `Warning`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshWarning {
     pub code: String,
+    pub message: String,
     /// `Warning.details` is a map of any values: each code's own.
     pub details: BTreeMap<String, Value>,
 }

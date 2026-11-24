@@ -35,6 +35,8 @@ test("a timestamp is integer milliseconds under a key ending in At", () => {
 test("one warning shape: warnings are {code, message, details?, fix?}", () => {
   const W = obj({ code: { type: "string" }, message: { type: "string" }, details: {}, fix: { type: "string" } }, ["code", "message"]);
   assert.deepEqual(run({ a: obj({ warnings: { type: "array", items: W } }) }), []);
+  // a list that may be null (schemars' `type: ["array", "null"]`)
+  assert.deepEqual(run({ a: obj({ warnings: { type: ["array", "null"], items: W } }) }), []);
   const bad = run({ a: obj({ warnings: { type: "array", items: obj({ code: { type: "string" }, plugin: { type: "string" } }) } }) });
   assert.equal(bad.length, 1);
   assert.match(bad[0], /^OUTPUT_WARNING: a: warnings: /);

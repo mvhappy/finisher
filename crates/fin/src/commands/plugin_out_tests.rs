@@ -67,7 +67,7 @@ fn commands(args: Value) -> Value {
     json!({
         "digest": "d", "source": "server",
         "commands": [{
-            "name": "plugin:@acme/x/go", "plugin": "@acme/x@1.0.0", "command": "go",
+            "name": "plugin:@acme/x/go", "plugin": "@acme/x", "version": "1.0.0", "command": "go",
             "usage": "fin @acme/x go", "title": "go.title", "writes": false, "timeoutS": 30,
             "args": args,
         }],
@@ -88,8 +88,8 @@ fn ls(days: Value) -> Value {
     json!({
         "plugins": [],
         "warnings": [{
-            "code": "REGISTRY_STALE", "plugin": "@acme/x", "registry": "local", "days": days,
-            "fix": "f",
+            "code": "REGISTRY_STALE", "message": "m",
+            "details": { "plugin": "@acme/x", "registry": "local", "days": days }, "fix": "f",
         }],
     })
 }
@@ -103,7 +103,7 @@ fn a_stale_warnings_days_fits_its_source() {
     let schema = schema_of_output(find("plugin.ls").unwrap());
     let defs = &schema["$defs"];
     assert_eq!(
-        defs["StaleWarning"]["properties"]["days"]["maximum"], 65535,
+        defs["StaleDetails"]["properties"]["days"]["maximum"], 65535,
         "{schema}"
     );
     let row = &defs["InstalledRow"]["properties"]["registryStaleDays"];

@@ -222,12 +222,21 @@ pub enum ScanMode {
     Poll,
 }
 
-/// A library's warning: `ROOT_UNMOUNTED {dir}`, `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION
-/// {count}`, `WATCH_DEGRADED`, ….
+/// A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,
+/// `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryWarning {
     pub code: String,
+    pub message: String,
+    #[serde(default)]
+    pub details: Option<LibraryWarningDetails>,
+}
+
+/// A library warning's details: the directory it names, or how many names collide.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryWarningDetails {
     #[serde(default)]
     pub dir: Option<String>,
     #[serde(default)]
@@ -259,13 +268,13 @@ pub enum WatchState {
 
 /// A catalogued folder (`LibraryDirSchema`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryDir {
-    pub id: u64,
+    pub dir_id: u64,
     pub name: String,
     /// The path below the root (`""` for the root).
     pub display: String,
-    pub state: String,
+    pub state: DirState,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required)]
     pub code: Option<String>,
@@ -279,7 +288,8 @@ pub struct LibraryDir {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LibraryFile {
-    pub id: u64,
+    /// `fileId` wherever a library file is named (#571 item 24).
+    pub file_id: u64,
     pub dir_id: u64,
     /// The name in NFC.
     pub name: String,
@@ -335,6 +345,18 @@ pub struct LibraryFile {
     pub missing_since: Option<u64>,
 }
 
+/// A catalogued folder's state (`DIR_STATES`, #571 item 24).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum DirState {
+    Present,
+    Missing,
+    CloudOnly,
+    Unreadable,
+    Offline,
+    Excluded,
+}
+
 /// A catalogued file's state (`FILE_STATES`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -375,16 +397,21 @@ pub struct SearchHit {
     pub file_id: u64,
     pub rel_key: String,
     pub display: String,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub kind: Option<String>,
     pub size: u64,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub duration_ms: Option<u64>,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub width: Option<u32>,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub height: Option<u32>,
-    #[serde(default)]
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required)]
     pub fp: Option<String>,
     pub state: FileState,
     pub collision: bool,

@@ -112,6 +112,9 @@ fn caption_import_words_and_srt_make_blocks() {
         codes,
         ["SRT_EMPTY_CUE", "SRT_OVERLAP_TRIMMED", "SRT_SHORT_CUE"]
     );
+    let first = &r.json["resolved"]["warnings"][0];
+    assert!(first["details"]["line"].as_u64().is_some(), "{first}");
+    assert!(first["message"].as_str().is_some(), "{first}");
     assert_eq!(r.json["resolved"]["words"], 4);
     assert!(r.json["resolved"]["blocks"].as_u64().unwrap() >= 1);
 

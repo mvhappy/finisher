@@ -279,10 +279,10 @@ describe("handlers", () => {
     const scan = await h.call<{ job: { id: string } }>("library.scan", { id, dirs: ["d"] });
     expect((await rig.t.wait(scan.job.id, 30_000)).state).toBe("succeeded");
     // A directory that suddenly lists nothing is only suspect until a later listing says so (Decision 25).
-    const status = await h.call<{ library: { warnings: Array<{ code: string; dir?: string }> } }>("library.status", { id });
-    expect(status.library.warnings).toContainEqual({ code: "DIR_EMPTY_SUSPECT", dir: "d" });
+    const status = await h.call<{ library: { warnings: Array<{ code: string; message: string; details?: { dir?: string } }> } }>("library.status", { id });
+    expect(status.library.warnings).toContainEqual(expect.objectContaining({ code: "DIR_EMPTY_SUSPECT", details: { dir: "d" } }));
     const listed = await h.call<{ libraries: Array<{ warnings: unknown[] }> }>("library.list", {});
-    expect(listed.libraries[0]!.warnings).toContainEqual({ code: "DIR_EMPTY_SUSPECT", dir: "d" });
+    expect(listed.libraries[0]!.warnings).toContainEqual(expect.objectContaining({ code: "DIR_EMPTY_SUSPECT", details: { dir: "d" } }));
     // Its files stay present meanwhile.
     expect((await h.call<{ library: { counts: Record<string, number> } }>("library.status", { id })).library.counts.missing).toBeUndefined();
   });

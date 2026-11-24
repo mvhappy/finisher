@@ -98,10 +98,12 @@ export type FileEvent = {
   readonly stage?: string;
 };
 
+/** A library warning in the one warning shape (#571): `details` `{dir}` for a directory's,
+ * `{count}` for `NAME_COLLISION`. */
 export interface LibraryWarning {
   readonly code: string;
-  readonly dir?: string;
-  readonly count?: number;
+  readonly message: string;
+  readonly details?: { readonly dir?: string; readonly count?: number };
 }
 
 export interface LastScan {

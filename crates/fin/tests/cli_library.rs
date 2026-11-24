@@ -114,13 +114,13 @@ fn ls_status_files_show_search_output_and_json() {
     assert_eq!(file["file"]["display"], "clips/b.mov", "{file}");
     let abs_file = server.root.join("raw/clips/b.mov");
     let by_abs = ok(run(&["library", "show", "Raw", abs_file.to_str().unwrap()]));
-    assert_eq!(by_abs["file"]["id"], file["file"]["id"]);
+    assert_eq!(by_abs["file"]["fileId"], file["file"]["fileId"]);
     let by_id = ok(run(&[
         "library",
         "show",
         "Raw",
         "--id",
-        &file["file"]["id"].to_string(),
+        &file["file"]["fileId"].to_string(),
     ]));
     assert_eq!(by_id["file"]["display"], "clips/b.mov");
     assert_error(
@@ -224,7 +224,7 @@ fn show_by_id_resolves_ambiguity() {
             cwd,
             &["library", "show", "Raw", "--id", &id.to_string()],
         ));
-        assert_eq!(one["file"]["id"], *id);
+        assert_eq!(one["file"]["fileId"], *id);
     }
 }
 

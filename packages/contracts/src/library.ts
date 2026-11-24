@@ -22,6 +22,10 @@ export const LibraryStateSchema = Schema.Literals(LIBRARY_STATES);
 /** A catalogued file's state (Decision 23). */
 export const FILE_STATES = ["present", "missing", "cloudOnly", "unreadable", "probeFailed", "skipped", "offline"] as const;
 export const FileStateSchema = Schema.Literals(FILE_STATES);
+/** A directory's states in the catalog (#571 item 24: a closed set, as a file's). */
+export const DIR_STATES = ["present", "missing", "cloudOnly", "unreadable", "offline", "excluded"] as const;
+export const DirStateSchema = Schema.Literals(DIR_STATES);
+export type DirStateName = typeof DirStateSchema.Type;
 export type FileStateName = typeof FileStateSchema.Type;
 
 const PollSchema = Schema.Union([Schema.Literal("demand"), Schema.Number]);
@@ -67,7 +71,13 @@ export const LibraryViewSchema = Schema.Struct({
     }),
   ),
   lastPollAt: Schema.optionalKey(Schema.Number),
-  warnings: Schema.Array(Schema.Struct({ code: Schema.String, dir: Schema.optionalKey(Schema.String), count: Schema.optionalKey(Schema.Number) })),
+  warnings: Schema.Array(
+    Schema.Struct({
+      code: Schema.String,
+      message: Schema.String,
+      details: Schema.optionalKey(Schema.Struct({ dir: Schema.optionalKey(Schema.String), count: Schema.optionalKey(Schema.Number) })),
+    }),
+  ),
   createdAt: Schema.Number,
 });
 export type LibraryViewResult = typeof LibraryViewSchema.Type;
@@ -173,7 +183,8 @@ export type LibraryStatusResult = typeof LibraryStatusSuccess.Type;
 
 /** A catalogued file as `library.files|file` show it (no raw names, no file ids of the volume). */
 export const LibraryFileSchema = Schema.Struct({
-  id: Schema.Number,
+  /** The file's id in its library's catalog (`fileId` wherever a file is named, #571 item 24). */
+  fileId: Schema.Number,
   dirId: Schema.Number,
   /** The name in NFC. */
   name: Schema.String,
@@ -207,10 +218,10 @@ export const LibraryFileSchema = Schema.Struct({
 export type LibraryFileResult = typeof LibraryFileSchema.Type;
 
 export const LibraryDirSchema = Schema.Struct({
-  id: Schema.Number,
+  dirId: Schema.Number,
   name: Schema.String,
   display: Schema.String,
-  state: Schema.String,
+  state: DirStateSchema,
   code: Schema.NullOr(Schema.String),
   placeholder: Schema.NullOr(Schema.String),
   collision: Schema.Boolean,
@@ -274,12 +285,12 @@ export const SearchHitSchema = Schema.Struct({
   fileId: Schema.Number,
   relKey: Schema.String,
   display: Schema.String,
-  kind: Schema.optionalKey(Schema.String),
+  kind: Schema.NullOr(Schema.String),
   size: Schema.Number,
-  durationMs: Schema.optionalKey(Schema.Number),
-  width: Schema.optionalKey(Schema.Number),
-  height: Schema.optionalKey(Schema.Number),
-  fp: Schema.optionalKey(Schema.String),
+  durationMs: Schema.NullOr(Schema.Number),
+  width: Schema.NullOr(Schema.Number),
+  height: Schema.NullOr(Schema.Number),
+  fp: Schema.NullOr(Schema.String),
   state: FileStateSchema,
   collision: Schema.Boolean,
   score: Schema.Number,

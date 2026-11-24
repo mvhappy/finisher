@@ -49,6 +49,7 @@ fn stale_within_max_stale_days_warns() {
     assert_eq!(rep.stale_days, Some(3));
     let w = &rep.warnings[0];
     assert_eq!(w.code, "REGISTRY_STALE");
+    assert!(w.message.contains("3 day(s)"), "{}", w.message);
     assert_eq!(
         (
             w.details["role"].as_str(),

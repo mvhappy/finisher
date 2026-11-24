@@ -111,7 +111,8 @@ function checkWarnings(key, s, res, where, out) {
     return;
   }
   const v = variants(s, res);
-  const items = v.length === 1 && v[0].type === "array" ? variants(v[0].items ?? {}, res) : [];
+  const isArray = (x) => x.type === "array" || (Array.isArray(x.type) && x.type.includes("array"));
+  const items = v.length === 1 && isArray(v[0]) ? variants(v[0].items ?? {}, res) : [];
   const ok =
     items.length === 1 &&
     isObject(items[0]) &&

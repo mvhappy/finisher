@@ -39,7 +39,7 @@ import { type LocateRef, locate } from "./locate.ts";
 import { type LibraryPools, LibraryPoolBook } from "./pools.ts";
 import { StagePump, submitHash } from "./pump.ts";
 import type { LibraryRow, Registry } from "./registry.ts";
-import { SYSTEM_OWNER, type ServiceTimers, WARNING_REASONS, exec, offlineReason, realTimers, toFin } from "./states.ts";
+import { SYSTEM_OWNER, type ServiceTimers, WARNING_REASONS, exec, libraryWarning, offlineReason, realTimers, toFin } from "./states.ts";
 import { StageRegistry } from "./stages.ts";
 import { Usage } from "./usage.ts";
 import type { WatchEvent } from "./watch.ts";
@@ -483,9 +483,9 @@ export class LibraryService implements Libraries {
   view(row: LibraryRow): LibraryView {
     const live = this.liveOf(row.id);
     const warnings: LibraryWarning[] = [];
-    if (row.offlineReason !== undefined && WARNING_REASONS.has(row.offlineReason)) warnings.push({ code: row.offlineReason });
-    if (live.watch === "degraded") warnings.push({ code: "WATCH_DEGRADED" });
-    if ((live.counts?.collisions ?? 0) > 0) warnings.push({ code: "NAME_COLLISION", count: live.counts!.collisions });
+    if (row.offlineReason !== undefined && WARNING_REASONS.has(row.offlineReason)) warnings.push(libraryWarning(row.offlineReason));
+    if (live.watch === "degraded") warnings.push(libraryWarning("WATCH_DEGRADED"));
+    if ((live.counts?.collisions ?? 0) > 0) warnings.push(libraryWarning("NAME_COLLISION", { count: live.counts!.collisions }));
     const { rootKey: _k, volume: _v, storageDetected: _d, storageOverride: _o, gen: _g, createdBy: _c, lastFullAt: _f, ...shown } = row;
     return { ...shown, counts: { ...(live.counts?.files ?? {}) }, warnings, ...(live.lastScan === undefined ? {} : { lastScan: live.lastScan }) };
   }

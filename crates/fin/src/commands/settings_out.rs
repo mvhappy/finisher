@@ -123,11 +123,16 @@ resolved! {
         pub fonts: Option<FontsEcho>,
     }
 
-    /// A cue an SRT import read leniently.
+    /// A cue an SRT import read leniently, in the one warning shape (#571): `details.line`.
     SrtWarning {
         pub code: String,
-        pub line: usize,
         pub message: String,
+        pub details: SrtWarningDetails,
+    }
+
+    /// Where an SRT warning's cue starts.
+    SrtWarningDetails {
+        pub line: usize,
     }
 
     /// `caption.set-text`: the caption's word count after it.

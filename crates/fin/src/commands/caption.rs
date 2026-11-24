@@ -210,7 +210,9 @@ fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Valu
             let warnings: Vec<Value> = srt
                 .warnings
                 .iter()
-                .map(|w| json!({ "code": w.code, "line": w.line, "message": w.message }))
+                .map(|w| {
+                    json!({ "code": w.code, "message": w.message, "details": { "line": w.line } })
+                })
                 .collect();
             (srt.words, warnings)
         }
