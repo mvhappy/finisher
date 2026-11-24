@@ -55,10 +55,10 @@ describe("pnpm eval run and resume", () => {
       [["run", "--cli", "local:bad model"], "--cli local:bad model: variant"],
       [["plan", "--cli", "local:bad model"], "--cli local:bad model: variant"],
       [["run", "--cli", `local:${"m".repeat(300)}`], "eval tag"],
-      [["run", "--cli", "claude:sonnet[1m]"], "runs.jsonl"],
       // `nowhere/fin` does not exist: the variant check runs before any binary is looked for.
-      [["run", "--cli", `local:${"m".repeat(152)}`, "--fin", "nowhere/fin"], "+fin="],
-      [["plan", "--cli", `local:${"m".repeat(152)}`, "--fin", "nowhere/fin"], "+fin="],
+      // `builtin:` and 240 characters fit the tag's 256; with `+fin=<12 hex>` they do not.
+      [["run", "--cli", `local:${"m".repeat(240)}`, "--fin", "nowhere/fin"], "+fin="],
+      [["plan", "--cli", `local:${"m".repeat(240)}`, "--fin", "nowhere/fin"], "+fin="],
       [["run", "--cli", "fake", "--frob"], "unknown option --frob"],
       // Any `-`-prefixed token is refused as an option's value, as `report` refuses it (#587).
       [["run", "--cli", "-x"], "--cli needs a value"],
@@ -77,7 +77,7 @@ describe("pnpm eval run and resume", () => {
   it("resume refuses a run whose variant cannot run, without the usage", () => {
     const root = mkdtempSync(join(tmpdir(), "eval-cli-resume-"));
     try {
-      writePlan(join(root, "archive/evals/2026-11-24/r1"), { v: 1, runId: "r1", date: "2026-11-24", createdAt: 0, clis: ["claude:sonnet[1m]"], tasksDir: "evals/tasks", tasks: [] });
+      writePlan(join(root, "archive/evals/2026-11-24/r1"), { v: 1, runId: "r1", date: "2026-11-24", createdAt: 0, clis: ["local:bad model"], tasksDir: "evals/tasks", tasks: [] });
       const r = run("resume", "r1", "--root", root);
       expect(r.status, r.stderr).toBe(1);
       expect(r.stderr).toContain("run r1's variant");

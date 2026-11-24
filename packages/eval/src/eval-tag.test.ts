@@ -1,5 +1,5 @@
 // The eval tag's patterns are the contract's (`@finisher/contracts` `EvalTag`), and a variant is
-// checked against them, and against what `runs.jsonl` stores, before a run starts (#581).
+// checked against them before a run starts (#581); `runs.jsonl` stores what the tag takes (#621).
 import { describe, expect, it } from "vitest";
 import { EvalTag } from "../../contracts/src/agent.ts";
 import { finSuffix, RUN_ID, TASK_ID, VARIANT, variantProblem } from "./eval-tag.ts";
@@ -37,11 +37,10 @@ describe("the eval tag", () => {
     for (const v of ["builtin:bad model", "builtin:tab\tmodel", `builtin:${"m".repeat(260)}`, "builtin:zero\u200bwidth"]) expect(variantProblem(v), v).toMatch(/eval tag/);
   });
 
-  it("variantProblem refuses a variant runs.jsonl does not store", () => {
-    // The tag takes these; a result would be refused at its first append, mid-run.
+  it("variantProblem passes what the tag takes (runs.jsonl stores the tag's variants, #621)", () => {
     for (const v of ["claudeCode:sonnet[1m]", `builtin:${"m".repeat(160)}`, "builtin:modèle"]) {
       expect(VARIANT.test(v), v).toBe(true);
-      expect(variantProblem(v), v).toMatch(/runs\.jsonl/);
+      expect(variantProblem(v), v).toBeUndefined();
     }
   });
 });

@@ -267,6 +267,8 @@ Each batch is reviewed as one unit by a fresh reviewer before the next merges; f
 - [ ] **Failing tests:** `summary_golden` and `against_golden` (synthetic inputs → committed goldens; `fixed` and `broke` marked), `ambiguous_rules` (infra after retry, budget stop, changed result), `report_has_no_content` (a planted secret in a node never reaches a report or JSONL), `results_append_only_and_keyed`.
 - [ ] Implement; gates → PASS. **Commit** `feat(eval): per-task report`.
 
+*As built (2026-11-24, #621):* the variant `runs.jsonl` stores is the eval tag's (`EvalTag.variant`, ≤ 256, no whitespace, control, zero-width or bidi characters), not a narrower pattern of its own, so any variant a session can start with is stored (`claudeCode:sonnet[1m]`, a long or non-ASCII local model); files written under the narrower pattern still read. `summary.md` escapes markdown in a variant.
+
 ---
 
 ## Batch B: runner

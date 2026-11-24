@@ -123,7 +123,8 @@ pub fn name(cmd: &CaptionCmd) -> &'static str {
 }
 
 /// The hashed input of a caption command: an import's file is the file it names (canonical
-/// when it exists), as `asset add` hashes its path.
+/// when it exists), as `asset add` hashes its path: the path, not its bytes (sub-project 4
+/// §3.11).
 pub fn args(cmd: &CaptionCmd) -> Value {
     let mut v = json!(cmd);
     if let CaptionCmd::Import(a) = cmd {

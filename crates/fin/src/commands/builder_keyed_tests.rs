@@ -1,6 +1,7 @@
 //! Keyed retries in the `Builder` (#385, #386, #387): a caption import answered from the log
 //! echoes the commit; a failure of `fonts.plan` or the dry run's plan looks the key up again; an
-//! unhashed commit and a retry that cannot plan are not compared.
+//! unhashed commit and a retry that cannot plan are not compared. A key binds the path a command
+//! names, not its bytes (#610).
 
 use super::*;
 
@@ -345,6 +346,48 @@ fn keyed_dry_run() -> Globals {
         dry_run: true,
         ..Globals::default()
     }
+}
+
+/// A key binds the file a command names, not its bytes (sub-project 4 §3.11, #610): the hash
+/// is taken before anything is read, so a retry after the file changed answers the first commit.
+#[test]
+fn keyed_input_binds_the_path_not_the_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a.json");
+    let p = file.display().to_string();
+    let steps = [
+        Write::AssetAdd(asset::AddArgs {
+            path: p.clone(),
+            matte: false,
+        }),
+        Write::AssetUpdate(asset_update::UpdateArgs {
+            asset: "a1".into(),
+            path: p.clone(),
+        }),
+        Write::Edit(edit::Edit::Caption(caption::CaptionCmd::Import(
+            caption::ImportArgs {
+                track: "t3".into(),
+                words: Some(p.clone()),
+                srt: None,
+                style: "preset:bold".into(),
+                at: None,
+            },
+        ))),
+        Write::Edit(edit::Edit::Caption(caption::CaptionCmd::Import(
+            caption::ImportArgs {
+                track: "t3".into(),
+                words: None,
+                srt: Some(p),
+                style: "preset:bold".into(),
+                at: None,
+            },
+        ))),
+    ];
+    std::fs::write(&file, br#"[{"text":"a","start":0,"end":1}]"#).unwrap();
+    let before: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
+    std::fs::write(&file, br#"[{"text":"other","start":2,"end":3}]"#).unwrap();
+    let after: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
+    assert_eq!(before, after);
 }
 
 /// A keyed `--dry-run` whose key commits after its lookup: the server's plan answers that
