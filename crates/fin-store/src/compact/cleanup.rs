@@ -52,9 +52,10 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::chain::{Known, SegRef};
 use crate::db::{hash_bytes, to_i64};
+use crate::folder::{FolderKey, SegmentStore};
 use crate::names::ManifestName;
 use crate::storage_kind::StorageKind;
-use crate::{Store, StoreAccess, StoreError, fsio};
+use crate::{Store, StoreAccess, StoreError};
 
 /// A pack no manifest names (module docs).
 pub(crate) struct Orphan {
@@ -151,10 +152,8 @@ pub(super) fn remove_abandoned<A: StoreAccess>(
     m: &Manifest,
     deleted: &mut u32,
 ) -> Result<Option<Step<bool>>, StoreError> {
-    let (project_id, dot) = with!(access, |s| (
-        s.project_id.clone(),
-        s.project_dir.join(".finisher")
-    ));
+    let (project_id, folder) = with!(access, |s| (s.project_id.clone(), s.folder.clone()));
+    let folder = folder.as_ref();
     if m.invalid(&project_id).is_none() {
         match finish::run(access, planned, name, m, deleted)? {
             None => return Ok(None),
@@ -162,17 +161,17 @@ pub(super) fn remove_abandoned<A: StoreAccess>(
             Some(Step::Done(())) => return Ok(Some(Step::Done(true))),
             // Its packs are missing and every segment it replaces is here: it still can
             // never finish (`state::PACKS_NEVER_ARRIVED`).
-            Some(Step::Wait(_)) if never_arrived(&dot, m) => {}
+            Some(Step::Wait(_)) if never_arrived(folder, m) => {}
             Some(other) => return Ok(Some(map(other))),
         }
     }
-    let dir = dot.join("compaction");
-    let path = dir.join(name.to_string());
+    let dir = FolderKey::compaction();
+    let key = dir.child(&name.to_string())?;
     // Only the lease, never the manifest's epoch: removing a plan deletes no history.
     if let Fence::Lost(why) = planned.check(0) {
         return Ok(Some(Step::Stopped(why)));
     }
-    match manifest::read(&path) {
+    match manifest::read(folder, &key) {
         manifest::Read::Ok(again) if again == *m => {}
         manifest::Read::Ok(_) => return Ok(Some(Step::Wait("the manifest changed".into()))),
         manifest::Read::Gone => return Ok(Some(Step::Gone)),
@@ -180,20 +179,23 @@ pub(super) fn remove_abandoned<A: StoreAccess>(
     }
     planned.at(Point::CompactDelete);
     if let Err(step) = with!(access, |s| finish::delete_now(
-        s, planned, 0, &dir, &path, false
+        s, planned, 0, &dir, &key, false
     ))? {
         return Ok(Some(map(step)));
     }
-    let _ = fsio::sync_dir(&dir);
+    let _ = folder.sync_dir(&dir);
     Ok(Some(Step::Done(false)))
 }
 
 /// Whether `m`'s packs are not all in the folder while every segment it replaces is.
-fn never_arrived(dot: &std::path::Path, m: &Manifest) -> bool {
+fn never_arrived(folder: &dyn SegmentStore, m: &Manifest) -> bool {
     if !crate::scan::valid_branch(&m.branch) {
         return false;
     }
-    let present = state::present_files(&dot.join("segments").join(&m.branch));
+    let Ok(dir) = FolderKey::segments(&m.branch) else {
+        return false;
+    };
+    let present = state::present_files(folder, &dir);
     !m.packs.iter().all(|p| present.contains(p)) && m.replaced.iter().all(|r| present.contains(r))
 }
 
@@ -231,12 +233,9 @@ pub(super) fn orphans<A: StoreAccess>(
     now: Instant,
     deleted: &mut u32,
 ) -> Result<Option<Step<()>>, StoreError> {
-    let (vplan, dir) = with!(access, |s| -> Result<_, StoreError> {
-        Ok((
-            view::plan(s, branch)?,
-            s.project_dir.join(".finisher").join("compaction"),
-        ))
-    })?;
+    let vplan = with!(access, |s| view::plan(s, branch))?;
+    let folder = vplan.folder();
+    let dir = FolderKey::compaction();
     if let Fence::Lost(why) = planned.check(0) {
         return Ok(Some(Step::Stopped(why)));
     }
@@ -246,12 +245,12 @@ pub(super) fn orphans<A: StoreAccess>(
     };
     // The manifests now, after the branch was read: one that arrived meanwhile is read by
     // the next run before anything it may name is deleted.
-    let listed = match manifest::list(&dir) {
+    let listed = match manifest::list(folder.as_ref()) {
         Ok(l) => l,
         Err(e) => {
             return Ok(Some(Step::Wait(format!(
                 "cannot list {}: {e}",
-                dir.display()
+                folder.describe(&dir).display()
             ))));
         }
     };
@@ -277,7 +276,7 @@ pub(super) fn orphans<A: StoreAccess>(
         if let Fence::Lost(why) = planned.check(d.epoch) {
             return Ok(Some(Step::Stopped(why)));
         }
-        let path = v.seg_dir.join(&d.name);
+        let key = v.seg_dir.child(&d.name)?;
         let hash = v.by_name.get(&d.name).map(|s| s.hash().to_string());
         let gone = with!(access, |s| -> Result<_, StoreError> {
             if !planned.fresh(s) {
@@ -290,7 +289,7 @@ pub(super) fn orphans<A: StoreAccess>(
             if !record_originals(s, branch, d)? {
                 return Ok(Ok(false));
             }
-            let r = finish::delete_now(s, planned, d.epoch, &v.seg_dir, &path, false)?;
+            let r = finish::delete_now(s, planned, d.epoch, &v.seg_dir, &key, false)?;
             if let (Ok(_), Some(h)) = (&r, &hash) {
                 super::hit(s, super::CompactFail::AfterOrphanDelete)?;
                 s.conn
@@ -306,11 +305,11 @@ pub(super) fn orphans<A: StoreAccess>(
         }
     }
     if *deleted > 0
-        && let Err(e) = fsio::sync_dir(&v.seg_dir)
+        && let Err(e) = v.folder.sync_dir(&v.seg_dir)
     {
         return Ok(Some(Step::Wait(format!(
             "cannot sync {}: {e}",
-            v.seg_dir.display()
+            v.folder.describe(&v.seg_dir).display()
         ))));
     }
     Ok(Some(Step::Done(())))

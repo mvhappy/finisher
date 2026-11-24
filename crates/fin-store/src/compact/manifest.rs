@@ -8,11 +8,10 @@
 //! informational: grace is never measured from it.
 
 use std::io;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fsio;
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::names::{ManifestName, SegmentName, SnapName};
 use crate::storage_kind::StorageKind;
 
@@ -117,8 +116,8 @@ pub(super) enum Read {
     Unreadable(String),
 }
 
-pub(super) fn read(path: &Path) -> Read {
-    match fsio::read_uncached(path) {
+pub(super) fn read(folder: &dyn SegmentStore, key: &FolderKey) -> Read {
+    match folder.read(key, ReadHow::Uncached) {
         Ok(b) => match serde_json::from_slice::<Manifest>(&b) {
             Ok(m) => Read::Ok(m),
             Err(e) => Read::Unreadable(format!("does not parse: {e}")),
@@ -128,16 +127,19 @@ pub(super) fn read(path: &Path) -> Read {
     }
 }
 
-/// The manifests in `dir`, by name.
-pub(super) fn list(dir: &Path) -> io::Result<Vec<ManifestName>> {
-    crate::reserved::no_links(dir)?;
-    let rd = match std::fs::read_dir(dir) {
-        Ok(rd) => rd,
+/// The manifests in `compaction/`, by name.
+pub(super) fn list(folder: &dyn SegmentStore) -> io::Result<Vec<ManifestName>> {
+    let dir = FolderKey::compaction();
+    folder.validate(std::slice::from_ref(&dir))?;
+    let listed = match folder.list_names(&dir) {
+        Ok(l) => l,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(e),
     };
-    let mut out: Vec<ManifestName> = rd
-        .filter_map(|e| ManifestName::parse(e.ok()?.file_name().to_str()?))
+    let mut out: Vec<ManifestName> = listed
+        .entries
+        .into_iter()
+        .filter_map(|e| ManifestName::parse(e.key?.name()?))
         .collect();
     out.sort();
     Ok(out)

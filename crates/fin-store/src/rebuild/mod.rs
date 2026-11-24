@@ -154,6 +154,8 @@ impl Why {
 pub(crate) struct Plan<'a> {
     pub(crate) db_path: &'a Path,
     pub(crate) project_dir: &'a Path,
+    /// The project folder's files (`Store::folder`).
+    pub(crate) folder: &'a std::sync::Arc<dyn crate::folder::SegmentStore>,
     pub(crate) file: &'a ProjectFile,
     pub(crate) identity: &'a ServerIdentity,
     pub(crate) kind: StorageKind,
@@ -408,6 +410,7 @@ fn build(
         plan.file.id.clone(),
         tmp.to_path_buf(),
         plan.project_dir,
+        plan.folder.clone(),
         plan.identity.clone(),
         heads,
         (plan.kind, None),

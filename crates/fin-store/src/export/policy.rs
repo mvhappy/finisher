@@ -1,12 +1,11 @@
 //! Export cadence, the lease seen by export, and the temp-file sweep.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs;
-use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use fin_core::CoreError;
 
+use crate::folder::{FolderKey, SegmentStore};
 use crate::lease::{Lease, LeaseFence};
 use crate::names;
 use crate::storage_kind::StorageKind;
@@ -198,40 +197,46 @@ impl Fence {
 /// monotonic time it was first seen so; any change restarts its clock.
 #[derive(Debug, Default)]
 pub(crate) struct TempSweep {
-    seen: HashMap<PathBuf, (u64, Option<SystemTime>, Instant)>,
+    seen: HashMap<FolderKey, (u64, Option<SystemTime>, Instant)>,
 }
 
 impl TempSweep {
     /// One sweep of each of `dirs`. Errors are ignored: the next sweep tries again. Each
     /// delete is fenced by `may_delete` (the lease's in-memory check): the folder belongs to
     /// whoever holds the lease now.
-    pub(super) fn sweep(&mut self, dirs: &[PathBuf], now: Instant, may_delete: &dyn Fn() -> bool) {
+    pub(super) fn sweep(
+        &mut self,
+        folder: &dyn SegmentStore,
+        dirs: &[FolderKey],
+        now: Instant,
+        may_delete: &dyn Fn() -> bool,
+    ) {
         let mut present = HashMap::new();
         for dir in dirs {
-            let Ok(entries) = fs::read_dir(dir) else {
+            let Ok(listed) = folder.list_names(dir) else {
                 continue;
             };
-            for e in entries.flatten() {
-                if !e.file_name().to_str().is_some_and(names::is_temp) {
-                    continue;
-                }
-                let Ok(meta) = e.metadata() else {
+            for e in listed.entries {
+                // A temp name is always a key (`names::temp_name`).
+                let Some(key) = e.key.filter(|k| k.name().is_some_and(names::is_temp)) else {
                     continue;
                 };
-                let state = (meta.len(), meta.modified().ok());
-                let path = e.path();
-                let since = match self.seen.get(&path) {
+                let Ok(Some(meta)) = folder.stat(&key) else {
+                    continue;
+                };
+                let state = (meta.len, meta.modified);
+                let since = match self.seen.get(&key) {
                     Some((len, mtime, since)) if (*len, *mtime) == state => *since,
                     _ => now,
                 };
                 if now.saturating_duration_since(since) >= TEMP_MAX_AGE
                     && may_delete()
-                    && crate::reserved::no_links(dir).is_ok()
-                    && fs::remove_file(&path).is_ok()
+                    && folder.validate(std::slice::from_ref(dir)).is_ok()
+                    && folder.remove(&key).is_ok()
                 {
                     continue;
                 }
-                present.insert(path, (state.0, state.1, since));
+                present.insert(key, (state.0, state.1, since));
             }
         }
         self.seen = present;
@@ -242,20 +247,24 @@ impl TempSweep {
 mod tests {
     use super::*;
 
+    use crate::folder::LocalFolder;
+    use std::fs;
+
     #[test]
     fn the_temp_sweep_deletes_only_while_fenced_in() {
         let tmp = tempfile::tempdir().unwrap();
+        let folder = LocalFolder::new(tmp.path().to_path_buf(), StorageKind::Local);
         let dir = tmp.path().join("main");
         fs::create_dir(&dir).unwrap();
         let temp = dir.join(names::temp_name());
         fs::write(&temp, b"x").unwrap();
         let t0 = Instant::now();
         let mut sweep = TempSweep::default();
-        let dirs = [dir.clone()];
-        sweep.sweep(&dirs, t0, &|| false);
-        sweep.sweep(&dirs, t0 + TEMP_MAX_AGE, &|| false);
+        let dirs = [FolderKey::parse("main").unwrap()];
+        sweep.sweep(&folder, &dirs, t0, &|| false);
+        sweep.sweep(&folder, &dirs, t0 + TEMP_MAX_AGE, &|| false);
         assert!(temp.exists(), "no lease, no delete");
-        sweep.sweep(&dirs, t0 + TEMP_MAX_AGE, &|| true);
+        sweep.sweep(&folder, &dirs, t0 + TEMP_MAX_AGE, &|| true);
         assert!(!temp.exists());
     }
 
@@ -270,11 +279,12 @@ mod tests {
         let segs = tmp.path().join("project/.finisher/segments");
         fs::create_dir_all(&segs).unwrap();
         std::os::unix::fs::symlink(&outside, segs.join("main")).unwrap();
+        let folder = LocalFolder::new(tmp.path().join("project"), StorageKind::Local);
         let t0 = Instant::now();
         let mut sweep = TempSweep::default();
-        let dirs = [segs.join("main")];
-        sweep.sweep(&dirs, t0, &|| true);
-        sweep.sweep(&dirs, t0 + TEMP_MAX_AGE, &|| true);
+        let dirs = [FolderKey::segments("main").unwrap()];
+        sweep.sweep(&folder, &dirs, t0, &|| true);
+        sweep.sweep(&folder, &dirs, t0 + TEMP_MAX_AGE, &|| true);
         assert!(temp.exists(), "deleted beyond the link");
     }
 

@@ -2,9 +2,10 @@
 //! gives a fresh, empty folder per case. [`LocalFolder`](super::LocalFolder) runs it in its
 //! tests; a test-only second implementation runs it from the integration tests (plan Task 8).
 //!
-//! The listing rules are pinned from the scan's listing (`scan/mod.rs` `list`): a missing
-//! directory lists empty, an entry that vanishes while it is listed is left out. What only a
-//! filesystem can set up (links, names that are not UTF-8) is in `local.rs`'s tests.
+//! The listing rules: a missing directory is `NotFound` (as `read_dir`; each caller keeps its
+//! own policy for it), an entry that vanishes while it is listed is named with `NotFound` as
+//! its metadata. What only a filesystem can set up (links, names that are not UTF-8) is in
+//! `local.rs`'s tests.
 
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
@@ -35,10 +36,22 @@ const CASES: &[(&str, Case)] = &[
         list_reports_files_dirs_len_and_names,
     ),
     (
-        "list_of_a_missing_dir_is_empty",
-        list_of_a_missing_dir_is_empty,
+        "list_of_a_missing_dir_is_not_found",
+        list_of_a_missing_dir_is_not_found,
     ),
-    ("list_of_a_file_is_empty", list_of_a_file_is_empty),
+    ("list_of_a_file_is_an_error", list_of_a_file_is_an_error),
+    (
+        "list_names_gives_names_and_types",
+        list_names_gives_names_and_types,
+    ),
+    (
+        "is_dir_of_dirs_files_and_missing",
+        is_dir_of_dirs_files_and_missing,
+    ),
+    (
+        "rename_noreplace_moves_and_never_replaces",
+        rename_noreplace_moves_and_never_replaces,
+    ),
     (
         "list_names_entries_removed_while_listing",
         list_names_entries_removed_while_listing,
@@ -136,9 +149,12 @@ fn listed(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<Row> {
         .collect()
 }
 
+/// `dir` lists nothing: missing, or empty.
 fn is_empty(s: &dyn SegmentStore, dir: &FolderKey) -> bool {
-    let got = s.list(dir).unwrap();
-    got.cut_short.is_none() && got.entries.is_empty()
+    match s.list(dir) {
+        Ok(got) => got.cut_short.is_none() && got.entries.is_empty(),
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    }
 }
 
 fn names(s: &dyn SegmentStore, dir: &FolderKey) -> Vec<String> {
@@ -234,14 +250,68 @@ fn list_reports_files_dirs_len_and_names(s: &dyn SegmentStore) {
     assert!(main[0].m.modified.is_some());
 }
 
-fn list_of_a_missing_dir_is_empty(s: &dyn SegmentStore) {
-    assert!(is_empty(s, &seg("main")));
-    assert!(is_empty(s, &FolderKey::devices()));
+fn list_of_a_missing_dir_is_not_found(s: &dyn SegmentStore) {
+    for dir in [seg("main"), FolderKey::devices()] {
+        let e = s.list(&dir).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::NotFound, "{dir}: {e}");
+        let e = s.list_names(&dir).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::NotFound, "{dir}: {e}");
+    }
 }
 
-fn list_of_a_file_is_empty(s: &dyn SegmentStore) {
+/// Listing a file fails (the kind is the store's: `NotADirectory` on a filesystem).
+fn list_of_a_file_is_an_error(s: &dyn SegmentStore) {
     let key = put(s, &FolderKey::compaction(), "m.json", b"{}");
-    assert!(is_empty(s, &key));
+    assert!(s.list(&key).is_err());
+    assert!(s.list_names(&key).is_err());
+}
+
+fn list_names_gives_names_and_types(s: &dyn SegmentStore) {
+    let root = FolderKey::segments_root();
+    put(s, &seg("main"), "b.fseg", b"bb");
+    s.put_once(&child(&root, "loose.fseg"), b"loose").unwrap();
+    let got = s.list_names(&root).unwrap();
+    assert!(got.cut_short.is_none(), "{got:?}");
+    let rows: Vec<(Option<FolderKey>, String, What)> = got
+        .entries
+        .into_iter()
+        .map(|n| (n.key, n.name, n.what.unwrap()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                Some(child(&root, "loose.fseg")),
+                "loose.fseg".to_owned(),
+                What::File
+            ),
+            (Some(seg("main")), "main".to_owned(), What::Dir),
+        ]
+    );
+}
+
+fn is_dir_of_dirs_files_and_missing(s: &dyn SegmentStore) {
+    let key = put(s, &seg("main"), "a.fseg", b"a");
+    assert!(s.is_dir(&seg("main")));
+    assert!(s.is_dir(&FolderKey::dot()));
+    assert!(s.is_dir(&FolderKey::root()));
+    assert!(!s.is_dir(&key));
+    assert!(!s.is_dir(&seg("br5")));
+}
+
+fn rename_noreplace_moves_and_never_replaces(s: &dyn SegmentStore) {
+    let dir = FolderKey::devices();
+    let a = put(s, &dir, "set-a.json", b"a");
+    let b = put(s, &dir, "set-b.json", b"b");
+    let e = s.rename_noreplace(&a, &b).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(s.read(&b, ReadHow::Plain).unwrap(), b"b");
+    let to = child(&dir, "set-a.json.corrupt");
+    s.rename_noreplace(&a, &to).unwrap();
+    assert_eq!(s.read(&to, ReadHow::Plain).unwrap(), b"a");
+    assert_eq!(s.stat(&a).unwrap(), None);
+    let e = s.rename_noreplace(&a, &child(&dir, "x")).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::NotFound, "{e}");
 }
 
 /// Entries removed by another thread while the directory is listed never fail the listing:
@@ -384,13 +454,18 @@ fn validate_plain_dirs_is_ok(s: &dyn SegmentStore) {
         FolderKey::segments_root(),
         seg("main"),
         FolderKey::compaction(),
+        FolderKey::devices(),
     ];
     s.validate(&dirs).unwrap();
 }
 
 fn describe_names_the_key(s: &dyn SegmentStore) {
     let key = child(&seg("main"), "a.fseg");
-    assert!(s.describe(&key).contains("a.fseg"), "{}", s.describe(&key));
+    assert!(
+        s.describe(&key).ends_with("a.fseg"),
+        "{}",
+        s.describe(&key).display()
+    );
 }
 
 /// Asked again, a file has the same identity (`None` where a store keeps none); a missing key

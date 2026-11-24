@@ -12,12 +12,19 @@
 //! [`SegmentStore::describe`]) keep deciding as they do today.
 //!
 //! [`LocalFolder`] is the only implementation that ships: the same `crate::fsio` and `std::fs`
-//! calls the store's modules make today. Nothing in the store uses it yet (Tasks 3–5 move the
-//! call sites, the ratchet `tests/folder_io_gate.rs` counts what is left).
+//! calls the store's modules made before the seam, in the same order. The store reaches the
+//! folder only through [`Store::folder`](crate::Store) (the ratchet `tests/folder_io_gate.rs`
+//! counts what is left).
+//!
+//! Links: no method checks for them by itself. A caller runs [`SegmentStore::validate`] where
+//! it checked with `reserved::no_links` before the seam, so each call site keeps its own
+//! checks, no more and no fewer (`LocalFolder`: `no_links`; a store without links: `Ok`).
 
 use std::fmt;
 use std::io;
-use std::time::SystemTime;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use fin_core::CoreError;
 
@@ -29,7 +36,7 @@ mod key;
 mod local;
 
 pub use key::{FolderKey, KeyError};
-pub use local::LocalFolder;
+pub use local::{LocalFolder, RootProbes};
 
 /// How [`SegmentStore::read`] reads, as the call sites do today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,16 +85,38 @@ pub struct Listed {
     pub meta: io::Result<Meta>,
 }
 
-/// What [`SegmentStore::list`] found.
-#[derive(Debug, Default)]
-pub struct Listing {
+/// One entry of [`SegmentStore::list_names`]: its name and type, its metadata not read (most
+/// filesystems give the type with the name).
+#[derive(Debug)]
+pub struct Named {
+    /// As [`Listed::key`].
+    pub key: Option<FolderKey>,
+    /// As [`Listed::name`].
+    pub name: String,
+    /// What the name is (a link: [`What::Other`]); `Err` when the type could not be read.
+    pub what: io::Result<What>,
+}
+
+/// What [`SegmentStore::list`] (entries [`Listed`]) or [`SegmentStore::list_names`] (entries
+/// [`Named`]) found.
+#[derive(Debug)]
+pub struct Listing<E = Listed> {
     /// Every entry met, sorted by name as the OS spells it (the scan sorts by path).
-    pub entries: Vec<Listed>,
+    pub entries: Vec<E>,
     /// The listing itself failed part way (the directory's iterator): `entries` are those met
     /// before. The scan fails; callers that skip what they cannot read go on. A caller that
     /// fails on the first error checks the entries' `meta` errors before this one, as the
     /// iterator's failure is always met last.
     pub cut_short: Option<io::Error>,
+}
+
+impl<E> Default for Listing<E> {
+    fn default() -> Self {
+        Listing {
+            entries: Vec::new(),
+            cut_short: None,
+        }
+    }
 }
 
 /// Why [`SegmentStore::publish_replacing`] did not publish. The staged bytes are gone either
@@ -116,8 +145,14 @@ pub trait SegmentStore: Send + Sync + fmt::Debug {
     /// rules.
     fn kind(&self) -> StorageKind;
 
-    /// `key` for messages (the path today).
-    fn describe(&self, key: &FolderKey) -> String;
+    /// The directory on this machine's filesystem the folder is, when it is one
+    /// ([`LocalFolder`], or a wrapper around one). Until the lease has its own seam
+    /// (`LeaseAuthority`, plan Tasks 6–7) a store needs it: the lease lives beside the files.
+    fn local_root(&self) -> Option<&std::path::Path>;
+
+    /// Where `key` is, for messages, errors and scan entries: its path on a filesystem (a
+    /// store without paths gives a path-shaped name).
+    fn describe(&self, key: &FolderKey) -> PathBuf;
 
     /// Writes `key` once (`fsio::write_once`): `AlreadyExists` if the name exists, whatever its
     /// bytes, and the existing content is untouched. An error after the bytes are in place is
@@ -148,12 +183,24 @@ pub trait SegmentStore: Send + Sync + fmt::Debug {
     /// placeholder). `None`: missing, or unknown (a store without identities).
     fn identity(&self, key: &FolderKey) -> io::Result<Option<(u64, u128)>>;
 
-    /// The entries directly in `dir` ([`Listing`]). A missing `dir` (or one that is a file)
-    /// lists empty. Each entry carries its own outcome, so each caller keeps its policy.
+    /// The entries directly in `dir` with their metadata ([`Listing`]; links not followed).
+    /// A missing `dir` is `NotFound`, one that is a file another error (as `read_dir`): each
+    /// caller keeps its own policy for both, as for each entry's outcome.
     fn list(&self, dir: &FolderKey) -> io::Result<Listing>;
+
+    /// [`Self::list`] without reading each entry's metadata: names and types only.
+    fn list_names(&self, dir: &FolderKey) -> io::Result<Listing<Named>>;
+
+    /// Whether `dir` is a directory, a link followed (`Path::is_dir`): for the folder itself
+    /// and `.finisher`, which may be reached through a link. Any error is `false`.
+    fn is_dir(&self, dir: &FolderKey) -> bool;
 
     /// Deletes the file `key`. `NotFound` if it is missing.
     fn remove(&self, key: &FolderKey) -> io::Result<()>;
+
+    /// Renames `from` to `to` in the same directory, never replacing `to` (`AlreadyExists`),
+    /// as `fsio::rename_noreplace`.
+    fn rename_noreplace(&self, from: &FolderKey, to: &FolderKey) -> io::Result<()>;
 
     /// Removes the folder itself, only if it is still empty (a create that did not happen).
     fn remove_empty_root(&self) -> io::Result<()>;
@@ -168,7 +215,42 @@ pub trait SegmentStore: Send + Sync + fmt::Debug {
     /// The probe it created but could not remove, for the caller to [`SegmentStore::remove`].
     fn refresh_listing(&self, dir: &FolderKey) -> Option<FolderKey>;
 
-    /// Checks that what was listed and read under `dirs` was not reached through a link (the
-    /// scan's checks after a listing and after the whole walk). `Ok` where there are no links.
+    /// Checks that nothing from `.finisher` down to each of `dirs` is a link (module docs):
+    /// called where the store checked with `reserved::no_links` before the seam. `Ok` where
+    /// there are no links.
     fn validate(&self, dirs: &[FolderKey]) -> io::Result<()>;
+
+    /// How long a missing project file is retried because a client's cached listing may hide
+    /// the folder (a network share), and whether listings are refreshed meanwhile
+    /// ([`Self::refresh_root`]). `(ZERO, false)` where nothing caches.
+    fn missing_file_retry(&self) -> (Duration, bool);
+
+    /// Drops cached listings that could hide the folder: its parent's and its own (best
+    /// effort). Probes that could not be removed go to `left`, which removes them again.
+    fn refresh_root(&self, left: &mut RootProbes);
+}
+
+/// Which folder a store works on ([`crate::OpenOptions::backends`]). `Default` is the folder
+/// at the path the store is given, on the filesystem ([`LocalFolder`]).
+#[derive(Debug, Clone, Default)]
+pub struct Backends {
+    /// The project folder's files; `None`: a [`LocalFolder`] at the path.
+    pub folder: Option<Arc<dyn SegmentStore>>,
+}
+
+impl dyn SegmentStore + '_ {
+    /// `StoreError::io` of `key`.
+    pub(crate) fn io_err(&self, key: &FolderKey) -> impl FnOnce(io::Error) -> crate::StoreError {
+        let path = self.describe(key);
+        move |e| crate::StoreError::io(&path)(e)
+    }
+
+    /// `crate::unwritable` of `key` (`PROJECT_DIR_UNWRITABLE`).
+    pub(crate) fn unwritable(
+        &self,
+        key: &FolderKey,
+    ) -> impl FnOnce(io::Error) -> crate::StoreError {
+        let path = self.describe(key);
+        move |e| crate::unwritable(&path)(e)
+    }
 }

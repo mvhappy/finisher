@@ -10,12 +10,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use fin_core::Project;
 use rusqlite::params;
 
 use crate::chain::{ForkPoint, Known, QuarantineReason, Resolution, SegRef, resolve};
 use crate::db::to_u64;
+use crate::folder::{FolderKey, SegmentStore};
 use crate::names::{SegmentName, SnapName, hash12};
 use crate::scan::{Entry, NotArrivedWhy};
 use crate::snapfile::SnapHeader;
@@ -26,6 +28,8 @@ use crate::{Store, StoreError};
 pub(super) struct Snap {
     pub(super) name: SnapName,
     pub(super) header: SnapHeader,
+    pub(super) key: FolderKey,
+    /// `key` for messages.
     pub(super) path: PathBuf,
 }
 
@@ -34,7 +38,9 @@ pub(super) struct View {
     pub(super) by_name: HashMap<String, SegRef>,
     pub(super) segs: Vec<SegRef>,
     pub(super) snaps: Vec<Snap>,
-    pub(super) seg_dir: PathBuf,
+    pub(super) seg_dir: FolderKey,
+    /// The project folder's files (`Store::folder`).
+    pub(super) folder: Arc<dyn SegmentStore>,
     /// The resolved chain: `seq → txHash`.
     pub(super) chain: HashMap<u64, String>,
     /// The first seq of the chain.
@@ -91,6 +97,7 @@ pub(super) fn seg_name(s: &SegRef) -> Option<String> {
 pub(super) struct ViewPlan {
     branch: String,
     project_dir: PathBuf,
+    folder: Arc<dyn SegmentStore>,
     storage: StorageKind,
     kind: StorageKind,
     project_id: String,
@@ -122,6 +129,7 @@ pub(super) fn plan(store: &Store, branch: &str) -> Result<ViewPlan, StoreError> 
     Ok(ViewPlan {
         branch: branch.to_string(),
         project_dir: store.project_dir.clone(),
+        folder: store.folder.clone(),
         storage: store.storage_kind(),
         kind: store.import.kind,
         project_id: store.project_id.clone(),
@@ -140,6 +148,11 @@ pub(super) struct Scanned {
 }
 
 impl ViewPlan {
+    /// The project folder's files it reads.
+    pub(super) fn folder(&self) -> Arc<dyn SegmentStore> {
+        self.folder.clone()
+    }
+
     /// Reads the branch afresh (folder I/O, without the store). `Err(why)`: the folder is not
     /// settled enough to act on (a file still arriving, damaged or unreadable, a fork, a gap):
     /// wait.
@@ -147,6 +160,7 @@ impl ViewPlan {
         let ViewPlan {
             branch,
             project_dir,
+            folder,
             storage,
             kind,
             project_id,
@@ -155,8 +169,9 @@ impl ViewPlan {
             fork,
         } = self;
         let dot = project_dir.join(".finisher");
-        let seg_dir = dot.join("segments").join(&branch);
-        let snap_dir = dot.join("snapshots").join(&branch);
+        let seg_path = dot.join("segments").join(&branch);
+        let seg_dir = FolderKey::segments(&branch).map_err(|e| e.to_string())?;
+        let snap_dir = FolderKey::snapshots(&branch).map_err(|e| e.to_string())?;
         // Fresh (§3.9 Phase 1): a listing refresh where the client caches listings.
         let entries = crate::scan::Scanner::new()
             .scan_for(&project_dir, storage)
@@ -176,11 +191,17 @@ impl ViewPlan {
                     name,
                     header,
                     ..
-                } if b == branch => snaps.push(Snap {
-                    path: snap_dir.join(name.to_string()),
-                    name,
-                    header,
-                }),
+                } if b == branch => {
+                    let key = snap_dir
+                        .child(&name.to_string())
+                        .map_err(|e| e.to_string())?;
+                    snaps.push(Snap {
+                        path: folder.describe(&key),
+                        key,
+                        name,
+                        header,
+                    });
+                }
                 Entry::NotArrived {
                     why: NotArrivedWhy::Temp,
                     ..
@@ -190,7 +211,7 @@ impl ViewPlan {
                 | Entry::Unreadable { path, .. }
                 | Entry::Newer { path, .. }
                 | Entry::UnsupportedHash { path }
-                    if path.starts_with(&seg_dir) =>
+                    if path.starts_with(&seg_path) =>
                 {
                     return Err(format!("{} is not readable yet", path.display()));
                 }
@@ -198,7 +219,7 @@ impl ViewPlan {
                     path,
                     content: Some(_),
                     ..
-                } if path.starts_with(&seg_dir) => {
+                } if path.starts_with(&seg_path) => {
                     return Err(format!("{} is a misnamed Finisher file", path.display()));
                 }
                 _ => {}
@@ -266,6 +287,7 @@ impl ViewPlan {
                 segs,
                 snaps,
                 seg_dir,
+                folder,
                 chain,
                 chain_start,
                 exported_through: 0,
