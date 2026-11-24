@@ -651,7 +651,7 @@ The numbers are the **plan's** Decision numbers, not §11's. **As built** = buil
 | `settings.write {path, value}` (`server.remote`, `server.projectRoots`, `server.origins`, `server.loopback`) | `settings.admin`; checked against its schema, patched into `server` keeping every other key, audited `settings.write {path}`, never the value |
 | console | `pair`, `devices [--all] [--json]`, `revoke <device-id>`, `remote enable\|disable\|status`, `tls show\|rotate`, `env show\|name\|adopt\|reset` |
 
-The 14 RPCs live in `packages/contracts/src/device-rpcs.ts` (`DEVICE_RPCS`), their schemas in `devices.ts`. *Since #230 (2026-11-24):* the RPCs and their rules are the device feature module, `packages/contracts/src/rpc/device.ts`. The console's confirmations follow §4.7: `revoke` types the device's name back, `tls rotate` and `env reset` the environment's name; `pair` (its offer, then each approval or rejection), `env name`, `env adopt`, `remote enable` and `remote disable` are y/N. Every one needs a terminal, and the console sends the challenge code itself. Every server string the console prints goes through `safe()`.
+The 14 RPCs and their rules are the device feature module, `packages/contracts/src/rpc/device.ts` (#230; `device-rpcs.ts` before 2026-11-24), their schemas in `devices.ts`. The console's confirmations follow §4.7: `revoke` types the device's name back, `tls rotate` and `env reset` the environment's name; `pair` (its offer, then each approval or rejection), `env name`, `env adopt`, `remote enable` and `remote disable` are y/N. Every one needs a terminal, and the console sends the challenge code itself. Every server string the console prints goes through `safe()`.
 
 ### 5.10 Security and threat model (5B)
 

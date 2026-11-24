@@ -25,7 +25,9 @@ export function modules(dir) {
     .sort();
 }
 
-const ident = (file) => file.slice(0, -3).replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+// `m_` + the name with "-" as "_": never a reserved word (`eval`, a tag's first segment), and two
+// file names never give one identifier (the name pattern has no "_").
+const ident = (file) => `m_${file.slice(0, -3).replaceAll("-", "_")}`;
 
 export function render(files) {
   const ids = files.map(ident);

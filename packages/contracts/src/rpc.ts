@@ -385,7 +385,8 @@ export const OpsSubscribePayload = Schema.Struct({
 });
 
 
-export const FinRpcs = RpcGroup.make(
+/** The RPCs still defined here, until each feature moves to `rpc/<feature>.ts` (#230 Task 4). */
+export const INLINE_RPCS = [
   Rpc.make("server.hello", {
     payload: ServerHelloPayload,
     success: ServerHelloSuccess,
@@ -583,6 +584,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.account.confirm", { payload: AgentAccountConfirmPayload, success: AgentAccountConfirmSuccess, error: FinError }),
   Rpc.make("training.closedTargets.get", { payload: Schema.Struct({}), success: TrainingClosedTargetsSuccess, error: FinError }),
   Rpc.make("training.closedTargets.set", { payload: TrainingClosedTargetsSetPayload, success: TrainingClosedTargetsSuccess, error: FinError }),
-  // The contract's feature modules (`rpc/<feature>.ts`: media, devices, reviews, models; #230).
-  ...FEATURE_RPCS,
-);
+] as const;
+
+/** Every RPC: the inline ones and the contract's feature modules' (`rpc/<feature>.ts`, #230). */
+export const FinRpcs = RpcGroup.make(...INLINE_RPCS, ...FEATURE_RPCS);

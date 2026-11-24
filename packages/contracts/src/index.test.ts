@@ -3,7 +3,8 @@ import { Effect, Schema } from "effect";
 import type { CommittedTx } from "@finisher/core-types";
 import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
-import { FinError, FinRpcs, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
+import { FEATURE_RPCS } from "./generated/rpc-index.ts";
+import { FinError, FinRpcs, INLINE_RPCS, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
 
 test("protocol version is 2 (5A: the handshake, tickets, asset.probe {projectId})", () => {
   expect(PROTOCOL_VERSION).toBe(2);
@@ -61,6 +62,14 @@ test("snapshot_generation_is_required (NODE-8): protocol 2 commits and subscribe
   const decode = (payload: unknown) => Schema.decodeUnknownExit(FinRpcs.requests.get("snapshot.get")!.successSchema as Schema.Codec<unknown>)(payload)._tag;
   expect(decode({ rev: 3, project: {} })).toBe("Failure");
   expect(decode({ rev: 3, project: {}, generation: { incarnation: "i", n: 0 } })).toBe("Success");
+});
+
+// A tag defined twice (inline and in a feature module, or in two modules) would silently replace
+// the first in `FinRpcs.requests` and in the spread rules (#230 Task 4 moves them one by one).
+test("every RPC tag is defined once", () => {
+  const tags = [...INLINE_RPCS, ...FEATURE_RPCS].map((r) => r._tag);
+  expect(tags.filter((t, i) => tags.indexOf(t) !== i)).toEqual([]);
+  expect(FinRpcs.requests.size).toBe(tags.length);
 });
 
 // The reviewable tag list is fin-core's generated mirror (#230): a new RPC edits no test here, and a
