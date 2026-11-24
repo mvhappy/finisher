@@ -12,6 +12,9 @@ import { b64u, canonicalEndpoint, proveMac } from "../src/auth/crypto.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { LOCAL } from "../src/principal.ts";
+
+/** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
+const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL;
 import { mergeReview } from "../src/reviews/merge.ts";
 import { Planner, type ReviewEngine } from "../src/reviews/plan.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
@@ -677,7 +680,7 @@ describe("the workflow on a fake engine", () => {
     const { w, item, writes } = setup(plan);
     const dropRecord = { rev: 2, tx: { txId: "bob-1", author: "agent:01jc0000000000000000000bob", branch: "main" }, link: { kind: "drop", from: "s", drops: ["f1"] }, bindings: {} };
     (w.engine as { drops: ReviewEngine["drops"] }).drops = () => Effect.succeed([dropRecord as never]);
-    const reviewer = { ...LOCAL, kind: "agent" as const, id: "01jc0000000000000000000rev", scopes: [...LOCAL.scopes] };
+    const reviewer = { ...NOT_A_PERSON, kind: "agent" as const, id: "01jc0000000000000000000rev", scopes: [...LOCAL.scopes] };
     for (const guard of [{ denyBranches: [], allowBranches: ["s"] }, { denyBranches: ["main"] }]) {
       const caller = callerOf(reviewer, { actor: { kind: "agent" }, guard }, "pipe");
       const exit = JSON.stringify(await Effect.runPromiseExit(w.decide(caller, { itemId: item.id, expect: snapshot, decisions: [{ txId: "f1", decision: "accept" }] })));

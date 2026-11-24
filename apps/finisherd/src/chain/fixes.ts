@@ -121,6 +121,16 @@ export function branchNotAllowed(tag: string, branch: string): FinError {
   );
 }
 
+/** A read of a branch outside the credential's reach (an agent session's subtree, #532). */
+export function branchNotReadable(tag: string, branch: string): FinError {
+  return finError(
+    "BRANCH_NOT_ALLOWED",
+    `${tag}: this credential may not read branch ${branch}`,
+    { tag, branch },
+    "This credential may only read the branches it was given. Use one of those, or ask the owner of this Finisher server for a credential that covers this branch.",
+  );
+}
+
 /** A write into a protected branch from a principal without the scope that reaches it (5E Decision 16). */
 export function branchProtected(tag: string, branch: string): FinError {
   return finError(

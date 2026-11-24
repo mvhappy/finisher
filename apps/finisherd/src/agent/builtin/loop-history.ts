@@ -19,7 +19,7 @@
 // context (7F Decision 16) is joined back: the `hookContext` notices of a run before its first
 // `userMessage`, as the block after its text, and a steer of context (`trigger: "hook"`) as a steer.
 import type { ClientContext, Node } from "@finisher/contracts";
-import { clientContextBlock } from "../client-context.ts";
+import { providerText, said } from "../client-context.ts";
 import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
 import { summaryMessage } from "./compact.ts";
 import type { ImageRef, ModelMessage, ToolCall, ToolImages } from "./request.ts";
@@ -108,7 +108,8 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     runs.push(run);
   };
   let run = "";
-  const steers: string[] = [];
+  /** Steers not yet taken, each with its run: a run takes only its own (`steersTaken`). */
+  const steers: { readonly run: string; readonly text: string }[] = [];
   /** `hookContext` texts of the run whose first message is still to come. */
   const context: { run: string; item: HookContextItem }[] = [];
   /** Runs whose first `userMessage` (the turn's text) was read. */
@@ -172,12 +173,11 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     const p = (n.payload ?? {}) as Record<string, unknown>;
     switch (n.kind) {
       case "userMessage": {
-        // The editor's state the message was sent with (#319), right after its text, as the provider got it.
-        const client = clientContextBlock(p.clientContext as ClientContext | undefined);
-        const text = (typeof p.text === "string" ? p.text : "") + (client === "" ? "" : `\n\n${client}`);
+        // The editor's state the message was sent with (#319), right after its text: what the runtime sent (`providerText`).
+        const text = providerText(said(typeof p.text === "string" ? p.text : "", p.clientContext as ClientContext | undefined));
         if (opened.has(run) && (p.trigger === "steer" || p.trigger === "hook")) {
           // A steer enters the conversation where the loop took it (`steersTaken`).
-          steers.push(text);
+          steers.push({ run, text });
           break;
         }
         flush();
@@ -205,7 +205,9 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         if (typeof taken === "number" && taken > 0) {
           flush();
           write();
-          put({ role: "user", content: [{ type: "text", text: steers.splice(0, taken).join("\n\n") }] }, run);
+          const own = steers.filter((s) => s.run === run).slice(0, taken);
+          for (const s of own) steers.splice(steers.indexOf(s), 1);
+          if (own.length > 0) put({ role: "user", content: [{ type: "text", text: own.map((s) => s.text).join("\n\n") }] }, run);
         }
         const local = p.localToolResult as { providerId?: unknown; tool?: unknown; arguments?: unknown; index?: unknown; content?: unknown } | undefined;
         if (local && typeof local.providerId === "string" && typeof local.index === "number" && typeof local.content === "string") {

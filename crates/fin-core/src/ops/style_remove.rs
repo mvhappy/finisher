@@ -38,7 +38,7 @@ impl From<StyleRemove> for Op {
 pub(crate) fn rebuild(
     style: &CaptionStyle,
 ) -> Result<BTreeMap<String, crate::model::ParamValue>, CoreError> {
-    let base = CaptionStyle::default();
+    let base = crate::captions::frozen_v1::default_style();
     let mut set = BTreeMap::new();
     for spec in specs()
         .iter()

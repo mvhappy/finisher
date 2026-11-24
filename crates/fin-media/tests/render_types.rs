@@ -734,3 +734,28 @@ fn sample_frames_first_last_every_10s() {
         (5, vec![0, 1, 2, 3, 4])
     );
 }
+
+/// A first-party render job checks its template's zone against the frozen v1 zones (arch D48):
+/// a release whose catalogue dropped that zone still prepares it. A pack's template is checked
+/// against the catalogue.
+#[test]
+fn first_party_job_reads_the_frozen_zones() {
+    use fin_core::captions::presets::{Catalogue, default_style, presets, with_catalogue};
+    let mut first = params(RenderPurpose::Export);
+    first.template = template::find("social-9x16-1080p").unwrap().clone();
+    assert!(first.template.safe_zone.is_some());
+    let mut pack = first.clone();
+    pack.pack = Some(TemplatePack {
+        id: "@acme/reels".into(),
+        version: "1.4.0".into(),
+    });
+    assert!(first.check().is_ok() && pack.check().is_ok());
+    let empty = Catalogue {
+        presets: presets().to_vec(),
+        zones: Vec::new(),
+        default: default_style(),
+    };
+    let (first, pack) = with_catalogue(empty, || (first.check(), pack.check()));
+    assert!(first.is_ok(), "{first:?}");
+    assert_eq!(pack.unwrap_err().details["field"], "template");
+}
