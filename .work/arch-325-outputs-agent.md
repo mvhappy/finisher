@@ -14,4 +14,4 @@ Next step: review (Batch F2); then merge into `sp4c-edit-breadth`.
 Blockers/questions: output inconsistencies found go to an issue at merge (see the report).
 
 Last verification (2026-11-24): `cargo test -p fin --no-fail-fast` with `FIN_REQUIRE_SERVER=1`,
-706 passed, 1 failed (#559); clippy `-D warnings` clean; `check-registry.mjs` clean.
+706 passed, 1 failed (#559); clippy `-D warnings` clean; `check-registry.mjs` clean; gates 53/53.
