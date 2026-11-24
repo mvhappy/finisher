@@ -51,8 +51,9 @@ test("branch_seen_payloads (arch D41, #303): a receipt, never a bare rev, moves 
   expect(exit("branch.seen.ack", "successSchema", { moved: false })).toBe("Success");
   // Reads of a resolved branch, with the reader's `project.read`.
   for (const tag of ["branch.seen", "branch.seen.ack"] as const) expect(ruleOf(tag)).toMatchObject({ scopes: ["project.read"], resolve: ["project", "branch"] });
+  // Announced once the store judges it (schema 9, plan Task 3), not before.
   expect(TX_SEEN_REV_CAPABILITY).toBe("tx.seenRev");
-  expect(SERVER_FEATURES).toContain(TX_SEEN_REV_CAPABILITY);
+  expect(SERVER_FEATURES).not.toContain(TX_SEEN_REV_CAPABILITY);
 });
 
 test("snapshot_generation_is_required (NODE-8): protocol 2 commits and subscribes with it", () => {

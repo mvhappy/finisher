@@ -9,9 +9,11 @@
 //   `baseRev` at the payload's generation, and nothing is written here. The handler seeds the row
 //   with that stamp only after the commit succeeded (`first`); a dry run, a refusal or a failure
 //   seeds nothing.
-// - The stamp's generation travels in the handler's options (`ChainOptions.seen.seenGeneration`),
-//   for the store to compare under its write lock (Task 3, schema 9). Until then the store does
-//   not read `tx.seenRev` (integration's `Tx` ignores the field).
+// - The stamp travels in the handler's options (`ChainOptions.seen`: `seenRev`, `seenGeneration`),
+//   for the store to compare the generation under its write lock (Task 3). The tx carries
+//   `seenRev` only once the store takes the field (`STORE_TAKES_SEEN_REV`): today's `Tx` (schema
+//   8) refuses an unknown field, so until schema 9 and Task 3 land a kept principal's tx goes to
+//   the store without `seenRev` (a client's is dropped all the same) and nothing is judged.
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Cursor, Generation } from "../agent/read-cursors.ts";
@@ -35,12 +37,18 @@ export interface SeenDeps {
   readonly resolveBranch: (projectId: string, branch: string) => Effect.Effect<string, FinError>;
 }
 
+/**
+ * Whether the store's `Tx` has the `seenRev` field and judges it (schema 9, plan Tasks 1 and 3).
+ * Turned on with them, together with `TX_SEEN_REV_CAPABILITY` in `SERVER_FEATURES`.
+ */
+export const STORE_TAKES_SEEN_REV = false;
+
 const isGeneration = (g: unknown): g is Generation =>
   g !== null && typeof g === "object" && typeof (g as Generation).incarnation === "string" && typeof (g as Generation).n === "number";
 
 /**
  * `payload` (a `tx.commit`'s, its author stamped) with the server's `tx.seenRev` for a kept
- * principal, and the stamp; `undefined` for any other principal or a payload with no tx to stamp
+ * principal (once the store takes it, `STORE_TAKES_SEEN_REV`), and the stamp; `undefined` for any other principal or a payload with no tx to stamp
  * (the store refuses it). A client's `seenRev` is dropped even when no stamp can be made (a blind
  * write without a base or a generation, which the store refuses). `pinned`: the plugin host's
  * cursor for its command's commit.
@@ -66,6 +74,6 @@ export function stampSeen(
       cursor === undefined
         ? { author, projectId, branch, seenRev: baseRev as number, seenGeneration: generation as Generation, first: true }
         : { author, projectId, branch, seenRev: cursor.rev, seenGeneration: cursor.generation, first: false };
-    return { payload: { ...p, tx: { ...rest, seenRev: seen.seenRev } }, seen };
+    return { payload: { ...p, tx: STORE_TAKES_SEEN_REV ? { ...rest, seenRev: seen.seenRev } : rest }, seen };
   });
 }

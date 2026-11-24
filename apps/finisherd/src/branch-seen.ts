@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import type { Cursor, Generation, ReadCursors, Receipts } from "./agent/read-cursors.ts";
 import { sameGeneration, SERVER_RECEIPTS } from "./agent/read-cursors.ts";
 import { chainOf } from "./chain/chain.ts";
+import { authorOf } from "./chain/policy.ts";
 import { finError } from "./errors.ts";
 
 /** The engine's summary (`Engine.branchSeen`). */
@@ -61,7 +62,7 @@ export function branchSeenHandlers(deps: BranchSeenDeps) {
           // A cursor read at another generation (before a rewind) says nothing of this history.
           const stale = row !== undefined && !sameGeneration(row.generation, s.generation);
           const [f, through, others, more] = stale ? [upTo, upTo, [], 0] : [start, s.through, s.others, s.more];
-          const receipt = receipts.issue({ author: author ?? `${p.kind}:${p.id}`, projectId, branch: id, generation: s.generation, from: f, through });
+          const receipt = receipts.issue({ author: author ?? authorOf(p), projectId, branch: id, generation: s.generation, from: f, through });
           return { kept: author !== undefined, from: f, through, generation: s.generation, others: [...others], more, receipt } satisfies BranchSeenResult;
         }),
       ),
@@ -74,7 +75,7 @@ export function branchSeenHandlers(deps: BranchSeenDeps) {
           const id = yield* deps.resolveBranch(projectId, branch);
           const r = receipts.open(receipt);
           if (r === undefined) return yield* Effect.fail(badReceipt("was not issued by this server since it started"));
-          if (r.author !== (author ?? `${p.kind}:${p.id}`) || r.projectId !== projectId || r.branch !== id) return yield* Effect.fail(badReceipt("is another author's or another branch's"));
+          if (r.author !== (author ?? authorOf(p)) || r.projectId !== projectId || r.branch !== id) return yield* Effect.fail(badReceipt("is another author's or another branch's"));
           if (author === undefined) return { moved: false };
           // The branch's generation now: a summary of nothing reads it and no record.
           const now = yield* deps.summary(projectId, id, 0, 0, author);
