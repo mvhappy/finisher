@@ -69,6 +69,11 @@
 //   rule back. A card whose subject says `remember: false` (a shell under the managed
 //   `sandbox.notEnforced` rule, plan 7D/7E auto modes AM-2: no rule could lift it) refuses an
 //   answer with `remember` (`INVALID_REQUEST {reason: notRememberable}`) and writes nothing. A
+//   card's subject lists the scopes it offers (`rememberScopes`, additive): none under
+//   `remember: false`; only `session` for a built-in workspace card (`subject.workspace`; owner
+//   decision 2026-11-24, #592: its rule names `<project>/workspace/<session>/…`, which lifts
+//   nothing in another session), whose `project` or `projectLocal` answer is refused
+//   (`INVALID_REQUEST {reason: workspaceCard}`); every scope for any other card. A
 //   `budget` card is the runtime's own (`Runtime.approve` with its `add`).
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -131,6 +136,8 @@ export interface Subject {
   readonly remember?: false;
   /** A built-in workspace card's `command` is relative to this root of the session's workspace (`builtin/workspace-names.ts`). */
   readonly workspace?: "real" | "given";
+  /** The scopes an answer may remember this card at (module docs, `scopesOf`), so no client hard-codes them. */
+  readonly rememberScopes: readonly RememberScope[];
 }
 
 export interface Asked {
@@ -169,6 +176,30 @@ export interface Approvals {
 
 /** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
 export const rememberable = (a: Pick<Approval, "subject">): boolean => (a.subject as { remember?: unknown } | null)?.remember !== false;
+
+/** Every scope a card may offer, in the order a client shows them. */
+export const REMEMBER_SCOPES: readonly RememberScope[] = ["session", "projectLocal", "project"];
+
+/** Whether a card is a built-in workspace card (its command relative to the session's workspace, `subject.workspace`). */
+export const isWorkspaceCard = (a: Pick<Approval, "subject">): boolean => {
+  const root = (a.subject as { workspace?: unknown } | null)?.workspace;
+  return root === "real" || root === "given";
+};
+
+/**
+ * The scopes a card offers (module docs), from what the server wrote, never from a stored
+ * `rememberScopes` (a card written before it has none): none under `remember: false`, `session`
+ * alone for a built-in workspace card, else every scope.
+ */
+export function scopesOf(a: Pick<Approval, "subject">): readonly RememberScope[] {
+  if (!rememberable(a)) return [];
+  return isWorkspaceCard(a) ? ["session"] : REMEMBER_SCOPES;
+}
+
+/** `INVALID_REQUEST {reason: workspaceCard}`: a built-in workspace card remembered past its session (module docs). */
+export function workspaceCardScope(a: Pick<Approval, "id">, scope: RememberScope): FinError {
+  return finError("INVALID_REQUEST", `approval ${a.id} names a file of this session's workspace: it can be remembered for the session only, not ${scope}`, { field: "remember", reason: "workspaceCard", approval: a.id, scope }, "answer with remember session, or without remember");
+}
 
 /** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
 export function notRememberable(a: Pick<Approval, "id">): FinError {
@@ -221,17 +252,18 @@ export function canonicalJson(v: unknown): string {
 }
 
 /** The card of a request (module docs): the server's words only. */
-export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[]; escalation?: Escalation; remember?: false }): Subject {
+export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[]; escalation?: Escalation; remember?: false; workspace?: "real" | "given" }): Subject {
   const args = requestArgs(r.tag, r.payload);
   const json = canonicalJson(args);
   const branches = [...(r.branches ?? [])];
   const full = `${r.command} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
   const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false ? { remember: false as const } : {}) };
-  if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, args };
+  const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace } }) };
+  if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
   const shown = Buffer.from(json, "utf8").subarray(0, ARGS_DISPLAY_MAX).toString("utf8").replace(/\uFFFD+$/, "");
-  return { ...base, args: `${shown}…`, truncated: true };
+  return { ...base, ...offered, args: `${shown}…`, truncated: true };
 }
 
 function framed(h: ReturnType<typeof createHmac>, s: string): void {
@@ -408,6 +440,7 @@ export class AgentApprovals implements Approvals {
         return yield* Effect.fail(finError("INVALID_REQUEST", "only a rule or provider approval can be remembered as a rule", { field: "remember", reason: "notARuleApproval", kind: a.kind }, "answer without remember"));
       }
       if (remember !== undefined && !rememberable(a)) return yield* Effect.fail(notRememberable(a));
+      if (remember !== undefined && !scopesOf(a).includes(remember)) return yield* Effect.fail(workspaceCardScope(a, remember));
       if (d.approve === undefined) return yield* Effect.die(new Error("approvals have no runtime to answer through"));
       // An answer that cannot be recorded (answered, past its deadline) writes no rule.
       const written = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined

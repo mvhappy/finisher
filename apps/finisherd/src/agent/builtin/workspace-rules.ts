@@ -21,7 +21,9 @@
 //   whose message is the provider requests' `denyMessage` (the rule and its layer, or the mode)
 //   and whose details name the reason, rule and layer. No host path reaches the model or the
 //   session (spec §9.1): the result leaves out the name the rules decided on, and a card names
-//   its path relative to the workspace (`workspace-names.ts`).
+//   its path relative to the workspace (`workspace-names.ts`), so it offers `remember: session`
+//   alone (`subject.rememberScopes`; `project` and `projectLocal` are refused `workspaceCard`,
+//   owner decision 2026-11-24, #592).
 // - **ask:** a `provider` card, written as a CLI request's is (`approvals.ts` `subjectOf`, rpc
 //   `provider.request`, its `remember: false` cases), which moves the session to
 //   `waitingApproval`; the call waits on it as a `fin` call waits on a rule's card
@@ -182,8 +184,8 @@ function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<E
   // A name outside the workspace is the request's own words, never remembered.
   const command = named?.command ?? `tool:${call.tool}(${String((input as { path?: unknown } | null)?.path ?? ".")})`;
   const never = named === undefined || x.remember === false || !exactlyRememberable(x.command);
-  const subject = subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}) });
-  return named?.workspace === undefined ? subject : { ...subject, workspace: named.workspace };
+  // Named relative to the workspace: offers `session` alone (`approvals.ts` `scopesOf`, #592).
+  return subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}), ...(named?.workspace === undefined ? {} : { workspace: named.workspace }) });
 }
 
 /** A card for the call, waited on: `allow`, or the tool result it ended with. */

@@ -11,7 +11,7 @@ import { Effect, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Audit } from "../src/control/audit.ts";
 import { finError } from "../src/errors.ts";
-import { AgentApprovals, type WaitOutcome } from "../src/agent/approvals.ts";
+import { AgentApprovals, scopesOf, subjectOf, type WaitOutcome } from "../src/agent/approvals.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
 import type { ModelRequest, ToolCall as ModelToolCall } from "../src/agent/builtin/request.ts";
@@ -305,6 +305,43 @@ describe("built-in workspace tools under the path rules", () => {
     const decided = join(realpathSync.native(workspaceOf(h.s)), "f1.txt");
     expect(remembered.command).toBe(`tool:workspace_read(${process.platform === "win32" ? decided.replaceAll("\\", "/") : decided})`);
   });
+  test("a workspace card offers session alone: project and projectLocal are refused workspaceCard, session lifts (#592 item 5)", async () => {
+    const ruleStore = new RuleStore(control.db);
+    ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
+    const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    const read = (id: string) => result([[id, "workspace_read", { path: "f1.txt" }]]);
+    const h = await builtinRun(rules, [], [read("c1"), read("c2"), result([])]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    expect(card.subject).toMatchObject({ workspace: "real", rememberScopes: ["session"] });
+    for (const scope of ["project", "projectLocal"] as const) {
+      const e = await Effect.runPromise(Effect.flip(h.approvals.answer(card.id, "allow", PERSON, scope)));
+      expect(e, scope).toMatchObject({ code: "INVALID_REQUEST", details: { field: "remember", reason: "workspaceCard", scope } });
+      // Refused before anything is written or answered.
+      expect(store.approval(card.id)!.status, scope).toBe("open");
+    }
+    expect(existsSync(join(proj, "finisher.rules.json"))).toBe(false);
+    expect(ruleStore.applicable("P1", h.s.id).filter((r) => r.effect === "allow")).toHaveLength(0);
+    // `remember` refuses it too when called directly (the answer's check is not the only one).
+    const deps = { ruleStore, sessions: store, dirOf: () => proj, audit: { append: () => {} } as unknown as Audit, clock };
+    expect(() => remember(deps, card, "allow", "project", PERSON)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "workspaceCard" }) }));
+    await Effect.runPromise(h.approvals.answer(card.id, "allow", PERSON, "session"));
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    expect(resultOf(h.s, "c2")).toMatchObject({ ok: true });
+    expect(store.approvals(h.s.id)).toHaveLength(1);
+  });
+
+  test("other cards offer every scope; a card no rule could lift offers none (#592 item 5)", () => {
+    const base = { tag: "provider.request", payload: { file_path: "/p/a.txt" }, rule: "r", layer: "local" as const };
+    expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)" }).rememberScopes).toEqual(["session", "projectLocal", "project"]);
+    expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)", remember: false }).rememberScopes).toEqual([]);
+    expect(subjectOf({ ...base, command: "tool:workspace_read(./a.txt)", workspace: "given" })).toMatchObject({ workspace: "given", rememberScopes: ["session"] });
+    // An older stored card (no `rememberScopes`) is judged by what the server wrote.
+    expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "real" } })).toEqual(["session"]);
+    expect(scopesOf({ subject: { command: "tool:Read(/p/a.txt)" } })).toEqual(["session", "projectLocal", "project"]);
+  });
+
   test("a path meets the rules as the tool opens it: backslashes and `.` segments are no way around them", async () => {
     const rules = [rule("subkeys", "deny", "tool:Read(sub/*.key)"), rule("akey", "deny", "tool:Read(a.key)"), rule("subwrites", "deny", "tool:Write(sub/*)")];
     const calls: Array<[string, string, unknown]> = [
