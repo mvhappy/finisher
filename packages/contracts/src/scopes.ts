@@ -58,26 +58,6 @@ const REVIEW: ReadonlyArray<ResolverName> = ["review"];
  * and the writers with `WRITE_RPCS`.
  */
 export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
-  "server.hello": { scopes: ["public"] },
-  "auth.prove": { scopes: ["public"] },
-  "auth.ticket": { scopes: ["server.read"] },
-  "auth.whoami": { scopes: ["server.read"] },
-  // No id: a credential can revoke only itself.
-  "auth.revokeSelf": { scopes: ["server.read"] },
-  // The typed confirmations (Decision 30); the handler serves the human principals only
-  // (`console` and, since 5B, `device`).
-  "console.challenge": { scopes: ["auth.admin"], unconfirmed: "readOnly" },
-  // 5A Task 8. Stopping is the owner's, but service managers call it without a terminal.
-  "server.status": { scopes: ["server.read"] },
-  "server.stop": { scopes: ["auth.admin"], unconfirmed: "service" },
-  "auth.audit.list": { scopes: ["auth.admin"], unconfirmed: "readOnly" },
-  "auth.audit.purge": { scopes: ["auth.admin"] },
-  // 5A Task 9: minting and revoking are the owner's, with a challenge code; listing reads only.
-  "auth.credential.mint": { scopes: ["auth.admin"] },
-  "auth.credential.list": { scopes: ["auth.admin"], unconfirmed: "readOnly" },
-  "auth.credential.revoke": { scopes: ["auth.admin"] },
-  // Review of Tasks 8–9, M3: a new `credential.master`, which ends every credential.
-  "auth.credential.rotateMaster": { scopes: ["auth.admin"] },
   "project.create": { scopes: ["project.create"], resolve: ["createDir"], allProjects: (p) => p.dir === undefined }, // #318: no folder named, so any project's
   "project.list": { scopes: ["project.read"] }, // arch D50 (#318): the handler filters by reach
   // Attaching to a project already open here only reads it; loading one may take its lease.
@@ -149,26 +129,6 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
     allProjects: (p) => p.all === true,
   },
   "jobs.workers": { scopes: ["jobs.control"], allProjects: () => true },
-  "diagnostics.status": { scopes: ["diagnostics.read"] },
-  // Redacted for a caller that is not a person; the content itself is human-only (Decision 22).
-  "diagnostics.export": {
-    scopes: ["diagnostics.read"],
-    escalate: (p) => (p.content === true ? ["diagnostics.admin"] : []),
-    unconfirmed: "readOnly",
-  },
-  "diagnostics.purge": { scopes: ["diagnostics.admin"] },
-  // Setting `never` stays open; clearing it binds every collaborator.
-  "diagnostics.project": {
-    scopes: ["diagnostics.read"],
-    resolve: PROJECT,
-    escalate: (p) => (p.collect === "default" ? ["diagnostics.admin"] : []),
-  },
-  // Every consent change needs a person; training on, the app's onboarding question alone.
-  "diagnostics.consent": {
-    scopes: ["diagnostics.admin"],
-    deviceOnly: (p) => p.purpose === "training" && p.value === "on",
-  },
-  "diagnostics.record": { scopes: ["diagnostics.record"] },
   // Plugins and registries (sub-project 8A Decision 29). Reads and refreshes are open to any
   // principal with `plugin.read` (a refresh by a non-human installs nothing); the registries
   // themselves are the owner's (`plugin.admin` is human-only).

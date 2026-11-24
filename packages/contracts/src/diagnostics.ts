@@ -5,7 +5,6 @@
 // them are `Schema.Unknown` narrowed to those types (runtime validation is Rust's job).
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
-import { FEATURE_STREAMS } from "./generated/rpc-index.ts";
 
 export type {
   ConsentState,
@@ -17,18 +16,6 @@ export type {
   PurgeReport,
   PurgeSelector,
 } from "@finisher/core-types";
-
-/** The RPCs whose success is a stream: never timed into `rpc.stats` (a call's lifetime is not a latency). */
-export const STREAM_RPCS: ReadonlyArray<string> = [
-  "ops.subscribe",
-  "patches.subscribe",
-  "project.events",
-  "jobs.watch",
-  "library.watch",
-  "agent.watch",
-  // The contract's feature modules' streams (`rpc/<feature>.ts`, #230).
-  ...FEATURE_STREAMS,
-];
 
 export const DiagnosticsStatusPayload = Schema.Struct({});
 /** `DiagnosticsReport`: the consent, the journal's state and counts per kind and project. */
