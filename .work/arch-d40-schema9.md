@@ -1,8 +1,8 @@
 # arch-d40-schema9
 
 Goal: model step 8 -> 9 (arch D39 #298, D40 #301, #302): step classes, unknown members kept, asset identity/location, content-identity cache keys, client-op upcaster step.
-Status: Tasks 1-10, 13-14 built; riders merged and integrated; batch 1 fix round 5 (N1 mark_at, N2 frames, O1 basis cost), Task 12 done (be628efd8); Tasks 11+15 in progress; fin-node addon rebuilt 2026-11-24 (3 fin undo tests pass).
-Next step: finish batch 1 round 5, Tasks 11/12/15; reviews (codex_o out until 2026-11-29 07:32 - owner asked: codex provider / Opus / wait); Task 16 specs; re-merge integration; land.
+Status: Tasks 1-16 built (specs 70ab7b8a0); batch 1 and batch 2/T12-14 reviews clean (Opus, claude-m; codex_o out to 11-29); fixing Task 8 review B1/B2 (merge of legacy copies, identical asset facts) and Tasks 11/15 review B2-B4 + N1-N4.
+Next step: re-review the two fix rounds; batch 1 optionals (diffs seed-delete guard, basis lo probe, recovery-at-partial test); re-merge integration (lane A gate #613 kind checks); targeted checks; land.
 Blockers/questions: none. Owner 2026-11-23 (#298): Q1 all four riders (Tx.seenRev; Tx.subject/stack; generator item; open transition kind+params) join the breaking 8 -> 9 step; Q2 schema 9 keeps m0012, U2 renumbers to m0013/m0014.
 Open: Task 3 gaps - fin-wasm has no floor; additive derived tables stale under older writer.
 Open: partial::mark replays newer rows on cold load, and a partial head reloads on another connection's write (cost); no end-to-end compaction preservation test; no end-to-end recovery case with a refused later branch (write_tests covers the rollback).
