@@ -1,0 +1,514 @@
+{
+  "tags": [
+    "asset.hash",
+    "asset.relink",
+    "asset.reprobe",
+    "auth.device.list",
+    "auth.device.rename",
+    "auth.device.revoke",
+    "auth.devices.watch",
+    "auth.pair.approve",
+    "auth.pair.offer",
+    "auth.pair.pending",
+    "auth.pair.reject",
+    "env.adopt",
+    "env.describe",
+    "env.name",
+    "env.reset",
+    "env.rotateIdentity",
+    "fonts.url",
+    "history.drop",
+    "media.cache.gc",
+    "media.cache.status",
+    "media.capabilities",
+    "media.folder.map",
+    "media.frames",
+    "media.listen",
+    "media.look",
+    "media.matte.encode",
+    "media.pcm",
+    "media.previewFrames",
+    "media.probeDeep",
+    "media.proxy",
+    "media.proxy.status",
+    "media.render",
+    "media.svgVerdict",
+    "media.templates",
+    "media.thumbs",
+    "media.url",
+    "media.waveform",
+    "models.fetch",
+    "models.list",
+    "models.rm",
+    "models.watch",
+    "review.close",
+    "review.comment",
+    "review.decide",
+    "review.get",
+    "review.list",
+    "review.merge",
+    "review.policy",
+    "review.policy.get",
+    "review.refresh",
+    "review.request",
+    "review.watch",
+    "settings.write"
+  ],
+  "rules": {
+    "asset.hash": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.write"
+      ],
+      "targets": [
+        "branch"
+      ]
+    },
+    "asset.relink": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.write"
+      ],
+      "targets": [
+        "branch"
+      ]
+    },
+    "asset.reprobe": {
+      "escalate": "fn:(p) => p.deep === true ? [\"jobs.submit\"] : []",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.write"
+      ],
+      "writes": [
+        "branch"
+      ]
+    },
+    "auth.device.list": {
+      "scopes": [
+        "auth.admin"
+      ],
+      "unconfirmed": "readOnly"
+    },
+    "auth.device.rename": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "auth.device.revoke": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "auth.devices.watch": {
+      "scopes": [
+        "auth.admin"
+      ],
+      "unconfirmed": "readOnly"
+    },
+    "auth.pair.approve": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "auth.pair.offer": {
+      "scopes": [
+        "auth.admin"
+      ],
+      "unconfirmedIf": "fn:(p) => p.self === true ? \"service\" : undefined"
+    },
+    "auth.pair.pending": {
+      "scopes": [
+        "auth.admin"
+      ],
+      "unconfirmed": "readOnly"
+    },
+    "auth.pair.reject": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "env.adopt": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "env.describe": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "env.name": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "env.reset": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "env.rotateIdentity": {
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "fonts.url": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "history.drop": {
+      "escalate": "fn:(_, facts) => facts.protectedTarget === true ? [\"review.decide\"] : [\"project.write\"]",
+      "protectedNeeds": "review.decide",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ],
+      "writes": [
+        "into"
+      ]
+    },
+    "media.cache.gc": {
+      "scopes": [
+        "settings.admin"
+      ]
+    },
+    "media.cache.status": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "media.capabilities": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "media.folder.map": {
+      "resolve": [
+        "folderRoot"
+      ],
+      "scopes": [
+        "library.admin"
+      ]
+    },
+    "media.frames": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.listen": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.look": {
+      "branchDefault": "main",
+      "escalate": "fn:(p) => p.out === undefined ? [] : [\"project.write\"]",
+      "resolve": [
+        "project",
+        "branch",
+        "outDir"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.matte.encode": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.write",
+        "jobs.submit"
+      ],
+      "writes": [
+        "branch"
+      ]
+    },
+    "media.pcm": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.previewFrames": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "media.probeDeep": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.proxy": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.proxy.status": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "media.render": {
+      "branchDefault": "main",
+      "escalate": "fn:(p) => p.out === undefined && p.overwrite !== true ? [] : [\"project.write\"]",
+      "resolve": [
+        "project",
+        "branch",
+        "outFile"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.svgVerdict": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "media.templates": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "media.thumbs": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "media.url": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "media.waveform": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read",
+        "jobs.submit"
+      ]
+    },
+    "models.fetch": {
+      "scopes": [
+        "jobs.submit"
+      ]
+    },
+    "models.list": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "models.rm": {
+      "scopes": [
+        "plugin.admin"
+      ]
+    },
+    "models.watch": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "review.close": {
+      "protectedNeeds": "review.decide",
+      "resolve": [
+        "review"
+      ],
+      "scopes": [
+        "review.decide"
+      ],
+      "writes": [
+        "target"
+      ]
+    },
+    "review.comment": {
+      "resolve": [
+        "review"
+      ],
+      "scopes": [
+        "review.write"
+      ]
+    },
+    "review.decide": {
+      "protectedNeeds": "review.decide",
+      "resolve": [
+        "review"
+      ],
+      "scopes": [
+        "review.decide"
+      ],
+      "writes": [
+        "target"
+      ]
+    },
+    "review.get": {
+      "resolve": [
+        "review"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "review.list": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "review.merge": {
+      "protectedNeeds": "review.decide",
+      "resolve": [
+        "review"
+      ],
+      "scopes": [
+        "review.decide"
+      ],
+      "writes": [
+        "target"
+      ]
+    },
+    "review.policy": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "auth.admin"
+      ]
+    },
+    "review.policy.get": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "review.refresh": {
+      "resolve": [
+        "review"
+      ],
+      "scopes": [
+        "review.write"
+      ]
+    },
+    "review.request": {
+      "branchFields": [
+        {
+          "field": "source"
+        },
+        {
+          "default": "main",
+          "field": "into"
+        }
+      ],
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "review.write"
+      ]
+    },
+    "review.watch": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "settings.write": {
+      "scopes": [
+        "settings.admin"
+      ]
+    }
+  },
+  "streams": [
+    "auth.devices.watch",
+    "auth.pair.pending",
+    "models.watch",
+    "review.watch"
+  ]
+}
