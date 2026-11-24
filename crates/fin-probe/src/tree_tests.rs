@@ -105,6 +105,42 @@ fn remove_takes_only_what_still_has_its_identity() {
     assert!(r.join("ws/s1/d").exists());
 }
 
+/// 7G Task 11 review 14: a change of the inode alone (a `chmod`, a new hard link) is a change.
+#[cfg(unix)]
+#[test]
+fn remove_skips_a_file_whose_inode_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, r) = root();
+    write(&r, "ws/a", b"a");
+    let id = scan(&r, "ws").files[0].id.clone();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::set_permissions(r.join("ws/a"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(remove_beneath(&r, None, &[id]).unwrap(), [Removed::Changed]);
+    assert!(r.join("ws/a").exists());
+}
+
+/// 7G Task 11 review 4: an I/O error on one file is that file's `Failed`; the others still go.
+#[cfg(unix)]
+#[test]
+fn a_failed_removal_is_that_files_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, r) = root();
+    write(&r, "ws/locked/a", b"a");
+    write(&r, "ws/open/b", b"b");
+    let ids: Vec<Identity> = scan(&r, "ws").files.into_iter().map(|f| f.id).collect();
+    let locked = r.join("ws/locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Root may unlink anyway: then there is nothing to show here.
+    let probe = std::fs::write(locked.join("probe"), b"x").is_ok();
+    let got = remove_beneath(&r, None, &ids).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if probe {
+        return;
+    }
+    assert_eq!(got, [Removed::Failed, Removed::Removed]);
+    assert!(locked.join("a").exists() && !r.join("ws/open/b").exists());
+}
+
 /// A file replaced by another with the same size (a new inode) is not the listed one.
 #[test]
 fn remove_skips_a_replaced_file() {

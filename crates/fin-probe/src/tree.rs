@@ -40,6 +40,9 @@ pub struct Identity {
     pub size: u64,
     /// Nanoseconds since the Unix epoch, decimal.
     pub mtime_ns: String,
+    /// The inode's change time (Unix `st_ctime`; Windows `ChangeTime`), nanoseconds since the
+    /// Unix epoch, decimal: a `chmod`, a new hard link or a rename changes it, not the content.
+    pub ctime_ns: String,
 }
 
 /// One listed file.
@@ -69,6 +72,9 @@ pub enum Removed {
     Changed,
     /// Held open by another process that does not share deletion (Windows).
     Busy,
+    /// The check or the removal failed (an I/O error other than "gone"): left alone, the
+    /// other files still go.
+    Failed,
 }
 
 /// Folders deeper than this are not entered (a listing is for people and agents to read).
@@ -92,13 +98,17 @@ fn mtime_ns(m: &std::fs::Metadata) -> io::Result<i128> {
     })
 }
 
-/// A file's device and file id as Node's bigint `lstat` reports them.
-fn ids(m: &std::fs::Metadata, path: &Path) -> io::Result<(u64, u64)> {
+/// A file's device and file id as Node's bigint `lstat` reports them, and its change time (ns).
+fn ids(m: &std::fs::Metadata, path: &Path) -> io::Result<(u64, u64, i128)> {
     #[cfg(unix)]
     {
         let _ = path;
         use std::os::unix::fs::MetadataExt;
-        Ok((m.dev(), m.ino()))
+        Ok((
+            m.dev(),
+            m.ino(),
+            i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec()),
+        ))
     }
     #[cfg(windows)]
     {
@@ -114,7 +124,7 @@ fn ids(m: &std::fs::Metadata, path: &Path) -> io::Result<(u64, u64)> {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)?;
         let id = crate::create::folder_id(&f)?;
-        Ok((id.dev, id.ino))
+        Ok((id.dev, id.ino, sys::change_time(&f)?))
     }
 }
 
@@ -192,7 +202,7 @@ pub fn scan_beneath(
                 out.truncated = true;
                 return Ok(out);
             }
-            let Ok((dev, ino)) = ids(&m, &abs) else {
+            let Ok((dev, ino, ctime)) = ids(&m, &abs) else {
                 continue;
             };
             let Ok(mtime) = mtime_ns(&m) else { continue };
@@ -208,6 +218,7 @@ pub fn scan_beneath(
                     ino: ino.to_string(),
                     size: m.len(),
                     mtime_ns: mtime.to_string(),
+                    ctime_ns: ctime.to_string(),
                 },
                 blake3,
             });
@@ -223,6 +234,7 @@ struct Want {
     ino: u64,
     size: u64,
     mtime_ns: i128,
+    ctime_ns: i128,
 }
 
 impl Want {
@@ -232,6 +244,7 @@ impl Want {
             ino: id.ino.parse().ok()?,
             size: id.size,
             mtime_ns: id.mtime_ns.parse().ok()?,
+            ctime_ns: id.ctime_ns.parse().ok()?,
         })
     }
 
@@ -276,9 +289,8 @@ pub fn remove_beneath(
             out.push(Removed::Changed);
             continue;
         };
-        out.push(
-            sys::remove_in(dir, name, &want).map_err(|e| crate::io_error(&root.join(&rel), &e))?,
-        );
+        // An I/O error on one file is that file's (`Failed`), never the batch's.
+        out.push(sys::remove_in(dir, name, &want).unwrap_or(Removed::Failed));
     }
     Ok(out)
 }
@@ -317,12 +329,14 @@ mod sys {
             };
         }
         let mtime = i128::from(st.st_mtime) * 1_000_000_000 + i128::from(st.st_mtime_nsec);
+        let ctime = i128::from(st.st_ctime) * 1_000_000_000 + i128::from(st.st_ctime_nsec);
         #[allow(clippy::unnecessary_cast)] // `dev_t`/`ino_t` widths differ between platforms
         let same = (st.st_mode & libc::S_IFMT) == libc::S_IFREG
             && want.same_dev(st.st_dev as u64)
             && want.ino == st.st_ino as u64
             && want.size == st.st_size as u64
-            && want.mtime_ns == mtime;
+            && want.mtime_ns == mtime
+            && want.ctime_ns == ctime;
         if !same {
             return Ok(Removed::Changed);
         }
@@ -361,6 +375,28 @@ mod sys {
     /// 100 ns ticks from 1601 to 1970.
     const EPOCH_TICKS: i128 = 116_444_736_000_000_000;
 
+    /// The handle's `ChangeTime` (`FILE_BASIC_INFO`), ns since the Unix epoch.
+    pub(super) fn change_time(file: &File) -> io::Result<i128> {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+        };
+        // SAFETY: an all-zero FILE_BASIC_INFO is valid; it is only written by the call.
+        let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: a live handle and a struct of the size given.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileBasicInfo,
+                (&raw mut info).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((i128::from(info.ChangeTime) - EPOCH_TICKS) * 100)
+    }
+
     /// The name opened as itself relative to `dir` (`open::open_for_delete`), its identity
     /// checked on the handle, then marked for deletion (`FILE_DISPOSITION_INFO`): removed when
     /// the handle closes.
@@ -385,7 +421,8 @@ mod sys {
         if !(want.same_dev(id.dev)
             && want.ino == id.ino
             && want.size == m.file_size()
-            && want.mtime_ns == mtime)
+            && want.mtime_ns == mtime
+            && want.ctime_ns == change_time(&file)?)
         {
             return Ok(Removed::Changed);
         }

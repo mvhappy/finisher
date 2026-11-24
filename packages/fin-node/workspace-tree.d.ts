@@ -10,6 +10,8 @@ export interface TreeIdentity {
   readonly size: number;
   /** Nanoseconds since the Unix epoch, decimal. */
   readonly mtimeNs: string;
+  /** The inode's change time (Unix `st_ctime`, Windows `ChangeTime`), ns, decimal. */
+  readonly ctimeNs: string;
 }
 
 export interface TreeFile extends TreeIdentity {
@@ -32,7 +34,7 @@ export declare function workspaceScan(root: string, dir: string, hashSizes: read
  * Removes each of `files` relative to its parent folder's open handle, reached from `root`'s one
  * folder at a time without following a link, and only while the name is still a regular file
  * with the identity listed: `removed`, else `changed` (gone, replaced, changed, or a folder on
- * the way became a link: nothing is followed) or `busy` (Windows: another process holds it open
- * without sharing deletion), in order. `expect` as `workspaceScan`'s (nothing is removed then).
+ * the way became a link: nothing is followed), `busy` (Windows: another process holds it open
+ * without sharing deletion) or `failed` (an I/O error on that file: the others still go), in order. `expect` as `workspaceScan`'s (nothing is removed then).
  */
-export declare function workspaceRemove(root: string, files: readonly TreeIdentity[], expect?: RootIdentity): Promise<Array<"removed" | "changed" | "busy">>;
+export declare function workspaceRemove(root: string, files: readonly TreeIdentity[], expect?: RootIdentity): Promise<Array<"removed" | "changed" | "busy" | "failed">>;
