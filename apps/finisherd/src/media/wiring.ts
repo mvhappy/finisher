@@ -69,6 +69,7 @@ import { coalesced } from "./coalesce.ts";
 import { type WaveService, makeWaveService } from "./wave.ts";
 import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
+import { makeLookCheckQueue } from "./look-check-queue.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
 import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
 import { type CommitCheck, type CommitGate, templateGate } from "./template-gate.ts";
@@ -171,8 +172,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   tickets.onDrop((pred) => capTokens.dropWhere(pred));
   // No shared fallback dir (another local user could plant a verdict there): without server data
   // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
-  const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log });
-  const templateChecks = makeTemplateChecks({ ...(serverData === undefined ? {} : { serverData }), log });
+  // One looks' queue for both kinds: a look's checks run one at a time per server (#568).
+  const looks = makeLookCheckQueue();
+  const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
+  const templateChecks = makeTemplateChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
   const exportsSwept =
     serverData === undefined
       ? undefined

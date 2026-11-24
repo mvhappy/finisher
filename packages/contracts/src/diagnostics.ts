@@ -5,6 +5,7 @@
 // them are `Schema.Unknown` narrowed to those types (runtime validation is Rust's job).
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
+import { FEATURE_STREAMS } from "./generated/rpc-index.ts";
 
 export type {
   ConsentState,
@@ -25,10 +26,8 @@ export const STREAM_RPCS: ReadonlyArray<string> = [
   "jobs.watch",
   "library.watch",
   "agent.watch",
-  "auth.pair.pending",
-  "auth.devices.watch",
-  "review.watch",
-  "models.watch",
+  // The contract's feature modules' streams (`rpc/<feature>.ts`, #230).
+  ...FEATURE_STREAMS,
 ];
 
 export const DiagnosticsStatusPayload = Schema.Struct({});

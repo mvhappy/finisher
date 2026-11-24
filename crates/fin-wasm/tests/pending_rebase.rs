@@ -840,3 +840,177 @@ fn schema_one_proposal_is_normalized() {
     assert_eq!(e.code, "SCHEMA_VERSION", "{e:?}");
     drain(&mut sess, &mut s);
 }
+
+/// What happens between T1 (a pending insert of a key at 1 s) and T2 (a later time-form set or
+/// remove at 1 s), #623.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Then {
+    /// T1 commits as predicted.
+    Commits,
+    /// Once T1 committed, another author edits, moves or removes its key before T2 lands.
+    Edits,
+    Moves,
+    Removes,
+}
+
+/// The radius path of the blur committed on `c2`.
+fn radius(s: &Server) -> String {
+    let fx = s.head().timelines[0].tracks[0].items[1].common.effects[0]
+        .id
+        .clone();
+    format!("effects.{fx}.radius")
+}
+
+/// A server whose `c2` has a committed blur.
+fn blurred() -> Server {
+    let mut s = server();
+    let add = json!({"op": "effect.add", "item": s.id("c2"), "id": "$f", "kind": "blur"});
+    s.foreign("f0", vec![serde_json::from_value(add).unwrap()]);
+    s
+}
+
+fn t1(s: &Server) -> Value {
+    json!({"op": "keyframe.set", "item": s.id("c2"), "path": radius(s), "at": "1",
+        "value": 2.0, "interp": {"type": "linear"}})
+}
+
+/// T2: a time-form set (`remove`: a remove) of the key at 1 s.
+fn t2(s: &Server, remove: bool) -> Value {
+    if remove {
+        json!({"op": "keyframe.remove", "item": s.id("c2"), "path": radius(s), "at": "1"})
+    } else {
+        json!({"op": "keyframe.set", "item": s.id("c2"), "path": radius(s), "at": "1",
+            "value": 7.0, "interp": {"type": "linear"}})
+    }
+}
+
+/// Another author's edit of the key `key` (T1's, committed).
+fn foreign_on(s: &mut Server, then: Then, key: &str) {
+    let (item, path) = (s.id("c2"), radius(s));
+    let o = match then {
+        Then::Commits => return,
+        Then::Edits => json!({"op": "keyframe.set", "item": item, "path": path, "key": key,
+            "value": 3.0, "interp": {"type": "linear"}}),
+        Then::Moves => json!({"op": "keyframe.set", "item": item, "path": path, "key": key,
+            "at": "2", "value": 2.0, "interp": {"type": "linear"}}),
+        Then::Removes => json!({"op": "keyframe.remove", "item": item, "path": path, "key": key}),
+    };
+    s.foreign("g1", vec![serde_json::from_value(o).unwrap()]);
+}
+
+/// Sends what is pending, in order, until nothing is: a refusal is rejected. The drops, as
+/// `of_type` gives them, with their error codes.
+fn settle(sess: &mut Session, s: &mut Server) -> Vec<(String, String)> {
+    let mut dropped = Vec::new();
+    let mut take = |sess: &mut Session| {
+        let ev = events(sess);
+        for e in ev
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "dropped")
+        {
+            let mut who = e["txId"].as_str().unwrap().to_string();
+            if let Some(b) = e["because"].as_str() {
+                who = format!("{who}<{b}");
+            }
+            dropped.push((who, e["error"]["code"].as_str().unwrap().to_string()));
+        }
+    };
+    catch_up(sess, s);
+    take(sess);
+    while let Some(row) = sess.pending().first().cloned() {
+        if let Err(e) = try_send(sess, s, &row.tx_id) {
+            sess.reject(&row.tx_id, e).unwrap();
+        }
+        catch_up(sess, s);
+        take(sess);
+    }
+    assert_converged(sess, s);
+    dropped
+}
+
+/// The head, its store-minted ids made comparable across servers.
+fn shape(s: &Server) -> String {
+    let mut head = s.head();
+    head.id = String::new();
+    serde_json::to_string(&head).unwrap().replace(&s.tag, "TAG")
+}
+
+/// T1 then T2 under `then`; with `queued`, T2 is proposed while T1 is pending, else once T1
+/// committed (the control). The head and the drops.
+fn bind_once(remove: bool, then: Then, queued: bool) -> (String, Vec<(String, String)>) {
+    let mut s = blurred();
+    let mut sess = session(&s);
+    sess.propose(&proposal("p1", &[t1(&s)])).unwrap();
+    if queued {
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+    }
+    let c = send(&mut sess, &mut s, "p1");
+    if !queued {
+        catch_up(&mut sess, &s);
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+    }
+    foreign_on(&mut s, then, &c.bindings["$kf0"]);
+    let dropped = settle(&mut sess, &mut s);
+    (shape(&s), dropped)
+}
+
+/// A time-form op is bound once, in the frame its author wrote it over (#623): T2 proposed
+/// over T1 pending ends as T2 proposed over T1 committed, whatever happens to T1's key.
+#[test]
+fn time_form_binds_once_over_pending_key() {
+    for remove in [false, true] {
+        for then in [Then::Commits, Then::Edits, Then::Moves, Then::Removes] {
+            let control = bind_once(remove, then, false);
+            let queued = bind_once(remove, then, true);
+            assert_eq!(queued, control, "remove: {remove}, {then:?}");
+            let refused = control.1.iter().any(|(_, code)| code == "KEYFRAME_EXISTS");
+            assert!(!refused, "remove: {remove}, {then:?}: {:?}", control.1);
+            if then == Then::Commits {
+                assert_eq!(control.1, Vec::<(String, String)>::new());
+            }
+        }
+    }
+}
+
+/// When T1 is lost (refused by the server, or withdrawn), T2 bound to its key is dropped
+/// because of it, never refused as a second insert at the time (#623).
+#[test]
+fn time_form_bound_to_lost_key_drops_because() {
+    for remove in [false, true] {
+        // Refused: another author keyed 1 s first.
+        let mut s = blurred();
+        let mut sess = session(&s);
+        sess.propose(&proposal("p1", &[t1(&s)])).unwrap();
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+        let form = sess.mark_sent("p1").unwrap();
+        let mut theirs = t1(&s);
+        theirs["value"] = 9.0.into();
+        s.foreign("g1", vec![serde_json::from_value(theirs).unwrap()]);
+        let before = shape(&s);
+        let e = s.store.commit(form.tx).map_err(core).unwrap_err();
+        assert_eq!(e.code, "CONFLICT", "{e:?}");
+        sess.reject("p1", e).unwrap();
+        let dropped = settle(&mut sess, &mut s);
+        let who: Vec<&str> = dropped.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(who, ["p1", "p2<p1"], "remove: {remove}: {dropped:?}");
+        assert_eq!(dropped[1].1, "NOT_FOUND", "remove: {remove}");
+        assert_eq!(shape(&s), before, "their key stands as they set it");
+
+        // Withdrawn before it was sent.
+        let mut s = blurred();
+        let mut sess = session(&s);
+        let before = shape(&s);
+        sess.propose(&proposal("p1", &[t1(&s)])).unwrap();
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+        sess.withdraw("p1").unwrap();
+        let dropped = settle(&mut sess, &mut s);
+        assert_eq!(
+            dropped,
+            [("p2<p1".to_string(), "NOT_FOUND".to_string())],
+            "remove: {remove}"
+        );
+        assert_eq!(shape(&s), before);
+    }
+}
