@@ -1,18 +1,18 @@
 //! `fin context` and `fin budget` (plan 7G Task 6, Decision 15; spec 7 §11.2): one server view,
 //! `agent.context`, of where the caller is and what is open.
 //!
-//! - `fin context`: for a session, its project, default branch and head, the session itself,
-//!   its budget left per kind, its open approval cards, its children and its notes (counts and
-//!   the newest five of each), and its tries (the branch is the server's: a session's
-//!   `--branch` is `USAGE`); for a person, the project, the default branch
-//!   (`--branch`, else `fin-config.json`'s, else `main`) and the tries `fin try` recorded. The
-//!   answer is printed in at most [`MAX_TOKENS`] tokens (its bytes and newline ÷ 4, rounded up):
-//!   when it is longer, whole entries are left out of the lists, the longest list first, never a
-//!   cut inside a field, and `truncated` says how many each list lost (`open`/`count` stay
-//!   totals).
-//! - `fin budget`: the budget part in full (`agent.context {only: "budget"}`): `limit`, `used`,
-//!   `reserved` and `left` of tokens, money (micros), wall clock (ms) and the run's model and
-//!   tool calls. There is no render-minute budget (OD10): renders are bounded by the
+//! - `fin context`: for a session, its project, default branch and head, the session (its id,
+//!   mode, role, harness, model and parent), its budget left per kind, its open approval cards,
+//!   its children and its notes (the newest five of each, `<list>Total` how many there are), and
+//!   its tries (the branch is the server's: a session's `--branch` is `USAGE`); for a person,
+//!   the project, the default branch (`--branch`, else `fin-config.json`'s, else `main`) and the
+//!   tries `fin try` recorded. The answer is printed in at most [`MAX_TOKENS`] tokens (its bytes
+//!   and newline ÷ 4, rounded up): when it is longer, whole entries are left out of the lists,
+//!   the longest list first, never a cut inside a field; each `<list>Total` stays the count, so
+//!   a list shorter than its total was cut (#571: a count beside its list).
+//! - `fin budget`: the budget part in full (`agent.context {only: "budget"}`), one line per
+//!   kind: `limit`, `used`, `reserved` and `left` of tokens, money (micros), wall clock (ms) and
+//!   the run's model and tool calls. There is no render-minute budget (OD10): renders are bounded by the
 //!   `default.render-long-draft` rule only.
 //!
 //! Both are reads (neither `write` nor `mutates`): `--dry-run` changes nothing, `--idem-key` is
@@ -31,14 +31,9 @@ use crate::output::{unavailable, usage};
 /// The most `fin context` prints, in tokens (printed bytes ÷ 4, rounded up).
 pub const MAX_TOKENS: usize = 800;
 
-/// The lists `fin context` may shorten: (answer key, the list inside it). Each is newest first,
-/// so an entry left out is always an older one.
-const LISTS: &[(&str, Option<&str>)] = &[
-    ("notes", Some("newest")),
-    ("approvals", Some("newest")),
-    ("children", Some("newest")),
-    ("tries", None),
-];
+/// The lists `fin context` may shorten. Each is newest first, so an entry left out is always an
+/// older one.
+const LISTS: &[&str] = &["notes", "approvals", "children", "tries"];
 
 /// No input besides the global flags.
 #[derive(Debug, Clone, Args, Deserialize, JsonSchema)]
@@ -47,31 +42,53 @@ pub struct NoArgs {}
 
 /// `fin context`'s answer (arch D54 output, #325): the server's `agent.context` view
 /// (`AgentContextSuccess` in `@finisher/contracts`), with a person's branch and tries from
-/// `fin-config.json`, and `truncated` when [`fit`] left entries out. A session gets every part;
-/// a person the project, the branch and the tries.
+/// `fin-config.json`. A session gets every part; a person the project, the branch, its head and
+/// the tries. Each list is the newest first; `<list>Total` counts them all.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContextOutput {
     #[serde(default)]
     pub project: Option<ProjectRef>,
-    /// The branch the caller's commands act on by default.
+    /// The branch the caller's commands act on by default (its reference as people name it).
     #[serde(default)]
-    pub branch: Option<BranchHead>,
+    pub branch: Option<String>,
     #[serde(default)]
-    pub session: Option<SessionView>,
+    pub head: Option<u64>,
+    /// The calling session's id, and the session's mode, role, harness, model and parent.
     #[serde(default)]
-    pub budget: Option<Budget>,
+    pub session: Option<String>,
     #[serde(default)]
-    pub approvals: Option<Approvals>,
+    pub mode: Option<String>,
     #[serde(default)]
-    pub children: Option<Children>,
+    pub role: Option<String>,
     #[serde(default)]
-    pub notes: Option<Notes>,
-    /// The recorded tries' branch references, newest first.
+    pub harness: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub budget: Option<Vec<BudgetLine>>,
+    /// The session's own open cards.
+    #[serde(default)]
+    pub approvals: Option<Vec<Card>>,
+    #[serde(default)]
+    pub approvals_total: Option<u64>,
+    /// The session's own children.
+    #[serde(default)]
+    pub children: Option<Vec<Child>>,
+    #[serde(default)]
+    pub children_total: Option<u64>,
+    /// The session's notes (text at most 200 characters).
+    #[serde(default)]
+    pub notes: Option<Vec<Note>>,
+    #[serde(default)]
+    pub notes_total: Option<u64>,
+    /// The recorded tries' branch references.
     #[serde(default)]
     pub tries: Option<Vec<String>>,
     #[serde(default)]
-    pub truncated: Option<Truncated>,
+    pub tries_total: Option<u64>,
 }
 
 /// `fin budget`'s answer: the budget part (none for a person).
@@ -79,7 +96,7 @@ pub struct ContextOutput {
 #[serde(deny_unknown_fields)]
 pub struct BudgetOutput {
     #[serde(default)]
-    pub budget: Option<Budget>,
+    pub budget: Option<Vec<BudgetLine>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -89,54 +106,27 @@ pub struct ProjectRef {
     pub name: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BranchHead {
-    /// Its reference as people name it.
-    pub name: String,
-    pub head: u64,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SessionView {
-    pub id: String,
-    pub mode: String,
-    pub role: String,
-    pub harness: String,
-    pub model: String,
-    #[serde(default)]
-    pub parent: Option<String>,
-}
-
-/// Each budget kind: `left` is `limit − used − reserved`, never below 0. No render minutes
-/// (OD10).
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Budget {
-    pub tokens: BudgetLine,
-    pub money_micros: BudgetLine,
-    pub wall_ms: BudgetLine,
-    /// The current run's model calls against the per-run cap.
-    pub model_calls: BudgetLine,
-    pub tool_calls: BudgetLine,
-}
-
+/// A budget kind's line: `left` is `limit − used − reserved`, never below 0. No render minutes
+/// (OD10); `modelCalls` and `toolCalls` are the current run's against the per-run caps.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetLine {
+    pub kind: BudgetKind,
     pub limit: u64,
     pub used: u64,
     pub reserved: u64,
     pub left: u64,
 }
 
-/// The session's own open cards: how many, and the newest.
+/// The budget's kinds, in the order the answer lists them (`CONTEXT_BUDGET_KINDS`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Approvals {
-    pub open: u64,
-    pub newest: Vec<Card>,
+#[serde(rename_all = "camelCase")]
+pub enum BudgetKind {
+    Tokens,
+    MoneyMicros,
+    WallMs,
+    ModelCalls,
+    ToolCalls,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -148,51 +138,20 @@ pub struct Card {
     pub command: Option<String>,
 }
 
-/// The session's own children: how many, and the newest.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Children {
-    pub count: u64,
-    pub newest: Vec<Child>,
-}
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Child {
-    pub id: String,
+    pub session: String,
     pub role: String,
     pub status: String,
 }
 
-/// The session's notes: how many, and the newest (text at most 200 characters).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Notes {
-    pub count: u64,
-    pub newest: Vec<Note>,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Note {
     pub node: String,
-    /// Unix ms.
-    pub at: crate::registry_output::UnixMs,
+    pub created_at: crate::registry_output::UnixMs,
     pub text: String,
-}
-
-/// How many entries [`fit`] left out of each list.
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Truncated {
-    #[serde(default)]
-    pub notes: Option<u64>,
-    #[serde(default)]
-    pub approvals: Option<u64>,
-    #[serde(default)]
-    pub children: Option<u64>,
-    #[serde(default)]
-    pub tries: Option<u64>,
 }
 
 fn offline(operation: &str) -> CoreError {
@@ -246,7 +205,8 @@ fn person(backend: &dyn Backend, g: &Globals, v: &mut Value) -> Result<(), CoreE
             e
         }
     })?;
-    v["branch"] = json!({ "name": view["display"], "head": view["head"] });
+    v["branch"] = view["display"].clone();
+    v["head"] = view["head"].clone();
     let display = |id: &str| {
         views
             .iter()
@@ -257,6 +217,7 @@ fn person(backend: &dyn Backend, g: &Globals, v: &mut Value) -> Result<(), CoreE
     };
     // Newest first, as every list of the answer.
     v["tries"] = json!(tries.iter().map(|t| display(t)).collect::<Vec<_>>());
+    v["triesTotal"] = json!(tries.len());
     Ok(())
 }
 
@@ -265,36 +226,28 @@ fn size(v: &Value) -> usize {
     (v.to_string().len() + 1).div_ceil(4)
 }
 
-fn list_mut<'a>(v: &'a mut Value, key: &str, inner: Option<&str>) -> Option<&'a mut Vec<Value>> {
-    let at = v.get_mut(key)?;
-    match inner {
-        Some(i) => at.get_mut(i)?.as_array_mut(),
-        None => at.as_array_mut(),
-    }
+fn list_mut<'a>(v: &'a mut Value, key: &str) -> Option<&'a mut Vec<Value>> {
+    v.get_mut(key)?.as_array_mut()
 }
 
 /// `v` in at most `max` tokens: the oldest entry of the longest list goes first, one at a
-/// time, until it fits (or no list has an entry left); `truncated` counts what each list lost.
-/// Fields are never shortened: an entry is printed whole or not at all.
+/// time, until it fits (or no list has an entry left). Fields are never shortened: an entry is
+/// printed whole or not at all; each `<list>Total` stays the count of them all.
 pub fn fit(mut v: Value, max: usize) -> Value {
-    let mut dropped: Map<String, Value> = Map::new();
     while size(&v) > max {
         let longest = LISTS
             .iter()
-            .filter_map(|(k, inner)| {
-                let l = list_mut(&mut v, k, *inner)?;
-                (!l.is_empty()).then(|| (*k, *inner, Value::Array(l.clone()).to_string().len()))
+            .filter_map(|k| {
+                let l = list_mut(&mut v, k)?;
+                (!l.is_empty()).then(|| (*k, Value::Array(l.clone()).to_string().len()))
             })
-            .max_by_key(|(_, _, len)| *len);
-        let Some((key, inner, _)) = longest else {
+            .max_by_key(|(_, len)| *len);
+        let Some((key, _)) = longest else {
             break;
         };
-        if let Some(l) = list_mut(&mut v, key, inner) {
+        if let Some(l) = list_mut(&mut v, key) {
             l.pop();
         }
-        let n = dropped.get(key).and_then(Value::as_u64).unwrap_or(0) + 1;
-        dropped.insert(key.to_string(), json!(n));
-        v["truncated"] = Value::Object(dropped.clone());
     }
     v
 }
@@ -308,31 +261,31 @@ mod tests {
             .map(|i| json!({ "id": format!("01APPROVAL{i:016}"), "kind": "rule", "command": "clip.insert" }))
             .collect();
         let children: Vec<Value> = (0..5)
-            .map(|i| json!({ "id": format!("01CHILD{i:019}"), "role": "fixer", "status": "running" }))
+            .map(|i| json!({ "session": format!("01CHILD{i:019}"), "role": "fixer", "status": "running" }))
             .collect();
         let notes: Vec<Value> = (0..5)
-            .map(|i| json!({ "node": format!("n{i}"), "at": 1_700_000_000_000u64 + i, "text": format!("{i}{}", "x".repeat(199)) }))
+            .map(|i| json!({ "node": format!("n{i}"), "createdAt": 1_700_000_000_000u64 + i, "text": format!("{i}{}", "x".repeat(199)) }))
             .collect();
         let tries: Vec<Value> = (0..100)
             .map(|i| json!(format!("agent.editor-1.try-{i}")))
             .collect();
         json!({
             "project": { "id": "01PROJECT0000000000000000", "name": "Film" },
-            "branch": { "name": "agent.editor-1", "head": 42 },
-            "session": { "id": "01SESSION0000000000000000", "mode": "draft", "role": "editor", "harness": "builtin", "model": "m" },
-            "approvals": { "open": 300, "newest": approvals },
-            "children": { "count": 64, "newest": children },
-            "notes": { "count": 1000, "newest": notes },
-            "tries": tries,
+            "branch": "agent.editor-1", "head": 42,
+            "session": "01SESSION0000000000000000", "mode": "draft", "role": "editor",
+            "harness": "builtin", "model": "m",
+            "approvals": approvals, "approvalsTotal": 300,
+            "children": children, "childrenTotal": 64,
+            "notes": notes, "notesTotal": 1000,
+            "tries": tries, "triesTotal": 100,
         })
     }
 
     /// Every entry left in `cut` is one of `full`'s, whole and in order.
     fn entries_whole(full: &Value, cut: &Value) {
-        for (key, inner) in LISTS {
+        for key in LISTS {
             let (mut f, mut c) = (full.clone(), cut.clone());
-            let (Some(f), Some(c)) = (list_mut(&mut f, key, *inner), list_mut(&mut c, key, *inner))
-            else {
+            let (Some(f), Some(c)) = (list_mut(&mut f, key), list_mut(&mut c, key)) else {
                 continue;
             };
             assert_eq!(&f[..c.len()], &c[..], "{key}: a prefix of whole entries");
@@ -346,21 +299,13 @@ mod tests {
         let cut = fit(full.clone(), MAX_TOKENS);
         assert!(size(&cut) <= MAX_TOKENS, "{} tokens", size(&cut));
         entries_whole(&full, &cut);
-        assert_eq!(cut["approvals"]["open"], 300);
-        assert_eq!(cut["children"]["count"], 64);
-        assert_eq!(cut["notes"]["count"], 1000);
-        // What was left out is counted, list by list.
-        for (key, inner) in LISTS {
-            let (mut f, mut c) = (full.clone(), cut.clone());
-            let lost = list_mut(&mut f, key, *inner).unwrap().len()
-                - list_mut(&mut c, key, *inner).unwrap().len();
-            assert_eq!(
-                cut["truncated"][key].as_u64().unwrap_or(0) as usize,
-                lost,
-                "{key}"
-            );
-        }
-        assert!(cut["truncated"]["tries"].as_u64().unwrap() > 0, "{cut}");
+        // The totals stay the counts: a list shorter than its total was cut.
+        assert_eq!(cut["approvalsTotal"], 300);
+        assert_eq!(cut["childrenTotal"], 64);
+        assert_eq!(cut["notesTotal"], 1000);
+        assert_eq!(cut["triesTotal"], 100);
+        assert!(cut["tries"].as_array().unwrap().len() < 100, "{cut}");
+        assert!(cut.get("truncated").is_none(), "{cut}");
     }
 
     /// 3,200 bytes of JSON print as 3,201 with the newline: 801 tokens, so it is cut.
@@ -371,7 +316,7 @@ mod tests {
         let v = json!({ "pad": "a".repeat(MAX_TOKENS * 4 - base), "tries": [entry] });
         assert_eq!(v.to_string().len(), MAX_TOKENS * 4);
         let cut = fit(v, MAX_TOKENS);
-        assert_eq!(cut["truncated"]["tries"], 1, "{cut}");
+        assert_eq!(cut["tries"], json!([]), "{cut}");
         assert!(size(&cut) <= MAX_TOKENS);
     }
 

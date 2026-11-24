@@ -63,11 +63,11 @@ fn note_appends_node_and_file() {
     );
     // The notes are in `fin context`, newest first.
     let c = ok(host.agent(&s, &ws, &["context"]));
-    assert_eq!(c["notes"]["count"], 2, "{c}");
-    assert_eq!(c["notes"]["newest"][0]["node"], b["node"], "{c}");
-    assert_eq!(c["notes"]["newest"][0]["text"], "second", "{c}");
+    assert_eq!(c["notesTotal"], 2, "{c}");
+    assert_eq!(c["notes"][0]["node"], b["node"], "{c}");
+    assert_eq!(c["notes"][0]["text"], "second", "{c}");
     assert_eq!(
-        c["notes"]["newest"][1]["text"], "the intro is the weak spot",
+        c["notes"][1]["text"], "the intro is the weak spot",
         "{c}"
     );
 }

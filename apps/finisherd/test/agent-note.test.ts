@@ -180,17 +180,19 @@ describe("agent.note", () => {
     const ids: string[] = [];
     for (let i = 1; i <= 7; i++) ids.push(ok<Noted>(await note(c, i === 7 ? `${"x".repeat(250)}tail` : `note ${i}`)).node);
     const got = ok<AgentContextSuccess>(await c.call("agent.context", { projectId }));
-    expect(got.notes!.count).toBe(7);
-    expect(got.notes!.newest.map((n) => n.node)).toEqual([ids[6], ids[5], ids[4], ids[3], ids[2]]);
-    expect(got.notes!.newest[0]!.text).toBe("x".repeat(200));
-    expect(got.notes!.newest[1]!.text).toBe("note 6");
+    expect(got.notesTotal).toBe(7);
+    expect(got.notes!.map((n) => n.node)).toEqual([ids[6], ids[5], ids[4], ids[3], ids[2]]);
+    expect(got.notes![0]!.text).toBe("x".repeat(200));
+    expect(got.notes![1]!.text).toBe("note 6");
     // A note over the node's inline size (4 KiB, a blob) reads the same.
     const big = ok<Noted>(await note(c, `${"é".repeat(3000)}end`)).node;
     const again = ok<AgentContextSuccess>(await c.call("agent.context", { projectId }));
-    expect(again.notes!.newest[0]).toMatchObject({ node: big, text: "é".repeat(200) });
+    expect(again.notes![0]).toMatchObject({ node: big, text: "é".repeat(200) });
     // A session sees its own notes only; a person none.
     const other = await session();
-    expect(ok<AgentContextSuccess>(await (await clientOf(other)).call("agent.context", { projectId })).notes).toEqual({ count: 0, newest: [] });
+    const theirs = ok<AgentContextSuccess>(await (await clientOf(other)).call("agent.context", { projectId }));
+    expect(theirs.notes).toEqual([]);
+    expect(theirs.notesTotal).toBe(0);
     expect(ok<AgentContextSuccess>(await local.call("agent.context", { projectId })).notes).toBeUndefined();
   });
 

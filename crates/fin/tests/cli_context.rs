@@ -20,10 +20,18 @@ fn keys(v: &Value) -> Vec<String> {
     v.as_object().unwrap().keys().cloned().collect()
 }
 
+/// The budget's kinds, in the order the list gives them (#571: a list of `{kind, …}` lines).
+fn kinds_of(budget: &Value) -> Vec<String> {
+    strings(&json!(budget.as_array().unwrap().iter().map(|l| l["kind"].clone()).collect::<Vec<_>>()))
+}
+
 fn kinds() -> Vec<String> {
-    let mut k: Vec<String> = KINDS.iter().map(|s| s.to_string()).collect();
-    k.sort();
-    k
+    KINDS.iter().map(|s| s.to_string()).collect()
+}
+
+/// The budget line of `kind`.
+fn line<'a>(budget: &'a Value, kind: &str) -> &'a Value {
+    budget.as_array().unwrap().iter().find(|l| l["kind"] == kind).unwrap()
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -69,23 +77,22 @@ fn context_for_session() {
         .find(|b| b["id"] == json!(root))
         .cloned()
         .unwrap();
-    assert_eq!(c["branch"]["name"], view["display"], "{c}");
-    assert_eq!(c["branch"]["head"], view["head"], "{c}");
-    assert_eq!(c["session"]["id"], s.id.as_str());
-    assert_eq!(c["session"]["mode"], "draft");
-    assert_eq!(c["session"]["role"], "editor");
-    assert_eq!(c["session"]["harness"], "builtin");
-    assert!(c["session"]["model"].is_string(), "{c}");
-    assert_eq!(keys(&c["budget"]), kinds(), "{c}");
-    assert_eq!(c["approvals"]["open"], 1, "{c}");
-    assert_eq!(c["approvals"]["newest"][0]["id"], card, "{c}");
-    assert_eq!(c["approvals"]["newest"][0]["command"], "checkpoint", "{c}");
-    assert_eq!(c["children"]["count"], 1, "{c}");
-    assert_eq!(c["children"]["newest"][0]["id"], kid.id.as_str(), "{c}");
-    assert_eq!(c["children"]["newest"][0]["role"], "fixer", "{c}");
-    assert_eq!(c["notes"], json!({ "count": 0, "newest": [] }), "{c}");
-    assert_eq!(c["tries"], json!([]), "{c}");
-    assert!(c.get("truncated").is_none(), "{c}");
+    assert_eq!(c["branch"], view["display"], "{c}");
+    assert_eq!(c["head"], view["head"], "{c}");
+    assert_eq!(c["session"], s.id.as_str());
+    assert_eq!(c["mode"], "draft");
+    assert_eq!(c["role"], "editor");
+    assert_eq!(c["harness"], "builtin");
+    assert!(c["model"].is_string(), "{c}");
+    assert_eq!(kinds_of(&c["budget"]), kinds(), "{c}");
+    assert_eq!(c["approvalsTotal"], 1, "{c}");
+    assert_eq!(c["approvals"][0]["id"], card, "{c}");
+    assert_eq!(c["approvals"][0]["command"], "checkpoint", "{c}");
+    assert_eq!(c["childrenTotal"], 1, "{c}");
+    assert_eq!(c["children"][0]["session"], kid.id.as_str(), "{c}");
+    assert_eq!(c["children"][0]["role"], "fixer", "{c}");
+    assert_eq!((&c["notes"], &c["notesTotal"]), (&json!([]), &json!(0)), "{c}");
+    assert_eq!((&c["tries"], &c["triesTotal"]), (&json!([]), &json!(0)), "{c}");
 }
 
 #[test]
@@ -95,16 +102,21 @@ fn context_for_person() {
     };
     let (dir, project) = host.project();
     let c = ok(host.fin(&dir, &["context"]));
-    assert_eq!(keys(&c), ["branch", "project", "tries"], "{c}");
+    assert_eq!(
+        keys(&c),
+        ["branch", "head", "project", "tries", "triesTotal"],
+        "{c}"
+    );
     assert_eq!(c["project"], json!({ "id": project, "name": "Film" }));
-    assert_eq!(c["branch"]["name"], "main");
+    assert_eq!(c["branch"], "main");
     assert_eq!(c["tries"], json!([]));
     // A `fin try` moves the person's default: the context follows `fin-config.json`.
     let t = ok(host.fin(&dir, &["try", "idea"]));
     let tried = t["branch"]["display"].as_str().unwrap().to_string();
     let c = ok(host.fin(&dir, &["context"]));
-    assert_eq!(c["branch"]["name"], tried.as_str(), "{c}");
+    assert_eq!(c["branch"], tried.as_str(), "{c}");
     assert_eq!(c["tries"], json!([tried]), "{c}");
+    assert_eq!(c["triesTotal"], 1, "{c}");
     assert!(
         c.get("session").is_none() && c.get("budget").is_none(),
         "{c}"
@@ -141,12 +153,12 @@ fn context_reach() {
     let kid = host.open_child(&project, &parent, "fixer");
     let kws = host.workspace(&dir, &kid);
     let c = ok(host.agent(&kid, &kws, &["context"]));
-    assert_eq!(c["session"]["id"], kid.id.as_str(), "{c}");
-    assert_eq!(c["session"]["parent"], parent.id.as_str(), "{c}");
-    assert_eq!(c["approvals"], json!({ "open": 0, "newest": [] }), "{c}");
-    assert_eq!(c["children"], json!({ "count": 0, "newest": [] }), "{c}");
+    assert_eq!(c["session"], kid.id.as_str(), "{c}");
+    assert_eq!(c["parent"], parent.id.as_str(), "{c}");
+    assert_eq!((&c["approvals"], &c["approvalsTotal"]), (&json!([]), &json!(0)), "{c}");
+    assert_eq!((&c["children"], &c["childrenTotal"]), (&json!([]), &json!(0)), "{c}");
     let p = ok(host.agent(&parent, &ws, &["context"]));
-    assert_eq!(p["approvals"]["open"], 1, "{p}");
+    assert_eq!(p["approvalsTotal"], 1, "{p}");
 }
 
 #[test]
@@ -171,12 +183,13 @@ fn context_under_800_tokens() {
     assert!(tokens <= 800, "{tokens} tokens: {}", run.stdout);
     let c = ok(run);
     // Counts are totals, whatever the lists show.
-    assert_eq!(c["approvals"]["open"], 300, "{c}");
-    assert_eq!(c["children"]["count"], 64, "{c}");
-    assert_eq!(c["notes"]["count"], 1000, "{c}");
+    assert_eq!(c["approvalsTotal"], 300, "{c}");
+    assert_eq!(c["childrenTotal"], 64, "{c}");
+    assert_eq!(c["notesTotal"], 1000, "{c}");
+    assert_eq!(c["triesTotal"], 200, "{c}");
     // Every note shown is a seeded one, cut to 200 characters by the server and whole.
     let seeded_notes = strings(&seeded["notes"]);
-    for n in c["notes"]["newest"].as_array().unwrap() {
+    for n in c["notes"].as_array().unwrap() {
         let text = n["text"].as_str().unwrap();
         assert_eq!(text.chars().count(), 200, "{n}");
         assert!(
@@ -185,29 +198,24 @@ fn context_under_800_tokens() {
         );
     }
     // Every entry shown is a seeded one, whole: nothing is cut inside a field.
-    for a in c["approvals"]["newest"].as_array().unwrap() {
+    for a in c["approvals"].as_array().unwrap() {
         assert!(cards.contains(a["id"].as_str().unwrap()), "{a}");
         assert!(
             a["command"].as_str().unwrap().starts_with("seed.cmd-"),
             "{a}"
         );
     }
-    for k in c["children"]["newest"].as_array().unwrap() {
-        assert!(kids.contains(k["id"].as_str().unwrap()), "{k}");
+    for k in c["children"].as_array().unwrap() {
+        assert!(kids.contains(k["session"].as_str().unwrap()), "{k}");
     }
     let shown = strings(&c["tries"]);
     for t in &shown {
         assert!(tries.contains(t), "{t}");
     }
-    // What was left out is counted.
-    assert!(c["truncated"].is_object(), "the fixture needs a cut: {c}");
-    assert_eq!(
-        c["truncated"]["tries"].as_u64().unwrap_or(0) as usize,
-        200 - shown.len(),
-        "{c}"
-    );
-    eprintln!("context: {tokens} tokens, {}", c["truncated"]);
-    assert_eq!(keys(&c["budget"]), kinds(), "{c}");
+    // The fixture needs a cut: a list shorter than its total.
+    assert!(shown.len() < 200, "the fixture needs a cut: {c}");
+    eprintln!("context: {tokens} tokens, {} tries shown", shown.len());
+    assert_eq!(kinds_of(&c["budget"]), kinds(), "{c}");
 }
 
 #[test]
@@ -225,12 +233,12 @@ fn budget_prints_every_kind() {
         run.stdout
     );
     let b = ok(run);
-    assert_eq!(keys(&b["budget"]), kinds(), "{b}");
+    assert_eq!(kinds_of(&b["budget"]), kinds(), "{b}");
     for k in KINDS {
-        let line = &b["budget"][k];
+        let line = line(&b["budget"], k);
         assert_eq!(
             keys(line),
-            ["left", "limit", "reserved", "used"],
+            ["kind", "left", "limit", "reserved", "used"],
             "{k}: {b}"
         );
         let n = |f: &str| line[f].as_u64().unwrap();
@@ -241,9 +249,9 @@ fn budget_prints_every_kind() {
         );
     }
     // The defaults (`agent/budget.ts` `DEFAULT_BUDGET`): the run's caps beside the ledger's.
-    assert_eq!(b["budget"]["tokens"]["limit"], 2_000_000);
-    assert_eq!(b["budget"]["modelCalls"]["limit"], 60);
-    assert_eq!(b["budget"]["toolCalls"]["limit"], 200);
+    assert_eq!(line(&b["budget"], "tokens")["limit"], 2_000_000);
+    assert_eq!(line(&b["budget"], "modelCalls")["limit"], 60);
+    assert_eq!(line(&b["budget"], "toolCalls")["limit"], 200);
 }
 
 #[test]
@@ -259,7 +267,11 @@ fn budget_only_answer_is_budget() {
     // `fin context` carries the same lines (one server view).
     let c = ok(host.agent(&s, &ws, &["context"]));
     for k in ["tokens", "moneyMicros", "modelCalls", "toolCalls"] {
-        assert_eq!(c["budget"][k]["limit"], b["budget"][k]["limit"], "{k}");
+        assert_eq!(
+            line(&c["budget"], k)["limit"],
+            line(&b["budget"], k)["limit"],
+            "{k}"
+        );
     }
     // A person has no budget of its own.
     assert_eq!(ok(host.fin(&dir, &["budget"])), json!({}));
