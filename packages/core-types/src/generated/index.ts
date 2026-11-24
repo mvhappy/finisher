@@ -6140,10 +6140,13 @@ export interface ParamSegment {
 }
 /**
  * One item's part of the range: it plays `asset` from `sourceFrom` at `speed` over the
- * timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order. An
+ * timeline span `[from, to)`. `gain` and `pan` cover that span without gaps, in order, with
+ * the pieces of the item's whole evaluation: where the range clips the item, the first may
+ * start before `from` and the last end after `to` (read them only within the span). An
  * item of a nested timeline lists the nested items it sounds through in `via`, outermost
  * first (its `item` and `track` are its own, on the nested timeline). `effects` are its
- * enabled effects with their numbers as segments over the same span.
+ * enabled effects with their numbers as segments over `[from, to)`, or over
+ * `[preRoll.from, to)` when the item has a pre-roll; those are cut at the span's edges.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AudioItem".
