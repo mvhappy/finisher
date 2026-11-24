@@ -241,3 +241,29 @@ describe("a rule whose folder never answered holds for every request (#289 revie
     }
   });
 });
+
+describe("what a decision reports late, and what stays a deny (#589 review I1, I2)", () => {
+  const read = (file_path: string): ProviderRequest => ({ tool: "Read", input: { file_path } });
+
+  test("a rule folder that never answers: its deny is held, reported late with the rule and folder", async () => {
+    const x = await explain(source([rule("alias", "deny", "tool:Read(/v/alias/*)")]), read(`${WS}/out/a.txt`), fs(true));
+    expect(x).toMatchObject({ decision: "deny", rule: "alias", late: { what: "ruleFolder", rule: "alias", folder: "/v/alias/" } });
+  });
+
+  test("a deny that matched wins over one held for a late folder, and is never reported late", async () => {
+    const rules = [rule("alias", "deny", "tool:Read(/v/alias/*)"), rule("keys", "deny", "tool:Read(*.key)")];
+    const x = await explain(source(rules), read(`${WS}/out/a.key`), fs(true));
+    expect(x).toMatchObject({ decision: "deny", rule: "keys" });
+    expect(x).not.toHaveProperty("late");
+    // A text rule's deny waits on nothing either.
+    const text = await explain(source([rule("alias", "deny", "tool:Read(/v/alias/*)"), rule("exact", "deny", `tool:Read(${WS}/out/a.txt)`)]), read(`${WS}/out/a.txt`), fs(true));
+    expect(text).toMatchObject({ decision: "deny", rule: "exact" });
+    expect(text).not.toHaveProperty("late");
+  });
+
+  test("bind: the decision takes the target's real path as spelled (no identity on a virtual file system)", async () => {
+    const x = await explain(source([rule("keys", "deny", "tool:Read(*.key)")]), { ...read(`${WS}/out/a.txt`), bind: true });
+    expect(x).toMatchObject({ decision: "allow", opened: [{ path: `${WS}/out/a.txt` }] });
+    expect(await explain(source([rule("keys", "deny", "tool:Read(*.key)")]), read(`${WS}/out/a.txt`))).not.toHaveProperty("opened");
+  });
+});

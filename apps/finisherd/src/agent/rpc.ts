@@ -39,6 +39,7 @@ import type { AgentStore } from "./store.ts";
 import { clientItem } from "./tool-call.ts";
 import { agentWarnings } from "./warnings.ts";
 import type { AgentRuntimeParts } from "./wiring.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown; readonly client: { readonly id: number } };
@@ -274,3 +275,9 @@ export function agentHandlers(deps: AgentRpcDeps) {
       guard("training.closedTargets.set", sync(() => ({ state: admin.setClosedTargets(by(options), state) }))),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => {
+  const { registry } = ctx;
+  return agentHandlers({ guard: ctx.guard, store: ctx.agents.store, reach: ctx.reach, agents: ctx.agentRuntime, principalOf: ctx.principalOf, protect: { gate: ctx.reviews.gate, protectedBranches: ctx.reviews.chain.protectedBranches }, projects: { branches: ctx.projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: ctx.agents.clock.now });
+};

@@ -87,6 +87,25 @@ describe("probes in flight are capped (#289 F2, controlled clock)", () => {
     expect(await answered(["/ok/a"], env)).toBe(true);
   });
 
+  test("a request probe past its wait: the card names the request's text, never lifted, and the decision says it was late (macOS run, harness-ask)", async () => {
+    const { env, release } = hungMount();
+    const S = { id: "S1", projectId: "P1", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
+    const text = "/hung/l/../x";
+    const remembered: Rule = { id: "rem", effect: "allow", command: `tool:Read(${text})`, layer: "local", source: "approval:A", createdAt: 0 };
+    const bare: Rule = { id: "bare", effect: "ask", command: "tool:Read", layer: "local", source: "test", createdAt: 0 };
+    const rules = { layers: () => ({ rules: [bare, remembered], projects: new Map(), lifts: { remembered: new Map([[remembered, { projectId: "P1" }]]), projectIds: ["P1"] } }) };
+    const decided = watch(Effect.runPromise(providerPermissions({ rules, dirOf: () => "/ok", home: "/ok/home", platform: env }).explain(S, { tool: "Read", input: { file_path: text } })));
+    // Its probes asked, then their wait passes with the mount still hung.
+    for (let i = 0; i < 5; i++) await flush();
+    await advance(PROBE_WAIT_MS);
+    for (let i = 0; i < 5 && decided() === undefined; i++) await flush();
+    // The established fail-closed fallback (`path-rules.ts` "Fail closed"): the text, no remember,
+    // no lift by a remembered allow of that text; `late` says why (a decision taken again refuses it).
+    expect(decided()).toMatchObject({ decision: "ask", rule: "bare", command: `tool:Read(${text})`, remember: false, late: { what: "path" } });
+    release();
+    await flush();
+  });
+
   test("once PROBE_STUCK_MAX probes are stuck, a new probe fails at once and is never started", async () => {
     const { env, calls, release } = hungMount();
     const first = answered(["/hung/a", "/hung/b"], env);

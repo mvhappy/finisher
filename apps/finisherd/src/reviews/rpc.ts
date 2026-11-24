@@ -19,6 +19,7 @@ import { mergeReview } from "./merge.ts";
 import { policyHandler } from "./policy.ts";
 import type { Reviews } from "./service.ts";
 import { type Caller, callerOf, type ReviewClose, type ReviewCommentReq, type ReviewDecide, type ReviewRequest } from "./workflow.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 type Options = { readonly headers?: unknown };
@@ -78,3 +79,7 @@ export function reviewHandlers({
     "review.policy": (payload: Parameters<typeof policy>[0], options: object) => guard("review.policy", policy(payload, options)),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) =>
+  reviewHandlers({ guard: ctx.guard, reviews: ctx.reviews, projects: ctx.projects, audit: ctx.audit, transport: ctx.connections.transport, roles: () => new Set(ctx.agentRuntime.roles.keys()), sessionOf: (p) => ctx.reach.sessionOf(p) });
