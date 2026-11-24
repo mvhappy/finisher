@@ -8,4 +8,4 @@ Next step: run the frame/export assertions on a host with a GPU adapter (they sk
 
 Blockers/questions: none. The wall time of a real 2-minute 160x90 render is unmeasured (no adapter on the build host).
 
-Last verification: vitest agent-media-session x3 (9 pass), agent-jobs-modes, agent-tools-mutates; tsc finisherd clean; node scripts/gates.mjs 55 passed.
+Last verification: agent-media-session x2 (6 pass, 3 skip: no GPU adapter); tsc finisherd clean; gates pass (review fixes).

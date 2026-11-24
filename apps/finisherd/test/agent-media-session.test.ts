@@ -6,7 +6,7 @@
 // short render lands in `workspace/shared/exports/` with no card; an 11-minute one in `draft`
 // asks (`default.render-long-draft`); `--out` outside the project is refused. Renders are of an
 // audio-only timeline (the cheapest render there is: no frame is drawn, 120 s of tone).
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Mode, Node, Session } from "@finisher/contracts";
@@ -57,13 +57,18 @@ function writeWav(path: string, seconds: number): void {
   writeFileSync(path, Buffer.concat([h, ...Array.from({ length: seconds }, () => second)]));
 }
 
+const savedGpu = process.env.FIN_GPU;
 beforeAll(() => {
   process.env.FIN_GPU ??= "software";
   work = mkdtempSync(join(tmpdir(), "finisherd-media-session-"));
   tone = join(work, "tone.wav");
   writeWav(tone, TONE_SECONDS);
 });
-afterAll(() => rmSync(work, { recursive: true, force: true }));
+afterAll(() => {
+  if (savedGpu === undefined) delete process.env.FIN_GPU;
+  else process.env.FIN_GPU = savedGpu;
+  rmSync(work, { recursive: true, force: true });
+});
 
 let tmp: string;
 let server: AgentServer;
@@ -139,42 +144,41 @@ const rejection = async (p: Promise<unknown>) => ((await p.then(() => undefined,
 
 describe("the built-in fin tool on the fake harness", () => {
   for (const mode of ["plan", "draft"] as const) {
-    finTest(`session_look_writes_shared_look (${mode}): fin look --at 1s names a frame in workspace/shared/look/, the agent reads it, the server's job wrote it`, async () => {
+    finTest(`session_look_writes_shared_look (${mode}): fin look --at 1s names a frame in workspace/shared/look/, the agent reads it, the server's job wrote it`, async (ctx) => {
       const { dir, as } = await setUp(3);
       const { session, fin, cwd } = await as(mode);
-      const r = await fin("look", "--at", "1s");
-      // A host with no GPU adapter cannot draw: the mode and the rules still passed (the job is the session's).
-      if (noGpu(r.exit, r.stdout)) {
-        expect(jobsOf(session.id, "media.look")).toHaveLength(1);
-        return;
+      const shared = join(realpathSync(dir), "workspace", "shared", "look");
+      // The agent's own tools cannot put a file there, by the relative spelling from its workspace or the absolute one.
+      const exec = builtinTools({ finPath: FIN, projectDirOf: () => dir });
+      const base = { sessionId: session.id, projectId: session.projectId, runId: "R1", callId: callId(), providerId: "p", cwd, env: {} };
+      for (const path of ["../shared/look/forged.png", join(dir, "workspace", "shared", "look", "forged.png")]) {
+        const write = exec.run({ ...base, tool: "workspace_write", input: { path, content: "x" } }, new AbortController().signal);
+        expect(await rejection(write), path).toBe("PATH_NOT_ALLOWED");
       }
+      expect(existsSync(join(shared, "forged.png"))).toBe(false);
+      const r = await fin("look", "--at", "1s");
+      // The job is the session's whether or not this host can draw it.
+      expect(jobsOf(session.id, "media.look")).toHaveLength(1);
+      if (noGpu(r.exit, r.stdout)) return ctx.skip("no GPU adapter: the frame itself is not asserted");
       expect(r, JSON.stringify(r.stdout)).toMatchObject({ ok: true, exit: 0 });
       const frames = r.stdout.frames as { at: string; file: string; width: number; height: number }[];
       expect(frames).toHaveLength(1);
-      const shared = join(realpathSync(dir), "workspace", "shared", "look");
       expect(realpathSync(frames[0]!.file).startsWith(shared + "/")).toBe(true);
       expect(statSync(frames[0]!.file).size).toBeGreaterThan(0);
       // The agent reads it the way its loop does (an image result), not by a path of the workspace.
       const reader = localFrameReader((p) => (p === session.projectId ? dir : undefined));
       expect(await reader.read({ projectId: session.projectId, sessionId: session.id }, frames[0]!.file, IMAGE_LIMITS.bytes)).toMatchObject({ rel: expect.stringMatching(/^workspace\/shared\/look\/.+\.png$/), width: expect.any(Number) });
-      // The server wrote it: a media.look job of the session, and the agent's own tools cannot put a file there.
-      expect(jobsOf(session.id, "media.look")).toHaveLength(1);
-      const exec = builtinTools({ finPath: FIN, projectDirOf: () => dir });
-      const base = { sessionId: session.id, projectId: session.projectId, runId: "R1", callId: callId(), providerId: "p", cwd, env: {} };
-      const write = exec.run({ ...base, tool: "workspace_write", input: { path: "../shared/look/forged.png", content: "x" } }, new AbortController().signal);
-      expect(await rejection(write)).toBeDefined();
-      expect(existsSync(join(shared, "forged.png"))).toBe(false);
     }, 120_000);
   }
 
-  finTest("session_render_into_exports (draft): a 2-minute render is admitted with no card and lands in workspace/shared/exports/", async () => {
+  finTest("session_render_into_exports (draft): a 2-minute render is admitted with no card and lands in workspace/shared/exports/", async (ctx) => {
     const { dir, as } = await setUp(TONE_SECONDS);
     const { session, fin } = await as("draft");
     const r = await fin("render", "--from", "0", "--to", String(TONE_SECONDS));
     expect(cards(session.id)).toEqual([]);
     expect(server.core.store.approvals(session.id)).toEqual([]);
     expect(jobsOf(session.id, "media.render")).toHaveLength(1);
-    if (noGpu(r.exit, r.stdout)) return;
+    if (noGpu(r.exit, r.stdout)) return ctx.skip("no GPU adapter: the exported file is not asserted");
     expect(r, JSON.stringify(r.stdout)).toMatchObject({ ok: true, exit: 0 });
     const exports = join(dir, "workspace", "shared", "exports");
     const files = readdirSync(exports).filter((f) => f.endsWith(".mp4"));
@@ -194,9 +198,11 @@ describe("the built-in fin tool on the fake harness", () => {
     // Nothing ran: the card holds the call.
     expect(jobsOf(session.id, "media.render")).toEqual([]);
     // Ten minutes is the limit, not over it.
-    const ten = await fin("render", "--from", "0", "--to", "600");
-    expect(ten.stdout?.error?.code, JSON.stringify(ten.stdout)).not.toBe("APPROVAL_PENDING");
+    // The rule reads the range at admission, so the job is not waited for (10 minutes of output).
+    const ten = await fin("render", "--from", "0", "--to", "600", "--no-wait");
+    expect(ten, JSON.stringify(ten.stdout)).toMatchObject({ ok: true, exit: 0 });
     expect(cards(session.id)).toHaveLength(1);
+    expect(jobsOf(session.id, "media.render")).toHaveLength(1);
   }, 120_000);
 
   finTest("render_out_confined: --out outside the project is PATH_NOT_ALLOWED, in the tool and at the server", async () => {
@@ -323,17 +329,16 @@ describe("Claude Code's Bash(fin ...)", () => {
 
   claudeTest("claude_bash_render_in_draft: a 2-minute render asks nothing and --out outside the project is PATH_NOT_ALLOWED", async () => {
     const outside = join(work, "claude-outside.mp4");
-    const r = await claudeServer(bashTurn([`render --from 0 --to ${TONE_SECONDS}`, `render --from 0 --to 1 --out '${outside}'`]), TONE_SECONDS);
+    const r = await claudeServer(bashTurn([`render --from 0 --to ${TONE_SECONDS} --no-wait`, `render --from 0 --to 1 --out '${outside}'`]), TONE_SECONDS);
     const s = ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).session;
     expect((await settle(s.id)).status).toBe("idle");
     const [two, out] = finResults(s.id);
     expect(store().approvals(s.id)).toEqual([]);
     expect(jobsOf(s.id, "media.render")).toHaveLength(1);
-    if (!noGpu(two!.exit, two!.json)) {
-      expect(two).toMatchObject({ exit: 0 });
-      expect(readdirSync(join(r.projectDir, "workspace", "shared", "exports")).filter((f) => f.endsWith(".mp4"))).toHaveLength(1);
-    }
-    expect(out).toMatchObject({ exit: expect.any(Number), json: { error: { code: "PATH_NOT_ALLOWED" } } });
+    // Admitted at once (`--no-wait`): the file is the built-in test's, where it is waited for.
+    expect(two).toMatchObject({ exit: 0, json: { job: { kind: "media.render", owner: { kind: "agent", id: s.id } } } });
+    // `fin`'s own agent-session path check (`agent_paths::check_matches`), exit 7: Bash has no tool-side check.
+    expect(out).toMatchObject({ exit: 7, json: { error: { code: "PATH_NOT_ALLOWED" } } });
     expect(existsSync(outside)).toBe(false);
   }, 300_000);
 
