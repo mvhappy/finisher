@@ -1,8 +1,8 @@
 # arch-d40-schema9
 
 Goal: model step 8 -> 9 (arch D39 #298, D40 #301, #302): step classes, unknown members kept, asset identity/location, content-identity cache keys, client-op upcaster step.
-Status: Task 9 done; batch 1 fix round 4 (271647c69, b2ac49d10) and batch 2 fixes (8a8e1b936, 406b593c1, c166a1780) committed; rider branches 4 and 3 merged (03511f5b9, 39021dce8); Codex re-review waits on codex_o limit.
-Next step: rider integration (asset_remove transition users, fin-store struct literals, preflight.ts generator + transition facts, record_v8/snapshot_v8 refusals, un-ignore skew tests, plan wording); rebuild fin-node addon; Codex re-reviews; schema-2 test sweep; Tasks 10-16.
+Status: Tasks 1-10, 13-14 built; riders merged and integrated; batch 1 fix round 5 (N1 mark_at, N2 frames, O1 basis cost), Tasks 11+15 and 12 in progress; fin-node addon rebuilt 2026-11-24 (3 fin undo tests pass).
+Next step: finish batch 1 round 5, Tasks 11/12/15; reviews (codex_o out until 2026-11-29 07:32 - owner asked: codex provider / Opus / wait); Task 16 specs; re-merge integration; land.
 Blockers/questions: none. Owner 2026-11-23 (#298): Q1 all four riders (Tx.seenRev; Tx.subject/stack; generator item; open transition kind+params) join the breaking 8 -> 9 step; Q2 schema 9 keeps m0012, U2 renumbers to m0013/m0014.
 Open: Task 3 gaps - fin-wasm has no floor; additive derived tables stale under older writer.
 Open: partial::mark replays newer rows on cold load, and a partial head reloads on another connection's write (cost); no end-to-end compaction preservation test; no end-to-end recovery case with a refused later branch (write_tests covers the rollback).
@@ -23,4 +23,5 @@ Open: lane C: generator_skew.rs pinned upcast(target 8) runner case belongs besi
 Open: lane C: plugins spec 10.4 grammar bullet waits on owner (readers decode wide KindName, manifests use kind_name_strict); scope rule (sp4 Task 3 note) owner confirmation pending.
 Open: lane C: fin-workers struct-literal edits not run (only clippy with FIN_*_CHECK_ONLY=1); RESERVED_TRANSITION_KINDS agreement test when #315 lands.
 Open: batch 2 residuals: Roots.project still from TS (fin-node 8 call sites); media.folder.map may write a second id at a held root (deliberate); folder claim survives a failed commit (harmless).
-Open: 3 fin CLI undo tests and template-check real-worker tests fail against a stale fin-node addon / missing worker profile; rerun after addon rebuild.
+Open: Task 13 residuals: media cache pin_project keeps a converted asset's fp1 entries pinned while the project is open (ages out when closed; issue at landing); fin-media jobs/manifest.rs OriginalFile doc still says "path the user gave" (fix with a regen).
+Open: template-check real-worker tests (9) + template-gate-server 1 need the worker profile; rerun with the rebuilt addon.
