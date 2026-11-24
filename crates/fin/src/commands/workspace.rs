@@ -77,27 +77,26 @@ pub struct GcArgs {
 /// `--older` in ms: `<n>d`, `<n>h` or `<n>m` (the console's grammar too); anything else is `USAGE`.
 pub fn older_ms(text: &str) -> Result<u64, CoreError> {
     let t = text.trim();
-    let unit = match t.chars().last() {
-        Some('d') => 86_400_000.0,
-        Some('h') => 3_600_000.0,
-        Some('m') => 60_000.0,
-        _ => f64::NAN,
-    };
-    let n = t[..t.len().saturating_sub(1)]
-        .parse::<f64>()
-        .unwrap_or(f64::NAN);
-    let ms = n * unit;
-    if !(t[..t.len().saturating_sub(1)]
-        .bytes()
-        .all(|b| b.is_ascii_digit() || b == b'.')
-        && ms.is_finite()
-        && (0.0..=9.0e15).contains(&ms))
-    {
-        return Err(usage(
+    let bad = || {
+        usage(
             format!("--older {t:?} is not a duration with its unit"),
             json!({ "flag": "older", "value": t }),
             "use days, hours or minutes: --older 7d, --older 12h, --older 30m",
-        ));
+        )
+    };
+    let (n, unit) = [("d", 86_400_000.0), ("h", 3_600_000.0), ("m", 60_000.0)]
+        .iter()
+        .find_map(|(u, ms)| t.strip_suffix(u).map(|n| (n, *ms)))
+        .ok_or_else(bad)?;
+    // `<digits>[.<digits>]`, as the console reads it.
+    let (int, frac) = n.split_once('.').unwrap_or((n, "1"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !(digits(int) && digits(frac)) {
+        return Err(bad());
+    }
+    let ms = n.parse::<f64>().map_err(|_| bad())? * unit;
+    if !(ms.is_finite() && (0.0..=9.0e15).contains(&ms)) {
+        return Err(bad());
     }
     Ok(ms.round() as u64)
 }
@@ -209,7 +208,11 @@ mod tests {
         assert_eq!(older_ms("12h").unwrap(), 12 * 3_600_000);
         assert_eq!(older_ms("30m").unwrap(), 30 * 60_000);
         assert_eq!(older_ms("1.5d").unwrap(), 36 * 3_600_000);
-        for bad in ["90s", "1:30", "7", "soon", "-1d", "d", "1e3d"] {
+        // Re-review 4: a non-ASCII last character is USAGE, never a panic; one number grammar
+        // with the console's (`<digits>[.<digits>]`).
+        for bad in [
+            "90s", "1:30", "7", "soon", "-1d", "d", "1e3d", "7é", "é", "1.d", ".5d", "1.2.3d", "",
+        ] {
             assert_eq!(older_ms(bad).unwrap_err().code, "USAGE", "{bad}");
         }
     }

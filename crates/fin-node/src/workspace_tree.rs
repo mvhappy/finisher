@@ -3,11 +3,10 @@
 //! folder handle only while they keep it (`fin_probe::tree`), on the libuv pool. `finisherd`'s
 //! `fin workspace ls|gc` stand on them.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use fin_core::CoreError;
-use fin_probe::tree::{Identity, remove_beneath, scan_beneath};
+use fin_probe::tree::{Hash, Identity, MAX_DEPTH, remove_beneath, scan_beneath_with};
 use napi::bindgen_prelude::AsyncTask;
 use napi::{Env, Result, Task};
 use napi_derive::napi;
@@ -15,11 +14,19 @@ use napi_derive::napi;
 use super::create_beneath::{Expect, RootIdentity, checked, folder_id};
 use super::{encode, guarded, reject};
 
+/// `workspaceScan`'s options.
+#[napi(object)]
+pub struct ScanOptions {
+    pub depth: Option<u32>,
+    pub hash_paths: Option<Vec<String>>,
+}
+
 pub enum TreeCall {
     Scan {
         dir: PathBuf,
-        hash_sizes: BTreeSet<u64>,
+        hash: Hash,
         max: usize,
+        depth: usize,
     },
     Remove {
         files: String,
@@ -43,10 +50,12 @@ impl Task for WorkspaceTreeTask {
             || match &self.call {
                 TreeCall::Scan {
                     dir,
-                    hash_sizes,
+                    hash,
                     max,
+                    depth,
                 } => {
-                    let s = scan_beneath(root, expect, dir, hash_sizes, *max).map_err(reject)?;
+                    let s =
+                        scan_beneath_with(root, expect, dir, hash, *max, *depth).map_err(reject)?;
                     encode(&s)
                 }
                 TreeCall::Remove { files } => {
@@ -71,7 +80,9 @@ impl Task for WorkspaceTreeTask {
 /// The regular files under `dir` (relative to the canonical `root`; `""` the root), no link
 /// followed or listed: `{files: [{path, dev, ino, size, mtimeNs, blake3?}], truncated}` JSON,
 /// `blake3` for the sizes in `hashSizes`, at most `max` files. With `expect`, `root` must still
-/// be that folder (`PATH_NOT_ALLOWED {reason: projectReplaced}`).
+/// be that folder (`PATH_NOT_ALLOWED {reason: projectReplaced}`). `options`: `depth` (folder
+/// levels entered, 1: `dir`'s own files; default 32) and `hashPaths` (hash the files at these
+/// paths instead of by size).
 #[napi(catch_unwind)]
 pub fn workspace_scan(
     root: String,
@@ -79,19 +90,30 @@ pub fn workspace_scan(
     hash_sizes: Vec<f64>,
     max: u32,
     expect: Option<RootIdentity>,
+    options: Option<ScanOptions>,
 ) -> AsyncTask<WorkspaceTreeTask> {
+    let options = options.unwrap_or(ScanOptions {
+        depth: None,
+        hash_paths: None,
+    });
     AsyncTask::new(WorkspaceTreeTask {
         root: root.into(),
         expect: folder_id(expect),
         call: TreeCall::Scan {
             dir: dir.into(),
-            // Sizes are whole byte counts well under 2^53.
-            hash_sizes: hash_sizes
-                .into_iter()
-                .filter(|s| s.is_finite() && *s >= 0.0)
-                .map(|s| s as u64)
-                .collect(),
+            hash: match options.hash_paths {
+                Some(paths) => Hash::Paths(paths.into_iter().collect()),
+                // Sizes are whole byte counts well under 2^53.
+                None => Hash::Sizes(
+                    hash_sizes
+                        .into_iter()
+                        .filter(|s| s.is_finite() && *s >= 0.0)
+                        .map(|s| s as u64)
+                        .collect(),
+                ),
+            },
             max: max as usize,
+            depth: options.depth.map_or(MAX_DEPTH, |d| d as usize),
         },
     })
 }

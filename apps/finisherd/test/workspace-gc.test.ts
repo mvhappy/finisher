@@ -388,6 +388,83 @@ test("committed_paths_follow_a_link_on_the_way (review 15): a commit naming a co
   expect([...got].sort()).toEqual(["assets/x-1111111111111111.png", "media/linked/x-1111111111111111.png"]);
 });
 
+describe("re-review fixes", () => {
+  const placeDeps = (): PlaceDeps => ({ placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock: store.placements.lock });
+  const add = (path: string) => ({ ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path } }] });
+  const commitOf = (path: string, plan = false) => {
+    const ran = { n: 0 };
+    return { ran, run: Effect.runPromiseExit(placingCommit(placeDeps(), P, add(path), Effect.sync(() => void (ran.n += 1)), { plan })) };
+  };
+  const reason = (e: Awaited<ReturnType<typeof commitOf>["run"]>) => (e._tag === "Failure" ? JSON.stringify(e.cause) : "ok");
+
+  test("a gone copy named through a link on the way is refused (re-review 1)", async () => {
+    placed("assets/x-1111111111111111.png", { ageMs: 2 * DAY });
+    linkOrSkip(join(dir, "assets"), join(dir, "media/linked"), true);
+    await listThenDelete();
+    const c = commitOf("media/linked/x-1111111111111111.png");
+    expect(reason(await c.run)).toContain("placementGone");
+    expect(c.ran.n).toBe(0);
+  });
+
+  test("a present file is never refused, a user's link named like a copy included (re-review 2)", async () => {
+    const outside = mkdtempSync(join(work, "own-"));
+    writeFileSync(join(outside, "clip.mov"), "c");
+    mkdirSync(join(dir, "assets"), { recursive: true });
+    linkOrSkip(join(outside, "clip.mov"), join(dir, "assets/clip-0123456789abcdef.mov"));
+    const c = commitOf("assets/clip-0123456789abcdef.mov");
+    expect(reason(await c.run)).toBe("ok");
+    expect(c.ran.n).toBe(1);
+  });
+
+  test("a dry-run commit naming a gone copy answers the same refusal, marking nothing (re-review 6)", async () => {
+    placed("assets/x-1111111111111111.png", { ageMs: 2 * DAY });
+    await listThenDelete();
+    const c = commitOf("assets/x-1111111111111111.png", true);
+    expect(reason(await c.run)).toContain("placementGone");
+    expect(c.ran.n).toBe(0);
+  });
+
+  test("assets/ is read one level deep: a subfolder (an image sequence) is never read (re-review 3)", async () => {
+    deps = { ...deps, scanMax: 3 };
+    for (let i = 0; i < 10; i++) write(`assets/seq/frame-${i}.png`, "f", 30 * DAY);
+    placed("assets/z-1111111111111111.png", { ageMs: 2 * DAY });
+    const l = await dry();
+    expect(l.deleted).toEqual(["assets/z-1111111111111111.png"]);
+    expect(l.more).toBeUndefined();
+  });
+
+  test("one read budget across the ended sessions' trees: past it, more (re-review 3)", async () => {
+    deps = { ...deps, scanMax: 3 };
+    session("S1", "ended");
+    session("S2", "ended");
+    for (const s of ["S1", "S2"]) for (let i = 0; i < 2; i++) write(`workspace/${s}/f${i}.png`, `${s}${i}`);
+    const l = await dry();
+    expect(l.deleted.length).toBeLessThanOrEqual(3);
+    expect(l.more).toBe(true);
+  });
+
+  test("put sweeps expired lists and drops empty projects (re-review 7)", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a.png", "a");
+    await dry();
+    expect(deps.lists.size()).toBe(1);
+    now += LIST_TTL_MS + 1;
+    deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: "sha256:1", count: 0, bytes: 0, paths: [] }, entries: [], more: false, at: now });
+    expect([deps.lists.size(), deps.lists.size(P)]).toEqual([1, 0]);
+  });
+
+  test("two deletions of one list: the second is listExpired, one audit row (re-review 8)", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a.png", "a");
+    const l = await dry();
+    const both = await Promise.allSettled([gc({ list: l.list }), gc({ list: l.list })]);
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const failed = both.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(String(failed.reason)).toContain("no longer kept");
+    expect(audits).toHaveLength(1);
+  });
+});
+
 describe("workspace ls", () => {
   beforeEach(() => {
     session("S1", "running");

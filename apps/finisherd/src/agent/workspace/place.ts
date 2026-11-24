@@ -23,7 +23,7 @@
 // workspaceAsset}`, exit 7): no asset may point at a file gc may delete.
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, realpath, rm } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ASSETS_DIR, type AssetProbeAnswer, type FinError, type Probe, WORKSPACE_DIR } from "@finisher/contracts";
 import { assetPlace, assetStage } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -166,7 +166,9 @@ async function classify(dir: string, paths: readonly string[]): Promise<{ worksp
   for (const p of paths) {
     if ((await workspaceTarget(dir, p)) !== undefined) return { workspace: p, placed: [] };
     const abs = resolve(dir, p);
-    const real = await realOr(abs);
+    // A file that is gone (gc deleted it) has no real path: its folder's, and its name (re-review 1).
+    const parent = await realOr(dirname(abs));
+    const real = (await realOr(abs)) ?? (parent === undefined ? undefined : join(parent, basename(abs)));
     for (const candidate of real === undefined || real === abs ? [abs] : [abs, real]) {
       const form = assetForms.find((f) => inside(candidate, f) && candidate !== f);
       if (form !== undefined) placed.add(`${ASSETS_DIR}/${relative(form, candidate).split(sep).join("/")}`);
@@ -178,13 +180,12 @@ async function classify(dir: string, paths: readonly string[]): Promise<{ worksp
 /** What a placed copy is named (`assetPlace`): `<stem>-<blake3:16>[.<ext>]`. */
 export const PLACED_NAME = /^[A-Za-z0-9._-]{1,64}-([0-9a-f]{16})(?:\.[A-Za-z0-9]{1,16})?$/;
 
-/** The first of `paths` that is a placed copy (a row names it, or its name is a copy's) with no file now. */
+/** The first of `paths` that is a placed copy (a row names it, or its name is a copy's) with nothing at it now: a file, a link (a person's own, re-review 2) or anything else present is never refused. */
 async function missingCopy(deps: Pick<PlaceDeps, "placements">, projectId: string, dir: string, paths: readonly string[]): Promise<string | undefined> {
   for (const p of paths) {
     const copy = deps.placements.get?.(projectId, p) !== undefined || PLACED_NAME.test(p.slice(ASSETS_DIR.length + 1));
     if (!copy) continue;
-    const st = await lstat(join(dir, p)).catch(() => undefined);
-    if (st?.isFile() !== true) return p;
+    if ((await lstat(join(dir, p)).catch(() => undefined)) === undefined) return p;
   }
   return undefined;
 }
@@ -232,7 +233,12 @@ export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unkn
     const paths = files.flatMap((f) => opFilePath(f, projectRoots(dir)) ?? []);
     return Effect.flatMap(Effect.promise(() => classify(dir, paths)), ({ workspace, placed }) => {
       if (workspace !== undefined) return Effect.fail(workspaceAsset(workspace));
-      if (placed.length === 0 || plan) return commit;
+      if (placed.length === 0) return commit;
+      // Under the lock, a placed copy gc deleted (gc first, then this commit) is refused before
+      // anything is sent: no asset may land on a file that is gone (7G Task 11 review 1); a plan
+      // answers the same, and marks nothing (re-review 6).
+      const gone = Effect.flatMap(Effect.promise(() => missingCopy(deps, projectId, dir, placed)), (p) => (p === undefined ? Effect.void : Effect.fail(placementGone(p))));
+      if (plan) return Effect.andThen(gone, commit);
       const mark = Effect.sync(() => {
         try {
           deps.placements.committed(projectId, placed, deps.now());
@@ -240,9 +246,6 @@ export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unkn
           log(`workspace: a placement's committedAt was not set: ${e instanceof Error ? e.message : String(e)}`);
         }
       });
-      // Under the lock, a placed copy gc deleted (gc first, then this commit) is refused before
-      // anything is sent: no asset may land on a file that is gone (7G Task 11 review 1).
-      const gone = Effect.flatMap(Effect.promise(() => missingCopy(deps, projectId, dir, placed)), (p) => (p === undefined ? Effect.void : Effect.fail(placementGone(p))));
       return deps.lock.with(projectId, Effect.andThen(gone, Effect.tap(commit, () => mark)));
     });
   });

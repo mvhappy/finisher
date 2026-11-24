@@ -4,8 +4,8 @@
 import { call, native } from "./native.js";
 
 /** The regular files under `dir` beneath `root`; see `workspace-tree.d.ts`. */
-export async function workspaceScan(root, dir, hashSizes, max, expect) {
-  return JSON.parse(await call(native.workspaceScan(root, dir, hashSizes, max, expect)));
+export async function workspaceScan(root, dir, hashSizes, max, expect, options) {
+  return JSON.parse(await call(native.workspaceScan(root, dir, hashSizes, max, expect, options)));
 }
 
 /** Removes the listed files that still are what was listed; see `workspace-tree.d.ts`. */

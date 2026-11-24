@@ -18,8 +18,8 @@ exactly it handle-relative under the workspace lock; #502's three gc bullets cov
 - #502 notes left: lock held through a 2 GiB stage; library file hydrated before its size check.
 
 ## Last verification
-- 2026-11-24 (after review): fin-probe 130, fin-node 318, fin 750 (FIN_REQUIRE_SERVER=1; only
+- 2026-11-24 (after re-review): fin-probe 131, fin-node 318, fin 750 (FIN_REQUIRE_SERVER=1; only
   cli_jobs_online server_status_reports_job_caps fails: env, sandboxed=true here, untouched code);
-  vitest 23 files 470; tsc contracts/fin-node/finisherd; clippy -D warnings clean (fin-node/fin with
+  vitest 21 files 445; tsc contracts/fin-node/finisherd; clippy -D warnings clean (fin-node/fin with
   --features fin-store/test-hooks; fin-store lease/record.rs unused `path` is pre-existing), windows-gnu
   check+clippy fin-probe; fmt ok; gates 53/54 (disallowed_methods clippy: pre-existing fin-workers test errors).

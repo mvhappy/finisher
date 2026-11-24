@@ -28,7 +28,13 @@ export interface TreeFile extends TreeIdentity {
  * With `expect` (#620), the root's open handle must be that folder (`PATH_NOT_ALLOWED {reason:
  * projectReplaced}`). The listing is advisory: `workspaceRemove` checks again.
  */
-export declare function workspaceScan(root: string, dir: string, hashSizes: readonly number[], max: number, expect?: RootIdentity): Promise<{ files: TreeFile[]; truncated: boolean }>;
+/** `workspaceScan`'s options: `depth` folder levels entered (1: `dir`'s own files; default 32), `hashPaths` the files hashed instead of by size. */
+export interface ScanOptions {
+  readonly depth?: number;
+  readonly hashPaths?: readonly string[];
+}
+
+export declare function workspaceScan(root: string, dir: string, hashSizes: readonly number[], max: number, expect?: RootIdentity, options?: ScanOptions): Promise<{ files: TreeFile[]; truncated: boolean }>;
 
 /**
  * Removes each of `files` relative to its parent folder's open handle, reached from `root`'s one

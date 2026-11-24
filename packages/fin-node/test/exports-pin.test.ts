@@ -312,6 +312,7 @@ export type TypeOnlyExports = [
   finNode.RenderFactsOptions,
   finNode.RootIdentity,
   finNode.SandboxMechanism,
+  finNode.ScanOptions,
   finNode.SandboxStatus,
   finNode.TickPoint,
   finNode.TreeFile,

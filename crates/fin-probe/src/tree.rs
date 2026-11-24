@@ -77,6 +77,24 @@ pub enum Removed {
     Failed,
 }
 
+/// Which listed files get their BLAKE3.
+#[derive(Clone, Debug)]
+pub enum Hash {
+    /// Those of these sizes.
+    Sizes(BTreeSet<u64>),
+    /// Those at these paths (relative to the root, `/`-separated).
+    Paths(BTreeSet<String>),
+}
+
+impl Hash {
+    fn wants(&self, path: &str, size: u64) -> bool {
+        match self {
+            Hash::Sizes(s) => s.contains(&size),
+            Hash::Paths(p) => p.contains(path),
+        }
+    }
+}
+
 /// Folders deeper than this are not entered (a listing is for people and agents to read).
 pub const MAX_DEPTH: usize = 32;
 
@@ -156,6 +174,27 @@ pub fn scan_beneath(
     hash_sizes: &BTreeSet<u64>,
     max: usize,
 ) -> Result<Scan, CoreError> {
+    scan_beneath_with(
+        root,
+        expect,
+        dir,
+        &Hash::Sizes(hash_sizes.clone()),
+        max,
+        MAX_DEPTH,
+    )
+}
+
+/// [`scan_beneath`], hashing what `hash` says and entering at most `depth` levels of folders
+/// (`1`: `dir`'s own files only; at most [`MAX_DEPTH`]).
+pub fn scan_beneath_with(
+    root: &Path,
+    expect: Option<FolderId>,
+    dir: &Path,
+    hash: &Hash,
+    max: usize,
+    depth: usize,
+) -> Result<Scan, CoreError> {
+    let max_depth = depth.clamp(1, MAX_DEPTH);
     let refuse = |r: Refused| refusal(r, root, &root.join(dir));
     if !plain(dir) {
         return Err(refuse(Refused::Outside("outsideRoot")));
@@ -187,7 +226,7 @@ pub fn scan_beneath(
                 continue;
             }
             if m.is_dir() {
-                if depth + 1 < MAX_DEPTH {
+                if depth + 1 < max_depth {
                     folders.push((child, depth + 1));
                 }
                 continue;
@@ -206,7 +245,7 @@ pub fn scan_beneath(
                 continue;
             };
             let Ok(mtime) = mtime_ns(&m) else { continue };
-            let blake3 = if hash_sizes.contains(&m.len()) {
+            let blake3 = if hash.wants(&path, m.len()) {
                 hash_beneath(root, &abs).ok()
             } else {
                 None

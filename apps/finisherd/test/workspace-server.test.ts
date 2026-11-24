@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { WorkspaceGcSuccess } from "@finisher/contracts";
+import type { CredentialFile, WorkspaceGcSuccess } from "@finisher/contracts";
 import { blake3Hex } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runConsole } from "../src/console/main.ts";
@@ -101,6 +101,17 @@ describe("workspace gc from an agent", () => {
     expect(code(long)).toBe("INVALID_REQUEST");
     expect(server.core.store.approvals(live.id)).toEqual([]);
     expect(listed.deleted.every((p) => existsSync(join(dir, p)))).toBe(true);
+  });
+
+  test("a reader is SCOPE_DENIED before its list is checked, and cannot refresh a kept list (re-review 5)", async () => {
+    await sessions();
+    const owner = await server.console();
+    const minted = ok<{ file: CredentialFile }>(await confirmed(owner, "auth.credential.mint", { kind: "agent", label: "reader", scopes: ["project.read"], projects: [projectId] }));
+    const { client: reader } = await server.proveAs(minted.file);
+    const listed = ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, dryRun: true }));
+    for (const payload of [{ projectId, list: listed.list }, { projectId, list: { hash: "sha256:00" } }, { projectId }]) {
+      expect(code(await reader.call("workspace.gc", payload))).toBe("SCOPE_DENIED");
+    }
   });
 
   test("gc_from_plan_mode_refused: MODE_FORBIDS, dry run or not; ls is allowed", async () => {

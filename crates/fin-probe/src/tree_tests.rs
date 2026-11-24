@@ -14,6 +14,16 @@ fn write(root: &Path, rel: &str, bytes: &[u8]) {
     std::fs::write(p, bytes).unwrap();
 }
 
+fn scan_with(
+    root: &Path,
+    dir: &Path,
+    hash: &Hash,
+    max: usize,
+    depth: usize,
+) -> Result<Scan, CoreError> {
+    scan_beneath_with(root, None, dir, hash, max, depth)
+}
+
 fn scan(root: &Path, dir: &str) -> Scan {
     scan_beneath(root, None, Path::new(dir), &BTreeSet::new(), 100).unwrap()
 }
@@ -119,7 +129,9 @@ fn remove_skips_a_file_whose_inode_changed() {
     assert!(r.join("ws/a").exists());
 }
 
-/// 7G Task 11 review 4: an I/O error on one file is that file's `Failed`; the others still go.
+/// 7G Task 11 review 4 (and re-review 9): an I/O error on one file is that file's `Failed`; the
+/// others still go. A name too long for the system fails `fstatat` (`ENAMETOOLONG`) for any user,
+/// root included; a folder the user cannot write fails `unlinkat` (`EACCES`) for anyone but root.
 #[cfg(unix)]
 #[test]
 fn a_failed_removal_is_that_files_only() {
@@ -127,18 +139,62 @@ fn a_failed_removal_is_that_files_only() {
     let (_t, r) = root();
     write(&r, "ws/locked/a", b"a");
     write(&r, "ws/open/b", b"b");
-    let ids: Vec<Identity> = scan(&r, "ws").files.into_iter().map(|f| f.id).collect();
+    let mut ids: Vec<Identity> = scan(&r, "ws").files.into_iter().map(|f| f.id).collect();
+    let long = Identity {
+        path: format!("ws/open/{}", "n".repeat(300)),
+        ..ids[1].clone()
+    };
+    ids.insert(1, long);
     let locked = r.join("ws/locked");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
-    // Root may unlink anyway: then there is nothing to show here.
-    let probe = std::fs::write(locked.join("probe"), b"x").is_ok();
+    let as_root = std::fs::write(locked.join("probe"), b"x").is_ok();
     let got = remove_beneath(&r, None, &ids).unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-    if probe {
-        return;
+    assert_eq!(got[1..], [Removed::Failed, Removed::Removed]);
+    assert!(!r.join("ws/open/b").exists());
+    if as_root {
+        eprintln!(
+            "a_failed_removal_is_that_files_only: running as root, the EACCES case is not shown (root unlinks anyway)"
+        );
+    } else {
+        assert_eq!(got[0], Removed::Failed);
+        assert!(locked.join("a").exists());
     }
-    assert_eq!(got, [Removed::Failed, Removed::Removed]);
-    assert!(locked.join("a").exists() && !r.join("ws/open/b").exists());
+}
+
+/// 7G Task 11 re-review 3: a scan one level deep lists a folder's own files, never a subfolder's.
+#[test]
+fn a_shallow_scan_does_not_enter_subfolders() {
+    let (_t, r) = root();
+    write(&r, "assets/top-0123456789abcdef.png", b"t");
+    write(&r, "assets/seq/frame-0001.png", b"f");
+    let got = scan_with(
+        &r,
+        Path::new("assets"),
+        &Hash::Sizes(BTreeSet::from([1])),
+        9,
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        got.files
+            .iter()
+            .map(|f| f.id.path.as_str())
+            .collect::<Vec<_>>(),
+        ["assets/top-0123456789abcdef.png"]
+    );
+    // Hashing the paths asked for only.
+    let only = Hash::Paths(BTreeSet::from([
+        "assets/top-0123456789abcdef.png".to_string()
+    ]));
+    let got = scan_with(&r, Path::new("assets"), &only, 9, MAX_DEPTH).unwrap();
+    let hashed: Vec<_> = got
+        .files
+        .iter()
+        .filter(|f| f.blake3.is_some())
+        .map(|f| f.id.path.as_str())
+        .collect();
+    assert_eq!(hashed, ["assets/top-0123456789abcdef.png"]);
 }
 
 /// A file replaced by another with the same size (a new inode) is not the listed one.
