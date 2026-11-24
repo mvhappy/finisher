@@ -13,6 +13,7 @@ import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS, uniqueIds } from "../src
 import { fixedGateway } from "../src/secrets/gateway.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT } from "../src/agent/builtin/loop-history.ts";
 import { SYNTHETIC_RESULT } from "../src/agent/store-rows.ts";
+import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
 import { HOOK_CONTEXT_NOTE } from "../src/agent/hook-context.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent, openrouterClient } from "../src/agent/builtin/compat.ts";
 import { FinIndex } from "../src/agent/builtin/fin-tool.ts";
@@ -385,6 +386,28 @@ describe("built-in loop", () => {
       },
       { role: "tool", toolCallId: "c1", content: '{"exit":0}' },
       { role: "tool", toolCallId: "c2", content: '{"ok":false,"code":"SESSION_INTERRUPTED","synthetic":true}' },
+    ]);
+  });
+
+  test("history_over_v1_and_v2_tool_calls_is_the_same_request (#322): rebuilt from raw only", () => {
+    let seq = 0;
+    const n = (kind: Node["kind"], payload: unknown, providerId?: string): Node => ({ id: `n${++seq}`, runId: "R", sessionId: "S", seq, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) });
+    const inputs = [{ argv: ["view"] }, { argv: ["text", "set", "g1", "--text", "é \u2028 \"q\""], stdin: "a\nb" }, { path: "x.txt" }];
+    const tools = ["fin", "fin", "workspace_read"];
+    const history = (call: (tool: string, input: unknown) => unknown) =>
+      historyFromNodes([
+        n("userMessage", { text: "go", trigger: "prompt" }),
+        ...inputs.map((input, i) => n("toolCall", call(tools[i]!, input), `c${i}`)),
+        ...inputs.map((_, i) => n("toolResult", { ok: true, output: { exit: 0 } }, `c${i}`)),
+      ], LOOP_LIMITS);
+    const v1 = history((tool, input) => ({ tool, input }));
+    const v2 = history((tool, input) => neutralOf(tool, input, contextOf("builtin")));
+    expect(JSON.stringify(v2)).toBe(JSON.stringify(v1));
+    // Pinned before the change: the stored input serialised again.
+    expect((v1[1] as { toolCalls: unknown[] }).toolCalls).toEqual([
+      { id: "c0", name: "fin", arguments: '{"argv":["view"]}' },
+      { id: "c1", name: "fin", arguments: '{"argv":["text","set","g1","--text","é \u2028 \\"q\\""],"stdin":"a\\nb"}' },
+      { id: "c2", name: "workspace_read", arguments: '{"path":"x.txt"}' },
     ]);
   });
 
