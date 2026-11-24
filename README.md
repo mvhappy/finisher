@@ -24,7 +24,16 @@ addon into `packages/fin-node/test/native/` first and points `FIN_NODE_BINARY_DI
 per-package run or a config of your own must set `FIN_NODE_BINARY_DIR=packages/fin-node/test/native/`
 (after `pnpm --filter @finisher/fin-node build:test`), or it loads whatever older
 `packages/fin-node/fin-node.*.node` is lying around (a stale one fails, for example, the
-`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh.
+`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh. The same setup
+also builds (in debug, under `CARGO_TARGET_DIR` or `target/`) any of `fin`, `fin-eval` and the agent
+fakes the tests run that is built nowhere yet, and rebuilds the copy the tests would run otherwise
+(`apps/finisherd/test/support/fresh-bins.ts`), so a fresh checkout needs no build first.
+
+`cargo test`: fin's server tests run against a real `finisherd`, which cargo cannot build from
+inside its tests. Build the JS side once first, from the repository root:
+`pnpm install && pnpm --filter @finisher/fin-node build && pnpm --filter @finisher/fin-node build:test`
+(a `pnpm test` run makes only the second binary); without it each fin test binary fails with that
+command, unless `FIN_SKIP_SERVER_TESTS=1` skips the server tests on purpose.
 
 Lints: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, and also
 with `--all-features`; both are clean. Every build of the workspace compiles SVT-AV1 (`fin-svt-sys`,

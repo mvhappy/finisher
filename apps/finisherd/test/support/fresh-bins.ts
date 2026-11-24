@@ -1,14 +1,16 @@
-// vitest globalSetup (#400): every cargo-built binary the tests run from a cargo target dir is
-// brought up to date where the tests would find it, so one an earlier build left there (a
-// release `fake-claude` from `pnpm e2e` under `CARGO_TARGET_DIR`) is never run stale. The tests
-// resolve the first that exists in `cargoProfileDirs` order (`debugBin`, `resolveFinPath`, the
-// eval package's `findBinary`), so only that copy is rebuilt; none is built anew (a single-file
-// `vitest run` may still compile when a source changed). One cargo call per package, with the
-// arguments e2e uses: a combined `-p` selection would unify features and rebuild shared crates.
-// Not under `CI`: CI builds the binaries itself, with the workspace's features, just before the
-// run. Runs after fin-node's setup (they share the cargo lock); bounded at 10 minutes each.
+// vitest globalSetup (#400, #507): every cargo-built binary the tests run from a cargo target dir is
+// up to date where the tests would find it before the run. The tests resolve the first that exists
+// in `cargoProfileDirs` order (`debugBin`, `resolveFinPath`, the eval package's `findBinary`), so
+// only that copy is rebuilt, and one an earlier build left there (a release `fake-claude` from
+// `pnpm e2e` under `CARGO_TARGET_DIR`) is never run stale. One built nowhere yet (a fresh checkout
+// or target dir) is built in debug in the first target dir, where the tests look first: without it
+// the eval suites cannot load and `fin` hooks spawn nothing (#507). A `vitest run` therefore
+// compiles whatever is stale or missing. One cargo call per package, with the arguments e2e uses: a
+// combined `-p` selection would unify features and rebuild shared crates. Not under `CI`: CI builds
+// the binaries itself, with the workspace's features, just before the run. Runs after fin-node's
+// setup (they share the cargo lock); bounded at 10 minutes each.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { cargoProfileDirs, REPO_ROOT } from "../../src/cargo-target.ts";
 
@@ -26,16 +28,18 @@ export interface FreshBuild {
   /** The cargo target dir (`CARGO_TARGET_DIR` for the build). */
   readonly targetDir: string;
   readonly args: readonly string[];
+  /** Built nowhere yet: built anew rather than rebuilt where it is. */
+  readonly anew: boolean;
 }
 
 /** The builds that bring each listed binary up to date where the tests would run it. */
 export function freshBuilds(repo: string = REPO_ROOT, env: Env = process.env): FreshBuild[] {
   const dirs = cargoProfileDirs(repo, env);
-  return Object.entries(FRESH_BINS).flatMap(([name, selection]) => {
+  return Object.entries(FRESH_BINS).map(([name, selection]) => {
     const file = process.platform === "win32" ? `${name}.exe` : name;
     const dir = dirs.find((d) => existsSync(join(d, file)));
-    if (dir === undefined) return [];
-    return [{ targetDir: dirname(dir), args: ["build", ...(basename(dir) === "release" ? ["--release"] : []), ...selection] }];
+    if (dir === undefined) return { targetDir: dirname(dirs[0]!), args: ["build", ...selection], anew: true };
+    return { targetDir: dirname(dir), args: ["build", ...(basename(dir) === "release" ? ["--release"] : []), ...selection], anew: false };
   });
 }
 
@@ -44,6 +48,8 @@ const ci = (env: Env) => env.CI !== undefined && env.CI !== "" && env.CI !== "fa
 export default function setup(): void {
   if (ci(process.env)) return;
   for (const b of freshBuilds()) {
+    // Written synchronously: `execFileSync` blocks the event loop, so a `console.log` would show after the build.
+    if (b.anew) writeSync(2, `fresh-bins: ${b.args.at(-1)!} is built nowhere yet, building it: cargo ${b.args.join(" ")}\n`);
     execFileSync("cargo", [...b.args], { cwd: REPO_ROOT, stdio: "inherit", timeout: 600_000, env: { ...process.env, CARGO_TARGET_DIR: b.targetDir } });
   }
 }
