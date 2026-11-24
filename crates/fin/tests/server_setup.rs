@@ -7,7 +7,7 @@ mod support;
 
 use std::fs;
 
-use support::{missing_builds, setup_failure};
+use support::{missing_builds, server_failure, setup_failure};
 
 /// A fresh checkout: no `node_modules`, no fin-node binary, no test-hooks binary; each is named,
 /// and the message gives the one command that makes them all.
@@ -51,4 +51,22 @@ fn a_missing_test_hooks_binary_alone_is_named() {
     )
     .unwrap();
     assert!(missing_builds(&root).is_empty());
+}
+
+/// A Node problem alone gets no build command (building does not fix the Node version); with a
+/// missing build too, both are named and the command is given; with neither, nothing fails.
+#[test]
+fn a_node_problem_alone_names_no_build_command() {
+    let node = "finisherd needs Node 24+, found v22".to_string();
+    let alone = server_failure(Some(node.clone()), &[]).unwrap();
+    assert!(alone.contains(&node), "{alone}");
+    assert!(!alone.contains("pnpm install"), "{alone}");
+    assert!(alone.contains("FIN_SKIP_SERVER_TESTS=1"), "{alone}");
+    let builds = vec!["no fin-node binary in packages/fin-node".to_string()];
+    let both = server_failure(Some(node.clone()), &builds).unwrap();
+    assert!(
+        both.contains(&node) && both.contains(&builds[0]) && both.contains("pnpm install"),
+        "{both}"
+    );
+    assert!(server_failure(None, &[]).is_none());
 }

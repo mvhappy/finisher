@@ -32,8 +32,8 @@ fakes the tests run that is built nowhere yet, and rebuilds the copy the tests w
 `cargo test`: fin's server tests run against a real `finisherd`, which cargo cannot build from
 inside its tests. Build the JS side once first, from the repository root:
 `pnpm install && pnpm --filter @finisher/fin-node build && pnpm --filter @finisher/fin-node build:test`
-(a `pnpm test` run makes only the second binary); without it each fin test binary fails with that
-command, unless `FIN_SKIP_SERVER_TESTS=1` skips the server tests on purpose.
+(a `pnpm test` run makes only the second binary); without it each fin server-test binary fails with
+that command, unless `FIN_SKIP_SERVER_TESTS=1` skips the server tests on purpose.
 
 Lints: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, and also
 with `--all-features`; both are clean. Every build of the workspace compiles SVT-AV1 (`fin-svt-sys`,

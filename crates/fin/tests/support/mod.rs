@@ -126,6 +126,23 @@ pub fn setup_failure(missing: &[String]) -> String {
     )
 }
 
+/// The setup failure for a Node problem and the missing builds: the build command only when a
+/// build is missing (it does not fix the Node version).
+pub fn server_failure(node: Option<String>, builds: &[String]) -> Option<String> {
+    match (node, builds.is_empty()) {
+        (None, true) => None,
+        (Some(node), true) => Some(format!(
+            "fin's server tests cannot run: {node}; or set {SKIP_ENV}=1 to skip them on purpose"
+        )),
+        (node, false) => Some(setup_failure(
+            &node
+                .into_iter()
+                .chain(builds.iter().cloned())
+                .collect::<Vec<_>>(),
+        )),
+    }
+}
+
 fn why_unavailable(root: &Path) -> Option<String> {
     node_problem().or_else(|| {
         let missing = missing_server_builds(root);
@@ -146,12 +163,9 @@ fn env_on(name: &str) -> bool {
 /// server tests can run (the test-hooks binary included, so none of them skips silently), or
 /// when `FIN_SKIP_SERVER_TESTS=1` asks to skip them.
 pub fn server_tests_ran_or_explicitly_skipped() {
-    let mut missing: Vec<String> = node_problem().into_iter().collect();
-    missing.extend(missing_builds(&repo_root()));
-    if missing.is_empty() {
+    let Some(failure) = server_failure(node_problem(), &missing_builds(&repo_root())) else {
         return;
-    }
-    let failure = setup_failure(&missing);
+    };
     if env_on(SKIP_ENV) && !env_on(REQUIRE_ENV) {
         eprintln!("SKIPPED ({SKIP_ENV}=1) {failure}");
         return;
