@@ -183,6 +183,14 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("context", By::Session, &["context"]),
     ("budget", By::Person, &["budget"]),
     ("budget", By::Session, &["budget"]),
+    ("workspace.ls", By::Session, &["workspace", "ls"]),
+    ("workspace.ls", By::Person, &["workspace", "ls", "--all"]),
+    (
+        "workspace.gc",
+        By::Person,
+        &["workspace", "gc", "--dry-run"],
+    ),
+    ("workspace.gc", By::Person, &["workspace", "gc"]),
     // meta
     ("whoami", By::Person, &["whoami"]),
     ("help", By::Person, &["help"]),
