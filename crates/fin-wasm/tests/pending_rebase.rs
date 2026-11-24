@@ -375,15 +375,30 @@ fn pending_full() {
 
     // 1 MiB of op JSON, across the queue.
     let mut sess = session(&s);
-    let big = |n: usize| -> Value {
-        let path = format!("/media/{}.mov", "x".repeat(n));
+    // A location's path holds at most 4 KiB (arch D40): `n` bytes are spread over many adds.
+    let big = |n: usize| -> Vec<Value> {
         let video = VideoInfo::coded(64, 64, secs(30));
-        op(AssetAdd::media("$a", &path, secs(10), Some(video), None, "fp").into())
+        (0..=n / 4000)
+            .map(|i| {
+                let path = format!("media/{i}/{}.mov", "x".repeat(4000));
+                let at = fin_core::AssetLocation::project(path);
+                let fp = format!("fp2:{}", "0".repeat(64));
+                op(AssetAdd::media(
+                    format!("$a{i}"),
+                    at,
+                    secs(10),
+                    Some(video.clone()),
+                    None,
+                    fp,
+                )
+                .into())
+            })
+            .collect()
     };
-    sess.propose(&proposal("b1", &[big(PENDING_MAX_BYTES / 2)]))
+    sess.propose(&proposal("b1", &big(PENDING_MAX_BYTES / 2)))
         .unwrap();
     let e = sess
-        .propose(&proposal("b2", &[big(PENDING_MAX_BYTES / 2)]))
+        .propose(&proposal("b2", &big(PENDING_MAX_BYTES / 2)))
         .unwrap_err();
     assert_eq!(e.code, "PENDING_FULL", "{e:?}");
     assert_eq!(e.details["limit"], PENDING_MAX_BYTES);
@@ -660,6 +675,9 @@ fn later_own_record_counts_toward_the_window() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![clip(&a1, "$d", 0, 1)],
         })
         .unwrap();

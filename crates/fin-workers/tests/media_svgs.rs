@@ -15,7 +15,7 @@ use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPictu
 use fin_core::eval::{FramePlan, Layer, eval_frame};
 use fin_core::{
     AssetAdd, AssetKind, FontFormat, FontPin, FontSource, ImageInfo, InsertMode, ItemBody,
-    ItemInsert, MemIds, Op, Project, Rational, Resolution, SCHEMA_VERSION, Tx, apply_tx,
+    ItemInsert, MemIds, Op, Project, Rational, Resolution, SCHEMA_VERSION, Tx, apply_internal,
     new_project,
 };
 use fin_jobs::HostMsg;
@@ -54,8 +54,9 @@ impl Svg {
             AssetAdd {
                 id: "$s".into(),
                 kind: AssetKind::Svg,
-                path: path.to_str().unwrap().into(),
+                location: fin_core::AssetLocation::legacy(path.to_str().unwrap()),
                 fingerprint: "fp-svg".into(),
+                content_hash: None,
                 duration: None,
                 video: None,
                 audio: None,
@@ -92,9 +93,14 @@ impl Svg {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
-        let project = apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project;
+        let project = apply_internal(&p, &tx, &mut MemIds::after(&p))
+            .unwrap()
+            .project;
         let asset = project.assets.values().next().unwrap().id.clone();
         Svg {
             dir,

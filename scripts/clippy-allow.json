@@ -128,6 +128,14 @@
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },
   {
+    "path": "crates/fin-node/tests/media_inputs_roots.rs",
+    "reason": "Tests build and inspect temporary trees by path; none is a library reader."
+  },
+  {
+    "path": "crates/fin-node/tests/media_content_identity.rs",
+    "reason": "Tests write, touch and rewrite temporary files by path to check keys and grants; none is a library reader."
+  },
+  {
     "path": "crates/fin-node/tests/media_matte_stage.rs",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },

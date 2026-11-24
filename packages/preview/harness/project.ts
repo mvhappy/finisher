@@ -65,8 +65,9 @@ export async function seedProject(h: RunningHarness, p: { projectId: string; dir
   const track = committed.bindings.$v;
   if (track === undefined) throw new Error(`track.add bound no track: ${JSON.stringify(committed)}`);
   // What `fin asset add` commits of a probe (`Probed::into_asset_add`): the media's own fields only.
-  const assetAdd: Record<string, unknown> = { op: "asset.add", kind: probe.kind, path: clip, fingerprint: probe.fingerprint };
-  for (const k of ["duration", "video", "audio"] as const) if (probe[k] !== undefined) assetAdd[k] = probe[k];
+  // Schema 9 (arch D40): the file by the location the probe answered, and its whole-file hash.
+  const assetAdd: Record<string, unknown> = { op: "asset.add", kind: probe.kind, location: probe.location, fingerprint: probe.fingerprint };
+  for (const k of ["contentHash", "duration", "video", "audio"] as const) if (probe[k] !== undefined) assetAdd[k] = probe[k];
   return { timeline, track, clip, assetAdd };
 }
 

@@ -78,6 +78,7 @@ pub fn run(a: &Args, em: &mut Emitter) -> Result<(), String> {
     let r = n.store.undo(HistoryReq {
         tx_id: id.clone(),
         author: author.clone(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,

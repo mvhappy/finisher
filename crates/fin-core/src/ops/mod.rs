@@ -4,8 +4,8 @@
 //! Client ops: `asset.add`, `item.insert`, `item.trim`, `item.delete`, `item.slip`,
 //! `item.split`, `item.move`, `item.slide`, `item.link`, `item.unlink`, `transition.set`,
 //! `transition.remove`, `track.add|remove|move|set`, `timeline.add|set|remove`,
-//! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update`, `param.set`,
-//! `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove`,
+//! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update|hash`,
+//! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove`,
 //! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
 //! exist only as inverses (`item.remove`, `item.restore`, `track.restore`,
@@ -28,6 +28,7 @@ use crate::model::Project;
 
 mod alias;
 mod asset_add;
+mod asset_hash;
 mod asset_move;
 mod asset_remove;
 mod asset_reprobe;
@@ -125,17 +126,21 @@ pub use track_move::TrackMove;
 pub use track_remove::TrackRemove;
 pub use track_restore::TrackRestore;
 pub use track_set::TrackSet;
-pub use {asset_move::AssetMove, asset_reprobe::AssetReprobe, asset_update::AssetUpdate};
+pub use {asset_hash::AssetHash, asset_move::AssetMove};
+pub use {asset_reprobe::AssetReprobe, asset_update::AssetUpdate};
 pub use {marker_add::MarkerAdd, marker_remove::MarkerRemove, marker_set::MarkerSet};
 pub use {style_add::StyleAdd, style_remove::StyleRemove, style_set::StyleSet};
 
 /// `$name` placeholders bound during one transaction, in op order.
+#[derive(Clone)]
 pub(crate) struct Bindings {
     pub(crate) map: BTreeMap<String, String>,
     /// Literal ids may name new entities (internal and replay).
     internal: bool,
     /// Policy checks run (everything but replay).
     policy: bool,
+    /// A client edit stored at schema 8 or earlier, re-run ([`ApplyMode::ClientSchema8`]).
+    schema8_files: bool,
     /// Every placeholder the transaction names: a generated one avoids them (`util::keys`).
     pub(crate) reserved: std::collections::BTreeSet<String>,
 }
@@ -144,8 +149,9 @@ impl Bindings {
     pub(crate) fn new(mode: ApplyMode) -> Self {
         Bindings {
             map: BTreeMap::new(),
-            internal: mode != ApplyMode::Client,
+            internal: !mode.is_client(),
             policy: mode != ApplyMode::Replay,
+            schema8_files: mode == ApplyMode::ClientSchema8,
             reserved: Default::default(),
         }
     }
@@ -154,6 +160,13 @@ impl Bindings {
     /// (internal and replay applies).
     pub(crate) fn internal(&self) -> bool {
         self.internal
+    }
+
+    /// Whether an asset op may name a schema-8 file (a `legacy` location, an `fp1:`
+    /// fingerprint) although the apply is a client's: a re-run of an edit stored at schema 8
+    /// or earlier ([`ApplyMode::ClientSchema8`]).
+    pub(crate) fn schema8_files(&self) -> bool {
+        self.schema8_files
     }
 
     /// Whether policy checks run. Replay ([`ApplyMode::Replay`]) checks structure only: what

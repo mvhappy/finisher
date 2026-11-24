@@ -9,6 +9,7 @@
 //! single writer for its project database.
 
 mod backup;
+mod basis;
 mod branch;
 pub mod chain;
 mod collect;
@@ -28,6 +29,7 @@ mod export;
 pub mod folder;
 pub mod fsio;
 mod guard;
+mod heads;
 mod history;
 mod history_ops;
 pub mod identity;
@@ -41,6 +43,7 @@ pub mod names;
 mod newer;
 mod open;
 pub mod orphans;
+mod partial;
 mod patches_at;
 mod paths;
 mod project_at;
@@ -50,6 +53,7 @@ mod recover;
 mod reserved;
 pub mod scan;
 pub mod segment;
+mod served;
 pub mod server_id;
 pub mod snapfile;
 mod status;
@@ -65,6 +69,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use fin_core::{CommittedTx, CoreError, Project};
+pub(crate) use heads::{Head, refresh};
 use serde_json::json;
 
 pub use backup::{BackupCancel, BackupOutcome, DailyBackup};
@@ -87,10 +92,14 @@ pub use create::{
     fail_next_create_marker_for_test,
 };
 pub use db::{SNAPSHOT_EVERY, replay_record};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use db::{replays_for_test, snapshot_reads_for_test};
 pub use export::ExportReport;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use export::FailPoint;
 pub use guard::{WriteGuard, credential_ended, end_credential, live_credential};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use heads::cold_heads_for_test;
 pub use history::Generation;
 pub use history_ops::checkpoint::CheckpointReq;
 pub use history_ops::drop_many::{DropManyReport, DropManyReq, MAX_DROP_GROUP_IDS};
@@ -113,6 +122,7 @@ pub use recover::{RecoverReq, RecoverSel};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use reserved::fail_link_checks_for_test;
+pub use served::ServedTx;
 pub use server_id::{ServerIdentity, server_id, server_identity};
 pub use status::{
     BranchStatus, INCOMPLETE_POLLS, ProjectStatus, QuarantineSummary, ReadOnly, StoreEvent, Warning,
@@ -207,9 +217,14 @@ pub(crate) fn unwritable(path: &Path) -> impl FnOnce(std::io::Error) -> StoreErr
 
 /// What became of a `txId` ([`Store::tx_status`]).
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
+)]
 pub enum TxStatus {
-    /// On its branch's history.
-    Committed(CommittedTx),
+    /// On its branch's history, as `tx.get` serves it ([`ServedTx`]: a newer record's stored
+    /// JSON).
+    Committed(ServedTx),
     /// Set aside in quarantine (`reason`: `SUPERSEDED` for an applied record whose line lost
     /// to a newer lease epoch, `DIVERGED_TAIL`, `STALE_EPOCH`, `MALFORMED`, `CONFLICT_COPY`;
     /// `origin`: `local`, `folder`, `foreign`). Its bytes are kept.
@@ -220,16 +235,6 @@ pub enum TxStatus {
     },
     /// Not known here.
     Unknown,
-}
-
-/// A branch head, cached in memory.
-#[derive(Debug, Clone)]
-pub(crate) struct Head {
-    rev: u64,
-    /// `txHash` of the row at `rev` (`None` at a branch's start). An import can replace rows
-    /// with as many others (a diverged tail), so the rev alone does not identify a head.
-    tip: Option<String>,
-    project: Project,
 }
 
 /// The op log of one project. Not `Sync`; callers serialise access (one writer per project).
@@ -424,14 +429,18 @@ impl Store {
 
     /// Committed txs on `branch` with `rev > after`, with the branch's generation, read
     /// together: a caller that later commits with [`Store::commit_at_generation`] passes it.
+    /// As the op stream serves them ([`ServedTx`]: a newer record's stored JSON).
     pub fn ops_since_at(
         &self,
         branch: &str,
         after: u64,
-    ) -> Result<(Generation, Vec<CommittedTx>), StoreError> {
+    ) -> Result<(Generation, Vec<ServedTx>), StoreError> {
         let txn = self.conn.unchecked_transaction()?;
         let id = self.resolve_branch(branch)?;
-        let ops = self.ops_since(&id, after)?;
+        if db::latest_rev(&self.conn, &id)?.is_none() {
+            return Err(branch_not_found(branch).into());
+        }
+        let ops = branch::lineage::records_since_served(&self.conn, &id, after, true)?;
         let generation = history::generation(&txn, &id)?;
         txn.commit()?;
         Ok((generation, ops))
@@ -446,7 +455,7 @@ impl Store {
         branch: &str,
         after: u64,
         limit: u64,
-    ) -> Result<(Generation, Vec<CommittedTx>), StoreError> {
+    ) -> Result<(Generation, Vec<ServedTx>), StoreError> {
         let txn = self.conn.unchecked_transaction()?;
         let id = self.resolve_branch(branch)?;
         if db::latest_rev(&self.conn, &id)?.is_none() {
@@ -538,44 +547,6 @@ impl Store {
     pub fn fail_next_commit_after_apply(&mut self) {
         self.fail_after_apply = true;
     }
-}
-
-/// Brings the cached head of `branch` up to the newest rev in the database: replays the txs
-/// committed since the cached rev, or loads the latest snapshot plus its tail when there is no
-/// usable cache. The cache is usable only while the row at its rev still has the hash it was
-/// built from: an import (here or through another `Store` on the same database) may have
-/// replaced rows. A branch at its fork has no row there: its tip is the fork hash
-/// ([`branch::lineage::hash_at`]). Drops the cache entry when the branch does not exist.
-pub(crate) fn refresh(
-    conn: &rusqlite::Connection,
-    heads: &mut HashMap<String, Head>,
-    branch: &str,
-) -> Result<(), StoreError> {
-    let Some(latest) = db::latest_rev(conn, branch)? else {
-        heads.remove(branch);
-        return Ok(());
-    };
-    if let Some(head) = heads.get_mut(branch)
-        && head.rev <= latest
-        && branch::lineage::hash_at(conn, branch, head.rev)? == head.tip
-    {
-        for row in db::record_rows(conn, branch, head.rev)? {
-            head.project = db::replay_row(&head.project, branch, &row)?.project;
-            head.rev = row.0;
-            head.tip = Some(db::hash_bytes(&row.2));
-        }
-        return Ok(());
-    }
-    let (mut rev, mut project) =
-        db::latest_snapshot(conn, branch)?.ok_or_else(|| branch_not_found(branch))?;
-    let mut tip = branch::lineage::hash_at(conn, branch, rev)?;
-    for row in db::record_rows(conn, branch, rev)? {
-        project = db::replay_row(&project, branch, &row)?.project;
-        rev = row.0;
-        tip = Some(db::hash_bytes(&row.2));
-    }
-    heads.insert(branch.to_string(), Head { rev, tip, project });
-    Ok(())
 }
 
 pub(crate) fn branch_not_found(branch: &str) -> CoreError {

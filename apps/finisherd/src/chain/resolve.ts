@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
+import { locationPath, projectRoots, type RootDirs, type Roots } from "../media/roots.ts";
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
 
 export { libraryReach } from "../library/reach.ts";
@@ -45,6 +46,11 @@ export interface ChainProjects {
    * wired, a device reaches no path.
    */
   allowedRoots?(): Effect.Effect<ReadonlyArray<string>>;
+  /**
+   * Arch D40: the libraries' and linked folders' dirs a commit's asset locations resolve under
+   * (a folder a live probe chose included); none wired, a location under one is inside no root.
+   */
+  assetRoots?(): RootDirs;
 }
 
 /** What the chain needs from the job engine (5C-2 Decision 4): it reads, never changes. */
@@ -113,14 +119,49 @@ const field = (payload: unknown, path: string): unknown =>
  * missing file is still followed (review of Task 5, M2); the rest has no symlink, as it does
  * not exist. A path no ancestor of which resolves stays as given.
  */
-export async function canonicalPath(p: string): Promise<string> {
+export function canonicalPath(p: string): Promise<string> {
+  return canonicalWith(p, (at) => realpath(at));
+}
+
+/**
+ * A real path with no UTF-8 spelling: a name's raw bytes that are not UTF-8 (Linux), an
+ * unpaired surrogate (Windows, or sent). Its string form names another file (each such byte
+ * reads as U+FFFD) or none, so it is refused, never used (second review of arch-schema9 batch 2).
+ */
+export class PathNotUtf8 extends Error {
+  constructor() {
+    super("the path has no UTF-8 spelling");
+  }
+}
+
+/**
+ * `realpath(p)` read as bytes, answered only when those bytes are its string's UTF-8 form, else
+ * `PathNotUtf8`; strict (a path that does not exist fails, as `realpath`). `p` itself must be
+ * well formed: an unpaired surrogate reaches the filesystem as U+FFFD.
+ */
+export async function realPathUtf8(p: string): Promise<string> {
+  if (!p.isWellFormed()) throw new PathNotUtf8();
+  const bytes = await realpath(p, { encoding: "buffer" });
+  const real = bytes.toString("utf8");
+  if (!Buffer.from(real, "utf8").equals(bytes)) throw new PathNotUtf8();
+  return real;
+}
+
+/** `canonicalPath` whose real part is read by `realPathUtf8`: `PathNotUtf8` when it has no UTF-8 spelling. */
+export function canonicalPathUtf8(p: string): Promise<string> {
+  if (!p.isWellFormed()) return Promise.reject(new PathNotUtf8());
+  return canonicalWith(p, realPathUtf8);
+}
+
+async function canonicalWith(p: string, real: (at: string) => Promise<string>): Promise<string> {
   const rest: string[] = [];
   let at = p;
   for (;;) {
     try {
-      const real = await realpath(at);
-      return rest.length === 0 ? real : join(real, ...rest.reverse());
-    } catch {
+      const r = await real(at);
+      return rest.length === 0 ? r : join(r, ...rest.reverse());
+    } catch (e) {
+      if (e instanceof PathNotUtf8) throw e;
       const up = dirname(at);
       if (up === at) return p;
       rest.push(basename(at));
@@ -361,23 +402,25 @@ export function resolve(
       }
     }
     // A commit's file paths (readiness audit CTRL-9; 6E Task 24, the precondition of refreshing
-    // a vetted original): each `PATH_OPS` op's `path`, reached as a probe's path is, inside the
-    // committing project's folder, a library root its project references (`extraRoots`) or a
-    // library row the principal reaches; checked and never rewritten (the model keeps the path
-    // as sent). A relative path is the project folder's, followed through `..` and links; one
-    // whose folder is not known is inside no root. An unrestricted principal has no roots:
-    // nothing is resolved for it.
+    // a vetted original): each `PATH_OPS` op's `location` (arch D40), resolved under the
+    // project's folder and the server's roots (`assetRoots`) as fin-node resolves it and reached
+    // as a probe's path is, inside the committing project's folder, a library root its project
+    // references (`extraRoots`) or a library row the principal reaches; checked and never
+    // rewritten (the model keeps the location as sent). Followed through links; a location
+    // whose root has no folder here (or whose project folder is not known) is inside no root.
+    // An unrestricted principal has no roots: nothing is resolved for it.
     if (want.has("txPaths")) {
       const p = job?.principal;
-      const restricted = p === undefined || p.kind === "device" || p.projects !== "*";
-      const added = restricted ? opPaths(field(out, "tx.ops")) : [];
+      const restricted = p === undefined || isDevice(p) || p.projects !== "*";
+      const added = restricted ? opFiles(field(out, "tx.ops")) : [];
       if (added.length > 0) {
         const pid = typeof out.projectId === "string" ? out.projectId : undefined;
         const dir = pid === undefined ? undefined : (deps.dirOf(pid) ?? deps.indexedDirOf?.(pid));
-        for (const path of added) {
-          const abs = isAbsolute(path) ? path : dir === undefined ? undefined : join(dir, path);
-          const real = abs === undefined ? path : yield* canonical(abs);
-          check(real, path);
+        const roots = dir === undefined ? undefined : projectRoots(dir, deps.assetRoots?.());
+        for (const f of added) {
+          const abs = opFilePath(f, roots);
+          const real = abs === undefined ? opFileText(f) : yield* canonical(abs);
+          check(real, opFileShown(f, abs));
           probePaths.push(real);
         }
         if (pid !== undefined) pathsIn = pid;
@@ -387,6 +430,23 @@ export function resolve(
     // (a network share's form). A relative one stays as given: it is inside no root.
     const checkOnly = (p: unknown) => (typeof p !== "string" ? Effect.void : Effect.map(isAbsolute(p) ? canonical(p) : Effect.succeed(p), (c) => check(c, p)));
     if (want.has("libraryRoot")) yield* checkOnly(out.root);
+    // `media.folder.map`'s root is checked the same way and handed on as the canonical folder
+    // checked: the handler writes that one (it refuses any other), so a link retargeted after
+    // the check cannot move the mapping (review of arch-schema9 batch 2). A relative one stays
+    // as given, for the handler to refuse.
+    // A root whose real path has no UTF-8 spelling is refused here (`notUtf8`): its string
+    // names a sibling, which the check and the write would both see instead.
+    if (want.has("folderRoot")) {
+      const sent = out.root;
+      if (typeof sent === "string" && isAbsolute(sent)) {
+        const root = yield* Effect.tryPromise({
+          try: () => canonicalPathUtf8(sent),
+          catch: () => finError("INVALID_REQUEST", "root: its real path has no UTF-8 spelling", { field: "root", reason: "notUtf8" }, "Rename the folder so that its path is valid UTF-8."),
+        });
+        check(root, sent);
+        out = { ...out, root };
+      } else yield* checkOnly(sent);
+    }
     // `registry.add`'s folder and root file: checked the same way (review of Task 11).
     if (want.has("registryPaths")) {
       yield* checkOnly((out.cfg as { path?: unknown } | undefined)?.path);
@@ -438,20 +498,52 @@ export function resolveWrites(rule: RpcRule, payload: unknown, deps: ChainProjec
 }
 
 /**
- * The ops whose `path` names a file the model records as an asset's: a principal with roots may
- * commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
+ * The ops whose `location` names a file the model records as an asset's: a principal with roots
+ * may commit one only for a file inside them (`txPaths`). 7G Task 9's `asset.update` is listed
  * ahead of the op, so its landing cannot reopen the hole.
  */
 export const PATH_OPS: ReadonlySet<string> = new Set(["asset.add", "asset.update"]);
 
-/** The file paths a tx's `ops` name: each [`PATH_OPS`] op's `path`. */
-export function opPaths(ops: unknown): string[] {
+/** The file a [`PATH_OPS`] op names: its `location` (schema 9), or a `path` string (a shape no schema-9 op has, still checked). */
+export type OpFile = { readonly location: unknown } | { readonly path: string };
+
+/** The files a tx's `ops` name: each [`PATH_OPS`] op's `location`, or its `path` string. */
+export function opFiles(ops: unknown): OpFile[] {
   if (!Array.isArray(ops)) return [];
-  return ops.flatMap((o) => {
+  return ops.flatMap((o): OpFile[] => {
     const op = field(o, "op");
+    if (typeof op !== "string" || !PATH_OPS.has(op)) return [];
+    const location = field(o, "location");
+    if (location !== undefined) return [{ location }];
     const path = field(o, "path");
-    return typeof op === "string" && PATH_OPS.has(op) && typeof path === "string" ? [path] : [];
+    return typeof path === "string" ? [{ path }] : [];
   });
+}
+
+/** `f` as an absolute path under `roots` (`undefined`: it leads nowhere, or the project's roots are not known). */
+export function opFilePath(f: OpFile, roots: Roots | undefined): string | undefined {
+  if ("path" in f && f.path === "") return undefined;
+  if (roots === undefined) return "path" in f && isAbsolute(f.path) ? f.path : undefined;
+  return "path" in f ? (isAbsolute(f.path) ? f.path : join(roots.project, f.path)) : locationPath(roots, f.location);
+}
+
+/** `f` as given, relative (inside no root) when it leads nowhere. */
+export function opFileText(f: OpFile): string {
+  if ("path" in f) return f.path;
+  const path = field(f.location, "path");
+  return typeof path === "string" && !isAbsolute(path) ? path : "";
+}
+
+/**
+ * `f` as a refusal shows it (#503: as sent, never where a link leads): a `path`, or a project
+ * location's path, as given; another root's location as `abs`, its path joined under the root
+ * unresolved (a relative form would read as the project's), else as `opFileText`.
+ */
+export function opFileShown(f: OpFile, abs: string | undefined): string {
+  if ("path" in f) return f.path;
+  const path = field(f.location, "path");
+  if (field(f.location, "root.kind") === "project" && typeof path === "string") return path;
+  return abs ?? opFileText(f);
 }
 
 /** Whether `path` is `root` or inside it. */

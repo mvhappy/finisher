@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use fin_core::captions::{LayoutInputs, check_overflow, is_restore};
 use fin_core::{
-    ApplyEnv, ApplyMode, Conflict, CoreError, Link, Project, Record, RecordKind, apply_tx_env,
+    ApplyEnv, ApplyMode, Conflict, CoreError, Link, Project, Record, RecordKind, SCHEMA_VERSION,
+    apply_tx_env,
 };
 
 use super::groups::{Fork, resolve_fork};
@@ -22,6 +23,17 @@ use crate::{MAIN, StoreError};
 
 /// What one row gave: records on the group's branch, and whether anything stands for it.
 pub(super) type Done = Result<(u64, bool), Conflict>;
+
+/// `NEWER_FORMAT` `{class: "additive"}` for a newer record this code reads only in part.
+fn newer_format(rec: &Record) -> Conflict {
+    let mut c = Conflict::new(&rec.tx_id, 0, "NEWER_FORMAT", None);
+    c.fix = "update Finisher to recover this change".into();
+    c.details = Some(Box::new(serde_json::json!({
+        "kind": "record", "txId": rec.tx_id, "branch": rec.intent.branch, "class": "additive",
+        "sinceSeq": rec.seq, "schemaVersion": rec.schema_version, "supported": SCHEMA_VERSION,
+    })));
+    c
+}
 
 /// The `opIndex` of `e`, else 0.
 fn op_of(e: &CoreError) -> usize {
@@ -112,11 +124,17 @@ impl Runner<'_, '_, '_> {
                 ),
             ));
         }
+        // A newer record is recovered as a copy is (`history::copied_intent`, arch D39): at
+        // this version when this code read all of it, else `NEWER_FORMAT {class: "additive"}`.
+        if rec.schema_version > SCHEMA_VERSION && self.forest.rows[i].partial {
+            return Ok(Err(newer_format(rec)));
+        }
         let bound = &mut self.bound;
         let mut tx = match remap.prepare(rec, fork_ids, &mut |id| bound.elsewhere(root_at, id))? {
             Ok(tx) => tx,
             Err(c) => return Ok(Err(c)),
         };
+        tx.schema_version = tx.schema_version.min(SCHEMA_VERSION);
         tx.author = self.author.to_string();
         tx.args_hash.clone_from(&self.args_hash);
         if let Some(b) = branch {
@@ -330,7 +348,7 @@ impl Runner<'_, '_, '_> {
             ));
             return Ok(Ok((0, false)));
         }
-        if let Some(ctx) = self.ctx.as_deref() {
+        if let Some(ctx) = self.ctx.as_deref_mut() {
             // A change to an existing branch: guarded as `Store::set_branch` is.
             ctx.guarded(info)?;
             let link = Link::BranchSet {
@@ -404,7 +422,7 @@ impl Runner<'_, '_, '_> {
             ));
             return Ok(Ok((0, false)));
         }
-        if let Some(ctx) = self.ctx.as_deref() {
+        if let Some(ctx) = self.ctx.as_deref_mut() {
             ctx.guarded(info)?;
             self.no_op_record(&target, link)?;
         }

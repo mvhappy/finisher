@@ -471,6 +471,9 @@ export type Op =
   | (AssetUpdate & {
       op: "asset.update";
     })
+  | (AssetHash & {
+      op: "asset.hash";
+    })
   | (TrackRestore & {
       op: "track.restore";
     })
@@ -584,6 +587,28 @@ export type Rational = string;
  */
 export type FontFormat = "ttf" | "otf" | "ttc";
 /**
+ * The folder an asset's path is relative to, by kind. A library or linked-folder id is a
+ * lower-case ULID, checked by shape only; the server maps it to a folder.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetRoot".
+ */
+export type AssetRoot =
+  | {
+      kind: "project";
+    }
+  | {
+      id: string;
+      kind: "library";
+    }
+  | {
+      id: string;
+      kind: "folder";
+    }
+  | {
+      kind: "legacy";
+    };
+/**
  * Clockwise display rotation in degrees, from the track matrix.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -650,6 +675,15 @@ export type ItemInsert1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
+    }
+  | {
+      generator: KindName;
+      kind: "generator";
+      params?: {
+        [k: string]: ParamValue;
+      };
+      seed?: number;
+      sourceIn?: Rational;
     };
 /**
  * A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's
@@ -668,6 +702,13 @@ export type ParamValue =
   | {
       asset: string;
     };
+/**
+ * A kind name: a built-in's bare name or a pack's `@<publisher>/<name>:<kind>`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KindName".
+ */
+export type KindName = string;
 /**
  * Which edge of an item a trim moves.
  *
@@ -700,14 +741,12 @@ export type DeleteMode = "ripple" | "lift";
  */
 export type Curve = "linear" | "equalPower";
 /**
- * How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of
- * `progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two
- * kinds differ in the space they mix in.
+ * A transition's kind: a built-in (`crossfade`, `dissolve`) or a pack's `@<publisher>/<name>:<kind>`; any other bare name is a later release's built-in, kept.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "TransitionKind".
+ * via the `definition` "TransitionKindName".
  */
-export type TransitionKind = "crossfade" | "dissolve";
+export type TransitionKindName = string;
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TrackKind".
@@ -857,6 +896,15 @@ export type Item1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
+    }
+  | {
+      generator: KindName;
+      kind: "generator";
+      params?: {
+        [k: string]: ParamValue;
+      };
+      seed?: number;
+      sourceIn?: Rational;
     };
 /**
  * An edit intent (content `txIntent`): the transactions as committed (an edit's one tx, or a
@@ -1822,11 +1870,6 @@ export type EntryType = "file" | "dir" | "symlink" | "other";
  */
 export type Ulid = string;
 /**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "KindName".
- */
-export type KindName = string;
-/**
  * Which program emitted an entry. The server sets it from the connection's principal (5A
  * Decision 27: `local` and `agent` → `fin`, `mcp` → `mcp`, `console` → `console`, `device` →
  * `ui`), never from the payload. `console`, a person at the server, sends no events of its
@@ -2126,7 +2169,7 @@ export type SizeRule =
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ItemKind".
  */
-export type ItemKind = "clip" | "caption" | "graphic" | "image" | "adjustment" | "nested";
+export type ItemKind = ("clip" | "caption" | "graphic" | "image" | "adjustment" | "nested") | "generator";
 /**
  * Which side of a transition a layer is.
  *
@@ -2776,7 +2819,7 @@ export type ModelState = "fetching" | "verifying" | "ready" | "failed";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "OriginalState".
  */
-export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io" | "unmapped";
 /**
  * An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
  *
@@ -4028,7 +4071,7 @@ export interface LogCommit {
 }
 /**
  * One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which
- * refuses a raw `asset.add` path); its fields are read through accessors.
+ * refuses a raw `asset.add` or `asset.update` path); its fields are read through accessors.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "IntentTx".
@@ -4039,7 +4082,8 @@ export interface IntentTx {
   baseRev: number;
   branch?: BranchId;
   /**
-   * The ops, each `asset.add` path a keyed path token ([`PathRef::token`]).
+   * The ops, each `asset.add` and `asset.update` `location.path` a keyed path token
+   * ([`PathRef::token`]).
    */
   ops: Op[];
   schemaVersion: number;
@@ -4049,7 +4093,8 @@ export interface IntentTx {
  * `asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own
  * fields and none of the others': `media` a positive `duration` and its `video`/`audio`
  * streams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;
- * `font` a `font` (with its whole-file SHA-256); `lut` a `lut`.
+ * `font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by
+ * `location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetAdd".
@@ -4057,7 +4102,15 @@ export interface IntentTx {
 export interface AssetAdd {
   audio?: AudioInfo;
   bin?: string;
+  /**
+   * The whole file's BLAKE3, `blake3:` and 64 lowercase hex.
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and
+   * internal applies only.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
@@ -4066,9 +4119,9 @@ export interface AssetAdd {
    * `media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind.
    */
   kind?: "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   video?: VideoInfo;
 }
 /**
@@ -4114,6 +4167,20 @@ export interface FontFace {
 export interface ImageInfo {
   height: number;
   width: number;
+}
+/**
+ * An asset file's location: `path` below `root`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetLocation".
+ */
+export interface AssetLocation {
+  /**
+   * Relative to the root: `/`-separated, as given (no Unicode normalisation). For a
+   * `legacy` root, schema 8's `path` string verbatim (absolute or relative).
+   */
+  path: string;
+  root: AssetRoot;
 }
 /**
  * A dotLottie template: its canvas, timing, replaceable slots and the font families it names.
@@ -4326,7 +4393,8 @@ export interface ItemUnlink {
  * `transition.set`: the transition at the cut between `between[0]` (outgoing) and
  * `between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`
  * placeholder to create one, or the literal id of the one to update (a literal id naming no
- * transition restores it: internal only).
+ * transition restores it: internal only). `kind` and `params` as the transition's (schema 9,
+ * arch D47): an update sets them whole.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionSet".
@@ -4340,7 +4408,10 @@ export interface TransitionSet {
   curve?: Curve;
   duration: Rational;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
   track: string;
 }
 /**
@@ -4524,14 +4595,21 @@ export interface AssetReprobe {
   video?: VideoInfo;
 }
 /**
- * `asset.update`: asset `id` now points at `path` with what probing it found.
+ * `asset.update`: asset `id` now points at `location` with what probing it found.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetUpdate".
  */
 export interface AssetUpdate {
   audio?: AudioInfo;
+  /**
+   * The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
@@ -4540,9 +4618,9 @@ export interface AssetUpdate {
    * What the new file probed as; it must be the asset's kind (`kindChanged`).
    */
   kind: AssetKind;
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   /**
    * Internal (an inverse's): the font pins to put back as they were, by key.
    */
@@ -4576,6 +4654,24 @@ export interface FontPin {
   size: number;
   source: FontSource;
   weight: number;
+}
+/**
+ * `asset.hash`: asset `id`, whose fingerprint is `fingerprint`, has the whole-file hash
+ * `contentHash`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetHash".
+ */
+export interface AssetHash {
+  /**
+   * `blake3:` and 64 lowercase hex; absent only in an inverse (the asset had none).
+   */
+  contentHash?: string;
+  /**
+   * The asset's fingerprint the hash was computed for (`ASSET_CHANGED` otherwise).
+   */
+  fingerprint: string;
+  id: string;
 }
 /**
  * `track.restore` (internal): puts `track` back on `timeline` at `index`.
@@ -4713,6 +4809,12 @@ export interface Transform {
 }
 /**
  * A transition at the cut between two touching items of one track, centred on the cut.
+ * Schema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a
+ * pack's qualified kind, or a later release's bare one) and `params` its sparse parameter
+ * values, omitted when empty (policy-only until 8H; structurally at most
+ * [`MAX_TRANSITION_PARAMS_STRUCTURAL`](crate::model::MAX_TRANSITION_PARAMS_STRUCTURAL)). No
+ * keyframes: a
+ * transition's only time axis is its `progress`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Transition".
@@ -4728,7 +4830,10 @@ export interface Transition {
   curve?: Curve;
   duration: Rational;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
 }
 /**
  * `timeline.restore` (internal): puts `timeline` back at `index` of the project's timelines.
@@ -5835,15 +5940,24 @@ export interface Project {
 export interface Asset {
   audio?: AudioInfo;
   bin?: string;
+  /**
+   * The whole file's BLAKE3, `blake3:` and 64 lowercase hex, once hashed (schema 9).
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * What the file is: `fp2:` and 64 hex (the sampled fingerprint), `blake3:` and 64 hex
+   * (the whole-file hash, after a sampled collision), or `fp1:` (a `legacy` asset). Cache
+   * keys and artifact ids name it.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
   image?: ImageInfo;
   kind: AssetKind;
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   video?: VideoInfo;
 }
 /**
@@ -6434,6 +6548,27 @@ export interface Tx {
   branch: string;
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the
+   * head the tx was applied to. Stored as stamped. A write that carries it is to be judged
+   * over `(min(seenRev, baseRev), head]` against other authors' records and never remapped
+   * (until that judgment lands, nothing reads it). A rebase keeps it (the same write); a
+   * record a history planner makes (undo, redo, rollback, merge, pick, revert) has none.
+   * Absent: not written, so records keep their bytes.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when
+   * it differs from its author's own stack key: a rollback recorded as the person acting
+   * (arch D44, #309). Only the server sets it. Absent: not written.
+   */
+  stack?: string;
+  /**
+   * Reserved for the identity seam (arch D44, D53): the person the record was written by, a
+   * subject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The
+   * open core never writes it.
+   */
+  subject?: string;
   txId: string;
   via?: Via;
 }
@@ -8867,7 +9002,8 @@ export interface PlanTransform {
  * `s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of
  * `progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`
  * (true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,
- * `dissolve` linear light.
+ * `dissolve` linear light. A pack's kind (arch D47, #314) carries its parameters, omitted when
+ * empty; until 8H draws it, a compositor cuts at the window's midpoint and reports the layers.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionState".
@@ -8875,7 +9011,10 @@ export interface PlanTransform {
 export interface TransitionState {
   curve: Curve;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
   progress: number;
   role: Role;
 }
@@ -10234,7 +10373,7 @@ export interface ProbeOutcome {
   code?: string | null;
   file: number;
   /**
-   * `fp1`, whenever the file could be read that far, even if the probe failed.
+   * `fp2`, whenever the file could be read that far, even if the probe failed.
    */
   fingerprint?: string | null;
   probe?: Probe | null;
@@ -10252,6 +10391,13 @@ export interface ProbeOutcome {
  */
 export interface Probe {
   audio?: AudioInfo;
+  /**
+   * `blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by
+   * `asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file
+   * of at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file
+   * is hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.
+   */
+  contentHash?: string;
   /**
    * Seconds: `media` and `lottieTemplate` only.
    */
@@ -11951,6 +12097,12 @@ export interface RangeRefs {
   fonts: string[];
   items: RangeItem[];
   /**
+   * The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
+   * 8H) whose window meets the range on a drawn or a sounding track, through nested
+   * timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a range without one keeps its bytes.
+   */
+  transitions?: RangeTransition[];
+  /**
    * The caption blocks in the range that do not measure, in the order met.
    */
   unmeasured: UnmeasuredCaption[];
@@ -11965,6 +12117,23 @@ export interface RangeItem {
   assets: string[];
   item: string;
   kind: ItemKind;
+}
+/**
+ * A transition in the range that this build does not draw: its id, kind and cut.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeTransition".
+ */
+export interface RangeTransition {
+  /**
+   * The outgoing item, then the incoming one.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  between: [string, string];
+  id: string;
+  kind: TransitionKindName;
 }
 /**
  * A caption block in the range without a layout: why, and the font keys concerned.
@@ -12969,7 +13138,10 @@ export interface RenderResult {
  * intent ops and commit time (unix ms), and what the merge does with it. `reason`: the
  * conflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the
  * record a conflict is blamed on, when there is one. `actor`: the agent actor the server
- * knows for the record (sub-project 7A's tracker), never set by the planner.
+ * knows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the
+ * undo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not
+ * its author's own (a rollback by a person or a parent session, arch D44, #309): review scope
+ * follows it, so such a record stays with the session whose stack it is.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReviewEntry".
@@ -12985,6 +13157,7 @@ export interface ReviewEntry {
   origin: string;
   reason?: string;
   seq: number;
+  stack?: string;
   status: EntryStatus;
   txId: string;
 }
@@ -13171,7 +13344,7 @@ export interface ShaderCacheResult {
   workerVersion: string;
 }
 /**
- * An author's undo and redo stacks on a branch, bottom first (the top is the last entry).
+ * A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Stacks".
@@ -14222,4 +14395,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;

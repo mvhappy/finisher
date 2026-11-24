@@ -54,7 +54,7 @@ fn png_jpeg_and_webp_are_images() {
         assert_eq!(image(&p), (64, 36), "{name}");
         assert_eq!((p.duration, &p.video, &p.audio), (None, &None, &None));
         assert_eq!(p.size, std::fs::metadata(&path).unwrap().len());
-        assert!(p.fingerprint.starts_with("fp1:"));
+        assert!(p.fingerprint.starts_with("fp2:"));
     }
 }
 
@@ -147,13 +147,13 @@ fn an_svg_is_staged_byte_for_byte() {
     let body = format!("<svg>{}</svg>", "<g/>".repeat(200_000));
     let path = file(&dir, "s.svg", body.as_bytes());
     let mut staged: Vec<u8> = Vec::new();
-    let p = fin_probe::probe_svg(None, &path, Some(&mut staged)).unwrap();
+    let p = fin_probe::probe_svg(None, &path, Some(&mut staged), None).unwrap();
     assert_eq!(p.kind, AssetKind::Svg);
     assert_eq!(staged, body.as_bytes());
     let png = dir.path().join("a.png");
     write_png(&png, 4, 4);
     let mut other: Vec<u8> = Vec::new();
-    let p = fin_probe::probe_svg(None, &png, Some(&mut other)).unwrap();
+    let p = fin_probe::probe_svg(None, &png, Some(&mut other), None).unwrap();
     assert_eq!((p.kind, other.len()), (AssetKind::Image, 0));
 }
 

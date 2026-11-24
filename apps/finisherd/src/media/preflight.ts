@@ -33,16 +33,25 @@ import { freeBytes } from "./space.ts";
  * and leaves out, `LAYER_UNAVAILABLE {reason: notYet}` on every frame they are in:
  * - `image`: the `SourceProvider` adapter has no picture but a clip's (`picture.rs`);
  * - `caption`, `graphic`: not drawable kinds in the walk;
- * - `nested`: a group layer (`children`), not drawn by the walk.
+ * - `nested`: a group layer (`children`), not drawn by the walk;
+ * - `generator`: no source until 8H's pins (arch D47).
  * What the kinds cannot show (a LUT, a matte, or an effect whose stage has not landed, on a
  * drawn clip or adjustment layer) is left to the worker's backstop (`export::severity` on every
  * frame's skips). **Task 19 replaces this list** when export moves onto `Pictures` after 6D.
  */
-export const EXPORT_UNDRAWN_KINDS: ReadonlyArray<ItemKind> = ["caption", "graphic", "image", "nested"];
+export const EXPORT_UNDRAWN_KINDS: ReadonlyArray<ItemKind> = ["caption", "graphic", "image", "nested", "generator"];
 
-/** The layer verdicts of a range (`RangeRefs.items`): each item of a kind in [`EXPORT_UNDRAWN_KINDS`], so the export is refused before it is submitted, as the worker would refuse it on its first frame. */
+/**
+ * The layer verdicts of a range, so the export is refused before it is submitted, as the worker
+ * would refuse it on its first frame: each item of a kind in [`EXPORT_UNDRAWN_KINDS`]
+ * (`RangeRefs.items`), and both sides of each transition this build does not draw or mix
+ * (`RangeRefs.transitions`: a pack's, arch D47, until 8H; an audio track's included), with the
+ * transition's id and kind.
+ */
 export function layerFacts(refs: RangeRefs): LayerFact[] {
-  return refs.items.filter((i) => EXPORT_UNDRAWN_KINDS.includes(i.kind)).map((i) => ({ code: "LAYER_UNAVAILABLE", item: i.item, details: { reason: "notYet", kind: i.kind } }));
+  const items: LayerFact[] = refs.items.filter((i) => EXPORT_UNDRAWN_KINDS.includes(i.kind)).map((i) => ({ code: "LAYER_UNAVAILABLE", item: i.item, details: { reason: "notYet", kind: i.kind } }));
+  const transitions: LayerFact[] = (refs.transitions ?? []).flatMap((t) => t.between.map((item) => ({ code: "LAYER_UNAVAILABLE", item, details: { reason: "notYet", transition: t.id, transitionKind: t.kind } })));
+  return [...items, ...transitions];
 }
 
 /** A content pack's template (`content.templateByRef`'s answer, Task 2b): the pack's id and version beside it. */
@@ -141,8 +150,8 @@ export interface ExportPreflight {
  */
 export function exportPreflightOf(deps: ExportPreflightDeps, req: ExportPreflightRequest): Effect.Effect<ExportPreflight, FinError> {
   return Effect.gen(function* () {
-    const render = yield* deps.projects.onBranch<RenderFacts>(req.projectId, req.branch, (engine, branch) =>
-      engine.renderFacts(branch, req.timeline, req.from ?? null, req.to ?? null, req.rev === undefined ? null : { rev: req.rev }),
+    const render = yield* deps.projects.onBranch<RenderFacts>(req.projectId, req.branch, (engine, branch, roots) =>
+      engine.renderFacts(roots, branch, req.timeline, req.from ?? null, req.to ?? null, req.rev === undefined ? null : { rev: req.rev }),
     );
     const dir = deps.projects.dirOf(req.projectId);
     if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${req.projectId} is not open here`, { projectId: req.projectId }));

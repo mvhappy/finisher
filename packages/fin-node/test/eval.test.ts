@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AudioPlan, FontsPlan, FramePlan } from "@finisher/core-types";
+import { type AudioPlan, type FontsPlan, type FramePlan, SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError } from "../index.js";
 
@@ -23,16 +23,16 @@ afterEach(async () => {
 });
 
 const tx = (txId: string, baseRev: number, ops: unknown[]) =>
-  JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+  JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const asset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
   audio: { channels: 2, sampleRate: 48000 },
-  fingerprint: "fp",
+  fingerprint: `fp2:${"f".repeat(64)}`,
 };
 /** `asset`: `$a` in the tx that adds it, else the id it was minted as (`a1_<tag>`, spec 4 §4.9.1). */
 const clip = (asset: string, at = "0") => ({ op: "clip.insert", id: "$c", track: "t1", at, asset, sourceIn: "0", duration: "5" });

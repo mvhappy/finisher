@@ -25,6 +25,9 @@ fn apply(p: &Project, ops: Vec<Value>) -> Project {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
     let mut ids = MemIds::after(p);
@@ -53,8 +56,8 @@ fn base() -> Project {
     let p = apply(
         &p,
         vec![
-            json!({"op": "asset.add", "id": "$a", "kind": "media", "path": "media/a.mov",
-            "fingerprint": "fp", "duration": "60",
+            json!({"op": "asset.add", "id": "$a", "kind": "media", "location": {"root": {"kind": "project"}, "path": "media/a.mov"},
+            "fingerprint": "fp2:0000000000000000000000000000000000000000000000000000000000000000", "duration": "60",
             "video": {"width": 1920, "height": 1080, "rate": "30"},
             "audio": {"sampleRate": 48000, "channels": 2}}),
         ],

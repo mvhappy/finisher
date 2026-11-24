@@ -8,7 +8,7 @@ import { FinError } from "./errors.ts";
 import { MediaFramesPayload, MediaFramesSuccess } from "./media-frames.ts";
 import { MediaRenderPayload, MediaRenderSuccess, MediaTemplatesPayload, MediaTemplatesSuccess } from "./render.ts";
 import { AssetReprobePayload, AssetReprobeSuccess, MediaCacheGcPayload, MediaCacheGcSuccess, MediaCacheStatusSuccess, MediaCapabilitiesSuccess, MediaLookPayload, MediaLookSuccess, MediaMatteEncodePayload, MediaMatteEncodeSuccess, MediaPreviewFramesPayload, MediaPreviewFramesSuccess, MediaProbeDeepPayload, MediaProbeDeepSuccess, MediaProxyPayload, MediaProxyStatusPayload, MediaProxyStatusSuccess, MediaProxySuccess, MediaThumbsPayload, MediaThumbsSuccess, MediaUrlPayload, MediaUrlSuccess } from "./media.ts";
-import { FontsUrlPayload, MediaSvgVerdictPayload, MediaSvgVerdictSuccess } from "./media.ts";
+import { AssetHashPayload, AssetHashSuccess, AssetRelinkPayload, AssetRelinkSuccess, FontsUrlPayload, MediaFolderMapPayload, MediaFolderMapSuccess, MediaSvgVerdictPayload, MediaSvgVerdictSuccess } from "./media.ts";
 
 export const MEDIA_RPCS = [
   /** Plan 6A Task 13: looks at a timeline, and what this machine's media worker can do. */
@@ -24,6 +24,9 @@ export const MEDIA_RPCS = [
   Rpc.make("media.url", { payload: MediaUrlPayload, success: MediaUrlSuccess, error: FinError }),
   /** 6B-1 Task 11: probes a media asset's file again and commits one `asset.reprobe` op. */
   Rpc.make("asset.reprobe", { payload: AssetReprobePayload, success: AssetReprobeSuccess, error: FinError }),
+  /** Arch D40 (plan arch-schema9 Tasks 11 and 15): hash an asset's file now; convert a `legacy` asset to a root. */
+  Rpc.make("asset.hash", { payload: AssetHashPayload, success: AssetHashSuccess, error: FinError }),
+  Rpc.make("asset.relink", { payload: AssetRelinkPayload, success: AssetRelinkSuccess, error: FinError }),
   /** 6B-1 Task 14: a proxy of a video asset, and the state of its tiers. */
   Rpc.make("media.proxy", { payload: MediaProxyPayload, success: MediaProxySuccess, error: FinError }),
   Rpc.make("media.proxy.status", { payload: MediaProxyStatusPayload, success: MediaProxyStatusSuccess, error: FinError }),
@@ -49,4 +52,6 @@ export const MEDIA_RPCS = [
   Rpc.make("media.svgVerdict", { payload: MediaSvgVerdictPayload, success: MediaSvgVerdictSuccess, error: FinError }),
   /** 6F Task 5: a capability URL for a font file the project pins, from the server's font cache (`project.read`, reach). */
   Rpc.make("fonts.url", { payload: FontsUrlPayload, success: MediaUrlSuccess, error: FinError }),
+  /** Arch D40 (plan arch-schema9 Task 7): the owner maps a linked folder's id to a folder on this server, or moves it. */
+  Rpc.make("media.folder.map", { payload: MediaFolderMapPayload, success: MediaFolderMapSuccess, error: FinError }),
 ] as const;

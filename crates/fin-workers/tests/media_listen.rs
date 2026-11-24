@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use fin_codecs::audio::testing::wav::{WavFormat, wav};
 use fin_core::{
     AssetAdd, AudioInfo, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational,
-    SCHEMA_VERSION, TrackKind, Tx, apply_tx, new_project,
+    SCHEMA_VERSION, TrackKind, Tx, apply_internal, new_project,
 };
 use fin_jobs::HostMsg;
 use fin_media::backend::VendorClass;
@@ -87,7 +87,7 @@ fn fixture_with(shared: bool) -> Fixture {
     let ops = vec![
         AssetAdd::media(
             "$a1",
-            paths[0].to_str().unwrap(),
+            fin_core::AssetLocation::legacy(paths[0].to_str().unwrap()),
             s(6),
             None,
             Some(audio(2)),
@@ -96,7 +96,7 @@ fn fixture_with(shared: bool) -> Fixture {
         .into(),
         AssetAdd::media(
             "$a2",
-            paths[1].to_str().unwrap(),
+            fin_core::AssetLocation::legacy(paths[1].to_str().unwrap()),
             s(6),
             None,
             Some(audio(1)),
@@ -130,14 +130,19 @@ fn fixture_with(shared: bool) -> Fixture {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
-    let project = apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project;
+    let project = apply_internal(&p, &tx, &mut MemIds::after(&p))
+        .unwrap()
+        .project;
     let id_of = |path: &Path| {
         let a = project
             .assets
             .values()
-            .find(|a| a.path == path.to_str().unwrap());
+            .find(|a| a.location.path == path.to_str().unwrap());
         a.unwrap().id.clone()
     };
     let ids = [id_of(&paths[0]), id_of(&paths[1])];

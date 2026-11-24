@@ -19,7 +19,8 @@ import { mergeReview } from "../src/reviews/merge.ts";
 import { Planner, type ReviewEngine } from "../src/reviews/plan.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
 import { callerOf, ReviewWorkflow } from "../src/reviews/workflow.ts";
-import { addAsset, commit, confirmed, connectProved, type Exit, hello, minted, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, connectProved, credentialClient, type Exit, hello, minted, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { fakeFp2 } from "./support/media.ts";
 
 let tmp: string;
 let serverData: string;
@@ -60,7 +61,7 @@ const code = (e: Exit): string | undefined => (e.ok ? undefined : e.error.code);
 const call = async <A>(tag: string, payload: object, c: NdjsonClient = local): Promise<A> => ok<A>(await c.call(tag, payload));
 
 /** An edit that depends on nothing: a new asset. */
-const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+const edit = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: fakeFp2(txId) });
 
 /** The clip `project()` inserted, as minted (ids carry the device tag). */
 let clip = "";
@@ -78,9 +79,16 @@ async function branches(projectId: string): Promise<ReadonlyArray<BranchView>> {
 }
 const head = async (projectId: string, id: string) => (await branches(projectId)).find((b) => b.id === id)!.head;
 
-/** A branch of `main` made by `author`, with the commits `txIds` (independent edits). */
+/**
+ * A branch of `main` made by `author`, with the commits `txIds` (independent edits). An `agent:`
+ * or `mcp:` author is a credential minted for it, which makes the branch: a person may not write
+ * as one (`reservedAuthor`, arch D44).
+ */
 async function branch(projectId: string, name: string, author: string, txIds: ReadonlyArray<string>): Promise<string> {
-  const made = await call<{ branch: BranchView }>("branch.create", { projectId, txId: `b-${name}`, author, name, from: "main" });
+  const kind = /^(agent|mcp):/.exec(author)?.[1] as "agent" | "mcp" | undefined;
+  const by = kind === undefined ? { client: local, author } : await credentialClient(running!, await connect("console"), kind);
+  if (by.client !== local) clients.push(by.client);
+  const made = ok<{ branch: BranchView }>(await by.client.call("branch.create", { projectId, txId: `b-${name}`, author: by.author, name, from: "main" }));
   for (const t of txIds) await commitOn(projectId, made.branch.id, t, [edit(t)]);
   return made.branch.id;
 }

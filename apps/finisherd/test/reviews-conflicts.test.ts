@@ -10,7 +10,8 @@ import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { serve, StderrLogger } from "../src/main.ts";
-import { addAsset, commit, connectProved, type Exit, minted, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, connectProved, credentialClient, type Exit, minted, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { fakeFp2 } from "./support/media.ts";
 
 let tmp: string;
 let serverData: string;
@@ -39,7 +40,7 @@ afterEach(async () => {
 
 const code = (e: Exit): string | undefined => (e.ok ? undefined : e.error.code);
 const call = async <A>(tag: string, payload: object): Promise<A> => ok<A>(await local.call(tag, payload));
-const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+const edit = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: fakeFp2(txId) });
 /** The clip `project()` inserted, as minted (ids carry the device tag). */
 let clip = "";
 const del = () => ({ op: "clip.delete", clip });
@@ -134,9 +135,14 @@ describe("merge conflicts", () => {
 
   test("review_merge_auto_archive_supersedes_conflict_items", async () => {
     const projectId = await project();
-    const made = await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-work", author: "agent:01jc0000000000000000000agt", name: "work", from: "main" });
+    // An agent's branch: its own credential writes it (a person may not write as one, arch D44).
+    const console = await connectProved({ info: running!.info, serverData }, "console");
+    clients.push(console);
+    const agent = await credentialClient(running!, console, "agent");
+    clients.push(agent.client);
+    const made = ok<{ branch: BranchView }>(await agent.client.call("branch.create", { projectId, txId: "b-work", author: agent.author, name: "work", from: "main" }));
     const work = made.branch.id;
-    ok(await commit(local, projectId, { ...tx("w1", made.branch.head, [edit("w1")]), branch: work, author: "agent:01jc0000000000000000000agt" }));
+    ok(await commit(agent.client, projectId, { ...tx("w1", made.branch.head, [edit("w1")]), branch: work, author: agent.author }));
     // A conflict item for the pair (work -> other) that the review merge's archive must end.
     const other = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branch.id;
     ok(await commitOn(projectId, other, "o1", [del()]));

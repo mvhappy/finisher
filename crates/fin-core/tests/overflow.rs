@@ -395,7 +395,7 @@ fn merge_rechecks_overflow() {
 fn undo_rechecks_overflow() {
     let mut log = log();
     log.commit("main", "t1", "a", vec![set_text("cap2", "ok")]);
-    log.commit("main", "t2", "b", vec![size(200.0)]);
+    log.commit("main", "t2", BOB, vec![size(200.0)]);
     // Undoing t1 brings back cap2's long word, which no longer fits.
     let e = log.undo("main", "a", "u1").unwrap_err();
     assert_eq!(conflict_reason(&e), "CAPTION_OVERFLOW", "{e:?}");

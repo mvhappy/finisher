@@ -47,6 +47,9 @@ impl Server {
                 schema_version: SCHEMA_VERSION,
                 args_hash: None,
                 via: None,
+                seen_rev: None,
+                stack: None,
+                subject: None,
                 ops,
             })
             .map_err(core)
@@ -97,11 +100,11 @@ pub fn server() -> Server {
     };
     let asset = AssetAdd::media(
         "$a",
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         secs(600),
         Some(video),
         Some(audio),
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     );
     s.foreign("x01", vec![asset.into()]);
     s.tag = s.store.namespace().map_or_else(

@@ -51,7 +51,8 @@ fn full_editing_flow() {
     assert_eq!(added["bindings"], json!({ "$asset": a1 }));
     assert_eq!(
         added["resolved"],
-        json!({ "path": s(&dir.join("clip.mp4")), "kind": "media", "duration": "10" })
+        json!({ "path": s(&dir.join("clip.mp4")), "kind": "media", "duration": "10",
+                "location": { "root": { "kind": "project" }, "path": "clip.mp4" } })
     );
 
     let first = run(&[
@@ -220,7 +221,8 @@ fn every_asset_kind_is_probed_and_added() {
             t.id(&format!("a{}", n + 1)),
             "{name}"
         );
-        let mut resolved = json!({ "path": s(&path), "kind": kind });
+        // Arch D40: the echo names the location the record holds, too.
+        let mut resolved = json!({ "path": s(&path), "kind": kind, "location": { "root": { "kind": "project" }, "path": name } });
         if let Some(d) = duration {
             resolved["duration"] = json!(d);
         }
@@ -249,7 +251,8 @@ fn asset_add_matte_then_mask_set() {
     assert_eq!(added["bindings"], json!({ "$asset": a2 }));
     assert_eq!(
         added["resolved"],
-        json!({ "path": s(&dir.join("matte.mp4")), "kind": "matte", "duration": "10" })
+        json!({ "path": s(&dir.join("matte.mp4")), "kind": "matte", "duration": "10",
+                "location": { "root": { "kind": "project" }, "path": "matte.mp4" } })
     );
     let plain = run(&["asset", "add", "matte.mp4"]);
     assert_eq!(plain["resolved"]["kind"], "media");

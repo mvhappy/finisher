@@ -92,6 +92,9 @@ fn tx(ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -105,7 +108,7 @@ fn split_halves_share_a_seed() {
     let p = new_project("p1".into(), "Demo".into(), Rational::from_int(30)).unwrap();
     let asset: Op = AssetAdd::media(
         "$a",
-        "media/a.mov".to_owned(),
+        fin_core::AssetLocation::project("media/a.mov"),
         Rational::from_int(10),
         Some(VideoInfo {
             width: 1920,
@@ -116,7 +119,7 @@ fn split_halves_share_a_seed() {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        format!("fp2:{}", "0".repeat(64)),
     )
     .into();
     let insert: Op = ItemInsert {

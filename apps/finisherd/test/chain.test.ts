@@ -3,8 +3,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { defaultScopes, type FinError, HUMAN_ONLY, type Principal, type Probe, type Scope, SCOPES, WRITE_RPCS } from "@finisher/contracts";
+import { isAbsolute, join } from "node:path";
+import { defaultScopes, type FinError, HUMAN_ONLY, type Principal, type Probe, type Scope, SCOPES, TARGET_RPCS, WRITE_RPCS } from "@finisher/contracts";
 import { probe } from "@finisher/fin-node";
 import { type FinRpcTag, mayCall, PrincipalKind, RPC_SCOPES, type RuleFacts, ruleOf } from "@finisher/contracts";
 import { Effect, Exit, Stream } from "effect";
@@ -88,7 +88,7 @@ function harness(principal: Principal, more: Partial<ChainDeps> = {}, real: Reco
     },
   };
   // Every writing RPC, and a read by id, record what reaches them too.
-  for (const t of [...WRITE_RPCS, "snapshot.get", "project.acknowledgeRewind", "diagnostics.consent", "diagnostics.purge", "diagnostics.project", "diagnostics.export", "agent.approval.answer", "agent.session.delete", "agent.session.start", "agent.session.prompt", "agent.session.resume", "agent.session.list", "agent.self", "agent.self.try"]) handlers[t] ??= unary(t);
+  for (const t of [...WRITE_RPCS, ...TARGET_RPCS, "snapshot.get", "diagnostics.consent", "diagnostics.purge", "diagnostics.project", "diagnostics.export", "agent.approval.answer", "agent.session.delete", "agent.session.start", "agent.session.prompt", "agent.session.resume", "agent.session.list", "agent.self", "agent.self.try"]) handlers[t] ??= unary(t);
   Object.assign(handlers, real);
   const audit = { append: (e: AuditInput) => audited.push(e) } as unknown as Audit;
   const chained = withChain(handlers, { connections, projects, audit, reviews, ...more }) as unknown as Record<string, (p: unknown, o: unknown) => unknown>;
@@ -318,7 +318,8 @@ describe("the chain", () => {
   // this same `tx.commit`).
   test("commit_asset_add_outside_roots_is_path_not_allowed", async () => {
     open = new Set([A]);
-    const add = (path: string) => ({ op: "asset.add", id: "$a", kind: "image", path, fingerprint: "fp1:x", image: { width: 1, height: 1 } });
+    // Arch D40: a relative path below the project folder; an absolute one as schema 8's string (the chain resolves both).
+    const add = (path: string) => ({ op: "asset.add", id: "$a", kind: "image", location: { root: { kind: isAbsolute(path) ? "legacy" : "project" }, path }, fingerprint: "fp1:x", image: { width: 1, height: 1 } });
     const tx = (...ops: object[]) => ({ projectId: A, tx: { txId: "t1", branch: "mine", author: "a", ops } });
     const h = harness(agent());
     expect(error(await h.call("tx.commit", tx(add(join(tmp, "outside.png")))))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: join(tmp, "outside.png") } });
@@ -329,7 +330,7 @@ describe("the chain", () => {
     expect(h.seen).toEqual([]);
     // Inside the project, absolute or relative to its folder: committed, with the paths as sent.
     expect(code(await h.call("tx.commit", tx(add(join(dirA, "clip.png")), add("clip.png"), add("workspace/later.png"))))).toBeUndefined();
-    expect((h.seen[0]!.payload as { tx: { ops: Array<{ path: string }> } }).tx.ops.map((o) => o.path)).toEqual([join(dirA, "clip.png"), "clip.png", "workspace/later.png"]);
+    expect((h.seen[0]!.payload as { tx: { ops: Array<{ location: { path: string } }> } }).tx.ops.map((o) => o.location.path)).toEqual([join(dirA, "clip.png"), "clip.png", "workspace/later.png"]);
     // Another project of the principal's is not this commit's folder.
     expect(code(await harness(agent({ projects: [A, B] })).call("tx.commit", tx(add(join(dirB, "workspace", "x.png")))))).toBe("PATH_NOT_ALLOWED");
     // Unrestricted principals add files from where they are.
@@ -682,7 +683,7 @@ describe("review of Task 5", () => {
     const h = harness(agent(), {}, real);
     const probed = async (path: string) => h.call("asset.probe", { projectId: A, path });
     const ok = await probed(join(dirA, "workspace", "ok.svg"));
-    expect(Exit.isSuccess(ok) && (ok.value as Probe).fingerprint).toMatch(/^fp1:/);
+    expect(Exit.isSuccess(ok) && (ok.value as Probe).fingerprint).toMatch(/^fp2:/);
     // Dangling: the chain passes it (inside the project), the open refuses it.
     const dangling = await probed(link);
     expect(error(dangling)).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: link } });
@@ -694,11 +695,11 @@ describe("review of Task 5", () => {
     };
     const swapped = await probed(link);
     expect(error(swapped).code).toBe("PATH_NOT_ALLOWED");
-    expect(JSON.stringify(error(swapped))).not.toContain("fp1:");
+    expect(JSON.stringify(error(swapped))).not.toContain("fp2:");
     expect(JSON.stringify(error(swapped))).not.toContain(secret);
     // What the swap would have read with a plain probe.
     const secretFp = (JSON.parse(await probe(link)) as Probe).fingerprint;
-    expect(secretFp).toMatch(/^fp1:/);
+    expect(secretFp).toMatch(/^fp2:/);
     // Unrestricted principals keep the plain probe, which follows a symlink (to the secret's
     // bytes: its fingerprint; an SVG's size comes from `media.svgCheck`, not the probe, 6D Task 14).
     swap = () => {};

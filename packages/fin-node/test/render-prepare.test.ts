@@ -1,10 +1,10 @@
 // A `media.render` job's inputs (6E plan Task 7b): `Engine.prepareRenderJob` over the real
 // binding: one prepare at the checked rev that writes the three files, and its refusals over the
 // wire (the native tests in `crates/fin-node/tests/render_prepare.rs` cover the rest).
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RenderFacts } from "@finisher/core-types";
+import { type RenderFacts, SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { blake3Hex, Engine, type FinNodeError, templateFind } from "../index.js";
 
@@ -23,7 +23,7 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
   try {
@@ -53,32 +53,36 @@ function wav(frames: number): Buffer {
   return b;
 }
 
-/** The fast fingerprint of a file under 192 KiB: BLAKE3 of size, mtime and the whole file. */
-function smallFingerprint(bytes: Buffer, mtimeNs: bigint): string {
-  const head = Buffer.alloc(16);
+/** The fast fingerprint (`fp2`) of a file under 192 KiB: BLAKE3 of its size and the whole file. */
+function smallFingerprint(bytes: Buffer): string {
+  const head = Buffer.alloc(8);
   head.writeBigUInt64LE(BigInt(bytes.length), 0);
-  head.writeBigInt64LE(mtimeNs, 8);
-  return `fp1:${blake3Hex(Buffer.concat([head, bytes]))}`;
+  return `fp2:${blake3Hex(Buffer.concat([head, bytes]))}`;
 }
 
-test("prepare at the checked rev writes snapshot, manifest and params; refusals are typed", async () => {
+/** The linked folder the originals are named below (arch D40), mapped to the test's folder. */
+const FOLDER = "01jf0000000000000000000rp1";
+const rootsOf = (dir: string, tmp: string) => JSON.stringify({ project: dir, libraries: {}, folders: { [FOLDER]: tmp } });
+
+/** A project with one 5 s clip of a WAV outside its folder; the preflight's params at its head. */
+async function clipProject(): Promise<{ e: Engine; roots: string; a1: string; asset: string; factsJson: string; facts: RenderFacts; params: Record<string, unknown> }> {
   const sd = join(tmp, "sd");
   const dir = join(tmp, "p");
   const e = (engine = await Engine.create(sd, dir, "Render", "30"));
+  const roots = rootsOf(dir, tmp);
   const a1 = join(tmp, "a1.wav");
   const bytes = wav(4800);
   writeFileSync(a1, bytes);
-  const fp = smallFingerprint(bytes, statSync(a1, { bigint: true }).mtimeNs);
   const committed = await e.commit(
     tx("t1", 0, [
-      { op: "asset.add", id: "$a1", path: a1, duration: "10", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
+      { op: "asset.add", id: "$a1", location: { root: { kind: "folder", id: FOLDER }, path: "a1.wav" }, duration: "10", video: { width: 160, height: 90, rate: "30" }, fingerprint: smallFingerprint(bytes) },
       { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: "5" },
     ]),
   );
   // The asset's minted id carries the device tag (spec 4 §4.9.1): `a1_<tag>`.
   const asset: string = JSON.parse(committed).bindings.$a1;
   // The preflight's facts at the head; the digest is BLAKE3 of their compact JSON.
-  const factsJson = await e.renderFacts("main", "tl1");
+  const factsJson = await e.renderFacts(roots, "main", "tl1");
   const facts = JSON.parse(factsJson) as RenderFacts;
   const params = {
     projectId: "p1",
@@ -92,13 +96,18 @@ test("prepare at the checked rev writes snapshot, manifest and params; refusals 
     purpose: "export",
     outName: "export.mp4",
   };
+  return { e, roots, a1, asset, factsJson, facts, params };
+}
+
+test("prepare at the checked rev writes snapshot, manifest and params; refusals are typed", async () => {
+  const { e, roots, a1, asset, facts, params } = await clipProject();
   // A commit after the preflight: the job renders the rev it checked.
   await e.commit(tx("t2", 1, [{ op: "marker.add", id: "$m", timeline: "tl1", at: "1", label: "later" }]));
 
   const inDir = join(tmp, "jobs", "j1", "in");
   mkdirSync(inDir, { recursive: true });
   const opts = { paramsJson: JSON.stringify(params) };
-  const done = JSON.parse(await e.prepareRenderJob("main", facts.rev, "tl1", "0", "5", inDir, opts)) as {
+  const done = JSON.parse(await e.prepareRenderJob(roots, "main", facts.rev, "tl1", "0", "5", inDir, opts)) as {
     rev: number;
     planSamples: { at: string; blake3: string }[];
     audioPlan: string;
@@ -130,9 +139,58 @@ test("prepare at the checked rev writes snapshot, manifest and params; refusals 
   const empty = join(tmp, "jobs", "j2", "in");
   mkdirSync(empty, { recursive: true });
   const at9 = { paramsJson: JSON.stringify({ ...params, rev: 9 }) };
-  const err = await rejection(e.prepareRenderJob("main", 9, "tl1", "0", "5", empty, at9));
+  const err = await rejection(e.prepareRenderJob(roots, "main", 9, "tl1", "0", "5", empty, at9));
   expect([err.code, err.details.rev]).toEqual(["REV_UNAVAILABLE", 9]);
-  const wrong = await rejection(e.prepareRenderJob("main", 2, "tl1", "0", "5", empty, opts));
+  const wrong = await rejection(e.prepareRenderJob(roots, "main", 2, "tl1", "0", "5", empty, opts));
   expect([wrong.code, wrong.details.field]).toEqual(["JOB_PARAMS_INVALID", "rev"]);
   expect(readdirSync(empty)).toEqual([]);
+});
+
+/**
+ * A v2 capabilities answer where AV1 is encoded by SVT-AV1 and by a GPU encoder whose export
+ * check passed on this machine (6E Task 31, `crates/fin-node/tests/render_prepare.rs`).
+ */
+const AV1_WITH_GPU = {
+  codecs: [
+    {
+      codec: "av1",
+      profile: "main",
+      bitDepth: 8,
+      decode: "sw",
+      encode: "hw",
+      backends: [
+        { name: "dav1d", class: "software", direction: "decode", hw: false },
+        { name: "svt-av1", class: "software", direction: "encode", hw: false },
+        { name: "mf-hw", class: "gpu", direction: "encode", hw: true },
+      ],
+      guidance: [],
+    },
+  ],
+  audio: [{ codec: "opus", decode: "sw", encode: "sw", backends: [{ name: "libopus", class: "software", direction: "encode", hw: false }], guidance: [] }],
+  encoders: [
+    { backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false },
+    { backend: "mf-hw", class: "gpu", codec: "av1", hw: true, intraOnly: false, adapter: { vendorId: 0x1002, deviceId: 0x7550 }, exportQuality: { pass: true, psnr: 50.4, ssim: 0.997, at: "2026-11-18T16:00:00Z" } },
+  ],
+  gpu: null,
+  worker: { version: "0.0.0", renderVersion: 2, sandbox: "none", qualityCheck: 1 },
+};
+
+test("prepare_hardware_option: a job without an hwenc slot plans no hardware encoder (6E Task 31)", async () => {
+  const { e, roots, facts, params } = await clipProject();
+  const prep = async (name: string, hardware?: boolean) => {
+    const inDir = join(tmp, "jobs", name, "in");
+    mkdirSync(inDir, { recursive: true });
+    const opts = { paramsJson: JSON.stringify(params), capsJson: JSON.stringify(AV1_WITH_GPU), ...(hardware === undefined ? {} : { hardware }) };
+    const done = JSON.parse(await e.prepareRenderJob(roots, "main", facts.rev, "tl1", "0", "5", inDir, opts)) as { qualified?: Array<{ backend: string }>; software?: string[] };
+    return { done, written: JSON.parse(readFileSync(join(inDir, "params.json"), "utf8")) as { qualified?: unknown[]; software?: string[] } };
+  };
+  // Absent: the job holds the slot, and the qualified GPU encoder is planned.
+  const held = await prep("held");
+  expect((held.done.qualified ?? []).map((q) => q.backend)).toEqual(["mf-hw"]);
+  expect((await prep("true", true)).done.qualified?.map((q) => q.backend)).toEqual(["mf-hw"]);
+  // `hardware: false` reaches Rust: software takes the plan.
+  const none = await prep("none", false);
+  expect(none.done.qualified ?? []).toEqual([]);
+  expect(none.done.software).toEqual(["svt-av1"]);
+  expect(none.written.qualified).toBeUndefined();
 });

@@ -49,16 +49,37 @@ impl Store {
         if rev > head.rev {
             return Err(rev_unavailable(branch, rev, head.rev, "afterHead"));
         }
-        let project =
-            match branch::lineage::state_near_head(&self.conn, &id, rev, head.rev, &head.project) {
-                Err(StoreError::Core(e))
-                    if e.code == "DB_ERROR"
-                        && e.details["reason"] == branch::lineage::NO_SNAPSHOT =>
-                {
-                    return Err(rev_unavailable(branch, rev, head.rev, "folded"));
-                }
-                other => other?,
-            };
+        drop(heads);
+        let (project, _) = self.state_basis_at(branch, &id, rev)?;
         Ok((project, branch::lineage::hash_at(&self.conn, &id, rev)?))
+    }
+
+    /// [`Store::project_at`] of branch id `id` (`branch`: the reference asked for), and the
+    /// snapshot basis that state rests on (`crate::basis`): the head's at its rev and when
+    /// rewound from it, else the forward build's.
+    pub(crate) fn state_basis_at(
+        &self,
+        branch: &str,
+        id: &str,
+        rev: u64,
+    ) -> Result<(Project, crate::basis::Basis), StoreError> {
+        let mut heads = self.heads.borrow_mut();
+        refresh(&self.conn, &mut heads, id)?;
+        let head = heads.get(id).ok_or_else(|| branch_not_found(branch))?;
+        if rev == head.rev {
+            return Ok((head.project.clone(), head.basis.clone()));
+        }
+        if rev > head.rev {
+            return Err(rev_unavailable(branch, rev, head.rev, "afterHead"));
+        }
+        match branch::lineage::near_head(&self.conn, id, rev, head.rev, &head.project) {
+            Err(StoreError::Core(e))
+                if e.code == "DB_ERROR" && e.details["reason"] == branch::lineage::NO_SNAPSHOT =>
+            {
+                Err(rev_unavailable(branch, rev, head.rev, "folded"))
+            }
+            Ok((project, basis)) => Ok((project, basis.unwrap_or_else(|| head.basis.clone()))),
+            Err(e) => Err(e),
+        }
     }
 }

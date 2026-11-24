@@ -77,7 +77,14 @@ fn template(slots: &[(&str, &str)]) -> LottieInfo {
 }
 
 fn library_asset(id: &str, kind: AssetKind) -> Op {
-    let mut a = AssetAdd::media(id, format!("/m/{id}"), secs(3), None, None, "fp");
+    let mut a = AssetAdd::media(
+        id,
+        fin_core::AssetLocation::project(format!("m/{id}")),
+        secs(3),
+        None,
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     a.kind = kind;
     match kind {
         AssetKind::LottieTemplate => {
@@ -785,7 +792,7 @@ fn specs_serialise_deterministically() {
         serde_json::to_value(opacity).unwrap(),
         json!({
             "path": "opacity",
-            "scope": { "type": "item", "kinds": ["clip", "caption", "graphic", "image", "adjustment", "nested"] },
+            "scope": { "type": "item", "kinds": ["clip", "caption", "graphic", "image", "adjustment", "nested", "generator"] },
             "type": { "type": "number", "min": 0.0, "max": 1.0 },
             "animatable": true,
             "default": 1.0,

@@ -51,6 +51,7 @@ fn snap_bytes(branch: &str) -> (Vec<u8>, String) {
         seq: 5,
         tx_hash: format!("blake3:{}", "9f".repeat(32)),
         model_schema_version: fin_core::SCHEMA_VERSION,
+        min_model_schema_version: None,
         writer_id: "w1".into(),
         epoch: 1,
         genesis_hash: format!("blake3:{}", "0".repeat(64)),

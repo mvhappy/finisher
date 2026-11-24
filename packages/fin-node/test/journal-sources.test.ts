@@ -5,7 +5,7 @@
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Envelope, ExportPage } from "@finisher/core-types";
+import { type Envelope, type ExportPage, SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, FontManager, Journal, kindVersion, testHooks } from "../index.js";
 import { type CatalogFile, catalogJson, catalogPin, FontServer, waitFor } from "./fontserver.ts";
@@ -50,17 +50,17 @@ async function create(data = serverData): Promise<Engine> {
 }
 
 function tx(txId: string, baseRev: number, ops: unknown[], branch = "main", author = "test"): string {
-  return JSON.stringify({ txId, author, branch, baseRev, schemaVersion: 2, ops });
+  return JSON.stringify({ txId, author, branch, baseRev, schemaVersion: SCHEMA_VERSION, ops });
 }
 
 const addAsset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
   audio: null,
-  fingerprint: "fp",
+  fingerprint: `fp2:${"f".repeat(64)}`,
 };
 
 /** The asset `project()` minted (`a1_<tag>`) and the project's device tag (spec 4 §4.9.1). */
@@ -443,8 +443,8 @@ describe("intents (training)", () => {
     expect(c.payload.baseRev).toBe(1);
     // The asset path is a keyed path token, never the path.
     const first = at(await commits(j), 0);
-    expect(first.payload.intent[0].ops[0].path).toMatch(/^<other>\/k1:[0-9a-f]{32}\.mov$/);
-    expect(JSON.stringify(await entries(j))).not.toContain("/media/a.mov");
+    expect(first.payload.intent[0].ops[0].location).toEqual({ root: { kind: "project" }, path: expect.stringMatching(/^<project>\/k1:[0-9a-f]{32}\.mov$/) });
+    expect(JSON.stringify(await entries(j))).not.toContain("media/a.mov");
     // A history call's intent is its records.
     await e.undo(req({ txId: U(4), branch: "main" }));
     const undo = (await commits(j)).at(-1)!;
@@ -474,7 +474,7 @@ describe("intents (training)", () => {
   test("oversized_intent_is_omitted", async () => {
     const j = open(training);
     const e = await create();
-    const ops = Array.from({ length: 300 }, (_, i) => ({ ...addAsset, id: `$a${i}`, fingerprint: `fingerprint-${i}`.padEnd(40, "x") }));
+    const ops = Array.from({ length: 300 }, (_, i) => ({ ...addAsset, id: `$a${i}`, fingerprint: `fp2:${i.toString(16).padStart(64, "0")}` }));
     await e.commit(tx(U(1), 0, ops));
     const [c] = rows(await commits(j), 1);
     expect(c.payload.outcome).toBe("accepted");

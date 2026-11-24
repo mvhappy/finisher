@@ -50,6 +50,9 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
         schema_version: fin_core::SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -67,11 +70,11 @@ fn project(data: &Path, dir: &Path) -> Store {
     };
     let asset: Op = fin_core::AssetAdd::media(
         "$a",
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         Rational::from_int(100_000),
         Some(video),
         None,
-        "fp",
+        format!("fp2:{}", "0".repeat(64)),
     )
     .into();
     s.commit(tx("seed-asset", 0, vec![asset])).expect("asset");

@@ -22,9 +22,10 @@ fn set(id: &str, a: &str, b: &str, duration: Rational) -> Op {
         id: id.into(),
         track: "t1".into(),
         between: [a.into(), b.into()],
-        kind: TransitionKind::Dissolve,
+        kind: TransitionKind::Dissolve.into(),
         duration,
         curve: Curve::Linear,
+        params: Default::default(),
     }
     .into()
 }
@@ -107,9 +108,10 @@ fn set_creates_at_a_cut() {
         Transition {
             id: "tr1".into(),
             between: ["c1".into(), "c2".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: secs(1),
             curve: Curve::Linear,
+            params: Default::default(),
         }
     );
     assert_eq!(a.diff.changes, [tr("tr1", 0, ChangeKind::Added)]);
@@ -218,7 +220,7 @@ fn set_refusals() {
     // Dissolve on video, crossfade on audio.
     let mut fade = set("$u", "c2", "c3", secs(1));
     if let Op::TransitionSet(s) = &mut fade {
-        s.kind = TransitionKind::Crossfade;
+        s.kind = TransitionKind::Crossfade.into();
     }
     assert_eq!(code(try_apply(&p, vec![fade])), "TRACK_KIND_MISMATCH");
     // A literal id naming none is a restore: internal only.
@@ -809,4 +811,325 @@ mod props {
             }
         }
     }
+}
+
+// Arch D47 (#314, plan arch-vocabularies Task 5): a transition's kind is a kind name (a
+// built-in's bare name or a pack's `@publisher/name:kind`) with sparse parameters.
+
+/// A `transition.set` from JSON, as a client or a record carries it.
+fn set_json(id: &str, a: &str, b: &str, kind: &str, params: serde_json::Value) -> Op {
+    let mut v = serde_json::json!({
+        "op": "transition.set", "id": id, "track": "t1", "between": [a, b], "kind": kind,
+        "duration": "1"
+    });
+    if !params.is_null() {
+        v["params"] = params;
+    }
+    serde_json::from_value(v).expect("a transition.set decodes")
+}
+
+#[test]
+fn pack_kind_decodes_and_round_trips() {
+    let wire = r#"{"id":"tr1","between":["c1","c2"],"kind":"@acme/fx:wipe","duration":"1","params":{"angle":45.0,"soft":true}}"#;
+    let t: Transition = serde_json::from_str(wire).unwrap();
+    assert_eq!(t.kind.as_str(), "@acme/fx:wipe");
+    assert_eq!(t.kind.builtin(), None);
+    assert!(matches!(t.kind, fin_core::TransitionKindName::Pack(_)));
+    assert_eq!(t.params.len(), 2);
+    assert_eq!(serde_json::to_string(&t).unwrap(), wire);
+    // A bare name this release does not know decodes and is kept (a later built-in).
+    let later = wire.replace("@acme/fx:wipe", "swirl");
+    let t: Transition = serde_json::from_str(&later).unwrap();
+    assert!(matches!(t.kind, fin_core::TransitionKindName::Other(_)));
+    assert_eq!(serde_json::to_string(&t).unwrap(), later);
+    // The op carries both, and keeps its bytes.
+    let op = set_json(
+        "$t",
+        "c1",
+        "c2",
+        "@acme/fx:wipe",
+        serde_json::json!({ "angle": 45.0 }),
+    );
+    let v = serde_json::to_value(&op).unwrap();
+    assert_eq!(v["kind"], "@acme/fx:wipe");
+    assert_eq!(v["params"], serde_json::json!({ "angle": 45.0 }));
+    assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+    // Built-ins are the closed enum inside the name.
+    let t: Transition = serde_json::from_str(
+        r#"{"id":"tr1","between":["c1","c2"],"kind":"dissolve","duration":"1"}"#,
+    )
+    .unwrap();
+    assert_eq!(t.kind.builtin(), Some(TransitionKind::Dissolve));
+    assert!(t.params.is_empty());
+}
+
+#[test]
+fn pack_kind_is_refused_from_a_client_until_pins() {
+    let p = clips();
+    for kind in ["@acme/fx:wipe", "swirl"] {
+        let e = try_apply(
+            &p,
+            vec![set_json("$t", "c1", "c2", kind, serde_json::Value::Null)],
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "INVALID_OP", "{kind}");
+        assert_eq!(e.details["reason"], "notYet", "{kind}");
+        assert_eq!(e.details["kind"], kind);
+    }
+    // On an audio track a pack kind is refused from a client as not yet (before the
+    // track-kind rule; which tracks a pack's kind fits is its pack's to say, 8H).
+    let a = apply(
+        &p,
+        vec![
+            insert("$x", "t2", secs(0), "a1", secs(10), secs(4)),
+            insert("$y", "t2", secs(4), "a1", secs(30), secs(4)),
+        ],
+    )
+    .project;
+    let on_audio: Op = serde_json::from_value(serde_json::json!({
+        "op": "transition.set", "id": "$t", "track": "t2", "between": ["c4", "c5"],
+        "kind": "@acme/fx:wipe", "duration": "1"
+    }))
+    .unwrap();
+    let e = try_apply(&a, vec![on_audio]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_OP", &serde_json::json!("notYet")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn pack_kind_replays() {
+    let p = clips();
+    let op = set_json(
+        "$t",
+        "c1",
+        "c2",
+        "@acme/fx:wipe",
+        serde_json::json!({ "angle": 45.0 }),
+    );
+    for mode in [ApplyMode::Replay, ApplyMode::Internal] {
+        let a = apply_tx_mode(&p, &tx(vec![op.clone()]), &mut MemIds::after(&p), mode).unwrap();
+        let t = the_transition(&a.project);
+        assert_eq!(t.kind.as_str(), "@acme/fx:wipe", "{mode:?}");
+        assert_eq!(
+            serde_json::to_value(&t.params).unwrap(),
+            serde_json::json!({ "angle": 45.0 })
+        );
+        assert_eq!(a.inverse, [remove("tr1")]);
+        // An internal update back to a built-in records the pack kind and params in its inverse.
+        let back = apply_tx_mode(
+            &a.project,
+            &tx(vec![set("tr1", "c1", "c2", secs(1))]),
+            &mut MemIds::after(&a.project),
+            ApplyMode::Internal,
+        )
+        .unwrap();
+        assert_eq!(the_transition(&back.project).kind.as_str(), "dissolve");
+        let Op::TransitionSet(inv) = &back.inverse[0] else {
+            panic!("{:?}", back.inverse)
+        };
+        assert_eq!(inv.kind.as_str(), "@acme/fx:wipe");
+        assert_eq!(inv.params, t.params);
+    }
+}
+
+/// Design D (review): params are policy-only. A client may not set params on a built-in (nor
+/// more than 64) until 8H; replay and internal applies take them, and a built-in with params
+/// draws as the built-in. Only the structural cap (256) and the name bounds hold everywhere.
+#[test]
+fn transition_params_are_client_policy_with_structural_bounds() {
+    let p = clips();
+    let with = set_json(
+        "$t",
+        "c1",
+        "c2",
+        "dissolve",
+        serde_json::json!({ "softness": 0.5 }),
+    );
+    let e = try_apply(&p, vec![with.clone()]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["path"]),
+        ("INVALID_OP", &serde_json::json!("params"))
+    );
+    for mode in [ApplyMode::Replay, ApplyMode::Internal] {
+        let a = apply_tx_mode(&p, &tx(vec![with.clone()]), &mut MemIds::after(&p), mode)
+            .unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
+        let t = the_transition(&a.project);
+        assert_eq!(t.kind.builtin(), Some(TransitionKind::Dissolve));
+        assert_eq!(t.params.len(), 1);
+    }
+    let params = |n: usize| -> serde_json::Value {
+        (0..n)
+            .map(|i| (format!("p{i}"), serde_json::json!(1.0)))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    // 65 on a pack kind: client policy (refused as notYet before the count), replay takes it.
+    assert!(
+        replay(
+            &p,
+            vec![set_json("$t", "c1", "c2", "@acme/fx:wipe", params(65))]
+        )
+        .is_ok()
+    );
+    // 257, or a bad name, is structural in every mode.
+    for bad in [
+        params(257),
+        serde_json::json!({ "a.b": 1.0 }),
+        serde_json::json!({ "n".repeat(65): 1.0 }),
+        serde_json::json!({ "x": "text is fine", "y\u{7}": 1.0 }),
+    ] {
+        let op = set_json("$t", "c1", "c2", "@acme/fx:wipe", bad.clone());
+        for mode in [ApplyMode::Replay, ApplyMode::Internal] {
+            let e =
+                apply_tx_mode(&p, &tx(vec![op.clone()]), &mut MemIds::after(&p), mode).unwrap_err();
+            assert_eq!(e.code, "INVALID_OP", "{mode:?} {bad}");
+        }
+    }
+    let e = replay(
+        &p,
+        vec![set_json(
+            "$t",
+            "c1",
+            "c2",
+            "@acme/fx:wipe",
+            serde_json::json!({ "x": f64::MAX }),
+        )],
+    );
+    assert!(e.is_ok(), "finite is fine");
+    // A track restore holding a built-in with params is a valid track; 257 params is not.
+    let restore = |params: serde_json::Value| {
+        let mut bad = dissolved();
+        bad.timelines[0].tracks[0].transitions[0].params = serde_json::from_value(params).unwrap();
+        let track = bad.timelines[0].tracks[0].clone();
+        let mut gone = dissolved();
+        gone.timelines[0].tracks.remove(0);
+        replay(
+            &gone,
+            vec![
+                fin_core::TrackRestore {
+                    track,
+                    timeline: "tl1".into(),
+                    index: 0,
+                }
+                .into(),
+            ],
+        )
+    };
+    assert!(restore(serde_json::json!({ "softness": 0.5 })).is_ok());
+    assert_eq!(code(restore(params(257))), "TRANSITION_INVALID");
+}
+
+/// A client update of an existing pack transition (same kind, a new duration) is `notYet`.
+#[test]
+fn a_client_update_of_a_pack_transition_is_not_yet() {
+    let p = clips();
+    let op = set_json("$t", "c1", "c2", "@acme/fx:wipe", serde_json::Value::Null);
+    let a = replay(&p, vec![op]).unwrap();
+    let mut update = set_json("tr1", "c1", "c2", "@acme/fx:wipe", serde_json::Value::Null);
+    if let Op::TransitionSet(s) = &mut update {
+        s.duration = secs(2);
+    }
+    let e = try_apply(&a.project, vec![update]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_OP", &serde_json::json!("notYet"))
+    );
+}
+
+#[test]
+fn bad_kind_grammar_is_invalid() {
+    let long = "g".repeat(65);
+    for bad in ["@a:b", "Glow!", long.as_str(), "", "@acme/fx:", "9x", "a.b"] {
+        let v = serde_json::json!({
+            "op": "transition.set", "id": "$t", "track": "t1", "between": ["c1", "c2"],
+            "kind": bad, "duration": "1"
+        });
+        assert!(serde_json::from_value::<Op>(v).is_err(), "{bad:?}");
+        let t = serde_json::json!({ "id": "tr1", "between": ["c1", "c2"], "kind": bad,
+                                    "duration": "1" });
+        assert!(serde_json::from_value::<Transition>(t).is_err(), "{bad:?}");
+    }
+}
+
+/// Design D: an asset-valued transition param is an asset reference, as a generator's: a
+/// placeholder resolves, a missing asset is `NOT_FOUND`, the op names it, and a track restore
+/// resolves and checks it too.
+#[test]
+fn asset_valued_transition_params_are_references() {
+    let p = clips();
+    let with_asset = |asset: &str| {
+        set_json(
+            "$t",
+            "c1",
+            "c2",
+            "@acme/fx:wipe",
+            serde_json::json!({ "matte": { "asset": asset } }),
+        )
+    };
+    let a = apply_tx_mode(
+        &p,
+        &tx(vec![av_asset("$m", secs(10)), with_asset("$m")]),
+        &mut MemIds::after(&p),
+        ApplyMode::Internal,
+    )
+    .unwrap();
+    let m = a.bindings["$m"].clone();
+    let t = the_transition(&a.project);
+    assert_eq!(
+        serde_json::to_value(&t.params).unwrap(),
+        serde_json::json!({ "matte": { "asset": m } })
+    );
+    let e = replay(&p, vec![with_asset("a9")]).unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND", "{e:?}");
+    assert!(with_asset("a9").ids().contains(&"a9"));
+    // A track restore naming a missing asset is not a valid track.
+    let mut track = a.project.timelines[0].tracks[0].clone();
+    track.transitions[0].params.insert(
+        "matte".into(),
+        fin_core::ParamValue::Asset { asset: "a9".into() },
+    );
+    let mut gone = a.project.clone();
+    gone.timelines[0].tracks.remove(0);
+    let e = replay(
+        &gone,
+        vec![
+            fin_core::TrackRestore {
+                track,
+                timeline: "tl1".into(),
+                index: 0,
+            }
+            .into(),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND", "{e:?}");
+}
+
+/// `asset.remove` of an asset a transition param names is `ASSET_IN_USE`: the transition is
+/// listed among its users.
+#[test]
+fn removing_an_asset_a_transition_param_names_is_in_use() {
+    let p = clips();
+    let a = apply_tx_mode(
+        &p,
+        &tx(vec![
+            av_asset("$m", secs(10)),
+            set_json(
+                "$t",
+                "c1",
+                "c2",
+                "@acme/fx:wipe",
+                serde_json::json!({ "matte": { "asset": "$m" } }),
+            ),
+        ]),
+        &mut MemIds::after(&p),
+        ApplyMode::Internal,
+    )
+    .unwrap();
+    let m = a.bindings["$m"].clone();
+    let e = try_apply(&a.project, vec![Op::AssetRemove { id: m }]).unwrap_err();
+    assert_eq!(e.code, "ASSET_IN_USE", "{e:?}");
 }

@@ -81,6 +81,8 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  *   file absolute or relative to the project's folder, checked as `outDir` and passed as sent;
  * - `libraryRoot` / `registryPaths`: `library.add`'s root, `registry.add`'s folder and root
  *   file: canonical, checked against a device's roots, never rewritten;
+ * - `folderRoot`: `media.folder.map`'s root, checked as `libraryRoot` and, when absolute, handed
+ *   to the handler as that canonical folder (it writes what was checked);
  * - `branch`: the payload's branch references (a name, an id or `name#id`), as ids through
  *   the store, when a policy reads them (5A: the write targets of `agent`/`mcp` principals
  *   with branch limits; 5E: protected branches);
@@ -96,7 +98,7 @@ export type FinRpcTag = RpcGroup.Rpcs<typeof FinRpcs>["_tag"];
  *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
  * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "folderRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /**
  * A payload field naming a branch the call acts on, read for command rules' `where.branch` only
@@ -343,6 +345,12 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
     writes: ["branch"],
     escalate: (p) => (p.deep === true ? (["jobs.submit"] as const) : []),
   },
+  // Arch D40 (plan arch-schema9 Tasks 11 and 15): the server hashes or re-roots an asset's file
+  // and commits the result as its own system author (no write guard of the caller's), on the
+  // branch the caller names: checked as a target (protected branches, branch limits, a
+  // session's reach), as `asset.reprobe`'s write is.
+  "asset.hash": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
+  "asset.relink": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
   // The job engine (5C-2, spec §6.7). None writes through the store's guard (no `writes`); none of
   // the job scopes is human-only, but a kind's own scopes join `jobs.submit` and may be (then the
   // confirmation applies by default). Ownership and reach are the handler's (`jobs/access.ts`).

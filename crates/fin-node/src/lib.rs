@@ -78,6 +78,7 @@ mod pipe_server;
 #[cfg(windows)]
 mod pipe_win;
 mod plugin_calls;
+mod plugin_outcome;
 mod private_dir;
 mod private_file;
 mod qr;
@@ -93,6 +94,7 @@ mod test_hooks;
 #[cfg(feature = "test-hooks")]
 mod test_registry;
 mod tls;
+mod tx_input;
 mod vault;
 mod worker;
 
@@ -277,7 +279,12 @@ impl Task for ProbeTask {
                     .map(svg_stage::Staging::open)
                     .transpose()
                     .map_err(reject)?;
-                let probed = fin_probe::probe_svg(root, path, staging.as_mut().map(|s| s.writer()));
+                let probed = fin_probe::probe_svg(
+                    root,
+                    path,
+                    staging.as_mut().map(|s| s.writer()),
+                    Some(fin_probe::CONTENT_HASH_MAX_BYTES),
+                );
                 let probed = probed.map_err(reject)?;
                 if let Some(s) = staging {
                     s.keep(svg_stage::stages(probed.kind)).map_err(reject)?;

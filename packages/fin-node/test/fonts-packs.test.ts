@@ -4,6 +4,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, FontManager, testHooks } from "../index.js";
 import { type CatalogFile, catalogJson, catalogPin, FontServer, sha256, waitFor } from "./fontserver.ts";
@@ -71,7 +72,7 @@ describe("pack font catalogs", () => {
     engine = await Engine.create(serverData, join(tmp, "p"), "Demo", "30");
     const pin = catalogPin(sans);
     const ops = Object.entries((JSON.parse(pin.fonts) as { pins: Record<string, unknown> }).pins).map(([key, p]) => ({ op: "font.pin", key, pin: p }));
-    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }));
+    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: SCHEMA_VERSION, ops }));
     await new Promise((r) => setTimeout(r, 150));
     expect(server.hitsOf("late-sans.ttf")).toBe(0);
 
@@ -87,7 +88,7 @@ describe("pack font catalogs", () => {
     engine = await Engine.create(serverData, join(tmp, "p"), "Demo", "30");
     const pin = catalogPin(sans);
     const ops = Object.entries((JSON.parse(pin.fonts) as { pins: Record<string, unknown> }).pins).map(([key, p]) => ({ op: "font.pin", key, pin: p }));
-    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }));
+    await engine.commit(JSON.stringify({ txId: "pin1", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: SCHEMA_VERSION, ops }));
     await waitFor(async () => ((await cached(m, sha256(sans.bytes)))?.state.state === "cached" ? true : undefined), 10_000, "cached");
 
     expect(setPacks(m)).toEqual({ rejected: [] });

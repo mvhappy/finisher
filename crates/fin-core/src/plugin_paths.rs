@@ -2,17 +2,19 @@
 //! what a plugin reads of the model and what its transactions may write as an asset's path.
 //!
 //! - [`redact_for_plugin`]: the project a plugin reads (`project.snapshot`, `project.view`),
-//!   with every `Asset.path` outside the project (and caption `source.artifact` and
-//!   `mask.matte`, free strings in older projects) replaced by its file name; a path inside the
-//!   project is kept. Media is
+//!   with every asset location path outside the project (since schema 9, arch D40, only a
+//!   `legacy` root's can be: every other root's path is relative by grammar, and a library or
+//!   linked folder is named by id) and caption `source.artifact` and `mask.matte` (free strings
+//!   in older projects) replaced by its file name; a path inside the project is kept. Media is
 //!   reached by asset id, never by path. They are the only paths the model holds (a schema walk
 //!   in `tests/plugin_paths.rs` keeps it so).
 //! - [`check_plugin_ops`]: a plugin transaction's prepass before fin-core applies it.
-//!   `asset.add` takes a path inside the project only; `asset.update` (whose `path` is
-//!   required) whose path is the redacted form of the asset's current path outside the project means
-//!   "unchanged", and the real path is put back, so the journal, diff and inverse hold it;
-//!   any other path follows `asset.add`'s rule. A refusal is `PLUGIN_TX_INVALID {reason:
-//!   absolutePath, op}` and never echoes the path.
+//!   `asset.add` takes a location inside the project only (the `project` root, or a `legacy`
+//!   path inside it); `asset.update` (whose `location` is required) naming the asset's current
+//!   location (not a `legacy` one) is "unchanged", and one naming the redacted form of its
+//!   current `legacy` path outside the project is too: the real path is put back, so the
+//!   journal, diff and inverse hold it; any other location follows `asset.add`'s rule. A
+//!   refusal is `PLUGIN_TX_INVALID {reason: absolutePath, op}` and never echoes the path.
 //!
 //! - [`redact_value`]: a plugin-bound hook payload (#511), every string value by the same rule.
 //!
@@ -25,7 +27,7 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use crate::error::CoreError;
-use crate::model::{ItemBody, Project};
+use crate::model::{AssetLocation, AssetRoot, ItemBody, Project};
 use crate::ops::Op;
 
 /// Whether a plugin may not see or name `path` (owner decisions 2026-11-23, #439): it is
@@ -113,13 +115,16 @@ pub fn redacted_path(path: &str) -> Cow<'_, str> {
     Cow::Owned(name.to_owned())
 }
 
-/// `project` as a plugin reads it: each `Asset.path` outside the project, caption `source.artifact`
+/// `project` as a plugin reads it: each asset location path outside the project (a `legacy`
+/// root's, arch D40), caption `source.artifact`
 /// (an `ar:` ref since 8C, a free string before it) and `mask.matte` (an asset id since schema
 /// 7, a free string before it) is its file name.
 pub fn redact_for_plugin(project: &Project) -> Project {
     let mut seen = project.clone();
     for asset in seen.assets.values_mut() {
-        redact(&mut asset.path);
+        if asset.location.root == AssetRoot::Legacy {
+            redact(&mut asset.location.path);
+        }
     }
     let items = seen
         .timelines
@@ -167,27 +172,41 @@ fn redact(path: &mut String) {
 /// No op nests other ops today; the `Op` schema walk in `tests/plugin_paths.rs` fails when an
 /// op gains a file path this prepass does not check.
 ///
-/// An `asset.update` reads the snapshot until the tx changes that asset's path: after it, the
-/// path is what the tx wrote, so a later update naming the old file name is a relative path.
-/// `./<name>` names the project's own file, never the asset's real path.
+/// An `asset.update` reads the snapshot until the tx changes that asset's location: after it,
+/// the location is what the tx wrote, so a later update naming the old file name is a new
+/// location. A `project` location of the name names the project's own file, never the asset's
+/// real path.
 pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreError> {
-    // Assets whose path this tx changed: their snapshot name no longer stands for their path.
+    // Assets whose location this tx changed: their snapshot name no longer stands for it.
     let mut moved = HashSet::new();
     for (i, op) in ops.iter_mut().enumerate() {
         match op {
-            Op::AssetAdd(a) if outside_project(&a.path) => return Err(absolute(i, "asset.add")),
+            Op::AssetAdd(a) if outside_location(&a.location) => {
+                return Err(absolute(i, "asset.add"));
+            }
             Op::AssetUpdate(u) => {
-                // The name the plugin read for the asset's absolute path: unchanged.
-                let before = project.assets.get(&u.id).map(|a| &a.path);
-                let real = before
-                    .filter(|_| !moved.contains(&u.id))
-                    .filter(|p| outside_project(p) && redacted_path(p) == u.path.as_str());
+                let before = project
+                    .assets
+                    .get(&u.id)
+                    .map(|a| &a.location)
+                    .filter(|_| !moved.contains(&u.id));
+                // The location the plugin read for the asset: unchanged, its real path put back
+                // when it read a `legacy` path outside the project as its file name.
+                // A `legacy` path outside the project is never read as it is, so only its name
+                // stands for it: the real path written back is refused as any other.
+                let real = before.filter(|l| {
+                    (**l == u.location && l.root != AssetRoot::Legacy)
+                        || (l.root == AssetRoot::Legacy
+                            && u.location.root == AssetRoot::Legacy
+                            && outside_project(&l.path)
+                            && redacted_path(&l.path) == u.location.path.as_str())
+                });
                 if let Some(real) = real {
-                    u.path = real.clone();
-                } else if outside_project(&u.path) {
+                    u.location = real.clone();
+                } else if outside_location(&u.location) {
                     return Err(absolute(i, "asset.update"));
                 }
-                if before != Some(&u.path) {
+                if project.assets.get(&u.id).map(|a| &a.location) != Some(&u.location) {
                     moved.insert(u.id.clone());
                 }
             }
@@ -197,12 +216,23 @@ pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreErr
     Ok(())
 }
 
+/// Whether a plugin may not name `location` for a file it adds: anything outside the project, a
+/// library's or a linked folder's file (named by id, it is still outside the project) or a
+/// `legacy` path [`outside_project`].
+fn outside_location(location: &AssetLocation) -> bool {
+    match &location.root {
+        AssetRoot::Project => false,
+        AssetRoot::Legacy => outside_project(&location.path),
+        AssetRoot::Library { .. } | AssetRoot::Folder { .. } => true,
+    }
+}
+
 /// `PLUGIN_TX_INVALID {reason: absolutePath, op}` for op `index` (`name`), without the path.
 fn absolute(index: usize, name: &str) -> CoreError {
     CoreError::new(
         "PLUGIN_TX_INVALID",
-        format!("op {index} ({name}) names a path outside the project; a plugin names media by a path inside the project"),
+        format!("op {index} ({name}) names a file outside the project; a plugin names media by a location inside the project"),
     )
     .with_details(json!({ "reason": "absolutePath", "op": index }))
-    .with_fix("add media by a path inside the project (no absolute path, no `..` that leaves it), or write back the asset's path as the snapshot shows it (`./<name>` names the project's own file)")
+    .with_fix("add media by a location below the project's own folder (the `project` root), or write back the asset's location as the snapshot shows it (a `project` location of that name is the project's own file)")
 }

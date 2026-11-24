@@ -136,7 +136,7 @@ impl Store {
         for rev in &listed {
             let records = branch::lineage::records_between(&self.conn, &id, rev - 1, *rev)?;
             decoded(records.len() as u64);
-            others.extend(records.into_iter().map(notice));
+            others.extend(records.into_iter().map(|s| notice(s.into_committed())));
         }
         let through = match listed.last() {
             Some(last) if more > 0 => *last,

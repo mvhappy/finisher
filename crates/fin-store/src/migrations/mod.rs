@@ -11,11 +11,21 @@
 //!   is the audio effect kinds bump (model v6, [`m0008_audio_effects`]); version 9 is the
 //!   layers bump (model v7: `matte` assets, `fit`, caption animation; [`m0009_layers`]);
 //!   version 10 is the `asset.update` bump (model v8, [`m0010_asset_update`]); version 11 adds
-//!   the per-namespace id counters (U2 stage 1, [`m0011_namespaces`]).
+//!   the per-namespace id counters (U2 stage 1, [`m0011_namespaces`]); version 12 is the
+//!   asset-location bump (model v9, arch D40, [`m0012_schema9`]).
 //! - The sub-project 2 layout predates both: `application_id` 0, `user_version` 0, a `meta`
 //!   table and a `txs.json` column. It is version 0.
 //! - [`check`] reads all of this through a read-only connection, so a database this code
 //!   refuses (`DB_TOO_NEW`, `NOT_A_PROJECT_DB`) is never written to.
+//! - Each step has a class (arch D39, as the model's steps in `fin_core::upgrade`): a
+//!   [`StepClass::Breaking`] step raises `minReaderVersion` to its target, an
+//!   [`StepClass::Additive`] one (a new derived table older code does not read) leaves it.
+//!   [`check`] refuses `DB_TOO_NEW` only on a `minReaderVersion` above [`DB_VERSION`] (absent:
+//!   the `user_version`); a newer `user_version` at a floor this code meets opens as it is,
+//!   never migrated or re-stamped. An additive model step adds no migration; a breaking one
+//!   adds a version-only breaking migration when it has no table change of its own (as
+//!   [`m0003_version`] did), so older binaries fail fast. Every step names the model step it
+//!   ships with (`model`), and a test holds the two tables together.
 //! - [`migrate`] backs the database up once (`VACUUM INTO`, [`crate::backup`]), then runs each
 //!   step in its own `IMMEDIATE` transaction that also sets `user_version` to the step's target.
 //!   A failed step rolls back whole; earlier steps stay committed.
@@ -31,10 +41,12 @@ mod m0008_audio_effects;
 mod m0009_layers;
 mod m0010_asset_update;
 mod m0011_namespaces;
+pub(crate) mod m0012_schema9;
 
 use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
+use fin_core::upgrade::StepClass;
 use rusqlite::{
     Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
 };
@@ -45,62 +57,68 @@ use crate::{StoreError, backup};
 /// `PRAGMA application_id` of a Finisher project database: "FIN1".
 pub const APPLICATION_ID: i32 = 0x4649_4E31;
 /// The database schema version this code writes (`PRAGMA user_version`).
-pub const DB_VERSION: u32 = 11;
-/// The oldest code (by `DB_VERSION`) that can read what this code writes.
-pub(crate) const MIN_READER_VERSION: u32 = 11;
+pub const DB_VERSION: u32 = 12;
+/// The oldest code (by `DB_VERSION`) that can read what this code writes: the target of the
+/// last breaking step.
+pub(crate) const MIN_READER_VERSION: u32 = min_reader(STEPS);
 
-/// One migration: the database at `from` → `from + 1`. `run` must not touch `user_version`.
+/// One migration: the database at `from` → `from + 1`. `run` must not touch `user_version`;
+/// the runner raises `minReaderVersion` to `from + 1` after a breaking `run` (the frozen steps
+/// also write it themselves). `model`: the model step `n → n + 1` this migration ships with, if
+/// any (a version-only migration exists only for one).
 struct Step {
     from: u32,
+    class: StepClass,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "read by the gate test that ties it to the model steps"
+        )
+    )]
+    model: Option<u32>,
     run: fn(&Transaction<'_>) -> Result<(), StoreError>,
 }
 
+const fn breaking(
+    from: u32,
+    model: Option<u32>,
+    run: fn(&Transaction<'_>) -> Result<(), StoreError>,
+) -> Step {
+    Step {
+        from,
+        class: StepClass::Breaking,
+        model,
+        run,
+    }
+}
+
 const STEPS: &[Step] = &[
-    Step {
-        from: 0,
-        run: m0001_records::run,
-    },
-    Step {
-        from: 1,
-        run: m0002_history::run,
-    },
-    Step {
-        from: 2,
-        run: m0003_version::run,
-    },
-    Step {
-        from: 3,
-        run: m0004_drops::run,
-    },
-    Step {
-        from: 4,
-        run: m0005_keyframe_ids::run,
-    },
-    Step {
-        from: 5,
-        run: m0006_fade_offsets::run,
-    },
-    Step {
-        from: 6,
-        run: m0007_video_display::run,
-    },
-    Step {
-        from: 7,
-        run: m0008_audio_effects::run,
-    },
-    Step {
-        from: 8,
-        run: m0009_layers::run,
-    },
-    Step {
-        from: 9,
-        run: m0010_asset_update::run,
-    },
-    Step {
-        from: 10,
-        run: m0011_namespaces::run,
-    },
+    breaking(0, None, m0001_records::run),
+    breaking(1, None, m0002_history::run),
+    breaking(2, Some(1), m0003_version::run),
+    breaking(3, None, m0004_drops::run),
+    breaking(4, Some(2), m0005_keyframe_ids::run),
+    breaking(5, Some(3), m0006_fade_offsets::run),
+    breaking(6, Some(4), m0007_video_display::run),
+    breaking(7, Some(5), m0008_audio_effects::run),
+    breaking(8, Some(6), m0009_layers::run),
+    breaking(9, Some(7), m0010_asset_update::run),
+    breaking(10, None, m0011_namespaces::run),
+    breaking(11, Some(8), m0012_schema9::run),
 ];
+
+const fn min_reader(steps: &[Step]) -> u32 {
+    let mut floor = 0;
+    let mut i = 0;
+    while i < steps.len() {
+        if matches!(steps[i].class, StepClass::Breaking) && steps[i].from + 1 > floor {
+            floor = steps[i].from + 1;
+        }
+        i += 1;
+    }
+    floor
+}
 
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
@@ -213,7 +231,8 @@ pub(crate) fn migrate(conn: &mut Connection, project_data: &Path) -> Result<(), 
         .path()
         .map_or_else(|| project_data.join("project.fdb"), PathBuf::from);
     let from = version(conn, &path)?;
-    if from == DB_VERSION {
+    // A newer database [`check`] let through is read as it is, never re-stamped.
+    if from >= DB_VERSION {
         return Ok(());
     }
     backup::pre_migration(conn, project_data, from, DB_VERSION)?;
@@ -225,6 +244,12 @@ pub(crate) fn migrate(conn: &mut Connection, project_data: &Path) -> Result<(), 
             continue;
         }
         (step.run)(&txn)?;
+        if step.class == StepClass::Breaking {
+            txn.execute(
+                "UPDATE meta SET value = ?1 WHERE key = 'minReaderVersion'",
+                [(step.from + 1).to_string()],
+            )?;
+        }
         txn.pragma_update(None, "user_version", step.from + 1)?;
         #[cfg(any(test, feature = "test-hooks"))]
         if FAIL_NEXT_STEP.with(|f| f.replace(false)) {
@@ -241,6 +266,11 @@ pub(crate) fn migrate(conn: &mut Connection, project_data: &Path) -> Result<(), 
 
 /// The schema version of an open database (see the module docs).
 fn version(conn: &Connection, path: &Path) -> Result<u32, StoreError> {
+    version_for(conn, path, DB_VERSION)
+}
+
+/// [`version`] as a reader of database version `supported` judges it.
+fn version_for(conn: &Connection, path: &Path, supported: u32) -> Result<u32, StoreError> {
     let read = |sql: &str| -> Result<i64, StoreError> {
         conn.query_row(sql, [], |r| r.get(0))
             .map_err(|e| classify(e, path))
@@ -263,31 +293,29 @@ fn version(conn: &Connection, path: &Path) -> Result<u32, StoreError> {
             json!({ "applicationId": app_id, "userVersion": user_version }),
         ));
     };
-    if version > DB_VERSION {
+    // The floor (`minReaderVersion`; absent: the version itself) decides, not the version: a
+    // newer database written through additive steps opens (module docs).
+    let min_reader: Option<String> = if has_meta {
+        conn.query_row(
+            "SELECT value FROM meta WHERE key = 'minReaderVersion'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+    } else {
+        None
+    };
+    let floor = match min_reader {
+        Some(min) => min
+            .parse::<u64>()
+            .map_err(|_| not_a_project_db(path, json!({ "minReaderVersion": min })))?,
+        None => u64::from(version),
+    };
+    if floor > u64::from(supported) {
         return Err(too_new(
             path,
-            json!({ "dbVersion": version, "supported": DB_VERSION }),
+            json!({ "dbVersion": version, "minReaderVersion": floor, "supported": supported }),
         ));
-    }
-    if has_meta {
-        let min_reader: Option<String> = conn
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'minReaderVersion'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(min) = min_reader {
-            let n: u64 = min
-                .parse()
-                .map_err(|_| not_a_project_db(path, json!({ "minReaderVersion": min })))?;
-            if n > u64::from(DB_VERSION) {
-                return Err(too_new(
-                    path,
-                    json!({ "dbVersion": version, "minReaderVersion": n, "supported": DB_VERSION }),
-                ));
-            }
-        }
     }
     Ok(version)
 }
@@ -333,6 +361,96 @@ fn merge(into: &mut serde_json::Value, extra: serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The steps cover `0..DB_VERSION` with no gap, all shipped breaking (12 / 12 since the
+    /// step to model 9).
+    #[test]
+    fn steps_cover_every_version_and_derive_the_floor() {
+        let froms: Vec<u32> = STEPS.iter().map(|s| s.from).collect();
+        assert_eq!(froms, (0..DB_VERSION).collect::<Vec<_>>());
+        assert!(STEPS.iter().all(|s| s.class == StepClass::Breaking));
+        assert_eq!((DB_VERSION, MIN_READER_VERSION), (12, 12));
+        let additive = Step {
+            from: 12,
+            class: StepClass::Additive,
+            model: None,
+            run: m0011_namespaces::run,
+        };
+        assert_eq!(min_reader(&[additive]), 0);
+    }
+
+    /// Arch D39 gate: the model steps that ship a migration are exactly the breaking ones (an
+    /// additive model step adds none; a breaking one adds a version-only migration when it has
+    /// no table change), and such a migration is breaking itself.
+    #[test]
+    fn migrations_follow_the_model_steps() {
+        for s in STEPS {
+            let Some(model) = s.model else { continue };
+            assert_eq!(
+                fin_core::upgrade::step_class(model),
+                Some(StepClass::Breaking),
+                "the migration from DB {} ships with model step {model} → {}, which is not \
+                 breaking: an additive model step adds no migration",
+                s.from,
+                model + 1
+            );
+            assert_eq!(s.class, StepClass::Breaking, "migration from DB {}", s.from);
+        }
+        let with_migration: Vec<u32> = STEPS.iter().filter_map(|s| s.model).collect();
+        let breaking: Vec<u32> = (1..fin_core::SCHEMA_VERSION)
+            .filter(|&n| fin_core::upgrade::step_class(n) == Some(StepClass::Breaking))
+            .collect();
+        assert_eq!(
+            with_migration, breaking,
+            "every breaking model step ships one migration"
+        );
+    }
+
+    /// Plan arch-schema9 Task 8.5: a database at version 11 (model 8) becomes version 12 by
+    /// m0012 alone, with `minReaderVersion` "12", so a binary with DB 11 semantics (`check`'s
+    /// rule with the old constant) answers `DB_TOO_NEW` naming both, and this one opens it.
+    #[test]
+    fn m0012_locks_a_db_11_reader_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("p.fdb");
+        let mut conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA application_id = {APPLICATION_ID}; PRAGMA user_version = 11;
+             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE txs (seq INTEGER, branch TEXT, schema_version INTEGER);
+             CREATE TABLE snapshots (branch TEXT, seq INTEGER, json TEXT);
+             INSERT INTO meta VALUES ('formatVersion', '11'), ('minReaderVersion', '11');"
+        ))
+        .unwrap();
+        assert_eq!(version_for(&conn, &path, 11).unwrap(), 11);
+        let step = STEPS.iter().find(|s| s.from == 11).unwrap();
+        assert_eq!((step.class, step.model), (StepClass::Breaking, Some(8)));
+        let txn = conn.transaction().unwrap();
+        (step.run)(&txn).unwrap();
+        txn.pragma_update(None, "user_version", 12).unwrap();
+        txn.commit().unwrap();
+        let meta = |key: &str| -> String {
+            conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(
+            (meta("formatVersion"), meta("minReaderVersion")),
+            ("12".into(), "12".into())
+        );
+        let Err(StoreError::Core(e)) = version_for(&conn, &path, 11) else {
+            panic!("a DB 11 reader opens a version 12 database")
+        };
+        assert_eq!(e.code, "DB_TOO_NEW");
+        assert_eq!(
+            (
+                &e.details["dbVersion"],
+                &e.details["minReaderVersion"],
+                &e.details["supported"]
+            ),
+            (&json!(12), &json!(12), &json!(11))
+        );
+        assert_eq!(version_for(&conn, &path, DB_VERSION).unwrap(), 12);
+    }
 
     /// The `immutable=1` URI opens the database itself for every spelling of its path (spec
     /// §3.13 item 13): characters that need encoding, and on Windows the verbatim `\\?\` form

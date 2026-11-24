@@ -109,16 +109,18 @@ fn open_library(f: &ProxyLibraryFile) -> Result<File, Fail> {
 
 /// Test builds only, after each chunk: `FIN_TEST_PCM_ABORT_AFTER=<n>` aborts the worker once `n`
 /// chunks are written (a worker death mid-entry, Decision 23's test). Hosts clear a worker's
-/// environment, so their tests name the fault in the fingerprint: `test-slow-` waits 300 ms (a
-/// host that dies mid-job), `test-crashonce-` aborts after chunk 2 of the first attempt,
-/// `test-crashalways-` after chunk 1 of every attempt.
+/// environment, so their tests name the fault in the fingerprint (`fp_faults`): `Slow` waits
+/// 300 ms (a host that dies mid-job), `CrashOnce` aborts after chunk 2 of the first attempt,
+/// `CrashAlways` after chunk 1 of every attempt.
 #[cfg(feature = "test-hooks")]
 fn test_chunk_written(written: usize, fingerprint: &str, attempt: u32) {
-    if fingerprint.starts_with("test-slow-") {
+    use super::fp_faults::{FpFault, fault_of};
+    let fault = fault_of(fingerprint);
+    if fault == Some(FpFault::Slow) {
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
-    if (fingerprint.starts_with("test-crashonce-") && attempt == 1 && written == 2)
-        || (fingerprint.starts_with("test-crashalways-") && written == 1)
+    if (fault == Some(FpFault::CrashOnce) && attempt == 1 && written == 2)
+        || (fault == Some(FpFault::CrashAlways) && written == 1)
     {
         std::process::abort();
     }
@@ -134,10 +136,13 @@ fn test_chunk_written(written: usize, fingerprint: &str, attempt: u32) {
 #[cfg(not(feature = "test-hooks"))]
 fn test_chunk_written(_: usize, _: &str, _: u32) {}
 
-/// Test builds only: `test-crashack-` aborts right after the first attempt answered its item.
+/// Test builds only: `CrashAck` (`fp_faults`) aborts right after the first attempt answered its
+/// item.
 #[cfg(feature = "test-hooks")]
 fn test_item_answered(fingerprint: &str, attempt: u32) {
-    if fingerprint.starts_with("test-crashack-") && attempt == 1 {
+    if super::fp_faults::fault_of(fingerprint) == Some(super::fp_faults::FpFault::CrashAck)
+        && attempt == 1
+    {
         // Let the item's line reach the host first.
         std::thread::sleep(std::time::Duration::from_millis(200));
         std::process::abort();

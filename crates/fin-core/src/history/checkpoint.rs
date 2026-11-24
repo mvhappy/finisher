@@ -1,7 +1,8 @@
 //! `undo --to <checkpoint>` (spec §4.5; plan 4B Decisions 2 and 22, Task 15): one `undo`
-//! record that takes back every unit of one author made on the branch after a checkpoint.
+//! record that takes back every unit of one stack ([`StackKey`]) made on the branch after a
+//! checkpoint.
 //!
-//! **Which units:** from the top of the author's undo stack ([`derive_stacks`]) down, while
+//! **Which units:** from the top of the stack's undo stack ([`derive_stacks`]) down, while
 //! the unit was made after the checkpoint's seq. A unit of records was made at its last seq.
 //! A redo unit stands for the units its undo took back (Decision 23), so it was made when
 //! they were, recursively through earlier redos: a redo of a unit made before the checkpoint
@@ -10,7 +11,7 @@
 //! at its own seq (it is taken). A redo that stands for units on both sides of the checkpoint
 //! (a redo of an earlier `undo --to`) can be neither taken nor kept without changing the
 //! checkpoint's state: `CONFLICT` with reason `STRADDLES_CHECKPOINT`, all or nothing. A
-//! checkpoint at or before the branch's fork takes every unit of the author's on the branch
+//! checkpoint at or before the branch's fork takes every unit of the stack's on the branch
 //! (Decision 22).
 //!
 //! **Planning** is that many undos in a row, written as one record: newest unit first, each
@@ -32,7 +33,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::{Value, json};
 
 use super::merge::on_skipped;
-use super::undo::{UnitEntry, UnitSource, intent, nothing, own_record, read};
+use super::stack_key::StackKey;
+use super::undo::{UnitEntry, UnitSource, intent, nothing, nothing_msg, own_record, read};
 use super::{LogRec, LogView, Planned};
 use crate::apply::{ApplyMode, apply_tx_mode};
 use crate::error::CoreError;
@@ -45,27 +47,31 @@ use crate::rebase::{
 use crate::record::{Link, RecordKind};
 use crate::tx::{CommittedTx, Tx};
 
-/// The `undo` record that takes back `author`'s units on `branch` made after the checkpoint
-/// at `checkpoint_seq` (module docs): `Undo { undoes }` naming them newest first, its ops
-/// their inverses rebased to the head. `NOTHING_TO_UNDO` when there is none (`details`
+/// The `undo` record, written by `author`, that takes back the units of stack `key` on
+/// `branch` made after the checkpoint at `checkpoint_seq` (module docs): `Undo { undoes }`
+/// naming them newest first, its ops their inverses rebased to the head, and `stack` when
+/// `key` is not the author's own ([`StackKey::written_for`]). `NOTHING_TO_UNDO` when there is none (`details`
 /// `checkpointSeq` too); `CONFLICT` with every unit that cannot be carried to the head
 /// (`details.conflicts`; each `opIndex` is the op's index in the whole record, and
 /// `details.unit` names the unit).
 pub fn plan_undo_to(
     log: &dyn LogView,
     branch: &str,
+    key: &StackKey,
     author: &str,
     checkpoint_seq: u64,
     tx_id: &str,
     ids: &mut dyn IdAlloc,
 ) -> Result<Planned, CoreError> {
-    let r = read(log, branch, author)?;
+    let r = read(log, branch, key)?;
     let own = log.records(branch, r.fork, r.head_seq)?;
     let units = after_checkpoint(&own, &r.stacks.undo, checkpoint_seq, tx_id)?;
     if units.is_empty() {
-        let mut e = nothing("NOTHING_TO_UNDO", "undo", branch, author);
-        e.message =
-            format!("{author} has nothing to undo on branch {branch} after seq {checkpoint_seq}");
+        let mut e = nothing("NOTHING_TO_UNDO", "undo", branch, key, author);
+        e.message = format!(
+            "{} on branch {branch} after seq {checkpoint_seq}",
+            nothing_msg("undo", key)
+        );
         if let Value::Object(d) = &mut e.details {
             d.insert("checkpointSeq".into(), json!(checkpoint_seq));
         }
@@ -155,6 +161,7 @@ pub fn plan_undo_to(
     // One record: the planned ops in a row, at the head (as the undos in a row left it).
     let tx = Tx {
         base_rev: r.head_seq,
+        stack: key.written_for(author),
         ..intent(tx_id, author, branch, r.head_seq, ops)
     };
     let applied = apply_tx_mode(&r.head, &tx, ids, ApplyMode::Internal)?;

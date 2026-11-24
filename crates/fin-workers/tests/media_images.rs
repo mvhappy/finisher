@@ -20,7 +20,7 @@ use fin_container::Limits;
 use fin_core::eval::{ItemKind, Layer};
 use fin_core::{
     AssetAdd, AssetKind, ImageInfo, InsertMode, ItemBody, ItemInsert, MemIds, Op, Rational,
-    Resolution, SCHEMA_VERSION, TimelineAdd, TrackAdd, TrackKind, Tx, apply_tx,
+    Resolution, SCHEMA_VERSION, TimelineAdd, TrackAdd, TrackKind, Tx, apply_internal,
 };
 use fin_graphics::image::testing::{self, Meta};
 use fin_graphics::image::{DecodedImage, ImageLimits, decode};
@@ -82,7 +82,14 @@ impl ImageFixture {
                     height: IMG.1,
                 }),
                 duration: None,
-                ..AssetAdd::media("$img", png.to_str().unwrap(), r("1"), None, None, "fp-png")
+                ..AssetAdd::media(
+                    "$img",
+                    fin_core::AssetLocation::legacy(png.to_str().unwrap()),
+                    r("1"),
+                    None,
+                    None,
+                    "fp-png",
+                )
             }
             .into(),
             TrackAdd {
@@ -157,9 +164,12 @@ impl ImageFixture {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
-        fx.project = apply_tx(&fx.project, &tx, &mut MemIds::after(&fx.project))
+        fx.project = apply_internal(&fx.project, &tx, &mut MemIds::after(&fx.project))
             .unwrap()
             .project;
         let image_id = fx

@@ -151,6 +151,23 @@ describe("registry", () => {
     expect((await run(registry.set(b.id, { name: "SHOTS 2" }, human))).name).toBe("SHOTS 2");
   });
 
+  test("an_id_given_maps_another_servers_library", async () => {
+    // arch-schema9 Task 7.3: records name a library by id, so a second server adds the same
+    // library under the id they name (a ULID in either case, kept lower-case).
+    const id = "01JD0000000000000000000001";
+    const a = await add({ root: dir("shared"), id });
+    expect(a.id).toBe(id.toLowerCase());
+    expect(registry.get(id.toLowerCase())?.root).toBe(a.root);
+    const taken = await failure(registry.add({ root: dir("other"), id: id.toLowerCase() }, human));
+    expect(taken).toMatchObject({ code: "LIBRARY_ID_TAKEN", details: { id: id.toLowerCase() } });
+    expect(await failure(registry.add({ root: dir("other"), id: "not-a-ulid" }, human))).toMatchObject({ code: "INVALID_REQUEST", details: { field: "id" } });
+    expect(registry.list().map((l) => l.id)).toEqual([id.toLowerCase()]);
+    // Removed, the id is free again; left out, a new one is minted.
+    await run(registry.remove(a.id, human));
+    expect((await add({ root: dir("other"), id })).id).toBe(id.toLowerCase());
+    expect((await add({ root: dir("third") })).id).not.toBe(id.toLowerCase());
+  });
+
   test("storage_detected_with_override", async () => {
     const plain = await add({ root: dir("plain") });
     expect(plain.storageDetected).toBe("local");

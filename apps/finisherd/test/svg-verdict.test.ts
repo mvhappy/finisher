@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, constants, copyFileSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { SvgCheckResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
@@ -37,7 +37,22 @@ function pass(blake3: string, fingerprint = "fp1:a"): SvgVerdict {
 }
 
 /** A registry over `assets` of `main`, the project's folder `dir`, and checks over `verdicts` (by the bytes' hash). */
-function fixture(assets: Record<string, unknown>, verdicts: Map<string, SvgVerdict>, withChecks = true, outcome: EnsureOutcome = { kind: "verdict" }) {
+/**
+ * Schema 9 (arch D40): a fixture asset's `path` as the location the record holds, below the
+ * project folder when relative, schema 8's string (a `legacy` root) when absolute.
+ */
+function located(assets: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(assets).map(([id, a]) => {
+      const { path, ...rest } = a as { path?: unknown };
+      if (typeof path !== "string") return [id, a];
+      return [id, { ...rest, location: { root: { kind: isAbsolute(path) ? "legacy" : "project" }, path } }];
+    }),
+  );
+}
+
+function fixture(given: Record<string, unknown>, verdicts: Map<string, SvgVerdict>, withChecks = true, outcome: EnsureOutcome = { kind: "verdict" }) {
+  const assets = located(given);
   const ensured: Array<[string, string, string | undefined]> = [];
   const digested: number[] = [];
   const deps: SvgVerdictDeps = {

@@ -94,7 +94,7 @@ pub(crate) struct WriteCtx<'a> {
 impl WriteCtx<'_> {
     /// The branch this write changes, for reference `r`: [`writable`], then the guard
     /// ([`crate::guard`]: `BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`), inside the transaction.
-    pub(crate) fn target(&self, r: &str) -> Result<BranchInfo, StoreError> {
+    pub(crate) fn target(&mut self, r: &str) -> Result<BranchInfo, StoreError> {
         let info = writable(self.txn, r)?;
         self.guarded(&info)?;
         Ok(info)
@@ -102,8 +102,22 @@ impl WriteCtx<'_> {
 
     /// The guard's check of `info`, a branch this write changes through another branch's
     /// log (a `branchSet` on its parent's).
-    pub(crate) fn guarded(&self, info: &BranchInfo) -> Result<(), StoreError> {
-        crate::guard::check(&self.guard, info)
+    ///
+    /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
+    /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
+    pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
+        crate::guard::check(&self.guard, info)?;
+        self.refuse_partial(&info.id)
+    }
+
+    /// `NEWER_FORMAT` `{class: "additive"}` when branch `id` is partial (`crate::partial`):
+    /// older code writes after an additive step only while it has understood every record
+    /// (owner decision 2026-11-23).
+    pub(crate) fn refuse_partial(&mut self, id: &str) -> Result<(), StoreError> {
+        match self.head(id)?.partial {
+            Some(mark) => Err(mark.refusal(id)),
+            None => Ok(()),
+        }
     }
 
     /// The head of `branch` as this write sees it: moved by its own appends, else the
@@ -119,8 +133,10 @@ impl WriteCtx<'_> {
                     .ok_or_else(|| branch_not_found(branch).into());
             }
             // The cached head still is the branch's head in this transaction (no row of it
-            // was added or replaced): use it without copying the project.
+            // was added or replaced, and no other connection wrote since its partial mark
+            // was derived): use it without copying the project.
             if let Some(h) = self.cache.get(branch)
+                && h.seen == Some(crate::heads::data_version(self.txn)?)
                 && db::latest_rev(self.txn, branch)? == Some(h.rev)
                 && lineage::hash_at(self.txn, branch, h.rev)? == h.tip
             {
@@ -171,12 +187,21 @@ impl WriteCtx<'_> {
             .into());
         }
         let head = self.head(&d.branch)?;
+        // Older code writes after an additive step only while it has understood every record
+        // of the branch (arch D39, owner decision 2026-11-23; `crate::partial`).
+        if let Some(mark) = &head.partial {
+            return Err(mark.refusal(&d.branch));
+        }
         debug_assert_eq!(
             d.intent.base_rev, head.rev,
             "a draft's intent is applied at the head"
         );
         let seq = head.rev + 1;
         let parent = head.tip.clone();
+        // This write's own record leaves the mark as it was (none): the head keeps the
+        // watermark it was derived at, so the next refresh scans nothing on its account.
+        let seen = head.seen;
+        let basis = head.basis.clone();
         let mut record = db::new_record(
             seq,
             d.link,
@@ -197,15 +222,23 @@ impl WriteCtx<'_> {
         )?;
         crate::branch::index::absorb(self.txn, &d.branch, seq, &record, &tip)?;
         self.touched.record(&d.branch, link.as_deref());
-        if seq.is_multiple_of(SNAPSHOT_EVERY) {
-            db::insert_snapshot(self.txn, &d.branch, seq, &d.project)?;
-        }
+        // A snapshot of the new head's own state: the head rests on it now.
+        let basis = if seq.is_multiple_of(SNAPSHOT_EVERY) {
+            let hash = db::insert_snapshot(self.txn, &d.branch, seq, &d.project)?;
+            basis.restarted(seq, hash)
+        } else {
+            basis
+        };
         self.staged.insert(
             d.branch,
             Head {
                 rev: seq,
                 tip: Some(tip),
                 project: d.project,
+                partial: None,
+                read: None,
+                basis,
+                seen,
             },
         );
         Ok(CommittedTx {

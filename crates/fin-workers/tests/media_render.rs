@@ -22,7 +22,7 @@ use fin_container::{Demuxer, Limits};
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::{
     AssetAdd, AudioInfo, Curve, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational,
-    Resolution, SCHEMA_VERSION, TransitionKind, TransitionSet, Tx, VideoInfo, apply_tx,
+    Resolution, SCHEMA_VERSION, TransitionKind, TransitionSet, Tx, VideoInfo, apply_internal,
     new_project,
 };
 use fin_jobs::HostMsg;
@@ -67,6 +67,9 @@ fn tx(ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -107,7 +110,7 @@ fn fixture() -> Fixture {
     let ops = vec![
         AssetAdd::media(
             "$v",
-            av1.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(av1.to_str().unwrap()),
             Rational::new(i64::from(CLIP_FRAMES), 30).unwrap(),
             Some(VideoInfo {
                 width: SIZE.width,
@@ -123,7 +126,7 @@ fn fixture() -> Fixture {
         .into(),
         AssetAdd::media(
             "$a",
-            wav_path.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(wav_path.to_str().unwrap()),
             s(6),
             None,
             Some(AudioInfo {
@@ -139,9 +142,10 @@ fn fixture() -> Fixture {
             id: "$x".into(),
             track: "t1".into(),
             between: ["$c1".into(), "$c2".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: s(1),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into(),
         clip("$s", "t2", 0, "$a", 6, 0),
@@ -151,14 +155,14 @@ fn fixture() -> Fixture {
         width: SIZE.width,
         height: SIZE.height,
     };
-    let project = apply_tx(&p, &tx(ops), &mut MemIds::after(&p))
+    let project = apply_internal(&p, &tx(ops), &mut MemIds::after(&p))
         .unwrap()
         .project;
     let id_of = |path: &Path| {
         let a = project
             .assets
             .values()
-            .find(|a| a.path == path.to_str().unwrap());
+            .find(|a| a.location.path == path.to_str().unwrap());
         a.unwrap().id.clone()
     };
     Fixture {

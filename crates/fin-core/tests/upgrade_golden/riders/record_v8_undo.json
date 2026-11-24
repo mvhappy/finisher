@@ -1,0 +1,42 @@
+{
+  "author": "device:d1",
+  "bindings": {},
+  "committedAt": 1700000000003,
+  "intent": {
+    "author": "device:d1",
+    "baseRev": 2,
+    "branch": "main",
+    "ops": [
+      {
+        "item": "c2",
+        "op": "param.set",
+        "path": "opacity"
+      }
+    ],
+    "schemaVersion": 8,
+    "txId": "01JC0000000000000000000093"
+  },
+  "inverse": [
+    {
+      "item": "c2",
+      "op": "param.set",
+      "path": "opacity",
+      "value": 0.25
+    }
+  ],
+  "kind": "undo",
+  "parentHash": null,
+  "resolved": [
+    {
+      "item": "c2",
+      "op": "param.set",
+      "path": "opacity"
+    }
+  ],
+  "schemaVersion": 8,
+  "seq": 3,
+  "txId": "01JC0000000000000000000093",
+  "undoes": [
+    "01JC0000000000000000000092"
+  ]
+}

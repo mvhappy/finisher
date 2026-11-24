@@ -29,6 +29,13 @@
 // `<server-data>/media/asset-urls/`, swept at start), made by `start` with the project registry,
 // whose staged files each listener's media route serves; and the preview harness's `/harness/`
 // on each listener's raw route (`http/harness.ts`, Decision 24: off unless `--preview-harness`).
+// Arch D40: the server's roots (`rootDirs`: the libraries, the linked folders and the folders live
+// probes chose) that asset locations resolve under, the project registry told of each change
+// (`rootsChanged`: `Engine.setRoots`), and the vetted-originals record given them to choose roots.
+// Arch-schema9 Tasks 11 and 15: at open, a writable project's `legacy` assets are converted
+// (`legacy-relink.ts`), then every asset without a hash (and each whose file's stat moved) is
+// hashed in the background (`hash-fill.ts`); so is each asset a commit adds or changes and
+// leaves without a hash (an add, an `asset.update`, a relink: review N4).
 import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -64,12 +71,25 @@ import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
 import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
-import { type CommitGate, templateGate } from "./template-gate.ts";
+import { type CommitCheck, type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
 import { VettedOriginals } from "./vetted.ts";
+import { libraryCanonicalRoot } from "@finisher/fin-node";
+import type { VolumeIdentity } from "@finisher/core-types";
+import type { MediaHashKindDeps } from "../jobs/kinds/media.hash.ts";
+// `main.ts` registers the kind after the `library` family it runs on.
+export { mediaHashKind } from "../jobs/kinds/media.hash.ts";
+import { readBps } from "../library/kind-params.ts";
+import { LOCAL } from "../principal.ts";
+import { HashFill } from "./hash-fill.ts";
+import { HashMarks } from "./hash-marks.ts";
+import { LegacyRelink } from "./legacy-relink.ts";
+import { locationOf } from "./roots.ts";
+import { LinkedFolders } from "./linked-folders.ts";
+import type { RootDirs } from "./roots.ts";
 
 export interface MediaWiring {
   /** The capability URL tokens (Task 17), dropped with their principal. */
@@ -92,12 +112,16 @@ export interface MediaWiring {
   readonly renderHooks: RenderHooks;
   /** For `registerMediaKinds`' `exportsSwept`: the start-up sweep of export commit temporaries. */
   readonly exportsSwept: Promise<unknown> | undefined;
+  /** Arch D40: the libraries' and linked folders' dirs, a folder a live probe chose included (none until `start`). */
+  readonly rootDirs: () => RootDirs;
+  /** For the `media.hash` kind: its hook commits through the hash fill (bound by `start`). */
+  readonly hashKindDeps: MediaHashKindDeps;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "onBranch">,
-  ) => { readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals };
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches">,
+  ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs };
 }
 
 /**
@@ -110,10 +134,35 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
   return libraries > 0 || (!testBuild && pinFirst(env));
 }
 
+/**
+ * The registry's commit gate: arch D40 (review of batch 2, B2) the linked folders the ops name
+ * are claimed first (`claimFolders`, which leaves a location the structural check refuses to the
+ * template gate or the engine), then the templates are checked. A dry run hears the folder check
+ * alone, read-only (`checkFolders`): it registers nothing and submits no template check.
+ */
+export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "checkFolders"> | undefined, templates: CommitGate): CommitGate {
+  const gate: CommitGate = (projectId, roots, tx, reach) => Effect.andThen(vetted?.claimFolders(tx, reach?.principal) ?? Effect.void, templates(projectId, roots, tx, reach));
+  return vetted === undefined ? gate : Object.assign(gate, { dry: ((_p, _r, tx) => vetted.checkFolders(tx)) satisfies CommitCheck });
+}
+
 export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions): MediaWiring {
   const capTokens = new CapTokens();
-  // 6E Task 25: the originals this server vetted (in `control.db`, never in a project).
-  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log });
+  // 6E Task 25: the originals this server vetted (in `control.db`, never in a project); arch D40:
+  // the linked folders (`media.folder.map`, and where a consumed probe's new folder is written).
+  // Bound by `start`: the library registry's roots and the project registry.
+  let libraryDirs: () => ReadonlyArray<{ readonly id: string; readonly root: string }> = () => [];
+  let registry: Pick<ProjectRegistryShape, "dirOf" | "rootsChanged" | "branches"> | undefined;
+  const folders = control === undefined ? undefined : new LinkedFolders(control, Date.now, () => registry?.rootsChanged?.());
+  const roots = (projectId: string) => {
+    const project = registry?.dirOf(projectId);
+    return project === undefined ? undefined : { project, libraries: libraryDirs() };
+  };
+  const vetted = control === undefined ? undefined : new VettedOriginals(control, { log, roots, ...(folders === undefined ? {} : { folders }) });
+  // A folder a live probe chose resolves before the commit that names it registers it (the commit gate, first-use jobs).
+  const rootDirs = (): RootDirs => ({
+    libraries: Object.fromEntries(libraryDirs().map((l) => [l.id, l.root])),
+    folders: Object.fromEntries([...(vetted?.ledger.pending() ?? []), ...(folders?.list() ?? [])].map((f) => [f.id, f.root])),
+  });
   const assetStage = serverData === undefined ? undefined : join(serverData, "media", "asset-urls");
   let fontUrls: FontUrls | undefined;
   let assetUrls: AssetUrls | undefined;
@@ -135,8 +184,25 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   let proxies: ProxyService | undefined;
   // 6C Task 18: the pcm48 of an asset first used on an audio track, beside the proxy hook.
   let pcm: PcmService | undefined;
+  // Arch-schema9 Tasks 11 and 15 (bound by `start`).
+  let hashFill: HashFill | undefined;
+  let legacyRelink: LegacyRelink | undefined;
+  const marks = control === undefined ? undefined : new HashMarks(control);
   /** Projects opened (or committed to) before `start`: scanned whole once the service runs. */
   const early = new Set<string>();
+  /** Projects opened before `start`: their files are looked at once it runs. */
+  const opened = new Set<string>();
+  /** At open: `legacy` assets converted first (they are not hashed), then the hash fill of every live branch. */
+  const fileWork = async (id: string): Promise<void> => {
+    if (hashFill === undefined || legacyRelink === undefined || registry === undefined) {
+      opened.add(id);
+      return;
+    }
+    await legacyRelink.atOpen(id);
+    const projects = registry as Pick<ProjectRegistryShape, "branches">;
+    const branches = await Effect.runPromise(Effect.orElseSucceed(projects.branches(id, false), () => ({ branches: [] })));
+    for (const b of branches.branches) if (b.state !== "archived") await hashFill.used(id, b.id);
+  };
   const pcmUses = coalesced((id, branch, items) => pcm?.used(id, items, branch) ?? Promise.resolve());
   const proxyUses = coalesced((id, branch, assets) => proxies?.used(id, assets, branch) ?? Promise.resolve());
   return {
@@ -151,6 +217,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
+      void fileWork(id);
     },
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
@@ -162,6 +229,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         if (pcm === undefined) early.add(id);
         else pcmUses.add(id, committed.tx.branch, items);
       }
+      const changed = committed.diff.changes.filter((c) => c.kind === "asset" && c.change !== "removed").map((c) => c.id);
+      if (changed.length > 0) void hashFill?.used(id, committed.tx.branch, changed, true);
       const added = committed.diff.changes.filter((c) => c.kind === "asset" && c.change === "added").map((c) => c.id);
       if (added.length === 0) return;
       if (proxies === undefined) early.add(id);
@@ -171,10 +240,17 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     shaderCache,
     svgChecks,
     templateChecks,
-    commitGate: templateGate({ checks: templateChecks }),
+    commitGate: commitGateOf(vetted, templateGate({ checks: templateChecks })),
     renderHooks: new RenderHooks(),
     exportsSwept,
+    rootDirs,
+    hashKindDeps: { settle: (host, hash, job) => (hashFill === undefined ? Effect.succeed({}) : hashFill.settle(host, hash, job)) },
     start(engine, library, projects) {
+      libraryDirs = () => library.registry.list();
+      registry = projects;
+      library.registry.onRootsChanged(() => projects.rootsChanged?.());
+      // A project opened before the library service ran knows its folder alone so far.
+      projects.rootsChanged?.();
       svgChecks.bind(engine);
       templateChecks.bind(engine);
       if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));
@@ -197,6 +273,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // A frame feed job that ended teaches the frames service the worker's GPU (6B-2 Decision 17).
       let frames: FramesService | undefined;
       engine.onDone((job) => {
+        hashFill?.jobDone(job);
         if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
         const missing = adapterMissingOf(job);
@@ -228,11 +305,33 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       }
       // 6F Task 19: server-rendered preview frames (Decision 22).
       const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache });
+      // Arch-schema9 Tasks 11 and 15: the hash fill and the conversion of `legacy` assets.
+      hashFill = new HashFill({
+        registry: projects,
+        engine,
+        ...(marks === undefined ? {} : { marks }),
+        library: (lib) => {
+          const row = library.registry.get(lib);
+          return row === undefined ? undefined : { root: row.root, volume: row.volume, hydrate: row.hydrate, readBps: readBps(row) };
+        },
+        ...(serverData === undefined ? {} : { volumeOf: async (root: string) => (JSON.parse(await libraryCanonicalRoot(root, serverData)) as { identity: VolumeIdentity }).identity }),
+        log,
+      });
+      legacyRelink = new LegacyRelink({
+        registry: projects,
+        locate: async (projectId, path, fingerprint) => {
+          const f = vetted === undefined ? undefined : await Effect.runPromise(Effect.orElseSucceed(vetted.noteProbe(LOCAL, projectId, path, fingerprint), () => undefined));
+          return f === undefined ? undefined : locationOf(f.root);
+        },
+        log,
+      });
+      for (const id of opened) void fileWork(id);
+      opened.clear();
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run; the frames service keeps
       // the probe's).
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
-      return { capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }) };
+      return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs };
     },
   };
 }

@@ -1,6 +1,7 @@
 //! `asset.update` (schema 8, plan 7G Task 9, OD3, Decision 11): replaces an asset's file in
 //! place. The asset keeps its id (so every item, effect, mask and pin naming it still does) and
-//! takes the new `path`, `fingerprint` and probe fields (those of [`crate::ops::AssetAdd`]);
+//! takes the new `location`, `fingerprint`, `contentHash` and probe fields (those of
+//! [`crate::ops::AssetAdd`], checked as there: [`asset_add::check_file`]);
 //! its kind and bin stay. An absent probe field clears that field. `kind` is required, as in
 //! `asset.add`: what the new file probed as. The inverse is an `asset.update` carrying the
 //! previous values (and the asset's kind), so undo and rebase put the old file back.
@@ -23,8 +24,8 @@
 //!   against its template): a template that lacks a slot some graphic showing the asset sets,
 //!   as a value or as keyframes (`slots.<id>`), or declares it with another kind (`bySlot`:
 //!   `"missing"` or `{expected, got}` per slot);
-//! - `sameContent {fingerprint}` (policy): the new file's fingerprint is the asset's. The path
-//!   may stay the same (owner decision OD12, 2026-11-18: a file changed on disk at its path is
+//! - `sameContent {fingerprint}` (policy): the new file's fingerprint is the asset's. The
+//!   location may stay the same (owner decision OD12, 2026-11-18: a file changed on disk at its path is
 //!   updated in place; there is no `asset.refresh`);
 //! - `streamsMissing {streams}`, `frameRateChanged {from, to}` and `layoutChanged {what, from,
 //!   to}` (`what`: `dimensions`, `rotation` or `channelLayout`) (policy, client edits; OD12 as
@@ -48,7 +49,8 @@
 //! The asset's own shapes are `asset.add`'s ([`asset_add::check_probe`]: `INVALID_OP`,
 //! `INVALID_RANGE`); a missing asset is `NOT_FOUND`; an item on a video or audio track keeps
 //! the stream its track plays (`TRACK_KIND_MISMATCH`, as `asset.reprobe`). The diff records
-//! the asset's `path`, `fingerprint` and each probe field its kind carries as parameters, and
+//! the asset's `location`, `fingerprint`, `contentHash` and each probe field its kind carries
+//! as parameters (schema 8's diffs name `path` in place of the first and lack the third), and
 //! each moved pin's `font/<key>` `sha256`. The inverse is one `asset.update` with the previous
 //! file and, in its internal `pins`, the moved pins as they were (a client may not send
 //! `pins`, `INVALID_OP`); pins naming the asset that are not in it move as above.
@@ -62,35 +64,43 @@ use serde_json::{Value, json};
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{
-    Asset, AssetKind, AudioInfo, FontFile, FontPin, FontSource, ImageInfo, ItemBody, LottieInfo,
-    LutInfo, Project, VideoInfo,
+    Asset, AssetKind, AssetLocation, AudioInfo, FontFile, FontPin, FontSource, ImageInfo, ItemBody,
+    LottieInfo, LutInfo, Project, VideoInfo,
 };
-use crate::ops::asset_add::{check_probe, check_streams, kind_fields, kind_name, present};
+use crate::ops::asset_add::{
+    check_file, check_probe, check_streams, kind_fields, kind_name, present,
+};
 use crate::ops::font_pin::entity;
+use crate::ops::util::asset_file::{self, as_add, updated};
 use crate::ops::util::{
     OpDiff, check_kind, items, media_format, not_found, pins, tracks, wrong_op,
 };
-use crate::ops::{AssetAdd, Bindings, Op};
-use crate::rebase::{Footprint, Touch};
+use crate::ops::{Bindings, Op};
+use crate::rebase::Footprint;
 use crate::time::Rational;
 use crate::tx::{Diff, EntityKind};
 
 /// The refusal code (`crates/fin/src/output_codes_agent.rs`, exit 3).
 const CODE: &str = "ASSET_UPDATE_INVALID";
-/// The file parameters every update sets, before the kind's probe fields.
-const FILE: [&str; 2] = ["path", "fingerprint"];
 /// The keyframe path prefix of a graphic's slots.
 const SLOTS: &str = "slots.";
 
-/// `asset.update`: asset `id` now points at `path` with what probing it found.
+/// `asset.update`: asset `id` now points at `location` with what probing it found.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetUpdate {
     pub id: String,
     /// What the new file probed as; it must be the asset's kind (`kindChanged`).
     pub kind: AssetKind,
-    pub path: String,
+    // Schema 9 (arch D40): the new file's location. No doc comment: a `$ref` with a sibling
+    // `description` is inlined.
+    pub location: AssetLocation,
+    /// As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.
     pub fingerprint: String,
+    /// The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub content_hash: Option<String>,
     // Length in seconds (media, mattes, animated templates).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Rational")]
@@ -138,40 +148,6 @@ fn refused(asset: &str, reason: &str, why: String, fix: String, details: Value) 
         d.extend(extra);
     }
     CoreError::new(CODE, why).with_details(d).with_fix(fix)
-}
-
-/// The update as the `asset.add` of `kind` it probed as, for the shared shape checks.
-fn as_add(u: &AssetUpdate, kind: AssetKind) -> AssetAdd {
-    AssetAdd {
-        id: u.id.clone(),
-        kind,
-        path: u.path.clone(),
-        fingerprint: u.fingerprint.clone(),
-        duration: u.duration,
-        video: u.video.clone(),
-        audio: u.audio.clone(),
-        image: u.image.clone(),
-        lottie: u.lottie.clone(),
-        font: u.font.clone(),
-        lut: u.lut.clone(),
-        bin: None,
-    }
-}
-
-/// `asset` with the update's file and probe fields (kind, id and bin kept).
-fn updated(asset: &Asset, u: &AssetUpdate) -> Asset {
-    Asset {
-        path: u.path.clone(),
-        fingerprint: u.fingerprint.clone(),
-        duration: u.duration,
-        video: u.video.clone(),
-        audio: u.audio.clone(),
-        image: u.image.clone(),
-        lottie: u.lottie.clone(),
-        font: u.font.clone(),
-        lut: u.lut.clone(),
-        ..asset.clone()
-    }
 }
 
 /// The slots graphics showing `id` set (as values or keyframes) that `template` lacks
@@ -396,6 +372,12 @@ fn validate(
             json!({ "kind": kind, "to": to }),
         ));
     }
+    check_file(
+        &u.location,
+        &u.fingerprint,
+        u.content_hash.as_deref(),
+        bindings,
+    )?;
     let add = as_add(u, asset.kind);
     let (_, allows) = kind_fields(asset.kind);
     let foreign: Vec<&str> = present(&add)
@@ -492,10 +474,7 @@ pub(crate) fn apply(
         .get_mut(&id)
         .ok_or_else(|| not_found("asset", &id))?;
     let before = std::mem::replace(asset, updated(asset, u));
-    let (_, allows) = kind_fields(before.kind);
-    for param in FILE.iter().chain(allows) {
-        diff.record_path_of(EntityKind::Asset, &id, None, param);
-    }
+    asset_file::record(diff, &id, before.kind);
     let mut old_pins = BTreeMap::new();
     for (key, pin) in moves {
         if let Some(held) = project.fonts.pins.get_mut(&key) {
@@ -503,23 +482,7 @@ pub(crate) fn apply(
             diff.record_path_of(EntityKind::Font, &entity(&key), None, "sha256");
         }
     }
-    Ok(vec![
-        AssetUpdate {
-            id,
-            kind: before.kind,
-            path: before.path,
-            fingerprint: before.fingerprint,
-            duration: before.duration,
-            video: before.video,
-            audio: before.audio,
-            image: before.image,
-            lottie: before.lottie,
-            font: before.font,
-            lut: before.lut,
-            pins: old_pins,
-        }
-        .into(),
-    ])
+    Ok(vec![asset_file::inverse(id, before, old_pins).into()])
 }
 
 /// Sets the asset's file parameters (the probe fields its diff records come with it; so do the
@@ -533,10 +496,7 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
         .filter(|c| c.kind == EntityKind::Font);
     f.follows.extend(moved.map(|c| c.id.clone()));
     if let Op::AssetUpdate(u) = op {
-        let probed = present(&as_add(u, u.kind));
-        for param in FILE.into_iter().chain(probed) {
-            f.touches.push((u.id.clone(), Touch::Param(param.into())));
-        }
+        f.touches.extend(asset_file::touches(u));
     }
     f
 }

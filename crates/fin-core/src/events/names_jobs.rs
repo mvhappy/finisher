@@ -55,6 +55,7 @@ pub static JOB_KINDS: NameTable = NameTable::new(
         "media.render",
         "media.encoderQuality",
         "media.previewFrames",
+        "media.hash",
     ],
 );
 

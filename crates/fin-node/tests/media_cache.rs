@@ -914,6 +914,46 @@ fn an_http_pin_holds_an_entry_against_eviction() {
     assert!(c.pin(&key, "http:bad id").is_err());
 }
 
+/// Plan arch-schema9 Task 14.1 (#302): nothing is re-keyed at schema 9. A `legacy` asset's
+/// entries (keyed by its `fp1`) and a converted asset's (by its `fp2`) live side by side and both
+/// read; once no asset names the `fp1` value nothing asks for its entries, and eviction takes
+/// them first.
+#[test]
+fn an_unreferenced_fp1_entry_is_evicted_first() {
+    let fx = Fx::new();
+    let (mut c, _) = fx.open(None);
+    let fp1 = format!("fp1:{}", "1".repeat(64));
+    let fp2 = format!("fp2:{}", "2".repeat(64));
+    let (out, old) = fx.job("j1", &input(&fp1), FILES);
+    c.commit(&out, &old, &["p1".into()]).unwrap();
+    fx.tick();
+    let (out, new) = fx.job("j2", &input(&fp2), FILES);
+    c.commit(&out, &new, &["p1".into()]).unwrap();
+    fx.tick();
+    // Both read, each under its own identity.
+    for (fp, key) in [(&fp1, &old), (&fp2, &new)] {
+        assert!(c.lookup(key).unwrap().is_some(), "{fp}");
+        let found: Vec<String> = c
+            .entries_for(fp)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.key)
+            .collect();
+        assert_eq!(found, std::slice::from_ref(key));
+        fx.tick();
+    }
+    // The asset now names `fp2` (Task 15's conversion): its reads go to the new entry only.
+    for _ in 0..3 {
+        assert!(c.lookup(&new).unwrap().is_some());
+        fx.tick();
+    }
+    let one = c.status().unwrap().bytes / 2;
+    let r = c.gc(Some(one)).unwrap();
+    assert_eq!(r.evicted, 1);
+    assert!(!present(&mut c, &old) && present(&mut c, &new));
+    assert!(c.entries_for(&fp1).unwrap().is_empty());
+}
+
 /// #548: an index row never stands over another commit's directory after a power loss. The
 /// index is SQLite WAL with `synchronous=NORMAL`: a power loss keeps a prefix of its
 /// transactions, so a lost gc delete takes the later commit's insert with it, and the adoption

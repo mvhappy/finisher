@@ -84,6 +84,32 @@ fn probe_file_is_probe_of_the_file() {
 }
 
 #[test]
+fn probe_reports_fp2_which_a_touch_keeps() {
+    // The catalog's fingerprint is `fp2` (arch D40, plan arch-schema9 Task 12): the size and
+    // samples, no mtime, so a touched file and a copy elsewhere carry the same value.
+    let t = Tree::new();
+    png(&t.dir.path().join("a.png"));
+    fs::copy(t.dir.path().join("a.png"), t.dir.path().join("copy.png")).unwrap();
+    let fp = |name: &str| {
+        t.with(name, false, |f| probe_file(f, &Throttle::default()))
+            .fingerprint
+            .unwrap()
+    };
+    let before = fp("a.png");
+    assert!(before.starts_with("fp2:"), "{before}");
+    assert_eq!(before.len(), "fp2:".len() + 64);
+    let when = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    fs::File::options()
+        .write(true)
+        .open(t.dir.path().join("a.png"))
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    assert_eq!(fp("a.png"), before);
+    assert_eq!(fp("copy.png"), before);
+}
+
+#[test]
 fn probe_through_the_safe_opener_with_probe_with() {
     let t = Tree::new();
     png(&t.dir.path().join("a.png"));

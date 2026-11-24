@@ -16,6 +16,9 @@ use fin_wasm::core::pending::RESOLVED_KEPT;
 use fin_wasm::core::session::{Session, plan_hash, state_hash};
 use serde_json::{Value, json};
 
+/// A sampled fingerprint (arch D40).
+const FP2: &str = "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f";
+
 const GENERATION: &str = r#"{"incarnation":"01jxyz","n":0}"#;
 
 fn secs(n: i64) -> Rational {
@@ -48,6 +51,9 @@ impl Server {
                 schema_version: SCHEMA_VERSION,
                 args_hash: None,
                 via: None,
+                seen_rev: None,
+                stack: None,
+                subject: None,
                 ops,
             })
             .unwrap_or_else(|e| panic!("{tx_id}: {e:?}"));
@@ -74,7 +80,14 @@ fn server() -> Server {
         tag: String::new(),
     };
     let video = VideoInfo::coded(1920, 1080, secs(30));
-    let asset = AssetAdd::media("$a", "/media/a.mov", secs(600), Some(video), None, "fp");
+    let asset = AssetAdd::media(
+        "$a",
+        fin_core::AssetLocation::project("media/a.mov"),
+        secs(600),
+        Some(video),
+        None,
+        FP2,
+    );
     s.foreign("x01", vec![asset.into()]);
     s.tag = s.store.namespace().map_or_else(
         || fin_core::ids::device_tag(s.store.project_id(), s.store.server_id(), 0),
@@ -179,6 +192,9 @@ fn predicted(p: &Project, ops: Vec<Op>) -> Project {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
     apply_tx_mode(p, &tx, &mut MemIds::after(p), ApplyMode::Client)
@@ -301,6 +317,9 @@ fn own_commit_differing_from_prediction_wins() {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![clip(&a1, "$c", 20, 3)],
         })
         .unwrap();

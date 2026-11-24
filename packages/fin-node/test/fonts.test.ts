@@ -3,6 +3,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, FontManager, type FinNodeError, testHooks } from "../index.js";
 import { type CatalogFile, catalogJson, catalogPin, FontServer, sha256, waitFor } from "./fontserver.ts";
@@ -62,7 +63,7 @@ let txs = 0;
 async function pinFonts(e: Engine, fonts: string): Promise<void> {
   const { pins } = JSON.parse(fonts) as { pins: Record<string, unknown> };
   const ops = Object.entries(pins).map(([key, pin]) => ({ op: "font.pin", key, pin }));
-  await e.commit(JSON.stringify({ txId: `pin${++txs}`, author: "a", branch: "main", baseRev: await e.head("main"), schemaVersion: 2, ops }));
+  await e.commit(JSON.stringify({ txId: `pin${++txs}`, author: "a", branch: "main", baseRev: await e.head("main"), schemaVersion: SCHEMA_VERSION, ops }));
 }
 
 const status = async (e: Engine): Promise<Status> => JSON.parse(await e.status()) as Status;
@@ -159,7 +160,7 @@ describe("font manager", () => {
     expect(failed.fix).toContain("fin fonts fetch sans");
     // An edit is never blocked by it.
     const marker = { op: "marker.add", id: "$m", timeline: "tl1", at: "1", label: "m" };
-    await engine.commit(JSON.stringify({ txId: "t1", author: "a", branch: "main", baseRev: 0, schemaVersion: 2, ops: [marker] }));
+    await engine.commit(JSON.stringify({ txId: "t1", author: "a", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [marker] }));
     server.serve("sans.ttf", bytes);
     await waitFor(async () => ((await status(engine)).fonts.failed.length === 0 && (await status(engine)).fonts.missing.length === 0 ? true : undefined), 10_000, "the retry");
     expect(server.hitsOf("sans.ttf")).toBeGreaterThanOrEqual(2);
@@ -204,7 +205,7 @@ describe("font manager", () => {
     // and its refresh (on the jobs thread) must wait, then publish last.
     const { pins } = JSON.parse(catalogPin(f).fonts) as { pins: Record<string, unknown> };
     const ops = Object.entries(pins).map(([key, pin]) => ({ op: "font.pin", key, pin }));
-    engine.fontPublishRaceForTest(JSON.stringify({ txId: "race", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }));
+    engine.fontPublishRaceForTest(JSON.stringify({ txId: "race", author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: SCHEMA_VERSION, ops }));
     await waitFor(() => (events.some((s) => s.fonts.missing.length === 1) ? true : undefined), 5_000, "the newer summary");
     await new Promise((r) => setTimeout(r, 300));
     // Without the publish lock the paused (older) summary lands after the newer one.
@@ -255,7 +256,7 @@ describe("font manager", () => {
       words: text.split(" ").map((t) => ({ text: t, start: "0", end: "0" })),
     });
     const commitOps = async (txId: string, ops: unknown[]) =>
-      engine.commit(JSON.stringify({ txId, author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }));
+      engine.commit(JSON.stringify({ txId, author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: SCHEMA_VERSION, ops }));
     const first = JSON.parse(
       await commitOps("c1", [
         { op: "track.add", id: "$k", timeline: "tl1", kind: "caption" },
@@ -285,7 +286,7 @@ describe("font manager", () => {
     useCatalog([file("sans", hooks.testFont("sans"))]);
     const { engine } = await open();
     const commitOps = async (txId: string, ops: unknown[]) =>
-      JSON.parse(await engine.commit(JSON.stringify({ txId, author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: 2, ops }))) as { bindings: Record<string, string> };
+      JSON.parse(await engine.commit(JSON.stringify({ txId, author: "a", branch: "main", baseRev: await engine.head("main"), schemaVersion: SCHEMA_VERSION, ops }))) as { bindings: Record<string, string> };
     let style = "";
     const hebrew = (track: string) => ({
       op: "item.insert", id: "$h", track, at: "0", duration: "2", mode: "overwrite", kind: "caption", style,
@@ -329,17 +330,18 @@ describe("font manager", () => {
     const { engine } = await open();
     const bytes = hooks.testFont("sans");
     const sha = sha256(bytes);
-    const path = join(tmp, "TestSans.ttf");
+    // Below the project folder, the one root an engine maps before `setRoots` (arch D40).
+    const path = join(tmp, "p", "TestSans.ttf");
     writeFileSync(path, bytes);
     const asset = {
       op: "asset.add",
       id: "$f",
       kind: "font",
-      path,
-      fingerprint: "fp-font",
+      location: { root: { kind: "project" }, path: "TestSans.ttf" },
+      fingerprint: `fp2:${"f".repeat(64)}`,
       font: { sha256: sha, size: bytes.length, format: "ttf", faces: [{ index: 0, family: "Test Sans", weight: 400, italic: false, scripts: ["Latn", "Cyrl"] }] },
     };
-    const c = JSON.parse(await engine.commit(JSON.stringify({ txId: "t1", author: "a", branch: "main", baseRev: 0, schemaVersion: 2, ops: [asset] }))) as { bindings: Record<string, string> };
+    const c = JSON.parse(await engine.commit(JSON.stringify({ txId: "t1", author: "a", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [asset] }))) as { bindings: Record<string, string> };
     const key = "Test Sans|400|normal";
     const pin = { family: "Test Sans", weight: 400, italic: false, face: 0, sha256: sha, size: bytes.length, format: "ttf", scripts: ["Latn", "Cyrl"], source: { type: "asset", asset: c.bindings.$f } };
     await pinFonts(engine, JSON.stringify({ pins: { [key]: pin }, fallback: [key] }));

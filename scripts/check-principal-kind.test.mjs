@@ -90,9 +90,9 @@ test("leaves other unions alone: no principal-kind case, other members, other na
   assert.equal(r.code, 0, r.out);
 });
 
-test("a deferred site passes at its own path only", () => {
+test("the sites once deferred for #309 are flagged at their own paths too (#613)", () => {
   const line = '      const restricted = p === undefined || p.kind === "device" || p.projects !== "*";\n';
-  assert.equal(gate(fixtureRoot({ "apps/finisherd/src/chain/resolve.ts": line })).code, 0);
+  assert.equal(gate(fixtureRoot({ "apps/finisherd/src/chain/resolve.ts": line })).code, 1);
   assert.equal(gate(fixtureRoot({ [SRC]: line })).code, 1);
 });
 

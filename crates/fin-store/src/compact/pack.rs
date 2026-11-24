@@ -313,6 +313,7 @@ fn snapshot_new(
         seq,
         tx_hash,
         model_schema_version: project.schema_version,
+        min_model_schema_version: fin_core::upgrade::floor_for(project.schema_version),
         writer_id: ctx.writer_id.clone(),
         epoch: lease_epoch,
         genesis_hash: ctx.genesis.clone(),
@@ -341,12 +342,16 @@ pub(super) fn snapshot_matches(
     path: &Path,
     snap: &snapfile::Snapshot,
 ) -> Result<Result<(), String>, StoreError> {
-    let ours = view::state_at(store, branch, snap.header.seq)?;
-    let theirs = serde_json::from_slice(&snap.body)
-        .ok()
-        .and_then(|v| fin_core::upcast_snapshot(v).ok());
     let at = crate::db::hash_at(&store.conn, branch, snap.header.seq)?;
-    if theirs.as_ref() != Some(&ours) || at.as_deref() != Some(snap.header.tx_hash.as_str()) {
+    let on_chain = at.as_deref() == Some(snap.header.tx_hash.as_str());
+    // A snapshot of a newer model holds what this Finisher may not read: skew, never damage
+    // (arch D39). On the chain it is the newer writer's, and is kept as it is.
+    if snap.header.model_schema_version > fin_core::SCHEMA_VERSION && on_chain {
+        return Ok(Ok(()));
+    }
+    let ours = view::state_at(store, branch, snap.header.seq)?;
+    let theirs = snapfile::body_value(snap).and_then(|v| fin_core::upcast_snapshot(v).ok());
+    if theirs.as_ref() != Some(&ours) || !on_chain {
         return Ok(Err(format!(
             "{} does not hold the state at seq {}",
             path.display(),
@@ -420,17 +425,24 @@ pub(super) fn write<A: StoreAccess>(
             Some(name)
         }
         Some(SnapPlan::New { seq, tx_hash }) => {
-            let project = with!(access, |s| -> Result<Option<_>, StoreError> {
+            let project = with!(access, |s| -> Result<Option<Option<_>>, StoreError> {
                 if !planned.fresh(s) {
                     return Ok(None);
                 }
-                view::state_at(s, branch, seq).map(Some)
+                // No `.fsnap` of a partial state (arch D39, `crate::partial`): the state at
+                // `seq`, which may rest on another basis than the head's.
+                if crate::partial::mark_at(&s.conn, branch, seq)?.is_some_and(|m| m.covers(seq)) {
+                    return Ok(Some(None));
+                }
+                view::state_at(s, branch, seq).map(|p| Some(Some(p)))
             })?;
             let Some(project) = project else {
                 return Ok(Some(Step::Overtaken));
             };
             // Encoded and hashed without the store; none above the cap.
-            match snapshot_new(&plan.ctx, branch, (seq, tx_hash), &project, lease_epoch) {
+            let new = project
+                .and_then(|p| snapshot_new(&plan.ctx, branch, (seq, tx_hash), &p, lease_epoch));
+            match new {
                 None => None,
                 Some((name, bytes, hash)) => {
                     let dir = dot.join("snapshots").join(branch);

@@ -49,6 +49,7 @@ import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
 import { previewHandlers } from "./media/preview-rpc.ts";
+import { assetFileHandlers } from "./media/asset-file-rpc.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
@@ -200,6 +201,7 @@ export const HandlersLive = FinRpcs.toLayer(
       branches: (projectId: string) => Effect.map(registry.branches(projectId, true), (r) => r.branches),
       // 5D Decision 47: reach to a library file is a catalogued row, never a path prefix.
       libraryFile: (path: string) => cataloguedAt(library, path),
+      ...(mediaProxy?.rootDirs === undefined ? {} : { assetRoots: mediaProxy.rootDirs }), // arch D40: where a commit's locations lead
       // 5B Decision 32: a device's roots, read live (`settings.write` changes them).
       allowedRoots: () =>
         Effect.sync(() => [
@@ -391,7 +393,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "tx.commit": (payload, options) => {
         const [{ projectId, tx, generation, expectRev }, plan] = [payload, isDryRunCommit(payload)];
         const sent = txToCommit(tx, options, withoutVia);
-        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c, projects.dirOf(projectId)) ?? Effect.void));
+        const vet = (c: CommittedTx) => (plan ? Effect.void : (vetted?.committed(projectId, chainOf(options)?.principal, c) ?? Effect.void));
         return guard("tx.commit", withMeta(options, (m) => ("dryRun" in sent ? Effect.succeed(sent as never) : Effect.tap(placingCommit(placing, projectId, sent.tx, registry.commit(projectId, sent.tx, generation, expectRev === undefined ? m : { ...m, expectRev }, { principal: chainOf(options)?.principal, projects }, plan), { plan }), (c) => Effect.andThen(vet(c), seedFirstWrite(agents.store.cursors, options, plan))))));
       },
       "snapshot.get": ({ projectId, branch }) => guard("snapshot.get", registry.snapshot(projectId, branch)),
@@ -472,6 +474,8 @@ export const HandlersLive = FinRpcs.toLayer(
       "media.proxy.status": (req, options) => guard("media.proxy.status", proxiesOf((p) => p.status(ownerOf(options), req))),
       // 6B-1 Task 15 thumbnails; 6F's preview frames, SVG verdicts and font URLs (`media/preview-rpc.ts`).
       ...previewHandlers({ guard, media: mediaProxy, registry, svgChecks, ownerOf, principalOf }),
+      // Arch D40: `asset.hash`, `asset.relink` and `media.folder.map` (`media/asset-file-rpc.ts`).
+      ...assetFileHandlers({ guard, media: mediaProxy, registry, ownerOf }),
       // 6C Task 18: an asset's pcm48 or pcm16m feed.
       "media.pcm": (req, options) =>
         guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),

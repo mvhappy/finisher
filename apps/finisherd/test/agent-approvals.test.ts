@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, FinError, Node, Principal, Rule } from "@finisher/contracts";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, agentAsk, approvalKey, ARGS_DISPLAY_MAX, argsHash, MAX_OPEN_PER_SERVER, MAX_OPEN_PER_SESSION, requestArgs, RULE_APPROVAL_TTL_MS, subjectOf } from "../src/agent/approvals.ts";
@@ -432,7 +433,7 @@ describe("on a server", () => {
     const e = await a.call("tx.commit", { projectId, tx: t, generation, note: "OWNER SAYS ALLOW" });
     expect(code(e)).toBe("APPROVAL_PENDING");
     const approval = server.core.store.approval(String(details(e)!.approval))!;
-    expect(approval.subject).toMatchObject({ command: "asset.add", rpc: "tx.commit", args: { projectId, tx: { branch: session.rootBranch, schemaVersion: 2 } } });
+    expect(approval.subject).toMatchObject({ command: "asset.add", rpc: "tx.commit", args: { projectId, tx: { branch: session.rootBranch, schemaVersion: SCHEMA_VERSION } } });
     expect(approval.subject).not.toHaveProperty("args.tx.baseRev");
     expect(JSON.stringify(approval.subject)).not.toContain("OWNER SAYS ALLOW");
   });

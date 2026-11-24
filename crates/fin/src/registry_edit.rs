@@ -1,7 +1,7 @@
 //! The composable commands' registry entries: `asset.add`, `clip.*` (4B) and the 4C edits (plan
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
-use crate::commands::edit::out::{ReprobeOutput, WriteOutput};
+use crate::commands::edit::out::{HashOutput, RelinkOutput, ReprobeOutput, WriteOutput};
 use crate::commands::item::out as i;
 use crate::commands::{asset, bin, clip, item, marker, media, timeline, track, transition};
 use crate::registry::{Command, one_of, schema_of};
@@ -263,6 +263,36 @@ pub const EDIT_COMMANDS: &[Command] = &[
             "<aN> [--deep]",
             "probe a media asset's unchanged file again and record its display size, rotation and pixel aspect (server only)",
             || schema_of::<asset::ReprobeArgs>("asset.reprobe"),
+        )
+    },
+    // Arch D40: the server hashes the file and commits `asset.hash` as its system author.
+    Command {
+        // The server commits as its own author, with no key or dry run of the caller's: a
+        // mutation (`--dry-run` and `--idem-key` refused), not a project write.
+        write: false,
+        composable: false,
+        output: output_of::<HashOutput>(),
+        ..write::<serde_json::Value>(
+            "asset.hash",
+            "asset",
+            "<aN> [--wait]",
+            "hash an asset's file whole now; --wait waits for the hash to be recorded (server only)",
+            || schema_of::<asset::HashArgs>("asset.hash"),
+        )
+    },
+    // Arch D40: the server converts a schema-8 `legacy` asset to a root (one `asset.update`).
+    Command {
+        // The server commits as its own author, with no key or dry run of the caller's: a
+        // mutation (`--dry-run` and `--idem-key` refused), not a project write.
+        write: false,
+        composable: false,
+        output: output_of::<RelinkOutput>(),
+        ..write::<serde_json::Value>(
+            "asset.relink",
+            "asset",
+            "<aN>",
+            "convert a legacy asset (a schema-8 project's path) to a root the server chooses (server only)",
+            || schema_of::<asset::RelinkArgs>("asset.relink"),
         )
     },
 ];

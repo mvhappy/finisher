@@ -12,15 +12,21 @@ use crate::error::CoreError;
 use crate::time::{Rational, frame_duration};
 
 mod asset;
+mod asset_location;
 mod caption;
+mod common_parts;
 mod fonts;
 mod item;
+mod kind_name;
 mod timeline;
+mod transition_kind;
 
 pub use asset::{
     Asset, AssetKind, AudioInfo, DisplaySize, FontFace, FontFile, ImageInfo, LottieInfo, LutInfo,
-    MAX_IMAGE_DIMENSION, Rotation, SlotSpec, VideoInfo,
+    MAX_IMAGE_DIMENSION, Rotation, SlotSpec, VideoInfo, asset_hash_missing, assets_without_hash,
+    check_content_hash, check_fingerprint_from_client,
 };
+pub use asset_location::{AssetLocation, AssetRoot, MAX_LOCATION_PATH_BYTES, check_location_path};
 pub use caption::{
     Anchor, CaptionAnimation, CaptionBlock, CaptionBox, CaptionPosition, CaptionSource,
     CaptionStyle, Stroke, Word,
@@ -30,8 +36,15 @@ pub use item::{
     AudioParams, BlendMode, Common, Crop, Effect, Fit, FrameBlend, Interp, Item, ItemBody,
     Keyframe, Mask, ParamValue, Transform,
 };
+pub use kind_name::{
+    KindName, KindNameParts, MAX_KIND_NAME_BYTES, kind_name_ok, kind_name_pattern,
+    kind_name_strict, parse_kind_name,
+};
 pub use timeline::{
     Bin, Curve, Marker, Resolution, Timeline, Track, TrackKind, Transition, TransitionKind,
+};
+pub use transition_kind::{
+    MAX_TRANSITION_PARAMS, MAX_TRANSITION_PARAMS_STRUCTURAL, TransitionKindName,
 };
 
 /// Version of the serialized model and op format. 3: stable keyframe ids (spec §5.12). 4: a
@@ -40,8 +53,15 @@ pub use timeline::{
 /// the audio effect kinds `eq`, `compressor`, `gate` and `deEsser` (sub-project 6 §8.4, plan 6C
 /// Decision 13). 7: `matte` assets (a mask's matte is an asset id), the `fit` item parameter and
 /// `CaptionStyle.animation` (sub-project 6 §4.4, plan 6D Decision 2). 8: the `asset.update` op
-/// (plan 7G Task 9, Decision 11).
-pub const SCHEMA_VERSION: u32 = 8;
+/// (plan 7G Task 9, Decision 11). 9: an asset's `location` (a root and a relative path) in
+/// place of its `path`, the sampled `fp2` fingerprint, `contentHash` and `asset.hash` (arch
+/// D40; a breaking step, arch D39), the `generator` item kind, and a transition's open `kind`
+/// name and `params` (arch D47, #314).
+pub const SCHEMA_VERSION: u32 = 9;
+
+/// The oldest model schema that reads every value this code writes (arch D39): one above the
+/// last breaking step of the upgrade tables.
+pub use crate::upgrade::MIN_READER_SCHEMA;
 
 /// The resolution of a new project's timeline, and of a pre-4C project's (owner decision,
 /// plan 4C Decision 9): vertical 1080×1920.

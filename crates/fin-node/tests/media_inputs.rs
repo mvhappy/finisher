@@ -1,5 +1,10 @@
 //! The pure parts of a media job's inputs (`src/media/inputs.rs`). The crate is a napi `cdylib`
 //! with nothing to link natively, so this includes the napi-free module, as `meta.rs` does.
+//!
+//! Schema 8's stored paths are the cases of a `legacy` location (plan arch-schema9 step 9.1: a
+//! `legacy` asset resolves exactly as its schema-8 fixture did): the helpers below hand them over
+//! as `AssetLocation::legacy` under the project folder alone. `media_inputs_roots.rs` holds the
+//! cases of the other roots.
 
 #![allow(dead_code)]
 // Tests build and inspect temporary trees by path; none is a library reader.
@@ -9,14 +14,17 @@
 mod inputs;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[path = "../src/media/roots.rs"]
+mod roots;
 
 mod tests {
 
     use super::inputs::*;
-    use fin_core::Rational;
+    use super::roots::Roots;
     use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
     use fin_core::eval::{PlanCrop, PlanTransform, SourceRef};
     use fin_core::model::BlendMode;
+    use fin_core::{AssetLocation, Rational};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;
@@ -47,6 +55,38 @@ mod tests {
             nested: None,
             children: None,
         }
+    }
+
+    /// [`super::inputs::manifest_original`] of schema 8's stored path (a `legacy` location).
+    fn manifest_original(
+        dir: &std::path::Path,
+        stored: &str,
+        fingerprint: &str,
+    ) -> (Option<fin_media::jobs::OriginalFile>, Option<String>) {
+        let roots = Roots::project_only(dir);
+        super::inputs::manifest_original(&roots, &AssetLocation::legacy(stored), fingerprint)
+    }
+
+    /// [`super::inputs::build_manifest`] with the project folder alone mapped.
+    fn build_manifest(
+        p: &fin_core::Project,
+        dir: &std::path::Path,
+        plans: &[FramePlan],
+        font_cache: Option<&std::path::Path>,
+    ) -> fin_media::jobs::RenderManifest {
+        super::inputs::build_manifest(p, &Roots::project_only(dir), plans, font_cache)
+    }
+
+    /// [`super::inputs::build_manifest_for`] with the project folder alone mapped.
+    fn build_manifest_for(
+        p: &fin_core::Project,
+        dir: &std::path::Path,
+        assets: &std::collections::BTreeSet<String>,
+        fonts: &std::collections::BTreeSet<String>,
+        font_cache: Option<&std::path::Path>,
+    ) -> fin_media::jobs::RenderManifest {
+        let roots = Roots::project_only(dir);
+        super::inputs::build_manifest_for(p, &roots, assets, fonts, font_cache)
     }
 
     fn plan(layers: Vec<Layer>) -> FramePlan {
@@ -120,7 +160,8 @@ mod tests {
         }
         let asset = |id: &str, kind: &str| -> fin_core::Asset {
             serde_json::from_value(json!({
-                "id": id, "kind": kind, "path": format!("{id}.mp4"), "fingerprint": format!("fp-{id}"),
+                "id": id, "kind": kind, "location": { "root": { "kind": "legacy" }, "path": format!("{id}.mp4") },
+                "fingerprint": format!("fp-{id}"),
                 "duration": "1", "video": { "width": 16, "height": 9, "rate": "30" }
             }))
             .unwrap()
@@ -212,8 +253,9 @@ mod tests {
         fin_core::Asset {
             id: id.into(),
             kind: fin_core::AssetKind::Font,
-            path: path.into(),
+            location: AssetLocation::legacy(path),
             fingerprint: format!("fp1:{id}"),
+            content_hash: None,
             bin: None,
             duration: None,
             video: None,

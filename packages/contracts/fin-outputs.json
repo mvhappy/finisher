@@ -879,7 +879,7 @@
           "description": "One `apply` edit's result, by its command."
         },
         "AssetAdd": {
-          "description": "`asset.add`: the probe's path, kind and length, and `placed` (a workspace file the\nserver copied into `assets/`).",
+          "description": "`asset.add`: the probe's path, kind and length, `location` (the root and path the record\nnames, schema 9, arch D40) and `placed` (a workspace file the server copied into\n`assets/`).",
           "properties": {
             "duration": {
               "anyOf": [
@@ -894,6 +894,10 @@
             },
             "kind": {
               "$ref": "#/$defs/AssetKind"
+            },
+            "location": {
+              "default": null,
+              "description": "`fin_core`'s `AssetLocation`."
             },
             "path": {
               "type": "string"
@@ -1010,6 +1014,10 @@
             },
             "kind": {
               "$ref": "#/$defs/AssetKind"
+            },
+            "location": {
+              "default": null,
+              "description": "`fin_core`'s `AssetLocation`."
             },
             "path": {
               "type": "string"
@@ -5215,13 +5223,20 @@
           "type": "string"
         },
         "TransitionSkipped": {
-          "description": "A linked cut `transition.set` skipped.",
+          "description": "A linked cut `transition.set` skipped; `reason: \"keeps\"` when its cut already has a\ntransition this build cannot replace (a pack's, or one holding params; arch D47).",
           "properties": {
             "between": {
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "track": {
               "type": "string"
@@ -5576,7 +5591,7 @@
     "asset.add": {
       "$defs": {
         "AssetAdd": {
-          "description": "`asset.add`: the probe's path, kind and length, and `placed` (a workspace file the\nserver copied into `assets/`).",
+          "description": "`asset.add`: the probe's path, kind and length, `location` (the root and path the record\nnames, schema 9, arch D40) and `placed` (a workspace file the server copied into\n`assets/`).",
           "properties": {
             "duration": {
               "anyOf": [
@@ -5591,6 +5606,10 @@
             },
             "kind": {
               "$ref": "#/$defs/AssetKind"
+            },
+            "location": {
+              "default": null,
+              "description": "`fin_core`'s `AssetLocation`."
             },
             "path": {
               "type": "string"
@@ -5798,6 +5817,59 @@
       "description": "One write command's answer: the commit, or with `--dry-run` the plan.",
       "title": "asset.add"
     },
+    "asset.hash": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin asset hash` (arch D40): `{asset, job}` (the job hashing it), `{asset, contentHash,\nunchanged: true}` when the record already holds the hash, or with `--wait` `{asset,\ncontentHash, job?}` once the server recorded it.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "contentHash": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "job": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unchanged": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "asset"
+      ],
+      "title": "asset.hash",
+      "type": "object"
+    },
     "asset.ls": {
       "$defs": {
         "AssetKind": {
@@ -5814,7 +5886,7 @@
           "type": "string"
         },
         "AssetRow": {
-          "description": "One asset: its path, bin and length.",
+          "description": "One asset: its path, `location` (the root and path the record names, schema 9, arch\nD40: `fin_core`'s `AssetLocation`), bin and length.",
           "properties": {
             "bin": {
               "type": [
@@ -5837,6 +5909,9 @@
             },
             "kind": {
               "$ref": "#/$defs/AssetKind"
+            },
+            "location": {
+              "default": null
             },
             "path": {
               "type": "string"
@@ -6079,6 +6154,79 @@
       ],
       "description": "One write command's answer: the commit, or with `--dry-run` the plan.",
       "title": "asset.move"
+    },
+    "asset.relink": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin asset relink` (arch D40): `{asset, relinked: true, location, fingerprint, rev, txId}`,\nor `{asset, unchanged: true}` for an asset that is not `legacy`.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "fingerprint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location": {
+          "default": null,
+          "description": "`fin_core`'s `AssetLocation`."
+        },
+        "relinked": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rev": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "txId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unchanged": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "asset"
+      ],
+      "title": "asset.relink",
+      "type": "object"
     },
     "asset.remove": {
       "$defs": {
@@ -6452,6 +6600,10 @@
             "kind": {
               "$ref": "#/$defs/AssetKind"
             },
+            "location": {
+              "default": null,
+              "description": "`fin_core`'s `AssetLocation`."
+            },
             "path": {
               "type": "string"
             },
@@ -6672,7 +6824,7 @@
     "batch": {
       "$defs": {
         "AssetAdd": {
-          "description": "`asset.add`: the probe's path, kind and length, and `placed` (a workspace file the\nserver copied into `assets/`).",
+          "description": "`asset.add`: the probe's path, kind and length, `location` (the root and path the record\nnames, schema 9, arch D40) and `placed` (a workspace file the server copied into\n`assets/`).",
           "properties": {
             "duration": {
               "anyOf": [
@@ -6687,6 +6839,10 @@
             },
             "kind": {
               "$ref": "#/$defs/AssetKind"
+            },
+            "location": {
+              "default": null,
+              "description": "`fin_core`'s `AssetLocation`."
             },
             "path": {
               "type": "string"
@@ -6803,6 +6959,10 @@
             },
             "kind": {
               "$ref": "#/$defs/AssetKind"
+            },
+            "location": {
+              "default": null,
+              "description": "`fin_core`'s `AssetLocation`."
             },
             "path": {
               "type": "string"
@@ -11169,13 +11329,20 @@
           "type": "string"
         },
         "TransitionSkipped": {
-          "description": "A linked cut `transition.set` skipped.",
+          "description": "A linked cut `transition.set` skipped; `reason: \"keeps\"` when its cut already has a\ntransition this build cannot replace (a pack's, or one holding params; arch D47).",
           "properties": {
             "between": {
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "track": {
               "type": "string"
@@ -34483,7 +34650,7 @@
           "type": "object"
         },
         "ReviewEntry": {
-          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
           "properties": {
             "actor": true,
             "author": {
@@ -34523,6 +34690,12 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "stack": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "status": {
               "$ref": "#/$defs/EntryStatus"
@@ -35466,7 +35639,7 @@
           "type": "object"
         },
         "ReviewEntry": {
-          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
           "properties": {
             "actor": true,
             "author": {
@@ -35506,6 +35679,12 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "stack": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "status": {
               "$ref": "#/$defs/EntryStatus"
@@ -36239,7 +36418,7 @@
           "type": "object"
         },
         "ReviewEntry": {
-          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+          "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
           "properties": {
             "actor": true,
             "author": {
@@ -36279,6 +36458,12 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "stack": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "status": {
               "$ref": "#/$defs/EntryStatus"
@@ -39709,13 +39894,20 @@
           "type": "object"
         },
         "TransitionSkipped": {
-          "description": "A linked cut `transition.set` skipped.",
+          "description": "A linked cut `transition.set` skipped; `reason: \"keeps\"` when its cut already has a\ntransition this build cannot replace (a pack's, or one holding params; arch D47).",
           "properties": {
             "between": {
               "items": {
                 "type": "string"
               },
               "type": "array"
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "track": {
               "type": "string"

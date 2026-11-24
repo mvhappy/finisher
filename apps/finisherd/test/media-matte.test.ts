@@ -11,7 +11,7 @@ import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import type { BranchView, MatteEncodeParams } from "@finisher/core-types";
+import { type BranchView, type MatteEncodeParams, SCHEMA_VERSION } from "@finisher/core-types";
 import { blake3Hex, Engine, endCredential, Journal, probe, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -64,6 +64,10 @@ beforeAll(() => {
 /** A matte's file in `assets/`: named by the BLAKE3 of its bytes (review B1). */
 const contentPath = (file: string): string => `assets/matte-${blake3Hex(readFileSync(file))}.mp4`;
 const MATTE_FILE = /^matte-[0-9a-f]{64}\.mp4$/;
+/** The linked folder at `work` the source clips are named below (arch D40), and the roots that map it. */
+const WORK_FOLDER = "01jf0000000000000000000wk1";
+const inWork = (file: string) => ({ root: { kind: "folder", id: WORK_FOLDER }, path: basename(file) });
+const rootsOf = (dir: string) => JSON.stringify({ project: dir, libraries: {}, folders: { [WORK_FOLDER]: work } });
 
 afterEach(async () => {
   for (const s of stagings.splice(0)) s.close();
@@ -137,14 +141,14 @@ async function project(serverData: string, journal = false) {
   const engine = await Engine.create(serverData, dir, "Matte", "30");
   engines.push(engine);
   const p = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
-  const op = { op: "asset.add", id: "$a1", path: media, kind: "media", fingerprint: p.fingerprint, duration: p.duration, video: p.video };
-  const added = JSON.parse(await engine.commit(JSON.stringify({ txId: "t0", author: "test", branch: "main", baseRev: 0, schemaVersion: 7, ops: [op] }))) as { bindings: Record<string, string> };
+  const op = { op: "asset.add", id: "$a1", location: inWork(media), kind: "media", fingerprint: p.fingerprint, duration: p.duration, video: p.video };
+  const added = JSON.parse(await engine.commit(JSON.stringify({ txId: "t0", author: "test", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [op] }))) as { bindings: Record<string, string> };
   const source = added.bindings.$a1!;
   const on = <A>(f: () => Promise<string | null>) => Effect.tryPromise({ try: async () => JSON.parse((await f()) ?? "null") as A, catch: toFinError });
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
-    onBranch: <A>(_: string, branch: string, f: (e: Engine, b: string) => Promise<string>) => on<A>(() => f(engine, branch)),
+    onBranch: <A>(_: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) => on<A>(() => f(engine, branch, rootsOf(dir))),
     dirOf: () => dir,
     snapshot: (_: string, branch: string) => on<{ rev: number; project: unknown; generation: { incarnation: string; n: number } }>(() => engine.snapshot(branch)),
     commit: (_: string, tx: unknown, _g?: unknown, meta?: CallMeta) => on<never>(() => engine.commit(JSON.stringify(tx), undefined, meta === undefined ? undefined : JSON.stringify(meta))),
@@ -158,8 +162,8 @@ async function project(serverData: string, journal = false) {
 async function addSource(p: { engine: Engine }, file: string, txId: string): Promise<string> {
   const pr = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video: unknown };
   const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number };
-  const op = { op: "asset.add", id: "$a", path: file, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
-  const c = JSON.parse(await p.engine.commit(JSON.stringify({ txId, author: "test", branch: "main", baseRev: head.rev, schemaVersion: 7, ops: [op] }))) as { bindings: Record<string, string> };
+  const op = { op: "asset.add", id: "$a", location: inWork(file), kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+  const c = JSON.parse(await p.engine.commit(JSON.stringify({ txId, author: "test", branch: "main", baseRev: head.rev, schemaVersion: SCHEMA_VERSION, ops: [op] }))) as { bindings: Record<string, string> };
   return c.bindings.$a!;
 }
 
@@ -176,12 +180,22 @@ async function setup(opts: { serverData?: string; journal?: boolean; commit?: (p
   return { p, t, serverData, encode };
 }
 
-const mattes = async (p: { engine: Engine }) => Object.values((JSON.parse(await p.engine.snapshot("main")) as Snapshot).project.assets).filter((a) => a.kind === "matte");
+interface SnapshotAsset {
+  readonly kind: string;
+  readonly location: { readonly root: { readonly kind: string }; readonly path: string };
+  readonly fingerprint?: string;
+  readonly video?: { width: number; height: number };
+  readonly duration?: string;
+}
 
 interface Snapshot {
   readonly rev: number;
-  readonly project: { readonly assets: Record<string, { kind: string; path: string; video?: { width: number; height: number }; duration?: string }> };
+  readonly project: { readonly assets: Record<string, SnapshotAsset> };
 }
+
+/** The matte assets of `assets`, each with its location's path (below the project folder) as `path`. */
+const matteAssets = (assets: Record<string, SnapshotAsset>) => Object.values(assets).filter((a) => a.kind === "matte").map((a) => ({ ...a, path: a.location.path }));
+const mattes = async (p: { engine: Engine }) => matteAssets((JSON.parse(await p.engine.snapshot("main")) as Snapshot).project.assets);
 
 describe("the job", () => {
   test("matte_encode_commits_asset", async () => {
@@ -194,7 +208,7 @@ describe("the job", () => {
     const snap = JSON.parse(await p.engine.snapshot("main")) as Snapshot;
     expect(snap.rev).toBe(r.rev);
     const a = snap.project.assets[r.asset as string]!;
-    expect(a).toMatchObject({ kind: "matte", path: r.path, video: { width: 160, height: 90 } });
+    expect(a).toMatchObject({ kind: "matte", location: { root: { kind: "project" }, path: r.path }, video: { width: 160, height: 90 } });
     expect(a.duration).toBeDefined();
     // The staging is gone once copied; only the asset's own file is in assets/.
     expect(readdirSync(join(serverData, "media", "mattes"))).toEqual([]);
@@ -310,7 +324,7 @@ describe("the job", () => {
     expect(late).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txw1", rev: a!.rev } });
     expect(t.engine.list({}).jobs.length, "no producer, no matte job").toBe(jobs);
 
-    const on = async (b: string) => Object.values((JSON.parse(await p.engine.snapshot(b)) as Snapshot).project.assets).filter((x) => x.kind === "matte");
+    const on = async (b: string) => matteAssets((JSON.parse(await p.engine.snapshot(b)) as Snapshot).project.assets);
     const all = [...(await on("main")), ...(await on(feature))];
     expect(all, "one matte per txId").toHaveLength(4);
     expect(matteFiles(p).sort(), "no orphan").toEqual([...new Set(all.map((x) => x.path.slice("assets/".length)))].sort());
@@ -496,22 +510,23 @@ describe("onSucceeded", () => {
 
   describe("a failed commit removes no file, which a record may name (#388)", () => {
     const protectedMain = () => host(caller(U(3), { denyBranches: ["main"] }));
-    /** Adds the placed file to `p` as a media asset whose stored path is `spell(file)`. */
-    const nameIt = async (p: Project, spell: (file: string) => string): Promise<void> => {
+    /**
+     * Adds the placed file to `p` as a media asset. Schema 9 (arch D40) names it one way only, by
+     * its project location (schema 8's absolute and `./` spellings are a client's no more).
+     */
+    const nameIt = async (p: Project): Promise<void> => {
       const file = join(p.dir, "assets", matteFiles(p)[0]!);
       const pr = JSON.parse(await probe(file)) as { fingerprint: string; duration: string; video: unknown };
-      const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number };
-      const op = { op: "asset.add", id: "$b", path: spell(file), kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
-      await p.engine.commit(JSON.stringify({ txId: "named", author: "test", branch: "main", baseRev: head.rev, schemaVersion: 7, ops: [op] }));
+      const head = JSON.parse(await p.engine.snapshot("main")) as { rev: number; project: { schemaVersion: number } };
+      const location = { root: { kind: "project" }, path: `assets/${basename(file)}` };
+      const op = { op: "asset.add", id: "$b", location, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video };
+      await p.engine.commit(JSON.stringify({ txId: "named", author: "test", branch: "main", baseRev: head.rev, schemaVersion: head.project.schemaVersion, ops: [op] }));
     };
 
-    test.each([
-      ["an absolute path", (f: string) => f],
-      ["a ./ path", (f: string) => `./assets/${basename(f)}`],
-    ])("a file an asset names by %s is kept", async (_, spell) => {
+    test("a file an asset names is kept", async () => {
       const p = await project(mkdtempSync(join(work, "sd-")));
       // Another write names the placed file, then this job's commit fails.
-      const commit: Project["registry"]["commit"] = () => Effect.promise(() => nameIt(p, spell)).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
+      const commit: Project["registry"]["commit"] = () => Effect.promise(() => nameIt(p)).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
       const { file, run } = await hook({ txId: "txn1", p, projects: { commit } });
       expect((await run()).error?.code).toBe("CONFLICT");
       expect(existsSync(file), "an asset names the file").toBe(true);
@@ -522,7 +537,7 @@ describe("onSucceeded", () => {
       // Named, then undone, then this job's commit fails: no head names it, the log does.
       const commit: Project["registry"]["commit"] = () =>
         Effect.promise(async () => {
-          await nameIt(p, (f) => f);
+          await nameIt(p);
           await p.engine.undo(JSON.stringify({ txId: "un", author: "test", branch: "main" }));
         }).pipe(Effect.andThen(Effect.fail(finError("CONFLICT", "the head moved"))));
       const { file, run } = await hook({ txId: "txh9", p, projects: { commit } });
@@ -610,9 +625,9 @@ describe("onSucceeded", () => {
   }, 120_000);
 
   test("an attempt whose commit answers another attempt's record keeps its own file for the sweep (review B1, #388)", async () => {
-    const other = { tx: { txId: "txe1", ops: [{ op: "asset.add", kind: "matte", path: "assets/matte-" + "0".repeat(64) + ".mp4" }] }, rev: 9, diff: { changes: [{ kind: "asset", change: "added", id: "aOther" }] } };
+    const other = { tx: { txId: "txe1", ops: [{ op: "asset.add", kind: "matte", location: { root: { kind: "project" }, path: "assets/matte-" + "0".repeat(64) + ".mp4" } }] }, rev: 9, diff: { changes: [{ kind: "asset", change: "added", id: "aOther" }] } };
     const { p, file, run } = await hook({ txId: "txe1", projects: { commit: () => Effect.succeed(other as never) } });
-    expect((await run()).value).toMatchObject({ asset: "aOther", rev: 9, path: other.tx.ops[0]!.path, txId: "txe1" });
+    expect((await run()).value).toMatchObject({ asset: "aOther", rev: 9, path: other.tx.ops[0]!.location.path, txId: "txe1" });
     expect(existsSync(file), "this attempt's file stays for the sweep (#388)").toBe(true);
   }, 120_000);
 
@@ -741,9 +756,11 @@ describe("a restart replays the matte hooks on a fresh server (review re-check 2
     const sd = mkdtempSync(join(work, "sd-"));
     const first = await registryOf(sd);
     const { projectId } = await run(first.r.create(join(sd, "p"), "Matte", "30"));
+    // The source inside the project folder: a registry without the server's roots maps that alone.
+    copyFileSync(media, join(sd, "p", "clip.mp4"));
     const pr = JSON.parse(await probe(media)) as { fingerprint: string; duration: string; video: unknown };
     const head = (await run(first.r.snapshot(projectId, "main"))) as { rev: number; project: { schemaVersion: number } };
-    const added = await run(first.r.commit(projectId, { txId: "t0", author: "test", branch: "main", baseRev: head.rev, schemaVersion: head.project.schemaVersion, ops: [{ op: "asset.add", id: "$a1", path: media, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video }] }));
+    const added = await run(first.r.commit(projectId, { txId: "t0", author: "test", branch: "main", baseRev: head.rev, schemaVersion: head.project.schemaVersion, ops: [{ op: "asset.add", id: "$a1", location: { root: { kind: "project" }, path: "clip.mp4" }, kind: "media", fingerprint: pr.fingerprint, duration: pr.duration, video: pr.video }] }));
     const source = added.diff.changes.find((c) => c.kind === "asset")!.id;
     let engine: TestEngine | undefined;
     let crashed: Promise<void> | undefined;
@@ -762,7 +779,7 @@ describe("a restart replays the matte hooks on a fresh server (review re-check 2
     const snap = (await run(second.r.snapshot(projectId, "main"))) as Snapshot;
     const dir = second.r.dirOf(projectId)!;
     const files = existsSync(join(dir, "assets")) ? readdirSync(join(dir, "assets")).filter((n) => MATTE_FILE.test(n)) : [];
-    const result = { done, mattes: Object.values(snap.project.assets).filter((a) => a.kind === "matte"), files, rev: snap.rev };
+    const result = { done, mattes: matteAssets(snap.project.assets), files, rev: snap.rev };
     await second.close();
     return result;
   }

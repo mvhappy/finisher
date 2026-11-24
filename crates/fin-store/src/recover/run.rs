@@ -26,6 +26,7 @@ use crate::StoreError;
 use crate::branch::create::{At, BranchCreate, plan_create_with};
 use crate::branch::lineage;
 use crate::db::Counters;
+use crate::partial::{Mark, earliest};
 use crate::write::WriteCtx;
 
 /// Problem reasons besides the rebase ones.
@@ -263,6 +264,14 @@ impl<'a, 'c, 'w> Runner<'a, 'c, 'w> {
             .rows
             .iter()
             .any(|&i| rows[i].record.as_ref().is_some_and(|r| forest.in_place(r)));
+        if needs_branch
+            && let Some((at_branch, at)) = &start.at
+            && let Some(first) = rows[group.rows[0]].record.as_ref()
+            && let Some(c) = partial_fork(self.conn, at_branch, *at, &first.tx_id)?
+        {
+            self.fail(g, c);
+            return Ok(());
+        }
         let fork_ids = entity_ids(&start.state);
         let mut state = start.state.clone();
         let mut remap = start.remap.clone();
@@ -392,6 +401,31 @@ impl<'a, 'c, 'w> Runner<'a, 'c, 'w> {
         }
         Ok(())
     }
+}
+
+/// `NEWER_FORMAT` `{class: "additive"}` (against `tx_id`) when a branch cannot be made from
+/// `branch` at `seq` (arch D39, `crate::partial`): its `branch` record goes on `branch`'s log,
+/// refused while that head is partial, and a fork state that is partial makes a read-only
+/// branch, refusing the copies. A problem of the group, not of the whole recovery.
+fn partial_fork(
+    conn: &Connection,
+    branch: &str,
+    seq: u64,
+    tx_id: &str,
+) -> Result<Option<Conflict>, StoreError> {
+    let head = crate::db::latest_rev(conn, branch)?.unwrap_or(seq);
+    let mark_at = |at: u64| -> Result<Option<Mark>, StoreError> {
+        Ok(crate::partial::mark_at(conn, branch, at)?.filter(|m| m.covers(at)))
+    };
+    let at_fork = if seq == head { None } else { mark_at(seq)? };
+    let Some(mark) = earliest(mark_at(head)?, at_fork) else {
+        return Ok(None);
+    };
+    let e = CoreError::from(mark.refusal(branch));
+    let mut c = Conflict::new(tx_id, 0, e.code, None);
+    c.fix = e.fix.unwrap_or_default();
+    c.details = Some(Box::new(e.details));
+    Ok(Some(c))
 }
 
 /// The groups a write takes for `selected`: those groups and the groups forking from them

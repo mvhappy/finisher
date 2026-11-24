@@ -3,6 +3,7 @@
 import { closeSync, linkSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { blake3Hex, commitJobOutput, Engine, type FinNodeError } from "../index.js";
 
@@ -22,11 +23,21 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+/** The linked folder at `tmp` the files outside the project are named below (arch D40). */
+const TMP_FOLDER = "01jf0000000000000000000tmp";
+/** The `Roots` JSON of the project every test here opens (`join(tmp, "p")`): `TMP_FOLDER` and `folders`. */
+const roots = (folders: Record<string, string> = {}) => JSON.stringify({ project: join(tmp, "p"), libraries: {}, folders: { [TMP_FOLDER]: tmp, ...folders } });
+/** `path` below the project folder, or below the linked folder `id`. */
+const inProject = (path: string) => ({ root: { kind: "project" }, path });
+const inFolder = (id: string, path: string) => ({ root: { kind: "folder", id }, path });
+
 const tx = (txId: string, baseRev: number, ops: unknown[]) =>
-  JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+  JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const video = { width: 160, height: 90, rate: "30" };
-const addAsset = (id: string, path: string) => ({ op: "asset.add", id, path, duration: "10", video, fingerprint: `fp-${id.slice(1)}` });
+/** A made-up `fp2` fingerprint, `seed`'s BLAKE3: no file's. */
+const fakeFp2 = (seed: string) => `fp2:${blake3Hex(Buffer.from(seed))}`;
+const addAsset = (id: string, location: unknown) => ({ op: "asset.add", id, location, duration: "10", video, fingerprint: fakeFp2(id.slice(1)) });
 const clip = (id: string, asset: string, at: string) => ({ op: "clip.insert", id, track: "t1", at, asset, sourceIn: "0", duration: "5" });
 
 async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
@@ -38,13 +49,12 @@ async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
   throw new Error("expected a rejection");
 }
 
-/** The fast fingerprint of a file under 192 KiB: BLAKE3 of its size, mtime and bytes. */
+/** The fast fingerprint (`fp2`) of a file under 192 KiB: BLAKE3 of its size and bytes. */
 function fastFingerprint(path: string): string {
   const bytes = readFileSync(path);
-  const head = Buffer.alloc(16);
+  const head = Buffer.alloc(8);
   head.writeBigUInt64LE(BigInt(bytes.length), 0);
-  head.writeBigInt64LE(statSync(path, { bigint: true }).mtimeNs, 8);
-  return `fp1:${blake3Hex(Buffer.concat([head, bytes]))}`;
+  return `fp2:${blake3Hex(Buffer.concat([head, bytes]))}`;
 }
 
 interface Manifest {
@@ -53,7 +63,7 @@ interface Manifest {
   fonts: { cache?: string; files: unknown[] };
 }
 
-/** A project: a1 (a file outside the project, with its fingerprint) at 0–5 s, a2 (no file) at 5–10 s, a3 (a file, never used), a4 (a relative path). */
+/** A project: a1 (a file outside the project, below `TMP_FOLDER`, with its fingerprint) at 0–5 s, a2 (no file) at 5–10 s, a3 (a file, never used), a4 (below the project folder). */
 /** `id`: the ids the commit minted, by placeholder (`$a1` → `a1_<tag>`, spec 4 §4.9.1). */
 async function project(): Promise<{ e: Engine; dir: string; a1: string; inDir: string; id: Record<string, string> }> {
   const dir = join(tmp, "p");
@@ -65,11 +75,11 @@ async function project(): Promise<{ e: Engine; dir: string; a1: string; inDir: s
   writeFileSync(join(dir, "assets", "rel.mp4"), "relative");
   const committed = await e.commit(
     tx("t1", 0, [
-      // An absolute original is granted only with its own fingerprint (6E Task 7b re-check).
-      { ...addAsset("$a1", a1), fingerprint: fastFingerprint(a1) },
-      addAsset("$a2", join(tmp, "missing.mp4")),
-      addAsset("$a3", join(tmp, "a3.mp4")),
-      addAsset("$a4", "assets/rel.mp4"),
+      // An original below a linked folder is granted only with its own fingerprint (6E Task 7b re-check, arch D40).
+      { ...addAsset("$a1", inFolder(TMP_FOLDER, "a1.mp4")), fingerprint: fastFingerprint(a1) },
+      addAsset("$a2", inFolder(TMP_FOLDER, "missing.mp4")),
+      addAsset("$a3", inFolder(TMP_FOLDER, "a3.mp4")),
+      addAsset("$a4", inProject("assets/rel.mp4")),
       clip("$c1", "$a1", "0"),
       clip("$c2", "$a2", "5"),
     ]),
@@ -85,7 +95,7 @@ const prepared = (json: string) => JSON.parse(json) as { rev: number; planSample
 describe("prepareMediaJob", () => {
   test("the manifest lists the assets the plans reference and nothing else", async () => {
     const { e, inDir, a1, id } = await project();
-    const first = prepared(await e.prepareMediaJob("main", "tl1", ["1"], inDir, { fontCache: join(tmp, "sd", "fonts") }));
+    const first = prepared(await e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir, { fontCache: join(tmp, "sd", "fonts") }));
     expect(first.rev).toBe(1);
     // The files the worker opens (plan 7C Task 7): the referenced assets' originals.
     expect(first.sources).toEqual([a1]);
@@ -95,7 +105,7 @@ describe("prepareMediaJob", () => {
     expect(manifest.assets[0]).toMatchObject({ kind: "media", fingerprint: fastFingerprint(a1), original: { path: a1, size: 12 } });
     expect(manifest.fonts).toEqual({ cache: join(tmp, "sd", "fonts"), files: [] });
     // Both clips: the file that is not there is `null`, not an error.
-    const both = prepared(await e.prepareMediaJob("main", "tl1", ["1", "6"], inDir));
+    const both = prepared(await e.prepareMediaJob(roots(), "main", "tl1", ["1", "6"], inDir));
     // A missing original has no path to grant.
     expect(both.sources).toEqual([a1]);
     manifest = read<Manifest>(inDir, "manifest.json");
@@ -112,7 +122,7 @@ describe("prepareMediaJob", () => {
   test("a relative stored path is read from the project folder", async () => {
     const { e, dir, inDir, id } = await project();
     await e.commit(tx("t2", 1, [clip("$c3", id.$a4!, "10")]));
-    await e.prepareMediaJob("main", "tl1", ["11"], inDir);
+    await e.prepareMediaJob(roots(), "main", "tl1", ["11"], inDir);
     const manifest = read<Manifest>(inDir, "manifest.json");
     expect(manifest.assets.map((a) => [a.asset, a.original?.path, a.original?.size])).toEqual([[id.$a4, join(dir, "assets", "rel.mp4"), 8]]);
   });
@@ -120,7 +130,7 @@ describe("prepareMediaJob", () => {
   test("plan samples equal the plan evalFrame answers", async () => {
     const { e, inDir } = await project();
     const at = ["0", "7/2", "6", "19/2"];
-    const { planSamples } = prepared(await e.prepareMediaJob("main", "tl1", at, inDir));
+    const { planSamples } = prepared(await e.prepareMediaJob(roots(), "main", "tl1", at, inDir));
     expect(planSamples.map((s) => s.at)).toEqual(at);
     for (const s of planSamples) {
       const plan = await e.evalFrame("main", "tl1", s.at);
@@ -131,7 +141,7 @@ describe("prepareMediaJob", () => {
 
   test("the snapshot is the engine's state and round-trips", async () => {
     const { e, inDir } = await project();
-    const { rev } = prepared(await e.prepareMediaJob("main", "tl1", ["1"], inDir));
+    const { rev } = prepared(await e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir));
     const snap = read<{ branch: string; rev: number; project: unknown }>(inDir, "snapshot.json");
     const engineState = JSON.parse(await e.snapshot("main")) as { rev: number; project: unknown };
     expect(snap).toEqual({ branch: "main", rev, project: engineState.project });
@@ -141,14 +151,14 @@ describe("prepareMediaJob", () => {
   test("params.json is the job's params with the samples filled in", async () => {
     const { e, inDir } = await project();
     const params = { timeline: "tl1", at: ["1", "6"], size: { width: 64, height: 36 }, outName: "look", projectId: e.projectId, branch: "main", rev: 1 };
-    const { planSamples } = prepared(await e.prepareMediaJob("main", "tl1", params.at, inDir, { paramsJson: JSON.stringify(params) }));
+    const { planSamples } = prepared(await e.prepareMediaJob(roots(), "main", "tl1", params.at, inDir, { paramsJson: JSON.stringify(params) }));
     expect(read(inDir, "params.json")).toEqual({ ...params, planSamples });
     expect(readdirSync(inDir).sort()).toEqual(["manifest.json", "params.json", "snapshot.json"]);
   });
 
   test("a time past the end is an empty frame", async () => {
     const { e, inDir } = await project();
-    const { planSamples } = prepared(await e.prepareMediaJob("main", "tl1", ["99"], inDir));
+    const { planSamples } = prepared(await e.prepareMediaJob(roots(), "main", "tl1", ["99"], inDir));
     expect(JSON.parse(await e.evalFrame("main", "tl1", "99")).layers).toEqual([]);
     expect(planSamples).toHaveLength(1);
     expect(read<Manifest>(inDir, "manifest.json").assets).toEqual([]);
@@ -157,15 +167,15 @@ describe("prepareMediaJob", () => {
   test("a failure writes nothing", async () => {
     const { e, inDir } = await project();
     // (`evalFrame` past the timeline's end is an empty plan, not an error.)
-    expect((await rejection(e.prepareMediaJob("main", "tl9", ["1"], inDir))).code).toBe("NOT_FOUND");
-    expect((await rejection(e.prepareMediaJob("main", "tl1", ["soon"], inDir))).code).toBe("INVALID_TIME");
-    expect((await rejection(e.prepareMediaJob("nope", "tl1", ["1"], inDir))).code).toBe("BRANCH_NOT_FOUND");
+    expect((await rejection(e.prepareMediaJob(roots(), "main", "tl9", ["1"], inDir))).code).toBe("NOT_FOUND");
+    expect((await rejection(e.prepareMediaJob(roots(), "main", "tl1", ["soon"], inDir))).code).toBe("INVALID_TIME");
+    expect((await rejection(e.prepareMediaJob(roots(), "nope", "tl1", ["1"], inDir))).code).toBe("BRANCH_NOT_FOUND");
     const bad = JSON.stringify({ timeline: "tl1", at: ["1"], outName: "../x" });
-    expect((await rejection(e.prepareMediaJob("main", "tl1", ["1"], inDir, { paramsJson: bad }))).code).toBe("JOB_PARAMS_INVALID");
-    expect((await rejection(e.prepareMediaJob("main", "tl1", ["1"], inDir, { paramsJson: "{" }))).code).toBe("JOB_PARAMS_INVALID");
+    expect((await rejection(e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir, { paramsJson: bad }))).code).toBe("JOB_PARAMS_INVALID");
+    expect((await rejection(e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir, { paramsJson: "{" }))).code).toBe("JOB_PARAMS_INVALID");
     expect(readdirSync(inDir)).toEqual([]);
     // The directory must exist: a write failure is `SHM_REFUSED`, naming the file.
-    const e2 = await rejection(e.prepareMediaJob("main", "tl1", ["1"], join(tmp, "nowhere")));
+    const e2 = await rejection(e.prepareMediaJob(roots(), "main", "tl1", ["1"], join(tmp, "nowhere")));
     expect([e2.code, (e2.details as { reason: string }).reason]).toEqual(["SHM_REFUSED", "missing"]);
   });
 
@@ -174,11 +184,11 @@ describe("prepareMediaJob", () => {
     const { e, inDir } = await project();
     await e.commit(tx("t2", 1, [{ op: "timeline.set", timeline: "tl1", path: "resolution", value: [8200, 64] }]));
     const params = { timeline: "tl1", at: ["1"], outName: "look", projectId: e.projectId, branch: "main", rev: 2 };
-    const err = await rejection(e.prepareMediaJob("main", "tl1", ["1"], inDir, { paramsJson: JSON.stringify(params) }));
+    const err = await rejection(e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir, { paramsJson: JSON.stringify(params) }));
     expect([err.code, (err.details as { field: string }).field]).toEqual(["JOB_PARAMS_INVALID", "size"]);
     expect(readdirSync(inDir)).toEqual([]);
     const sized = { ...params, size: { width: 640, height: 8 } };
-    await e.prepareMediaJob("main", "tl1", ["1"], inDir, { paramsJson: JSON.stringify(sized) });
+    await e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir, { paramsJson: JSON.stringify(sized) });
     expect(readdirSync(inDir).sort()).toEqual(["manifest.json", "params.json", "snapshot.json"]);
   });
 
@@ -190,21 +200,21 @@ describe("prepareMediaJob", () => {
     mkdirSync(job);
     mkdirSync(elsewhere);
     symlinkSync(elsewhere, join(job, "in"));
-    const err = await rejection(e.prepareMediaJob("main", "tl1", ["1"], join(job, "in")));
+    const err = await rejection(e.prepareMediaJob(roots(), "main", "tl1", ["1"], join(job, "in")));
     expect([err.code, (err.details as { reason: string }).reason]).toEqual(["SHM_REFUSED", "link"]);
     expect(readdirSync(elsewhere)).toEqual([]);
   });
 
   test("a second prepare replaces the files; a planted link is replaced, not followed", async () => {
     const { e, inDir } = await project();
-    await e.prepareMediaJob("main", "tl1", ["1"], inDir);
+    await e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir);
     if (process.platform !== "win32") {
       const outside = join(tmp, "outside.json");
       writeFileSync(outside, "keep");
       rmSync(join(inDir, "manifest.json"));
       symlinkSync(outside, join(inDir, "manifest.json"));
       writeFileSync(join(inDir, "snapshot.json.tmp"), "junk");
-      await e.prepareMediaJob("main", "tl1", ["1"], inDir);
+      await e.prepareMediaJob(roots(), "main", "tl1", ["1"], inDir);
       expect(readFileSync(outside, "utf8")).toBe("keep");
     }
     expect(read<Manifest>(inDir, "manifest.json").version).toBe(1);
@@ -229,13 +239,15 @@ describe("which originals a worker is granted", () => {
     symlinkSync(outside, join(dir, "linked"));
     symlinkSync(secret, join(dir, "assets", "leaf.mp4"));
     const audio = { sampleRate: 48000, channels: 2 };
-    const add = (id: string, path: string, fingerprint: string) => ({ ...addAsset(id, path), audio, fingerprint });
+    const add = (id: string, location: unknown, fingerprint: string) => ({ ...addAsset(id, location), audio, fingerprint });
+    // The folder outside the project, linked (arch D40): what is read below it is checked by content.
+    const OUTSIDE = "01jf0000000000000000000xyz";
     const committed = await e.commit(
       tx("t1", 0, [
-        add("$a1", "linked/id_rsa", "fp-a1"),
-        add("$a2", "assets/leaf.mp4", "fp-a2"),
-        add("$a3", secret, "fp1:0000"),
-        add("$a4", clipFile, fastFingerprint(clipFile)),
+        add("$a1", inProject("linked/id_rsa"), fakeFp2("a1")),
+        add("$a2", inProject("assets/leaf.mp4"), fakeFp2("a2")),
+        add("$a3", inFolder(OUTSIDE, "id_rsa"), fakeFp2("a3")),
+        add("$a4", inFolder(OUTSIDE, "clip.mp4"), fastFingerprint(clipFile)),
         clip("$c1", "$a1", "0"),
         clip("$c2", "$a2", "5"),
         clip("$c3", "$a3", "10"),
@@ -255,15 +267,15 @@ describe("which originals a worker is granted", () => {
       [id.$a4!, clipFile, undefined],
     ] as const;
     const verdicts = () => read<Manifest>(inDir, "manifest.json").assets.map((a) => [a.asset, a.original?.path ?? null, a.refused]);
-    const look = prepared(await e.prepareMediaJob("main", "tl1", ["1", "6", "11", "16"], inDir));
+    const look = prepared(await e.prepareMediaJob(roots({ [OUTSIDE]: outside }), "main", "tl1", ["1", "6", "11", "16"], inDir));
     expect(look.sources).toEqual([clipFile]);
     expect(verdicts()).toEqual(want);
-    const listen = prepared(await e.prepareListenJob("main", "tl1", "0", "20", inDir));
+    const listen = prepared(await e.prepareListenJob(roots({ [OUTSIDE]: outside }), "main", "tl1", "0", "20", inDir));
     expect(listen.sources).toEqual([clipFile]);
     expect(verdicts()).toEqual(want);
     // Thumbs, proxy, pcm, waveform and probeDeep all prepare through `prepareAssetJob`.
     for (const [id, path, refused] of want) {
-      const r = JSON.parse(await e.prepareAssetJob("main", id, inDir)) as { sources: string[] };
+      const r = JSON.parse(await e.prepareAssetJob(roots({ [OUTSIDE]: outside }), "main", id, inDir)) as { sources: string[] };
       expect(r.sources).toEqual(path === null ? [] : [path]);
       expect(verdicts()).toEqual([[id, path, refused]]);
     }

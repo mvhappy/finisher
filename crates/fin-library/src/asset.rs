@@ -45,13 +45,23 @@ pub fn refusal(e: &OpenError) -> Option<CoreError> {
 
 /// The probe of `file`, opened only through [`FileRef::open`] (`open_for_read`).
 pub fn probe_asset(file: &FileRef<'_>) -> Result<Probe, CoreError> {
-    probe_asset_svg(file, None)
+    probe_opened(file, None, None)
 }
 
-/// [`probe_asset`] that copies an SVG's bytes to `stage` (`fin_probe::probe_with_svg`).
+/// `asset.probe`'s [`probe_asset`]: it copies an SVG's bytes to `stage` and hashes a file of at
+/// most `fin_probe::CONTENT_HASH_MAX_BYTES` (`contentHash`, arch D40), through the one handle
+/// (`fin_probe::probe_with_svg`).
 pub fn probe_asset_svg(
     file: &FileRef<'_>,
     stage: fin_probe::svg::Stage<'_>,
+) -> Result<Probe, CoreError> {
+    probe_opened(file, stage, Some(fin_probe::CONTENT_HASH_MAX_BYTES))
+}
+
+fn probe_opened(
+    file: &FileRef<'_>,
+    stage: fin_probe::svg::Stage<'_>,
+    hash_max: Option<u64>,
 ) -> Result<Probe, CoreError> {
     let refused: Cell<Option<CoreError>> = Cell::new(None);
     let probed = fin_probe::probe_with_svg(
@@ -65,6 +75,7 @@ pub fn probe_asset_svg(
             }
         },
         stage,
+        hash_max,
     );
     match refused.take() {
         Some(e) => Err(e),

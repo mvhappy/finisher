@@ -51,4 +51,9 @@ export const MEDIA_SCOPES: { readonly [T in MediaTag]: RuleOf<T> } = {
   "media.matte.encode": { scopes: ["project.write", "jobs.submit"], resolve: BRANCH, writes: ["branch"] },
   // 6F Task 10: a verdict read; a miss starts the server's own check.
   "media.svgVerdict": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
+  // Arch D40 (plan arch-schema9 Task 7): mapping a linked folder is the owner's, gated as
+  // `library.add` is (human-only, the console's challenge code; the root checked against a
+  // device's roots). A linked folder grants nothing, but it relinks every asset under it, so
+  // the handler is given the canonical folder that was checked (`folderRoot`), never the path.
+  "media.folder.map": { scopes: ["library.admin"], resolve: ["folderRoot"] },
 };

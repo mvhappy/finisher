@@ -4,7 +4,9 @@
 //! `caption::out`). `batch` and `apply` answer [`StepsOutput`]: `resolved` lists each step's
 //! part under its command name ([`BatchLine`], [`ApplyEdit`]), and a caption's font pins go on
 //! the document. A step's part is `null` when a retry could neither plan it nor find the op it
-//! made (`echo.rs`). `asset reprobe`, which the server commits, answers [`ReprobeOutput`].
+//! made (`echo.rs`). `asset reprobe`, which the server commits, answers [`ReprobeOutput`];
+//! `asset hash` and `asset relink` (arch D40), which the server commits as its system author,
+//! answer [`HashOutput`] and [`RelinkOutput`].
 
 use std::collections::BTreeMap;
 
@@ -251,4 +253,40 @@ reprobe! {
     ReprobePlanned {
         pub dry_run: bool,
     }
+}
+
+/// `fin asset hash` (arch D40): `{asset, job}` (the job hashing it), `{asset, contentHash,
+/// unchanged: true}` when the record already holds the hash, or with `--wait` `{asset,
+/// contentHash, job?}` once the server recorded it.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HashOutput {
+    pub asset: String,
+    #[serde(default)]
+    pub content_hash: Option<String>,
+    #[serde(default)]
+    pub unchanged: Option<bool>,
+    #[serde(default)]
+    pub job: Option<String>,
+}
+
+/// `fin asset relink` (arch D40): `{asset, relinked: true, location, fingerprint, rev, txId}`,
+/// or `{asset, unchanged: true}` for an asset that is not `legacy`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelinkOutput {
+    pub asset: String,
+    #[serde(default)]
+    pub relinked: Option<bool>,
+    #[serde(default)]
+    pub unchanged: Option<bool>,
+    /// `fin_core`'s `AssetLocation`.
+    #[serde(default)]
+    pub location: Option<Value>,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub rev: Option<u64>,
+    #[serde(default)]
+    pub tx_id: Option<String>,
 }

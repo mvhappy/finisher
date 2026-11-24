@@ -25,6 +25,9 @@ fn tx(id: &str, author: &str, branch: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -33,7 +36,7 @@ fn asset(id: &str) -> Op {
     let secs = Rational::from_int;
     fin_core::AssetAdd::media(
         id,
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         secs(60),
         Some(VideoInfo {
             width: 1920,
@@ -44,7 +47,7 @@ fn asset(id: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -228,6 +231,7 @@ fn an_undo_key_is_bound_to_its_author() {
     let req = |author: &str| HistoryReq {
         tx_id: "u1".into(),
         author: author.into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run: false,
         args_hash: None,
@@ -359,6 +363,7 @@ fn another_authors_key_of_another_kind_names_the_author_first() {
         p.s.undo(HistoryReq {
             tx_id: "k1".into(),
             author: "bob".into(),
+            stack: None,
             branch: MAIN.into(),
             dry_run: false,
             args_hash: None,

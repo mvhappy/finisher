@@ -22,14 +22,14 @@ fn asset(placeholder: &str) -> Op {
         rotation: None,
         pixel_aspect: None,
     };
-    let path = format!("/media/{placeholder}.mov");
+    let path = format!("media/{}.mov", placeholder.trim_start_matches('$'));
     fin_core::AssetAdd::media(
         placeholder,
-        &path,
+        fin_core::AssetLocation::project(path),
         Rational::from_int(60),
         Some(video),
         None,
-        "fp",
+        format!("fp2:{}", "0".repeat(64)),
     )
     .into()
 }

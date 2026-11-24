@@ -96,6 +96,18 @@ fn commits(s: &mut Store, n: usize) {
 
 /// Writes a folder snapshot of `project` claiming to be the state after `seq` (`tx_hash`).
 fn write_snapshot(dir: &Path, project_id: &str, seq: u64, tx_hash: &str, project: &Project) {
+    write_snapshot_with(dir, project_id, seq, tx_hash, project, None);
+}
+
+/// [`write_snapshot`] naming the floor `min_model` in its header.
+fn write_snapshot_with(
+    dir: &Path,
+    project_id: &str,
+    seq: u64,
+    tx_hash: &str,
+    project: &Project,
+    min_model: Option<u32>,
+) {
     let header = SnapHeader {
         format_version: snapfile::FORMAT_VERSION,
         min_reader_version: snapfile::MIN_READER_VERSION,
@@ -104,6 +116,7 @@ fn write_snapshot(dir: &Path, project_id: &str, seq: u64, tx_hash: &str, project
         seq,
         tx_hash: tx_hash.to_string(),
         model_schema_version: project.schema_version,
+        min_model_schema_version: min_model,
         writer_id: "test".to_string(),
         epoch: 1,
         genesis_hash: fin_store::project_file::genesis_hash(
@@ -310,6 +323,45 @@ fn rebuild_ignores_offchain_snapshot() {
     let r = b.last_rebuild().unwrap();
     assert_eq!(r.seeded_from_snapshot, None);
     assert_eq!(b.snapshot(MAIN).unwrap(), before);
+    assert!(b.verify().ok, "{:?}", b.verify());
+}
+
+/// Arch D39 (plan arch-schema9 Task 2): an on-chain folder snapshot one model version up
+/// whose floor is above this reader is passed over as a seed (it is derived data, never
+/// damage): the rebuild replays the records, which it can read, and nothing is set aside.
+#[test]
+fn rebuild_passes_over_a_newer_snapshot() {
+    passes_over_a_newer_snapshot(SCHEMA_VERSION + 1);
+}
+
+/// Arch D39 (plan arch-schema9 Task 3): one whose floor this reader meets is passed over too.
+/// A seed becomes a DB snapshot, and none is written from a state this reader may have read
+/// only in part; the records replay instead, and their tolerant read marks what it left out.
+#[test]
+fn rebuild_passes_over_a_newer_snapshot_with_a_readable_floor() {
+    passes_over_a_newer_snapshot(SCHEMA_VERSION);
+}
+
+fn passes_over_a_newer_snapshot(floor: u32) {
+    let e = env();
+    let mut a = e.create("a");
+    commits(&mut a, 4);
+    let before = a.snapshot(MAIN).unwrap();
+    let (_, mut newer) = a.snapshot(MAIN).unwrap();
+    newer.schema_version = SCHEMA_VERSION + 1;
+    let id = a.project_id().to_string();
+    let hash4 = tx_hash_at(a.db_path(), 4);
+    a.close().unwrap();
+    write_snapshot_with(&e.dir, &id, 4, &hash4, &newer, Some(floor));
+
+    let b = e.open("b");
+    assert_eq!(b.last_rebuild().unwrap().seeded_from_snapshot, None);
+    assert_eq!(b.snapshot(MAIN).unwrap(), before);
+    let quarantined: i64 = Connection::open(b.db_path())
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM quarantine", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(quarantined, 0);
     assert!(b.verify().ok, "{:?}", b.verify());
 }
 
@@ -540,6 +592,9 @@ fn a_rebuilt_database_refuses_callers_of_the_old_one() {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![asset(&format!("/m/{id}.mov"))],
     };
     let err: CoreError = a

@@ -134,6 +134,7 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::AssetMove { .. }
         | Op::AssetReprobe { .. }
         | Op::AssetUpdate { .. }
+        | Op::AssetHash { .. }
         | Op::AssetRemove { .. }
         | Op::ItemRemove { .. }
         | Op::ParamSet { .. }

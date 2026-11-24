@@ -352,6 +352,42 @@ fn nested_crossfade_shapes_both_sides() {
     }
 }
 
+/// Arch D47 review: under a transition of a kind this build does not draw (a pack's, or another
+/// bare name) the picture cuts, so the nested items' audio cuts too: each side sounds to the
+/// cut exactly, unshaped, instead of crossfading over the window.
+#[test]
+fn nested_audio_cuts_under_a_pack_transition() {
+    for kind in ["@acme/fx:wipe", "swirl"] {
+        let mut v = track(
+            "t1",
+            TrackKind::Video,
+            vec![
+                nested("n1", secs(0), secs(4), "tl2", secs(0)),
+                nested("n2", secs(4), secs(4), "tl2", secs(10)),
+            ],
+        );
+        let mut t = crossfade("tr1", "n1", "n2", secs(2), Curve::Linear);
+        t.kind = fin_core::TransitionKindName::parse(kind).unwrap();
+        v.transitions.push(t);
+        let p = project_with(vec![
+            timeline("tl1", vec![v]),
+            leaf("tl2", long_clip(), 0.0),
+        ]);
+        let items = plan(&p, "0", "8").items;
+        assert_eq!(items.len(), 2, "{kind}: {items:?}");
+        let (a, b) = (&items[0], &items[1]);
+        assert_eq!(
+            (a.from, a.to, b.from, b.to),
+            (secs(0), secs(4), secs(4), secs(8)),
+            "{kind}"
+        );
+        for t in times(0.0, 8.0, 320) {
+            let x = if t < 4.0 { a } else { b };
+            close(shape_at(x, t), 1.0, &format!("{kind} at {t}"));
+        }
+    }
+}
+
 /// Nested in nested: each level's gain composes (three keyframed curves exactly summed) and the
 /// outer level's fade shapes the innermost clip.
 #[test]

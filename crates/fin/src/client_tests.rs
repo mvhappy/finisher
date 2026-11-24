@@ -42,6 +42,21 @@ fn success_fixtures_decode_to_their_values() {
     assert_eq!(committed.rev, 1);
     // Fixtures carry minted ids under the placeholder tag `fxtg` (the capture script).
     assert_eq!(committed.bindings["$a"], "a1_fxtg");
+    // Arch D40 review S2: `asset.hash` of an asset without a hash answers the job reading its
+    // file (`fin asset hash` without `--wait`), and `asset.relink` of one that is not `legacy`
+    // answers `unchanged`.
+    let hash = only_exit("asset-hash-job").unwrap();
+    assert!(
+        hash["asset"].as_str().is_some_and(|a| a.ends_with("_fxtg")),
+        "{hash}"
+    );
+    assert!(
+        hash["job"].as_str().is_some_and(|j| !j.is_empty()),
+        "{hash}"
+    );
+    assert_eq!(hash.as_object().map(|o| o.len()), Some(2), "{hash}");
+    let relink = only_exit("asset-relink").unwrap();
+    assert_eq!(relink, json!({ "asset": "a1_fxtg", "unchanged": true }));
 }
 
 #[test]

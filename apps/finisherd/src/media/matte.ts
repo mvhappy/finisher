@@ -95,7 +95,7 @@ export function matteEncode(deps: MatteDeps, owner: JobOwner, meta: CallMeta, re
     const logged = fromLog(deps, yield* deps.registry.txGet(req.projectId, req.txId), req);
     if (logged !== undefined) return yield* logged;
     const branch = yield* deps.registry.resolveBranch(req.projectId, req.branch);
-    const src = yield* deps.registry.onBranch<MatteSource>(req.projectId, branch, (engine, b) => engine.matteSource(b, req.source));
+    const src = yield* deps.registry.onBranch<MatteSource>(req.projectId, branch, (engine, b, roots) => engine.matteSource(roots, b, req.source));
     if (!hasProducer) {
       return yield* Effect.fail(
         finError("MATTE_PRODUCER_UNAVAILABLE", "no matte producer runs on this server", { source: req.source }, "matte producers come with plugins; add a matte video with fin asset add --matte"),

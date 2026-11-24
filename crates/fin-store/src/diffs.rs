@@ -8,12 +8,13 @@
 //! below `S` on that branch, also from a descendant branch; [`crate::db::find_tx`] of such a
 //! row) runs [`fill`]: one replay from the branch's start (rev 0, or its fork) through `S`
 //! that writes the diffs and those snapshots, and drops the seed's own snapshot row when it
-//! is not at a multiple of [`SNAPSHOT_EVERY`] and holds the replayed state. The database is
-//! then exactly what a full replay would have built (tested). [`fill`] compares the seed
-//! with the replay at `S` whether or not `S` is a multiple of [`SNAPSHOT_EVERY`]: a seed
-//! whose state differs keeps its row, and `meta` `seedDiffers.<branch>` = `S` records it,
-//! shown as the status warning `SEED_DIFFERS` until a rebuild (#384); `Store::verify`
-//! reports it too (`replay_matches_live`).
+//! is not at a multiple of [`SNAPSHOT_EVERY`] and holds the replayed state, which is not
+//! partial (`crate::partial`). The database is then exactly what a full replay would have
+//! built (tested). [`fill`] compares the seed with the replay at `S` whether or not `S` is a
+//! multiple of [`SNAPSHOT_EVERY`]: a seed whose state differs keeps its row, and `meta`
+//! `seedDiffers.<branch>` = `S` records it, shown as the status warning `SEED_DIFFERS` until a
+//! rebuild (#384); `Store::verify` reports it too (`replay_matches_live`). A partial replay
+//! (arch D39) is no basis for either: the seed keeps its row and is not compared.
 //!
 //! Option B (#384): ticks replay in the background ([`step`], one [`SNAPSHOT_EVERY`]
 //! interval per tick), so the comparison never waits for a read, and the next open rebuilds a
@@ -24,6 +25,7 @@ use rusqlite::{Connection, params};
 
 use crate::StoreError;
 use crate::db::{self, SNAPSHOT_EVERY, to_i64};
+use crate::partial::{Mark, earliest};
 
 /// The `txs.diff` of a row whose diff is not computed yet (JSON `null`, never a diff).
 pub(crate) const NOT_STORED: &str = "null";
@@ -169,9 +171,8 @@ fn one_step(conn: &Connection, branch: &str, page: u64) -> Result<Step, StoreErr
         return Ok(Step::Done);
     };
     // A branch's own rows start after its fork, from the parent's state there.
-    let start = crate::branch::lineage::lineage(conn, branch)?
-        .first()
-        .map_or(0, |s| s.after);
+    let segs = crate::branch::lineage::lineage(conn, branch)?;
+    let start = segs.first().map_or(0, |s| s.after);
     let resume: Option<i64> = conn.query_row(
         "SELECT max(seq) FROM snapshots WHERE branch = ?1 AND seq > ?2 AND seq < ?3",
         params![branch, to_i64(start)?, to_i64(through)?],
@@ -181,11 +182,22 @@ fn one_step(conn: &Connection, branch: &str, page: u64) -> Result<Step, StoreErr
         Some(q) => u64::try_from(q).unwrap_or(start),
         None => start,
     };
-    let mut project = match db::snapshot_at(conn, branch, after)? {
-        Some(p) => p,
-        None if after > 0 => crate::branch::lineage::state_at(conn, branch, after)?,
+    // No snapshot of a partial state (arch D39, `crate::partial`): the mark of the state this
+    // replay builds, from where it resumes (the snapshot's, or the parent's state's at the
+    // fork, and the records below it whose read left something out) and each row replayed on
+    // it. Not the head's: the head may rest on another snapshot.
+    let (mut project, mut partial) = match db::pick_snapshot(conn, branch, after, after)?.0 {
+        Some(p) => (p.project, p.mark),
+        None if after > 0 => {
+            let built = crate::branch::lineage::build(conn, &segs, after, true)?;
+            (built.project, built.mark)
+        }
         None => return Err(crate::branch_not_found(branch).into()),
     };
+    partial = earliest(
+        partial,
+        crate::branch::lineage::read_mark(conn, &segs, 0, after)?,
+    );
     let mut update =
         conn.prepare("UPDATE txs SET diff = ?3 WHERE branch = ?1 AND seq = ?2 AND diff = 'null'")?;
     while after < through {
@@ -197,7 +209,9 @@ fn one_step(conn: &Connection, branch: &str, page: u64) -> Result<Step, StoreErr
             // A page may be empty (a gap in seqs): the next one is read all the same.
             let rows = db::record_rows_in(conn, branch, after, Some(last))?;
             for row in &rows {
-                let applied = db::replay_row(&project, branch, row)?;
+                let r = db::replay_row_parts(&project, branch, row)?;
+                partial = earliest(partial, r.left().map(Mark::from));
+                let applied = r.applied;
                 update.execute(params![
                     branch,
                     to_i64(row.0)?,
@@ -205,6 +219,7 @@ fn one_step(conn: &Connection, branch: &str, page: u64) -> Result<Step, StoreErr
                 ])?;
                 project = applied.project;
                 if row.0.is_multiple_of(SNAPSHOT_EVERY)
+                    && !partial.is_some_and(|m| m.covers(row.0))
                     && db::snapshot_at(conn, branch, row.0)?.is_none()
                 {
                     db::insert_snapshot(conn, branch, row.0, &project)?;
@@ -216,22 +231,25 @@ fn one_step(conn: &Connection, branch: &str, page: u64) -> Result<Step, StoreErr
             return Ok(Step::More);
         }
     }
-    finish(conn, branch, start, through, &project)?;
+    finish(conn, branch, start, through, &project, partial.is_some())?;
     Ok(Step::Done)
 }
 
 /// The last step: the seed is compared with the replay, on a multiple of SNAPSHOT_EVERY too
 /// (#384). A matching seed's own snapshot goes off a multiple, never a branch's fork
 /// snapshot (Decision 14): a child seeded at its fork seq has no rows to replay, and that row
-/// is its start. A differing seed keeps its row and is recorded.
+/// is its start. A differing seed keeps its row and is recorded. A `partial` replay is no
+/// basis for either: the seed keeps its row unrecorded, since a cold read would otherwise start
+/// from a marked basis where the seed's row gives an unmarked one (arch D39).
 fn finish(
     conn: &Connection,
     branch: &str,
     start: u64,
     through: u64,
     project: &fin_core::Project,
+    partial: bool,
 ) -> Result<(), StoreError> {
-    if through > start {
+    if through > start && !partial {
         match db::snapshot_at(conn, branch, through)? {
             Some(seed) if seed != *project => {
                 db::set_meta(conn, &differs_key(branch), &through.to_string())?;

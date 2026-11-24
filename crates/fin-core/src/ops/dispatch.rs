@@ -156,6 +156,7 @@ pub(crate) fn prunes(op: &Op) -> bool {
                 | Op::AssetMove(_)
                 | Op::AssetReprobe(_)
                 | Op::AssetUpdate(_)
+                | Op::AssetHash(_)
                 | Op::ParamSet(_)
                 | Op::EffectAdd(_)
                 | Op::EffectRemove(_)
@@ -270,6 +271,7 @@ ops_table! {
     AssetMove => asset_move,
     AssetReprobe => asset_reprobe,
     AssetUpdate => asset_update,
+    AssetHash => asset_hash,
     TrackRestore => track_restore,
     TimelineRestore => timeline_restore,
     AssetRemove => asset_remove,

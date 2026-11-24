@@ -200,6 +200,9 @@ impl Entry {
             ops,
             args_hash: Some(self.args_hash.clone()),
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
         }
     }
 
@@ -379,6 +382,9 @@ impl Pending {
             ops: form,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
         })?;
         self.entries.push(Entry {
             tx_id: normal.tx_id,

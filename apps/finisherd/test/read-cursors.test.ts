@@ -77,12 +77,13 @@ const ack = (p: Principal, receipt: string, branch = "main") => ok(handlers()["b
 const head = async () => (JSON.parse(await engine.snapshot("main")) as { rev: number }).rev;
 const generation = async () => (JSON.parse(await engine.snapshot("main")) as { generation: { incarnation: string; n: number } }).generation;
 
-const addAsset = (k: number) => ({ op: "asset.add", id: "$a", path: `/media/a${k}.mov`, duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: null, fingerprint: "fp" });
+// Schema 9 (arch D40): a project location and an `fp2` fingerprint.
+const addAsset = (k: number) => ({ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: `media/a${k}.mov` }, duration: "600", video: { width: 1920, height: 1080, rate: "30" }, audio: null, fingerprint: `fp2:${"0".repeat(64)}` });
 /** One record per author, in order, at the head; answers the head. */
 async function commitBy(...authors: string[]): Promise<number> {
   for (const author of authors) {
     const base = await head();
-    await engine.commit(JSON.stringify({ txId: `t${++n}`, author, branch: "main", baseRev: base, schemaVersion: 2, ops: [addAsset(n)] }));
+    await engine.commit(JSON.stringify({ txId: `t${++n}`, author, branch: "main", baseRev: base, schemaVersion: 9, ops: [addAsset(n)] }));
   }
   return head();
 }

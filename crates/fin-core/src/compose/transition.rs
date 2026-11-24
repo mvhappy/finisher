@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::compose::Composed;
 use crate::error::CoreError;
-use crate::model::{Curve, Project, TrackKind, TransitionKind};
+use crate::model::{Curve, Project, TrackKind, TransitionKind, TransitionKindName};
 use crate::ops::util::{find_item, members, touching};
 use crate::ops::{Op, TransitionSet};
 use crate::time::Rational;
@@ -13,14 +13,17 @@ use crate::time::Rational;
 /// Ops for a transition between items `a` and `b` (on `a`'s track) of `kind`, `duration` and
 /// `curve` (`$transition`), then, when `linked`, one between each pair of their link partners
 /// that share a track and touch there (`$transition2`, …): a `crossfade` on an audio track,
-/// a `dissolve` on a video one (caption tracks take none). `echo` is `{ transitions: [{ id, track, between }], skipped: [{ track,
-/// between }] }`: `skipped` names the partner pairs on one track that do not touch.
+/// a `dissolve` on a video one (caption tracks take none). The ops carry no parameters: a
+/// caller that sets a pack kind's adds them to the first. `echo` is `{ transitions: [{ id,
+/// track, between }], skipped: [{ track, between, reason? }] }`: `skipped` names the partner
+/// pairs on one track that do not touch, and (`reason: "keeps"`) those whose cut already has
+/// a transition of a pack's kind or with params, which a partner's built-in would replace.
 /// `NOT_FOUND` for an unknown item; everything else is the ops' own validation.
 pub fn transition_with_links(
     project: &Project,
     a: &str,
     b: &str,
-    kind: TransitionKind,
+    kind: TransitionKindName,
     duration: Rational,
     curve: Curve,
     linked: bool,
@@ -36,7 +39,7 @@ pub fn transition_with_links(
         let mut ops: Vec<Op> = Vec::new();
         let mut made = Vec::new();
         let mut skipped = Vec::new();
-        let mut set = |track: &str, between: [String; 2], kind: TransitionKind| {
+        let mut set = |track: &str, between: [String; 2], kind: TransitionKindName| {
             let id = match ops.len() {
                 0 => "$transition".to_string(),
                 n => format!("$transition{}", n + 1),
@@ -50,6 +53,7 @@ pub fn transition_with_links(
                     kind,
                     duration,
                     curve,
+                    params: Default::default(),
                 }
                 .into(),
             );
@@ -72,12 +76,22 @@ pub fn transition_with_links(
                     skipped.push(json!({ "track": track.id, "between": between }));
                     continue;
                 }
+                // A partner cut whose transition is a pack's or holds params keeps it: a plain
+                // crossfade or dissolve would silently replace what the person chose there.
+                let keeps = track.transitions.iter().any(|t| {
+                    t.between == between && (t.kind.builtin().is_none() || !t.params.is_empty())
+                });
+                if keeps {
+                    skipped
+                        .push(json!({ "track": track.id, "between": between, "reason": "keeps" }));
+                    continue;
+                }
                 let kind = match track.kind {
                     TrackKind::Audio => TransitionKind::Crossfade,
                     TrackKind::Video => TransitionKind::Dissolve,
                     TrackKind::Caption => continue,
                 };
-                set(&track.id, between, kind);
+                set(&track.id, between, kind.into());
             }
         }
         Ok(Composed {

@@ -216,3 +216,30 @@ fn meta_json_is_camel_case_and_strict() {
     let back: EntryMeta = serde_json::from_value(v).unwrap();
     assert_eq!(back, m);
 }
+
+/// Arch D40 (#302): a key names the source by the asset record's `fingerprint` (its content
+/// identity), never by where the file is or when it was touched: the key input holds the
+/// fingerprint, the recipe and its version, the params, the render version and the decoder
+/// class, and refuses any other member.
+#[test]
+fn a_key_input_names_content_identity_only() {
+    let v = serde_json::to_value(input()).unwrap();
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "decoderClass",
+            "fingerprint",
+            "params",
+            "recipe",
+            "recipeVersion",
+            "renderVersion"
+        ]
+    );
+    for extra in ["path", "location", "root", "mtimeNs"] {
+        let mut w = v.clone();
+        w[extra] = json!("x");
+        assert!(serde_json::from_value::<KeyInput>(w).is_err(), "{extra}");
+    }
+}

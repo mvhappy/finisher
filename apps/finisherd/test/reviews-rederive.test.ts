@@ -2,7 +2,7 @@
 // loaded, active agent branches with changes to merge and no review get a `branchReview`
 // marked `rederived`; human, archived, merged and already reviewed branches do not; at most 64
 // per load; after a restart, after `control.db` was reset, and idempotent.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,27 +10,38 @@ import type { ReviewItem } from "@finisher/contracts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import type { AgentCore } from "../src/agent/core.ts";
+import { sessionAuthor } from "../src/agent/reach.ts";
+import type { AgentRuntimeParts } from "../src/agent/wiring.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { serve, StderrLogger } from "../src/main.ts";
-import { addAsset, commit, connectProved, type NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, connectProved, credentialClient, type MintedFile, type NdjsonClient, ok, proveMinted, type ServerInfo, tx } from "./support/ndjson-client.ts";
+import { open, useRegistry } from "./support/agent-open.ts";
+import { fakeFp2 } from "./support/media.ts";
 
 let tmp: string;
 let serverData: string;
-let running: { fiber: Fiber.Fiber<unknown, unknown>; info: ServerInfo } | undefined;
+let running: { fiber: Fiber.Fiber<unknown, unknown>; info: ServerInfo; core: AgentCore } | undefined;
 const clients: NdjsonClient[] = [];
 let local: NdjsonClient;
 
 async function start(): Promise<void> {
   let ready!: (i: ServerInfo) => void;
   const info = new Promise<ServerInfo>((r) => (ready = r));
-  const fiber = Effect.runFork(serve({ serverData, onReady: (i) => ready(i as ServerInfo) }).pipe(Effect.provide(StderrLogger)));
-  running = { fiber, info: await info };
+  let core: AgentCore | undefined;
+  let agents: AgentRuntimeParts | undefined;
+  const fiber = Effect.runFork(
+    serve({ serverData, onAgentCore: (c) => (core = c), onAgentRuntime: (a) => (agents = a), onReady: (i) => ready(i as ServerInfo) }).pipe(Effect.provide(StderrLogger)),
+  );
+  running = { fiber, info: await info, core: core! };
+  useRegistry(core!, agents!);
   local = await connectProved({ info: running.info, serverData }, "local");
   clients.push(local);
 }
 
 async function stop(): Promise<void> {
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
+  for (const w of writers.values()) w.client = undefined;
   if (running !== undefined) await Effect.runPromise(Fiber.interrupt(running.fiber));
   running = undefined;
 }
@@ -39,6 +50,8 @@ beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), "finisherd-rederive-"));
   serverData = join(tmp, "server-data");
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
+  writers.clear();
+  sessions.clear();
   await start();
 });
 
@@ -48,9 +61,30 @@ afterEach(async () => {
 });
 
 const call = async <A>(tag: string, payload: object): Promise<A> => ok<A>(await local.call(tag, payload));
-const edit = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
-const AGENT = "agent:01jc0000000000000000000agt";
-const MCP = "mcp:01jc0000000000000000000mcp";
+const edit = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: fakeFp2(txId) });
+// The writers: an agent's or MCP's records are a credential's own (a person's principal may not
+// write as one: `reservedAuthor`, arch D44), each name a credential minted on first use and its
+// stamped author the one the server records.
+const AGENT = "agent:main";
+const MCP = "mcp:main";
+const writers = new Map<string, { file: MintedFile; author: string; client: NdjsonClient | undefined }>();
+const isCredentialName = (name: string) => /^(agent|mcp):/.test(name);
+/** The connection and stamped author of `name`: `local` and the name for a person's. */
+async function writer(name: string): Promise<{ client: NdjsonClient; author: string }> {
+  if (!isCredentialName(name)) return { client: local, author: name };
+  let w = writers.get(name);
+  if (w === undefined) {
+    const console = await connectProved({ info: running!.info, serverData }, "console");
+    clients.push(console);
+    const made = await credentialClient(running!, console, name.startsWith("mcp:") ? "mcp" : "agent");
+    clients.push(made.client);
+    writers.set(name, (w = { file: made.file, author: made.author, client: made.client }));
+  }
+  if (w.client === undefined) clients.push((w.client = await proveMinted(running!, w.file)));
+  return { client: w.client, author: w.author };
+}
+/** The agent sessions the per-author tests opened, by project and name (`session`). */
+const sessions = new Map<string, { author: string; root: string; file: MintedFile }>();
 
 async function project(): Promise<string> {
   const { projectId } = await call<{ projectId: string }>("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" });
@@ -60,11 +94,12 @@ async function project(): Promise<string> {
 const branches = async (projectId: string) => (await call<{ branches: BranchView[] }>("branch.list", { projectId, all: true })).branches;
 
 /** A branch of `main` by `author` with one commit per id in `txIds`. */
-async function branch(projectId: string, name: string, author: string, txIds: ReadonlyArray<string>): Promise<string> {
-  const made = await call<{ branch: BranchView }>("branch.create", { projectId, txId: `b-${name}`, author, name, from: "main" });
+async function branch(projectId: string, name: string, by: string, txIds: ReadonlyArray<string>): Promise<string> {
+  const { client, author } = await writer(by);
+  const made = ok<{ branch: BranchView }>(await client.call("branch.create", { projectId, txId: `b-${name}`, author, name, from: "main" }));
   let base = made.branch.head;
   for (const t of txIds) {
-    ok(await commit(local, projectId, { ...tx(t, base, [edit(t)]), branch: made.branch.id, author }));
+    ok(await commit(client, projectId, { ...tx(t, base, [edit(t)]), branch: made.branch.id, author }));
     base++;
   }
   return made.branch.id;
@@ -184,11 +219,30 @@ describe("re-derivation", () => {
 });
 
 describe("re-derivation and per-author items (arch D42, #307)", () => {
-  const A = "agent:editor:01sessa000000000000000000a";
-  const B = "agent:fixer:01sessb000000000000000000b";
+  // Two sessions' records (arch D42: an author item is strict once another session wrote the
+  // branch): `A` opens the shared branch as its root, `B` joins it as A's co-writer. Each writes
+  // through its own credential, which the server stamps with the session's author.
+  const A = "agent:a";
+  const B = "agent:b";
+  /** Session `name` of `projectId` (`B` joins `A`'s root), opened on first use. */
+  async function session(projectId: string, name: string): Promise<{ client: NdjsonClient; author: string; root: string }> {
+    const key = `${projectId} ${name}`;
+    let s = sessions.get(key);
+    if (s === undefined) {
+      const parent = name === B ? sessions.get(`${projectId} ${A}`) : undefined;
+      const parentId = parent === undefined ? undefined : parent.author.slice(parent.author.lastIndexOf(":") + 1);
+      const opened = await open(running!.core, local, projectId, name === B ? { role: "fixer", parent: parentId!, root: parent!.root } : { role: "editor" });
+      const file = JSON.parse(readFileSync(opened.credentialPath, "utf8")) as MintedFile;
+      sessions.set(key, (s = { author: sessionAuthor(opened.session), root: opened.session.rootBranch!, file }));
+    }
+    const client = await proveMinted(running!, s.file);
+    clients.push(client);
+    return { client, author: s.author, root: s.root };
+  }
   let rows = 0;
   /** A review item written behind the server's back (as a session's request would have left it). */
-  function item(projectId: string, source: string, state: string, author: string | null): string {
+  async function item(projectId: string, source: string, state: string, by: string | null): Promise<string> {
+    const author = by === null ? null : (await session(projectId, by)).author;
     const id = `01item${String(++rows).padStart(20, "0")}`;
     const db = new DatabaseSync(controlDbPath(serverData));
     try {
@@ -202,13 +256,14 @@ describe("re-derivation and per-author items (arch D42, #307)", () => {
   }
   /** `AGENT`'s branch with one commit per `[txId, author]`. */
   async function shared(projectId: string, records: ReadonlyArray<[string, string]>): Promise<string> {
-    const made = await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-shared", author: AGENT, name: "shared", from: "main" });
-    let base = made.branch.head;
-    for (const [t, author] of records) {
-      ok(await commit(local, projectId, { ...tx(t, base, [edit(t)]), branch: made.branch.id, author }));
+    const shared = (await session(projectId, A)).root;
+    let base = (await branches(projectId)).find((b) => b.id === shared)!.head;
+    for (const [t, by] of records) {
+      const { client, author } = by === A || by === B ? await session(projectId, by) : { client: local, author: by };
+      ok(await commit(client, projectId, { ...tx(t, base, [edit(t)]), branch: shared, author }));
       base++;
     }
-    return made.branch.id;
+    return shared;
   }
   const rederived = async (projectId: string) => (await items(projectId)).filter((i) => i.rederived);
 
@@ -216,7 +271,7 @@ describe("re-derivation and per-author items (arch D42, #307)", () => {
     const projectId = await project();
     // A sole writer's item covers a person's record too.
     const b = await shared(projectId, [["a1", A], ["p1", "ann"]]);
-    item(projectId, b, "open", A);
+    await item(projectId, b, "open", A);
     await reload(projectId, "restart");
     expect(await rederived(projectId)).toEqual([]);
     await reload(projectId, "close");
@@ -226,7 +281,7 @@ describe("re-derivation and per-author items (arch D42, #307)", () => {
   test("another session's records no author item covers get one author-less item", async () => {
     const projectId = await project();
     const b = await shared(projectId, [["a1", A], ["b1", B]]);
-    item(projectId, b, "open", A);
+    await item(projectId, b, "open", A);
     const made = (await reload(projectId, "restart")).filter((i) => i.rederived);
     expect(made).toMatchObject([{ source: b, target: "main", state: "open" }]);
     expect(made[0]!.author).toBeUndefined();
@@ -238,8 +293,8 @@ describe("re-derivation and per-author items (arch D42, #307)", () => {
   test("one author item per writer covers the branch", async () => {
     const projectId = await project();
     const b = await shared(projectId, [["a1", A], ["b1", B]]);
-    item(projectId, b, "open", A);
-    item(projectId, b, "changesRequested", B);
+    await item(projectId, b, "open", A);
+    await item(projectId, b, "changesRequested", B);
     await reload(projectId, "restart");
     expect(await rederived(projectId)).toEqual([]);
   });
@@ -247,8 +302,8 @@ describe("re-derivation and per-author items (arch D42, #307)", () => {
   test("a dismissed author-less item blocks, whatever the author items cover", async () => {
     const blocked = await project();
     const b = await shared(blocked, [["a1", A], ["b1", B]]);
-    item(blocked, b, "open", A);
-    item(blocked, b, "dismissed", null);
+    await item(blocked, b, "open", A);
+    await item(blocked, b, "dismissed", null);
     await reload(blocked, "restart");
     expect(await rederived(blocked)).toEqual([]);
   });
@@ -256,11 +311,11 @@ describe("re-derivation and per-author items (arch D42, #307)", () => {
   test("a dismissed author item covers; a merged one does not", async () => {
     const projectId = await project();
     const b = await shared(projectId, [["a1", A]]);
-    item(projectId, b, "dismissed", A);
+    await item(projectId, b, "dismissed", A);
     await reload(projectId, "restart");
     expect(await rederived(projectId)).toEqual([]);
     const other = await project2();
-    item(other.projectId, other.branch, "merged", A);
+    await item(other.projectId, other.branch, "merged", A);
     await reload(other.projectId, "close");
     expect((await rederived(other.projectId)).map((i) => i.source)).toEqual([other.branch]);
   });

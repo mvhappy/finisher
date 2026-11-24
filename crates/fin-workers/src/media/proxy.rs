@@ -212,11 +212,11 @@ pub(super) fn open_asset(
     open_original_in(original, warm.sources.confined()).map_err(|r| missing(r.reason, r.message))
 }
 
-/// Test builds only: a fingerprint starting `test-crash-` aborts the worker (the engine's
-/// isolation then poisons the item: `rememberPoison`).
+/// Test builds only: a fingerprint naming `Crash` (`fp_faults`) aborts the worker (the
+/// engine's isolation then poisons the item: `rememberPoison`).
 #[cfg(feature = "test-hooks")]
 fn test_crash(fp: &str) {
-    if fp.starts_with("test-crash-") {
+    if super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::Crash) {
         std::process::abort();
     }
 }

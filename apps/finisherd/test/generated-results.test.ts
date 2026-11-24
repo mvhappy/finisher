@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { FinRpcs } from "@finisher/contracts";
 import { Engine } from "@finisher/fin-node";
 import { Schema } from "effect";
@@ -41,14 +42,14 @@ function roundTrips(tag: string, raw: string): unknown {
 
 const req = (o: object) => JSON.stringify({ author: "test", ...o });
 const tx = (txId: string, branch: string, baseRev: number, ops: unknown[]) =>
-  JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: 2, ops });
+  JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: SCHEMA_VERSION, ops });
 const addAsset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
-  fingerprint: "fp",
+  fingerprint: `fp2:${"0".repeat(64)}`,
 };
 const insert = (at: number, asset: string) => ({ op: "clip.insert", id: "$c", track: "t1", at: String(at), asset, sourceIn: "0", duration: "5" });
 /** The id a commit minted for `$a` (minted ids carry the device tag). */

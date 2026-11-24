@@ -1507,10 +1507,15 @@
         "bin": {
           "type": "string"
         },
+        "contentHash": {
+          "description": "The whole file's BLAKE3, `blake3:` and 64 lowercase hex, once hashed (schema 9).",
+          "type": "string"
+        },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "What the file is: `fp2:` and 64 hex (the sampled fingerprint), `blake3:` and 64 hex\n(the whole-file hash, after a sampled collision), or `fp1:` (a `legacy` asset). Cache\nkeys and artifact ids name it.",
           "type": "string"
         },
         "font": {
@@ -1525,14 +1530,14 @@
         "kind": {
           "$ref": "#/$defs/AssetKind"
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "video": {
           "$ref": "#/$defs/VideoInfo"
@@ -1541,13 +1546,13 @@
       "required": [
         "id",
         "kind",
-        "path",
+        "location",
         "fingerprint"
       ],
       "type": "object"
     },
     "AssetAdd": {
-      "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`.",
+      "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by\n`location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).",
       "properties": {
         "audio": {
           "$ref": "#/$defs/AudioInfo"
@@ -1555,10 +1560,15 @@
         "bin": {
           "type": "string"
         },
+        "contentHash": {
+          "description": "The whole file's BLAKE3, `blake3:` and 64 lowercase hex.",
+          "type": "string"
+        },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and\ninternal applies only.",
           "type": "string"
         },
         "font": {
@@ -1575,14 +1585,14 @@
           "default": "media",
           "description": "`media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind."
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "video": {
           "$ref": "#/$defs/VideoInfo"
@@ -1590,7 +1600,28 @@
       },
       "required": [
         "id",
-        "path",
+        "location",
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "AssetHash": {
+      "description": "`asset.hash`: asset `id`, whose fingerprint is `fingerprint`, has the whole-file hash\n`contentHash`.",
+      "properties": {
+        "contentHash": {
+          "description": "`blake3:` and 64 lowercase hex; absent only in an inverse (the asset had none).",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The asset's fingerprint the hash was computed for (`ASSET_CHANGED` otherwise).",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
         "fingerprint"
       ],
       "type": "object"
@@ -1607,6 +1638,23 @@
         "matte"
       ],
       "type": "string"
+    },
+    "AssetLocation": {
+      "description": "An asset file's location: `path` below `root`.",
+      "properties": {
+        "path": {
+          "description": "Relative to the root: `/`-separated, as given (no Unicode normalisation). For a\n`legacy` root, schema 8's `path` string verbatim (absolute or relative).",
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/AssetRoot"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "type": "object"
     },
     "AssetMove": {
       "description": "`asset.move`: puts `asset` in `bin` (at the top when absent).",
@@ -1641,16 +1689,86 @@
       ],
       "type": "object"
     },
+    "AssetRoot": {
+      "description": "The folder an asset's path is relative to, by kind. A library or linked-folder id is a\nlower-case ULID, checked by shape only; the server maps it to a folder.",
+      "oneOf": [
+        {
+          "description": "The project's own folder.",
+          "properties": {
+            "kind": {
+              "const": "project",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A media library's root (`library.add`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "library",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A linked folder: a folder outside the project and every library that the server\nregistered when a file below it was linked (owner decision 1, 2026-11-23).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "folder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The upcast of a schema-8 `path`: accepted by replay and internal applies, refused from\nclients.",
+          "properties": {
+            "kind": {
+              "const": "legacy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AssetUpdate": {
-      "description": "`asset.update`: asset `id` now points at `path` with what probing it found.",
+      "description": "`asset.update`: asset `id` now points at `location` with what probing it found.",
       "properties": {
         "audio": {
           "$ref": "#/$defs/AudioInfo"
+        },
+        "contentHash": {
+          "description": "The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.",
+          "type": "string"
         },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.",
           "type": "string"
         },
         "font": {
@@ -1670,14 +1788,14 @@
           ],
           "description": "What the new file probed as; it must be the asset's kind (`kindChanged`)."
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "pins": {
           "additionalProperties": {
@@ -1693,7 +1811,7 @@
       "required": [
         "id",
         "kind",
-        "path",
+        "location",
         "fingerprint"
       ],
       "type": "object"
@@ -5300,7 +5418,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A record imported from the folder.",
+          "description": "A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a\nnewer record's stored JSON, arch D39).",
           "properties": {
             "tx": {
               "$ref": "#/$defs/CommittedTx"
@@ -9887,7 +10005,7 @@
       "type": "string"
     },
     "IntentTx": {
-      "description": "One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which\nrefuses a raw `asset.add` path); its fields are read through accessors.",
+      "description": "One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which\nrefuses a raw `asset.add` or `asset.update` path); its fields are read through accessors.",
       "properties": {
         "argsHash": {
           "$ref": "#/$defs/Hashed"
@@ -9904,7 +10022,7 @@
           "$ref": "#/$defs/BranchId"
         },
         "ops": {
-          "description": "The ops, each `asset.add` path a keyed path token ([`PathRef::token`]).",
+          "description": "The ops, each `asset.add` and `asset.update` `location.path` a keyed path token\n([`PathRef::token`]).",
           "items": {
             "$ref": "#/$defs/Op"
           },
@@ -10145,6 +10263,37 @@
             "kind",
             "timeline",
             "sourceIn"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A picture a generator kind draws (schema 9, arch D47, #314): `generator` is a kind name\n(a built-in's bare name, none yet, or a pack's `@<publisher>/<name>:<kind>`), `params`\nits sparse parameter values (keyframed under `params.<name>`). Generator time =\n`sourceIn + (t − start)`, moved by a split or a start-edge move as a graphic's;\n`seed` is copied by a split. Video tracks only; drawing it is 8H's.",
+          "properties": {
+            "generator": {
+              "$ref": "#/$defs/KindName"
+            },
+            "kind": {
+              "const": "generator",
+              "type": "string"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            },
+            "seed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceIn": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "kind",
+            "generator"
           ],
           "type": "object"
         }
@@ -10390,6 +10539,37 @@
             "sourceIn"
           ],
           "type": "object"
+        },
+        {
+          "description": "A picture a generator kind draws (schema 9, arch D47, #314): `generator` is a kind name\n(a built-in's bare name, none yet, or a pack's `@<publisher>/<name>:<kind>`), `params`\nits sparse parameter values (keyframed under `params.<name>`). Generator time =\n`sourceIn + (t − start)`, moved by a split or a start-edge move as a graphic's;\n`seed` is copied by a split. Video tracks only; drawing it is 8H's.",
+          "properties": {
+            "generator": {
+              "$ref": "#/$defs/KindName"
+            },
+            "kind": {
+              "const": "generator",
+              "type": "string"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            },
+            "seed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceIn": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "kind",
+            "generator"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -10420,15 +10600,24 @@
     },
     "ItemKind": {
       "description": "The item kinds, as they appear in plans.",
-      "enum": [
-        "clip",
-        "caption",
-        "graphic",
-        "image",
-        "adjustment",
-        "nested"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "clip",
+            "caption",
+            "graphic",
+            "image",
+            "adjustment",
+            "nested"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "generator",
+          "description": "A generator item (schema 9, arch D47): a layer with no source until 8H draws it.",
+          "type": "string"
+        }
+      ]
     },
     "ItemLink": {
       "description": "`item.link`: makes `items` (at least two, on one timeline, none linked yet) one link group\nnamed `id` (a `$name` placeholder). Internal applies (inverses) may name a literal id: a new\ngroup (the inverse of `item.unlink`, one member included), or an existing one the items\njoin (the undo of a removal that left a member alone, 4C Tasks 9–10 review).",
@@ -11997,9 +12186,9 @@
       "type": "object"
     },
     "KindName": {
-      "pattern": "^[a-z][A-Za-z0-9]*\\.[a-z][A-Za-z0-9]*$",
-      "type": "string",
-      "x-fin-class": "meta"
+      "description": "A kind name: a built-in's bare name or a pack's `@<publisher>/<name>:<kind>`.",
+      "pattern": "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$",
+      "type": "string"
     },
     "KindVersion": {
       "description": "A kind at a version that a worker serves.",
@@ -15840,7 +16029,27 @@
               "type": "object"
             }
           ],
-          "description": "Replaces an asset's file in place: same id, new path, fingerprint and probe fields\n(schema 8)."
+          "description": "Replaces an asset's file in place: same id, new location, fingerprint and probe fields\n(schema 8)."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetHash"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "asset.hash",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets an asset's whole-file hash, for the file its fingerprint names (schema 9)."
         },
         {
           "allOf": [
@@ -16542,6 +16751,11 @@
         {
           "const": "io",
           "description": "The file could not be stat'ed, opened or read.",
+          "type": "string"
+        },
+        {
+          "const": "unmapped",
+          "description": "The asset's location names a library or linked folder this server has no folder for\n(`ASSET_ROOT_UNMAPPED`, schema 9): offline here until it is mapped or relinked.",
           "type": "string"
         }
       ]
@@ -19529,6 +19743,10 @@
         "audio": {
           "$ref": "#/$defs/AudioInfo"
         },
+        "contentHash": {
+          "description": "`blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by\n`asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file\nof at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file\nis hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.",
+          "type": "string"
+        },
         "duration": {
           "allOf": [
             {
@@ -19724,7 +19942,7 @@
           "type": "integer"
         },
         "fingerprint": {
-          "description": "`fp1`, whenever the file could be read that far, even if the probe failed.",
+          "description": "`fp2`, whenever the file could be read that far, even if the probe failed.",
           "type": [
             "string",
             "null"
@@ -21061,6 +21279,13 @@
           },
           "type": "array"
         },
+        "transitions": {
+          "description": "The transitions of a kind this build does not draw or mix (a pack's, arch D47, until\n8H) whose window meets the range on a drawn or a sounding track, through nested\ntimelines, once each, in the order met; built-ins are left out. Omitted when empty, so a range without one keeps its bytes.",
+          "items": {
+            "$ref": "#/$defs/RangeTransition"
+          },
+          "type": "array"
+        },
         "unmeasured": {
           "description": "The caption blocks in the range that do not measure, in the order met.",
           "items": {
@@ -21074,6 +21299,32 @@
         "fonts",
         "unmeasured",
         "items"
+      ],
+      "type": "object"
+    },
+    "RangeTransition": {
+      "description": "A transition in the range that this build does not draw: its id, kind and cut.",
+      "properties": {
+        "between": {
+          "description": "The outgoing item, then the incoming one.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TransitionKindName"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "between"
       ],
       "type": "object"
     },
@@ -22407,7 +22658,7 @@
     },
     "ReviewEntry": {
       "additionalProperties": false,
-      "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+      "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
       "properties": {
         "actor": true,
         "author": {
@@ -22441,6 +22692,9 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "stack": {
+          "type": "string"
         },
         "status": {
           "$ref": "#/$defs/EntryStatus"
@@ -23908,7 +24162,7 @@
       "x-fin-class": "meta"
     },
     "Stacks": {
-      "description": "An author's undo and redo stacks on a branch, bottom first (the top is the last entry).",
+      "description": "A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).",
       "properties": {
         "redo": {
           "items": {
@@ -26303,7 +26557,7 @@
       "type": "object"
     },
     "Transition": {
-      "description": "A transition at the cut between two touching items of one track, centred on the cut.",
+      "description": "A transition at the cut between two touching items of one track, centred on the cut.\nSchema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a\npack's qualified kind, or a later release's bare one) and `params` its sparse parameter\nvalues, omitted when empty (policy-only until 8H; structurally at most\n[`MAX_TRANSITION_PARAMS_STRUCTURAL`](crate::model::MAX_TRANSITION_PARAMS_STRUCTURAL)). No\nkeyframes: a\ntransition's only time axis is its `progress`.",
       "properties": {
         "between": {
           "description": "The outgoing item, then the incoming one.",
@@ -26324,7 +26578,13 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/TransitionKind"
+          "$ref": "#/$defs/TransitionKindName"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -26335,20 +26595,10 @@
       ],
       "type": "object"
     },
-    "TransitionKind": {
-      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of\n`progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two\nkinds differ in the space they mix in.",
-      "oneOf": [
-        {
-          "const": "crossfade",
-          "description": "Mixes display-encoded (BT.1886) values.",
-          "type": "string"
-        },
-        {
-          "const": "dissolve",
-          "description": "Mixes linear light.",
-          "type": "string"
-        }
-      ]
+    "TransitionKindName": {
+      "description": "A transition's kind: a built-in (`crossfade`, `dissolve`) or a pack's `@<publisher>/<name>:<kind>`; any other bare name is a later release's built-in, kept.",
+      "pattern": "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$",
+      "type": "string"
     },
     "TransitionRemove": {
       "description": "`transition.remove`: takes transition `transition` off its track.",
@@ -26363,7 +26613,7 @@
       "type": "object"
     },
     "TransitionSet": {
-      "description": "`transition.set`: the transition at the cut between `between[0]` (outgoing) and\n`between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`\nplaceholder to create one, or the literal id of the one to update (a literal id naming no\ntransition restores it: internal only).",
+      "description": "`transition.set`: the transition at the cut between `between[0]` (outgoing) and\n`between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`\nplaceholder to create one, or the literal id of the one to update (a literal id naming no\ntransition restores it: internal only). `kind` and `params` as the transition's (schema 9,\narch D47): an update sets them whole.",
       "properties": {
         "between": {
           "items": {
@@ -26383,7 +26633,13 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/TransitionKind"
+          "$ref": "#/$defs/TransitionKindName"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "type": "object"
         },
         "track": {
           "type": "string"
@@ -26399,7 +26655,7 @@
       "type": "object"
     },
     "TransitionState": {
-      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both\nsides are composited over the same backdrop (the frame below the lower of the two), each as\nit would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and\n`s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of\n`progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`\n(true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
+      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both\nsides are composited over the same backdrop (the frame below the lower of the two), each as\nit would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and\n`s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of\n`progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`\n(true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,\n`dissolve` linear light. A pack's kind (arch D47, #314) carries its parameters, omitted when\nempty; until 8H draws it, a compositor cuts at the window's midpoint and reports the layers.",
       "properties": {
         "curve": {
           "$ref": "#/$defs/Curve"
@@ -26408,7 +26664,13 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/TransitionKind"
+          "$ref": "#/$defs/TransitionKindName"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "type": "object"
         },
         "progress": {
           "format": "double",
@@ -26503,6 +26765,20 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "seenRev": {
+          "description": "The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the\nhead the tx was applied to. Stored as stamped. A write that carries it is to be judged\nover `(min(seenRev, baseRev), head]` against other authors' records and never remapped\n(until that judgment lands, nothing reads it). A rebase keeps it (the same write); a\nrecord a history planner makes (undo, redo, rollback, merge, pick, revert) has none.\nAbsent: not written, so records keep their bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "description": "The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when\nit differs from its author's own stack key: a rollback recorded as the person acting\n(arch D44, #309). Only the server sets it. Absent: not written.",
+          "type": "string"
+        },
+        "subject": {
+          "description": "Reserved for the identity seam (arch D44, D53): the person the record was written by, a\nsubject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The\nopen core never writes it.",
+          "type": "string"
         },
         "txId": {
           "type": "string"
@@ -28121,5 +28397,6 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-schemaVersion": 8
+  "x-minReaderSchema": 9,
+  "x-schemaVersion": 9
 }

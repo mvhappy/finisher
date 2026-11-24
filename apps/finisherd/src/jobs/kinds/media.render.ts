@@ -246,8 +246,8 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const inDir = join(dirs.job, "in");
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const caps = deps.report?.();
-        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch) =>
-          engine.prepareRenderJob(branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
+        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: unknown; audioPlan: string; sources: ReadonlyArray<string>; sizeCap: number; qualified?: unknown; software?: unknown }>(p.projectId, p.branch, (engine, branch, roots) =>
+          engine.prepareRenderJob(roots, branch, p.rev, p.timeline, String(p.from), String(p.to), inDir, {
             fontCache: join(deps.serverData, "fonts"),
             paramsJson: JSON.stringify(p),
             capsJson: caps === undefined ? null : JSON.stringify(caps),

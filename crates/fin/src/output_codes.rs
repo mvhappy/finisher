@@ -261,6 +261,9 @@ pub(super) const VALIDATION_CODES: &[&str] = &[
     "LIBRARY_OVERLAP",
     "LIBRARY_NOT_FOUND",
     "LIBRARY_NAME_TAKEN",
+    // An id `library.add` was given that another library here has (arch D40, plan
+    // arch-schema9 Task 7: a second server maps a library under the id records name).
+    "LIBRARY_ID_TAKEN",
     "FILE_NOT_FOUND",
     "PATH_AMBIGUOUS",
     "CURSOR_EXPIRED",

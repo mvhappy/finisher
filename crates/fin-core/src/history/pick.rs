@@ -20,10 +20,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
-use super::merge::{
-    Binders, Paths, common_point, on_skipped, path_after, rerun_mode, unit_record_in,
-};
+use super::merge::{Binders, Paths, common_point, on_skipped, path_after, unit_record_in};
 use super::origin::{Roots, holds, root};
+use super::rerun::rerun_mode;
 use super::undo::{intent, try_rebase_over};
 use super::{LogRec, LogView, Outcome, Planned};
 use crate::error::CoreError;
@@ -35,8 +34,9 @@ use crate::tx::Tx;
 
 /// The `cherryPick` record that copies record `origin` into branch `into` (an id), by
 /// `author`, as `tx_id` (module docs); `Nothing(ALREADY_PRESENT)` when `into` already holds
-/// it. The link's
-/// `origin_hash` is left `None`: the store fills in the root record's txHash.
+/// it, or its assets hold the values its `asset.hash` and `asset.update` ops set
+/// (`same_file`). The link's `origin_hash` is left `None`: the store fills in the root
+/// record's txHash.
 ///
 /// Errors: `NOT_FOUND` (`details.kind` `tx`) for an unknown record; `INVALID_OP` for a record
 /// with no ops to copy (`checkpoint`, `branch`, `branchSet`) or branches that share no
@@ -96,6 +96,14 @@ pub fn plan_cherry_pick(
         let c = Conflict::new(origin, 0, reasons::UNDOES_TARGET_RECORDS, None);
         return Err(Conflicts::one(c).into());
     }
+    let (head_seq, head) = log.head(into)?;
+    // An undo, redo or revert of a record a merge leaves out as present (`same_file`) would
+    // undo or redo the target's own edit of the same values, as a merge excludes it.
+    let held = super::same_file::held_before(&head, &source[..i], &roots.present);
+    if unit_record_in(&source[..i], &rec.record, |t| held.contains(t)).is_some() {
+        let c = Conflict::new(origin, 0, reasons::UNDOES_TARGET_RECORDS, None);
+        return Err(Conflicts::one(c).into());
+    }
     // An undo, redo or revert whose unit the target does not hold would apply an inverse of
     // what the target never had (plan 4B Task 20).
     if let Some(dep) = unit_record_in(&source[..i], &rec.record, |t| {
@@ -107,15 +115,29 @@ pub fn plan_cherry_pick(
         let c = Conflict::new(origin, 0, reasons::DEPENDS_ON_SKIPPED, Some(dep));
         return Err(Conflicts::one(c).into());
     }
-    let steps = Paths::new(&source, &target, &roots)?.steps(i, &[]);
+    // The target's assets hold its file edit already (`same_file`): present, nothing copied.
+    // An earlier source record whose edit they hold stands for the target's same edit.
+    if super::same_file::held_by(&head, &rec.record.intent.ops) {
+        return present;
+    }
+    let mut paths = Paths::new(&source, &target, &roots)?;
+    for (j, s) in source[..i].iter().enumerate() {
+        if !roots.present[j] && super::same_file::held_by(&head, &s.record.intent.ops) {
+            paths.adopt(j);
+        }
+    }
+    let steps = paths.steps(i, &[]);
     let same_origin = Binders::new(&source, &roots.source, &target, &roots.target)
         .same_origin(&rec.committed()?)?;
     let r = &rec.record;
-    let tx = Tx {
-        tx_id: tx_id.to_string(),
-        ..r.intent.clone()
-    };
-    let mode = rerun_mode(r, root_rec.as_ref().map(|h| h.record.kind));
+    let tx = super::copied_intent(log, &rec, tx_id)?;
+    let mode = rerun_mode(
+        r,
+        root_rec.as_ref().map(|h| h.record.kind),
+        root_rec
+            .as_ref()
+            .is_some_and(|h| h.record.upcast_from.is_some()),
+    );
     let absorbs = super::absorbs::of_ops(log, &rec)?;
     let reads = super::source_frame(log, &rec, &tx, mode)?;
     let rebase = Rebase {
@@ -135,7 +157,6 @@ pub fn plan_cherry_pick(
         .iter()
         .map(|s| s.record.tx_id.as_str())
         .collect();
-    let (head_seq, head) = log.head(into)?;
     let authors = super::Authors {
         log,
         recs: target.iter().map(|r| &r.record.intent),
@@ -143,7 +164,13 @@ pub fn plan_cherry_pick(
     };
     let rebased = BoundIds::new(&r.intent.ops, &r.bindings)
         .map_err(|e| Conflict::from_rerun(&e, tx_id, 0, None))
-        .and_then(|mut ids| rebase_apply(&head, &rebase, &mut ids, mode))
+        .and_then(|mut ids| rebase_apply(&head, &rebase, &mut ids, mode));
+    if let Err(c) = &rebased
+        && let Some(e) = super::newer_refusal(&rec, c)
+    {
+        return Err(e);
+    }
+    let rebased = rebased
         .map_err(|c| authors.fill_conflict(c))
         .map_err(|c| CoreError::from(Conflicts::one(on_skipped(c, &before))))?;
     let from = root_rec.map_or_else(|| rec.branch.clone(), |r| r.branch);

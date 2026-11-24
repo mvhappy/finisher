@@ -13,7 +13,7 @@
 //! either way the transaction's overflow check measured the captions using them again.
 
 use clap::Args;
-use fin_core::{AssetKind, CoreError, FontPin, Project};
+use fin_core::{AssetKind, AssetLocation, AssetRoot, CoreError, FontPin, Project};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -52,18 +52,18 @@ pub fn plan(b: &mut Builder<'_>, a: &UpdateArgs) -> Result<Value, CoreError> {
     resolved["asset"] = json!(a.asset);
     let new_path = probed.path.clone();
     let before = b.work.fonts.pins.clone();
-    b.push(probed.into_asset_update(a.asset.clone()).into())?;
+    b.push(probed.into_asset_update(a.asset.clone())?.into())?;
     let moved = moved_pins(&before, &b.work);
     if !moved.is_empty() {
         let dir = crate::backend::project_dir(b.project.as_deref())
             .ok()
             .flatten();
-        let old_path = old.map(|o| o.path).unwrap_or_default();
+        let old_file = old.and_then(|o| file_here(&dir, &o.location));
         let metrics = metrics(
             &moved,
             &before,
             &b.work.fonts.pins,
-            &at(&dir, &old_path),
+            old_file.as_deref(),
             &at(&dir, &new_path),
         );
         resolved["fontsMoved"] = json!({
@@ -90,7 +90,22 @@ fn moved_pins(before: &BTreeMap<String, FontPin>, after: &Project) -> Vec<String
         .collect()
 }
 
-/// An asset path as a file here: relative ones are the project folder's.
+/// An asset location as a file here, where fin can tell (`None`: a library or linked folder,
+/// which only the server maps): a `project` path below the project folder, a `legacy` one as
+/// schema 8 stored it.
+fn file_here(dir: &Option<PathBuf>, loc: &AssetLocation) -> Option<PathBuf> {
+    match &loc.root {
+        AssetRoot::Project => {
+            let mut p = dir.clone()?;
+            p.extend(loc.path.split('/'));
+            Some(p)
+        }
+        AssetRoot::Legacy => Some(at(dir, &loc.path)),
+        AssetRoot::Library { .. } | AssetRoot::Folder { .. } => None,
+    }
+}
+
+/// A path as a file here: relative ones are the project folder's.
 fn at(dir: &Option<PathBuf>, path: &str) -> PathBuf {
     match dir {
         Some(d) if Path::new(path).is_relative() => d.join(path),
@@ -104,9 +119,12 @@ fn metrics(
     moved: &[String],
     before: &BTreeMap<String, FontPin>,
     after: &BTreeMap<String, FontPin>,
-    old: &Path,
+    old: Option<&Path>,
     new: &Path,
 ) -> &'static str {
+    let Some(old) = old else {
+        return "remeasured";
+    };
     let (Ok(old), Ok(new)) = (std::fs::read(old), std::fs::read(new)) else {
         return "remeasured";
     };

@@ -1,8 +1,11 @@
 //! The library feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "library";
 
@@ -19,6 +22,8 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "LIBRARY_OVERLAP", Validation),
     Entry::open(F, "LIBRARY_NOT_FOUND", Validation),
     Entry::open(F, "LIBRARY_NAME_TAKEN", Validation),
+    // Arch D40: a library or linked-folder id the server already gave another root.
+    Entry::typed::<LibraryIdTaken>(F, Validation),
     Entry::open(F, "FILE_NOT_FOUND", Validation),
     Entry::open(F, "PATH_AMBIGUOUS", Validation),
     Entry::open(F, "CURSOR_EXPIRED", Validation),
@@ -54,3 +59,15 @@ pub const CODES: &[Entry] = &[
     // does not have (`details.topic`, `topics`).
     Entry::open(F, "ASSET_UPDATE_INVALID", Validation),
 ];
+
+/// `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryIdTaken {
+    /// The id asked for.
+    pub id: String,
+}
+
+impl Details for LibraryIdTaken {
+    const CODE: &'static str = "LIBRARY_ID_TAKEN";
+}

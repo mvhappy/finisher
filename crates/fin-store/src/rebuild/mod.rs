@@ -402,14 +402,7 @@ fn build(
     db::init(&mut conn, &rev0, MAIN)?;
     copies::record(&conn, plan.project_dir)?;
     history::note_server_id(&conn, &plan.identity.id)?;
-    let heads = std::collections::HashMap::from([(
-        MAIN.to_string(),
-        Head {
-            rev: 0,
-            tip: None,
-            project: rev0,
-        },
-    )]);
+    let heads = std::collections::HashMap::from([(MAIN.to_string(), Head::made(rev0))]);
     let mut store = Store::new(
         conn,
         plan.file.id.clone(),

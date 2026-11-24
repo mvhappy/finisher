@@ -889,3 +889,118 @@ fn transitions_mix_both_sides_over_one_backdrop() {
         }
     }
 }
+
+/// Arch D47 (#314): a pack transition is not drawn until 8H. It closes as a plain cut at the
+/// window's midpoint (the outgoing side before it, the incoming one from it) and both sides
+/// report `LAYER_UNAVAILABLE {reason: notYet, transition}`, so an export refuses it.
+#[test]
+fn pack_transition_is_a_cut_with_an_issue() {
+    use common::transitions::{SIZE, a_to_b, only, rasters};
+    let render = |plan: &fin_core::eval::FramePlan| reference::render(plan, &mut rasters(), SIZE);
+    let pack = |p: f64| {
+        let mut plan = a_to_b("dissolve", "linear", p);
+        for l in &mut plan.layers {
+            let t = l.transition.as_mut().unwrap();
+            t.kind = serde_json::from_value(json!("@acme/fx:wipe")).unwrap();
+        }
+        plan
+    };
+    let (a, b) = (render(&only("a")).rgba8, render(&only("b")).rgba8);
+    for (p, shown) in [(0.0, "c1"), (0.25, "c1"), (0.5, "c2"), (0.75, "c2")] {
+        let r = render(&pack(p));
+        let want = if shown == "c1" { &a } else { &b };
+        assert!(&r.rgba8 == want, "a cut at the midpoint, at {p}");
+        let got: Vec<(&str, &str, serde_json::Value, bool)> = r
+            .skipped
+            .iter()
+            .map(|s| (s.item.as_str(), s.code.as_str(), s.details.clone(), s.drawn))
+            .collect();
+        let issue = json!({ "reason": "notYet", "transition": "tr1",
+                            "transitionKind": "@acme/fx:wipe" });
+        assert_eq!(
+            got,
+            [
+                ("c1", "LAYER_UNAVAILABLE", issue.clone(), shown == "c1"),
+                ("c2", "LAYER_UNAVAILABLE", issue, shown == "c2"),
+            ],
+            "at {p}"
+        );
+    }
+    // Built-in kinds are unchanged: mid-way they mix, with no skip.
+    let mid = render(&a_to_b("dissolve", "linear", 0.5));
+    assert!(mid.skipped.is_empty());
+    assert!(mid.rgba8 != a && mid.rgba8 != b);
+}
+
+/// A pack-transition side that is not drawn for its own reason (no source) keeps exactly one
+/// skip, that reason; a lone outgoing pack side at progress ≥ ½ (past the cut) draws nothing.
+#[test]
+fn pack_transition_sides_keep_one_skip_and_a_lone_side_past_the_cut_draws_nothing() {
+    use common::transitions::{SIZE, a_to_b, rasters};
+    let render = |plan: &fin_core::eval::FramePlan| reference::render(plan, &mut rasters(), SIZE);
+    let pack = |p: f64| {
+        let mut plan = a_to_b("dissolve", "linear", p);
+        for l in &mut plan.layers {
+            let t = l.transition.as_mut().unwrap();
+            t.kind = serde_json::from_value(json!("@acme/fx:wipe")).unwrap();
+        }
+        plan
+    };
+    let issue = json!({ "reason": "notYet", "transition": "tr1",
+                        "transitionKind": "@acme/fx:wipe" });
+    let mut sourceless = pack(0.25);
+    sourceless.layers[1].source = None;
+    let got: Vec<(String, String, serde_json::Value, bool)> = render(&sourceless)
+        .skipped
+        .into_iter()
+        .map(|s| (s.item, s.code, s.details, s.drawn))
+        .collect();
+    let row = |item: &str, details: &serde_json::Value, drawn| {
+        (
+            item.to_string(),
+            "LAYER_UNAVAILABLE".to_string(),
+            details.clone(),
+            drawn,
+        )
+    };
+    assert_eq!(
+        got,
+        [
+            row("c1", &issue, true),
+            row("c2", &json!({ "reason": "noSource" }), false),
+        ]
+    );
+    let empty = {
+        let mut plan = pack(0.0);
+        plan.layers.clear();
+        render(&plan).rgba8
+    };
+    for p in [0.5, 0.75] {
+        let mut lone = pack(p);
+        lone.layers.truncate(1);
+        let r = render(&lone);
+        assert!(r.rgba8 == empty, "nothing drawn at {p}");
+        let got: Vec<bool> = r.skipped.iter().map(|s| s.drawn).collect();
+        assert_eq!(got, [false], "one skip, not drawn, at {p}");
+    }
+}
+
+/// Design D: a built-in with parameters (an internal apply's, or a later release's) draws as
+/// the built-in and ignores them, with no skip.
+#[test]
+fn a_builtin_transition_with_params_draws_as_the_builtin() {
+    use common::transitions::{SIZE, a_to_b, rasters};
+    let render = |plan: &fin_core::eval::FramePlan| reference::render(plan, &mut rasters(), SIZE);
+    for p in [0.25, 0.5, 0.75] {
+        let plain = a_to_b("dissolve", "linear", p);
+        let mut with = plain.clone();
+        for l in &mut with.layers {
+            let t = l.transition.as_mut().unwrap();
+            t.params
+                .insert("softness".into(), fin_core::ParamValue::Number(0.5));
+        }
+        let (a, b) = (render(&plain), render(&with));
+        assert!(b.skipped.is_empty(), "{:?}", b.skipped);
+        assert!(a.rgba8 == b.rgba8, "at {p}");
+    }
+}

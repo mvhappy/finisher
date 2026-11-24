@@ -28,8 +28,21 @@ use crate::tx::{Applied, Diff, Tx};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyMode {
     Client,
+    /// [`ApplyMode::Client`] for an edit stored at model schema 8 or earlier that a merge or
+    /// pick re-runs (`history::rerun::rerun_mode`): the client's policy, except that its asset
+    /// ops may name a schema-8 file (a `legacy` location, an `fp1:` fingerprint), as replay
+    /// accepts it. Refusing those is a rule on new input, which such a record is not.
+    ClientSchema8,
     Internal,
     Replay,
+}
+
+impl ApplyMode {
+    /// Whether the apply is a client's ([`ApplyMode::Client`] or
+    /// [`ApplyMode::ClientSchema8`]): client ops only, placeholders for new ids.
+    pub fn is_client(self) -> bool {
+        matches!(self, ApplyMode::Client | ApplyMode::ClientSchema8)
+    }
 }
 
 /// What an apply may use beyond the project (plan 4C Task 20), passed explicitly (no global
@@ -227,7 +240,7 @@ impl<'e> Applier<'e> {
         if is_restore(op) {
             self.restores.insert(op_index(index));
         }
-        let applied = if self.mode == ApplyMode::Client && op.is_internal() {
+        let applied = if self.mode.is_client() && op.is_internal() {
             Err(CoreError::new(
                 "INVALID_OP",
                 format!("{} is internal and cannot be sent by clients", op.name()),
@@ -239,12 +252,12 @@ impl<'e> Applier<'e> {
                  transition.set, transition.remove, track.add, track.remove, track.move, \
                  track.set, timeline.add, timeline.set, timeline.remove, marker.add, \
                  marker.set, marker.remove, bin.add, bin.move, bin.remove, asset.move, \
-                 asset.remove, asset.reprobe, asset.update, param.set, effect.add, effect.remove, \
+                 asset.remove, asset.reprobe, asset.update, asset.hash, param.set, effect.add, effect.remove, \
                  effect.move, keyframe.set, keyframe.remove, style.add, style.set, style.remove, font.pin, \
                  font.unpin, font.repin, caption.setText, caption.split, caption.merge, \
                  caption.setStyle, mask.set or mask.remove",
             ))
-        } else if self.mode != ApplyMode::Client && op.is_alias() {
+        } else if !self.mode.is_client() && op.is_alias() {
             Err(CoreError::new(
                 "INVALID_OP",
                 format!("{} is a client alias; history holds item ops", op.name()),
@@ -278,6 +291,22 @@ impl<'e> Applier<'e> {
         self.inverses.push(applied);
         self.ran.push(op.clone());
         Ok(self.own_diff(changes_before, before))
+    }
+
+    /// [`Applier::op`], or nothing at all: an op that fails leaves the applier as it was
+    /// (the tolerant replay of a newer record skips it, arch D39). Whether it applied.
+    pub(crate) fn try_op(&mut self, index: usize, op: &Op, ids: &mut dyn IdAlloc) -> bool {
+        let saved = (
+            self.project.clone(),
+            self.bindings.clone(),
+            self.diff.clone(),
+            self.restores.clone(),
+        );
+        if self.op(index, op, ids).is_ok() {
+            return true;
+        }
+        (self.project, self.bindings, self.diff, self.restores) = saved;
+        false
     }
 
     /// Reserves every placeholder `ops` (the whole transaction) names, so a key placeholder the

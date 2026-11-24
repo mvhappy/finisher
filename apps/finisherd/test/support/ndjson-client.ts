@@ -2,8 +2,9 @@
 // started as a child process, and payload builders. Used by the tests and the fixture capture.
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { b64u, canonicalEndpoint, helloProof, nonce, proveMac, sameMac } from "../../src/auth/crypto.ts";
 import { authDir, readKeyFile } from "../../src/auth/keys.ts";
 
@@ -63,6 +64,39 @@ export async function connectProved(server: { info: ServerInfo; serverData: stri
 export async function confirmed(c: { call(tag: string, payload: unknown): Promise<Exit> }, tag: string, payload: Record<string, unknown>): Promise<Exit> {
   const { code } = ok<{ code: string }>(await c.call("console.challenge", {}));
   return c.call(tag, { ...payload, challenge: code });
+}
+
+/**
+ * A connection proved as a fresh `agent` or `mcp` credential, minted through `console`, and the
+ * author the server stamps on its writes (`<kind>:<id>`). A person's principal may not write as
+ * an agent or MCP (`reservedAuthor`, arch D44): records that must be a credential's go through one.
+ */
+export async function credentialClient(
+  server: { info: ServerInfo },
+  console: { call(tag: string, payload: unknown): Promise<Exit> },
+  kind: "agent" | "mcp",
+  extra: Record<string, unknown> = {},
+): Promise<{ client: NdjsonClient; author: string; file: MintedFile }> {
+  const { credential, file } = ok<{ credential: { id: string }; file: MintedFile }>(await confirmed(console, "auth.credential.mint", { kind, label: "test", ...extra }));
+  return { client: await proveMinted(server, file), author: `${kind}:${credential.id}`, file };
+}
+
+/** A minted credential's file, as `auth.credential.mint` answers it. */
+export interface MintedFile {
+  readonly env: string;
+  readonly kind: string;
+  readonly id: string;
+  readonly key: string;
+}
+
+/** A new connection proved as the minted credential `file` (again after a restart, say). */
+export async function proveMinted(server: { info: ServerInfo }, file: MintedFile): Promise<NdjsonClient> {
+  const client = await NdjsonClient.connect(server.info.socket);
+  const { clientNonce, exit } = await hello(client, { env: file.env, endpoint: canonicalEndpoint(server.info.socket), credential: { kind: file.kind, id: file.id } });
+  const answer = ok<{ envId: string; endpoint: string; serverNonce: string }>(exit);
+  const mac = proveMac(b64u.decode(file.key)!, answer.envId, answer.endpoint, b64u.decode(answer.serverNonce)!, clientNonce);
+  ok(await client.call("auth.prove", { mac: b64u.encode(mac) }));
+  return client;
 }
 
 /** Unwraps a successful exit or throws with the error frame. */
@@ -151,19 +185,27 @@ export async function commit(c: NdjsonClient, projectId: string, t: Record<strin
 }
 
 export function tx(txId: string, baseRev: number, ops: unknown[]): Record<string, unknown> {
-  return { txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops };
+  return { txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops };
 }
 
-/** `path`: a principal with roots (an agent) adds only inside its project's folder (readiness audit CTRL-9). */
-export function addAsset(placeholder = "$a", path = "/media/a.mov"): Record<string, unknown> {
+/** The linked folder an `addAsset` of an absolute path names its file below (no server maps it). */
+export const ELSEWHERE_FOLDER = "01jf00000000000000000e1se1";
+
+/**
+ * An `asset.add` of a made-up video file (arch D40: a location, an `fp2` fingerprint). `path`
+ * relative: below the project folder (a principal with roots, an agent, adds only inside it:
+ * readiness audit CTRL-9); absolute: below a linked folder elsewhere (`ELSEWHERE_FOLDER`).
+ */
+export function addAsset(placeholder = "$a", path = "media/a.mov"): Record<string, unknown> {
+  const location = isAbsolute(path) ? { root: { kind: "folder", id: ELSEWHERE_FOLDER }, path: basename(path) } : { root: { kind: "project" }, path };
   return {
     op: "asset.add",
     id: placeholder,
-    path,
+    location,
     duration: "600",
     video: { width: 1920, height: 1080, rate: "30" },
     audio: null,
-    fingerprint: "fp",
+    fingerprint: `fp2:${"0".repeat(64)}`,
   };
 }
 

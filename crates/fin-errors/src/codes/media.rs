@@ -1,8 +1,11 @@
 //! The media feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "media";
 
@@ -23,6 +26,9 @@ pub const CODES: &[Entry] = &[
     // An asset's content changed between a request and the job that serves it (6B-1 Task 11:
     // `media.probeDeep`'s fingerprint check).
     Entry::open(F, "ASSET_CHANGED", Validation),
+    // Arch D40: an asset whose root has no folder here, and one with no whole-file hash yet.
+    Entry::typed::<AssetRootUnmapped>(F, Validation),
+    Entry::typed::<AssetHashMissing>(F, Validation),
     // A look's or export's destination is not writable or lies inside `.finisher/` or
     // `assets/` (spec §17): the request names it.
     Entry::open(F, "EXPORT_DESTINATION", Validation),
@@ -80,3 +86,31 @@ pub const CODES: &[Entry] = &[
     // plugins bring them; a test-hooks build has its own.
     Entry::open(F, "MATTE_PRODUCER_UNAVAILABLE", Unavailable),
 ];
+
+/// `ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,
+/// by id) has no folder on this server: offline here until it is mapped or relinked.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetRootUnmapped {
+    /// The asset, when one is named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    /// The location's root as the record holds it (`fin_core`'s `AssetRoot`).
+    pub root: serde_json::Value,
+}
+
+impl Details for AssetRootUnmapped {
+    const CODE: &'static str = "ASSET_ROOT_UNMAPPED";
+}
+
+/// `ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetHashMissing {
+    /// The assets without a hash.
+    pub assets: Vec<String>,
+}
+
+impl Details for AssetHashMissing {
+    const CODE: &'static str = "ASSET_HASH_MISSING";
+}

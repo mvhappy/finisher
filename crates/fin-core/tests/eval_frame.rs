@@ -84,7 +84,7 @@ fn transition_layers_and_progress() {
     let state = |progress, role| {
         Some((
             "tr1".to_string(),
-            TransitionKind::Crossfade,
+            fin_core::TransitionKindName::from(TransitionKind::Crossfade),
             Curve::EqualPower,
             progress,
             role,
@@ -114,6 +114,56 @@ fn transition_layers_and_progress() {
         ]
     );
     assert_eq!(at("9/2"), [("c2".into(), r("1/2"), r("41/2"), None)]);
+}
+
+/// Arch D47 (#314): a pack transition's state carries its kind name and parameters; a
+/// built-in's has no `params` key, so every existing plan keeps its bytes.
+#[test]
+fn pack_transition_state_carries_kind_and_params() {
+    let mut t1 = track(
+        "t1",
+        TrackKind::Video,
+        vec![
+            clip("c1", secs(0), secs(5), secs(4)),
+            clip("c2", secs(4), secs(20), secs(4)),
+        ],
+    );
+    let mut tr = crossfade("tr1", "c1", "c2", secs(1), Curve::Linear);
+    let built_in = serde_json::to_value(
+        &frame(
+            &project_with(vec![timeline(
+                "tl1",
+                vec![{
+                    let mut t = t1.clone();
+                    t.transitions.push(tr.clone());
+                    t
+                }],
+            )]),
+            "4",
+        )[0],
+    )
+    .unwrap();
+    assert!(built_in["transition"].get("params").is_none(), "{built_in}");
+    tr.kind = serde_json::from_value(serde_json::json!("@acme/fx:wipe")).unwrap();
+    tr.params.insert("angle".into(), ParamValue::Number(45.0));
+    t1.transitions.push(tr);
+    let p = project_with(vec![timeline("tl1", vec![t1])]);
+    let layers = frame(&p, "4");
+    assert_eq!(layers.len(), 2);
+    for (l, role) in layers.iter().zip([Role::Out, Role::In]) {
+        let s = l.transition.as_ref().unwrap();
+        assert_eq!(
+            (s.kind.as_str(), s.role, s.progress),
+            ("@acme/fx:wipe", role, 0.5)
+        );
+        assert_eq!(s.params.get("angle"), Some(&ParamValue::Number(45.0)));
+    }
+    let v = serde_json::to_value(&layers[0]).unwrap();
+    assert_eq!(v["transition"]["kind"], "@acme/fx:wipe");
+    assert_eq!(
+        v["transition"]["params"],
+        serde_json::json!({ "angle": 45.0 })
+    );
 }
 
 #[test]
@@ -1298,4 +1348,31 @@ fn frame_blend_in_plan_for_clips_only() {
     old.as_object_mut().unwrap().remove("frameBlend");
     let l: Layer = serde_json::from_value(old).unwrap();
     assert_eq!(l.frame_blend, fin_core::FrameBlend::None);
+}
+
+/// Arch D47 (#314): a generator item is a layer of kind `generator` with no source; its
+/// transform, opacity and effects resolve as any visual item's. Drawing it is 8H's (the
+/// compositor answers `LAYER_UNAVAILABLE {reason: notYet}`).
+#[test]
+fn generator_layer_has_no_source() {
+    let g: Item = serde_json::from_value(serde_json::json!({
+        "id": "gen1", "start": "1", "duration": "4", "kind": "generator",
+        "generator": "@acme/fx:noise", "params": { "scale": 2.5 }, "sourceIn": "1", "seed": 7,
+        "opacity": 0.5, "fit": "cover"
+    }))
+    .unwrap();
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![track("t1", TrackKind::Video, vec![g])],
+    )]);
+    let l = one(&p, "2");
+    assert_eq!((l.kind, l.source.clone()), (ItemKind::Generator, None));
+    assert_eq!((l.local, l.opacity), (secs(1), 0.5));
+    assert_eq!(
+        l.fit,
+        fin_core::Fit::Contain,
+        "no picture of its own to fit"
+    );
+    assert!(l.graphic.is_none() && l.caption.is_none() && l.children.is_none());
+    assert_eq!(serde_json::to_value(l.kind).unwrap(), "generator");
 }

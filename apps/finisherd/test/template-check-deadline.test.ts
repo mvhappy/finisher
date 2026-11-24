@@ -65,11 +65,11 @@ describe("template check deadline", () => {
     const gate = templateGate({ checks, probeFor, waitMs: 1_000 });
     const tx = {
       ops: [
-        { op: "asset.add", id: "$a", kind: "lottieTemplate", path: "/t/a.lottie", fingerprint: "fa" },
-        { op: "asset.add", id: "$b", kind: "lottieTemplate", path: "/t/b.lottie", fingerprint: "fb" },
+        { op: "asset.add", id: "$a", kind: "lottieTemplate", location: { root: { kind: "project" }, path: "a.lottie" }, fingerprint: "fa" },
+        { op: "asset.add", id: "$b", kind: "lottieTemplate", location: { root: { kind: "project" }, path: "b.lottie" }, fingerprint: "fb" },
       ],
     };
-    await Effect.runPromise(gate("p1", "/t", tx, undefined));
+    await Effect.runPromise(gate("p1", { project: "/t", libraries: {}, folders: {} }, tx, undefined));
     expect(left).toHaveLength(2);
     expect(left[0]).toBeLessThanOrEqual(1_000);
     expect(left[1]).toBeLessThanOrEqual(1_000 - 300 + 20);
@@ -95,11 +95,11 @@ describe("template check deadline", () => {
     const gate = templateGate({ checks, probeFor, waitMs: 200 });
     const tx = {
       ops: [
-        { op: "asset.add", id: "$a", kind: "lottieTemplate", path: "/t/a.lottie", fingerprint: "fa" },
-        { op: "asset.add", id: "$b", kind: "lottieTemplate", path: "/t/b.lottie", fingerprint: "fb" },
+        { op: "asset.add", id: "$a", kind: "lottieTemplate", location: { root: { kind: "project" }, path: "a.lottie" }, fingerprint: "fa" },
+        { op: "asset.add", id: "$b", kind: "lottieTemplate", location: { root: { kind: "project" }, path: "b.lottie" }, fingerprint: "fb" },
       ],
     };
-    const e = await Effect.runPromise(Effect.flip(gate("p1", "/t", tx, undefined)));
+    const e = await Effect.runPromise(Effect.flip(gate("p1", { project: "/t", libraries: {}, folders: {} }, tx, undefined)));
     expect([e.code, (e.details as { reason?: string; asset?: string }).reason, (e.details as { asset?: string }).asset]).toEqual(["TEMPLATE_UNCHECKED", "timeout", "$b"]);
     expect([probed, checked]).toEqual([1, 1]);
   });
