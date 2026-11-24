@@ -6,6 +6,7 @@ export * from "./project-rpcs.ts";
 export * from "./history.ts";
 export * from "./audit.ts";
 export * from "./agent-events.ts";
+export * from "./agent-nodes.ts";
 export * from "./agent.ts";
 export * from "./agent-context.ts";
 export * from "./agent-note.ts";

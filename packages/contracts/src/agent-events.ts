@@ -2,6 +2,7 @@
 // TS-owned control-plane state, so Effect Schemas here rather than generated types. Adapters
 // emit only `ProviderEvent`s; the runtime turns them into nodes.
 import { Schema } from "effect";
+import { open, otherTyped } from "./agent-nodes.ts";
 
 export const Harness = Schema.Literals(["builtin", "claudeCode", "codex", "fake", "plugin"]);
 export type Harness = typeof Harness.Type;
@@ -12,7 +13,8 @@ export type Mode = typeof Mode.Type;
 export const SessionStatus = Schema.Literals(["starting", "idle", "running", "waitingApproval", "interrupted", "ended"]);
 export type SessionStatus = typeof SessionStatus.Type;
 
-export const NodeKind = Schema.Literals([
+/** The node kinds this build writes (the server's writer type). */
+export const KnownNodeKind = Schema.Literals([
   "userMessage",
   "assistantMessage",
   "reasoning",
@@ -27,6 +29,9 @@ export const NodeKind = Schema.Literals([
   "summary",
   "note", // `fin note` (7G Task 7): payload `{text}`
 ]);
+export type KnownNodeKind = typeof KnownNodeKind.Type;
+/** A result's node kind: open (D39), so a reader one version behind keeps a newer kind's node. */
+export const NodeKind = open(KnownNodeKind);
 export type NodeKind = typeof NodeKind.Type;
 
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
@@ -54,6 +59,9 @@ export const ContentBlock = Schema.Union([
   Schema.Struct({ type: Schema.Literal("image"), mediaType: Schema.String, data: Schema.String }),
 ]);
 export type ContentBlock = typeof ContentBlock.Type;
+/** A result's content block (D39): the known ones, checked, and a block of any other `type` kept whole. Requests take `ContentBlock`. */
+export const ContentBlockOut = Schema.Union([...ContentBlock.members, otherTyped(["text", "image"])]);
+export type ContentBlockOut = typeof ContentBlockOut.Type;
 
 const ev = <T extends string, F extends Schema.Struct.Fields>(type: T, fields: F) =>
   Schema.Struct({ type: Schema.Literal(type), ...fields });
