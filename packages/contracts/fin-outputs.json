@@ -30604,6 +30604,14 @@
             "manifestSha256": {
               "type": "string"
             },
+            "node": {
+              "default": null,
+              "description": "The signed Node range of a node plugin, absent for any other runtime.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "permissionsDigest": {
               "type": "string"
             },
@@ -31259,6 +31267,18 @@
             "license": {
               "type": "string"
             },
+            "nodeExcluded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NodeExcluded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details)."
+            },
             "platformExcluded": {
               "anyOf": [
                 {
@@ -31289,6 +31309,24 @@
             "versions",
             "kind",
             "license"
+          ],
+          "type": "object"
+        },
+        "NodeExcluded": {
+          "description": "Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.",
+          "properties": {
+            "node": {
+              "description": "The Node this host runs plugins on.",
+              "type": "string"
+            },
+            "range": {
+              "description": "The plugin's Node range (`runtime.node`), as `VersionReq` prints it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "range",
+            "node"
           ],
           "type": "object"
         },

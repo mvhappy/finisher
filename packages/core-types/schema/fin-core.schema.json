@@ -13646,6 +13646,14 @@
         "license": {
           "type": "string"
         },
+        "nodeExcluded": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/NodeExcluded"
+            }
+          ],
+          "description": "Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details, #535); absent\nwhen it would not, or when this host's Node is unknown."
+        },
         "platformExcluded": {
           "allOf": [
             {
@@ -15465,6 +15473,25 @@
       "required": [
         "bytesB64",
         "eof"
+      ],
+      "type": "object"
+    },
+    "NodeExcluded": {
+      "additionalProperties": false,
+      "description": "Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.",
+      "properties": {
+        "node": {
+          "description": "The Node this host runs plugins on.",
+          "type": "string"
+        },
+        "range": {
+          "description": "The plugin's Node range (`runtime.node`), as `VersionReq` prints it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "range",
+        "node"
       ],
       "type": "object"
     },
@@ -24754,6 +24781,10 @@
           "description": "Lowercase hex SHA-256 of `finisher-plugin.json`.",
           "type": "string"
         },
+        "node": {
+          "description": "A node plugin's Node range (the manifest's `runtime.node`) as `VersionReq` prints it, as\n`hostApi` is; absent for any other runtime (#535). Search marks from it a range this\nhost's Node misses; the plan checks it against the manifest. Present means a string: a\nsigned `null` does not parse.",
+          "type": "string"
+        },
         "permissionsDigest": {
           "description": "[`permissions_digest`] of the manifest's permissions.",
           "type": "string"
@@ -27257,6 +27288,10 @@
           "type": "string"
         },
         "manifestSha256": {
+          "type": "string"
+        },
+        "node": {
+          "description": "The signed Node range of a node plugin, absent for any other runtime (#535).",
           "type": "string"
         },
         "permissionsDigest": {

@@ -44,7 +44,9 @@ pub use permission::{
 };
 pub use risk::{Risk, overall, risks};
 pub use schema_subset::{ArgProblem, SchemaSubset, validate_args};
-pub use validate::compat::{Incompatible, PlatformExcluded, incompatible, platform_excluded};
+pub use validate::compat::{
+    Incompatible, NodeExcluded, PlatformExcluded, incompatible, node_excluded, platform_excluded,
+};
 pub use validate::{
     ContentChecks, Invalid, MAX_MANIFEST_BYTES, PackageFiles, SourceClass, StructuralChecks,
     ValidateCtx, validate,

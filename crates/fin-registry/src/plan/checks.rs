@@ -9,7 +9,7 @@ use sha2::Digest;
 use super::types::{PlanAction, PlanLicence, PlanWarning};
 use super::{PlanHost, PlanRequest};
 use crate::error::RegistryError;
-use crate::target::{TargetCustom, permissions_digest, signed_requires};
+use crate::target::{TargetCustom, node_range, permissions_digest, signed_requires};
 
 /// Validation's violations as one error: the first one's code and details, with every one
 /// under `details.errors` when there are several.
@@ -51,6 +51,12 @@ pub(super) fn custom_matches(
     want_platforms.sort();
     have_platforms.sort();
     let sha = crate::package::hex(&sha2::Sha256::digest(manifest_bytes));
+    // Strict (#535): a node manifest must have its range signed, and only a node manifest may.
+    let node_same = match (c.node.as_deref(), node_range(m)) {
+        (None, None) => true,
+        (Some(signed), Some(r)) => VersionReq::parse(signed).is_ok_and(|s| &s == r),
+        _ => false,
+    };
     let fields = [
         ("id", c.id == m.id.to_string()),
         (
@@ -70,6 +76,7 @@ pub(super) fn custom_matches(
         // `None` and `Some([])` differ: a registry cannot sign "legacy" for a package with
         // `requires`, nor a smaller set (#428).
         ("requires", c.requires == signed_requires(m)),
+        ("node", node_same),
     ];
     match fields.iter().find(|(_, ok)| !ok) {
         None => Ok(()),

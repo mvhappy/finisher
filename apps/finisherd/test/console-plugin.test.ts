@@ -190,6 +190,30 @@ describe("plugin search", () => {
     expect(odd[1]).toBe("  not installable here: runs on x[2J (this host y[2J)");
   });
 
+  // #535: a Node range the plan refuses (`nodeExcluded`, the `PLUGIN_NODE_VERSION` details): its
+  // own line, after the platform's when both apply.
+  test("listing_lines_mark_a_node_range_this_host_misses", () => {
+    const base: Listing = { registryId: "team", id: "@acme/glue", latest: "1.0.0", versions: ["1.0.0"], kind: "code", license: "MIT" };
+    expect(listingLines({ ...base, nodeExcluded: { range: ">=99.0", node: "24.22.2" } })).toEqual([
+      "@acme/glue 1.0.0  code  MIT  registry team",
+      "  not installable here: needs Node >=99.0 (this host 24.22.2)",
+    ]);
+    const all = listingLines({
+      ...base,
+      incompatible: { range: "^2.0", host: "1.6.0" },
+      platformExcluded: { platforms: ["darwin-arm64"], platform: "linux-x64" },
+      nodeExcluded: { range: ">=99.0", node: "24.22.2" },
+    });
+    expect(all.slice(1)).toEqual([
+      "  not installable here: needs host API ^2.0 (this host 1.6.0)",
+      "  not installable here: runs on darwin-arm64 (this host linux-x64)",
+      "  not installable here: needs Node >=99.0 (this host 24.22.2)",
+    ]);
+    // Hostile spellings go through `safe()`.
+    const odd = listingLines({ ...base, nodeExcluded: { range: "x\u001b[2J", node: "y\u001b[2J" } });
+    expect(odd[1]).toBe("  not installable here: needs Node x[2J (this host y[2J)");
+  });
+
   /** This host's plugin platform, and one it is not. */
   const here = `${process.platform}-${process.arch}`;
   const elsewhere = here === "darwin-arm64" ? "win32-x64" : "darwin-arm64";
@@ -203,6 +227,8 @@ describe("plugin search", () => {
         { id: "@acme/later", version: "1.0.0", signed: { hostApi: "^2.0" } },
         // #481: a code plugin for a platform other than this host's, whatever host runs this.
         { id: "@acme/elsewhere", version: "1.0.0", signed: { kind: "code", platforms: [elsewhere] } },
+        // #535: a node plugin whose range no Node this test runs on satisfies.
+        { id: "@acme/glue", version: "1.0.0", signed: { kind: "code", node: ">=999.0" } },
       ],
     });
     await addTeam(reg);
@@ -221,6 +247,12 @@ describe("plugin search", () => {
     expect(marked?.platformExcluded).toEqual({ platforms: [elsewhere], platform: here });
     expect(by("@acme/pack")).not.toHaveProperty("platformExcluded");
     expect(plain.out).toContain(`  not installable here: runs on ${elsewhere} (this host ${here})`);
+    // The server's own Node, as the plan's `PLUGIN_NODE_VERSION` names it.
+    const node = process.versions.node;
+    const glue = (hits as Array<{ id: string; nodeExcluded?: { range: string; node: string } }>).find((h) => h.id === "@acme/glue");
+    expect(glue?.nodeExcluded).toEqual({ range: ">=999.0", node });
+    expect(by("@acme/elsewhere")).not.toHaveProperty("nodeExcluded");
+    expect(plain.out).toContain(`  not installable here: needs Node >=999.0 (this host ${node})`);
   });
 });
 
