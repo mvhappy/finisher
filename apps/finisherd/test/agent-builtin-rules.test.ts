@@ -279,7 +279,8 @@ describe("built-in workspace tools under the path rules", () => {
     // The run's close expired the card (`session.ts`), not the call's withdraw.
     expect(store.approval(card.id)!.status).toBe("expired");
     await until(() => resultOf(h.s, "c1") !== undefined, "the call's result");
-    expect(h.withdrawn).toEqual([]);
+    // Withdrawing it too is harmless (only an open row changes): the row stays the close's.
+    expect(store.approval(card.id)!.status).toBe("expired");
     // The interrupt's own result for the call (the instance no longer hears the wrapper's, which
     // is `SESSION_INTERRUPTED` too: the unit test below).
     expect(resultOf(h.s, "c1")).toMatchObject({ ok: false, code: "SESSION_INTERRUPTED", synthetic: true });
@@ -442,22 +443,51 @@ describe("ruledWorkspaceTools waiting on a card", () => {
   const CALL: ToolCall = { sessionId: "S1", projectId: "P1", runId: "R1", callId: "C1", providerId: "p1", tool: "workspace_read", input: { path: "f.txt" }, cwd: "/w", env: {} };
   const LIMIT = () => finError("APPROVAL_LIMIT", "too many", { limit: 4 }, "wait");
 
-  function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome }) {
+  function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome; session?: Session; platform?: NodeJS.Platform; command?: string }) {
     const ran: ToolCall[] = [];
     const withdrawn: string[] = [];
+    const subjects: unknown[] = [];
     const exec: ToolExecutor = { run: async (c) => (ran.push(c), { ok: true, output: {} }) };
+    const ask = o.ask ?? (() => Effect.succeed({ id: "A1", approval: {} as Approval, reused: false }));
     const tools = ruledWorkspaceTools(exec, {
-      permissions: { explain: () => Effect.succeed({ decision: "ask" as const, reason: "rule" as const, rule: "r", layer: "local" as const, command: "tool:workspace_read(f.txt)" }) },
-      approvals: () => ({ ask: o.ask ?? (() => Effect.succeed({ id: "A1", approval: {} as Approval, reused: false })), wait: o.wait ?? (() => Effect.succeed("pending")) }),
-      session: () => S,
+      permissions: { explain: () => Effect.succeed({ decision: "ask" as const, reason: "rule" as const, rule: "r", layer: "local" as const, command: o.command ?? "tool:workspace_read(f.txt)" }) },
+      approvals: () => ({ ask: (_s: Session, _k: string, subject: unknown) => (subjects.push(subject), ask()), wait: o.wait ?? (() => Effect.succeed("pending")) }),
+      session: () => o.session ?? S,
+      ...(o.platform === undefined ? {} : { platform: o.platform }),
       key: KEY,
       consume: () => {},
       withdraw: (id) => void withdrawn.push(id),
       status: o.status ?? (() => "pending"),
       slice: 10,
     });
-    return { tools, ran, withdrawn };
+    return { tools, ran, withdrawn, subjects };
   }
+
+  test("a card the run's close finds expired by its time is withdrawn too, and the call is SESSION_INTERRUPTED (#592)", async () => {
+    // Expired by its time while the run closed: its row is still open, so it is withdrawn now
+    // (only an open row changes), not left to the hourly sweep.
+    const r = rig({ wait: () => Effect.succeed("expired" as const), session: { ...S, status: "interrupted" } as unknown as Session });
+    const out = await r.tools.run(CALL, new AbortController().signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
+    expect(r.withdrawn).toEqual(["A1"]);
+    expect(r.ran).toHaveLength(0);
+  });
+
+  test("on Windows a stream name (`:` in a segment) is PATH_NOT_ALLOWED before any rule; elsewhere `:` is a plain name (#592)", async () => {
+    for (const path of ["x.key::$DATA", "sub::$INDEX_ALLOCATION/x.txt", "ab:c", "d/e:f.txt"]) {
+      const r = rig({ platform: "win32", wait: () => Effect.succeed("allow" as const) });
+      await expect(r.tools.run({ ...CALL, input: { path } }, new AbortController().signal)).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED", details: { reason: "stream" } });
+      expect(r.subjects).toHaveLength(0);
+    }
+    const posix = rig({ platform: "linux", wait: () => Effect.succeed("allow" as const) });
+    expect(await posix.tools.run({ ...CALL, input: { path: "12:30.txt" } }, new AbortController().signal)).toMatchObject({ ok: true });
+  });
+
+  test("the card is named by the injected platform: a Windows decided name is relative to the workspace on any host (#592)", async () => {
+    const r = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", wait: () => Effect.succeed("allow" as const) });
+    await r.tools.run({ ...CALL, cwd: "C:\\w\\S1" }, new AbortController().signal);
+    expect(r.subjects[0]).toMatchObject({ command: "tool:workspace_read(./f.txt)", workspace: "real" });
+  });
 
   test("an abort during the wait is SESSION_INTERRUPTED: the card is withdrawn and the call never runs", async () => {
     const r = rig({ wait: () => Effect.promise(() => new Promise<WaitOutcome>((res) => setTimeout(() => res("pending"), 10))) });
@@ -644,7 +674,8 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     const tool = waitingOnApprovals(fin, () => ({ wait: () => Effect.sync(() => (ac.abort(), "expired" as const)) }), 10, { withdraw: (id) => void withdrawn.push(id) });
     const out = await tool.run({ ...CALL, tool: "fin", input: { argv: ["checkpoint"] } }, ac.signal);
     expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
-    expect(withdrawn).toEqual([]);
+    // Withdrawn as every expired card is (#592; only an open row changes).
+    expect(withdrawn).toEqual(["A1"]);
     expect(runs).toHaveLength(1);
   });
 });
@@ -689,5 +720,13 @@ describe("workspace card names", () => {
     // The given (8.3) root names the card too, and its remembered rule keeps that root's spelling.
     expect(relativeName("tool:workspace_write(C:/Users/RUNNER~1/proj/workspace/S1/drafts/cut.md)", given, real, "win32")).toEqual({ command: "tool:workspace_write(./drafts/cut.md)", workspace: "given" });
     expect(decidedName("tool:workspace_write(./drafts/cut.md)", "given", given, "win32", real)).toBe("tool:workspace_write(C:/Users/RUNNER~1/proj/workspace/S1/drafts/cut.md)");
+    // Remembered for the session (an allow of exactly that command, proven a remember's), it lifts
+    // the next identical call (#592).
+    const kept = { ...rule("kept", "allow", back!), sessionId: "S1", projectId: "P1" };
+    const asked = rule("drafts", "ask", "tool:Write(./drafts/*)");
+    const lifted: RuleSource = { layers: () => ({ rules: [asked, kept], projects: new Map(), lifts: { remembered: new Map([[kept, { projectId: "P1", sessionId: "S1" }]]), projectOf: new Map([[kept, "P1"]]), projectIds: ["P1"] } }) };
+    const remembered = providerPermissions({ rules: lifted, dirOf: () => "C:\\Users\\RUNNER~1\\proj", home: "C:\\Users\\runneradmin", platform: env });
+    const again = await Effect.runPromise(remembered.explain(S1, { tool: "workspace_write", input: { path: "./drafts/cut.md", content: "x" } }));
+    expect(again).toMatchObject({ decision: "allow" });
   });
 });

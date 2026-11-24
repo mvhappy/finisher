@@ -10,7 +10,7 @@ import { FinIndex, pathValues, runFinTool, type SessionEnv, STDOUT_MAX } from ".
 import { builtinEnvironment } from "../src/agent/builtin/environment.ts";
 import { builtinTools, isWrite, systemHash } from "../src/agent/builtin/tools.ts";
 import { pathFree } from "../src/agent/builtin/path-free.ts";
-import { confine, workspaceTool } from "../src/agent/builtin/workspace-tools.ts";
+import { confine, segments, workspaceTool } from "../src/agent/builtin/workspace-tools.ts";
 import { childEnv } from "../src/env.ts";
 import { debugBin, needBin, skipWithoutBin } from "./support/debug-bin.ts";
 
@@ -503,4 +503,11 @@ describe("errors the model sees name no host path (Windows follow-up 2026-11-14)
     expect(pathFree("the turn", new TypeError(`bad ${tmp}`))).toMatchObject({ code: "INTERNAL", message: "the turn failed: unknown", details: { cause: "unknown", name: "TypeError" } });
     expect(JSON.stringify(pathFree("x", err).details)).not.toContain(tmp);
   });
+});
+
+test("on Windows the workspace tools refuse a stream name (`:` in a segment); elsewhere it is a plain name (#592)", () => {
+  for (const path of ["x.key::$DATA", "sub::$INDEX_ALLOCATION/x.txt", "d/e:f.txt"]) {
+    expect(() => segments(path, "win32")).toThrow(expect.objectContaining({ code: "PATH_NOT_ALLOWED", details: expect.objectContaining({ reason: "stream" }) }));
+  }
+  expect(segments("12:30.txt", "linux")).toEqual(["12:30.txt"]);
 });
