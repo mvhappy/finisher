@@ -15,24 +15,33 @@ import { readResults } from "./results.ts";
 import { runDirOf } from "./server.ts";
 
 /** What `agent.session.start` answers: the refusal's code, or a session; and how `agent.providers` reports the CLI's sign-in (`null`: the call fails). */
-const server = vi.hoisted(() => ({ refuse: undefined as string | undefined, starts: 0, authMethod: "claude.ai" as string | null }));
+const server = vi.hoisted(() => ({ refuse: undefined as string | undefined, starts: 0, authMethod: "claude.ai" as string | null, dieOnStart: false, providers: [] as unknown[] }));
 
 vi.mock("./server.ts", async (actual) => {
   const real = await actual<typeof import("./server.ts")>();
-  const fake = (dataDir: string) => ({ serverData: dataDir, info: { pid: 1, socket: "", wsPort: 0 }, dataDir, pid: 1, exited: new Promise(() => {}), dead: () => false, attached: false });
+  const fake = (dataDir: string) => {
+    const s = { serverData: dataDir, info: { pid: 1, socket: "", wsPort: 0 }, dataDir, pid: 1, exited: new Promise(() => {}), died: false, dead: () => s.died, attached: false };
+    return s;
+  };
   return {
     ...real,
+    armNoChildren: vi.fn(),
     startServer: vi.fn(async (o: { dataDir: string }) => fake(o.dataDir)),
     attachServer: vi.fn(async () => undefined),
     stopServer: vi.fn(async () => {}),
-    consoleCall: vi.fn(async (_s: unknown, tag: string) => {
+    consoleCall: vi.fn(async (s: { died: boolean }, tag: string, payload: unknown) => {
       if (tag === "agent.session.list") return { sessions: [] };
       if (tag === "agent.providers") {
+        server.providers.push(payload);
         if (server.authMethod === null) throw new Error(`agent.providers failed: ${JSON.stringify({ _tag: "Failure", cause: { _tag: "Fail", failure: { code: "INTERNAL", message: "x" } } })}`);
         return { providers: [{ harness: "claudeCode", detected: true, signedIn: true, authMethod: server.authMethod }] };
       }
       if (tag === "agent.session.start") {
         server.starts++;
+        if (server.dieOnStart) {
+          s.died = true;
+          throw new Error("agent.session.start failed: the server exited");
+        }
         // As `consoleRpc` throws a refused call: the call's exit, as JSON, in the message.
         if (server.refuse !== undefined) throw new Error(`agent.session.start failed: ${JSON.stringify({ _tag: "Failure", cause: { _tag: "Fail", failure: { code: server.refuse, message: "refused" } } })}`);
       }
@@ -80,6 +89,8 @@ beforeEach(() => {
   server.refuse = undefined;
   server.starts = 0;
   server.authMethod = "claude.ai";
+  server.dieOnStart = false;
+  server.providers = [];
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -97,7 +108,7 @@ describe("the sign-in right before the start", () => {
   it.each([
     ["console", /^notSubscription \(claudeCode is signed in with console, not a plan/],
     [null, /^notSubscription \(agent\.providers failed \(INTERNAL\)\)$/],
-  ])("a CLI whose sign-in reads %s on the run's server starts nothing and counts nothing", async (authMethod, reason) => {
+  ])("a CLI whose sign-in reads %s on the run's server starts nothing and counts nothing; the read is fresh (#474)", async (authMethod, reason) => {
     server.authMethod = authMethod;
     let guard: SubscriptionGuard | undefined;
     const r = await runOf([A, B], (d) => (guard = subscriptionGuard(d)));
@@ -105,6 +116,8 @@ describe("the sign-in right before the start", () => {
     expect(server.starts).toBe(0);
     expect(r.results).toEqual([]);
     expect(guard!.stopped.get("claude")).toMatch(reason);
+    // Not detection's 30 s cache: a switch to a key just before the start is seen.
+    expect(server.providers).toEqual([{ fresh: true }]);
     expect(readLedger(join(root, "archive", "evals")).sessions).toEqual([]);
   });
 });
@@ -155,5 +168,18 @@ describe("a start the server refuses", () => {
     server.refuse = "INVALID_REQUEST";
     await expect(runOf([A, B])).rejects.toThrow(/INVALID_REQUEST/);
     expect(readResults(join(runDirOf(root, "2026-11-22", "r"), "runs.jsonl"))).toEqual([]);
+  });
+});
+
+describe("a server that dies during the start", () => {
+  it("start_crash_reaches_after_session: SERVER_CRASHED during agent.session.start passes the guard's afterSession (it counted the start), so the first session's infra stops the CLI", async () => {
+    server.dieOnStart = true;
+    let guard: SubscriptionGuard | undefined;
+    const r = await runOf([A, B], (d) => (guard = subscriptionGuard(d)));
+    guard!.close();
+    expect(r.results.map((e) => [e.key, e.score.status, e.score.process.stopReason])).toEqual([["claude:start-a:1", "infra", "SERVER_CRASHED"]]);
+    expect(guard!.stopped).toEqual(new Map([["claude", "firstSessionInfra"]]));
+    expect(server.starts).toBe(1);
+    expect(readLedger(join(root, "archive", "evals")).sessions.map((s) => s.key)).toEqual(["claude:start-a:1"]);
   });
 });

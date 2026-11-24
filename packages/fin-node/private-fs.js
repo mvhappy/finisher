@@ -1,5 +1,5 @@
 // The server lock and files and folders private to this user (5A Task 9), split from
-// `index.js`, which re-exports this file; types in `index.d.ts`.
+// `index.js`, which re-exports this file; types in `private-fs.d.ts`.
 import { native, sync } from "./native.js";
 
 /**
@@ -38,7 +38,7 @@ class PrivateFile {
   }
 }
 
-/** Creates `path` new and private to this user; see `index.d.ts`. */
+/** Creates `path` new and private to this user; see `private-fs.d.ts`. */
 export function createPrivateFile(path) {
   return new PrivateFile(sync(() => native.createPrivateFile(path)));
 }

@@ -195,3 +195,7 @@ mod tests {
         );
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "media_out.rs"]
+pub mod out;

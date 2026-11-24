@@ -1523,6 +1523,7 @@ dependencies = [
 name = "fin-plugin-api"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fin-core",
  "fin-schema-subset",
  "schemars",
@@ -1812,6 +1813,7 @@ dependencies = [
  "fin-testfonts",
  "fin-text",
  "js-sys",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.11.1",

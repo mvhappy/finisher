@@ -8,7 +8,6 @@ mod support;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
 use support::console::Console;
@@ -65,42 +64,9 @@ fn package() -> Value {
     })
 }
 
-/// A `file:` URL for an absolute path (Windows' verbatim prefix dropped).
-fn url_of(path: &Path) -> String {
-    let p = path.display().to_string();
-    let p = p.strip_prefix(r"\\?\").unwrap_or(&p).replace('\\', "/");
-    if p.starts_with('/') {
-        format!("file://{p}")
-    } else {
-        format!("file:///{p}")
-    }
-}
-
 /// Builds registry `team` publishing [`package`]; returns its folder and root SHA-256.
 fn build_registry(root: &Path) -> (PathBuf, String) {
-    let dir = root.join("registry-team");
-    let keys = root.join("keys-team");
-    let index = support::repo_root().join("packages/fin-node/index.js");
-    let script = format!(
-        "const {{ testHooks }} = await import({});\
-         process.stdout.write(testHooks.buildRegistry(process.argv[1], process.argv[2], process.argv[3]));",
-        json!(url_of(&index))
-    );
-    let out = Command::new("node")
-        .args(["--input-type=module", "-e", &script])
-        .arg(&dir)
-        .arg(&keys)
-        .arg(json!({ "packages": [package()] }).to_string())
-        .env("FIN_NODE_BINARY_DIR", test_native_dir())
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let built: Value = serde_json::from_slice(&out.stdout).unwrap();
-    (dir, built["rootSha256"].as_str().unwrap().to_string())
+    support::registry::build(root, "team", &json!({ "packages": [package()] }))
 }
 
 struct Rig {
