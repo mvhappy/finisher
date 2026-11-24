@@ -1160,3 +1160,49 @@ fn a_v1_index_with_builtin_rows_opens_unchanged() {
     drop(cache);
     assert_eq!(rows(&db), before);
 }
+
+/// Plan arch-schema9 Task 14.1 (#302): artifacts made from a `legacy` asset's `fp1` and from a
+/// converted asset's `fp2` live side by side and both read (by id and by fingerprint); once no
+/// asset names the `fp1` value its artifact is unreferenced (no project cites it) and eviction
+/// takes it first, while the cited `fp2` one stays.
+#[test]
+fn an_unreferenced_fp1_artifact_is_evicted_first() {
+    let fx = Fx::new();
+    let bytes = transcript_bytes(20);
+    let n = bytes.len() as u64;
+    let (mut cache, _) = fx.open(None);
+    let fp1 = format!("fp1:{}", "1".repeat(64));
+    let fp2 = format!("fp2:{}", "2".repeat(64));
+    let old = cache
+        .commit(&fx.job("j1", &recipe(&fp1, 1), &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    fx.tick();
+    let new = cache
+        .commit(&fx.job("j2", &recipe(&fp2, 1), &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    assert_ne!(old, new, "the identity string is in the recipe");
+    for (fp, id) in [(&fp1, &old), (&fp2, &new)] {
+        fx.tick();
+        assert!(cache.get(id, None).unwrap().is_some(), "{fp}");
+        let kind: ArtifactKind = BuiltinArtifactKind::Transcript.into();
+        let found = cache.find(fp, kind, None, None).unwrap().unwrap();
+        assert_eq!(&found.artifact.to_string(), id);
+    }
+    // The converted asset's captions cite the `fp2` artifact; nothing names the `fp1` one.
+    assert!(cache.pin(&new, "project:p1").unwrap());
+    fx.tick();
+    assert!(
+        cache.get(&old, None).unwrap().is_some(),
+        "a read is no reference"
+    );
+    let g = cache.gc(Some(n)).unwrap();
+    assert_eq!(g.evicted, 1);
+    assert!(cache.get(&old, None).unwrap().is_none());
+    assert!(cache.get(&new, None).unwrap().is_some());
+}
