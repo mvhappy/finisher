@@ -294,6 +294,34 @@ impl Pending {
         }
     }
 
+    /// [`Pending::predict`] from the first entry, but `rebased` only for an entry whose drawn
+    /// part or bindings changed: the committed state under the queue did not.
+    pub(crate) fn predict_changed(
+        &mut self,
+        committed: &Project,
+        rev: u64,
+        m: Option<&dyn TextMeasurer>,
+    ) {
+        type Was = (Option<Vec<Op>>, Option<BTreeMap<String, String>>);
+        let was: BTreeMap<String, Was> = self
+            .entries
+            .iter()
+            .map(|e| (e.tx_id.clone(), (e.current.clone(), e.bindings.clone())))
+            .collect();
+        let from = self.events.len();
+        self.predict(committed, rev, m, 0);
+        let new = self.events.split_off(from);
+        for ev in new {
+            if let Event::Rebased { tx_id } = &ev
+                && let Some(e) = self.find(tx_id).map(|i| &self.entries[i])
+                && was.get(tx_id) == Some(&(e.current.clone(), e.bindings.clone()))
+            {
+                continue;
+            }
+            self.events.push(ev);
+        }
+    }
+
     /// The sent tx is unpredicted: nothing is drawn, the rest are held.
     fn hold(&mut self) {
         for e in &mut self.entries {

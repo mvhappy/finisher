@@ -745,6 +745,55 @@ fn new_measurer_recomputes_the_queue() {
     assert!(sess.sent_prediction().is_some());
 }
 
+/// #599: a new measurer that changes nothing drawn reports nothing.
+#[test]
+fn remeasure_without_change_reports_nothing() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 2))]))
+        .unwrap();
+    sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 14, 1))]))
+        .unwrap();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    assert_eq!(events(&mut sess), json!([]));
+    sess.set_measurer(None);
+    assert_eq!(events(&mut sess), json!([]));
+    drain(&mut sess, &mut s);
+}
+
+/// #599: a new measurer reports `rebased` only for the txs whose drawn part changed: the
+/// overflowing caption is dropped, the caption after it is drawn with another id, and the clip
+/// after both is drawn as it was.
+#[test]
+fn remeasure_reports_only_the_changed() {
+    let mut s = server();
+    with_captions(&mut s);
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let long = caption(
+        &s,
+        "$k",
+        0,
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+    );
+    sess.propose(&proposal("p1", &[op(long)])).unwrap();
+    sess.propose(&proposal("p2", &[op(caption(&s, "$k", 4, "abcdefghijkl"))]))
+        .unwrap();
+    sess.propose(&proposal("p3", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    let before = sess.pending_bindings("p2").unwrap().clone();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1"], "{ev}");
+    assert_ne!(sess.pending_bindings("p2").unwrap(), &before);
+    assert_eq!(of_type(&ev, "rebased"), ["p2"], "{ev}");
+    drain(&mut sess, &mut s);
+}
+
 /// #574: a schema-1 proposal is normalized as the store commits it (its `clip.*` aliases
 /// become `item.*` ops, schema current) before it is applied; one holding a later op kind is
 /// `SCHEMA_VERSION`, as the store refuses it.
