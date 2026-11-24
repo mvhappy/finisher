@@ -1,6 +1,6 @@
 # plug-531-log-scrub
 Goal: #531 the plugin log scrub takes delimited path runs and the host's folders whole.
-Status: built (66681e2bd); scrub unit tests pass; Opus review pending.
-Next step: review; then plugins-calls, hooks-engine and plugins-log-scrub vitest with the addon built; land.
+Status: built; two review rounds fixed (linearity, JSON-escaped text); third Opus review pending.
+Next step: review; land.
 Blockers/questions: none.
-Last verification: vitest plugins-log-scrub (7), finisherd tsc.
+Last verification: vitest plugins-log-scrub (7) unit; plugins-calls, hooks-engine, plugins-lifecycle with the addon (98, before round 2); finisherd tsc.

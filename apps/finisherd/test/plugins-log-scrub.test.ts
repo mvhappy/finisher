@@ -24,6 +24,13 @@ describe("plugin log scrub (#531)", () => {
     const json = JSON.stringify({ stdin: JSON.stringify({ dir: "/x/My Project", n: 1 }) });
     const out = scrubLogText(json);
     expect(JSON.parse(JSON.parse(out).stdin)).toEqual({ dir: "<path>", n: 1 });
+    // #496's Windows vectors, escaped once and twice.
+    for (const p of ["C:\\Users\\x\\proj", "\\\\?\\C:\\proj\\a.ts", "\\\\srv\\share\\p", "C:\\proj\\", "C:\\", "\\\\?\\C:\\", "C:\\My Project\\a b"]) {
+      const once = JSON.stringify({ dir: p, after: 1 });
+      expect(JSON.parse(scrubLogText(once)), p).toEqual({ dir: "<path>", after: 1 });
+      const twice = JSON.stringify({ stdin: once });
+      expect(JSON.parse((JSON.parse(scrubLogText(twice)) as { stdin: string }).stdin), p).toEqual({ dir: "<path>", after: 1 });
+    }
     // Not a path inside: kept.
     expect(stripDelimitedPaths("a (note: b) and [1/2] and 'it is' (file: none)")).toBe("a (note: b) and [1/2] and 'it is' (file: none)");
   });
@@ -36,7 +43,8 @@ describe("plugin log scrub (#531)", () => {
 
   test("the host's roots go whole, spaces and all", () => {
     const home = homedir();
-    expect(scrubLogText(`open ${home}/My Project/a.mov`)).not.toContain(home);
+    // Residual (spec §3.6): a root's tail stops at a space.
+    expect(scrubLogText(`open ${home}/My Project/a.mov`)).toBe("open <path> Project/a.mov");
     expect(scrubLogText(`tmp ${tmpdir()}/x y/z`)).not.toContain(tmpdir());
     const data = "/srv/Finisher Data";
     const remove = addLogRoots([data]);
@@ -62,10 +70,12 @@ describe("plugin log scrub (#531)", () => {
     expect(Buffer.byteLength(s)).toBeLessThanOrEqual(4096);
     expect(s.includes("\uFFFD")).toBe(false);
     // 64 Ki units: a quadratic scan takes seconds here, a linear one milliseconds.
-    for (const unit of ["(/", "</", "[C:\\", "{/", '"/', "\\\"/", "(/(/a)", "`/"]) {
+    for (const unit of ["(/", "</", "[C:\\", "{/", '"/', "\\\"/", "(/(/a)", "`/", "'C:\\\\\\x", '"C:\\\\a', "'/\\\\\\\\"]) {
       const t0 = performance.now();
       stripDelimitedPaths(unit.repeat(Math.ceil(65536 / unit.length)));
-      expect(performance.now() - t0, unit).toBeLessThan(250);
+      // One opener, then a long run of the rest (a truncated JSON-escaped Windows path).
+      stripDelimitedPaths(unit.slice(0, 2) + unit.slice(1).repeat(Math.ceil(65536 / unit.length)));
+      expect(performance.now() - t0, unit).toBeLessThan(500);
     }
   });
 });

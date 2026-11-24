@@ -175,7 +175,7 @@ export function makePluginHost(d: PluginHostDeps) {
     log: (m) => serverLog("warning", m),
     now: clock,
   });
-  addLogRoots([d.serverData]);
+  const removeLogRoots = addLogRoots([d.serverData]);
   const pluginLog = makePluginLog({
     write: serverLog,
     clock,
@@ -248,6 +248,7 @@ export function makePluginHost(d: PluginHostDeps) {
   const close = (): Effect.Effect<void> =>
     Effect.suspend(() => {
       if (!closed) {
+        removeLogRoots();
         stats.stop();
         stats.flush();
       }
