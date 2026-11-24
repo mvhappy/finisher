@@ -373,6 +373,39 @@ describe("verdicts by faces", () => {
     expect(await f.checks.verdict(await stagedBlake3(path), faces)).toBeUndefined();
   });
 
+  test("a font drift while two files of its bytes are held backs neither off: the job may have copied the other one", async () => {
+    // Two looks check two SVGs at once with one font's bytes from two files; the kind's prepare
+    // copies the first file held, so a refusal cannot say whose file drifted (#584 review).
+    const [p1, p2] = [write(svg('<text font-family="Test Sans">k</text>')), write(svg('<text font-family="Test Sans">l</text>'))];
+    const [fp1, fp2] = [await fingerprintOf(p1), await fingerprintOf(p2)];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const submitted: SvgCheckParams[] = [];
+    const refused = { id: "j", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "not the font file the check names", details: { file: `in/fonts/${sha("a")}` } } } as unknown as JobView;
+    const plain = fakeChecks();
+    const engine: CheckEngine = {
+      submit: (_o, spec) => Effect.sync(() => (submitted.push(spec.params as SvgCheckParams), { id: `j${submitted.length}` } as JobView)),
+      wait: (ids) =>
+        Effect.promise(async () => {
+          const p = submitted[Number(String(ids[0]).slice(1)) - 1]!;
+          if (p.faces === undefined) return [plain.pass(p, ["Test Sans"])];
+          await gate;
+          return [refused];
+        }),
+    };
+    const checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => engine });
+    await checks.ensure(fp1, p1);
+    await checks.ensure(fp2, p2);
+    const both = Promise.all([checks.ensure(fp1, p1, undefined, sources(faces, "/fonts/stale.ttf")), checks.ensure(fp2, p2, undefined, sources(faces, "/fonts/healthy.ttf"))]);
+    while (submitted.filter((p) => p.faces !== undefined).length < 2) await new Promise((r) => setTimeout(r, 5));
+    release();
+    expect(await both).toEqual([{ kind: "changed", font: true }, { kind: "changed", font: true }]);
+    // Neither file was blamed: the healthy one is checked again, not backed off.
+    const before = submitted.length;
+    expect(await checks.ensure(fp2, p2, undefined, sources(faces, "/fonts/healthy.ttf"))).not.toMatchObject({ kind: "backedOff" });
+    expect(submitted.length).toBeGreaterThan(before);
+  });
+
   test("a drifted file backs off only itself: another file of the pass's bytes under the fingerprint is checked", async () => {
     const text = svg('<text font-family="Test Sans">g</text>');
     const [one, two] = [write(text), write(text)];
