@@ -13,7 +13,7 @@
 // `project.admin`, `auth.admin` or `diagnostics.*`.
 import { createHash } from "node:crypto";
 import type { FinError, JobOwner, Principal, Scope, Session } from "@finisher/contracts";
-import { HUMAN_ONLY, SCOPES } from "@finisher/contracts";
+import { HUMAN_ONLY, isAgentSession, samePrincipal, SCOPES } from "@finisher/contracts";
 import type { HostMethod, JobRights, Permission, PluginScope, Reach } from "@finisher/core-types";
 import { finError } from "../../errors.ts";
 import { CONSOLE, LOCAL } from "../../principal.ts";
@@ -152,7 +152,7 @@ export function rightsFor(input: RightsInput): JobRights {
     .map(([, scope]) => scope);
   // An `agent` credential that is no session's (no root branch) reaches no project: an agent's
   // reads are bounded by its session's subtree, and without one there is nothing to bound them.
-  const sessionless = input.invoker.kind === "agent" && reach === undefined;
+  const sessionless = isAgentSession(input.invoker) && reach === undefined;
   // v1 library reach (`library/reach.ts`): `library.read` reaches every library of this server.
   const libraries: Reach = scopes.includes("library.read") && !sessionless ? "all" : [];
   const hashed: HashedRights = {
@@ -175,7 +175,7 @@ export function rightsFor(input: RightsInput): JobRights {
  * not what one call may do now.
  */
 export function narrowRights(rights: JobRights, live: Invoker | undefined): JobRights | FinError {
-  if (live === undefined || live.kind !== rights.principal.kind || live.id !== rights.principal.id) {
+  if (live === undefined || !samePrincipal(live, rights.principal)) {
     return finError(
       "CREDENTIAL_REVOKED",
       `the ${rights.principal.kind} this plugin acts for is no longer allowed to act`,
@@ -230,6 +230,7 @@ export interface LiveSources {
 /** The live invoker of each principal kind: `console`, `local` and `system` never end. */
 export function liveInvokers(src: LiveSources): LiveInvoker {
   return (owner) => {
+    // kind-classifier: job owner → its live invoker
     switch (owner.kind) {
       case "console":
         return CONSOLE;

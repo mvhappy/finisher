@@ -8,7 +8,7 @@
 //   branch of a project in reach (as their own reads do).
 // - **Libraries:** a library-scoped read resolves only through a project in reach that
 //   references the library, or a library the rights reach (`LIBRARY_NOT_FOUND` otherwise).
-import type { FinError, Session } from "@finisher/contracts";
+import { type FinError, isAgentSession, type Session } from "@finisher/contracts";
 import type { HostMethod, JobRights, Permission } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { BranchReach, SessionSource } from "../../agent/reach.ts";
@@ -31,7 +31,7 @@ export type SubtreeOf = (principal: { readonly kind: string; readonly id: string
  */
 export function agentSubtree(sessions: Pick<SessionSource, "get">, reach: Pick<BranchReach, "inSubtree" | "isBase">): SubtreeOf {
   return (principal, root, projectId, branch) => {
-    const s: Session | undefined = principal.kind === "agent" ? sessions.get(principal.id) : undefined;
+    const s: Session | undefined = isAgentSession(principal) ? sessions.get(principal.id) : undefined;
     if (s === undefined || s.projectId !== projectId) return Effect.fail(branchNotAllowed(TAG, branch));
     if (s.rootBranch === undefined && s.mode === "plan" && s.base.branch === root) return reach.isBase(s, branch, TAG);
     if (s.rootBranch !== root) return Effect.fail(branchNotAllowed(TAG, branch));
@@ -64,7 +64,7 @@ export function checkBranch(rights: JobRights, projectId: string, branch: string
   const p = checkProject(rights, projectId);
   if (p !== undefined) return Effect.fail(p);
   const limit = rights.branch;
-  if (limit == null) return rights.principal.kind === "agent" ? Effect.fail(branchNotAllowed(TAG, branch)) : Effect.succeed(branch);
+  if (limit == null) return isAgentSession(rights.principal) ? Effect.fail(branchNotAllowed(TAG, branch)) : Effect.succeed(branch);
   const inside = deps.subtree(rights.principal, limit.root, projectId, branch);
   // `subtree: false` (a plan session's read-only base, `rightsFor`) is the root alone.
   return limit.subtree ? inside : Effect.flatMap(inside, (id) => (id === limit.root ? Effect.succeed(id) : Effect.fail(branchNotAllowed(TAG, branch))));
@@ -99,7 +99,7 @@ export function authorizeCall(rights: JobRights, perm: Permission["perm"] | unde
       if (denied !== undefined) return yield* Effect.fail(denied);
     }
     // A branch read by a branch-limited invoker names its branch: no default resolved later.
-    if (readsBranch && target.branch === undefined && (rights.branch != null || rights.principal.kind === "agent")) return yield* Effect.fail(branchNotAllowed(TAG, ""));
+    if (readsBranch && target.branch === undefined && (rights.branch != null || isAgentSession(rights.principal))) return yield* Effect.fail(branchNotAllowed(TAG, ""));
     let branch: string | undefined;
     if (target.project !== undefined) {
       if (target.branch !== undefined) branch = yield* checkBranch(rights, target.project, target.branch, deps);

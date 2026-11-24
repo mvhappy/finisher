@@ -111,7 +111,7 @@ export class HookCredentials implements HookCredentialPort {
   sweep(): number {
     let n = 0;
     for (const c of this.#d.credentials.list()) {
-      if (c.kind !== "agent" || c.createdBy !== HOOK_CREDENTIAL_MAKER || !c.label.startsWith(HOOK_LABEL_PREFIX) || this.#ids.has(c.id)) continue;
+      if (c.kind !== "agent" || c.createdBy !== HOOK_CREDENTIAL_MAKER || !c.label.startsWith(HOOK_LABEL_PREFIX) || this.#ids.has(c.id)) continue; // kind-check: a credential row
       if (this.#revoke(c.id, "hooks.sweep")) n++;
     }
     let names: string[] = [];
