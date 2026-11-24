@@ -745,7 +745,7 @@ describe("media.matte.encode's request fields (#595)", () => {
     };
     const deps = { registry: { ensure: reach("ensure"), txGet: reach("txGet") }, engine: { submit: reach("submit") } };
     const e = await Effect.runPromise(Effect.flip(matteEncode(deps as never, OWNER, caller(), { projectId: "p1", source: "a1", branch: "main", txId: "../tx", author: "test" }, true)));
-    expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "txId" } });
+    expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "txId" }, fix: expect.stringContaining("letters, digits") });
     expect(touched).toEqual([]);
   });
 });
