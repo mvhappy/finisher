@@ -2,6 +2,7 @@
 // caps, the read upcast of v1 rows (`readToolCall`), the D54 handoff, the one hydration path a
 // resume reads through, and `agent.watch` giving v2 for stored and live nodes.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Node, Session, ToolCallPayload, WatchItem } from "@finisher/contracts";
@@ -19,6 +20,7 @@ import { AgentStore } from "../src/agent/store.ts";
 import { clientItem, contextOf, neutralOf, readToolCall } from "../src/agent/tool-call.ts";
 import { allNodes } from "../src/agent/wiring.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { AGENT_MIGRATIONS } from "../src/control/migrations/agent/index.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
@@ -27,7 +29,7 @@ const INDEX = new FinIndex(
     { name: "clip.insert", id: "clip.insert", write: true, paths: [], positionals: ["clip"], flags: [{ long: "--at", values: 1 }, { long: "--project", values: 1 }] },
     { name: "undo", id: "undo", write: true, paths: [], flags: [{ long: "--project", values: 1 }] },
     { name: "redo", id: "redo", write: true, paths: [], flags: [{ long: "--project", values: 1 }] },
-    { name: "text.set", id: "text.set", write: true, paths: [], flags: [{ long: "--text", values: 1 }, { long: "--project", values: 1 }] },
+    { name: "caption.set-text", id: "caption.set-text", write: true, paths: [], flags: [{ long: "--text", values: 1 }, { long: "--project", values: 1 }] },
   ],
   [{ long: "--project", values: 1 }],
 );
@@ -169,7 +171,7 @@ describe("one hydration path", () => {
 
   test("store.toolCall reads all four stored forms; store.payload refuses a toolCall", async () => {
     const { s, run } = await running();
-    const big = { argv: ["text", "set", "g1", "--text", "x".repeat(5000)] };
+    const big = { argv: ["caption", "set-text", "g1", "--text", "x".repeat(5000)] };
     const small = { argv: ["undo"] };
     const ctx = contextOf("builtin");
     let c = 0;
@@ -193,9 +195,9 @@ describe("one hydration path", () => {
     const { s, run } = await running();
     const text = "x".repeat(5000);
     await store.appendNode({ sessionId: s.id, runId: run.id, kind: "userMessage", payload: { text: "go", trigger: "prompt" } });
-    await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", providerId: "old", callId: "c1", payload: { tool: "fin", input: { argv: ["text", "set", "g1", "--text", text] } } });
+    await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", providerId: "old", callId: "c1", payload: { tool: "fin", input: { argv: ["caption", "set-text", "g1", "--text", text] } } });
     await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolResult", providerId: "old", callId: "c1", payload: { ok: true, output: { exit: 0 } } });
-    await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", providerId: "new", callId: "c2", payload: neutralOf("fin", { argv: ["text", "set", "g2", "--text", text] }, contextOf("builtin")) });
+    await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", providerId: "new", callId: "c2", payload: neutralOf("fin", { argv: ["caption", "set-text", "g2", "--text", text] }, contextOf("builtin")) });
     await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolResult", providerId: "new", callId: "c2", payload: { ok: true, output: { exit: 0 } } });
     const nodes = await allNodes(store, s.id);
     expect(nodes.filter((n) => n.kind === "toolCall").every((n) => (n.payload as { v?: unknown }).v === 2)).toBe(true);
@@ -205,8 +207,8 @@ describe("one hydration path", () => {
       {
         role: "assistant",
         toolCalls: [
-          { id: "old", name: "fin", arguments: `{"argv":["text","set","g1","--text","${text}"]}` },
-          { id: "new", name: "fin", arguments: `{"argv":["text","set","g2","--text","${text}"]}` },
+          { id: "old", name: "fin", arguments: `{"argv":["caption","set-text","g1","--text","${text}"]}` },
+          { id: "new", name: "fin", arguments: `{"argv":["caption","set-text","g2","--text","${text}"]}` },
         ],
       },
       { role: "tool", toolCallId: "old", content: '{"exit":0}' },
@@ -285,5 +287,31 @@ describe("agent.watch over a real server", () => {
       { v: 2, kind: "fin", commands: [{ id: "redo", name: "redo", argv: ["redo"] }], raw: { tool: "fin", input: { argv: ["redo"] } } },
       { v: 2, kind: "fin", commands: [{ id: "undo", name: "undo", argv: ["undo"] }], raw: { tool: "fin", input: { argv: ["undo"] } } },
     ]);
+  });
+});
+
+describe("agent migration 0015", () => {
+  test("keeps every node; only a toolCall may hold both halves", () => {
+    const db = new DatabaseSync(":memory:");
+    for (const m of AGENT_MIGRATIONS.filter((m) => m.n < 15)) m.up(db);
+    db.exec(`INSERT INTO sessions (id, projectId, harness, provider, model, weights, role, mode, baseBranch, baseSeq, status, credentialId, budget, usage, createdBy, createdAt)
+             VALUES ('s', 'p', 'builtin', 'openrouter', 'm', 'closed', 'editor', 'draft', 'main', 0, 'idle', 's', '{}', '{}', '{}', 0);
+             INSERT INTO runs (id, sessionId, seq, trigger, status, startedAt, usage) VALUES ('r', 's', 1, 'prompt', 'running', 0, '{}');`);
+    const node = db.prepare("INSERT INTO nodes (id, runId, sessionId, seq, kind, callId, payload, blobRef, createdAt, rolledBack) VALUES (?, 'r', 's', ?, ?, ?, ?, ?, 0, ?)");
+    node.run("n1", 1, "toolCall", "c1", '{"tool":"fin"}', null, 1);
+    node.run("n2", 2, "toolResult", "c1", null, "ab", 0);
+    AGENT_MIGRATIONS.find((m) => m.n === 15)!.up(db);
+    expect(db.prepare("SELECT id, kind, payload, blobRef, rolledBack FROM nodes ORDER BY seq").all()).toEqual([
+      { id: "n1", kind: "toolCall", payload: '{"tool":"fin"}', blobRef: null, rolledBack: 1 },
+      { id: "n2", kind: "toolResult", payload: null, blobRef: "ab", rolledBack: 0 },
+    ]);
+    node.run("n3", 3, "toolCall", "c2", '{"v":2}', "cd", 0);
+    expect(() => node.run("n4", 4, "notice", null, "{}", "ef", 0)).toThrow(/CHECK/);
+    expect(() => node.run("n5", 5, "toolCall", "c3", null, null, 0)).toThrow(/CHECK/);
+    expect(() => node.run("n6", 6, "toolCall", "c1", "{}", null, 0)).toThrow(/UNIQUE/);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nodes' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()).toEqual(
+      ["nodes_blob", "nodes_call", "nodes_run", "nodes_session"].map((name) => ({ name })),
+    );
+    db.close();
   });
 });

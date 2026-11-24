@@ -74,7 +74,7 @@ const count = (table: string, where = "1 = 1", ...args: string[]): number =>
 
 describe("agent store", () => {
   test("agent_chain_is_registered", () => {
-    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "14" });
+    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "15" });
     for (const t of ["sessions", "runs", "nodes", "session_txs", "session_state", "approvals", "budgets", "budget_days", "session_outbox", "asset_placements"]) {
       expect(count(t)).toBe(0);
     }
@@ -118,9 +118,9 @@ describe("agent store", () => {
 
   test("tool_call_split_keeps_the_neutral_part_inline (#322): a 1 MiB input alone goes to the blob", async () => {
     const { s, run } = await running();
-    const input = { argv: ["text", "set", "g1", "--text", "y".repeat(1024 * 1024)] };
+    const input = { argv: ["caption", "set-text", "g1", "--text", "y".repeat(1024 * 1024)] };
     const { node } = await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", providerId: "p", callId: "c", payload: neutralOf("fin", input, contextOf("builtin")) });
-    expect(node.payload).toEqual({ v: 2, kind: "fin", commands: [{ id: "text.set", name: "text.set", argv: ["text", "set", "g1", "--text"], argvMore: 1 }], raw: { tool: "fin" } });
+    expect(node.payload).toEqual({ v: 2, kind: "fin", commands: [{ id: "caption.set-text", name: "caption.set-text", argv: ["caption", "set-text", "g1", "--text"], argvMore: 1 }], raw: { tool: "fin" } });
     expect(JSON.parse(readFileSync(join(dir, "agents", s.id, "blobs", node.blobRef!), "utf8"))).toEqual(input);
     expect(await store.toolCall(node)).toEqual(neutralOf("fin", input, contextOf("builtin")));
   });
@@ -233,7 +233,7 @@ describe("agent store", () => {
        const s = await store.createSession(JSON.parse(process.argv[3]));
        store.apply(s.id, { kind: "ready" });
        const { run } = store.startRun(s.id);
-       await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", callId: "K1", payload: { big: "z".repeat(9000) } });
+       await store.appendNode({ sessionId: s.id, runId: run.id, kind: "toolCall", callId: "K1", payload: { tool: "fin", input: { big: "z".repeat(9000) } } });
        process.kill(process.pid, "SIGKILL");`,
     );
     await control.close();
@@ -251,7 +251,7 @@ describe("agent store", () => {
       ["toolCall", "K1"],
       ["toolResult", "K1"],
     ]);
-    expect(await store.payload(store.nodes(id!)[0]!)).toEqual({ big: "z".repeat(9000) });
+    expect((await store.toolCall(store.nodes(id!)[0]!)).raw).toEqual({ tool: "fin", input: { big: "z".repeat(9000) } });
   });
 
   test("session_txs_records_every_agent_commit", async () => {

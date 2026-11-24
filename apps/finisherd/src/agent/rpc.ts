@@ -35,6 +35,7 @@ import type { BranchReach } from "./reach.ts";
 import { rollbackGuard } from "./rollback.ts";
 import { projectsFilter, sessionInReach } from "./session-access.ts";
 import type { AgentStore } from "./store.ts";
+import { clientItem } from "./tool-call.ts";
 import { agentWarnings } from "./warnings.ts";
 import type { AgentRuntimeParts } from "./wiring.ts";
 
@@ -211,7 +212,8 @@ export function agentHandlers(deps: AgentRpcDeps) {
               ? Effect.fail(finError("NOT_FOUND", "the session has no such node", { sessionId, fromNode }, "watch from a node id this session's watch gave you, or from the start"))
               : Effect.succeed({ s, fromSeq: seq + 1 });
           }),
-          ({ s, fromSeq }) => runtime.watch(s.id, fromSeq).pipe(Stream.mapError((e) => lagging(deps, s.id, e))),
+          // Nodes leave in their result form: a tool call as v2, upcast if stored as v1 (#322).
+          ({ s, fromSeq }) => runtime.watch(s.id, fromSeq).pipe(Stream.mapEffect((i) => Effect.promise(() => clientItem(i, (n) => store.toolCall(n)))), Stream.mapError((e) => lagging(deps, s.id, e))),
         ),
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).

@@ -189,12 +189,17 @@ interface NodeRow {
   blobRef: string | null;
 }
 
-/** A node's payload, inline or from its blob beside the session; undefined when unreadable. */
+/**
+ * A node's payload, inline or from its blob beside the session; undefined when unreadable. A large
+ * v2 `toolCall` (#322) keeps its neutral part inline and `raw.input` alone in the blob: merged back.
+ */
 function payloadOf(serverData: string, sessionId: string, n: NodeRow): unknown {
   try {
-    if (n.payload !== null) return JSON.parse(n.payload);
-    if (n.blobRef === null || !BLOB_REF.test(n.blobRef)) return undefined;
-    return JSON.parse(readFileSync(join(serverData, "agents", sessionId, "blobs", n.blobRef), "utf8"));
+    const blob = () => (n.blobRef === null || !BLOB_REF.test(n.blobRef) ? undefined : JSON.parse(readFileSync(join(serverData, "agents", sessionId, "blobs", n.blobRef), "utf8")));
+    if (n.payload === null) return blob();
+    const p = JSON.parse(n.payload);
+    const raw = obj(obj(p)?.raw);
+    return n.blobRef !== null && raw !== undefined ? { ...p, raw: { ...raw, input: blob() } } : p;
   } catch {
     return undefined;
   }
@@ -203,7 +208,9 @@ function payloadOf(serverData: string, sessionId: string, n: NodeRow): unknown {
 function nodeOf(n: NodeRow, payload: () => unknown, key: Uint8Array): RecordNode | undefined {
   const base: RecordNode = { seq: count(n.seq), kind: name(n.kind) ?? "other", ...opt("callId", n.callId === null ? undefined : name(n.callId)) };
   if (n.kind === "toolCall") {
-    const p = obj(payload());
+    // The provider's form: a v2 payload's `raw` (#322), or the whole of a v1 `{tool, input}`.
+    const stored = obj(payload());
+    const p = stored?.v === 2 ? obj(stored.raw) : stored;
     const tool = typeof p?.tool === "string" ? p.tool : undefined;
     const argv = tool === undefined ? undefined : finArgv(tool, p?.input);
     return {

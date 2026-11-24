@@ -404,7 +404,7 @@ describe("built-in loop", () => {
     const v2 = history((tool, input) => neutralOf(tool, input, contextOf("builtin")));
     expect(JSON.stringify(v2)).toBe(JSON.stringify(v1));
     // Pinned before the change: the stored input serialised again.
-    expect((v1[1] as { toolCalls: unknown[] }).toolCalls).toEqual([
+    expect((v1[1] as unknown as { toolCalls: unknown[] }).toolCalls).toEqual([
       { id: "c0", name: "fin", arguments: '{"argv":["view"]}' },
       { id: "c1", name: "fin", arguments: '{"argv":["text","set","g1","--text","é \u2028 \\"q\\""],"stdin":"a\\nb"}' },
       { id: "c2", name: "workspace_read", arguments: '{"path":"x.txt"}' },
