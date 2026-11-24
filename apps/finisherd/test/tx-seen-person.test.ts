@@ -37,10 +37,10 @@ describe("a person's seenRev", () => {
     const made = ok<CommittedTx>(await send({ ...tx("t-clip", 1, [insert(0, 4, asset)]), author: "bob" }));
     const clip = made.bindings.$c!;
     const read = await head();
-    // Ann trims the clip after Bob read the branch.
-    const trim = (end: string) => ({ op: "clip.trim", clip, edge: "end", to: end });
-    ok(await send({ ...tx("t-ann", read.rev, [trim("3")]), author: "ann" }));
-    const bobs = { ...tx("t-bob", read.rev + 1, [trim("2")]), author: "bob", seenRev: read.rev };
+    // Ann trims the clip after Bob read the branch; Bob, unaware, trims its other edge.
+    const trim = (edge: string, delta: string) => ({ op: "clip.trim", clip, edge, delta });
+    ok(await send({ ...tx("t-ann", read.rev, [trim("end", "-1")]), author: "ann" }));
+    const bobs = { ...tx("t-bob", read.rev + 1, [trim("start", "1/2")]), author: "bob", seenRev: read.rev };
     // Without `seenGeneration`: refused, nothing judged.
     const bare = await send(bobs);
     expect(bare.ok).toBe(false);
