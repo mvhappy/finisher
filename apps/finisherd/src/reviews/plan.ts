@@ -92,18 +92,11 @@ const UNDECIDABLE: ReadonlySet<EntryStatus> = new Set<EntryStatus>(["alreadyPres
 export const isOpenEntry = (e: { readonly status: EntryStatus }): boolean => !UNDECIDABLE.has(e.status);
 
 /**
- * A plan entry with the record's `stack` (#309): fin-core's `ReviewEntry` has the member, and it
- * arrives in `@finisher/core-types` with the next type regeneration, which makes this
- * intersection redundant.
- */
-export type Entry = ReviewEntry & { readonly stack?: string };
-
-/**
  * Whose an entry is for review scope: the undo stack it acts on (`stack`, set only on an undo or
  * redo record written on another stack than its author's: a rollback), else its author. A
  * rollback's undo of a session's edits is the session's, whoever wrote it (#309).
  */
-export const ownerOf = (e: Entry): string => e.stack ?? e.author;
+export const ownerOf = (e: ReviewEntry): string => e.stack ?? e.author;
 
 /** A session's record author, `agent:<role>:<sessionId>` (`sessionAuthor`), not a credential's `agent:<id>`. */
 export const SESSION_AUTHOR = /^agent:[^:]+:[^:]+$/;

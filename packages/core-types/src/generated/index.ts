@@ -686,6 +686,15 @@ export type ItemInsert1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
+    }
+  | {
+      generator: KindName;
+      kind: "generator";
+      params?: {
+        [k: string]: ParamValue;
+      };
+      seed?: number;
+      sourceIn?: Rational;
     };
 /**
  * A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's
@@ -704,6 +713,13 @@ export type ParamValue =
   | {
       asset: string;
     };
+/**
+ * A kind name: a built-in's bare name or a pack's `@<publisher>/<name>:<kind>`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KindName".
+ */
+export type KindName = string;
 /**
  * Which edge of an item a trim moves.
  *
@@ -736,14 +752,12 @@ export type DeleteMode = "ripple" | "lift";
  */
 export type Curve = "linear" | "equalPower";
 /**
- * How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of
- * `progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two
- * kinds differ in the space they mix in.
+ * A transition's kind: a built-in (`crossfade`, `dissolve`) or a pack's `@<publisher>/<name>:<kind>`; any other bare name is a later release's built-in, kept.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "TransitionKind".
+ * via the `definition` "TransitionKindName".
  */
-export type TransitionKind = "crossfade" | "dissolve";
+export type TransitionKindName = string;
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TrackKind".
@@ -893,6 +907,15 @@ export type Item1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
+    }
+  | {
+      generator: KindName;
+      kind: "generator";
+      params?: {
+        [k: string]: ParamValue;
+      };
+      seed?: number;
+      sourceIn?: Rational;
     };
 /**
  * An edit intent (content `txIntent`): the transactions as committed (an edit's one tx, or a
@@ -1856,11 +1879,6 @@ export type EntryType = "file" | "dir" | "symlink" | "other";
  */
 export type Ulid = string;
 /**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "KindName".
- */
-export type KindName = string;
-/**
  * Which program emitted an entry. The server sets it from the connection's principal (5A
  * Decision 27: `local` and `agent` → `fin`, `mcp` → `mcp`, `console` → `console`, `device` →
  * `ui`), never from the payload. `console`, a person at the server, sends no events of its
@@ -2160,7 +2178,7 @@ export type SizeRule =
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ItemKind".
  */
-export type ItemKind = "clip" | "caption" | "graphic" | "image" | "adjustment" | "nested";
+export type ItemKind = ("clip" | "caption" | "graphic" | "image" | "adjustment" | "nested") | "generator";
 /**
  * Which side of a transition a layer is.
  *
@@ -4373,7 +4391,8 @@ export interface ItemUnlink {
  * `transition.set`: the transition at the cut between `between[0]` (outgoing) and
  * `between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`
  * placeholder to create one, or the literal id of the one to update (a literal id naming no
- * transition restores it: internal only).
+ * transition restores it: internal only). `kind` and `params` as the transition's (schema 9,
+ * arch D47): an update sets them whole.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionSet".
@@ -4387,7 +4406,10 @@ export interface TransitionSet {
   curve?: Curve;
   duration: Rational;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
   track: string;
 }
 /**
@@ -4785,6 +4807,12 @@ export interface Transform {
 }
 /**
  * A transition at the cut between two touching items of one track, centred on the cut.
+ * Schema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a
+ * pack's qualified kind, or a later release's bare one) and `params` its sparse parameter
+ * values, omitted when empty (policy-only until 8H; structurally at most
+ * [`MAX_TRANSITION_PARAMS_STRUCTURAL`](crate::model::MAX_TRANSITION_PARAMS_STRUCTURAL)). No
+ * keyframes: a
+ * transition's only time axis is its `progress`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Transition".
@@ -4800,7 +4828,10 @@ export interface Transition {
   curve?: Curve;
   duration: Rational;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
 }
 /**
  * `timeline.restore` (internal): puts `timeline` back at `index` of the project's timelines.
@@ -6511,6 +6542,27 @@ export interface Tx {
   branch: string;
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the
+   * head the tx was applied to. Stored as stamped. A write that carries it is to be judged
+   * over `(min(seenRev, baseRev), head]` against other authors' records and never remapped
+   * (until that judgment lands, nothing reads it). A rebase keeps it (the same write); a
+   * record a history planner makes (undo, redo, rollback, merge, pick, revert) has none.
+   * Absent: not written, so records keep their bytes.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when
+   * it differs from its author's own stack key: a rollback recorded as the person acting
+   * (arch D44, #309). Only the server sets it. Absent: not written.
+   */
+  stack?: string;
+  /**
+   * Reserved for the identity seam (arch D44, D53): the person the record was written by, a
+   * subject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The
+   * open core never writes it.
+   */
+  subject?: string;
   txId: string;
   via?: Via;
 }
@@ -8920,7 +8972,8 @@ export interface PlanTransform {
  * `s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of
  * `progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`
  * (true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,
- * `dissolve` linear light.
+ * `dissolve` linear light. A pack's kind (arch D47, #314) carries its parameters, omitted when
+ * empty; until 8H draws it, a compositor cuts at the window's midpoint and reports the layers.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionState".
@@ -8928,7 +8981,10 @@ export interface PlanTransform {
 export interface TransitionState {
   curve: Curve;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
   progress: number;
   role: Role;
 }
@@ -11947,6 +12003,12 @@ export interface RangeRefs {
   fonts: string[];
   items: RangeItem[];
   /**
+   * The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
+   * 8H) whose window meets the range on a drawn or a sounding track, through nested
+   * timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a range without one keeps its bytes.
+   */
+  transitions?: RangeTransition[];
+  /**
    * The caption blocks in the range that do not measure, in the order met.
    */
   unmeasured: UnmeasuredCaption[];
@@ -11961,6 +12023,23 @@ export interface RangeItem {
   assets: string[];
   item: string;
   kind: ItemKind;
+}
+/**
+ * A transition in the range that this build does not draw: its id, kind and cut.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeTransition".
+ */
+export interface RangeTransition {
+  /**
+   * The outgoing item, then the incoming one.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  between: [string, string];
+  id: string;
+  kind: TransitionKindName;
 }
 /**
  * A caption block in the range without a layout: why, and the font keys concerned.
@@ -12965,7 +13044,10 @@ export interface RenderResult {
  * intent ops and commit time (unix ms), and what the merge does with it. `reason`: the
  * conflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the
  * record a conflict is blamed on, when there is one. `actor`: the agent actor the server
- * knows for the record (sub-project 7A's tracker), never set by the planner.
+ * knows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the
+ * undo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not
+ * its author's own (a rollback by a person or a parent session, arch D44, #309): review scope
+ * follows it, so such a record stays with the session whose stack it is.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReviewEntry".
@@ -12981,6 +13063,7 @@ export interface ReviewEntry {
   origin: string;
   reason?: string;
   seq: number;
+  stack?: string;
   status: EntryStatus;
   txId: string;
 }
@@ -13167,7 +13250,7 @@ export interface ShaderCacheResult {
   workerVersion: string;
 }
 /**
- * An author's undo and redo stacks on a branch, bottom first (the top is the last entry).
+ * A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Stacks".
