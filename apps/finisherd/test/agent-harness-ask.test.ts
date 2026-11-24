@@ -17,6 +17,7 @@ import { useProbeClock } from "../src/agent/path-probe.ts";
 import { manualProbeClock } from "./support/probe-clock.ts";
 import type { Role } from "../src/agent/roles.ts";
 import { remember } from "../src/agent/remember.ts";
+import { scopesOf } from "../src/agent/remember-scopes.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { harnessLift, LayeredRules, type RuleSource } from "../src/agent/rules.ts";
@@ -78,13 +79,16 @@ const NAME = `tool:Read(${cardPath(resolve("/data/notes.md"))})`;
 /** A remembered allow, as `remember.ts` writes one: the local rule and its record. */
 const remembered = (command: string, o: { projectId?: string; sessionId?: string } = {}) =>
   ruleStore.add({ id: `rem${++n}`, effect: "allow", command, projectId: o.projectId ?? "P1", ...(o.sessionId === undefined ? {} : { sessionId: o.sessionId }), source: `approval:A${n}`, createdAt: 1 }, `A${n}`);
-/** A person's `remember` (projectLocal) of a card's command, as `agent.approval.answer` writes it. */
+/**
+ * A person's `remember` of a card's command, as `agent.approval.answer` writes it: projectLocal,
+ * or session for a host path in the session's workspace, which offers no more (#672).
+ */
 const rememberCard = (command: string, decision: "allow" | "deny" = "allow") =>
   remember(
     { ruleStore, sessions: { get: () => session() }, dirOf: (id) => dirs.get(id), audit: { append: () => undefined } as never, clock: manualClock(1) },
     { id: `A${++n}`, sessionId: "S1", kind: "provider", status: "open", subject: { command }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as never,
     decision,
-    "projectLocal",
+    scopesOf({ subject: { command }, sessionId: "S1" }).includes("projectLocal") ? "projectLocal" : "session",
     PEOPLE,
   ).rule;
 const plain = (command: string, effect: Rule["effect"] = "allow") => ruleStore.add({ id: `loc${++n}`, effect, command, projectId: "P1", source: "test", createdAt: 1 });

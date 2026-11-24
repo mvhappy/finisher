@@ -201,7 +201,7 @@ describe("a turn through the runtime", () => {
     expect(kinds(content)).toEqual(["userMessage", "reasoning", "assistantMessage", "toolCall", "toolResult", "assistantMessage", "usage"]);
     expect(content[1]!.payload).toEqual({ text: "Look first.", encrypted: { signature: "c2ln" } });
     expect(content[2]!.payload).toEqual({ role: "assistant", blocks: [{ type: "text", text: "Hello" }] });
-    expect(content[3]!.payload).toEqual({ tool: "mcp__usersrv__search", input: { query: "cuts" } });
+    expect(content[3]!.payload).toEqual({ v: 2, kind: "mcp", commands: [], raw: { tool: "mcp__usersrv__search", input: { query: "cuts" } } });
     expect(content[4]).toMatchObject({ callId: content[3]!.callId, payload: { ok: true, output: "00:01 00:04" } });
     // The fake's sign-in is a plan (`claude.ai`): its money shown, not charged (Task 9).
     expect(content[6]!.payload).toMatchObject({ input: 30, output: 7, cacheRead: 100, moneyMicros: 4200, costBasis: "subscription" });

@@ -277,6 +277,8 @@ export interface IndexerClient {
   pendingStage(lib: string, args: Exclude<PendingArgs, { readonly stage: "probe" }>): Effect.Effect<{ files: StagePendingFile[] }, FinError>;
   /** A stage's rows at other versions become `stale` (Decision 42). */
   stagesStale(lib: string, stage: string, version: string): Effect.Effect<{ stale: number }, FinError>;
+  /** Its `failed` `FILE_NOT_FOUND` rows (an unmapped library's, #674) become `stale` with no attempts spent. */
+  stagesRetryUnmapped(lib: string): Effect.Effect<{ reset: number }, FinError>;
   /**
    * Deletes rows missing since before `before` and marked missing in a generation before
    * `beforeGen` (both: a clock jump alone purges nothing), ≤ 500 per transaction.
@@ -450,6 +452,7 @@ export async function startCatalogThreads(opts: CatalogThreadsOptions): Promise<
     pending: (lib, args) => core(lib, "pending", args),
     pendingStage: (lib, args) => core(lib, "pending", args),
     stagesStale: (lib, stage, version) => core(lib, "stagesStale", { stage, version }),
+    stagesRetryUnmapped: (lib) => core(lib, "stagesRetryUnmapped", {}),
     purgeMissing: (lib, cutoff) => fx(() => indexer.call("purgeMissing", { lib, before: cutoff.before, beforeGen: cutoff.beforeGen })),
     testFault: (lib, transaction) => fx<void>(async () => void (await indexer.call("testFault", { lib, transaction }))),
     setOffline: (lib, offline) => fx(() => indexer.call("setOffline", { lib, offline })),

@@ -22,3 +22,14 @@ export declare function processInfo(pid: number): ProcessFacts | null;
 
 /** `processInfo(pid).start` alone (on Windows without a snapshot of the processes); `null` as there. */
 export declare function processStartTime(pid: number): string | null;
+
+/**
+ * The environment entries of `pid` (`sysctl(KERN_PROCARGS2)`, split: never its arguments, the
+ * executable's path or the padding between them); `null` when it is not ours to read (another
+ * user's, gone, a zombie). macOS only (issue #527, the marked sweep): throws elsewhere, and on any
+ * other failure.
+ */
+export declare function processEnvironment(pid: number): string[] | null;
+
+/** Every process's pid (`proc_listallpids`). macOS only: throws elsewhere, and when the table cannot be read. */
+export declare function processIds(): number[];

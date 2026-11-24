@@ -114,12 +114,12 @@ import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
 import type { SessionWorkspace } from "./session-workspace.ts";
+import { SHELL_TOOLS } from "./shell-tools.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
 /** The file tools that write (Claude Code's, Codex's patch, the built-in loop's). */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "workspace_write"]);
-/** The shell's names (AM-7, 7D Task 20): Claude Code's `Bash` and Codex's `shell`. */
-export const SHELL_TOOLS: readonly string[] = ["Bash", "shell"];
+export { SHELL_TOOLS } from "./shell-tools.ts";
 /**
  * The shell tools a harness's own CLI runs commands with, by its tool name, whose commands
  * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's own `shell`

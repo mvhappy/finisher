@@ -289,6 +289,9 @@ pub fn delivered() {
     }
 }
 
+#[path = "seen_write.rs"]
+pub mod write;
+
 #[cfg(test)]
 #[path = "seen_tests.rs"]
 mod tests;

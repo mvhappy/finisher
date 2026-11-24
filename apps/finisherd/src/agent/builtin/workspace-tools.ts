@@ -30,12 +30,13 @@
 //   `O_RDONLY | O_NONBLOCK | O_NOFOLLOW` (`openRegular`), so a FIFO swapped in after the stat
 //   never holds the call until something writes it, and a link swapped in at the last component
 //   fails `ELOOP` (`CONFLICT {reason: targetChanged}`) instead of being followed (so does a socket's
-//   `ENXIO`, or a file gone, `ENOENT`, when the call is bound); the handle must then be a regular file (`targetChanged` when the decision bound an identity, else `USAGE`:
+//   `ENXIO`, `EOPNOTSUPP` on macOS, or a file gone, `ENOENT`, when the call is bound); the handle must then be a regular file (`targetChanged` when the decision bound an identity, else `USAGE`:
 //   not a file). Windows has neither flag (a plain `"r"`; it has no FIFOs a path can name, and a
 //   bound call's identity check still refuses a swapped link).
 import { randomBytes } from "node:crypto";
 import { type BigIntStats, constants } from "node:fs";
 import { chmod, type FileHandle, lstat, mkdir, open, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants as osConstants } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { finError } from "../../errors.ts";
 import { foldFor } from "../cli-kernel.ts";
@@ -101,6 +102,9 @@ function isDecided(st: BigIntStats, l: WorkspaceLimits, rel: string): void {
 // Where the platform has them (not on Windows: there `fs.constants` lacks both, so a plain "r").
 const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = constants;
 const READ_FLAGS: number | string = O_NONBLOCK !== undefined && O_NOFOLLOW !== undefined ? O_RDONLY | O_NONBLOCK | O_NOFOLLOW : "r";
+// A socket's open fails `ENXIO` on Linux; macOS answers `EOPNOTSUPP` (102), which libuv does not name
+// (`code` is "Unknown system error -102"), so there it is matched by number.
+const isSocketOpen = (e: NodeJS.ErrnoException): boolean => e.code === "ENXIO" || (process.platform === "darwin" && e.errno === -osConstants.errno.EOPNOTSUPP);
 
 /**
  * `real` opened for reading without blocking or following a last link, held to a regular file
@@ -111,12 +115,13 @@ async function openRegular(real: string, l: WorkspaceLimits, rel: string): Promi
   try {
     fh = await open(real, READ_FLAGS);
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
+    const err = e as NodeJS.ErrnoException;
+    const code = err.code;
     // A link put at the last component since the path was resolved.
     if (code === "ELOOP") throw changed(rel);
-    // A socket (`ENXIO`) or nothing (`ENOENT`) where the stat saw a file: the decided file is gone;
+    // A socket (`ENXIO`, macOS `EOPNOTSUPP`) or nothing (`ENOENT`) where the stat saw a file: the decided file is gone;
     // unbound, a socket is no file and a vanished file keeps its error.
-    if (code === "ENXIO") throw l.opened === undefined ? notAFile(rel) : changed(rel);
+    if (isSocketOpen(err)) throw l.opened === undefined ? notAFile(rel) : changed(rel);
     if (code === "ENOENT" && l.opened !== undefined) throw changed(rel);
     throw e;
   }
