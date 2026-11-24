@@ -75,8 +75,9 @@
 //   decision 2026-11-24, #592: its rule names `<project>/workspace/<session>/…`, which lifts
 //   nothing in another session) and for a CLI card naming a host path in the session's workspace
 //   (`/workspace/<session>/`); `session` and `projectLocal` for a shell text card (`tool:Bash(…)`:
-//   its text may hold a host path) and for any other card naming a host-absolute path
-//   (`host-paths.ts`: posix, `C:/…`, UNC; owner decision 2026-11-24, #672: the shared rules
+//   its text may hold a host path) and for any other card naming a host-absolute path, or
+//   any `tool:` card whose text holds a host-path token (`host-paths.ts`: posix, `C:/…`, UNC,
+//   `file:`; owner decision 2026-11-24, #672: the shared rules
 //   file never holds one machine's paths); every scope for any other card. An answer at a scope
 //   not offered is refused (`INVALID_REQUEST {field: remember, reason: workspaceCard | hostPath |
 //   shellCard}`). A `budget` card is the runtime's own (`Runtime.approve` with its `add`).

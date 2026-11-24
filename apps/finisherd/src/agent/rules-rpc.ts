@@ -157,8 +157,8 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         audited("agent.rule.remove", p, ruleDetails("agent.rules.remove", rule));
         return { removed: true };
       })),
-    "agent.rules.localize": ({ projectId, dryRun }: { projectId: string; dryRun?: boolean }, options: object) =>
-      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock }, projectId, by(options), dryRun === true))),
+    "agent.rules.localize": ({ projectId, dryRun, expectedHash }: { projectId: string; dryRun?: boolean; expectedHash?: string }, options: object) =>
+      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock }, projectId, by(options), { dryRun: dryRun === true, ...(expectedHash === undefined ? {} : { expectedHash }) }))),
     "agent.project.trust": (
       { projectId, expectedHash, expectedPromptsHash, expectedHooksHash }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string },
       options: object,

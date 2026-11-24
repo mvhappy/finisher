@@ -14,6 +14,7 @@ import { type CommandContext, withConnection } from "../console/commands/context
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
 import { all, type Args, has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
+import { scopeRefused } from "./remember-scopes.ts";
 import { rawOf } from "./tool-call.ts";
 
 export const SESSION_COMMANDS = new Set(["start", "ls", "list", "show", "prompt", "steer", "interrupt", "resume", "end", "rollback", "watch", "approve", "delete", "providers"]);
@@ -386,6 +387,12 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     if (found === undefined) throw consoleError("APPROVAL_NOT_FOUND", "no open approval with that id", { id }, "list them with `finisherd agent show <session>`");
     const subject = (found.subject ?? {}) as { kind?: unknown; used?: unknown; limit?: unknown };
     if (pairs.length > 0 && found.kind !== "budget") usage(`--add raises a budget approval; this one is ${found.kind}`);
+    // A scope the card does not offer (its `rememberScopes`, #672) is refused before the question, as the server would.
+    const offered = (found.subject as { rememberScopes?: unknown } | null)?.rememberScopes;
+    if (remember !== undefined && Array.isArray(offered) && offered.length > 0 && !offered.includes(remember)) {
+      const e = scopeRefused(found, remember);
+      throw consoleError(e.code, `${e.message} (${String((e.details as { reason?: unknown } | undefined)?.reason)})`, e.details as Record<string, unknown>, e.fix);
+    }
     const raised = pairs.map(([k, v]) => [k ?? String(subject.kind), v] as const);
     const raise = raised.length === 0 ? undefined : Object.assign({}, ...raised.map(([k, v]) => addFor(k, v))) as Record<string, number>;
     const by = raised.map(([k, v]) => `its ${k} budget by ${v}`).join(" and ");

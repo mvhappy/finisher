@@ -28,7 +28,7 @@ import { person } from "./support/person.ts";
 const P = "P1";
 const OWNER: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
 type Entry = { id: string; effect: string; command: string; where?: unknown; note?: string };
-type Localized = { moved: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; rulesHash: string };
+type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; rulesHash: string };
 
 describe("localize over a real control.db", () => {
   let dir: string;
@@ -73,7 +73,8 @@ describe("localize over a real control.db", () => {
   const recorded = (e: Entry, approvalId = `A-${e.id}`) => ruleStore.remembered({ ruleId: e.id, layer: "project", projectId: P, effect: "allow", command: e.command, approvalId, createdAt: 1 });
   const trustNow = () => ruleStore.trust(P, hashOf(bytes()), "console:owner", 1);
   const list = () => Effect.runSync(handlers["agent.rules.list"]({ projectId: P }, {})) as { rules: ListedRule[]; rulesHash?: string };
-  const localize = (dryRun?: boolean) => Effect.runSync(handlers["agent.rules.localize"]({ projectId: P, ...(dryRun === undefined ? {} : { dryRun }) }, {})) as Localized;
+  const localize = (dryRun?: boolean, expectedHash?: string) =>
+    Effect.runSync(handlers["agent.rules.localize"]({ projectId: P, ...(dryRun === undefined ? {} : { dryRun }), ...(expectedHash === undefined ? {} : { expectedHash }) }, {})) as Localized;
 
   const own: Entry = { id: "own1", effect: "allow", command: "tool:Read(/data/notes.md)" };
   const ownWin: Entry = { id: "own2", effect: "allow", command: "tool:Write(C:/Users/me/a.txt)" };
@@ -84,10 +85,13 @@ describe("localize over a real control.db", () => {
   const plain: Entry = { id: "ask1", effect: "ask", command: "checkpoint" };
 
   test("the listing flags host-path rules of the file own (recorded) or foreign (no record: another machine's, or a deny)", () => {
-    write([own, ownWin, ownUnc, foreignAllow, ownDeny, relative, plain]);
-    for (const e of [own, ownWin, ownUnc, relative]) recorded(e);
+    // A hand-written pattern with a host-absolute prefix is a host path too, never own (no record proves a pattern).
+    const pattern: Entry = { id: "pat1", effect: "allow", command: "tool:Read(/home/u/*.key)" };
+    const relPattern: Entry = { id: "pat2", effect: "allow", command: "tool:Read(src/*.ts)" };
+    write([own, ownWin, ownUnc, foreignAllow, ownDeny, relative, plain, pattern, relPattern]);
+    for (const e of [own, ownWin, ownUnc, relative, pattern]) recorded(e);
     const flags = (rs: ListedRule[]) => Object.fromEntries(rs.filter((r) => r.layer === "project").map((r) => [r.id, r.hostPath]));
-    const want = { own1: "own", own2: "own", own3: "own", far1: "foreign", den1: "foreign", rel1: undefined, ask1: undefined };
+    const want = { own1: "own", own2: "own", own3: "own", far1: "foreign", den1: "foreign", rel1: undefined, ask1: undefined, pat1: "foreign", pat2: undefined };
     // Untrusted (ignored rules) and trusted alike.
     expect(flags(list().rules)).toEqual(want);
     trustNow();
@@ -105,6 +109,7 @@ describe("localize over a real control.db", () => {
     const r = localize(true);
     expect(r.moved.map((m) => [m.id, m.layer, m.hostPath])).toEqual([["own1", "project", "own"]]);
     expect(r.foreign.map((m) => [m.id, m.hostPath])).toEqual([["far1", "foreign"]]);
+    expect(r.untrusted).toEqual([]);
     expect(r.rulesHash).toBe(hashOf(before));
     expect(bytes().equals(before)).toBe(true);
     expect(ruleStore.all()).toEqual([]);
@@ -154,29 +159,60 @@ describe("localize over a real control.db", () => {
     expect(JSON.stringify(audits)).not.toContain("/data/notes.md");
   });
 
-  test("a trust that covered the old file moves to the new one; another trust, or none, is left alone", () => {
+  test("a trust that covered the old file moves to the new one", () => {
     write([own, plain]);
     recorded(own);
     trustNow();
     const { rulesHash } = localize();
     expect(ruleStore.trustOf(P)!.rulesHash).toBe(rulesHash);
-    // A trust of some other version of the file is not refreshed.
-    write([own, plain]);
-    recorded(own, "A-again");
-    ruleStore.trust(P, `sha256:${"1".repeat(64)}`, "console:owner", 1);
-    const r = localize();
-    expect(ruleStore.trustOf(P)!.rulesHash).toBe(`sha256:${"1".repeat(64)}`);
-    expect(r.moved).toHaveLength(1);
     expect(audits.filter((a) => a.kind === "agent.project.trust")).toHaveLength(1);
   });
 
-  test("an untrusted project's own rules move too; nothing is trusted by it", () => {
-    write([own]);
+  test("own rules of a file that does not apply here (untrusted, or changed since trusted) are reported, never moved", () => {
+    const lifts = () => {
+      ruleStore.add({ id: `ask-${++asks}`, effect: "ask", command: own.command, projectId: P, source: "agent.rules.add", createdAt: 1 });
+      const layered = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj }).layers({ projectIds: [P] });
+      return new RuleSet(layered.rules, layered.lifts).decide([own.command], undefined, NOTHING_RESOLVED).effect;
+    };
+    let asks = 0;
+    write([own, plain, foreignAllow]);
     recorded(own);
-    const r = localize();
-    expect(r.moved).toHaveLength(1);
-    expect(ruleStore.trustOf(P)).toBeUndefined();
-    expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [] });
+    const before = bytes();
+    for (const trust of [undefined, `sha256:${"1".repeat(64)}`]) {
+      if (trust !== undefined) ruleStore.trust(P, trust, "console:owner", 1);
+      // It lifts nothing now, and after a run it still lifts nothing.
+      expect(lifts(), String(trust)).toBe("ask");
+      for (const dryRun of [true, false]) {
+        const r = localize(dryRun);
+        expect(r.moved, `${trust} ${dryRun}`).toEqual([]);
+        expect(r.untrusted.map((u) => [u.id, u.hostPath, u.applies])).toEqual([["own1", "own", false]]);
+        expect(r.foreign.map((f) => f.id)).toEqual(["far1"]);
+        expect(r.rulesHash).toBe(hashOf(before));
+      }
+      expect(lifts(), String(trust)).toBe("ask");
+      expect(bytes().equals(before)).toBe(true);
+      expect(ruleStore.all().filter((x) => x.effect === "allow")).toEqual([]);
+    }
+    expect(ruleStore.trustOf(P)!.rulesHash).toBe(`sha256:${"1".repeat(64)}`);
+    expect(audits).toEqual([]);
+    // Trusted as it is now, they move.
+    trustNow();
+    expect(localize().moved.map((m) => m.id)).toEqual(["own1"]);
+    expect(lifts()).toBe("allow");
+  });
+
+  test("a run bound to the hash its dry run showed is refused when the file changed since; nothing changes", () => {
+    write([own, plain]);
+    recorded(own);
+    trustNow();
+    const shown = localize(true).rulesHash;
+    write([own, plain, foreignAllow]);
+    trustNow();
+    const before = bytes();
+    expect(() => localize(false, shown)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "expectedHash", reason: "changed", rulesHash: hashOf(before) }) }));
+    expect(bytes().equals(before)).toBe(true);
+    expect(ruleStore.all()).toEqual([]);
+    expect(localize(false, hashOf(before)).moved.map((m) => m.id)).toEqual(["own1"]);
   });
 
   test("foreign rules are reported and never touched; a second run is a no-op", () => {
@@ -228,7 +264,7 @@ describe("localize over a real control.db", () => {
   });
 
   test("no file is nothing to do; a file that is not rules is refused; an unknown project is PROJECT_NOT_FOUND", () => {
-    expect(localize()).toEqual({ moved: [], foreign: [], relocated: [], rulesHash: "none" });
+    expect(localize()).toEqual({ moved: [], untrusted: [], foreign: [], relocated: [], rulesHash: "none" });
     writeFileSync(file(), "{ not json");
     expect(() => localize()).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "invalidRules" }) }));
     expect(() => Effect.runSync(handlers["agent.rules.localize"]({ projectId: "nope" }, {}))).toThrow();
@@ -281,11 +317,13 @@ describe("localize over a real control.db", () => {
     writeFileSync(sibling(), JSON.stringify({ version: 1, note: "team", rules: [other, { id: "rel1", effect: "allow", command: relative.command }] }));
     write([relative, plain]);
     recorded(relative);
+    trustNow();
     localize();
     expect(siblingRules()).toEqual({ version: 1, note: "team", rules: [other, { id: "rel1", effect: "allow", command: relative.command }] });
     expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [plain] });
     // A newer server's remembered file: refused before anything is written.
     write([relative, plain]);
+    trustNow();
     writeFileSync(sibling(), JSON.stringify({ version: 2, rules: [] }));
     const before = bytes();
     expect(() => localize()).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "unknownVersion" }) }));
@@ -293,10 +331,20 @@ describe("localize over a real control.db", () => {
     expect(readFileSync(sibling(), "utf8")).toBe(JSON.stringify({ version: 2, rules: [] }));
   });
 
+  test("a file not trusted as it is relocates nothing: its own allows are reported untrusted", () => {
+    write([relative, plain]);
+    recorded(relative);
+    const r = localize();
+    expect([r.relocated, r.untrusted.map((u) => [u.id, u.applies])]).toEqual([[], [["rel1", false]]]);
+    expect(existsSync(sibling())).toBe(false);
+    expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [relative, plain] });
+  });
+
   test("a failed write relocates nothing: the remembered file is left as it was", () => {
     write([relative, own]);
     recorded(relative);
     recorded(own);
+    trustNow();
     const before = bytes();
     chmodSync(proj, 0o500);
     try {
@@ -363,6 +411,14 @@ describe("over a running server", () => {
     }
     // A person's: without the code it is refused, a dry run needs none.
     expect(code(await owner.call("agent.rules.localize", { projectId }))).toBe("CONFIRMATION_REQUIRED");
+    // Untrusted: nothing moves; the own rule is reported, and the console says to trust first.
+    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).untrusted.map((m) => m.id)).toEqual([OWN]);
+    const first = await run(["agent", "rules", "localize", projectId], person());
+    expect(first.exit).toBe(0);
+    expect(first.out).toContain("trust the project first, then run localize");
+    expect(first.out).toContain("Nothing to move");
+    const { rulesHash } = ok<{ rulesHash: string }>(await owner.call("agent.rules.list", { projectId }));
+    ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: rulesHash }));
     expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).moved.map((m) => m.id)).toEqual([OWN]);
     // The console: ls shows the flags; a dry run runs anywhere; the move needs a terminal and the project id typed back.
     const ls = await run(["agent", "rules", "ls", "--project", projectId]);
@@ -373,6 +429,19 @@ describe("over a running server", () => {
     expect(dry.out).toContain("Would move 1 rule");
     expect(dry.out).toContain("far1");
     expect((await run(["agent", "rules", "localize", projectId])).exit).toBe(7);
+    // The run is bound to what the person was shown: a file changed while they confirm is refused.
+    const file = join(dir, RULES_FILE);
+    const shown = readFileSync(file);
+    const racing = person();
+    const ask = racing.ask;
+    racing.ask = async (q) => {
+      writeFileSync(file, Buffer.concat([shown, Buffer.from(" ")]));
+      return ask(q);
+    };
+    const refused = await run(["agent", "rules", "localize", projectId], racing);
+    expect(refused.exit).not.toBe(0);
+    expect(refused.err).toContain("changed");
+    writeFileSync(file, shown);
     const p = person();
     const moved = await run(["agent", "rules", "localize", projectId], p);
     expect(moved.exit).toBe(0);

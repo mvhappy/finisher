@@ -151,17 +151,23 @@ export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean }
  * `agent.rules.localize` (`finisherd agent rules localize <dir|id> [--dry-run]`; #672): moves the
  * project file's `own` host-path rules to the project's `local` layer, with their proof, and its
  * other `own` remembered allows to `finisher.remembered.json` (`relocated`, #678), in one rewrite of
- * `finisher.rules.json`; a trust of the file as it was moves to the new hash. `foreign` ones are
- * only reported. `dryRun` changes nothing (and needs no code).
+ * `finisher.rules.json`, when the file applies here (trusted as it is now); a trust of the file as
+ * it was moves to the new hash. Own rules of a file that does not apply, and `foreign` ones, are
+ * only reported. `dryRun` changes nothing (and needs no code). `expectedHash`: the `rulesHash` the
+ * person was shown (a dry run's); a file changed since is `INVALID_REQUEST {field: expectedHash,
+ * reason: changed}`, as `agent.project.trust`.
  */
 export const AgentRulesLocalizePayload = Schema.Struct({
   projectId: Schema.String,
   dryRun: Schema.optionalKey(Schema.Boolean),
+  expectedHash: Schema.optionalKey(RulesHash),
   challenge: ChallengeField,
 });
 export const AgentRulesLocalizeSuccess = Schema.Struct({
   /** The file's rules moved (or that a dry run would move), as the file held them. */
   moved: Schema.Array(ListedRule),
+  /** Own rules left in a file that does not apply here: trust the project first, then localize. */
+  untrusted: Schema.Array(ListedRule),
   /** The file's host-path rules left where they are. */
   foreign: Schema.Array(ListedRule),
   /** The file's other remembered allows of this server moved to `finisher.remembered.json` (or that a dry run would move), as the file held them. */

@@ -393,17 +393,20 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
     expect(payload({ projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
     expect(payload({ projectId: "p", dryRun: true })._tag).toBe("Success");
-    for (const bad of [{}, { projectId: "p", dryRun: "yes" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
+    expect(payload({ projectId: "p", expectedHash: `sha256:${"0".repeat(64)}`, challenge: "ABC123" })._tag).toBe("Success");
+    for (const bad of [{}, { projectId: "p", dryRun: "yes" }, { projectId: "p", expectedHash: "abc" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
     const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
-    expect(success({ moved: [{ ...rule, hostPath: "own" }], foreign: [], relocated: [], rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], relocated: [], rulesHash: "abc" })._tag).toBe("Failure");
+    const none = { untrusted: [], relocated: [] };
+    expect(success({ moved: [{ ...rule, hostPath: "own" }], foreign: [], ...none, rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
+    expect(success({ moved: [], untrusted: [{ ...rule, applies: false, hostPath: "own" }], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ moved: [], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Failure");
+    expect(success({ moved: [], foreign: [], ...none, rulesHash: "abc" })._tag).toBe("Failure");
   });
   it("a localize answers the remembered allows it relocated to finisher.remembered.json (#678)", () => {
     const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
     const relocated = [{ ...rule, command: "checkpoint", remembered: true }];
-    expect(success({ moved: [], foreign: [], relocated, rulesHash: "none" })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
+    expect(success({ moved: [], untrusted: [], foreign: [], relocated, rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ moved: [], untrusted: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
   });
   it("a listing names what of finisher.remembered.json is skipped: an entry, or the whole file (#678)", () => {
     const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
