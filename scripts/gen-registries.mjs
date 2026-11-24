@@ -191,7 +191,7 @@ export async function main(argv) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   main(process.argv.slice(2)).catch((e) => {
     console.log(e instanceof Fail ? e.message : `GEN_REGISTRIES_FAILED: ${e.stack ?? e}`);
     process.exitCode = e instanceof Fail ? e.code : 1;
