@@ -4,10 +4,10 @@ Goal: #584 must-fix items: font drift back-off key (host), marker-mid TREE walk 
 
 Status:
 - Item 1 (font drift, svg-check.ts): done, with both optional nits.
-- Item 2 (walk.rs `under_mid` into `<defs>`): open.
+- Item 2 (unused definitions under a marker-mid group): done; SVG_PREPASS_VERSION 8.
 
-Next step: failing SVG case for item 2 in fin-graphics pre-pass tests, then the walk fix; bump SVG_PREPASS_VERSION if verdicts change.
+Next step: hand back for review/merge into sp4c-edit-breadth.
 
 Blockers/questions: none.
 
-Last verification: vitest media-svg-faces, media-svg-check, svg-verdict 75/75; finisherd tsc clean.
+Last verification: cargo test fin-graphics 106, fin-media 238, fin-workers media_svgs+media_svg_check 23; clippy -D warnings fin-graphics/fin-media clean; vitest media-svg-faces/media-svg-check/svg-verdict 75/75; finisherd tsc clean; gates 53/53.
