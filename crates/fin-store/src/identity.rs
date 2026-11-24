@@ -155,7 +155,7 @@ pub(crate) fn dir_origin(p: &Path) -> DirOrigin {
 }
 
 #[cfg(target_os = "linux")]
-fn dir_born(p: &Path) -> Option<String> {
+pub(crate) fn dir_born(p: &Path) -> Option<String> {
     // `created` fails where statx gives no birth time.
     let t = std::fs::metadata(p).ok()?.created().ok()?;
     let ns = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
@@ -178,7 +178,7 @@ fn dir_fs(p: &Path) -> Option<String> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn dir_born(_p: &Path) -> Option<String> {
+pub(crate) fn dir_born(_p: &Path) -> Option<String> {
     None
 }
 

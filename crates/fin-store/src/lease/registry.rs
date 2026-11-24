@@ -1,5 +1,13 @@
 //! What this process knows about its own leases, per (folder, server id).
 //!
+//! A folder is the one at a path when it was looked up: its path (one spelling) and, where
+//! the OS gives one, its identity ([`crate::identity::dir_identity`], with the birth time
+//! where Linux records one, so an inode reused by a folder made after another was deleted is
+//! still another folder). Another folder put at the same path (the project folder renamed
+//! away, a copy or a restore in its place) is never confused with the one a lease acquired,
+//! even at the same epoch (#631): it gets neither "held here" nor the shortcut below.
+//! Without an identity the path alone decides, as before.
+//!
 //! Two questions only this process can answer:
 //! - **Is one of our own `Lease`s still heartbeating this folder?** Then another acquisition
 //!   by the same server (a second `Store` on the same project) must see "held", not its own
@@ -25,7 +33,7 @@ use super::clock::lock;
 use super::record::LeaseRecord;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Key(PathBuf, String);
+pub(super) struct Key(PathBuf, String, Option<String>);
 
 #[derive(Debug)]
 struct Entry {
@@ -39,12 +47,22 @@ fn table() -> &'static Mutex<HashMap<Key, Entry>> {
     TABLE.get_or_init(Mutex::default)
 }
 
-/// The folder as one spelling: canonical while it exists, else absolute.
+/// The folder at `dir` now: its path as one spelling (canonical while it exists, else
+/// absolute) and its identity where it has one (module docs).
 pub(super) fn key(dir: &Path, server_id: &str) -> Key {
     let path = std::fs::canonicalize(dir)
         .or_else(|_| std::path::absolute(dir))
         .unwrap_or_else(|_| dir.to_path_buf());
-    Key(path, server_id.to_string())
+    Key(path, server_id.to_string(), identity(dir))
+}
+
+/// [`crate::identity::dir_identity`], with [`crate::identity::dir_born`] where known.
+fn identity(dir: &Path) -> Option<String> {
+    let id = crate::identity::dir_identity(dir)?;
+    Some(match crate::identity::dir_born(dir) {
+        Some(born) => format!("{id}:{born}"),
+        None => id,
+    })
 }
 
 /// A lease of ours was acquired with `record`.
