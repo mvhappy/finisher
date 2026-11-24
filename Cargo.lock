@@ -1147,6 +1147,7 @@ dependencies = [
  "dunce",
  "fin",
  "fin-core",
+ "fin-errors",
  "fin-plugin-api",
  "fin-probe",
  "fin-sandbox",

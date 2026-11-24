@@ -15,6 +15,7 @@
 // `media.render`, `jobs.submit`), so a plan session's `media.render --out` is the mode's refusal,
 // not a missing `project.write`, and nothing (a preflight, `PreRender`) runs first.
 // A refusal is `MODE_FORBIDS {mode, command}` (exit 7), `command` the kind's registry name.
+// `workspace.gc` (7G Task 11) is a plan session's `MODE_FORBIDS` here too: it deletes files.
 // An agent credential that is not a session's has no mode: its scopes bound it.
 import { type FinError, type FinRpcTag, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
@@ -65,8 +66,15 @@ function rpcKind(tag: FinRpcTag, payload: unknown): string | undefined {
   return typeof kind === "string" ? kind : undefined;
 }
 
+/** `workspace.gc` deletes (7G Task 11): a `plan` session's is the mode's refusal, dry run or not (`fin workspace ls` reads). */
+function gcRefusal(session: Session | undefined): FinError | undefined {
+  if (session?.mode !== "plan") return undefined;
+  return finError("MODE_FORBIDS", "a plan session cannot run workspace.gc: it deletes files", { mode: session.mode, command: "workspace.gc" }, "List the workspace with fin workspace ls; gc from a draft or auto session, or ask a person (finisherd workspace gc).");
+}
+
 /** The chain's ask of the same policy (stage 4, before the escalations): `principal`'s session, if any. */
 export function planRefusal(tag: FinRpcTag, principal: Principal, payload: unknown, sessionOf: (p: Principal) => Session | undefined): FinError | undefined {
+  if (tag === "workspace.gc") return isAgentSession(principal) ? gcRefusal(sessionOf(principal)) : undefined;
   const kind = rpcKind(tag, payload);
   return kind === undefined || !isAgentSession(principal) ? undefined : refusal(sessionOf(principal), kind);
 }

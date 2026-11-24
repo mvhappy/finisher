@@ -217,6 +217,13 @@ impl Session {
         self.pending.set_window(n);
     }
 
+    /// Every name a pending tx's form holds of another one's without a reference to it (#623):
+    /// always empty; for tests.
+    #[doc(hidden)]
+    pub fn pending_untracked(&self) -> Vec<String> {
+        self.pending.untracked()
+    }
+
     /// What happened to pending txs since the last call: `resolved`, `rebased`, `dropped`.
     pub fn take_events(&mut self) -> Vec<Event> {
         self.pending.take_events()

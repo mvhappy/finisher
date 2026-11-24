@@ -15,7 +15,7 @@ import { openControlStore } from "../src/control/db.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
 import { mapPluginError } from "../src/plugins/host/family.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { makeHostCalls } from "../src/plugins/host/calls.ts";
 import { makeEgress } from "../src/plugins/host/egress.ts";
 import { commandOutcome, commandRunOf, journalPluginCommand, type PluginCommandRun } from "../src/plugins/host/command-journal.ts";

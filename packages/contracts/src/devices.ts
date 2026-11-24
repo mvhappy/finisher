@@ -230,7 +230,7 @@ export const WsTicketAnswer = Schema.Struct({ ticket: Schema.String, expiresIn: 
 
 /**
  * 5B's error codes: the HTTP status an endpoint answers them with (`status`, when one does)
- * and `fin`'s exit class (`crates/fin/src/output.rs`; the console's `exit-codes.ts`). `start`
+ * and `fin`'s exit code (its class in the error catalogue, `error-catalogue.ts`). `start`
  * codes stop the server from starting; `TLS_PIN_MISMATCH` is a client's own (sub-project 9).
  */
 export const DEVICE_ERROR_CODES = {

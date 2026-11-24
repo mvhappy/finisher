@@ -41631,6 +41631,224 @@
       ],
       "title": "whoami",
       "type": "object"
+    },
+    "workspace.gc": {
+      "$defs": {
+        "GcList": {
+          "description": "A gc list as its card shows it.",
+          "properties": {
+            "bytes": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "count": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "hash": {
+              "type": "string"
+            },
+            "paths": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "hash"
+          ],
+          "type": "object"
+        },
+        "SkipReason": {
+          "description": "Why a listed file was not deleted.",
+          "enum": [
+            "changed",
+            "resumed",
+            "committed",
+            "busy",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "Skipped": {
+          "description": "A listed file left alone: `changed`, `resumed`, `committed` or `busy`.",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/SkipReason"
+            }
+          },
+          "required": [
+            "path",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin workspace gc`: the list (its hash, count, bytes and first 50 paths), what was\ndeleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, and\n`more` when candidates are left for another run.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deleted": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "dryRun": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "fix": {
+          "default": null,
+          "description": "`fin`'s own: a person's listing names the command that deletes it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "list": {
+          "$ref": "#/$defs/GcList"
+        },
+        "more": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/$defs/Skipped"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "list",
+        "deleted",
+        "skipped",
+        "bytes"
+      ],
+      "title": "workspace.gc",
+      "type": "object"
+    },
+    "workspace.ls": {
+      "$defs": {
+        "WorkspaceFile": {
+          "description": "A file under `workspace/`: its path from the project folder, the session whose folder\nholds it (none under `shared/`), size, modification time (ms) and whether its content is\nplaced and used by the edit.",
+          "properties": {
+            "mtime": {
+              "format": "double",
+              "type": "number"
+            },
+            "path": {
+              "type": "string"
+            },
+            "registered": {
+              "type": "boolean"
+            },
+            "session": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path",
+            "size",
+            "mtime",
+            "registered"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin workspace ls`: the files, and `truncated` past 4,096.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceFile"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "files",
+        "truncated"
+      ],
+      "title": "workspace.ls",
+      "type": "object"
     }
   },
   "version": 1

@@ -27,7 +27,7 @@ import { sessionPlanner } from "../src/agent/planner.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { claudeWiring } from "../src/agent/wiring.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";

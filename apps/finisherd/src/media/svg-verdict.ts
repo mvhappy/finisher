@@ -313,14 +313,27 @@ export function makeSvgVerdicts(deps: SvgVerdictDeps): SvgVerdicts {
           const left = SVG_VERDICT_RETRY_MS - (now() - ended.at);
           // A pass names its bytes (compared below); a failure does not, so only these bytes' own
           // kept failure (`checks.verdict` above) answers: one that ended with another's starts a check again.
-          if (o.kind === "verdict") v = o.verdict?.ok === true ? o.verdict : undefined;
-          else if (o.kind === "unchecked") {
-            const d = isObj(o.error.details) ? o.error.details : {};
-            // The check's own cause (`WAIT_TIMEOUT`, `WORKER_UNAVAILABLE`, …) when it recorded one (review N7).
-            const cause = typeof d.cause === "string" ? d.cause : o.error.code === "SVG_UNCHECKED" ? undefined : o.error.code;
-            return yield* Effect.fail(unchecked(fingerprint, typeof d.reason === "string" ? d.reason : "failed", left, cause));
-          } else if (o.kind === "backedOff") return yield* Effect.fail(unchecked(fingerprint, "backedOff", left));
-          else return { state: "fail", blake3, code: "ASSET_CHANGED" } as const;
+          switch (o.kind) {
+            case "verdict":
+              v = o.verdict?.ok === true ? o.verdict : undefined;
+              break;
+            case "unchecked": {
+              const d = isObj(o.error.details) ? o.error.details : {};
+              // The check's own cause (`WAIT_TIMEOUT`, `WORKER_UNAVAILABLE`, …) when it recorded one (review N7).
+              const cause = typeof d.cause === "string" ? d.cause : o.error.code === "SVG_UNCHECKED" ? undefined : o.error.code;
+              return yield* Effect.fail(unchecked(fingerprint, typeof d.reason === "string" ? d.reason : "failed", left, cause));
+            }
+            case "backedOff":
+              return yield* Effect.fail(unchecked(fingerprint, "backedOff", left));
+            case "changed":
+              return { state: "fail", blake3, code: "ASSET_CHANGED" } as const;
+            case "notStarted":
+              // Only a look's check waits in the looks' queue (#568), never one given these bytes:
+              // no answer, so a check of them starts below.
+              break;
+            default:
+              return o satisfies never;
+          }
         }
       }
       if (v === undefined) {

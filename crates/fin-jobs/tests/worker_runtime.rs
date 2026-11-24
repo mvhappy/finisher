@@ -194,6 +194,31 @@ fn start_and_cancel_in_one_write() {
     rig.join();
 }
 
+/// #555: the decoders' flag is set by a cancel only. A pause ends at a checkpoint, so it leaves
+/// a hardware decoder's session running; a cancel after it sets the flag, which every clone
+/// shares, and a later pause never clears it.
+#[test]
+fn the_decoder_flag_is_set_by_a_cancel_not_a_pause() {
+    let t = worker::CancelToken::new();
+    let flag = t.cancel_flag();
+    assert!(!flag.load(Ordering::SeqCst));
+    t.cancel(CancelReason::Pause);
+    assert!(
+        !flag.load(Ordering::SeqCst),
+        "a pause leaves the decoder be"
+    );
+    t.clone().cancel(CancelReason::Cancel);
+    assert!(
+        flag.load(Ordering::SeqCst),
+        "a cancel after a pause sets it"
+    );
+    t.cancel(CancelReason::Pause);
+    assert!(
+        t.cancel_flag().load(Ordering::SeqCst),
+        "a pause never clears it"
+    );
+}
+
 #[test]
 fn cancel_upgrades_pause() {
     let t = worker::CancelToken::new();

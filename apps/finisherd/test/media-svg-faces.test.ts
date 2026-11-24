@@ -16,6 +16,7 @@ import { Cause, Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgCheck.ts";
+import type { LookCheckQueue } from "../src/media/look-check-queue.ts";
 import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
 import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily } from "../src/media/svg-faces.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
@@ -435,7 +436,10 @@ describe("verdicts by faces", () => {
           return [refused];
         }),
     };
-    const checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => engine });
+    // Looks' checks run one at a time (#568): a queue as wide as the looks stands for the other
+    // holder of the font's bytes (a paused job's detached hold, #569, or a probe's check).
+    const wide: LookCheckQueue = { offer: (task) => task(), detach: () => false, holds: () => false, size: 0, detached: 0 };
+    const checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => engine, looks: wide });
     await checks.ensure(fp1, p1);
     await checks.ensure(fp2, p2);
     const both = Promise.all([checks.ensure(fp1, p1, undefined, sources(faces, "/fonts/stale.ttf")), checks.ensure(fp2, p2, undefined, sources(faces, "/fonts/healthy.ttf"))]);

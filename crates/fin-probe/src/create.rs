@@ -26,7 +26,7 @@ use serde_json::json;
 use crate::io_error;
 use crate::open::{self, Refused};
 
-fn refusal(r: Refused, root: &Path, path: &Path) -> CoreError {
+pub(crate) fn refusal(r: Refused, root: &Path, path: &Path) -> CoreError {
     match r {
         Refused::Io(e) if e.kind() == io::ErrorKind::AlreadyExists => {
             CoreError::new("ALREADY_EXISTS", "a file or link is already at the path")
@@ -101,7 +101,7 @@ const REPLACED: Refused = Refused::Outside("projectReplaced");
 
 /// `root`'s open handle (no link at the root). With `expect`, the handle must be that folder: a
 /// root gone, a link, a file or another folder in its place is `Outside("projectReplaced")`.
-fn root_handle(root: &Path, expect: Option<FolderId>) -> Result<File, Refused> {
+pub(crate) fn root_handle(root: &Path, expect: Option<FolderId>) -> Result<File, Refused> {
     let Some(want) = expect else {
         return open::open_root(root);
     };

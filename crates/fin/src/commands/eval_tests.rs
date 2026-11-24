@@ -123,5 +123,8 @@ fn a_timeline_removed_meanwhile_is_a_retryable_conflict() {
     let frame = EvalCmd::Frame(FrameArgs { at: "1s".into() });
     let e = run(&b, &globals(None), &frame).unwrap_err();
     assert_eq!(e.code, "CONFLICT");
-    assert_eq!(crate::output::exit_code(&e.code), crate::output::CONFLICT);
+    assert_eq!(
+        crate::output::exit_code(&e.code),
+        fin_errors::Class::Conflict.exit()
+    );
 }
