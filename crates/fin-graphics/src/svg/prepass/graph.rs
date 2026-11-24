@@ -39,7 +39,7 @@ use super::css::{self, Shape, XmlNode};
 mod inherit;
 mod walk;
 use super::text::{self, MAX_TREF_SCAN, TEXT_ELEMENTS};
-use super::{MAX_NESTING, REFERENCE_COST, local_urls};
+use super::{MAX_NESTING, REFERENCE_COST, SVG_NS, local_urls};
 
 pub use super::css::{MAX_STYLE_COPY_BYTES, MAX_STYLE_MATCHES};
 pub use super::text::MAX_TEXT_CHARS;
@@ -472,7 +472,12 @@ pub(crate) fn check(
     // Where markers are set, the shapes' marker placements (their paths read only then, and
     // only where a `marker-mid` can be drawn on them).
     if g.sets.iter().any(|s| s & 0b11100 != 0) {
-        let mid = walk::under_mid(&g.edges);
+        let mut drawn = vec![false; g.edges.len()];
+        for e in &elements {
+            drawn[idx(*e)] = drawn_in_place(*e);
+        }
+        let shown = walk::shown(&g.edges, idx(doc.root_element()), &drawn, &g.target);
+        let mid = walk::under_mid(&g.edges, &shown);
         let mut budget = super::marks::MAX_ARC_CUBICS;
         for e in &elements {
             let i = idx(*e);
@@ -495,6 +500,29 @@ pub(crate) fn check(
         ));
     }
     Ok(total.memory)
+}
+
+/// Whether usvg converts `e` where it is written, when the tree reaches it (`converter.rs`'s
+/// `convert_element`: graphic elements, groups, `switch` and `svg`; svgtree reads `a` as a group
+/// and drops an element of another namespace or an unknown name with what it holds).
+fn drawn_in_place(e: usvg::roxmltree::Node) -> bool {
+    matches!(e.tag_name().namespace(), None | Some(SVG_NS))
+        && matches!(
+            e.tag_name().name(),
+            "g" | "a"
+                | "switch"
+                | "svg"
+                | "use"
+                | "circle"
+                | "ellipse"
+                | "image"
+                | "line"
+                | "path"
+                | "polygon"
+                | "polyline"
+                | "rect"
+                | "text"
+        )
 }
 
 fn too_much_copied() -> String {

@@ -139,8 +139,9 @@ fn placements(flags: u8, at: &Own) -> u64 {
 
 /// The nodes a `marker-mid` may be drawn on: each node with a `marker-mid` edge and what it
 /// holds (children and `<use>` copies, transitively), the shapes whose mid placements the walk
-/// multiplies a marker's text by (#130 re-review, R1).
-pub(super) fn under_mid(edges: &[Vec<Edge>]) -> Vec<bool> {
+/// multiplies a marker's text by (#130 re-review, R1), of those usvg draws ([`shown`]: an unused
+/// definition is neither charged nor read; #584).
+pub(super) fn under_mid(edges: &[Vec<Edge>], shown: &[bool]) -> Vec<bool> {
     let mut seen: Vec<bool> = edges
         .iter()
         .map(|out| out.iter().any(|e| e.flags & MARK_MID != 0))
@@ -154,5 +155,35 @@ pub(super) fn under_mid(edges: &[Vec<Edge>]) -> Vec<bool> {
             }
         }
     }
+    for (s, shown) in seen.iter_mut().zip(shown) {
+        *s &= *shown;
+    }
     seen
+}
+
+/// The nodes usvg may draw (#584): from `root` along tree edges (children and `<use>` copies)
+/// into the elements it converts in place (`drawn`: graphic elements, groups, `a`, `switch`,
+/// `svg`; usvg's `convert_element`), and from each referenced element (`target`: a `<use>`'s,
+/// a mask's, a pattern's or a marker's content, drawn where it is referenced, inheriting from
+/// where it is written). What a `<defs>`, a `<symbol>`, an unused mask or the like holds is
+/// not, unless referenced.
+pub(super) fn shown(
+    edges: &[Vec<Edge>],
+    root: usize,
+    drawn: &[bool],
+    target: &[bool],
+) -> Vec<bool> {
+    let mut shown = target.to_vec();
+    shown[root] = true;
+    let mut stack: Vec<usize> = (0..edges.len()).filter(|&i| shown[i]).collect();
+    while let Some(i) = stack.pop() {
+        for e in edges[i].iter().filter(|e| e.flags & TREE != 0) {
+            let t = e.to as usize;
+            if !shown[t] && drawn[t] {
+                shown[t] = true;
+                stack.push(t);
+            }
+        }
+    }
+    shown
 }
