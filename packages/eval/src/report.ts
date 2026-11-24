@@ -110,8 +110,8 @@ export function repeatCommands(runId: string, amb: readonly Ambiguous[], clis: r
 }
 
 const cell = (s: string): string => s.replace(/\|/g, "\\|");
-/** Text shown literally in markdown: its markdown characters escaped (a variant may hold `[1m]`, #621). */
-const md = (s: string): string => s.replace(/[\\`*_[\]<>|~#!(){}]/g, "\\$&");
+/** Text shown literally in markdown: its markdown characters escaped, then `&` and `@` as entities (no entity or address autolink; a variant may hold `[1m]`, #621). */
+const md = (s: string): string => s.replace(/[\\`*_[\]<>|~#!(){}]/g, "\\$&").replace(/&/g, "&amp;").replace(/@/g, "&#64;");
 const count = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n));
 function wall(ms: number): string {
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
