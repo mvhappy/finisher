@@ -323,8 +323,10 @@ export class JobFiles {
       }
       fd = openSync(full, flags | NONBLOCK | (strict(handle) ? NOFOLLOW : 0), 0o600);
     } catch (e) {
-      // A FIFO with no reader opened for writing, a socket, a device with no driver.
-      if ((e as { code?: unknown }).code === "ENXIO") throw notRegular();
+      // A FIFO with no reader opened for writing, a socket, a device with no driver; a
+      // directory opened with `O_CREAT` (`write`, `readWrite`; libuv says `EISDIR` on Windows too).
+      const code = (e as { code?: unknown }).code;
+      if (code === "ENXIO" || code === "EISDIR") throw notRegular();
       throw fsError(e, w, mode === "read" ? "read" : "written");
     }
     try {
