@@ -25,11 +25,12 @@ fn r(n: i64, d: i64) -> Rational {
 }
 
 #[test]
-fn the_video_arc_is_the_video_track() {
+fn the_video_arc_is_the_demuxers_only_hold() {
     let d = open(cfr(10));
-    let shared = d.video_arc().expect("a video track");
-    assert!(std::ptr::eq(d.video().unwrap(), &**shared));
-    assert_eq!(std::sync::Arc::strong_count(shared), 1);
+    let shared = std::sync::Arc::clone(d.video_arc().expect("a video track"));
+    // The demuxer and this clone: a caller shares the track, never a copy (#627).
+    assert_eq!(std::sync::Arc::strong_count(&shared), 2);
+    assert_eq!(shared.sample_count(), 10);
 }
 
 #[test]

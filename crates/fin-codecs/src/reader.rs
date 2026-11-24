@@ -276,6 +276,9 @@ mod tests {
             &ProbeResult::software_only(),
         )
         .unwrap();
+        // The reader and the demuxer hold one `Arc`; a decoder session (d3d11va only, here
+        // software) holds it too, which `tests/decoder_session.rs` `a_session_shares_its_track`
+        // covers.
         let held = r.demux.video_arc().expect("a video track");
         assert!(Arc::ptr_eq(&r.track, held), "one track, not a copy (#627)");
     }
