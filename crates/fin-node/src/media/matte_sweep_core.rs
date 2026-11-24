@@ -1,0 +1,341 @@
+//! The orphan matte sweep (#363 phase 1), napi-free so `tests/media_matte_sweep.rs` includes it:
+//! removes server-made matte files (`assets/matte-<blake3>.mp4`) that no record of the log
+//! names, conservatively: every doubt keeps the file.
+//!
+//! 1. `assets/` is opened once without following a link (missing, a link or a reparse point:
+//!    `none`). Unix: every list, stat, create and unlink after that is relative to that
+//!    descriptor. Windows: the folder's handle stays open and its id is re-checked by path
+//!    before each operation, and a file is deleted through its own handle once its id, size and
+//!    times match the listing (`matte_sweep_fs.rs`).
+//! 2. Candidates: names exactly `matte-<64 lower-case hex>.mp4` that are regular files. One
+//!    with more than one link is kept (`linked`). No candidate: `none`, no database work.
+//! 3. Age, from the folder's own clock: a probe file created there gives "now" (its mtime);
+//!    the local clock is never compared with the folder's times. A file's age counts from the
+//!    latest of its times (Unix: mtime, ctime; Windows: creation, last write, change). A failed
+//!    probe, an unreadable time or a negative age keeps the file (`young`). Nothing old
+//!    enough: `none`.
+//! 4. [`Store::sweep_doubts`]: any code keeps everything (`kept`).
+//! 5. [`Store::log_mentions`] over the old candidates' digests: a record that does not parse is
+//!    a doubt (`unparsedRecord`); a mentioned digest is `referenced`.
+//! 6. Per unmentioned file, in name order: a full lease check (failure: `fence`, and the sweep
+//!    stops), a first re-stat (another file, size, mtime, ctime or a link: `changed`), an
+//!    intent line appended and fsynced to `<db folder>/matte-sweep.jsonl` (failure: `io`, and
+//!    the sweep stops), then the deciding re-stat right before the unlink (`changed`: the
+//!    intent line stands, its outcome line says `kept`), then the unlink (failure: `io`).
+//! 7. The folder is fsynced and one outcome line per file with an intent line appended:
+//!    `removed`, `kept` or `error`.
+//!
+//! The sweep runs as one long engine call: maintenance ticks skip meanwhile.
+
+#[path = "matte_sweep_fs.rs"]
+mod fs;
+
+use std::io::Write;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use fin_core::CoreError;
+use fin_store::Store;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use fs::{Dir, Stat, Unlinked, same};
+
+/// The journal's file name, beside the project's database.
+pub const JOURNAL: &str = "matte-sweep.jsonl";
+
+/// What the sweep did overall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    /// Nothing to do: no folder, no candidate, none old enough.
+    #[default]
+    None,
+    /// A doubt kept every file (`doubts`).
+    Kept,
+    /// The log was consulted; `removed` and `kept` say what happened to each file.
+    Swept,
+}
+
+/// Why a candidate stayed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeptReason {
+    /// More than one link to it.
+    Linked,
+    /// Not the file listed any more (another file, size, mtime, ctime or link count).
+    Changed,
+    /// The lease check failed: the sweep stopped here.
+    Fence,
+    /// The journal or the unlink failed.
+    Io,
+}
+
+/// A file the sweep removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Removed {
+    pub name: String,
+    pub bytes: u64,
+    pub mtime_ms: i64,
+}
+
+/// A candidate the sweep kept, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Kept {
+    pub name: String,
+    pub reason: KeptReason,
+}
+
+/// `sweepMattes`' report (`MatteSweepReport` in `packages/fin-node/media-matte.d.ts`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SweepReport {
+    pub outcome: Outcome,
+    pub doubts: Vec<String>,
+    /// Matte-named regular files, linked ones included.
+    pub candidates: u64,
+    /// Candidates younger than the minimum age (or whose age is unknown).
+    pub young: u64,
+    /// Old candidates some record names.
+    pub referenced: u64,
+    pub removed: Vec<Removed>,
+    pub kept: Vec<Kept>,
+    /// Rows of `txs` read.
+    pub records: u64,
+    /// Rows of `quarantine` read.
+    pub quarantined: u64,
+}
+
+/// Where [`sweep_with`]'s hook runs, for each file it would remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SweepPoint {
+    /// The start of the file's removal steps, before its lease check.
+    BeforeLeaseCheck,
+    /// After the intent line is durable, right before the unlink.
+    BeforeUnlink,
+}
+
+/// The least minimum age `sweepMattes` takes, in seconds: the matte hook's time budget, so a
+/// matte placed by a hook still running is never old enough. [`sweep`] itself takes any age.
+pub const MIN_AGE_FLOOR_S: u32 = 60;
+
+/// `sweepMattes`' `minAgeS`, refused (`INVALID_REQUEST {field, value, min}`) below
+/// [`MIN_AGE_FLOOR_S`].
+pub fn checked_min_age(min_age_s: u32) -> Result<u64, CoreError> {
+    if min_age_s < MIN_AGE_FLOOR_S {
+        return Err(CoreError::new(
+            "INVALID_REQUEST",
+            format!("minAgeS {min_age_s} is below {MIN_AGE_FLOOR_S} seconds"),
+        )
+        .with_details(json!({ "field": "minAgeS", "value": min_age_s, "min": MIN_AGE_FLOOR_S }))
+        .with_fix(format!(
+            "send a minimum age of at least {MIN_AGE_FLOOR_S} seconds"
+        )));
+    }
+    Ok(u64::from(min_age_s))
+}
+
+/// The sweep (module docs) of files at least `min_age_s` seconds old.
+pub fn sweep(store: &mut Store, min_age_s: u64) -> Result<SweepReport, CoreError> {
+    sweep_with(store, min_age_s, &mut |_, _, _| {})
+}
+
+/// [`sweep`], calling `hook` at each [`SweepPoint`] with the file's name.
+pub fn sweep_with(
+    store: &mut Store,
+    min_age_s: u64,
+    hook: &mut dyn FnMut(&mut Store, SweepPoint, &str),
+) -> Result<SweepReport, CoreError> {
+    let mut report = SweepReport::default();
+    let assets = store.project_dir().join("assets");
+    let Some(dir) = Dir::open(&assets).map_err(io_error(&assets))? else {
+        return Ok(report);
+    };
+    let old = old_candidates(&dir, &assets, min_age_s, &mut report)?;
+    if old.is_empty() {
+        return Ok(report);
+    }
+    let doubts = store.sweep_doubts()?;
+    if !doubts.is_empty() {
+        report.outcome = Outcome::Kept;
+        report.doubts = doubts.into_iter().map(str::to_owned).collect();
+        return Ok(report);
+    }
+    let digests: Vec<String> = old.iter().map(|(n, _)| digest(n).to_owned()).collect();
+    let mentions = store.log_mentions(&digests)?;
+    report.records = mentions.records;
+    report.quarantined = mentions.quarantined;
+    if mentions.unparsed > 0 {
+        report.outcome = Outcome::Kept;
+        report.doubts = vec!["unparsedRecord".into()];
+        return Ok(report);
+    }
+    report.outcome = Outcome::Swept;
+    let journal = store
+        .db_path()
+        .parent()
+        .map(|p| p.join(JOURNAL))
+        .ok_or_else(|| CoreError::new("IO_ERROR", "the database has no folder"))?;
+    let mut outcomes = Vec::new();
+    for (name, st) in old {
+        if mentions.mentioned.contains(digest(&name)) {
+            report.referenced += 1;
+            continue;
+        }
+        hook(store, SweepPoint::BeforeLeaseCheck, &name);
+        if store.full_lease_check().is_err() {
+            report.kept.push(kept(&name, KeptReason::Fence));
+            break;
+        }
+        // A first look, before any journal line; the deciding one is the unlink's own.
+        if !dir.stat(&name).is_ok_and(|now| same(&st, &now)) {
+            report.kept.push(kept(&name, KeptReason::Changed));
+            continue;
+        }
+        let mtime_ms = st.mtime_ns.div_euclid(1_000_000) as i64;
+        let intent = json!({
+            "at": now_ms(), "name": name, "bytes": st.size, "mtimeMs": mtime_ms,
+            "records": report.records, "quarantined": report.quarantined,
+        });
+        if append(&journal, &intent).is_err() {
+            report.kept.push(kept(&name, KeptReason::Io));
+            break;
+        }
+        hook(store, SweepPoint::BeforeUnlink, &name);
+        match dir.unlink_if_same(&name, &st) {
+            Ok(Unlinked::Changed) => {
+                outcomes.push(json!({ "at": now_ms(), "name": name, "kept": "changed" }));
+                report.kept.push(kept(&name, KeptReason::Changed));
+            }
+            Ok(Unlinked::Removed) => {
+                outcomes.push(json!({ "at": now_ms(), "name": name, "removed": true }));
+                report.removed.push(Removed {
+                    name,
+                    bytes: st.size,
+                    mtime_ms,
+                });
+            }
+            Err(e) => {
+                outcomes.push(json!({ "at": now_ms(), "name": name, "error": e.to_string() }));
+                report.kept.push(kept(&name, KeptReason::Io));
+            }
+        }
+    }
+    if !outcomes.is_empty() {
+        // Best effort: the intent lines already say what may have gone.
+        let _ = dir.sync();
+        for line in &outcomes {
+            let _ = append(&journal, line);
+        }
+    }
+    Ok(report)
+}
+
+/// Steps 2 and 3 (module docs): the candidates old enough, in name order, with their stat at
+/// listing time; counts `candidates` and `young`, keeps linked ones.
+fn old_candidates(
+    dir: &Dir,
+    assets: &Path,
+    min_age_s: u64,
+    report: &mut SweepReport,
+) -> Result<Vec<(String, Stat)>, CoreError> {
+    let mut names: Vec<String> = dir
+        .names()
+        .map_err(io_error(assets))?
+        .into_iter()
+        .filter(|n| is_matte(n))
+        .collect();
+    names.sort();
+    let mut listed = Vec::new();
+    for name in names {
+        // A file gone or unreadable since the listing is not a candidate.
+        let Ok(st) = dir.stat(&name) else { continue };
+        if !st.regular {
+            continue;
+        }
+        report.candidates += 1;
+        if st.nlink == 1 {
+            listed.push((name, st));
+        } else {
+            report.kept.push(kept(&name, KeptReason::Linked));
+        }
+    }
+    if listed.is_empty() {
+        return Ok(listed);
+    }
+    let now = dir.probe(&probe_name()).ok();
+    let min_ns = i128::from(min_age_s) * 1_000_000_000;
+    let mut old = Vec::new();
+    for (name, st) in listed {
+        // An unknown "now" or file time is an unknown age: the file stays.
+        match now.zip(st.since_ns).map(|(n, since)| n - since) {
+            Some(age) if age >= 0 && age >= min_ns => old.push((name, st)),
+            _ => report.young += 1,
+        }
+    }
+    Ok(old)
+}
+
+/// `matte-<64 lower-case hex>.mp4`, exactly.
+fn is_matte(name: &str) -> bool {
+    name.strip_prefix("matte-")
+        .and_then(|r| r.strip_suffix(".mp4"))
+        .is_some_and(|d| {
+            d.len() == 64
+                && d.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+}
+
+/// The digest of a name [`is_matte`] accepted.
+fn digest(name: &str) -> &str {
+    &name["matte-".len()..name.len() - ".mp4".len()]
+}
+
+fn kept(name: &str, reason: KeptReason) -> Kept {
+    Kept {
+        name: name.to_owned(),
+        reason,
+    }
+}
+
+/// `.matte-sweep-<16 random hex>.tmp`: never a candidate, never another sweep's.
+fn probe_name() -> String {
+    let mut b = [0u8; 8];
+    let nonce = match ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b) {
+        Ok(()) => u64::from_le_bytes(b),
+        // No randomness: the clock and the pid still make a collision unlikely, and the
+        // create is exclusive anyway (a collision is a failed probe: the files stay).
+        Err(_) => now_ms() as u64 ^ (u64::from(std::process::id()) << 32),
+    };
+    format!(".matte-sweep-{nonce:016x}.tmp")
+}
+
+/// The local clock in ms since the epoch: informational in the journal only.
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Appends `line` and a newline to `path`, durably.
+fn append(path: &Path, line: &Value) -> std::io::Result<()> {
+    let (mut f, created) = fs::open_append(path)?;
+    let mut bytes = serde_json::to_vec(line)?;
+    bytes.push(b'\n');
+    f.write_all(&bytes)?;
+    f.sync_all()?;
+    if created && let Some(Some(parent)) = path.parent().map(Dir::open).transpose()? {
+        parent.sync()?;
+    }
+    Ok(())
+}
+
+fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> CoreError + '_ {
+    move |e| {
+        CoreError::new("IO_ERROR", e.to_string())
+            .with_details(json!({ "path": path.to_string_lossy() }))
+    }
+}

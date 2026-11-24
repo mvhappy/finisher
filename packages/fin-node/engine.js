@@ -106,6 +106,10 @@ export class Engine {
     return call(this.#native.verify());
   }
 
+  sweepMattes(minAgeS) {
+    return call(this.#native.sweepMattes(minAgeS));
+  }
+
   rebuild() {
     return call(this.#native.rebuild());
   }
