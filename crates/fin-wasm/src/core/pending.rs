@@ -57,7 +57,7 @@ use serde_json::{Value, json};
 use crate::core::pending_exact::Exact;
 use crate::core::pending_names::{localize, strip_ops};
 use crate::core::pending_rebase::Frame;
-use crate::core::pending_refs::{Drawn, Ref, decode, invalid, not_found};
+use crate::core::pending_refs::{Drawn, Ref, decode, invalid, not_found, own_only};
 use crate::core::session::Generation;
 
 /// How many txIds resolved this session are kept to refuse their reuse.
@@ -459,7 +459,10 @@ impl Pending {
         let e = &self.entries[i];
         let tx = match (&e.frozen, &e.current) {
             (Some(tx), _) => tx.clone(),
-            (None, Some(ops)) if i == 0 => e.tx(rev, strip_ops(ops)),
+            (None, Some(ops)) if i == 0 => {
+                own_only(e, ops)?;
+                e.tx(rev, strip_ops(ops))
+            }
             _ => {
                 return Err(
                     wrong_state(tx_id, e.state, "the head of the queue, predicted")
@@ -496,6 +499,7 @@ impl Pending {
         }
         self.write_over_head(committed, rev);
         let e = &mut self.entries[0];
+        own_only(e, &e.form)?;
         let tx = e.tx(rev, strip_ops(&e.form));
         e.frozen = Some(tx.clone());
         e.state = State::Sent;
