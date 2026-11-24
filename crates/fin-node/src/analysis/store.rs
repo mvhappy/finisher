@@ -165,7 +165,7 @@ pub(super) fn gone(e: &std::io::Error) -> bool {
 pub(super) fn remove_any(path: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
-        Ok(_) => std::fs::remove_file(path),
+        Ok(m) => super::commit::remove_link_or_file(path, &m),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
@@ -321,9 +321,7 @@ impl Cache {
             created_at: now,
         };
         let meta_bytes = serde_json::to_vec(&meta).map_err(|e| io(e.to_string()))?;
-        let dir = kind_dir(&self.root, &a.artifact.kind);
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| io(format!("cannot make {}: {e}", dir.display())))?;
+        let dir = super::commit::make_kind_dir(&self.root, &a.artifact.kind)?;
         let staged_meta = self.stage(&a.artifact, "meta.json", &meta_bytes)?;
         let staged = match self.stage(&a.artifact, "json", &bytes) {
             Ok(p) => p,

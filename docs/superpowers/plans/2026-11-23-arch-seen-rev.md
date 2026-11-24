@@ -427,13 +427,48 @@ out); `packages/contracts/src/branch-seen.ts` (new: payload and success), `rpc.t
    `baseRev` and the row is written with it. An author that has read nothing knows nothing
    stale; the record still carries a `seenRev`, and the window still starts at its base, so
    even a first write is never remapped over another author's change.
-7. *Rewinds.* **Decided:** the row holds the generation of its read. A cursor of another
-   generation than the commit's is not used: the write is refused `HISTORY_REWOUND` with
-   `details.seenRev` and the fix "read the branch again"; a `branch.seen` at the new
-   generation replaces the row.
-8. *What does not move it.* **Decided:** a write's answer, a dry run and a refusal. They show
-   the author its own change, not the branch; moving the cursor there would launder what
-   others did.
+7. *Rewinds.* **Decided:** the row holds the generation of its read, and the store checks it
+   as a base's (`history::check`): a cursor of an older generation is accepted when every
+   rewind since it started above its rev (that history still holds), else the write is refused
+   `HISTORY_REWOUND` with `details.seenRev` and the fix "read the branch again"; a
+   `branch.seen` at the new generation replaces the row. (Corrected by the #634 re-check:
+   point 8's cap keeps the own-records advance below such a rewind.)
+8. *What moves a cursor besides an ack: the author's own committed write, over its own
+   records only.* **Decided (design judge, 2026-11-24, #634 review B1; replaces "a write's
+   answer moves nothing").** Under the write lock the store computes, for a committed tx with
+   `seenRev`, `seenThrough`: the largest rev `t` in `[seenRev, rev]` such that no record in
+   `(seenRev, t]` is by another author (`rev` itself when the window held none; the rev before
+   the first other-author record otherwise). It comes from the window already read, with no
+   extra read, and is answered beside the record. The server moves a kept cursor to
+   `seenThrough` by the ack rule: the row's generation is the stamp's, and `stamp.seenRev <=
+   cursor < seenThrough`. The first-write seed is the same step from the stamp. Nothing moves
+   for a dry run, a refusal, a failure or a deduped answer. The host's pinned commit follows the
+   same rule against the row. An unkept principal gets `seenThrough` in the answer and applies
+   it to its file cursor (Task 8).
+   *Why it is safe.* The interval is fixed history when it is computed, so another author's
+   commit can only land above `rev` and falls in the next window. A concurrent ack that moved
+   the cursor further makes the range test fail and nothing moves. A rewind after the commit
+   leaves a row of the old generation, which the store refuses `HISTORY_REWOUND` as it would
+   have anyway. *Correction (#634 re-check, 2026-11-24):* a rewind since the cursor's
+   generation that started above its rev (from rev `p`, the cursor `c < p`) leaves the cursor
+   valid (`history::check` accepts it) while a `seenThrough` at or above `p` would not be: the
+   next write would be refused `HISTORY_REWOUND`. So the store caps `seenThrough` at
+   `p - 1`, the least `from_rev` of the rewinds since `seenGeneration`, minus one
+   (`history::rewound_from`); it stays `>= seenRev` because the check passed. Test
+   `rewind_above_the_cursor_caps_seen_through`.
+   *Consequence.* In normal operation `SEEN_TOO_OLD` then means an unseen record of another
+   author lies more than 1024 revs back, not the author's own output. The cap counts from
+   `min(seenRev, baseRev)`, so an old `baseRev` still counts, as does a cursor that did not
+   move (a crash between the commit and the advance, a deduped retry) or one the cap holds:
+   after a rewind above it, an author that never reads again stays at `<= p - 1` on the old
+   generation and reaches `SEEN_TOO_OLD` 1024 revs later.
+   Cases: `own_commits_advance_the_cursor`, `advance_stops_before_another_authors_record`,
+   `raced_other_commit_is_not_skipped`, `concurrent_ack_wins`,
+   `two_own_commits_in_flight_both_advance`, `deduped_answer_moves_nothing`,
+   `lone_writer_past_1024_records_commits`, `rewind_above_the_cursor_caps_seen_through`,
+   `a_retry_answered_before_the_write_clears_seen_through`. Built on `arch-634-seen-on` (fin-store
+   `branch/seen_window.rs` and `commit.rs`, fin-node's `CommitAnswer.seenThrough`, finisherd
+   `ReadCursors.advance`).
 9. *Scope and reach.* **Decided:** `branch.seen` needs `project.read` and resolves `branch`
    like `snapshot.get`; `rev` above the head is `INVALID_REQUEST {field: rev}`.
 10. *Row lifetime.* **Decided:** rows of an ended session's author are deleted where the
@@ -734,10 +769,11 @@ many lines; else read from the environment variable `FIN_SEEN_REV`); `commands/p
 - *Finding 4, holds* (D41 and #303 say every write). **Every `fin` write carries `seenRev`**
   when the server announces `tx.seenRev`: its file cursor with that cursor's generation, else
   (no cursor yet) its own base and the snapshot's generation, an explicitly blind first write
-  that is still never remapped. The file is seeded with the committed base only after the
-  commit succeeded; a dry run and a refusal write nothing. Under a kept principal `fin` sends
-  none (the server stamps). `--seen-rev` needs no generation flag: it is checked against the
-  snapshot's.
+  that is still never remapped. After a commit succeeded the file cursor takes the answer's
+  `seenThrough` by the ack rule (the own-records rule, Task 4 point 8; a first write seeds it
+  there); a dry run, a refusal and an answer without `seenThrough` write nothing. Under a
+  kept principal `fin` sends none (the server stamps). `--seen-rev` needs no generation flag:
+  it is checked against the snapshot's.
 - **Older servers.** A server without the feature gets no `seenRev`, no `seenGeneration` and
   no `plugin.command.run` `seenRev` (its strict tx check would refuse the unknown field,
   `crates/fin-core/src/strict.rs:24`).
@@ -816,9 +852,11 @@ never move the session's read cursor.
 - **Tasks 4 and 5 wait for** 7G's `sp7g-f21-plan-reach` (it edits `handlers.ts`,
   `command-rpc.ts`, `command-run.ts`) and for `arch-186-plugin-command-identity`'s follow-ups
   if any reopen `command-run.ts`.
-- **Tasks 7 and 8 wait for** 7G's open `fin` branches (`sp7g-b4-apply`) and for Task 4 (the
-  RPC). D54's output schemas (`2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md`) are not a prerequisite:
-  whichever lands second adds `since` and `rev` to the declared schemas.
+- **Task 7 lands before the switch-on (#634); Task 6 lands after it.** `sp7g-b4-apply` and
+  `sp7g-f21-plan-reach` are merged; Task 7 waits for nothing but takes `style.rs` after or before
+  `arch-316-presets-copied` by handoff. `fin` calls `branch.seen` only when the server announces
+  `tx.seenRev`, so Task 7 is inert until #634 announces it. #634 must not merge while no `fin`
+  read can move a cursor. Order: 7, #634 (with the own-records rule, Task 4 point 8), 6, 8.
 - Task 9 moved to the D50 plan (additions Task 2).
 - 6F/#148, U2 stages 2–3 and D42's #307 are not prerequisites. #307 (per-author rollback)
   reads `seenRev` nowhere.
@@ -880,6 +918,13 @@ never move the session's read cursor.
 5. Sub-project 7 §11.2 lists `fin context` among the reads that return a rev. Under Task 7
    point 1 it answers the head's rev but is not a read that moves the cursor. Proposed: "every
    read returns its rev; the reads that show project state move the cursor".
+6. Arch D41 and sub-project 4 §4.3 say "every write carries `seenRev`". As built: every write
+   **an author plans from a read** (`tx.commit`, a plugin command's commit). A record the server
+   plans carries none: a system author's (hash fill, relink), a job's result (reprobe, the
+   matte), and a history record (undo, redo, merge, cherry-pick, revert), which §4.3's planners
+   judge over the whole span against every author. **Stated residual:** a cherry-pick, merge or
+   revert meets another author's unseen change under the rebase's rules (same edge, same
+   parameter, removal), not the entity rule. Owner to confirm; follow-up with D42 (#307).
 
 ## Owner questions
 

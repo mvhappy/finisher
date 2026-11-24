@@ -15,15 +15,14 @@ export const TX_COMMIT_DEDUPED_CAPABILITY = "tx.commit.dryRun.deduped" as const;
 
 /**
  * The `server.hello` capability of a server whose store judges `tx.seenRev`, stamped on its
- * `agent` and `mcp` writes from the read cursors it keeps (`branch.seen`, arch D41, #303).
- * Without it a `fin` knows nothing is judged against what it read. Not announced until the store
- * takes the field (schema 9 and the store's judgment, plan Tasks 1 and 3; finisherd's
- * `STORE_TAKES_SEEN_REV`): the cursors and `branch.seen` work before that, the judgment does not.
+ * `agent` and `mcp` writes from the read cursors it keeps (`branch.seen`, arch D41, #303; on
+ * since #634, with schema 9 and the store's judgment). Without it a `fin` knows nothing is
+ * judged against what it read, and sends no `seenRev`.
  */
 export const TX_SEEN_REV_CAPABILITY = "tx.seenRev" as const;
 
 /** The features `server.hello` announces beside the RPC tags (arch D39: additive, no version bump). */
-export const SERVER_FEATURES: ReadonlyArray<string> = [TX_COMMIT_DRY_RUN_CAPABILITY, TX_COMMIT_DEDUPED_CAPABILITY];
+export const SERVER_FEATURES: ReadonlyArray<string> = [TX_COMMIT_DRY_RUN_CAPABILITY, TX_COMMIT_DEDUPED_CAPABILITY, TX_SEEN_REV_CAPABILITY];
 
 /** Whether a `tx.commit` payload asks for the dry run (`dryRun: true`; anything else commits). */
 export function isDryRunCommit(payload: unknown): boolean {

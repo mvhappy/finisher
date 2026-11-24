@@ -36,16 +36,16 @@
 // O5 CLI process) a process that leaves its group outlives both; so every sandbox's environment
 // carries a marker of its own (`FIN_SANDBOX_SCOPE`, random per opened sandbox, never per session),
 // which every process it starts inherits, Codex's own commands too (`shell_environment_policy.set`
-// is the sandbox's `env`), and on Linux the scope's close, after the group kills, kills by pid
-// every process still carrying it, in finisherd's own pid namespace only (`sandbox/marked-sweep.ts`,
-// issue #478; the marker is no secret
-// and grants nothing, see there). **Residual:** on macOS direct mode keeps the escape (`ps -E`
-// mixes argv into the environment; a structured read, `KERN_PROCARGS2` through fin-node, would
-// close it); a process that drops its environment (`env -i`, an `execve` with a new one) is
+// is the sandbox's `env`), and on Linux and macOS the scope's close, after the group kills, kills
+// by pid every process still carrying it, on Linux in finisherd's own pid namespace only
+// (`sandbox/marked-sweep.ts`, issues #478 and #527: macOS reads each environment structurally
+// through fin-node; the marker is no secret and grants nothing, see there). **Residual:** a
+// process that drops its environment (`env -i`, an `execve` with a new one) is
 // missed; a pid recycled in the instant between the synchronous re-check and the kill could be
-// hit (Node has no pidfd); a `finisherd` killed with `SIGKILL` never closes the scope (follow-up:
-// keep the marker beside `provider.pid` for `recoverAfterCrash`). Unconfined anyway. Windows
-// closes it with the launcher's job object (Task 9).
+// hit (Node has no pidfd). A `finisherd` killed with `SIGKILL` never closes the scope: the
+// marker is recorded in the session directory before the first process (`scope-marker.ts`, issue
+// #526) and the next start sweeps it. Unconfined anyway. Windows closes it with the launcher's
+// job object (Task 9).
 // What the launcher itself reports, a failure to apply the policy (its line written back on
 // descriptor 3 before exit 78; a program's own exit 78 writes none), goes to `onViolation`
 // (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`) is not attributed: without the
@@ -76,6 +76,7 @@ import { grantTable, sessionOwner } from "../sandbox/broker.ts";
 import { resolveSandboxExecPath } from "../sandbox/exec.ts";
 import { killAll, startProcess } from "../sandbox/launch.ts";
 import { SCOPE_ENV, sweepMarked } from "../sandbox/marked-sweep.ts";
+import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-marker.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
@@ -325,6 +326,12 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
   const marker = randomBytes(16).toString("hex");
   // Set once a process may start without the launcher: the close then sweeps the marker.
   const unlaunched = { v: false };
+  // Where the marker is recorded for crash recovery (`scope-marker.ts`), once it is.
+  let recorded: string | undefined;
+  const forget = () => {
+    if (recorded !== undefined) forgetMarker(recorded, marker);
+    recorded = undefined;
+  };
   const open = Effect.tryPromise({
     try: async (): Promise<SessionSandbox> => {
       const status = (deps.status ?? currentSandboxStatus)();
@@ -341,6 +348,12 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const { workspace, input: base } = p;
       const env = { ...p.env, [SCOPE_ENV]: marker };
       unlaunched.v = mode === "direct" || cliDirect;
+      // Before any process: a crash then leaves the marker for the next start's sweep (issue #526).
+      if (unlaunched.v && (process.platform === "linux" || process.platform === "darwin")) {
+        const evicted = recordMarker(base.sessionDir, marker);
+        recorded = base.sessionDir;
+        if (evicted > 0) deps.log?.(`sandbox: ${b.id} held ${MAX_MARKERS} sandbox markers; the oldest was dropped unswept`);
+      }
       if (mode === "launcher") {
         checkInput(base, status.os);
         p.beforeGrant?.();
@@ -438,19 +451,21 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
     },
     catch: toFinError,
   });
-  const opened = open.pipe(Effect.tapError(() => Effect.promise(gone)));
+  const opened = open.pipe(Effect.tapError(() => Effect.promise(async () => (forget(), await gone()))));
   return Effect.acquireRelease(opened, () =>
     Effect.promise(async () => {
       closed.v = true;
       await killAll(children, deps.killGraceMs ?? 5_000);
       // What left its group without the launcher (module docs), on this host (`platform` may be
-      // a test's): Linux only.
-      if (unlaunched.v && process.platform === "linux") {
-        const swept = await sweepMarked(marker).catch(() => ({ outcome: "failed", killed: [] }));
+      // a test's): Linux and macOS.
+      if (unlaunched.v && (process.platform === "linux" || process.platform === "darwin")) {
+        const swept = await (deps.markedSweep ?? sweepMarked)(marker).catch(() => ({ outcome: "failed" as const, killed: [] }));
         // A sweep that skipped or ran out says so; one that found nothing, or swept all, is quiet.
         // A fixed word, never an error's text (review r4 O2: nothing it carries reaches the log).
         if (swept.outcome !== "none" && swept.outcome !== "swept") deps.log?.(`sandbox: the marked sweep of ${b.id} at close: ${swept.outcome} (${swept.killed.length} killed)`);
-      }
+        // One that did not finish stays recorded: the next start sweeps it again.
+        if (sweepDone(swept.outcome)) forget();
+      } else forget();
       await gone();
     }),
   );

@@ -426,6 +426,133 @@ describe("on a server", () => {
     expect(code(await at(moved + 1))).toBe("APPROVAL_PENDING");
   });
 
+  // #350 (arch D41, plan Task 6; owner decision: option 1): an approval covers the ops as the card
+  // showed them. A retry whose base is behind the head commits only when the store's rebase
+  // leaves its ops unchanged (Task 3's identity rule); otherwise it is refused MOVED_SINCE_SEEN,
+  // whoever wrote the records between, nothing is committed and the grant is given back.
+  describe("an approval never covers a remapped write (#350)", () => {
+    const item = (mode: "overwrite" | "ripple", at: number, duration: number, ph = "$x") => ({ op: "item.insert", id: ph, track: "t1", at: String(at), duration: String(duration), mode, kind: "clip", asset, sourceIn: "0" });
+    /** A session asked on every `tx.commit`, and a person's clips of `lengths` seconds on its root. */
+    async function asked(lengths: number[]) {
+      const s = await setUp();
+      const root = s.session.rootBranch!;
+      for (const [i, len] of lengths.entries()) ok(await commit(s.local, s.projectId, { ...tx(id(), await head(s.local, s.projectId, root), [item("ripple", lengths.slice(0, i).reduce((a, b) => a + b, 0), len, `$c${i}`)]), branch: root }));
+      ok(await confirmed(s.owner, "agent.rules.add", { effect: "ask", command: "rpc:tx.commit", sessionId: s.session.id }));
+      const send = (base: number, ops: unknown[], txId = id()) => commit(s.a, s.projectId, { ...tx(txId, base, ops), branch: root });
+      /** The card for `ops` at the head, allowed: its id. */
+      const allowed = async (ops: unknown[]) => {
+        const first = await send(await head(s.local, s.projectId, root), ops);
+        expect(code(first)).toBe("APPROVAL_PENDING");
+        const approvalId = String(details(first)!.approval);
+        ok(await answer(s.owner, approvalId, "allow"));
+        return approvalId;
+      };
+      /** The items of the root's first track: id and start. */
+      const clips = async () => ok<{ project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string; start: string }> }> }> } }>(await s.local.call("snapshot.get", { projectId: s.projectId, branch: root })).project.timelines[0]!.tracks[0]!.items;
+      return { ...s, root, send, allowed, clips, headNow: () => head(s.local, s.projectId, root) };
+    }
+    const refusedMoved = (e: WireExit) => {
+      expect(code(e)).toBe("CONFLICT");
+      expect(details(e)!.reason).toBe("MOVED_SINCE_SEEN");
+    };
+
+    test("card_at_the_new_head_retry_at_the_old_base_is_refused", async () => {
+      const s = await asked([10]);
+      const n = await s.headNow();
+      // Another author's ripple at N+1: everything after 0 s moves 3 s later.
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [item("ripple", 0, 3, "$r")]), branch: s.root }));
+      // The card is asked at N+1 and shows the overwrite at 20 s; allowed.
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      // The same ops (the same hash) sent again with the older base N: once remapped to 23 s, now refused.
+      const retry = id();
+      const sent = await s.send(n, ops, retry);
+      refusedMoved(sent);
+      expect(await s.headNow()).toBe(n + 1);
+      expect(ok(await s.local.call("tx.get", { projectId: s.projectId, txId: retry }))).toBeNull();
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("a_read_past_the_ripple_does_not_let_the_old_base_through", async () => {
+      // #350 review: the agent has read (and acked) past another author's ripple, so its
+      // `seenRev` is above the retry's base; the window starts at `min(seenRev, baseRev)`, so the
+      // retry at the old base is still refused, not remapped.
+      const s = await asked([10]);
+      const n = await s.headNow();
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [item("ripple", 0, 3, "$r")]), branch: s.root }));
+      const read = ok<{ through: number; receipt: string }>(await s.a.call("branch.seen", { projectId: s.projectId, branch: s.root, upTo: n + 1 }));
+      expect(read.through).toBe(n + 1);
+      expect(ok<{ moved: boolean; rev?: number }>(await s.a.call("branch.seen.ack", { projectId: s.projectId, branch: s.root, receipt: read.receipt }))).toEqual({ moved: true, rev: n + 1 });
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      const sent = await s.send(n, ops);
+      refusedMoved(sent);
+      expect(details(sent)!.seen).toMatchObject({ seenRev: n + 1, baseRev: n, head: n + 1 });
+      expect(await s.headNow()).toBe(n + 1);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("shiftless_slide_does_not_remap_granted_ops", async () => {
+      // Three 10 s clips; another author slides the last one back 2 s: the track ends at 28 s.
+      const s = await asked([10, 10, 10]);
+      const n = await s.headNow();
+      const last = (await s.clips()).find((v) => v.start === "20")!.id;
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [{ op: "item.slide", item: last, delta: "-2" }]), branch: s.root }));
+      // The card shows an append at 30 s; sent at the old base it would land at 28 s.
+      const ops = [item("overwrite", 30, 1)];
+      const approvalId = await s.allowed(ops);
+      refusedMoved(await s.send(n, ops));
+      expect(await s.headNow()).toBe(n + 1);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("the_refused_retry_keeps_its_grant_and_a_fresh_base_uses_it", async () => {
+      const s = await asked([10]);
+      const n = await s.headNow();
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [item("ripple", 0, 3, "$r")]), branch: s.root }));
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      refusedMoved(await s.send(n, ops));
+      // The same ops at the head: the grant covers them, no new card, at 20 s as the card showed.
+      const done = await s.send(n + 1, ops);
+      expect(code(done)).toBeUndefined();
+      expect(await s.headNow()).toBe(n + 2);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeTypeOf("number");
+      expect(server.core.store.approvals(s.session.id)).toHaveLength(1);
+      const x = ok<{ bindings: Record<string, string> }>(done).bindings.$x!;
+      expect((await s.clips()).find((v) => v.id === x)).toMatchObject({ start: "20" });
+    });
+
+    test("own_ripple_between_refuses_too", async () => {
+      // The agent's own ripple after the card's base remaps its later write: refused all the same
+      // (#304 decision 2: re-planned ops that differ are other arguments, and ask again).
+      const s = await asked([10]);
+      const n = await s.headNow();
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      const own = [item("ripple", 0, 3, "$r")];
+      ok(await answer(s.owner, String(details(await s.send(n, own))!.approval), "allow"));
+      ok(await s.send(n, own));
+      expect(await s.headNow()).toBe(n + 1);
+      refusedMoved(await s.send(n, ops));
+      expect(await s.headNow()).toBe(n + 1);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("second_identical_retry_asks_again", async () => {
+      const s = await asked([10]);
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      const h = await s.headNow();
+      expect(code(await s.send(h, ops))).toBeUndefined();
+      // The grant was once: the identical ops at the new head ask again, with a new card.
+      const again = await s.send(h + 1, ops);
+      expect(code(again)).toBe("APPROVAL_PENDING");
+      expect(details(again)!.approval).not.toBe(approvalId);
+      expect(await s.headNow()).toBe(h + 1);
+    });
+  });
+
   test("grant_survives_no_crash_double: a crash between consume and commit loses the grant; the retry asks again, one commit in all", async () => {
     const { owner, projectId, session, a, credentialPath } = await setUp();
     const root = session.rootBranch!;

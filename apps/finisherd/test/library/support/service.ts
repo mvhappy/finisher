@@ -199,6 +199,7 @@ export async function harness(opts: { counts?: CatalogCounts; deps?: Partial<Lib
         h.offlineFlags.push({ lib, offline });
         return ok({ offline });
       },
+      stagesRetryUnmapped: () => ok({ reset: 0 }),
       finishScan: () => ok({ scanId: 1 }),
       purgeMissing: () => ok({ deleted: 0, dirs: 0 }),
       acceptUnmounted: () => ok({ dirs: [{ components: ["ZA=="] }] }),

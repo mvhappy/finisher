@@ -89,6 +89,9 @@ pub(crate) struct WriteCtx<'a> {
     /// What an undo, redo or copy of this write does with an item whose neighbours are both
     /// gone ([`crate::Store::with_when_lost`]).
     pub when_lost: fin_core::rebase::placement::WhenLost,
+    /// A commit with `seenRev`: its `seenThrough` (`branch::seen_window`), noted on the store
+    /// only when the write is committed ([`crate::Store::take_seen_through`]).
+    pub seen_through: Option<u64>,
 }
 
 impl WriteCtx<'_> {
@@ -297,6 +300,7 @@ impl Store {
         f: impl FnOnce(&mut WriteCtx<'_>) -> Result<R, StoreError>,
     ) -> Result<Option<R>, StoreError> {
         self.write_outcome = None;
+        self.seen_through = None;
         // A retry of a committed write is answered whatever the state (it writes nothing).
         if committed(&self.conn, first_tx_id)? {
             self.write_outcome = Some(WriteOutcome::Deduped);
@@ -355,10 +359,15 @@ impl Store {
             staged: HashMap::new(),
             changes_at_start: txn.total_changes(),
             touched: crate::derived::Touched::default(),
+            seen_through: None,
         };
         let out = f(&mut ctx)?;
         ctx.settle()?;
-        let WriteCtx { staged, .. } = ctx;
+        let WriteCtx {
+            staged,
+            seen_through,
+            ..
+        } = ctx;
         let Some(epoch) = epoch else {
             txn.rollback()?;
             self.write_outcome = Some(WriteOutcome::Planned);
@@ -396,6 +405,7 @@ impl Store {
         txn.commit()?;
         self.heads.get_mut().extend(staged);
         self.write_outcome = Some(WriteOutcome::Written);
+        self.seen_through = seen_through;
         Ok(Some(out))
     }
 }

@@ -2,7 +2,7 @@
 slug: reading-a-timeline
 title: Reading a timeline
 summary: Reading fin view's screenplay lines closely enough to find gaps, overlaps, sync slips and stray items.
-version: 1
+version: 2
 ---
 
 ## When to use it
@@ -61,10 +61,15 @@ in point. A difference in either is a sync slip.
 - **Strays:** items on tracks the request never mentioned, or after the timeline's intended end.
 - **Settings:** a forgotten mute in the header, a gain or opacity nobody asked for, an effect
   switched off (`(off)`).
+- **Others' changes:** when another author changed the branch since your last read, the answer
+  carries `since`: each record's rev, author and the ids it changed (`fin log <txId>` shows
+  the rest). Read before you write, and look at those before you edit the same things. When
+  `othersTotal` is longer than the list, or `throughRev` is below `rev`, read again.
 
 ## Usual mistakes
 
 - Reading the folded summary and assuming the items inside it are fine.
 - Taking a large budget for the whole timeline when the question is about one range.
 - Confusing a track's name with its id: names can be changed, ids do not change.
+- Editing from an old read after `since` named someone else's change to the same items.
 - Forgetting other timelines in the project: `fin view` without `--timeline` prints all of them.

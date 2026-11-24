@@ -8,6 +8,8 @@ import type { StageFile, StageSpec } from "../../../src/library/api.ts";
 export interface TestStageKnobs {
   readonly delayMs?: number;
   readonly failItems?: Record<string, string>;
+  /** The details of every `failItems` error. */
+  readonly failDetails?: Record<string, unknown>;
   readonly crashOn?: string[];
   readonly jobError?: string;
 }

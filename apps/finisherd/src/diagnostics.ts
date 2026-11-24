@@ -72,6 +72,8 @@ export interface CallMeta {
   readonly guard?: WriteGuard;
   /** `tx.commit`'s `expectRev` (7G Decision 6): the store refuses another head, `CONFLICT {reason: headMoved}`. */
   readonly expectRev?: number;
+  /** The generation the tx's `seenRev` was read at (arch D41, #634): compared under the write lock. */
+  readonly seenGeneration?: { readonly incarnation: string; readonly n: number };
 }
 
 /**

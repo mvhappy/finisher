@@ -44,6 +44,8 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 # The HTTP transport, for the `tuf-conformance` suite only: never enabled by a default member
 # (`scripts/check-test-hooks.mjs`).
 test-http = ["dep:ureq", "dep:rustls"]
+# `without_sync` for test fixtures (#556): never enabled by a default member.
+test-hooks = []
 
 [[example]]
 name = "tuf_conformance_client"

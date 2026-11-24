@@ -44,6 +44,7 @@ mod registry_plugins;
 mod registry_rpcs;
 mod registry_rpcs_edit;
 mod registry_settings;
+mod seen;
 mod values;
 
 use std::ffi::OsString;
