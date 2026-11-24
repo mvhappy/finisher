@@ -314,7 +314,7 @@ impl Lease {
     #[allow(clippy::too_many_arguments)]
     fn start(
         dir: &Path,
-        key: registry::Key,
+        server_id: &str,
         params: Params,
         clock: ServerClock,
         record: LeaseRecord,
@@ -322,10 +322,10 @@ impl Lease {
         previous: Previous,
         server_lock: Option<server_lock::Held>,
     ) -> Lease {
-        registry::started(&key, &record);
+        let (key, acquired) = registry::started(dir, server_id, &record);
         let inner = Arc::new(Inner {
             dir: dir.to_path_buf(),
-            acquired: folder::Acquired::open(dir),
+            acquired,
             key,
             epoch: record.epoch,
             previous,

@@ -168,6 +168,50 @@ impl Acquired {
     }
 }
 
+impl Acquired {
+    /// The folder's identity for the in-process registry, from the handle: the same value
+    /// [`identity_at`] gives for the path while the path still reaches this folder.
+    pub(super) fn identity(&self) -> Option<String> {
+        #[cfg(unix)]
+        {
+            key_id(&self.handle.metadata().ok()?)
+        }
+        #[cfg(not(unix))]
+        {
+            Some(self.id.clone())
+        }
+    }
+}
+
+/// The identity of the folder at `dir` now, for the in-process registry: on Unix device and
+/// inode, with the birth time on Linux where the file system records one, all from one look;
+/// elsewhere [`crate::identity::dir_identity`]. `None` without one.
+pub(super) fn identity_at(dir: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        key_id(&std::fs::metadata(dir).ok()?)
+    }
+    #[cfg(not(unix))]
+    {
+        crate::identity::dir_identity(dir)
+    }
+}
+
+/// [`identity_at`] from one `stat` (std takes it with `statx` on Linux, birth time included).
+#[cfg(unix)]
+fn key_id(m: &std::fs::Metadata) -> Option<String> {
+    let (dev, ino) = id(m)?;
+    #[cfg(target_os = "linux")]
+    {
+        let born = m.created().ok();
+        let ns = born.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        if let Some(ns) = ns.map(|d| d.as_nanos()).filter(|&n| n != 0) {
+            return Some(format!("{dev}:{ino}:{ns}"));
+        }
+    }
+    Some(format!("{dev}:{ino}"))
+}
+
 /// A stale NFS handle (`ESTALE`) stays stale through a held directory handle, unlike a
 /// reopen by path: not retried (`fsio::is_transient` sees no OS error), so the release fails
 /// closed at once.

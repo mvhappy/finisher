@@ -107,3 +107,16 @@ fn a_live_lease_still_holds_its_own_folder() {
     let _x = acquire(&dot, local(&c)).unwrap();
     held_elsewhere(acquire(&dot, local(&c)));
 }
+
+#[test]
+fn a_renamed_parent_drops_the_shortcut() {
+    // The very folder (same inode) reached through a renamed parent is another path: what
+    // this process knows is keyed by path and identity, so its stopped record there is judged
+    // like anyone's (held until stale), not re-taken at once. As before #631.
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    drop(acquire(&dot, local(&c)).unwrap());
+    let q = tmp.path().join("q");
+    fs::rename(&p, &q).unwrap();
+    held_elsewhere(acquire(&q.join(".finisher"), local(&c)));
+}
