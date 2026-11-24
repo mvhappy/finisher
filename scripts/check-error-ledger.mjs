@@ -119,9 +119,9 @@ export function compare(before, after, breaks) {
   return out;
 }
 
-/** Whether the tree at `rev` holds the literal `"code"` under crates, apps or packages. */
+/** Whether the tree at `rev` holds the literal `"code"` in a non-test source under crates, apps or packages. */
 function raisedAt(root, rev, code) {
-  const r = spawnSync("git", ["grep", "-q", "-F", "-e", `"${code}"`, rev, "--", "crates", "apps", "packages"], { cwd: root, encoding: "utf8" });
+  const r = spawnSync("git", ["grep", "-q", "-F", "-e", `"${code}"`, rev, "--", "crates", "apps", "packages", ":!**/test/**", ":!**/tests/**", ":!*.test.*", ":!*_tests.rs"], { cwd: root, encoding: "utf8" });
   if (r.status !== 0 && r.status !== 1) throw new Error(`ERROR_LEDGER_BASE_UNAVAILABLE: git grep at ${rev} failed: ${r.stderr.trim()}`);
   return r.status === 0;
 }

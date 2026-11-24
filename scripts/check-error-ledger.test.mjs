@@ -153,7 +153,7 @@ test("the gate reports a malformed breaks file as ERROR_LEDGER_BREAKS_INVALID, w
 test("the gate greps the merge base for an uncatalogued code's literal", () => {
   const UNTYPED = "crates/fin-errors/tests/data/untyped.txt";
   const BREAKS = "scripts/error-ledger-breaks.json";
-  const root = fixtureRoot({ [LEDGER]: base.classes, [UNTYPED]: base.untyped, [BREAKS]: '{"breaks": []}\n', "apps/server/src/raise.ts": 'throw finError("OLD_RAISED", "x");\n', "docs/notes.md": '"DOCS_ONLY"\n' });
+  const root = fixtureRoot({ [LEDGER]: base.classes, [UNTYPED]: base.untyped, [BREAKS]: '{"breaks": []}\n', "apps/server/src/raise.ts": 'throw finError("OLD_RAISED", "x");\n', "docs/notes.md": '"DOCS_ONLY"\n', "apps/server/test/x.test.ts": '"TEST_ONLY"\n', "crates/c/tests/t.rs": '"RS_TEST_ONLY"\n' });
   git(root, "init", "-q");
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "test: base");
@@ -169,7 +169,7 @@ test("the gate greps the merge base for an uncatalogued code's literal", () => {
   const ok = admit("OLD_RAISED");
   assert.equal(ok.status, 0, ok.stderr);
   git(root, "reset", "-q", "--hard", "HEAD~1");
-  for (const code of ["INVENTED", "DOCS_ONLY"]) {
+  for (const code of ["INVENTED", "DOCS_ONLY", "TEST_ONLY", "RS_TEST_ONLY"]) {
     const r = admit(code);
     assert.equal(r.status, 1, code);
     assert.match(r.stderr, new RegExp(`ERROR_NEWLY_UNTYPED: ${code} .*no base source`));
