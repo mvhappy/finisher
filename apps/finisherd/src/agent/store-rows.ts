@@ -1,6 +1,6 @@
 // Rows of the `agent` chain and their mapping to the contracts' records (plan 7A Decision 1).
 // Only `store.ts` and `store-tables.ts` use it.
-import { type AgentProvider, type Approval, type ApprovalKind, EvalTag, type FinError, type Node, type NodeKind, type Run, type RunStatus, type RunTrigger, type Session, type Usage } from "@finisher/contracts";
+import { type AgentProvider, type Approval, type ApprovalKind, EvalTag, type FinError, type KnownNodeKind, type Node, type Run, type RunStatus, type RunTrigger, type Session, type Usage } from "@finisher/contracts";
 import type { BudgetSpec, Harness, Mode, SessionStatus, Weights } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
@@ -46,7 +46,7 @@ export interface NewSession {
 export interface NewNode {
   readonly sessionId: string;
   readonly runId: string;
-  readonly kind: NodeKind;
+  readonly kind: KnownNodeKind;
   readonly providerId?: string;
   /** Required for `toolCall` and `toolResult`: the Finisher call id (`FIN_CALL`). */
   readonly callId?: string;
@@ -256,7 +256,7 @@ export function toNode(r: NodeRow): Node {
     runId: r.runId,
     sessionId: r.sessionId,
     seq: r.seq,
-    kind: r.kind as NodeKind,
+    kind: r.kind as KnownNodeKind,
     ...opt("providerId", r.providerId),
     ...opt("callId", r.callId),
     ...(r.payload === null ? {} : { payload: JSON.parse(r.payload) as unknown }),

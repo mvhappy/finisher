@@ -21,6 +21,7 @@
 import type { ClientContext, Node } from "@finisher/contracts";
 import { providerText, said } from "../client-context.ts";
 import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
+import { rawOf } from "../tool-call.ts";
 import { summaryMessage } from "./compact.ts";
 import type { ImageRef, ModelMessage, ToolCall, ToolImages } from "./request.ts";
 
@@ -226,10 +227,13 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         open().text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
         break;
       }
-      case "toolCall":
+      case "toolCall": {
         if (n.providerId === undefined) break;
-        open().slots.push({ call: { id: n.providerId, name: typeof p.tool === "string" ? p.tool : "fin", arguments: p.input === undefined ? "{}" : (JSON.stringify(p.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
+        // Rebuilt from the provider's form only (v1 or v2, #322): the stored input serialised again.
+        const raw = rawOf(n.payload);
+        open().slots.push({ call: { id: n.providerId, name: raw?.tool ?? "fin", arguments: raw?.input === undefined ? "{}" : (JSON.stringify(raw.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
         break;
+      }
       case "toolResult": {
         if (n.providerId === undefined) break;
         const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : recoveredResult(p) ?? renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);

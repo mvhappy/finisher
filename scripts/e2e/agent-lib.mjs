@@ -19,10 +19,20 @@ export function controlDb(serverData, f) {
 }
 
 /** The session's nodes, oldest first: `{ seq, kind, callId, payload }` (payload parsed when inline). */
+/**
+ * A stored `toolCall`'s provider input (#322): inline in `raw`, or, for a node over the inline
+ * limit, alone in its blob beside the session.
+ */
+export function toolInputOf(serverData, sessionId, node) {
+  const inline = node.payload?.raw?.input;
+  if (inline !== undefined || node.blobRef === null) return inline;
+  return JSON.parse(readFileSync(join(serverData, "agents", sessionId, "blobs", node.blobRef), "utf8"));
+}
+
 export function nodesOf(serverData, sessionId) {
   return controlDb(serverData, (db) =>
     db
-      .prepare("SELECT seq, kind, callId, payload FROM nodes WHERE sessionId = ? ORDER BY seq")
+      .prepare("SELECT seq, kind, callId, payload, blobRef FROM nodes WHERE sessionId = ? ORDER BY seq")
       .all(sessionId)
       .map((n) => ({ ...n, payload: n.payload === null ? null : JSON.parse(n.payload) })),
   );

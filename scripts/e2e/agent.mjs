@@ -34,6 +34,7 @@ import {
   nodesOf,
   outcomesOf,
   startWatch,
+  toolInputOf,
   txsOf,
   waitSession,
 } from "./agent-lib.mjs";
@@ -127,7 +128,7 @@ export async function run() {
     assertEqual([idle.status, idle.harness, idle.provider, idle.model, idle.mode], ["idle", "builtin", "local", MODEL, "draft"], "session A after its run");
 
     step(2, "the model's calls: view, item trim, caption import");
-    const callsOf = (id) => nodesOf(sd, id).filter((n) => n.kind === "toolCall").map((n) => n.payload.input.argv);
+    const callsOf = (id) => nodesOf(sd, id).filter((n) => n.kind === "toolCall").map((n) => toolInputOf(sd, id, n).argv);
     const callsA = callsOf(A.id);
     assertEqual(callsA.map((a) => a.slice(0, 2).join(" ")), ["view --budget", "item trim", "caption import"], "tool calls of session A");
     const resultsA = nodesOf(sd, A.id).filter((n) => n.kind === "toolResult");

@@ -257,7 +257,7 @@ describe("eval sessions never feed training (Decision 12)", () => {
 });
 
 describe("agent migration 0014", () => {
-  test("adds sessions.eval, NULL for rows before it; the chain is at 14 and readers from 8 still read it", async () => {
+  test("adds sessions.eval, NULL for rows before it; frozen as step 14", async () => {
     const db = new DatabaseSync(":memory:");
     for (const m of AGENT_MIGRATIONS.filter((m) => m.n < 14)) m.up(db);
     const insert = (sid: string) =>
@@ -275,8 +275,8 @@ describe("agent migration 0014", () => {
       { id: "old", trigger: null, eval: null },
     ]);
     db.close();
-    expect(AGENT_MIGRATIONS.at(-1)).toBe(agent0014);
+    expect(AGENT_MIGRATIONS[13]).toBe(agent0014);
     const { CONTROL_CHAINS } = await import("../src/control/migrations.ts");
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 14, minReaderVersion: 8 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 15, minReaderVersion: 15 });
   });
 });

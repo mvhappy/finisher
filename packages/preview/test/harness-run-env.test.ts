@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,13 +18,45 @@ describe("the client-path run's folders (#317)", () => {
     const link = join(real, "link");
     symlinkSync(join(real, "target"), link, process.platform === "win32" ? "junction" : "dir");
     const { root, serverData, projectRoot } = makeRunRoot(link);
+    made.push(serverData);
     expect(root.startsWith(realpathSync(join(real, "target")))).toBe(true);
     // What the server reports for a project it places in its root: the canonical folder.
     const placed = join(projectRoot, "Client path");
     mkdirSync(placed);
     const rel = relative(projectRoot, realpathSync(placed));
     expect(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)).toBe(true);
-    expect(realpathSync(serverData)).toBe(serverData);
+    expect(realpathSync.native(serverData)).toBe(serverData);
+  });
+
+  it("server_data_socket_fits_under_a_long_base", () => {
+    // A deep FIN_PREVIEW_TARGET (#593): the server's socket must still fit `sun_path` (macOS: 103 bytes).
+    const deep = join(mkdtempSync(join(tmpdir(), "fin-run-env-")), "a".repeat(60), "b".repeat(40));
+    made.push(resolve(deep, "../.."));
+    mkdirSync(deep, { recursive: true });
+    const { root, serverData, projectRoot } = makeRunRoot(deep);
+    made.push(serverData);
+    expect(root.startsWith(realpathSync(deep))).toBe(true);
+    expect(projectRoot.startsWith(root)).toBe(true);
+    expect(realpathSync.native(serverData)).toBe(serverData);
+    expect(Buffer.byteLength(join(serverData, "run", "fin.sock"))).toBeLessThanOrEqual(103);
+  });
+
+  it("server_data_socket_too_long_even_in_tmp_fails_with_a_hint", () => {
+    const deep = mkdtempSync(join(tmpdir(), "fin-run-env-"));
+    made.push(deep);
+    const long = join(deep, "c".repeat(100));
+    mkdirSync(long);
+    expect(() => makeRunRoot(deep, long, "darwin")).toThrow(/TMPDIR/);
+    // Neither folder is left behind.
+    expect(readdirSync(long)).toEqual([]);
+    expect(readdirSync(deep)).toEqual(["c".repeat(100)]);
+  });
+
+  it("missing_base_leaves_no_server_data", () => {
+    const short = mkdtempSync(join(tmpdir(), "fin-run-env-"));
+    made.push(short);
+    expect(() => makeRunRoot(join(short, "missing", "base"), short)).toThrow();
+    expect(readdirSync(short)).toEqual([]);
   });
 });
 
