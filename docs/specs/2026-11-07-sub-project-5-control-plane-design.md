@@ -310,7 +310,7 @@ A denial at stages 2–6 is audited as `auth.denied {rpc, rule, scope|scopes, re
 
 ### 4.5 Scopes
 
-A closed vocabulary in `@finisher/contracts` (`scopes.ts`). **`RPC_SCOPES`** (Decision 18) is a mapped type over `FinRpcTag`, so an RPC without a rule is a type error, and a test compares its keys with `FinRpcs`; each rule lists its scopes (all required), its resolvers, its escalations (typed by the RPC's payload), `writes`/`targets`, `confirm`, `unconfirmed` and `deviceOnly`. The job RPCs have their rules since 5C-2 (§6.7); 7A-2 adds the agent ones, each with a rule. The table below is as built.
+A closed vocabulary in `@finisher/contracts` (`scopes.ts`). **`RPC_SCOPES`** (Decision 18) is a mapped type over `FinRpcTag`, so an RPC without a rule is a type error, and a test compares its keys with `FinRpcs`; each rule lists its scopes (all required), its resolvers, its escalations (typed by the RPC's payload), `writes`/`targets`, `confirm`, `unconfirmed` and `deviceOnly`. The job RPCs have their rules since 5C-2 (§6.7); 7A-2 adds the agent ones, each with a rule. The table below is as built. *Design (2026-11-24, #230):* a contract feature module, `packages/contracts/src/rpc/<feature>.ts`, declares its RPCs (`RPCS`), their rules (`RULES: RulesFor<typeof RPCS>`, so a missing rule is a type error in that file) and the tags of its streams (`STREAMS`) together; `scripts/gen-registries.mjs` writes the index `src/generated/rpc-index.ts` from the file names, and `FinRpcs`, `RPC_SCOPES` and `STREAM_RPCS` spread it. A feature module imports no value from `rpc.ts`, `scopes.ts` or the barrel (the scope vocabulary is the leaf `scope-names.ts`, the rule types `rpc/rule.ts`); a cold-import test loads each module first in a fresh process. Built for media, devices, reviews and models; the inline RPCs move feature by feature (arch §7).
 
 | Scope | Covers | Human-only |
 |---|---|---|
@@ -651,7 +651,7 @@ The numbers are the **plan's** Decision numbers, not §11's. **As built** = buil
 | `settings.write {path, value}` (`server.remote`, `server.projectRoots`, `server.origins`, `server.loopback`) | `settings.admin`; checked against its schema, patched into `server` keeping every other key, audited `settings.write {path}`, never the value |
 | console | `pair`, `devices [--all] [--json]`, `revoke <device-id>`, `remote enable\|disable\|status`, `tls show\|rotate`, `env show\|name\|adopt\|reset` |
 
-The 14 RPCs live in `packages/contracts/src/device-rpcs.ts` (`DEVICE_RPCS`), their schemas in `devices.ts`. The console's confirmations follow §4.7: `revoke` types the device's name back, `tls rotate` and `env reset` the environment's name; `pair` (its offer, then each approval or rejection), `env name`, `env adopt`, `remote enable` and `remote disable` are y/N. Every one needs a terminal, and the console sends the challenge code itself. Every server string the console prints goes through `safe()`.
+The 14 RPCs and their rules are the device feature module, `packages/contracts/src/rpc/device.ts` (#230; `device-rpcs.ts` before 2026-11-24), their schemas in `devices.ts`. The console's confirmations follow §4.7: `revoke` types the device's name back, `tls rotate` and `env reset` the environment's name; `pair` (its offer, then each approval or rejection), `env name`, `env adopt`, `remote enable` and `remote disable` are y/N. Every one needs a terminal, and the console sends the challenge code itself. Every server string the console prints goes through `safe()`.
 
 ### 5.10 Security and threat model (5B)
 

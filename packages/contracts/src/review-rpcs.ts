@@ -1,12 +1,9 @@
-// The `review.*` RPCs and `history.drop` (5E plan Decision 23, spec §8.6), spread into `FinRpcs` (`rpc.ts`) so that
-// file stays small. Their rules are in `scopes.ts`. Review text (titles, summaries, comments,
-// reasons) is content: never audited, never in an error.
+// The payloads and answers of the `review.*` RPCs (5E plan Decision 23, spec §8.6); the RPCs, their
+// rules and streams are the review feature module's (`rpc/review.ts`, #230). Review text (titles,
+// summaries, comments, reasons) is content: never audited, never in an error.
 import type { ReviewPlan } from "@finisher/core-types";
 import { Schema } from "effect";
-import { Rpc } from "effect/rpc";
 import { ChallengeField } from "./auth.ts";
-import { FinError } from "./errors.ts";
-import { HistoryDropPayload, RecordSuccess } from "./history.ts";
 import {
   AutoMergePolicySchema,
   BranchPolicySchema,
@@ -23,7 +20,6 @@ import {
   ReviewItemSchema,
   ReviewKindSchema,
   ReviewStateSchema,
-  ReviewWatchEventSchema,
   reviewTextProblem,
   SnapshotSchema,
 } from "./reviews.ts";
@@ -148,19 +144,3 @@ export const ReviewPolicyPayload = Schema.Struct({
 export const ReviewPolicySuccess = Schema.Struct({ policy: BranchPolicySchema, old: BranchPolicySchema });
 export const ReviewPolicyGetPayload = Schema.Struct({ projectId: Schema.String });
 export const ReviewPolicyGetSuccess = Schema.Struct({ policy: BranchPolicySchema });
-
-export const REVIEW_RPCS = [
-  // A rejection made durable: a `drop` record on the target branch.
-  Rpc.make("history.drop", { payload: HistoryDropPayload, success: RecordSuccess, error: FinError }),
-  Rpc.make("review.request", { payload: ReviewRequestPayload, success: ReviewRequestSuccess, error: FinError }),
-  Rpc.make("review.comment", { payload: ReviewCommentPayload, success: ReviewCommentSuccess, error: FinError }),
-  Rpc.make("review.refresh", { payload: ReviewIdPayload, success: ReviewViewSchema, error: FinError }),
-  Rpc.make("review.list", { payload: ReviewListPayload, success: ReviewListSuccess, error: FinError }),
-  Rpc.make("review.get", { payload: ReviewIdPayload, success: ReviewViewSchema, error: FinError }),
-  Rpc.make("review.watch", { payload: ReviewWatchPayload, success: ReviewWatchEventSchema, error: FinError, stream: true }),
-  Rpc.make("review.decide", { payload: ReviewDecidePayload, success: ReviewViewSchema, error: FinError }),
-  Rpc.make("review.merge", { payload: ReviewMergePayload, success: ReviewMergeSuccess, error: FinError }),
-  Rpc.make("review.close", { payload: ReviewClosePayload, success: ReviewCloseSuccess, error: FinError }),
-  Rpc.make("review.policy", { payload: ReviewPolicyPayload, success: ReviewPolicySuccess, error: FinError }),
-  Rpc.make("review.policy.get", { payload: ReviewPolicyGetPayload, success: ReviewPolicyGetSuccess, error: FinError }),
-] as const;
