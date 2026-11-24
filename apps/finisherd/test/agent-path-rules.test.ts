@@ -521,7 +521,11 @@ describe("#589: path rules match names, not identities (a stated residual, spec 
     const dir = join(root, "hard");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "a.key"), "secret");
-    linkSync(join(dir, "a.key"), join(dir, "h.txt"));
+    try {
+      linkSync(join(dir, "a.key"), join(dir, "h.txt"));
+    } catch {
+      return; // a temp dir whose file system makes no hard links (exFAT, some network mounts)
+    }
     const rules = [rule("keys", "deny", `tool:Read(${root}/hard/*.key)`)];
     expect(await decide(rules, "Read", { file_path: `${dir}/a.key` })).toBe("deny");
     expect(await decide(rules, "Read", { file_path: `${dir}/h.txt` })).toBe("allow");
