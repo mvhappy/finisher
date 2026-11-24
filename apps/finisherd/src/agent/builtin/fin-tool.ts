@@ -240,10 +240,10 @@ export class FinIndex {
 
 const indexes = new Map<string, Promise<FinIndex>>();
 
-/** `fin schema commands`, once per `fin` binary (its path and modification time); a failure is retried by the next call. */
+/** `fin schema commands`, once per `fin` binary (its path, inode, change and modification times and size, so a copy that keeps its mtime is still a new binary); a failure is retried by the next call. */
 export async function finIndex(finPath: string): Promise<FinIndex> {
   const st = await stat(finPath);
-  const key = `${finPath}\0${st.mtimeMs}\0${st.size}`;
+  const key = `${finPath}\0${st.ino}\0${st.ctimeMs}\0${st.mtimeMs}\0${st.size}`;
   let p = indexes.get(key);
   if (p === undefined) {
     p = new Promise<FinIndex>((ok, fail) => {

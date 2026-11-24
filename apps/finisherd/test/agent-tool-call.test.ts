@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Node, Session, ToolCallPayload, WatchItem } from "@finisher/contracts";
 import type { Registry } from "@finisher/contracts/registry";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { FinIndex, finIndex } from "../src/agent/builtin/fin-tool.ts";
 import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
 import { LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
@@ -17,7 +17,7 @@ import { TOOL_KINDS as CODEX_KINDS } from "../src/agent/codex/map.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { KNOWN_TOOLS } from "../src/agent/roles.ts";
 import { AgentStore } from "../src/agent/store.ts";
-import { clientItem, contextOf, INDEX_CHECK_MS, neutralOf, readToolCall, ToolCallSource } from "../src/agent/tool-call.ts";
+import { clientItem, contextOf, INDEX_CHECK_MS, INDEX_LOAD_MS, INDEX_RETRY_MS, neutralOf, readToolCall, ToolCallSource } from "../src/agent/tool-call.ts";
 import { allNodes } from "../src/agent/wiring.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { AGENT_MIGRATIONS } from "../src/control/migrations/agent/index.ts";
@@ -227,6 +227,52 @@ describe("ToolCallSource: a replaced fin is read again (#612)", () => {
     next = () => new Promise<never>(() => {});
     now += INDEX_CHECK_MS;
     expect(redo(source)).toMatchObject({ args: {} });
+  });
+
+  test("a failed re-check backs off INDEX_RETRY_MS, keeping the index", async () => {
+    let now = 1_000_000;
+    let loads = 0;
+    let next: () => Promise<FinIndex | undefined> = async () => OLD;
+    const source = new ToolCallSource(() => (loads++, next()), undefined, () => now);
+    source.warm();
+    await source.ready();
+    next = () => Promise.reject(new Error("broken fin"));
+    now += INDEX_CHECK_MS;
+    source.warm();
+    await source.ready();
+    expect(loads).toBe(2);
+    now += INDEX_RETRY_MS - 1;
+    source.warm();
+    expect(loads).toBe(2); // not re-spawned every INDEX_CHECK_MS while it stays broken
+    next = async () => INDEX;
+    now += 1;
+    source.warm();
+    await source.ready();
+    expect(loads).toBe(3);
+    expect(redo(source)).toMatchObject({ args: {} });
+  });
+
+  test("a load that hangs is given up after INDEX_LOAD_MS, so re-checks resume", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let now = 1_000_000;
+      let next: () => Promise<FinIndex | undefined> = async () => OLD;
+      const source = new ToolCallSource(() => next(), undefined, () => now);
+      source.warm();
+      await source.ready();
+      next = () => new Promise<never>(() => {});
+      now += INDEX_CHECK_MS;
+      source.warm();
+      await vi.advanceTimersByTimeAsync(INDEX_LOAD_MS);
+      await source.ready();
+      next = async () => INDEX;
+      now += INDEX_RETRY_MS;
+      source.warm();
+      await source.ready();
+      expect(redo(source)).toMatchObject({ args: {} });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test.skipIf(process.platform === "win32")("with the real finIndex: replacing the fin binary changes the next parse", async () => {
