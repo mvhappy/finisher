@@ -569,3 +569,16 @@ pub fn fork_seed(at1: &Project, version: u32) -> Value {
     v["partialSince"] = json!({ "seq": 2, "schemaVersion": version });
     v
 }
+
+/// Sets `bytes` aside in `s`'s quarantine, as a diverged tail's record.
+pub fn quarantined(s: &Store, bytes: &[u8]) {
+    Connection::open(s.db_path())
+        .unwrap()
+        .execute(
+            "INSERT INTO quarantine (tx_hash, branch, origin, reason, detail, record_bytes,
+                                     added_at, seen_at, current)
+             VALUES (?1, 'main', 'local', 'DIVERGED_TAIL', 'planted', ?2, 0, 0, 1)",
+            params![hash(bytes), bytes],
+        )
+        .unwrap();
+}

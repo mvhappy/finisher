@@ -368,19 +368,6 @@ fn an_imported_head_stays_warm() {
     }
 }
 
-/// Sets `bytes` aside in `s`'s quarantine, as a diverged tail's record.
-fn quarantined(s: &Store, bytes: &[u8]) {
-    Connection::open(s.db_path())
-        .unwrap()
-        .execute(
-            "INSERT INTO quarantine (tx_hash, branch, origin, reason, detail, record_bytes,
-                                     added_at, seen_at, current)
-             VALUES (?1, 'main', 'local', 'DIVERGED_TAIL', 'planted', ?2, 0, 0, 1)",
-            params![hash(bytes), bytes],
-        )
-        .unwrap();
-}
-
 /// Addendum S4: a quarantined newer record is recovered as a copy is
 /// (`history::copied_intent`): at this version when this Finisher read all of it, refused
 /// `NEWER_FORMAT {class: "additive"}` when it read it only in part (never a misleading

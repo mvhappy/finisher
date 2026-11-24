@@ -8,9 +8,10 @@
 //! below `S` on that branch, also from a descendant branch; [`crate::db::find_tx`] of such a
 //! row) runs [`fill`]: one replay from the branch's start (rev 0, or its fork) through `S`
 //! that writes the diffs and those snapshots, and drops the seed's own snapshot row when it
-//! is not at a multiple of [`SNAPSHOT_EVERY`] and holds the replayed state. The database is
-//! then exactly what a full replay would have built (tested). A seed whose state differs
-//! from the replay keeps its row; `Store::verify` reports it (`replay_matches_live`).
+//! is not at a multiple of [`SNAPSHOT_EVERY`] and holds the replayed state, which is not
+//! partial (`crate::partial`). The database is then exactly what a full replay would have
+//! built (tested). A seed whose state differs from the replay keeps its row; `Store::verify`
+//! reports it (`replay_matches_live`).
 
 use rusqlite::{Connection, params};
 
@@ -101,8 +102,11 @@ pub(crate) fn fill_paged(conn: &Connection, branch: &str, page: u64) -> Result<(
             after = last;
         }
         // The seed's own snapshot goes, never a branch's fork snapshot (Decision 14): a
-        // child seeded at its fork seq has no rows to replay, and that row is its start.
+        // child seeded at its fork seq has no rows to replay, and that row is its start. Nor
+        // when the replay is partial: the same project, but a cold read would then start from
+        // a marked basis, where the seed's row gives an unmarked one (arch D39).
         if through > start
+            && partial.is_none()
             && !through.is_multiple_of(SNAPSHOT_EVERY)
             && db::snapshot_at(conn, branch, through)?.as_ref() == Some(&project)
         {

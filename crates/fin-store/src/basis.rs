@@ -18,9 +18,10 @@
 //!
 //! On a project with nothing above this model version that check reads no JSON: a basis of
 //! plain rows only (`crate::db::PLAIN_SNAPSHOT`, each the full replay's state at its seq)
-//! holds while the lineage is the same, no record of it up to the rev is newer and no row
-//! among its levels is anything but plain, since any such basis builds the same state. Each
-//! is a probe of an index (`snapshots_kind`, `txs_newer`).
+//! holds while the lineage is the same, no record of it up to the rev is newer, each row it
+//! took is still there and no row among its levels is anything but plain, since any such
+//! basis builds the same state. Each is a probe of an index (`snapshots_kind`, `txs_newer`,
+//! the snapshots' key).
 
 use rusqlite::{Connection, params};
 
@@ -171,7 +172,11 @@ impl Basis {
             }
             let hi = if n == 0 { level.hi.max(upto) } else { level.hi };
             let same = if plain {
-                !unplain_in(conn, &level.branch, level.lo, hi)?
+                // The row taken is still there: without it a cold read starts lower, perhaps
+                // on a row that is not plain.
+                let took = level.rows.first().is_some_and(|r| r.0 == level.lo);
+                let kept = !took || row_at(conn, &level.branch, level.lo)?;
+                kept && !unplain_in(conn, &level.branch, level.lo, hi)?
             } else {
                 db::snapshot_rows(conn, &level.branch, level.lo, hi)? == level.rows
             };
@@ -199,6 +204,13 @@ fn unplain_in(conn: &Connection, branch: &str, lo: u64, hi: u64) -> Result<bool,
     Ok(conn
         .prepare_cached(&unplain_probe())?
         .query_row(params![branch, to_i64(lo)?, hi, version], |r| r.get(0))?)
+}
+
+/// Whether `branch` has a snapshot row at `seq` (the primary key's index, no JSON read).
+fn row_at(conn: &Connection, branch: &str, seq: u64) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM snapshots WHERE branch = ?1 AND seq = ?2)")?
+        .query_row(params![branch, to_i64(seq)?], |r| r.get(0))?)
 }
 
 /// Whether the lineage `segs` holds a record above this model version at or below `upto`.

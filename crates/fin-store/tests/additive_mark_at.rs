@@ -7,10 +7,11 @@
 mod additive_support;
 
 use std::fs;
+use std::path::PathBuf;
 
 use additive_support::*;
 use fin_core::{CoreError, Project};
-use fin_store::{At, BranchCreate, SNAPSHOT_EVERY, Store};
+use fin_store::{At, BranchCreate, MAIN, SNAPSHOT_EVERY, Store};
 use rusqlite::{Connection, params};
 use serde_json::json;
 
@@ -202,4 +203,134 @@ fn an_imported_fork_below_an_unmarked_head_is_marked() {
         .commit(tx_on(&b, &low, "w1", vec![marker(90)]))
         .unwrap_err();
     assert_update_needed(CoreError::from(err), 2);
+}
+
+/// Review of batch 1: `br`'s DB row at `head` (from [`unmarked_head_over_partial_fork`]) set
+/// to `project` with `version`'s `schemaVersion` and this reader's floor; returns the database.
+fn set_head_row(e: &Env, br: &str, head: u64, project: &Project, version: u32) -> PathBuf {
+    let s = e.open("a");
+    let db = s.db_path().to_path_buf();
+    drop(s);
+    let mut v = serde_json::to_value(project).unwrap();
+    v["schemaVersion"] = json!(version);
+    if version > S {
+        v["minModelSchemaVersion"] = json!(S);
+    }
+    set_snapshot(&db, br, head, &v);
+    db
+}
+
+/// Review of batch 1: a diff fill keeps the seed's own snapshot when the state it replays is
+/// partial, though the two hold the same project. Dropping it would move the branch's cold
+/// basis onto the marked fork snapshot, and the head, unmarked on the seed's row, would turn
+/// read-only.
+#[test]
+fn a_diff_fill_keeps_a_seed_row_over_a_partial_replay() {
+    let e = env();
+    let head = 5;
+    let (br, m2) = unmarked_head_over_partial_fork(&e, head, 0);
+    let a = e.open("a");
+    let mut lacking = a.snapshot(&br).unwrap().1;
+    drop(a);
+    lacking.timelines[0].markers.retain(|m| m.id != m2);
+    let db = set_head_row(&e, &br, head, &lacking, S + 1);
+    let c = Connection::open(&db).unwrap();
+    c.execute(
+        "UPDATE txs SET diff = 'null' WHERE branch = ?1 AND seq > 2",
+        params![br],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+        params![format!("diffsPending.{br}"), head.to_string()],
+    )
+    .unwrap();
+    let mut a = e.open("a");
+    assert_eq!(a.ops_since(&br, 2).unwrap().len() as u64, head - 2);
+    let kept: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM snapshots WHERE branch = ?1 AND seq = ?2",
+            params![br, head as i64],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 1, "the seed's row was dropped");
+    a.commit(tx_on(&a, &br, "w1", vec![marker(90)])).unwrap();
+}
+
+/// Review of batch 1: a warm head resting on a plain row sees that row deleted by another
+/// connection (a diff fill dropping a seed's row) while an unplain row lies below it: a cold
+/// read starts from the marked fork snapshot, and so does the warm head.
+#[test]
+fn a_warm_head_sees_its_plain_row_deleted_over_a_marked_one() {
+    let e = env();
+    let head = 5;
+    let (br, m2) = unmarked_head_over_partial_fork(&e, head, 0);
+    let a = e.open("a");
+    let full = a.snapshot(&br).unwrap().1;
+    drop(a);
+    let db = set_head_row(&e, &br, head, &full, S);
+    let mut a = e.open("a");
+    assert!(
+        has(&a.snapshot(&br).unwrap().1, &m2),
+        "the head reads in full"
+    );
+    Connection::open(&db)
+        .unwrap()
+        .execute(
+            "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
+            params![br, head as i64],
+        )
+        .unwrap();
+    assert!(!has(&a.snapshot(&br).unwrap().1, &m2));
+    let err = a
+        .commit(tx_on(&a, &br, "w1", vec![marker(90)]))
+        .unwrap_err();
+    assert_update_needed(CoreError::from(err), 2);
+}
+
+/// Review of batch 1: recovery onto a branch that is partial from a lower seq than the fork
+/// is a problem of that group (`NEWER_FORMAT {class: "additive"}`), listed before and
+/// reported by the create; the other groups are recovered.
+#[test]
+fn recovery_onto_a_partial_branch_is_a_problem_of_its_group() {
+    let e = env();
+    let (_a, mut b, seg1, tip) = started(&e);
+    let made = branch_record(2, &tip, "br1", 1, &tip);
+    plant(&e, &b, &seg1, 2, std::slice::from_ref(&made));
+    let r2 = record_on("br1", 2, &tip, true, true);
+    let r3 = record_on("br1", 3, &hash(&r2), false, false);
+    let r3_hash = hash(&r3);
+    plant_child(&e, &b, "br1", &made, 2, &[r2, r3]);
+    imported(&mut b);
+    assert_eq!(b.head("br1"), 3);
+    quarantined(&b, &record_on("br1", 4, &r3_hash, false, false));
+    quarantined(&b, &record(3, &hash(&made), false, false));
+    let groups = b.recover_groups().unwrap();
+    assert_eq!(groups.len(), 2, "{groups:?}");
+    let on_br1 = groups.iter().find(|g| g.branch == "br1").unwrap();
+    let on_main = groups.iter().find(|g| g.branch == MAIN).unwrap();
+    assert!(on_main.recoverable, "{:?}", on_main.problems);
+    assert!(!on_br1.recoverable);
+    let p = &on_br1.problems[0];
+    assert_eq!(p.reason, "NEWER_FORMAT", "{p:?}");
+    let details = p.details.as_deref().unwrap();
+    assert_eq!(details["class"], "additive");
+    assert_eq!(details["sinceSeq"], 2);
+    assert_eq!(details["schemaVersion"], S + 1);
+    let r = b
+        .recover(fin_store::RecoverReq {
+            tx_id: "rec".into(),
+            author: "rec".into(),
+            create: Some(fin_store::RecoverSel::All),
+            import_dir: None,
+            dismiss: None,
+            dry_run: false,
+        })
+        .unwrap();
+    assert_eq!(r.created.len(), 1, "{r:?}");
+    let left = b.recover_groups().unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].branch, "br1");
+    assert_eq!(left[0].problems[0].reason, "NEWER_FORMAT");
 }
