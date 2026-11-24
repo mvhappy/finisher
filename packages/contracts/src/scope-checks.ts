@@ -50,6 +50,7 @@ export function needsConfirmation(
   facts: RuleFacts = {},
   principal: { readonly kind: PrincipalKind; readonly human: boolean } = { kind: "console", human: true },
 ): boolean {
+  // person-check: not a person at all; the chain calls this after authorize refused human-only scopes to a person not present
   if (!principal.human) return false;
   if (isDevice(principal)) return ruleOf(tag).unconfirmed === "service";
   return optOutOf(tag, payload) === undefined && requiredScopes(tag, payload, facts).some((s) => HUMAN_ONLY.has(s));
@@ -79,6 +80,7 @@ export function mayCall(
   if (r.only !== undefined && !RULE_WHO[r.only].test(principal)) return false;
   if (!isDevice(principal) && r.deviceOnly?.(payload as never) === true) return false;
   const required = requiredScopes(tag, payload, facts);
+  // person-check: a client's view: not a person at all; the server's chain asks presence
   if (!principal.human && required.some((s) => HUMAN_ONLY.has(s))) return false;
   return required.every((s) => principal.scopes.includes(s));
 }
