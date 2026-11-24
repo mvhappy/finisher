@@ -122,16 +122,15 @@ pub fn name(cmd: &CaptionCmd) -> &'static str {
     }
 }
 
-/// The hashed input of a caption command: an import's file is the file it names (canonical
-/// when it exists), as `asset add` hashes its path: the path, not its bytes (sub-project 4
+/// The hashed input of a caption command: an import's file is the file it names
+/// (`paths::named_file`), as `asset add` hashes its path: the path, not its bytes (sub-project 4
 /// §3.11).
 pub fn args(cmd: &CaptionCmd) -> Value {
     let mut v = json!(cmd);
     if let CaptionCmd::Import(a) = cmd {
         for (key, path) in [("words", &a.words), ("srt", &a.srt)] {
             if let Some(p) = path {
-                let p = crate::paths::resolve_str(p);
-                let p = std::fs::canonicalize(&p).unwrap_or(p);
+                let p = crate::paths::named_file(p);
                 v[key] = json!(p.display().to_string());
             }
         }

@@ -36,11 +36,10 @@ pub struct UpdateArgs {
     pub path: String,
 }
 
-/// `asset.update`'s command input for `argsHash`: the file canonical, as `asset.add`'s; the
+/// `asset.update`'s command input for `argsHash`: the file it names, as `asset.add`'s; the
 /// path, not its bytes (sub-project 4 §3.11).
 pub(super) fn input(a: &UpdateArgs) -> Value {
-    let path = crate::paths::resolve_str(&a.path);
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let path = crate::paths::named_file(&a.path);
     json!({ "asset": a.asset, "path": path.display().to_string() })
 }
 

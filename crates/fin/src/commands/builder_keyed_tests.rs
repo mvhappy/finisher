@@ -354,8 +354,36 @@ fn keyed_dry_run() -> Globals {
 fn keyed_input_binds_the_path_not_the_bytes() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("a.json");
-    let p = file.display().to_string();
-    let steps = [
+    let steps = path_steps(&file.display().to_string());
+    std::fs::write(&file, br#"[{"text":"a","start":0,"end":1}]"#).unwrap();
+    let before: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
+    std::fs::write(&file, br#"[{"text":"other","start":2,"end":3}]"#).unwrap();
+    let after: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
+    assert_eq!(before, after);
+}
+
+/// A retry after the named file is gone hashes what it hashed while the file existed, through a
+/// symlinked folder too (macOS `/tmp`, a symlinked project folder; #622).
+#[cfg(unix)]
+#[test]
+fn keyed_input_survives_the_file_going_away_behind_a_symlink() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(tmp.path().join("real")).unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("real"), tmp.path().join("link")).unwrap();
+    let file = tmp.path().join("link/a.json");
+    let steps = path_steps(&file.display().to_string());
+    std::fs::write(&file, br#"[{"text":"a","start":0,"end":1}]"#).unwrap();
+    let before: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
+    std::fs::remove_file(&file).unwrap();
+    let after: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
+    assert_eq!(before, after);
+}
+
+/// The four inputs that hash a named file: `asset.add`, `asset.update`, `caption.import
+/// --words` and `--srt`.
+fn path_steps(p: &str) -> [Write; 4] {
+    let p = p.to_string();
+    [
         Write::AssetAdd(asset::AddArgs {
             path: p.clone(),
             matte: false,
@@ -382,12 +410,7 @@ fn keyed_input_binds_the_path_not_the_bytes() {
                 at: None,
             },
         ))),
-    ];
-    std::fs::write(&file, br#"[{"text":"a","start":0,"end":1}]"#).unwrap();
-    let before: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
-    std::fs::write(&file, br#"[{"text":"other","start":2,"end":3}]"#).unwrap();
-    let after: Vec<String> = (steps.iter()).map(|s| args_hash(&[input(s)])).collect();
-    assert_eq!(before, after);
+    ]
 }
 
 /// A keyed `--dry-run` whose key commits after its lookup: the server's plan answers that
