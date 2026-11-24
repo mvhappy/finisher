@@ -29,8 +29,8 @@
 // - **Read handles** (#676): a read, and an append's read of the old content, open the file
 //   `O_RDONLY | O_NONBLOCK | O_NOFOLLOW` (`openRegular`), so a FIFO swapped in after the stat
 //   never holds the call until something writes it, and a link swapped in at the last component
-//   fails `ELOOP` (`CONFLICT {reason: targetChanged}`) instead of being followed; the handle must
-//   then be a regular file (`targetChanged` when the decision bound an identity, else `USAGE`:
+//   fails `ELOOP` (`CONFLICT {reason: targetChanged}`) instead of being followed (so does a socket's
+//   `ENXIO`, or a file gone, `ENOENT`, when the call is bound); the handle must then be a regular file (`targetChanged` when the decision bound an identity, else `USAGE`:
 //   not a file). Windows has neither flag (a plain `"r"`; it has no FIFOs a path can name, and a
 //   bound call's identity check still refuses a swapped link).
 import { randomBytes } from "node:crypto";
@@ -111,8 +111,13 @@ async function openRegular(real: string, l: WorkspaceLimits, rel: string): Promi
   try {
     fh = await open(real, READ_FLAGS);
   } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
     // A link put at the last component since the path was resolved.
-    if ((e as NodeJS.ErrnoException).code === "ELOOP") throw changed(rel);
+    if (code === "ELOOP") throw changed(rel);
+    // A socket (`ENXIO`) or nothing (`ENOENT`) where the stat saw a file: the decided file is gone;
+    // unbound, a socket is no file and a vanished file keeps its error.
+    if (code === "ENXIO") throw l.opened === undefined ? notAFile(rel) : changed(rel);
+    if (code === "ENOENT" && l.opened !== undefined) throw changed(rel);
     throw e;
   }
   try {

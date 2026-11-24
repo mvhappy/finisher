@@ -4,6 +4,7 @@
 // tool, right after its `stat`/`lstat` of the target (a pass-through mock with a one-shot hook).
 import { execFileSync } from "node:child_process";
 import { constants, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -12,7 +13,7 @@ import { type WorkspaceLimits, workspaceTool } from "../src/agent/builtin/worksp
 import { type Decided, identity } from "../src/agent/path-identity.ts";
 
 /** Run once right after the tool's next `stat`/`lstat` of `path` (`swapAfterStat`). */
-const hook = vi.hoisted(() => ({ path: undefined as string | undefined, swap: undefined as (() => void) | undefined }));
+const hook = vi.hoisted(() => ({ path: undefined as string | undefined, swap: undefined as (() => void | Promise<void>) | undefined }));
 
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
@@ -22,7 +23,7 @@ vi.mock("node:fs/promises", async (original) => {
       if (hook.swap !== undefined && String(a[0]) === hook.path) {
         const swap = hook.swap;
         hook.swap = undefined;
-        swap();
+        await swap();
       }
       return r;
     };
@@ -31,6 +32,7 @@ vi.mock("node:fs/promises", async (original) => {
 
 let ws: string;
 const fifos: string[] = [];
+const servers: Server[] = [];
 
 beforeEach(() => {
   ws = realpathSync(mkdtempSync(join(tmpdir(), "agent-tools-special-")));
@@ -45,6 +47,7 @@ afterEach(() => {
       closeSync(openSync(f, constants.O_WRONLY | constants.O_NONBLOCK));
     } catch {}
   }
+  for (const sv of servers.splice(0)) sv.close();
   rmSync(ws, { recursive: true, force: true });
 });
 
@@ -54,6 +57,13 @@ const fifoAt = (path: string) => () => {
   execFileSync("mkfifo", [path]);
   fifos.push(path);
 };
+const socketAt = (path: string) => async () => {
+  unlinkSync(path);
+  const sv = createServer();
+  servers.push(sv);
+  await new Promise<void>((done) => sv.listen(path, done));
+};
+const goneAt = (path: string) => () => unlinkSync(path);
 const linkAt = (path: string, to: string) => () => {
   unlinkSync(path);
   symlinkSync(to, path);
@@ -122,6 +132,23 @@ describe.skipIf(process.platform === "win32")("workspace tools and an entry swap
       file();
     }
     expect(readFileSync(join(ws, "g.txt"), "utf8")).toBe("other");
+  });
+
+  test("a socket or nothing swapped in: targetChanged when bound; an unbound socket is not a file", { timeout: 10_000 }, async () => {
+    for (const swap of [socketAt, goneAt]) {
+      const f = file();
+      const bound = decided(f);
+      swapAfterStat(f, swap(f));
+      expect(await refusal(read({ opened: bound })), swap.name).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+      rmSync(f, { force: true });
+      file();
+      swapAfterStat(f, swap(f));
+      expect(await refusal(append({ opened: decided(f) })), swap.name).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+      rmSync(f, { force: true });
+    }
+    const f = file();
+    swapAfterStat(f, socketAt(f));
+    expect(await refusal(read())).toMatchObject({ code: "USAGE", message: expect.stringMatching(/not a file/) });
   });
 
   test("a regular file still reads and appends, bound or not", async () => {
