@@ -23762,6 +23762,65 @@
         }
       ]
     },
+    "SandboxNetworkFilter": {
+      "description": "Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without\nit a container without `internetClient` is still refused every connection, but can tell an\nopen port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "installed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The engine would not say (`reason`: its error).",
+          "properties": {
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not Windows.",
+          "properties": {
+            "kind": {
+              "const": "notApplicable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SandboxOs": {
       "description": "The operating system a sandbox applies on.",
       "enum": [
@@ -23800,6 +23859,14 @@
         "hook": {
           "$ref": "#/$defs/SandboxMechanism"
         },
+        "network": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SandboxNetworkFilter"
+            }
+          ],
+          "description": "Windows: whether the no-network WFP filter is there (#441)."
+        },
         "os": {
           "$ref": "#/$defs/SandboxOs"
         },
@@ -23815,7 +23882,8 @@
         "agent",
         "hook",
         "worker",
-        "plugin"
+        "plugin",
+        "network"
       ],
       "type": "object"
     },

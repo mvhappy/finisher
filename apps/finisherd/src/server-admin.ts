@@ -10,7 +10,7 @@ import type { Audit } from "./control/audit.ts";
 import { finError, toFinError } from "./errors.ts";
 import { agentWarnings } from "./agent/warnings.ts";
 import type { HookStats } from "./hooks/engine.ts";
-import { currentSandboxStatus, profileWarning, sandboxWarnings, type SandboxReporter, type SandboxStatus } from "./sandbox/status.ts";
+import { currentSandboxStatus, networkWarning, profileWarning, sandboxWarnings, type SandboxReporter, type SandboxStatus } from "./sandbox/status.ts";
 
 /** What `serve` tells the admin RPCs about itself. */
 export interface ServerControl {
@@ -119,6 +119,8 @@ export function serverStatus(deps: AdminDeps) {
         ...(sandbox === undefined ? [] : [sandbox]),
         ...(deps.enabledCodePlugins === undefined ? (sandboxWarnings(status, ["plugin"]) as unknown as Array<Record<string, unknown>>) : pluginWarnings(caps, status, deps.enabledCodePlugins())),
         ...(sandboxWarnings(status, ["hook"]) as unknown as Array<Record<string, unknown>>),
+        // Windows: the no-network filter (#441).
+        ...((w) => (w === undefined ? [] : [w as unknown as Record<string, unknown>]))(networkWarning(status)),
         ...(agentWarnings(status) as Array<Record<string, unknown>>),
         // Where secrets are kept (5B Decision 4): a file store standing in for the keychain.
         ...(deps.control.warnings?.() ?? []),

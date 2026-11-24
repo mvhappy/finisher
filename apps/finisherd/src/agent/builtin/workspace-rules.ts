@@ -18,8 +18,11 @@
 //   `x.key.` opens `x.key`) or holding a `:` (a file's stream, `x.key::$DATA`; #592), is
 //   `PATH_NOT_ALLOWED` before any rule or card.
 // - **deny:** the call does not run; its tool result is `RULE_DENIED` (exit 7: do not retry),
-//   whose message is the provider requests' `denyMessage` (the rule and its layer, or the mode)
-//   and whose details name the reason, rule and layer. No host path reaches the model or the
+//   unless the deny is only for want of time (`Explained.late`: a path, a rule folder or the path
+//   worker did not answer in time; never a deny a rule matched for certain), which is the
+//   retryable `CONFLICT {reason: decisionLate}` of a decision taken again (below; #676). Its
+//   message is the provider requests' `denyMessage` (the rule and its layer, or the mode) and its
+//   details name the reason, rule and layer. No host path reaches the model or the
 //   session (spec §9.1): the result leaves out the name the rules decided on, and a card names
 //   its path relative to the workspace (`workspace-names.ts`), so it offers `remember: session`
 //   alone (`subject.rememberScopes`; `project` and `projectLocal` are refused `workspaceCard`,
@@ -181,7 +184,8 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
       const decided = await Effect.runPromiseExit(d.permissions.explain(s, { tool: c.tool, input: c.input, bind: true }));
       if (Exit.isFailure(decided)) return retryable(errorOf(decided), "Finisher could not read its rules: retry this call later.");
       let x = decided.value;
-      if (x.decision === "deny") return ruleDenied(x);
+      // A deny only for want of time is no rule's answer: retryable, as when decided again (#676).
+      if (x.decision === "deny") return x.late === undefined ? ruleDenied(x) : retryable(lateError(x.late), lateFix(x.late));
       if (x.decision === "ask") {
         const outcome = await asked(d, waiters, s, c, x, signal);
         if (outcome !== "allow") return outcome;
@@ -204,10 +208,10 @@ function lateWhat(late: Late): string {
   if (late.what === "pathWorker") return "Finisher's path checks did not finish in time";
   return "a path of this call did not resolve in time";
 }
-const lateError = (late: Late) =>
-  finError("CONFLICT", `this call was not run: when it was decided again after its card, ${lateWhat(late)}`, { reason: "decisionLate", late: late.what, ...(late.rule === undefined ? {} : { rule: late.rule }) });
+const lateError = (late: Late, again = false) =>
+  finError("CONFLICT", `this call was not run: ${again ? "when it was decided again after its card, " : ""}${lateWhat(late)}`, { reason: "decisionLate", late: late.what, ...(late.rule === undefined ? {} : { rule: late.rule }) });
 const lateFix = (late: Late) =>
-  `Retry this call. While ${lateWhat(late).replace(/ did not .*/, "")} stays slow or unresponsive (an offline or hung mount), an allowed card cannot run it: a person must fix that mount or rule first.`;
+  `Retry this call. While ${lateWhat(late).replace(/ did not .*/, "")} stays slow or unresponsive (an offline or hung mount), Finisher refuses it, even after a person allows it: a person must fix that mount or rule first.`;
 
 /**
  * The call decided again after its card's allow (module docs, "Decided again"): the decision it
@@ -220,7 +224,7 @@ async function decidedAgain(d: WorkspaceRulesDeps, c: ToolCall, first: Explained
   if (Exit.isFailure(decided)) return retryable(errorOf(decided), "Finisher could not read its rules: retry this call later.");
   const x = decided.value;
   // A path that did not answer in time: fail closed, but this is no rule's answer.
-  if (x.late !== undefined && x.decision !== "allow") return retryable(lateError(x.late), lateFix(x.late));
+  if (x.late !== undefined && x.decision !== "allow") return retryable(lateError(x.late, true), lateFix(x.late));
   if (x.decision === "deny") return ruleDenied(x);
   // Asked about another file than the card named (a link moved meanwhile): the retry's card names it.
   if (x.decision === "ask" && x.command !== first.command) {
