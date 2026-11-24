@@ -22,7 +22,7 @@ export interface HarnessOptions {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../..");
-const dist = resolve(here, "../dist");
+const packageDist = resolve(here, "../dist");
 
 export interface RunningHarness {
   readonly origin: string;
@@ -35,10 +35,6 @@ export interface RunningHarness {
   call<T = unknown>(tag: string, payload: unknown): Promise<T>;
   /** Runs the checkout's release `fin` (`finBinary`) against this server, its environment scrubbed (`finEnv`); its JSON answer, or a throw. */
   fin(args: readonly string[], opts?: { cwd?: string }): unknown;
-}
-
-interface Started extends RunningHarness {
-  stop(): Promise<void>;
 }
 
 /** The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings. */
@@ -54,14 +50,30 @@ export function displayArgs(platform = process.platform, env = process.env): str
   return ["--ozone-platform=headless", "--use-angle=swiftshader"];
 }
 
-async function startHarness(): Promise<Started> {
+/**
+ * What a harness server is started with (#317, the skew rows): `dist`, the folder served at
+ * `/harness/` (default the package's `dist/`); `binaryDir`, the fin-node build the server loads
+ * (`FIN_NODE_BINARY_DIR`, with `fin-workers` beside it; default the package's own). Every other
+ * variable is the runner's.
+ */
+export interface StartOptions {
+  readonly dist?: string;
+  readonly binaryDir?: string;
+}
+
+export interface Started extends RunningHarness {
+  stop(): Promise<void>;
+}
+
+export async function startHarness(o: StartOptions = {}): Promise<Started> {
+  const dist = o.dist ?? packageDist;
   if (!existsSync(join(dist, "harness.js"))) throw new Error(`${dist}/harness.js is missing: run \`pnpm --filter @finisher/preview build\` (it builds the harness page too)`);
   if (!existsSync(join(dist, "wasm", "fin_wasm_bg.wasm"))) throw new Error(`${dist}/wasm is missing: run \`pnpm --filter @finisher/preview build\` (Task 3's wasm builds)`);
   const { root, serverData, projectRoot } = makeRunRoot(process.env.FIN_PREVIEW_TARGET ?? tmpdir());
   try {
     // The server's settings: its first (only) project root is the run's own folder.
     writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
-    return await launchServer(root, serverData, projectRoot);
+    return await launchServer({ root, serverData, projectRoot, dist, binaryDir: o.binaryDir });
   } catch (e) {
     failAfterRemoving(e, [root, serverData]);
   }
@@ -77,8 +89,18 @@ function runFin(serverData: string, args: readonly string[], cwd: string): unkno
   return JSON.parse(r.stdout);
 }
 
-async function launchServer(root: string, serverData: string, projectRoot: string): Promise<Started> {
-  const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env: process.env });
+interface Launch {
+  readonly root: string;
+  readonly serverData: string;
+  readonly projectRoot: string;
+  readonly dist: string;
+  readonly binaryDir: string | undefined;
+}
+
+async function launchServer({ root, serverData, projectRoot, dist, binaryDir }: Launch): Promise<Started> {
+  if (binaryDir !== undefined && !existsSync(binaryDir)) throw new Error(`the fin-node build ${binaryDir} is missing`);
+  const env = binaryDir === undefined ? process.env : { ...process.env, FIN_NODE_BINARY_DIR: binaryDir };
+  const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
   child.stdout?.resume();
@@ -196,6 +218,18 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
   }
 }
 
+/** The harness page of the server at `origin` in `shell`, once its `window.__harness` is up. */
+export async function openHarness(shell: Shell, origin: string): Promise<{ opened: Opened; close(): Promise<void> }> {
+  const o = await open(shell, `${origin}/harness/`);
+  try {
+    await o.opened.page.waitForFunction(() => (window as unknown as { __harness?: unknown }).__harness !== undefined);
+    return o;
+  } catch (e) {
+    await o.close();
+    throw e;
+  }
+}
+
 export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: RunningHarness }>({
   shell: ["chromium", { option: true, scope: "worker" }],
   harness: [
@@ -213,9 +247,8 @@ export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: 
     // The swapped copy of Electron is built from the Linux library and tree layout only; macOS and
     // Windows rows are Tasks 24-25.
     testInfo.skip(shell === "electron-open-codecs" && process.platform !== "linux", "the open-codecs Electron copy is verified on Linux only (macOS and Windows rows: 6F Tasks 24-25)");
-    const { opened, close } = await open(shell, `${harness.origin}/harness/`);
+    const { opened, close } = await openHarness(shell, harness.origin);
     try {
-      await opened.page.waitForFunction(() => (window as unknown as { __harness?: unknown }).__harness !== undefined);
       await use(opened);
     } finally {
       await close();
