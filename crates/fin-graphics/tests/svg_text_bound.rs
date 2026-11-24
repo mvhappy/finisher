@@ -364,6 +364,42 @@ fn mid_marker_counting_expands_no_arc() {
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
+/// A `marker-mid` set on a group is drawn on the shapes usvg draws below it, never on what a
+/// `<defs>` (or another container usvg does not draw in place) holds unless it is referenced
+/// (#584): an unused circle there, whose mid placements are not counted, and an unused arc past
+/// the cubic budget leave the verdict and the charge as without them. A used one is charged: a
+/// `<use>` copy, and a referenced mask's content (inheriting the group's `marker-mid`).
+#[test]
+fn mid_markers_skip_unused_definitions() {
+    let _serial = serial();
+    let (bytes, pins) = complex();
+    let faces = Faces::new(&bytes, &pins);
+    let grouped = |inner: &str| {
+        doc(&format!(
+            r##"{}<g marker-mid="url(#m)">{}{inner}</g>"##,
+            marker("a"),
+            marked_path(10, "")
+        ))
+    };
+    let bytes_of = |svg: &str| svg::sanitise_for(svg, &faces).unwrap().text_bytes;
+    let plain = bytes_of(&grouped(""));
+    for unused in [
+        r#"<defs><circle id="c" r="10"/></defs>"#,
+        r#"<defs><g><path d="M0 0 A1e33 1e33 0 1 1 1e33 1e33"/></g></defs>"#,
+        r#"<mask id="k"><circle r="10"/></mask>"#,
+        r##"<defs><g marker-mid="url(#m)"><circle r="10"/></g></defs>"##,
+    ] {
+        assert_eq!(bytes_of(&grouped(unused)), plain, "{unused}");
+    }
+    for used in [
+        r##"<defs><circle id="c" r="10"/></defs><use href="#c"/>"##,
+        r##"<defs><mask id="k"><circle r="10"/></mask></defs><rect width="5" height="5" mask="url(#k)"/>"##,
+    ] {
+        let e = svg::sanitise_for(&grouped(used), &faces).unwrap_err();
+        assert_eq!(e.code, "SVG_UNSAFE", "{used}: {e:?}");
+    }
+}
+
 /// usvg keeps every `font-variation-settings` entry (duplicates too) and copies the list into
 /// each text chunk and span it lays out: 40,000 positioned characters under one list of 1,000
 /// entries copy it 40,000 times. Such a list is refused before anything is laid out.

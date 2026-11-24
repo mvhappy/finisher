@@ -7,7 +7,7 @@ import { arch, availableParallelism, hostname, platform, release, totalmem } fro
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ConsentState, DiagnosticsReport, ExportPage, Source, WriteGuard } from "@finisher/core-types";
-import { type FinError, type Principal, PROTOCOL_VERSION } from "@finisher/contracts";
+import { type FinError, isConsole, isDevice, isLocalCli, type Principal, PROTOCOL_VERSION } from "@finisher/contracts";
 import { Journal, kindNames, validatePrivacy } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope } from "effect";
 import { consentUiOnly } from "./chain/fixes.ts";
@@ -23,6 +23,7 @@ export type { Source } from "@finisher/core-types";
  * adapter, `console` a person at the server, `device` the UI. Nothing else may send any.
  */
 export function sourceOf(p: Principal): Source | undefined {
+  // kind-classifier: principal kind → event source
   switch (p.kind) {
     case "local":
     case "agent":
@@ -100,6 +101,7 @@ export function headerOf(headers: unknown, name: string): string | undefined {
 export function actorFor(p: Principal, headers: unknown): CallMeta {
   const call = headerOf(headers, "fin-actor-call");
   const withCall = call === undefined ? {} : { call };
+  // kind-classifier: principal kind → journal actor
   switch (p.kind) {
     case "agent":
     case "mcp":
@@ -153,7 +155,7 @@ export function policyVerdict(actor: PolicyActor): { readonly by: "policy"; read
  * `<kind>:<id>` for the others.
  */
 export function principalKey(p: Principal, connection: string): string {
-  return p.kind === "local" ? `local:${connection}` : p.kind === "console" ? p.kind : `${p.kind}:${p.id}`;
+  return isLocalCli(p) ? `local:${connection}` : isConsole(p) ? p.kind : `${p.kind}:${p.id}`;
 }
 
 /** A token bucket: `take()` is false once the burst is spent until the rate refills it. */
@@ -440,7 +442,7 @@ export function makeDiagnostics(serverData: string, options: DiagnosticsOptions 
     };
     /** One event from the call's buckets (`local`: the whole first, so a refusal costs the connection nothing). */
     const admit = (p: Principal, connection: string) =>
-      p.kind === "local" ? localBucket.peek() && bucketOf(principalKey(p, connection)).take() && localBucket.take() : bucketOf(principalKey(p, connection)).take();
+      isLocalCli(p) ? localBucket.peek() && bucketOf(principalKey(p, connection)).take() && localBucket.take() : bucketOf(principalKey(p, connection)).take();
     let rateLimited = 0;
     // One run id per connection (`fin` makes one connection per run), the newest 1024 kept.
     const sessions = new Map<string, string>();
@@ -503,7 +505,7 @@ export function makeDiagnostics(serverData: string, options: DiagnosticsOptions 
       consent: (principal, purpose, value) =>
         Effect.gen(function* () {
           // The chain refuses it first (`deviceOnly`); kept here so no other path can.
-          if (purpose === "training" && value === "on" && principal.kind !== "device") {
+          if (purpose === "training" && value === "on" && !isDevice(principal)) {
             return yield* Effect.fail(consentUiOnly("diagnostics.consent", principal));
           }
           // The merged section is checked with the journal's own rules before it is written:

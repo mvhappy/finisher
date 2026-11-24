@@ -49,7 +49,7 @@ export interface PluginRpcDeps {
  * `present` is read lazily, once: only the planner, approval and automatic updates ask it, so a
  * registry read or the error scrubber never looks at the peer's process (#242 review).
  */
-const askerOf = (options: object): Asker => {
+export const askerOf = (options: object): Asker => {
   const c = chainOf(options);
   const p = c?.principal ?? ANONYMOUS;
   let present: boolean | undefined;

@@ -5,7 +5,8 @@
 // the epoch; ids are ULIDs; sizes and counts are non-negative integers.
 import { Schema } from "effect";
 import { BUDGETS } from "./budgets.ts";
-import { BudgetSpec, ContentBlock, Harness, Mode, NodeKind, SessionStatus } from "./agent-events.ts";
+import { BudgetSpec, ContentBlock, Harness, KnownNodeKind, Mode, NodeKind, SessionStatus } from "./agent-events.ts";
+import { open, otherTyped } from "./agent-nodes.ts";
 import { ChallengeField, PrincipalKind } from "./auth.ts";
 import { ListedRule, ProjectRulesStatus } from "./rules.ts";
 import { ClientContext } from "./client-context.ts";
@@ -55,8 +56,17 @@ export const BudgetState = Schema.Struct({
 });
 export type BudgetState = typeof BudgetState.Type;
 
-/** An eval session's tag (plan 7H Decision 12): ids and the variant only, never text (`console`/`local` set it). */
-export const EvalTag = Schema.Struct({ runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)), taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)), variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][\x21-\x7e]{0,127}$/)) });
+/**
+ * An eval session's tag (plan 7H Decision 12; `console`/`local` set it): three bounded tokens
+ * without whitespace, control (C0, DEL, C1), zero-width or bidi characters, not identifiers only. `runId` and `taskId` are
+ * `packages/eval`'s ids; `variant` is `<harness>:<model>[+fin=<hash>]`, whose model is any id
+ * the planner takes (a local model's: up to 200 characters, not only ASCII), so ≤ 256.
+ */
+export const EvalTag = Schema.Struct({
+  runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)),
+  taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)),
+  variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][^\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]{0,255}$/)),
+});
 export type EvalTag = typeof EvalTag.Type;
 
 /** Who started a session: the principal, and the actor it acted for (a device, a person), if known. */
@@ -65,7 +75,7 @@ export const SessionCreator = Schema.Struct({
   actor: Schema.optionalKey(Schema.Struct({ kind: Schema.String, id: Id })),
 });
 
-export const Session = Schema.Struct({
+const sessionFields = {
   id: Id,
   projectId: Id,
   harness: Harness,
@@ -100,8 +110,12 @@ export const Session = Schema.Struct({
   /** `savedPrompt` when started from one (7B Task 10), `eval` with an eval tag (7H Task 6); absent otherwise. */
   trigger: Schema.optionalKey(Schema.Literals(["savedPrompt", "eval"])),
   eval: Schema.optionalKey(EvalTag),
-});
-export type Session = typeof Session.Type;
+};
+/** A session; its `harness` is open in results (D39), closed in requests (`AgentSessionStartPayload`). */
+export const Session = Schema.Struct({ ...sessionFields, harness: open(Harness) });
+/** What the server writes: `harness` is one this build knows. A decoded result's is open (`typeof Session.Type`). */
+export type Session = typeof KnownSession.Type;
+const KnownSession = Schema.Struct(sessionFields);
 
 export const RunTrigger = Schema.Literals(["prompt", "steer", "subagentResult", "reviewFeedback", "hook", "eval"]);
 export type RunTrigger = typeof RunTrigger.Type;
@@ -109,7 +123,7 @@ export type RunTrigger = typeof RunTrigger.Type;
 export const RunStatus = Schema.Literals(["running", "completed", "interrupted", "failed"]);
 export type RunStatus = typeof RunStatus.Type;
 
-export const Run = Schema.Struct({
+const runFields = {
   id: Id,
   sessionId: Id,
   seq: Count,
@@ -121,20 +135,26 @@ export const Run = Schema.Struct({
   headAtStart: Schema.optionalKey(Count),
   stopReason: Schema.optionalKey(Schema.String),
   usage: Usage,
-});
-export type Run = typeof Run.Type;
+};
+/** A run; its `trigger` is open in results (D39). */
+export const Run = Schema.Struct({ ...runFields, trigger: open(RunTrigger) });
+/** What the server writes: `trigger` is one this build knows. A decoded result's is open (`typeof Run.Type`). */
+export type Run = typeof KnownRun.Type;
+const KnownRun = Schema.Struct(runFields);
 
 /**
  * One item of the conversation. Small payloads are inline (`payload`); larger ones are kept
  * beside the session and named by `blobRef` (a BLAKE3 hex), readable through the same call.
- * `callId` is the Finisher call id of a `toolCall` node (`FIN_CALL`).
+ * `callId` is the Finisher call id of a `toolCall` node (`FIN_CALL`). A `toolCall`'s payload is
+ * always the neutral v2 (`ToolCallPayload`, #322); a large one keeps its neutral part inline and
+ * `raw.input` alone in the blob (`payload` and `blobRef` both set). `kind` is open (D39).
  */
-export const Node = Schema.Struct({
+const nodeFields = {
   id: Id,
   runId: Id,
   sessionId: Id,
   seq: Count,
-  kind: NodeKind,
+  kind: KnownNodeKind,
   providerId: Schema.optionalKey(Schema.String),
   callId: Schema.optionalKey(Id),
   payload: Schema.optionalKey(Schema.Unknown),
@@ -142,8 +162,12 @@ export const Node = Schema.Struct({
   createdAt: Count,
   /** Its run was rolled back (7B Decision 23): kept for display and audit, out of the model's next request. */
   rolledBack: Schema.optionalKey(Schema.Boolean),
-});
-export type Node = typeof Node.Type;
+};
+/** A node; its `kind` is open in results (D39). */
+export const Node = Schema.Struct({ ...nodeFields, kind: NodeKind });
+/** What the server writes: `kind` is one this build knows. A decoded result's is open (`typeof Node.Type`). */
+export type Node = typeof KnownNode.Type;
+const KnownNode = Schema.Struct(nodeFields);
 
 export const ApprovalKind = Schema.Literals(["rule", "budget", "provider", "plugin"]);
 export type ApprovalKind = typeof ApprovalKind.Type;
@@ -164,7 +188,7 @@ export const RememberScope = Schema.Literals(["session", "project", "projectLoca
 export type RememberScope = typeof RememberScope.Type;
 
 /** An `ask` waiting for a person (spec §7.3). The subject is written by the server, never by the agent. */
-export const Approval = Schema.Struct({
+const approvalFields = {
   id: Id,
   sessionId: Id,
   kind: ApprovalKind,
@@ -179,15 +203,18 @@ export const Approval = Schema.Struct({
   by: Schema.optionalKey(Schema.String),
   answeredAt: Schema.optionalKey(Count),
   consumedAt: Schema.optionalKey(Count),
-});
-export type Approval = typeof Approval.Type;
+};
+/** An approval; its `kind` is open in results (D39). */
+export const Approval = Schema.Struct({ ...approvalFields, kind: open(ApprovalKind) });
+/** What the server writes: `kind` is one this build knows. A decoded result's is open (`typeof Approval.Type`). */
+export type Approval = typeof KnownApproval.Type;
+const KnownApproval = Schema.Struct(approvalFields);
 
 // The watch stream (`agent.watch`): nodes, deltas, status, usage and approvals. Partial deltas
 // are streamed, not stored; the completed node is (spec §3.5).
 const item = <T extends string, F extends Schema.Struct.Fields>(type: T, fields: F) =>
   Schema.Struct({ type: Schema.Literal(type), ...fields });
 
-export const NodeAdded = item("nodeAdded", { node: Node });
 export const DeltaKind = Schema.Literals(["message", "reasoning", "toolOutput"]);
 export const Delta = item("delta", {
   runId: Id,
@@ -202,13 +229,20 @@ export const StatusChanged = item("statusChanged", {
   runId: Schema.optionalKey(Id),
 });
 export const UsageUpdated = item("usageUpdated", { runId: Schema.optionalKey(Id), usage: Usage, session: Usage, budget: BudgetState });
-export const ApprovalOpened = item("approvalOpened", { approval: Approval });
+/** The items, over a node and an approval schema: the known ones (what the server writes) or the open ones (results). */
+const watchItems = <N extends Schema.Top, A extends Schema.Top>(node: N, approval: A) =>
+  [item("nodeAdded", { node }), Delta, StatusChanged, UsageUpdated, item("approvalOpened", { approval })] as const;
 
-export const WatchItem = Schema.Union([NodeAdded, Delta, StatusChanged, UsageUpdated, ApprovalOpened]);
-export type WatchItem = typeof WatchItem.Type;
+/** The items this build writes. */
+export const KnownWatchItem = Schema.Union(watchItems(KnownNode, KnownApproval));
+/** A known item: what the server writes and what a reader switches on. */
+export type WatchItem = typeof KnownWatchItem.Type;
 
 /** Every `WatchItem` type, in union order. */
 export const WATCH_ITEM_TYPES = ["nodeAdded", "delta", "statusChanged", "usageUpdated", "approvalOpened"] as const satisfies readonly WatchItem["type"][];
+
+/** The watch stream's items as results decode them (D39): the known ones, then an item of any other `type` kept whole. */
+export const WatchItem = Schema.Union([...watchItems(Node, Approval), otherTyped(WATCH_ITEM_TYPES)]);
 
 // Payloads and answers, one per RPC (spec §3.5). `challenge` is the console's challenge code on the
 // human-only calls (5A Decision 30).

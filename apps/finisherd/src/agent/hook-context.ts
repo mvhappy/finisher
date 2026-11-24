@@ -32,7 +32,7 @@
 //   are not in it (they never wait for a hook); an interrupt, an end and a delete cancel the
 //   prompts queued before them that have not passed their hook (`SESSION_INTERRUPTED`,
 //   `SESSION_ENDED`): such a prompt never runs.
-import type { FinError, NodeKind, Principal, Session } from "@finisher/contracts";
+import type { FinError, KnownNodeKind, Principal, Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { ContextPort, HookContextItem } from "../hooks/session.ts";
 import { call, type Live } from "./runtime-live.ts";
@@ -82,7 +82,7 @@ export interface ContextInternals {
   session(sessionId: string): Session | undefined;
   activeRun(sessionId: string): string | null;
   live(sessionId: string): Live | undefined;
-  append(n: { sessionId: string; runId: string; kind: NodeKind; payload: unknown }): Promise<{ readonly node: { readonly id: string; readonly createdAt: number } }>;
+  append(n: { sessionId: string; runId: string; kind: KnownNodeKind; payload: unknown }): Promise<{ readonly node: { readonly id: string; readonly createdAt: number } }>;
   /** Queues `text` (recorded as `payload`) with the session's run waiting for a live slot: its node's id; undefined when it has none. */
   queued(sessionId: string, text: string, payload: Readonly<Record<string, unknown>>): Promise<{ readonly nodeId?: string; readonly runId: string } | undefined>;
   /** In the session's queue (`RuntimeEngine.background`). */
@@ -159,7 +159,7 @@ export class HookContexts {
   }
 
   /** A node about to be written: a `steerReturned` notice without its hook context, which is held again (module docs). */
-  returned<N extends { readonly sessionId: string; readonly kind: NodeKind; readonly payload: unknown }>(n: N): N {
+  returned<N extends { readonly sessionId: string; readonly kind: KnownNodeKind; readonly payload: unknown }>(n: N): N {
     const p = n.payload as { steerReturned?: { steers?: unknown } } | null;
     const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
     if (!Array.isArray(steers)) return n;

@@ -19,7 +19,7 @@
 // the RPC answers `{job}` (`wait: false`, how `fin render` follows it) or waits for the export
 // report. The params carry the timeline's resolution from the facts (the kind sizes its memory
 // by it; `prepare` refuses one that is not the timeline's). `PostRender` is the kind's (`jobs/kinds/media.render.ts`).
-import type { FinError, JobOwner, JobView, Principal, Session } from "@finisher/contracts";
+import { actsForAgent, type FinError, isAgentSession, type JobOwner, type JobView, type Principal, type Session } from "@finisher/contracts";
 import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
 import { renderFactsDigest, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -131,7 +131,7 @@ export function cacheProxyOf(cache: () => { currentProxy(fingerprint: string, pr
 }
 
 /** Principals whose export is confined to their project's folder (review B1); a person's is not (Decision 17). */
-export const confinedPrincipal = (p: Principal): boolean => p.kind === "agent" || p.kind === "mcp";
+export const confinedPrincipal = actsForAgent;
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
@@ -211,7 +211,7 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
     // `PreRender` (Decision 19): after the preflight passed, before anything is submitted.
     if (deps.hooks !== undefined) {
       const p = caller.principal;
-      const session = p.kind === "agent" ? deps.hooks.sessions?.get(p.id) : undefined;
+      const session = isAgentSession(p) ? deps.hooks.sessions?.get(p.id) : undefined;
       const at: HookAt = { projectId: req.projectId, principal: p, ...(session === undefined ? {} : { session }), names: [MEDIA_RENDER] };
       const payload = { projectId: req.projectId, timeline: facts.timeline, branch, rev: facts.rev, range: { from: facts.range.from, to: facts.range.to }, template: name, purpose, destination: pf.destination.file, dryRun: false };
       const out = yield* deps.hooks.engine.fire("PreRender", at, payload);

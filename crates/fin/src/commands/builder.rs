@@ -61,6 +61,8 @@ pub struct Builder<'a> {
     pub project: Option<std::path::PathBuf>,
     /// `--branch` as given (hashed into `argsHash` when present).
     pub(super) explicit_branch: Option<String>,
+    /// `fin apply`'s `expect.rev` when the snapshot is behind it ([`Builder::refuse_behind`]).
+    behind: Option<u64>,
 }
 
 /// `$name` with a batch line's number: `$clip` → `$clip3`, `$split2` → `$split2_3`.
@@ -92,13 +94,27 @@ pub fn rename_json(value: &mut Value, names: &BTreeMap<String, String>) {
 mod expect;
 #[path = "builder_fonts.rs"]
 mod fonts_echo;
-use fonts_echo::{batch_fonts, needs_fonts, pin_echo, with_fonts};
+use fonts_echo::{batch_fonts, with_fonts};
 
 pub(super) fn with_detail(mut e: CoreError, key: &str, value: Value) -> CoreError {
     if let Some(map) = e.details.as_object_mut() {
         map.insert(key.to_string(), value);
     }
     e
+}
+
+/// `IDEM_KEY_REUSED {compared: false}`: a commit without `argsHash` (an older fin, another
+/// client) and a retry that could not be planned now, so nothing tells whether it is this
+/// command's (#387).
+fn not_compared(committed: &CommittedTx) -> CoreError {
+    let (key, rev) = (&committed.tx.tx_id, committed.rev);
+    let mut e = with_detail(idem_key_reused(committed), "compared", json!(false));
+    e.message = format!(
+        "--idem-key {key} committed at rev {rev} without an argsHash, and this command could not be planned now, so the two could not be compared"
+    );
+    e.with_fix(format!(
+        "fin log {key} shows that commit: if it is this command, it already landed; for a different command use a new --idem-key"
+    ))
 }
 
 impl<'a> Builder<'a> {
@@ -137,6 +153,7 @@ impl<'a> Builder<'a> {
             project: globals.project.clone(),
             timeline: globals.timeline.clone(),
             explicit_branch: globals.branch.clone(),
+            behind: None,
         })
     }
 
@@ -215,8 +232,8 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Before a keyed run returns a failure: whether its key committed meanwhile (then
-    /// [`Builder::replay`] holds that commit).
+    /// Before a keyed run returns a failure or a server plan: whether its key committed
+    /// meanwhile (then [`Builder::replay`] holds that commit).
     fn look_again(&mut self) -> Result<bool, CoreError> {
         let Some(key) = self
             .tx_key
@@ -229,6 +246,15 @@ impl<'a> Builder<'a> {
             Ok(Some(c)) => self.adopt(c).map(|()| true),
             Err(aside) if aside.code == "TX_SET_ASIDE" => Err(aside),
             _ => Ok(false),
+        }
+    }
+
+    /// A keyed run's failure after planning (`fonts.plan`, the server's dry-run plan): the
+    /// commit its key made meanwhile, which is then the answer (#386), else `e`.
+    fn answer_or(&mut self, e: CoreError) -> Result<CommittedTx, CoreError> {
+        match self.look_again()? {
+            true => Ok(self.replay.take().expect("adopted")),
+            false => Err(e),
         }
     }
 
@@ -310,29 +336,6 @@ impl<'a> Builder<'a> {
             self.push(op)?;
         }
         Ok(names)
-    }
-
-    /// The `font.pin` ops the server plans for this tx (Decision 35), and what
-    /// `resolved.fonts` says. Nothing for a tx without caption text or styles, or for a
-    /// lenient build that already failed locally (a retry: its commit holds its pins);
-    /// offline, nothing is planned and `measured` is false.
-    fn plan_fonts(&self) -> Result<(Vec<Op>, Option<Value>), CoreError> {
-        let failed = self.deferred.is_some() || self.unplanned.is_some();
-        if !needs_fonts(&self.ops) || failed || self.replay.is_some() {
-            return Ok((Vec::new(), None));
-        }
-        if self.backend.dry_run_only() {
-            return Ok((
-                Vec::new(),
-                Some(json!({ "planned": [], "measured": false })),
-            ));
-        }
-        let plan = self.backend.fonts_plan(&self.branch, &self.ops)?;
-        let planned: Vec<Value> = plan.ops.iter().map(pin_echo).collect();
-        Ok((
-            plan.ops,
-            Some(json!({ "planned": planned, "notes": plan.notes })),
-        ))
     }
 
     /// The id a reference names in the working copy: placeholders bound by earlier steps map to
@@ -442,7 +445,7 @@ impl<'a> Builder<'a> {
             && let Some(first) = self.first_held().cloned()
             && !self.look_again()?
         {
-            return Err(first);
+            return Err(self.moved_or(globals, first));
         }
         if dry && self.replay.is_none() && self.deferred.is_some() && !self.look_again()? {
             // Nothing committed under the key: the plan must hold locally after all.
@@ -450,20 +453,37 @@ impl<'a> Builder<'a> {
         }
         // A retry (`--idem-key`) whose key committed (spec §3.11: also for a `--dry-run`, which
         // then answers that commit, without `dryRun`): that commit, with the pins it was
-        // planned with, is the answer, as [`Builder::look_up`] found it.
-        let earlier = self.replay.take();
-        let replayed = earlier.is_some();
+        // planned with, is the answer, as [`Builder::look_up`] found it, a failure of
+        // `fonts.plan` or the dry run's plan finds it ([`Builder::answer_or`]), or the server's
+        // plan answers it (#601).
+        let mut earlier = self.replay.take();
         let mut fonts = None;
         if earlier.is_none() {
-            let (pins, echo) = self.plan_fonts().map_err(|e| self.at_line(e, 0))?;
-            fonts = echo;
-            tx.ops.splice(0..0, pins);
+            match self.plan_fonts() {
+                Ok((pins, echo)) => {
+                    fonts = echo;
+                    tx.ops.splice(0..0, pins);
+                }
+                Err(e) => earlier = Some(self.answer_or(self.at_line(e, 0))?),
+            }
         }
         let pins = tx.ops.len() - self.ops.len();
-        let resolved = with_fonts(resolved, &fonts);
+        let mut resolved = resolved;
         if dry && earlier.is_none() {
-            return self.dry_answer(&tx, pins, resolved, fonts, &opts);
+            let planned = with_fonts(resolved.clone(), &fonts);
+            // The commit that landed meanwhile holds its own pins: this attempt's are not what
+            // it planned, so they are not echoed (as for a replay, `fonts` is unset).
+            earlier = Some(
+                match self.dry_answer(&tx, pins, planned, fonts.clone(), &opts) {
+                    Ok(Some(doc)) => return Ok(doc),
+                    Ok(None) => self.replay.take().expect("adopted"),
+                    Err(e) => self.answer_or(e)?,
+                },
+            );
+            fonts = None;
         }
+        resolved = with_fonts(resolved, &fonts);
+        let replayed = earlier.is_some();
         let generation = self.base.generation.as_ref();
         // Whether the answer is the commit this attempt just sent (so on its branch).
         let mut fresh = earlier.is_none();
@@ -510,6 +530,11 @@ impl<'a> Builder<'a> {
             _ => !same_command(&tx.ops, &committed.tx.ops),
         };
         if reused {
+            // Without a hash only the ops tell, and a retry that could not plan has none to
+            // compare: fail closed, saying so (#387).
+            if committed.tx.args_hash.is_none() && self.unplanned.is_some() {
+                return Err(not_compared(&committed));
+            }
             return Err(idem_key_reused(&committed));
         }
         // A lost answer found under the key is bound to its branch too, as the store binds it
@@ -525,7 +550,6 @@ impl<'a> Builder<'a> {
         // else what the commit proves (`echo_owner`).
         let sent = (!replayed).then_some((tx.ops.as_slice(), pins, self.step_ops.as_slice()));
         let owner = echo_owner::owner(resolved.is_array(), sent, &committed.tx.ops, &self.inputs);
-        let mut resolved = resolved;
         // A retry answered from the log, a lost answer found again or a rebased commit: the
         // plan's values are not the commit's (review #48). Revs are per branch, so the plan's
         // base says nothing of a commit on another branch (the default moved since).

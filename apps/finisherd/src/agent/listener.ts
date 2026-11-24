@@ -17,13 +17,12 @@
 //   built-in agent's `fin` tool stays on the local socket: it runs outside the OS sandbox
 //   (spec §8.9).
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
+import { actsForAgent } from "@finisher/contracts";
 import { Effect } from "effect";
 import { startFailure } from "../config.ts";
 import { Connections, type ListenerRules } from "../connections.ts";
 import { ANONYMOUS, type Principal } from "../principal.ts";
 
-/** The principals the listener serves. */
-export const AGENT_LISTENER_KINDS: ReadonlySet<string> = new Set(["agent", "mcp"]);
 /** How long a connection may stay unproved (the WebSocket's header timeout, `upgrade.ts`). */
 export const HANDSHAKE_TIMEOUT_MS = 10_000;
 /** Open connections at once (every session's `fin` calls share it). */
@@ -36,10 +35,10 @@ export const AGENT_LISTENER_HOST = "127.0.0.1";
 /** The canonical endpoint both MACs bind, and `FIN_SERVER`'s value. */
 export const agentEndpoint = (port: number) => `tcp:${AGENT_LISTENER_HOST}:${port}`;
 
-/** The listener's connections: `agentTcp`, `agent` and `mcp` only, the timeout and the cap. */
+/** The listener's connections: `agentTcp`, `agent` and `mcp` only (`actsForAgent`), the timeout and the cap. */
 export function agentConnections(endpoint: () => string, rules: Partial<ListenerRules> = {}, now: () => number = Date.now): Connections {
   return new Connections("agentTcp", endpoint, ANONYMOUS, now, {
-    admits: (p: Principal) => AGENT_LISTENER_KINDS.has(p.kind),
+    admits: (p: Principal) => actsForAgent(p),
     handshakeTimeoutMs: HANDSHAKE_TIMEOUT_MS,
     maxConnections: MAX_AGENT_CONNECTIONS,
     maxUnproved: MAX_UNPROVED,

@@ -16,6 +16,7 @@ import {
   Node,
   Run,
   Session,
+  KnownWatchItem,
   WATCH_ITEM_TYPES,
   WatchItem,
 } from "./agent.ts";
@@ -87,7 +88,9 @@ describe("schemas", () => {
   it("round-trip every WatchItem variant", () => {
     for (const w of watchSamples) roundTrip(WatchItem, w);
     expect([...new Set(watchSamples.map((w) => w.type))].sort()).toEqual([...WATCH_ITEM_TYPES].sort());
-    expect(WatchItem.members.length).toBe(WATCH_ITEM_TYPES.length);
+    expect(KnownWatchItem.members.length).toBe(WATCH_ITEM_TYPES.length);
+    // Results also keep an item of a newer type whole (D39, #322).
+    expect(WatchItem.members.length).toBe(WATCH_ITEM_TYPES.length + 1);
   });
 
   it("round-trip Session, Run, Node and Approval", () => {
@@ -106,7 +109,7 @@ describe("schemas", () => {
 
   it("refuse what the contract forbids", () => {
     const decode = (schema: Schema.Codec<unknown, unknown, never, never>, v: unknown) => () => Schema.decodeUnknownSync(schema)(v);
-    expect(decode(WatchItem as never, { type: "fork" })).toThrow();
+    expect(decode(KnownWatchItem as never, { type: "fork" })).toThrow();
     expect(decode(WatchItem as never, { type: "delta", runId: "r", kind: "plan", text: "x" })).toThrow();
     expect(decode(Session as never, { ...session, weights: "secret" })).toThrow();
     expect(decode(Session as never, { ...session, createdAt: -1 })).toThrow();

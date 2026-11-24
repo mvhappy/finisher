@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultScopes, type FinError, HUMAN_ONLY, type Principal, type Probe, type Scope, SCOPES, WRITE_RPCS } from "@finisher/contracts";
 import { probe } from "@finisher/fin-node";
+import { type FinRpcTag, mayCall, PrincipalKind, RPC_SCOPES, type RuleFacts, ruleOf } from "@finisher/contracts";
 import { Effect, Exit, Stream } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { unauthenticated } from "../src/auth/handshake.ts";
-import { checkScopes, ticketRefused } from "../src/chain/authorize.ts";
+import { authorize, checkScopes, ticketRefused } from "../src/chain/authorize.ts";
 import { type ChainDeps, chainOf, type PolicyRule, withChain, writeGuardOf } from "../src/chain/chain.ts";
 import { confirmationRequired, issueChallenge } from "../src/auth/challenges.ts";
 import { approvalRequired, branchNotAllowed, consentUiOnly, humanOnlyFixes, pathNotAllowed, scopeDenied } from "../src/chain/fixes.ts";
@@ -424,6 +425,20 @@ describe("the chain", () => {
     const local = harness(LOCAL);
     await local.call("tx.commit", commit("main"));
     expect(chainOf(local.seen[0]!.options)?.guard).toEqual({ denyBranches: [] });
+  });
+
+  test("review_request_into_main_is_not_limited (#533): its branch fields are for where.branch only", async () => {
+    const real = { "review.request": (payload: unknown) => Effect.succeed({ ok: true, payload }) };
+    const req = (into?: string) => ({ projectId: A, source: "mine", title: "t", ...(into === undefined ? {} : { into }) });
+    // A branch-limited agent asks for review into `main`, explicit or by default.
+    const limited = harness(agent({ branches: ["own"] }), {}, real);
+    expect(code(await limited.call("review.request", req("main")))).toBeUndefined();
+    expect(code(await limited.call("review.request", req()))).toBeUndefined();
+    // An agent without `branch.protected` asks for review into a protected `main`.
+    expect(MINT).not.toContain("branch.protected");
+    const h = harness(agent(), {}, real);
+    expect(code(await h.call("review.request", req("main")))).toBeUndefined();
+    expect(code(await h.call("review.request", req()))).toBeUndefined();
   });
 
   test("history_drop_into_a_protected_branch_needs_review_decide (5E Task 5 review, S2)", async () => {
@@ -932,5 +947,68 @@ describe("agent processes", () => {
     let asked = 0;
     ticketRefused(agent(), () => (asked++, { session: "S1" }));
     expect(asked).toBe(0);
+  });
+});
+
+/**
+ * A payload per tag whose rule has `deviceOnly` that the rule names device-only. A new
+ * `deviceOnly` rule fails `mayCall_agrees_with_the_chain` until it is given one here.
+ */
+const DEVICE_ONLY_PAYLOADS: Partial<Record<FinRpcTag, ReadonlyArray<Record<string, unknown>>>> = {
+  "diagnostics.consent": [{ purpose: "training", value: "on" }],
+};
+
+describe("mayCall (arch D53, #309)", () => {
+  test("mayCall_agrees_with_the_chain", async () => {
+    // The real stage 2 (`authorize`) over every tag × kind × `human` × scope set, with nothing to
+    // resolve but each resolved fact a rule reads (no paths, every project): `mayCall` answers
+    // as the chain does, and cannot ignore what was resolved.
+    const resolvedOf = (payload: unknown, facts: RuleFacts) => ({ payload, projects: [], paths: [], probePaths: [], facts });
+    const FACTS: ReadonlyArray<RuleFacts> = [
+      {},
+      { attached: true },
+      { reopens: true },
+      { kindScopes: ["project.write"] },
+      { job: "own" },
+      { job: "other" },
+      { protectedTarget: true },
+      { protectedTarget: false },
+      { commandWrites: true },
+    ];
+    const principals: Principal[] = PrincipalKind.literals.flatMap((kind) =>
+      [true, false].flatMap((human) => [
+        { kind, id: `${kind}-all`, scopes: [...SCOPES], projects: "*" as const, branches: "*" as const, human },
+        { kind, id: `${kind}-default`, scopes: defaultScopes(kind), projects: "*" as const, branches: "*" as const, human },
+      ]),
+    );
+    const tags = Object.keys(RPC_SCOPES) as FinRpcTag[];
+    const deviceOnly = tags.filter((t) => ruleOf(t).deviceOnly !== undefined);
+    expect(deviceOnly.length).toBeGreaterThan(0);
+    for (const tag of deviceOnly) {
+      const named = DEVICE_ONLY_PAYLOADS[tag] ?? [];
+      expect(named.length, `${tag} has a device-only payload`).toBeGreaterThan(0);
+      for (const p of named) expect(ruleOf(tag).deviceOnly?.(p as never), `${tag} ${JSON.stringify(p)}`).toBe(true);
+    }
+    const counts = { accepted: 0, refused: 0, deviceOnlyRefused: 0 };
+    for (const tag of tags) {
+      const payloads = [{}, SAMPLE_PAYLOADS[tag], ...(DEVICE_ONLY_PAYLOADS[tag] ?? [])];
+      for (const p of principals) {
+        for (const payload of payloads) {
+          for (const facts of FACTS) {
+            const exit = await Effect.runPromiseExit(authorize(tag, p, payload, resolvedOf(payload, facts), projects));
+            const chain = Exit.isSuccess(exit);
+            const at = `${tag} × ${p.id} human=${p.human} ${JSON.stringify(payload)} ${JSON.stringify(facts)}`;
+            // A refusal is a stage-2 answer, never a defect.
+            if (!chain) expect(code(exit), at).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY|CONSENT_UI_ONLY)$/);
+            expect(mayCall(p, tag, payload, facts), at).toBe(chain);
+            counts[chain ? "accepted" : "refused"] += 1;
+            if (code(exit) === "CONSENT_UI_ONLY") counts.deviceOnlyRefused += 1;
+          }
+        }
+      }
+    }
+    expect(counts.accepted).toBeGreaterThan(0);
+    expect(counts.refused).toBeGreaterThan(0);
+    expect(counts.deviceOnlyRefused).toBeGreaterThan(0);
   });
 });

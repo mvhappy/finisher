@@ -4,7 +4,7 @@
 // names (or it names `"*"`); a library job needs `library.read` (5D Decision 47: no per-library
 // lists in v1). Anything else is answered exactly as an unknown id (`JOB_NOT_FOUND`), so a caller
 // learns nothing of jobs it cannot see.
-import type { FinError, JobOwner, JobState, JobView, Principal } from "@finisher/contracts";
+import { type FinError, isConsole, isDevice, isLocalCli, type JobOwner, type JobState, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { JobQuery } from "./store.ts";
 
@@ -16,11 +16,10 @@ export const ownerOf = (p: Principal): JobOwner => ({ kind: p.kind, id: p.id });
  * owner's `local` and in-process `system`. Every other owner (agents, MCP, plugins) holds at
  * most `EngineDeps.ownerLimit` unfinished jobs, so none can fill the global queue alone.
  */
-const UNLIMITED_OWNERS: ReadonlySet<string> = new Set(["local", "console", "device", "system"]);
-export const ownerLimited = (o: JobOwner): boolean => !UNLIMITED_OWNERS.has(o.kind);
+export const ownerLimited = (o: JobOwner): boolean => !(isLocalCli(o) || isConsole(o) || isDevice(o) || o.kind === "system");
 export const ownerKey = (o: JobOwner): string => `${o.kind}:${o.id}`;
 
-const owns = (p: Principal, job: Pick<JobView, "owner">): boolean => job.owner.kind === p.kind && job.owner.id === p.id;
+const owns = (p: Principal, job: Pick<JobView, "owner">): boolean => samePrincipal(job.owner, p);
 
 /** Whether the job's project and library are in the principal's reach. */
 export function inReach(p: Principal, job: Pick<JobView, "project" | "library">): boolean {

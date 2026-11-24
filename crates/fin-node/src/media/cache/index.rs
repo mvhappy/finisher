@@ -102,7 +102,8 @@ fn open_conn(path: &Path) -> Result<Connection, OpenError> {
     if !mode.eq_ignore_ascii_case("wal") {
         return Err(OpenError::Fail(format!("journal mode {mode}, not WAL")));
     }
-    // A lost tail after a power cut is a missing row: the adoption at start puts it back.
+    // A lost tail after a power cut is a missing row (the adoption at start puts it back) or a
+    // lost delete: a commit syncs the index before it places a directory (`Index::sync`, #548).
     conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version != SCHEMA_VERSION {
@@ -167,6 +168,24 @@ impl Index {
             .optional()
             .map_err(db)?;
         Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
+    }
+
+    /// Makes every committed transaction durable (`PRAGMA wal_checkpoint(FULL)`: the WAL synced,
+    /// then the database): a commit calls it before it places a directory, so a power loss can
+    /// never bring back a deleted row over it (#548). A busy checkpoint is
+    /// `CACHE_IO {reason: index}`.
+    pub fn sync(&self) -> Result<(), CoreError> {
+        let busy: i64 = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(0))
+            .map_err(db)?;
+        if busy != 0 {
+            return Err(cache_io(
+                "index",
+                "the media cache index could not be synced (busy)",
+            ));
+        }
+        Ok(())
     }
 
     pub fn contains(&self, key: &str) -> Result<bool, CoreError> {

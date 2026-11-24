@@ -3,7 +3,7 @@
 // <seq>.md` the server writes (so a `plan` session can note); the answer is `{node, file}`. A
 // person is `SCOPE_DENIED {reason: noSession}`; over 16 KiB is `INVALID_REQUEST {field: text}`.
 // Notes show in `agent.context` (the newest 5, 200 characters each) and in `agent.watch`.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentContextSuccess, NOTE_MAX_BYTES, type Node, type Session, type WatchItem } from "@finisher/contracts";
@@ -199,5 +199,32 @@ describe("agent.note", () => {
     ok(await note(await clientOf(s), "shape"));
     const n = store().nodes(s.id).find((x) => x.kind === "note") as Node;
     expect(Object.keys(n.payload as object)).toEqual(["text"]);
+  });
+
+  // #396 (review B3): the project folder's real path is taken when the project is opened. A
+  // project folder replaced since (by a link, or by another folder) gets no note: nothing is made
+  // where the link leads or in the stand-in, and no node is appended.
+  test("note_refused_when_the_project_folder_was_replaced", async () => {
+    const s = await session();
+    const c = await clientOf(s);
+    const elsewhere = join(tmp, "elsewhere");
+    mkdirSync(join(elsewhere, "workspace", s.id, "notes"), { recursive: true });
+    renameSync(projectDir, `${projectDir}.moved`);
+    symlinkSync(elsewhere, projectDir, DIR_LINK);
+    const linked = await note(c, "through the link");
+    expect(code(linked)).toBe("PATH_NOT_ALLOWED");
+    expect(linked.ok ? undefined : linked.error.details).toMatchObject({ reason: "projectReplaced" });
+    expect(JSON.stringify(linked)).not.toContain(elsewhere);
+    expect(readdirSync(join(elsewhere, "workspace", s.id, "notes"))).toEqual([]);
+    // A plain folder in its place (another inode) is refused too.
+    rmSync(projectDir);
+    mkdirSync(projectDir);
+    expect(code(await note(c, "stand-in"))).toBe("PATH_NOT_ALLOWED");
+    expect(readdirSync(projectDir)).toEqual([]);
+    expect(store().nodes(s.id).filter((n) => n.kind === "note")).toHaveLength(0);
+    // Back in place, the note is written.
+    rmSync(projectDir, { recursive: true });
+    renameSync(`${projectDir}.moved`, projectDir);
+    expect(ok<Noted>(await note(c, "home again")).file).toBe(`workspace/${s.id}/notes/0001.md`);
   });
 });
