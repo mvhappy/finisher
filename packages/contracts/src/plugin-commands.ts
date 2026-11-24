@@ -18,7 +18,9 @@ export type PluginCommandsResult = PluginCommandList;
 /**
  * `plugin.command.run` (`project.read`; `project.write` when the command writes): runs the
  * command on `projectId`'s `branch` (`main` when absent) with `args`; `dryRun` validates the
- * returned transaction against the snapshot the plugin saw and commits nothing.
+ * returned transaction against the snapshot the plugin saw and commits nothing. `seenRev` (arch D41):
+ * the rev a person's `fin` last read on the branch; an `agent` or `mcp` invoker's is the cursor
+ * the server keeps, read when the command is invoked, and a value it sends is ignored.
  */
 export const PluginCommandRunPayload = Schema.Struct({
   projectId: Schema.String,
@@ -26,6 +28,7 @@ export const PluginCommandRunPayload = Schema.Struct({
   name: Schema.String,
   args: Schema.optional(Schema.Unknown),
   dryRun: Schema.optional(Schema.Boolean),
+  seenRev: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
 });
 export const PluginCommandRunSuccess = Schema.Unknown;
 export type PluginCommandRunReply = PluginCommandRunResult;

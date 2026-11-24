@@ -235,6 +235,7 @@ export const HandlersLive = FinRpcs.toLayer(
       chained: () => chained,
       sessionOf: (p) => agents.store.get(p.id),
       authorOf: (p) => hooks.authorOf?.(p),
+      cursorOf: (a, p, b) => agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
       guard,
     });
     const served = withChain(FinRpcs.of({

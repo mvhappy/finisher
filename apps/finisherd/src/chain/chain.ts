@@ -316,7 +316,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       const author = stampedAuthor(principal, hooks);
       const stamped = author === undefined ? resolved.payload : stampAuthor(tag, rule, resolved.payload, author);
       // And the `seenRev` the server keeps for that author on the branch (arch D41, `seen.ts`).
-      const seen = deps.seen === undefined || tag !== "tx.commit" ? undefined : yield* stampSeen(deps.seen, principal, author, stamped);
+      const seen = deps.seen === undefined || tag !== "tx.commit" ? undefined : yield* stampSeen(deps.seen, principal, author, stamped, host?.seen);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
       return { payload: seen?.payload ?? stamped, guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen };
