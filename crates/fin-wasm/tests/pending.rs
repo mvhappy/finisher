@@ -1096,7 +1096,10 @@ fn pending_path_ref_param_checked() {
         e.code
     };
     // The reserved mark inside `param` never reaches a stored op.
-    assert_eq!(code(&mut sess, "radius\u{1}pending\u{1}0"), "INVALID_FORMAT");
+    assert_eq!(
+        code(&mut sess, "radius\u{1}pending\u{1}0"),
+        "INVALID_FORMAT"
+    );
     // `param` cannot move the effect segment: a dot, an empty or unknown name.
     for param in ["radius.x", "", "nope"] {
         assert_eq!(code(&mut sess, param), "PARAM_UNKNOWN", "{param:?}");
