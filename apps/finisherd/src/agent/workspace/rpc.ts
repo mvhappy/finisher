@@ -77,4 +77,4 @@ export function workspaceHandlers(deps: { readonly guard: Guard; readonly princi
 }
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
-export const rpcHandlers = (ctx: HandlerCtx) => workspaceHandlers({ guard: ctx.guard, principalOf: ctx.principalOf, workspace: ctx.workspace }) // 7G Task 11;
+export const rpcHandlers = (ctx: HandlerCtx) => workspaceHandlers({ guard: ctx.guard, principalOf: ctx.principalOf, workspace: ctx.workspace }); // 7G Task 11

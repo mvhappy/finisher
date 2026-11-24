@@ -207,7 +207,11 @@ export type HandlerCtx = Effect.Success<typeof makeHandlerCtx>;
 /** Every `FinRpcs` handler, by tag. */
 export type FinHandlers = RpcGroup.HandlersFrom<RpcGroup.Rpcs<typeof FinRpcs>>;
 
-/** A part of the handler table, typed per tag as `FinRpcs.of` types the whole. */
+/**
+ * A part of the handler table, typed per tag as `FinRpcs.of` types the whole. A misspelt tag
+ * still compiles here, as with `FinRpcs.of`; `handlers-assembly.test.ts` refuses a table whose
+ * tags are not exactly `FinRpcs`'.
+ */
 export const handlersOf = <const H extends Partial<FinHandlers>>(handlers: H): H => handlers;
 
 type UnionToIntersection<U> = (U extends unknown ? (u: U) => void : never) extends (i: infer I) => void ? I : never;
