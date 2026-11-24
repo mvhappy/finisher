@@ -142,7 +142,7 @@ fn params_name_one_source_and_a_key() {
         input: fin_media::jobs::InputName::library("l1").unwrap(),
         root: None,
         rel: json!({ "components": [] }),
-        expect: json!({ "size": 1, "mtimeNs": "1" }),
+        expect: Some(json!({ "size": 1, "mtimeNs": "1" })),
         hydrate: false,
     };
     both.file = Some(file.clone());
