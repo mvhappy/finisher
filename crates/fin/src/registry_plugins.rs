@@ -5,7 +5,7 @@
 
 use crate::commands::{agent, approval, job, plugin, project};
 use crate::registry::{Command, schema_of};
-use crate::registry_output::Output;
+use crate::registry_output::{Output, output_of};
 
 const fn cmd(
     name: &'static str,
@@ -159,48 +159,66 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
 ];
 
 pub const JOB_COMMANDS: &[Command] = &[
-    cmd(
-        "job.ls",
-        "job",
-        "[--state <s>]… [--kind <k>] [--mine] [--limit <n>] [--cursor <c>]",
-        "the jobs this principal sees (its own; every owner's with jobs.control), newest first",
-        || schema_of::<job::LsArgs>("job.ls"),
-    ),
-    cmd(
-        "job.show",
-        "job",
-        "<id>",
-        "one job's view (another owner's or out of reach: JOB_NOT_FOUND)",
-        || schema_of::<job::IdArgs>("job.show"),
-    ),
-    act(
-        "job.cancel",
-        "job",
-        "<id>",
-        "cancel a job; its view once the run ended",
-        || schema_of::<job::IdArgs>("job.cancel"),
-    ),
-    act(
-        "job.pause",
-        "job",
-        "(<id>|--all)",
-        "pause a job, or dispatch and every job (--all: jobs.control)",
-        || schema_of::<job::TargetArgs>("job.pause"),
-    ),
-    act(
-        "job.resume",
-        "job",
-        "(<id>|--all)",
-        "resume a paused job, or every job and dispatch (--all)",
-        || schema_of::<job::TargetArgs>("job.resume"),
-    ),
-    cmd(
-        "wait",
-        "job",
-        "<id>… [--any] [--timeout <s>]",
-        "wait for jobs: exit 0 succeeded, 4 JOB_FAILED, 5 WAIT_TIMEOUT",
-        || schema_of::<job::WaitArgs>("wait"),
-    ),
+    Command {
+        output: output_of::<job::out::LsOutput>(),
+        ..cmd(
+            "job.ls",
+            "job",
+            "[--state <s>]… [--kind <k>] [--mine] [--limit <n>] [--cursor <c>]",
+            "the jobs this principal sees (its own; every owner's with jobs.control), newest first",
+            || schema_of::<job::LsArgs>("job.ls"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::JobView>(),
+        ..cmd(
+            "job.show",
+            "job",
+            "<id>",
+            "one job's view (another owner's or out of reach: JOB_NOT_FOUND)",
+            || schema_of::<job::IdArgs>("job.show"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::JobView>(),
+        ..act(
+            "job.cancel",
+            "job",
+            "<id>",
+            "cancel a job; its view once the run ended",
+            || schema_of::<job::IdArgs>("job.cancel"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::TargetOutput>(),
+        ..act(
+            "job.pause",
+            "job",
+            "(<id>|--all)",
+            "pause a job, or dispatch and every job (--all: jobs.control)",
+            || schema_of::<job::TargetArgs>("job.pause"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::TargetOutput>(),
+        ..act(
+            "job.resume",
+            "job",
+            "(<id>|--all)",
+            "resume a paused job, or every job and dispatch (--all)",
+            || schema_of::<job::TargetArgs>("job.resume"),
+        )
+    },
+    Command {
+        output: output_of::<job::out::WaitOutput>(),
+        ..cmd(
+            "wait",
+            "job",
+            "<id>… [--any] [--timeout <s>]",
+            "wait for jobs: exit 0 succeeded, 4 JOB_FAILED, 5 WAIT_TIMEOUT",
+            || schema_of::<job::WaitArgs>("wait"),
+        )
+    },
 ];
 
 pub const APPROVAL_COMMANDS: &[Command] = &[
