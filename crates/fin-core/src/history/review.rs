@@ -60,6 +60,8 @@ pub struct ReviewEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<Value>,
     pub ops_count: usize,
+    /// Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+    #[schemars(extend("format" = "unix-ms"))]
     pub committed_at: i64,
     pub status: EntryStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]

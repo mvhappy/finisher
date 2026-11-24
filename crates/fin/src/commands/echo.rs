@@ -480,7 +480,7 @@ impl<'a> Ctx<'a> {
             }
         }
         let Some(item) = target.as_str() else {
-            for k in ["edgeAt", "start", "sourceIn", "items"] {
+            for k in ["edgePosition", "start", "sourceIn", "items"] {
                 set(map, k, None);
             }
             return;
@@ -499,7 +499,7 @@ impl<'a> Ctx<'a> {
         let edge =
             index.and_then(|i| serde_json::from_value::<Edge>(self.ops[i]["edge"].clone()).ok());
         let edge_v = |e: Edge| after.and_then(|p| edge_at(p, &id, e).ok());
-        set(map, "edgeAt", edge.and_then(edge_v));
+        set(map, "edgePosition", edge.and_then(edge_v));
         set(map, "start", edge_v(Edge::Start));
         set(map, "sourceIn", after.and_then(|p| source_in(p, &id)));
         set(map, "items", after.and_then(|p| members(p, &id)));

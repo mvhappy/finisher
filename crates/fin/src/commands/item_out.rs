@@ -134,7 +134,7 @@ resolved! {
         pub mode: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
-        pub edge_at: Option<Rational>,
+        pub edge_position: Option<Rational>,
     }
 
     /// `clip.delete`.
@@ -233,7 +233,7 @@ resolved! {
         pub mode: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
-        pub edge_at: Option<Rational>,
+        pub edge_position: Option<Rational>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
         pub items: Option<Vec<String>>,

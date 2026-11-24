@@ -123,7 +123,7 @@ fn keyed_trim_retry_echoes_the_committed_edge() {
         "--end",
         "+1s",
     ]);
-    assert_eq!(first["resolved"]["edgeAt"], "5", "{first}");
+    assert_eq!(first["resolved"]["edgePosition"], "5", "{first}");
     let clip = t.retried(&[
         "--idem-key",
         "clip-trim",
@@ -133,7 +133,7 @@ fn keyed_trim_retry_echoes_the_committed_edge() {
         "--end",
         "-1s",
     ]);
-    assert_eq!(clip["resolved"]["edgeAt"], "8", "{clip}");
+    assert_eq!(clip["resolved"]["edgePosition"], "8", "{clip}");
 }
 
 #[test]
@@ -196,9 +196,9 @@ fn keyed_batch_retry_echoes_the_commit() {
     );
     let lines = lines.as_str();
     let first = t.batch("batch-key", lines);
-    assert_eq!(first["resolved"][0]["resolved"]["edgeAt"], "5", "{first}");
+    assert_eq!(first["resolved"][0]["resolved"]["edgePosition"], "5", "{first}");
     assert_eq!(first["resolved"][1]["resolved"]["at"], "9", "{first}");
-    assert_eq!(first["resolved"][2]["resolved"]["edgeAt"], "10", "{first}");
+    assert_eq!(first["resolved"][2]["resolved"]["edgePosition"], "10", "{first}");
     let again = t.batch("batch-key", lines);
     assert_eq!(again["rev"], first["rev"]);
     assert_eq!(again["diff"], first["diff"]);
@@ -206,7 +206,7 @@ fn keyed_batch_retry_echoes_the_commit() {
     // Line 1's edge is not the commit's last state (line 3 rippled after it), so the commit
     // cannot tell it: null. Everything else is exactly what the first answer said.
     let mut want = first["resolved"].clone();
-    want[0]["resolved"]["edgeAt"] = Value::Null;
+    want[0]["resolved"]["edgePosition"] = Value::Null;
     assert_eq!(again["resolved"], want);
     assert_eq!(t.rev(), first["rev"]);
 }
@@ -254,7 +254,7 @@ fn rebased_trim_echoes_the_edge_it_committed() {
     ));
     std::fs::write(&gate, b"").unwrap();
     let first = ok(finish(&args, writer.wait_with_output().unwrap()));
-    assert_eq!(first["resolved"]["edgeAt"], "7", "{first}");
+    assert_eq!(first["resolved"]["edgePosition"], "7", "{first}");
     let again = ok(fin(&server.sd, &dir, &args));
     assert_eq!(again, first);
 }
@@ -387,7 +387,7 @@ fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_bran
         "+1s",
     ];
     let first = t.run(&trim);
-    assert_eq!(first["resolved"]["edgeAt"], "5", "{first}");
+    assert_eq!(first["resolved"]["edgePosition"], "5", "{first}");
     t.run(&["branch", "default", "--clear"]);
     // main reaches the commit's rev number with c1 untouched (ending at 4).
     while t.rev() != first["rev"] {

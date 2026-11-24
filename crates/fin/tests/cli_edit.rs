@@ -375,17 +375,17 @@ fn trim_echoes_resulting_edge() {
     let end = dry(&["clip", "trim", "c2", "--end", "-1s"]);
     assert_eq!(
         end["resolved"],
-        json!({ "clip": "c2", "edge": "end", "delta": "-1", "mode": "ripple", "edgeAt": "9" })
+        json!({ "clip": "c2", "edge": "end", "delta": "-1", "mode": "ripple", "edgePosition": "9" })
     );
     let start = dry(&["item", "trim", "c2", "--start", "+1s"]);
     has(
         &start["resolved"],
-        json!({ "edgeAt": "5", "items": ["c2", "c4"] }),
+        json!({ "edgePosition": "5", "items": ["c2", "c4"] }),
     );
     let img = dry(&["item", "trim", "img1", "--end", "+1s"]);
     has(
         &img["resolved"],
-        json!({ "edgeAt": "4", "mode": "overwrite" }),
+        json!({ "edgePosition": "4", "mode": "overwrite" }),
     );
 }
 

@@ -323,7 +323,7 @@ fn trim_takes_signed_deltas() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(
         run.json["resolved"],
-        json!({ "clip": "c1", "edge": "start", "delta": "1/2", "mode": "ripple", "edgeAt": "0" })
+        json!({ "clip": "c1", "edge": "start", "delta": "1/2", "mode": "ripple", "edgePosition": "0" })
     );
     let run = env.run(&["clip", "trim", "c2", "--end", "-1s"]);
     assert_eq!(run.json["resolved"]["delta"], "-1", "{}", run.stdout);
