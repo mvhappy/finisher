@@ -3,9 +3,11 @@
 // (`linked_folders`, migration 0002), never in a project. A record names one as
 // `{root: {kind: "folder", id}, path}`; this server maps the id to a folder of its own.
 //
-// - **Registered** when a client's commit consumes the probe that chose a new folder
-//   (`register`, from `vetted.ts`): the probe ledger holds the pending id until then, and an
-//   unconsumed one is dropped with its entry. Registering an id already here keeps its row.
+// - **Registered** when a commit names the pending folder a live probe chose (`register`, from
+//   `vetted.ts`, before the commit, for any principal: a folder grants nothing): the probe
+//   ledger holds the pending id until then, and an unclaimed one is dropped with its entry.
+//   Registering an id already here keeps its row. One directory is one linked folder: a second
+//   id at a registered root is refused (review of batch 2, B1).
 // - **Mapped** by the owner (`map`, `media.folder.map {id, root}`): another server's id under
 //   this server's folder, or a known id at a new folder, which relinks every asset under it
 //   at once. The id is a ULID in either case, kept lower-case; the root an existing directory
@@ -45,6 +47,9 @@ export interface PendingFolder {
   readonly id: string;
   readonly root: string;
 }
+
+/** What `register` did: wrote the row, found the id already here, or found its root held by another id. */
+export type RegisterResult = "added" | "known" | { readonly taken: string };
 
 /** Who registers or maps a folder (`Principal`'s kind and id). */
 export interface FolderActor {
@@ -99,6 +104,7 @@ export class LinkedFolders {
   readonly #list: StatementSync;
   readonly #insert: StatementSync;
   readonly #remap: StatementSync;
+  readonly #byKey: StatementSync;
   readonly #changed: () => void;
 
   /** `changed`: runs after a folder is registered or mapped (arch D40: the roots locations resolve under). */
@@ -109,6 +115,7 @@ export class LinkedFolders {
     this.#list = db.prepare(`SELECT ${COLUMNS} FROM linked_folders ORDER BY createdAt, id`);
     this.#insert = db.prepare(`INSERT INTO linked_folders (${COLUMNS}) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`);
     this.#remap = db.prepare("UPDATE linked_folders SET root = ?, rootKey = ? WHERE id = ?");
+    this.#byKey = db.prepare("SELECT id FROM linked_folders WHERE rootKey = ? ORDER BY createdAt, id LIMIT 1");
   }
 
   get(id: string): LinkedFolder | undefined {
@@ -121,9 +128,23 @@ export class LinkedFolders {
     return (this.#list.all() as unknown as LinkedFolder[]).map((r) => ({ ...r }));
   }
 
-  /** A consumed probe's pending folder: written once; an id already here keeps its row. */
-  register(f: PendingFolder, by: FolderActor): void {
-    if (this.#insert.run(f.id, f.root, folderKeyOf(f.root), this.#clock(), `${by.kind}:${by.id}`).changes > 0) this.#changed();
+  /**
+   * A pending folder a commit names: written once (`added`); an id already here keeps its row
+   * (`known`). One directory is one linked folder (relinked as a unit): a new id at a root
+   * another id holds is refused (`{taken: <that id>}`) and nothing is written.
+   */
+  register(f: PendingFolder, by: FolderActor): RegisterResult {
+    if (this.get(f.id) !== undefined) return "known";
+    const rootKey = folderKeyOf(f.root);
+    const holder = this.#byKey.get(rootKey) as { id: string } | undefined;
+    if (holder !== undefined) return { taken: holder.id };
+    return this.#add(f, by) ? "added" : "known";
+  }
+
+  #add(f: PendingFolder, by: FolderActor): boolean {
+    if (this.#insert.run(f.id, f.root, folderKeyOf(f.root), this.#clock(), `${by.kind}:${by.id}`).changes === 0) return false;
+    this.#changed();
+    return true;
   }
 
   /**
@@ -136,7 +157,9 @@ export class LinkedFolders {
       try: async () => {
         const id = folderIdOf(req.id);
         const root = await canonicalFolder(req.root);
-        if (this.get(id) === undefined) this.register({ id, root }, by);
+        // The owner's mapping of an id records already name is written even at a root another
+        // id holds: refusing it would leave those records offline here.
+        if (this.get(id) === undefined) this.#add({ id, root }, by);
         else if (this.#remap.run(root, folderKeyOf(root), id).changes > 0) this.#changed();
         return this.get(id)!;
       },

@@ -230,6 +230,17 @@ describe("linked folders (Task 7.3: media.folder.map)", () => {
     expect(folders.get(id.toLowerCase())?.root).toBe(moved);
   });
 
+  test("register_keeps_one_folder_per_directory", () => {
+    // Review of batch 2, B1: a linked folder is relinked as a unit, so one directory maps to
+    // exactly one; a second id at a registered root is refused with the id that holds it.
+    const shoot = join(base, "shoot");
+    expect(folders.register({ id: "01jf0000000000000000000011", root: shoot }, by)).toBe("added");
+    expect(folders.register({ id: "01jf0000000000000000000011", root: shoot }, by)).toBe("known");
+    expect(folders.register({ id: "01jf0000000000000000000012", root: `${shoot}/` }, by)).toEqual({ taken: "01jf0000000000000000000011" });
+    expect(folders.register({ id: "01jf0000000000000000000013", root: join(shoot, "sub") }, by)).toBe("added");
+    expect(folders.list().map((f) => f.id)).toEqual(["01jf0000000000000000000011", "01jf0000000000000000000013"]);
+  });
+
   test("refuses_what_cannot_be_a_folder", async () => {
     const f = file("x.mov");
     for (const [req, field, reason] of [
@@ -279,14 +290,28 @@ describe("consumers of a location (Task 9)", () => {
     expect(await Effect.runPromise(assetFile({ dirOf: () => "/q" }, "P", "a1", { location: { root: { kind: "project" }, path: "y.mov" } }))).toBe(join("/q", "y.mov"));
   });
 
+  test("an_unknown_root_kind_leads_nowhere", () => {
+    // Review of batch 2, item 2: only `folder` reads the linked folders; a kind this server does
+    // not know is unmapped, never a folder of the same id.
+    expect(locationPath(roots, { root: { kind: "remote", id: "01jf0000000000000000000001" }, path: "c.mov" })).toBeUndefined();
+    expect(locationPath(roots, { root: { kind: "Folder", id: "01jf0000000000000000000001" }, path: "c.mov" })).toBeUndefined();
+  });
+
+  test("a_path_the_grammar_refuses_is_an_invalid_op_not_offline", async () => {
+    // Review of batch 2, item 3: such a location is a bad record, not an unmapped root.
+    const source = { dirOf: () => "/p", rootsOf: () => roots };
+    for (const [root, path, reason] of [[{ kind: "project" }, "../x.mov", "dotComponent"], [{ kind: "folder", id: "01jf0000000000000000000001" }, "CON.mov", "reservedName"], [{ kind: "library", id: "01jd00000000000000000000zz" }, "ab:c", "colon"]] as const) {
+      const e = await Effect.runPromise(Effect.flip(assetFile(source, "P", "a1", { location: { root, path } })));
+      expect(e, path).toMatchObject({ code: "INVALID_OP", details: { asset: "a1", field: "location.path", reason } });
+    }
+  });
+
   test("hold_libraries_holds_the_named_library", async () => {
     const other = "01jd00000000000000000000bb";
     const assets = {
       a: { location: { root: { kind: "library", id: LIB }, path: "x.mov" } },
       b: { location: { root: { kind: "library", id: LIB }, path: "y.mov" } },
       c: { location: { root: { kind: "library", id: other }, path: "z.mov" } },
-      // A legacy path inside a library's folder is not matched against its root any more.
-      d: { location: { root: { kind: "legacy" }, path: "/nas/lib/old.mov" } },
       e: { location: { root: { kind: "project" }, path: "p.mov" } },
     };
     expect(libraryIdsOf(assets)).toEqual([LIB, other]);
@@ -299,6 +324,28 @@ describe("consumers of a location (Task 9)", () => {
     expect(held).toEqual([[LIB, other]]);
     p.release?.();
     expect(released).toBe(1);
+  });
+
+  test.skipIf(WIN)("hold_libraries_holds_a_library_a_legacy_path_lies_in", async () => {
+    // Review of batch 2, item 5: a schema-8 asset's path is not upcast to a library root, but
+    // its file is still in the library's folder: the library is held while the project is open.
+    const second = "01jd00000000000000000000cc";
+    const libs = { [LIB]: "/nas/lib", [second]: "/p/footage" };
+    const assets = {
+      d: { location: { root: { kind: "legacy" }, path: "/nas/lib/day 1/old.mov" } },
+      // Relative to the project folder.
+      f: { location: { root: { kind: "legacy" }, path: "footage/a.mov" } },
+      // A sibling folder that shares the root's prefix, and the root itself, hold nothing.
+      g: { location: { root: { kind: "legacy" }, path: "/nas/library/x.mov" } },
+      h: { location: { root: { kind: "legacy" }, path: "/nas/lib" } },
+    };
+    expect(libraryIdsOf(assets, libs, "/p")).toEqual([LIB, second]);
+    expect(libraryIdsOf({ g: assets.g, h: assets.h }, libs, "/p")).toEqual([]);
+    const held: string[][] = [];
+    const engine = { projectId: "P", snapshot: async () => JSON.stringify({ project: { assets } }) } as unknown as OpenProject["engine"];
+    holdLibraries({ engine, dir: "/p" } as OpenProject, (ids) => (held.push([...ids]), { release: () => undefined }), () => ({ libraries: libs, folders: {} }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(held).toEqual([[LIB, second]]);
   });
 
   test("set_roots_follows_every_change", async () => {

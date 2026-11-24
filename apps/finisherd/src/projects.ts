@@ -247,7 +247,7 @@ export function makeProjectRegistry(
       index.touch(engine.projectId, dir, name);
       engine.onEvent((json, seq) => onEngineEvent(project, json, seq));
       pushRoots(project, rootDirs);
-      if (libraryUse !== undefined) holdLibraries(project, libraryUse);
+      if (libraryUse !== undefined) holdLibraries(project, libraryUse, rootDirs);
       if (onOpened !== undefined) queueMicrotask(() => onOpened(engine.projectId));
       return project;
     };

@@ -489,6 +489,20 @@ describe("the commit gate", () => {
     expect(await assetsOf(r, projectId)).toEqual([]);
   });
 
+  test("a location whose path the grammar refuses is INVALID_OP, not ASSET_ROOT_UNMAPPED", async () => {
+    // Review of batch 2, item 3: a bad record, whatever its root (an unmapped one included).
+    const s = await setup({ engine: false });
+    const r = await gated(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const tx = await addTemplate(r, projectId, write(), "tx-1");
+    for (const [root, path, reason] of [[{ kind: "folder", id: WORK_FOLDER }, "../t.json", "dotComponent"], [{ kind: "folder", id: "01jf00000000000000000000zz" }, "a/NUL.json", "reservedName"]] as const) {
+      const bad = { ...tx, ops: [{ ...tx.ops[0], location: { root, path } }] };
+      const e = await Effect.runPromise(Effect.flip(r.commit(projectId, bad, undefined, undefined, AS_LOCAL)));
+      expect([e.code, e.details], JSON.stringify(e)).toEqual(["INVALID_OP", { asset: "$t", field: "location.path", reason }]);
+    }
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
   test("a commit with no principal (the server's own) fails closed: PATH_NOT_ALLOWED", async () => {
     const s = await setup({ engine: false });
     const r = await gated(s.checks);

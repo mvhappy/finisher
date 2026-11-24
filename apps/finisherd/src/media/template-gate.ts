@@ -20,7 +20,8 @@
 //   run: `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable); a file that is not
 //   the template the op names (another fingerprint or kind): `ASSET_CHANGED`; one that cannot be
 //   read: the probe's error; an op with no location or fingerprint to check: `INVALID_OP` (fail
-//   closed, as `agent/rules.ts` `addedPaths`); a location whose root has no folder here:
+//   closed, as `agent/rules.ts` `addedPaths`), and so is a path the grammar refuses (`INVALID_OP
+//   {asset, field: "location.path", reason}`); a location whose root has no folder here:
 //   `ASSET_ROOT_UNMAPPED {asset, root}`. None of them commits anything.
 // - Records that arrive by sync or import (committed on another machine; the store's import
 //   pass, never `commit`) are not gated: their template is checked when it is first rendered here,
@@ -38,7 +39,7 @@ import type { ChainProjects } from "../chain/resolve.ts";
 import { finError } from "../errors.ts";
 import { probeFor as chainProbe } from "../probe.ts";
 import { type Deadline, deadlineIn } from "./deadline.ts";
-import { asLocation, locationPath, type Roots } from "./roots.ts";
+import { asLocation, locationGrammarError, locationPath, type Roots } from "./roots.ts";
 import { TEMPLATE_CHECK_WAIT_MS, type TemplateChecks, templateUnchecked } from "./template-check.ts";
 
 /** Who commits: the chain's principal and its view of projects (`probeFor`'s). */
@@ -95,6 +96,8 @@ export function templateGate(deps: TemplateGateDeps): CommitGate {
         const field = location === undefined ? "location" : "fingerprint";
         return yield* Effect.fail(finError("INVALID_OP", `an asset.add of a template names no ${field}`, { asset: add.id, field }, "add the template with fin asset add, which names its file and fingerprint"));
       }
+      const bad = locationGrammarError(location, add.id);
+      if (bad !== undefined) return yield* Effect.fail(bad);
       // The commit's one deadline spent by the templates before: no probe or check of this one.
       if (deadline.leftMs() === 0) return yield* Effect.fail(templateUnchecked(add.fingerprint, "timeout", undefined, add.id));
       const stage = deps.checks.stagePath();

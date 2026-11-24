@@ -18,7 +18,8 @@
 //   fin-node's `media/roots.rs` is what reads originals. `legacy` is schema 8's string from the
 //   project folder; an unmapped root, or a path the grammar refuses, leads nowhere.
 // - **`locationPathProblem`**: a twin of `fin-core`'s `check_location_path` (the relative path
-//   grammar), with its reasons in its order, so a choice is never one the op would refuse.
+//   grammar, Windows' names included), with its reasons in its order, so a choice is never one
+//   the op would refuse; both read `crates/fin-core/src/model/asset_location_vectors.json`.
 // - **`liveSources`**, before the choice: each root as the filesystem spells it now. A registry
 //   keeps the spelling a root had when it was added, and a volume that ignores case (or
 //   normalisation) may spell it otherwise after a rename (second review of batch 2, blocker 2).
@@ -98,8 +99,22 @@ export function locationPath(roots: Roots, loc: unknown): string | undefined {
   if (l === undefined) return undefined;
   if (l.root.kind === "legacy") return l.path === "" ? undefined : isAbsolute(l.path) ? l.path : join(roots.project, l.path);
   if (locationPathProblem(l.path) !== undefined) return undefined;
-  const dir = l.root.kind === "project" ? roots.project : own(l.root.kind === "library" ? roots.libraries : roots.folders, (l.root as { id?: unknown }).id);
+  const id = (l.root as { id?: unknown }).id;
+  const kind: string = l.root.kind;
+  // A kind this server does not know is unmapped, never read as a folder (review of batch 2).
+  const dir = kind === "project" ? roots.project : kind === "library" ? own(roots.libraries, id) : kind === "folder" ? own(roots.folders, id) : undefined;
   return dir === undefined ? undefined : join(dir, l.path);
+}
+
+/**
+ * `INVALID_OP {asset?, field: "location.path", reason}` when `loc` is a location (not `legacy`)
+ * whose path the grammar refuses: a bad record, never an unmapped root (`fin-core`'s check).
+ */
+export function locationGrammarError(loc: unknown, asset?: string): FinError | undefined {
+  const l = asLocation(loc);
+  const reason = l === undefined || l.root.kind === "legacy" ? undefined : locationPathProblem(l.path);
+  if (reason === undefined) return undefined;
+  return finError("INVALID_OP", `invalid asset location: location.path (${reason})`, { ...(asset === undefined ? {} : { asset }), field: "location.path", reason }, "add the file again: its probe names a location the grammar accepts");
 }
 
 /** The file of an asset's model JSON `a` under `roots` (its `location`), `undefined` when it leads nowhere or `roots` is unknown. */
@@ -121,12 +136,16 @@ export function rootsOfProject(r: RootsSource, projectId: string): Roots | undef
 
 /**
  * The file of asset `asset` (its model JSON `a`) of `projectId`, or `ORIGINALS_MISSING {asset,
- * reason: "unmapped", root}` when its location leads to no folder here (arch D40).
+ * reason: "unmapped", root}` when its location leads to no folder here (arch D40); a path the
+ * grammar refuses is `INVALID_OP` (`locationGrammarError`).
  */
 export function assetFile(r: RootsSource, projectId: string, asset: string, a: unknown): Effect.Effect<string, FinError> {
   const path = assetPath(a, rootsOfProject(r, projectId));
   if (path !== undefined) return Effect.succeed(path);
-  const root = asLocation((a as { location?: unknown } | null)?.location)?.root ?? null;
+  const location = (a as { location?: unknown } | null)?.location;
+  const bad = locationGrammarError(location, asset);
+  if (bad !== undefined) return Effect.fail(bad);
+  const root = asLocation(location)?.root ?? null;
   return Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is offline: its folder is not mapped on this server`, { asset, reason: "unmapped", root }, "map the library or linked folder on this server under the same id, or relink the asset"));
 }
 
@@ -150,7 +169,16 @@ export function locationPathProblem(path: string): string | undefined {
   const parts = path.split("/");
   if (parts.some((c) => c === "")) return "emptyComponent";
   if (parts.some((c) => c === "." || c === "..")) return "dotComponent";
+  if (path.includes(":")) return "colon";
+  if (parts.some((c) => c.endsWith(".") || c.endsWith(" "))) return "trailingDotOrSpace";
+  if (parts.some(isReservedName)) return "reservedName";
   return undefined;
+}
+
+/** `fin-core`'s `is_reserved_name`: a Windows device name in any ASCII case, before its first `.` and any trailing spaces. */
+function isReservedName(component: string): boolean {
+  const name = (component.split(".")[0] ?? "").replace(/ +$/, "").replace(/[a-z]/g, (c) => c.toUpperCase());
+  return /^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])$/.test(name);
 }
 
 const WIN = process.platform === "win32";
@@ -231,7 +259,7 @@ export function chooseRoot(file: string, s: RootSources, mint: () => string = ul
   const name = basename(file);
   const problem = locationPathProblem(name);
   if (problem !== undefined) {
-    throw finError("INVALID_REQUEST", `path: the file's name cannot be stored (${problem})`, { field: "path", reason: problem }, "Rename the file without control characters, a backslash or an unpaired surrogate.");
+    throw finError("INVALID_REQUEST", `path: the file's name cannot be stored (${problem})`, { field: "path", reason: problem }, "Rename the file: no control character, backslash, `:` or unpaired surrogate, no `.` or space at the end, and no Windows device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9).");
   }
   const pending = { id: mint(), root: dirname(file) };
   return { kind: "folder", id: pending.id, path: name, pending };

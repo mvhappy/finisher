@@ -1,10 +1,11 @@
 // One project the registry has open (`projects.ts`), the libraries it holds in use and where its
 // asset locations lead (arch D40).
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import type { Engine } from "@finisher/fin-node";
 import type { Semaphore } from "effect";
 import { projectIdIn } from "./chain/resolve.ts";
-import { asLocation, projectRoots, type RootDirs, type Roots } from "./media/roots.ts";
+import { asLocation, mayHold, projectRoots, type RootDirs, type Roots } from "./media/roots.ts";
 
 /** One open project: its engine and a commit lock. */
 export interface OpenProject {
@@ -51,27 +52,39 @@ export function pushRoots(p: Pick<OpenProject, "engine" | "dir">, dirs: (() => R
   void p.engine.setRoots(JSON.stringify(rootsFor(p.dir, dirs))).catch(() => undefined);
 }
 
-/** The ids of the libraries the locations of `assets` (a model's `assets`) name, once each. */
-export function libraryIdsOf(assets: unknown): string[] {
+/**
+ * The ids of the libraries the locations of `assets` (a model's `assets`) name, once each, and,
+ * given the server's `libraries` (id to root) and the project folder `dir`, of each library a
+ * `legacy` path (schema 8's, from `dir`) lies strictly below (`mayHold`: over-inclusive in case
+ * and normalisation, which only holds a library longer).
+ */
+export function libraryIdsOf(assets: unknown, libraries: Readonly<Record<string, string>> = {}, dir?: string): string[] {
   const ids = new Set<string>();
+  const roots = Object.entries(libraries);
   for (const a of Object.values(typeof assets === "object" && assets !== null ? assets : {})) {
-    const root = asLocation((a as { location?: unknown } | null)?.location)?.root;
-    if (root?.kind === "library") ids.add(root.id);
+    const loc = asLocation((a as { location?: unknown } | null)?.location);
+    if (loc?.root.kind === "library") ids.add(loc.root.id);
+    else if (loc?.root.kind === "legacy" && loc.path !== "" && dir !== undefined) {
+      const abs = resolve(dir, loc.path);
+      for (const [id, root] of roots) if (mayHold(root, abs)) ids.add(id);
+    }
   }
   return [...ids];
 }
 
 /**
  * Holds the libraries the project's assets (on `main`, at open) live in, until it closes: the
- * ids their locations name (arch D40), never a path matched against a library's root.
+ * ids their locations name (arch D40), and those a `legacy` path lies in (`libraryIdsOf`).
  */
 export function holdLibraries(
   p: OpenProject,
   use: (libraryIds: ReadonlyArray<string>, projectId: string) => { release(): void },
+  dirs?: () => RootDirs,
 ): void {
   void p.engine.snapshot(MAIN).then(
     (json) => {
-      const held = use(libraryIdsOf((JSON.parse(json) as { project?: { assets?: unknown } }).project?.assets), p.engine.projectId);
+      const assets = (JSON.parse(json) as { project?: { assets?: unknown } }).project?.assets;
+      const held = use(libraryIdsOf(assets, dirs?.().libraries, p.dir), p.engine.projectId);
       if (p.release === undefined) p.release = () => held.release();
       else held.release();
     },

@@ -19,26 +19,21 @@ fn refusal(path: &str) -> (String, Value) {
     (e.code.to_string(), e.details)
 }
 
+/// The table finisherd's twin (`locationPathProblem`) reads too.
+fn vectors() -> Value {
+    serde_json::from_str(include_str!("asset_location_vectors.json")).expect("the vector table")
+}
+
 #[test]
 fn the_grammar_accepts_plain_relative_paths() {
     let longest = format!("{}/{}", "a".repeat(2047), "b".repeat(2048));
     assert_eq!(longest.len(), MAX_LOCATION_PATH_BYTES);
-    for p in [
-        "a",
-        "clip.mp4",
-        "shoot/day 1/A001.mov",
-        ".hidden/..x/x..",
-        "...",
-        // Not normalised: either form names its own bytes.
-        "Café/e\u{301}té.wav",
-        "Cafe\u{301}/été.wav",
-        "日本語/写真.png",
-        "emoji 🎬.mp4",
-        // A colon past the first component, or not after one letter, is a name.
-        "a/C:b",
-        "ab:c",
-        longest.as_str(),
-    ] {
+    check_location_path(&longest).unwrap();
+    let v = vectors();
+    let accept = v["accept"].as_array().expect("accept");
+    assert!(!accept.is_empty());
+    for p in accept {
+        let p = p.as_str().expect("a path");
         check_location_path(p).unwrap_or_else(|e| panic!("{p:?}: {e:?}"));
     }
 }
@@ -48,38 +43,22 @@ fn the_grammar_refuses_each_violation() {
     let too_long = "a".repeat(MAX_LOCATION_PATH_BYTES + 1);
     // Multi-byte: 4097 bytes in 2049 characters.
     let too_long_utf8 = format!("{}é", "a".repeat(MAX_LOCATION_PATH_BYTES - 1));
-    let table: &[(&str, &str)] = &[
-        ("", "empty"),
-        (&too_long, "tooLong"),
-        (&too_long_utf8, "tooLong"),
-        ("/abs/clip.mp4", "absolute"),
-        ("/", "absolute"),
-        ("a//b", "emptyComponent"),
-        ("a/", "emptyComponent"),
-        (".", "dotComponent"),
-        ("./a", "dotComponent"),
-        ("a/./b", "dotComponent"),
-        ("..", "dotComponent"),
-        ("../a", "dotComponent"),
-        ("a/../b", "dotComponent"),
-        ("a/..", "dotComponent"),
-        ("a\\b", "backslash"),
-        ("a\0b", "control"),
-        ("a\nb", "control"),
-        ("a\tb", "control"),
-        ("a\u{7f}b", "control"),
-        ("a\u{85}b", "control"),
-        // Windows forms.
-        ("C:/media/a.mp4", "drivePrefix"),
-        ("c:a.mp4", "drivePrefix"),
-        ("C:", "drivePrefix"),
-        ("x:/y", "drivePrefix"),
-        ("C:\\media\\a.mp4", "backslash"),
-        ("\\\\server\\share\\a.mp4", "backslash"),
-        ("//server/share/a.mp4", "absolute"),
-        ("\\\\?\\C:\\a.mp4", "backslash"),
+    let v = vectors();
+    let mut table: Vec<(String, String)> = vec![
+        (too_long, "tooLong".into()),
+        (too_long_utf8, "tooLong".into()),
     ];
-    for &(path, reason) in table {
+    for r in v["refuse"].as_array().expect("refuse") {
+        table.push((
+            r["path"].as_str().expect("path").into(),
+            r["reason"].as_str().expect("reason").into(),
+        ));
+    }
+    // The reasons of the Windows names (owner review of batch 2): each is in the table.
+    for reason in ["colon", "trailingDotOrSpace", "reservedName"] {
+        assert!(table.iter().any(|(_, r)| r == reason), "{reason}");
+    }
+    for (path, reason) in &table {
         let (code, details) = refusal(path);
         assert_eq!(code, "INVALID_OP", "{path:?}");
         assert_eq!(
