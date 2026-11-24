@@ -32,6 +32,8 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use fin_audio::Stereo;
@@ -112,6 +114,10 @@ pub enum VerifyUnit {
 /// Cancel and progress while the file is hashed and the audio decoded.
 pub trait VerifyCtl {
     fn cancelled(&mut self) -> bool;
+    /// The job's cancel for the decoder (`FrameReader::set_cancel`, #555); none by default.
+    fn decoder_cancel(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
     /// `done` of `total` (`unit`).
     fn progress(&mut self, unit: VerifyUnit, done: u64, total: u64);
 }
@@ -170,6 +176,9 @@ pub fn verify(
     let mut warnings = Vec::new();
     let mut reader = FrameReader::open(open()?, &Limits::default(), probe)
         .map_err(|x| unreadable("decode", &x))?;
+    if let Some(cancel) = ctl.decoder_cancel() {
+        reader.set_cancel(cancel);
+    }
     let mut quality = |n: u64, sent: &Nv12Frame| -> Result<FrameQuality, CoreError> {
         let f = reader
             .frame(usize::try_from(n).unwrap_or(usize::MAX))

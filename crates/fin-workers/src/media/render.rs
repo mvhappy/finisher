@@ -96,6 +96,10 @@ impl VerifyCtl for VerifyJob<'_, '_> {
         self.0.cancelled().is_some()
     }
 
+    fn decoder_cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        Some(self.0.cancel_token().cancel_flag())
+    }
+
     fn progress(&mut self, unit: VerifyUnit, done: u64, total: u64) {
         let unit = match unit {
             VerifyUnit::Bytes => ProgressUnit::Bytes,
