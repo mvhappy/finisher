@@ -38,7 +38,9 @@ export const RULES: RulesFor<typeof RPCS> = {
   "history.cherryPick": { scopes: ["project.write"], resolve: BRANCH, writes: ["into"] },
   "history.revert": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
   "history.log": { scopes: ["project.read"], resolve: BRANCH },
-  "branch.seen": { scopes: ["project.read"], resolve: BRANCH }, "branch.seen.ack": { scopes: ["project.read"], resolve: BRANCH }, // arch D41 (#303)
+  // Arch D41 (#303): the read cursors.
+  "branch.seen": { scopes: ["project.read"], resolve: BRANCH },
+  "branch.seen.ack": { scopes: ["project.read"], resolve: BRANCH },
 };
 
 export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];

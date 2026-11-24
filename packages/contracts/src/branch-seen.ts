@@ -1,5 +1,5 @@
-// `branch.seen` and `branch.seen.ack` (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 4),
-// spread into `FinRpcs` (`rpc.ts`) so that file stays small. Their rules are in `scopes.ts`.
+// The schemas of `branch.seen` and `branch.seen.ack` (arch D41, #303; plan
+// `2026-11-23-arch-seen-rev.md` Task 4). The RPCs and their rules are in `rpc/history.ts`.
 //
 // The server keeps a read cursor for each `agent` and `mcp` author per project and branch id: the
 // rev the author last read there, and the generation it was read at. `fin` asks `branch.seen`
