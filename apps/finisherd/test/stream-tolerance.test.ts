@@ -1,6 +1,6 @@
 // Stream readers skip union and enum members they do not know (arch D39, #299): a newer server
 // may send them on any stream, and an older reader must keep working.
-import { AgentSessionPromptPayload, FinRpcs, type Node, type PendingView, type WatchItem } from "@finisher/contracts";
+import { AgentSessionPromptPayload, ContentBlockOut, FinRpcs, type Node, type PendingView, type WatchItem } from "@finisher/contracts";
 import { Schema } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { describe, expect, test } from "vitest";
@@ -47,10 +47,16 @@ describe("agent.watch's items (#322, D39)", () => {
   const success = FinRpcs.requests.get("agent.watch")!.successSchema;
   const decode = Schema.decodeUnknownSync((RpcSchema.isStreamSchema(success) ? success.success : success) as Schema.Codec<unknown, unknown, never, never>);
 
-  test("agent_watch_keeps_unknown_content_blocks_and_item_types", () => {
-    const blocks = [{ type: "text", text: "hi" }, { type: "video", uri: "x", seconds: 3 }];
-    const added = { type: "nodeAdded", node: { id: "n", runId: "r", sessionId: "s", seq: 1, kind: "userMessage", payload: { text: "hi", attachments: blocks }, createdAt: 1 } };
-    expect(decode(added)).toEqual(added);
+  test("a result's content block of an unknown type is kept whole (ContentBlockOut)", () => {
+    // Node payloads are `Unknown` today, so no result schema closes content blocks yet: this is
+    // the schema a client reads a block with.
+    const block = Schema.decodeUnknownSync(ContentBlockOut);
+    expect(block({ type: "video", uri: "x", seconds: 3 })).toEqual({ type: "video", uri: "x", seconds: 3 });
+    expect(block({ type: "text", text: "hi" })).toEqual({ type: "text", text: "hi" });
+    expect(() => block({ type: "image", data: "x" })).toThrow();
+  });
+
+  test("agent_watch_keeps_unknown_item_types", () => {
     const newer = { type: "presenceChanged", who: { kind: "person", id: "u" } };
     expect(decode(newer)).toEqual(newer);
     expect(itemLine(decode(newer) as WatchItem)).toBeUndefined();
