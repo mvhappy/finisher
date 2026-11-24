@@ -83,3 +83,29 @@ fn a_plugin_commands_args_is_an_object() {
         assert!(check("plugin.commands", &doc).is_err(), "{not_an_object}");
     }
 }
+
+fn ls(days: Value) -> Value {
+    json!({
+        "plugins": [],
+        "warnings": [{
+            "code": "REGISTRY_STALE", "plugin": "@acme/x", "registry": "local", "days": days,
+            "fix": "f",
+        }],
+    })
+}
+
+#[test]
+fn a_stale_warnings_days_fits_its_source() {
+    // A registry's `staleDays` is a u16 (fin-registry's `RegistryStatus`), and `plugin.list`'s
+    // `registryStaleDays` is that value.
+    assert_eq!(check("plugin.ls", &ls(json!(u16::MAX))), Ok(()));
+    assert!(check("plugin.ls", &ls(json!(u32::from(u16::MAX) + 1))).is_err());
+    let schema = schema_of_output(find("plugin.ls").unwrap());
+    let defs = &schema["$defs"];
+    assert_eq!(
+        defs["StaleWarning"]["properties"]["days"]["maximum"], 65535,
+        "{schema}"
+    );
+    let row = &defs["InstalledRow"]["properties"]["registryStaleDays"];
+    assert!(row.to_string().contains("65535"), "{row}");
+}

@@ -30108,7 +30108,8 @@
             "registryStaleDays": {
               "default": null,
               "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
-              "format": "uint32",
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",
@@ -30255,7 +30256,8 @@
             "registryStaleDays": {
               "default": null,
               "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
-              "format": "uint32",
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",
@@ -30414,7 +30416,8 @@
             "registryStaleDays": {
               "default": null,
               "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
-              "format": "uint32",
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",
@@ -30762,7 +30765,8 @@
             "registryStaleDays": {
               "default": null,
               "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
-              "format": "uint32",
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",
@@ -30986,7 +30990,8 @@
             "registryStaleDays": {
               "default": null,
               "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
-              "format": "uint32",
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",
@@ -31073,7 +31078,9 @@
               "type": "string"
             },
             "days": {
-              "format": "uint64",
+              "description": "The plugin's `registryStaleDays`.",
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": "integer"
             },
@@ -31460,7 +31467,8 @@
             "registryStaleDays": {
               "default": null,
               "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
-              "format": "uint32",
+              "format": "uint16",
+              "maximum": 65535,
               "minimum": 0,
               "type": [
                 "integer",

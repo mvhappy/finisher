@@ -165,7 +165,7 @@ pub struct InstalledRow {
     pub installed_at: u64,
     /// Whole days its registry's metadata is past its expiry; absent while fresh.
     #[serde(default)]
-    pub registry_stale_days: Option<u32>,
+    pub registry_stale_days: Option<u16>,
     /// Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).
     #[serde(default)]
     pub problem: Option<String>,
@@ -249,7 +249,8 @@ pub struct StaleWarning {
     pub plugin: String,
     #[serde(default)]
     pub registry: Option<String>,
-    pub days: u64,
+    /// The plugin's `registryStaleDays`.
+    pub days: u16,
     pub fix: String,
 }
 
