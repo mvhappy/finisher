@@ -18,6 +18,7 @@
 
 use std::io::Cursor;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use fin_codecs::{
@@ -117,6 +118,8 @@ pub(crate) struct Machine<'a> {
     pub encoder: Arc<dyn EncoderBackend>,
     pub codec: VideoCodec,
     pub decoders: &'a ProbeResult,
+    /// The job's cancel for the read-back decoder (#555).
+    pub cancel: Arc<AtomicBool>,
 }
 
 impl Machine<'_> {
@@ -163,8 +166,8 @@ impl Coder for Machine<'_> {
         let keyframes = packets.iter().map(|p| p.keyframe).collect();
         let bytes = packets.iter().map(|p| p.data.len() as u64).sum();
         let mp4 = mux(config, spec, &packets).map_err(enc)?;
-        let decoded =
-            read_back(&mp4, self.decoders, packets.len()).map_err(|e| TripError::Decode(e.code))?;
+        let decoded = read_back(&mp4, self.decoders, &self.cancel, packets.len())
+            .map_err(|e| TripError::Decode(e.code))?;
         Ok(Trip {
             decoded,
             keyframes,
@@ -223,8 +226,14 @@ fn mux(config: CodecConfig, spec: &Spec, packets: &[EncodedPacket]) -> Result<Ve
 }
 
 /// The first `count` pictures of `mp4`, decoded by `decoders`, as tight NV12.
-fn read_back(mp4: &[u8], decoders: &ProbeResult, count: usize) -> Result<Vec<Nv12>, CoreError> {
+fn read_back(
+    mp4: &[u8],
+    decoders: &ProbeResult,
+    cancel: &Arc<AtomicBool>,
+    count: usize,
+) -> Result<Vec<Nv12>, CoreError> {
     let mut r = FrameReader::open(Cursor::new(mp4.to_vec()), &Limits::default(), decoders)?;
+    r.set_cancel(Arc::clone(cancel));
     let n = r.table().len().min(count);
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
@@ -451,6 +460,7 @@ pub(crate) fn checks(
             encoder,
             codec: row.codec,
             decoders: &warm.backends,
+            cancel: warm.sources.cancel(),
         };
         checks.push(check(row, &coder, &Spec::T5));
     }

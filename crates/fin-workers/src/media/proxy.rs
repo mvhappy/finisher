@@ -153,6 +153,7 @@ fn make(
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )?;
+    reader.set_cancel(warm.sources.cancel());
     let decoder = reader.backend().0;
     let decoder_class = backend(decoder)
         .map(|b| b.class)

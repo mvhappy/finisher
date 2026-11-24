@@ -122,6 +122,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         WORKER_MAX_PIXELS,
     )
     .and_then(|mut reader| {
+        reader.set_cancel(ctx.cancel_token().cancel_flag());
         let name = reader.backend().0;
         let frame = reader.frame(0)?;
         Ok((name, frame.hw, frame.size, frame.format))

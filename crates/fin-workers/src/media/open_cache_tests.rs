@@ -1,9 +1,15 @@
 use super::*;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
+use fin_codecs::testing::fake::{DecodeBehaviour, FakeDecoderBackend};
+use fin_codecs::{DecoderBackend, EncoderBackend};
 use fin_core::AssetKind;
+use fin_core::CoreError;
+use fin_media::VideoCodec;
 use fin_media::jobs::{BoundFile, InputName};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 struct Clip {
     _dir: tempfile::TempDir,
@@ -178,4 +184,105 @@ fn the_worker_refuses_pictures_over_its_pixel_limit() {
     )
     .unwrap();
     assert_eq!(reader.frame(0).unwrap_err().code, "DECODE_FAILED");
+}
+
+/// Caps whose only decoder is a fake hardware one in a session (the decoder that reads a
+/// job's cancel, #555).
+fn session_caps(b: DecodeBehaviour) -> ProbeResult {
+    let hw = FakeDecoderBackend::new("d3d11va", true, &[VideoCodec::Av1])
+        .behaving(b)
+        .arc();
+    ProbeResult::new(
+        vec![hw as Arc<dyn DecoderBackend>],
+        Vec::<Arc<dyn EncoderBackend>>::new(),
+    )
+}
+
+/// Frame `i` of the entry for `o`, opened from `caps` when it is not open.
+fn frame_of(
+    cache: &mut OpenCache,
+    o: &FileInput,
+    caps: &ProbeResult,
+    i: usize,
+) -> (Got, Result<(), CoreError>) {
+    let (entry, got) = cache.get(&asset(), o, caps);
+    let Entry::Open(open) = entry else {
+        panic!("not open")
+    };
+    (got, open.reader.frame(i).map(|_| ()))
+}
+
+fn flag() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(false))
+}
+
+/// #555: a reader kept from an earlier job decodes under the job that checks it out: a stale
+/// job's flag set later does not end it, the running job's does.
+#[test]
+fn a_reused_reader_carries_the_running_jobs_cancel() {
+    let c = clip(32);
+    let o = facts(&c.path);
+    let caps = session_caps(DecodeBehaviour::Correct);
+    let mut cache = OpenCache::default();
+    let first = flag();
+    cache.set_cancel(first.clone());
+    assert_eq!(frame_of(&mut cache, &o, &caps, 0).0, Got::Opened);
+    cache.end_job();
+    let second = flag();
+    cache.set_cancel(second.clone());
+    first.store(true, Ordering::SeqCst);
+    let (got, r) = frame_of(&mut cache, &o, &caps, 1);
+    assert_eq!(got, Got::Reused);
+    r.expect("the earlier job's cancel is not this job's");
+    second.store(true, Ordering::SeqCst);
+    let e = frame_of(&mut cache, &o, &caps, 30).1.unwrap_err();
+    assert_eq!(e.code, "JOB_CANCELLED", "{e:?}");
+}
+
+/// #555: a cancel latches a hardware session dead, so a job that ended cancelled leaves no
+/// reader behind: the next job of the same warm worker opens the source again and decodes.
+#[test]
+fn after_a_cancelled_job_the_next_job_decodes() {
+    let c = clip(32);
+    let o = facts(&c.path);
+    let caps = session_caps(DecodeBehaviour::Correct);
+    let mut cache = OpenCache::default();
+    let first = flag();
+    cache.set_cancel(first.clone());
+    frame_of(&mut cache, &o, &caps, 0).1.unwrap();
+    first.store(true, Ordering::SeqCst);
+    let e = frame_of(&mut cache, &o, &caps, 30).1.unwrap_err();
+    assert_eq!(e.code, "JOB_CANCELLED", "{e:?}");
+    cache.end_job();
+    cache.set_cancel(flag());
+    let (got, r) = frame_of(&mut cache, &o, &caps, 30);
+    assert_eq!(got, Got::Opened, "the cancelled job's reader is gone");
+    r.expect("the next job decodes");
+}
+
+/// #555 (spec §13.5): a job's cancel ends a wait on a stuck hardware decoder within 2 s, through
+/// the job's own token (`CancelToken::cancel_flag`), not the session's `DECODER_HUNG` deadline.
+#[test]
+fn a_cancel_ends_a_stuck_decoder_within_2s() {
+    let c = clip(8);
+    let o = facts(&c.path);
+    let caps = session_caps(DecodeBehaviour::Hang);
+    let token = fin_jobs::worker::CancelToken::new();
+    let mut cache = OpenCache::default();
+    cache.set_cancel(token.cancel_flag());
+    let t = token.clone();
+    let setter = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        t.cancel(fin_jobs::CancelReason::Cancel);
+        Instant::now()
+    });
+    let e = frame_of(&mut cache, &o, &caps, 0).1.unwrap_err();
+    let took = setter.join().unwrap().elapsed();
+    assert_eq!(e.code, "JOB_CANCELLED", "{e:?}");
+    assert!(
+        took < Duration::from_secs(2),
+        "answered {took:?} after the cancel"
+    );
+    cache.end_job();
+    assert!(cache.entries.is_empty(), "the dead session is not kept");
 }

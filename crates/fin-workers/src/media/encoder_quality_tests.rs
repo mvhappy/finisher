@@ -255,6 +255,7 @@ fn qualify_runs_through_open_encoder() {
         encoder,
         codec: VideoCodec::Av1,
         decoders: &caps,
+        cancel: Default::default(),
     };
     let svt = row("svt-av1", VendorClass::Software, VideoCodec::Av1, false);
     let c = check(&svt, &coder, &SMALL);
@@ -395,6 +396,7 @@ fn a_software_session_is_no_hardware_verdict() {
         encoder: vt.clone(),
         codec: VideoCodec::H264,
         decoders: &decoders,
+        cancel: Default::default(),
     };
     let r = row("videotoolbox", VendorClass::Os, VideoCodec::H264, true);
     let c = check(&r, &coder, &SMALL);
@@ -420,6 +422,7 @@ fn a_session_of_unknown_mode_is_no_hardware_verdict() {
         encoder: silent,
         codec: VideoCodec::H264,
         decoders: &decoders,
+        cancel: Default::default(),
     };
     let c = check(&r, &coder, &SMALL);
     assert_eq!(c.failure, Some(QualifyFailure::Encode));

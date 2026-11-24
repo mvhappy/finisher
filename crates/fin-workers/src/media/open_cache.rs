@@ -19,8 +19,15 @@
 //!
 //! Originals open by name through the job's [`Inputs`] (`bound.rs`, #327): `fin-library`'s
 //! no-follow opener, refused when the file's size, mtime or id differ from the binding's.
+//!
+//! **Cancel** (#555): every reader handed out carries the running job's cancel flag, and a job
+//! that ended cancelled closes every entry ([`OpenCache::end_job`]): a cancel latches a hardware
+//! decoder's session dead. The open itself runs before the flag is set, bounded by the decoder
+//! session's open deadline.
 
 use std::fs::File;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fin_codecs::{DecodeThreads, FrameReader, ProbeResult};
 use fin_compositor::LayerIssue;
@@ -134,6 +141,8 @@ pub struct OpenCache {
     /// The running job's inputs (`MediaFamily::run` clears them before each job, so a job never
     /// reaches another's by name).
     inputs: Inputs,
+    /// The running job's cancel (#555); a fresh, unset flag until a job sets its own.
+    cancel: Arc<AtomicBool>,
 }
 
 /// What [`OpenCache::get`] did.
@@ -154,6 +163,34 @@ impl OpenCache {
     /// The running job's inputs.
     pub fn inputs(&self) -> &Inputs {
         &self.inputs
+    }
+
+    /// The running job's cancel from now on (`CancelToken::cancel_flag`, set by
+    /// `MediaFamily::run` before each job like [`set_inputs`](Self::set_inputs)): every reader
+    /// [`get`](Self::get) or [`get_proxy`](Self::get_proxy) hands out, kept or new, carries it, so
+    /// a kept reader never holds an earlier job's.
+    pub fn set_cancel(&mut self, flag: Arc<AtomicBool>) {
+        self.cancel = flag;
+    }
+
+    /// The running job's cancel, for the readers a job opens outside the cache.
+    pub fn cancel(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+
+    /// After each job: a job that ended cancelled closes every entry, as a cancel latches a
+    /// hardware decoder's session dead and the next job must not inherit it.
+    pub fn end_job(&mut self) {
+        if self.cancel.load(Ordering::SeqCst) {
+            self.close_all();
+        }
+    }
+
+    /// Gives the most recently used entry's reader the running job's cancel.
+    fn arm_last(&mut self) {
+        if let Some((_, Entry::Open(o))) = self.entries.last_mut() {
+            o.reader.set_cancel(Arc::clone(&self.cancel));
+        }
     }
 
     /// Moves the entry `key` to the most recently used end when it is there and `valid`, drops
@@ -202,6 +239,7 @@ impl OpenCache {
             let entry = open(&asset.asset, o, caps);
             self.push(key, entry);
         }
+        self.arm_last();
         self.enforce_budget(FRAME_BUDGET);
         let (_, entry) = self.entries.last_mut().expect("just pushed");
         (entry, got)
@@ -242,6 +280,7 @@ impl OpenCache {
                 })),
             );
         }
+        self.arm_last();
         self.enforce_budget(FRAME_BUDGET);
         Ok(if reused { Got::Reused } else { Got::Opened })
     }
