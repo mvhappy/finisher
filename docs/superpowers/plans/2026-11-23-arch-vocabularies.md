@@ -340,6 +340,8 @@ Shared by Tasks 3–6 and never edited in parallel: `ops/{defs,defs_items,dispat
 
 ## Owner questions
 
+**Decided (owner, 2026-11-24; #314, #315):** the forward-compatibility scope rule. Schema 9's promise covers only the pack kinds of effects (plugins Decision 30) and of D47's transitions and generators, with their params. D47's masks (Task 6) and analysis artifact kinds are left out on purpose: the mask list is not in 9, and artifact kinds are not model state. For those pack kinds a client gets the policy refusal (`INVALID_OP {reason: notYet}` until 8H), replay and internal applies check structural bounds only, and a merge or pick of a newer record maps `notYet` to `NEWER_FORMAT {class: additive}`. Every other model rule (built-in transition track fit, audio and mask domains, sourced params) changes only by a schema step. Manifests mint bare kinds as `[a-z][A-Za-z0-9]{0,63}`; readers decode the wider grammar (plugins §10.4).
+
 **Decided (owner, 2026-11-23; D1 questions 1, 20, 21):** 1 (pack shader oracle). Option 2: a software-adapter GPU render (lavapipe or WARP) is the oracle for pack effects, transitions and generators at the T1/T5 tolerances; media decisions row 14 is amended when Task 7 lands. 2 (generator editing). Option 1: full editing, the structural member reserved in the 8 → 9 step (Task 3); with D1 question 1 the open transition kind and params (Task 5) ride the same step.
 
 1. **The oracle for pack shaders** (carried from #315; now also covers pack transitions and generators). Pack effects have no CPU reference twin, while T1 and T5 compare against the CPU reference (media decisions row 14) and plugins-first-class §4.1 promises cross-machine rendering within the media tolerances.
