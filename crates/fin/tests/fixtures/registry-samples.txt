@@ -68,6 +68,8 @@ bin remove b2
 asset move a1 --bin b1
 asset remove a1
 asset reprobe a1 --deep
+asset hash a1 --wait
+asset relink a1
 param set c1 opacity 50%
 keyframe set c1 opacity --at 1s 0.5 --interp easeOut
 keyframe remove c1 opacity --at 1s

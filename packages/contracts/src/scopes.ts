@@ -313,6 +313,10 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
     writes: ["branch"],
     escalate: (p) => (p.deep === true ? (["jobs.submit"] as const) : []),
   },
+  // Arch D40 (plan arch-schema9 Tasks 11 and 15): the server hashes or re-roots an asset's file
+  // and commits the result as its own system author (no write guard of the caller's).
+  "asset.hash": { scopes: ["project.write"], resolve: BRANCH },
+  "asset.relink": { scopes: ["project.write"], resolve: BRANCH },
   // The job engine (5C-2, spec §6.7). None writes through the store's guard (no `writes`); none of
   // the job scopes is human-only, but a kind's own scopes join `jobs.submit` and may be (then the
   // confirmation applies by default). Ownership and reach are the handler's (`jobs/access.ts`).

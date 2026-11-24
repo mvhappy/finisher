@@ -206,6 +206,10 @@ try {
   // Media (plan 6A Task 13): a look past the end of the (empty) timeline, refused before any job.
   // A rendered look names the GPU it ran on, so it has no fixture.
   await unary("media-look-range", "media.look", { at: ["99"] }, "INVALID_RANGE");
+  // Arch D40 (plan arch-schema9 Tasks 11 and 15): `fin asset relink` of an asset that is not
+  // `legacy` changes nothing; `fin asset hash` of an asset the branch does not hold.
+  await unary("asset-relink", "asset.relink", { branch: "main", asset: id("a1") });
+  await unary("asset-hash-unknown", "asset.hash", { branch: "main", asset: "a99" }, "ASSET_NOT_FOUND");
   const server_ = async (name: string, tag: string, payload: Record<string, unknown>, code?: string) =>
     scenario(name, async (c) => {
       const exit = await c.call(tag, payload);

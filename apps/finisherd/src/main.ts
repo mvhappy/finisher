@@ -58,7 +58,7 @@ import { CatalogsTag, layerCatalogs } from "./library/catalog/client.ts";
 import { LibraryServiceTag, libraryWiring } from "./library/layer.ts";
 import { makeMediaCache, MediaCacheTag, releaseAll } from "./media/cache.ts";
 import { MediaProxyTag } from "./media/proxy.ts";
-import { mediaWiring } from "./media/wiring.ts";
+import { mediaHashKind, mediaWiring } from "./media/wiring.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
@@ -202,7 +202,7 @@ export const serve = ({
         r.registerKind(pluginCommands.kind);
         registerMediaKinds(r, { serverData, projects, credentials, libraryRoots: () => libraryRoots(), proxy: media.kindDeps, looked, svgChecks: media.svgChecks, templateChecks: media.templateChecks, renderHooks: media.renderHooks, exportsSwept: media.exportsSwept, ...(media.shaderCache === undefined ? {} : { shaderCache: media.shaderCache }) });
         jobOptions?.register?.(r);
-        libraries.register(r);
+        libraries.register(r); r.registerKind(mediaHashKind(media.hashKindDeps)); // arch D40: `media.hash` runs on the `library` family
       };
       const jobsContext = yield* Layer.build(
         // Windows: each job process's grants go through the broker (plan 7C Decision 18).

@@ -1400,6 +1400,42 @@
     },
     {
       "argKinds": {},
+      "composable": false,
+      "group": "asset",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset"
+      ],
+      "mutates": true,
+      "name": "asset.hash",
+      "rpcs": [
+        {
+          "method": "asset.hash"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "asset",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset"
+      ],
+      "mutates": true,
+      "name": "asset.relink",
+      "rpcs": [
+        {
+          "method": "asset.relink"
+        }
+      ],
+      "write": false
+    },
+    {
+      "argKinds": {},
       "composable": true,
       "group": "param",
       "identity": [

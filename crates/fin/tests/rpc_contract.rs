@@ -334,6 +334,15 @@ fn replay_fonts(server: &Server, subst: &[(String, String)]) {
         look["exit"]["cause"][0]["error"]["code"], "INVALID_RANGE",
         "{look}"
     );
+    // Arch D40 (plan arch-schema9 Tasks 11 and 15): a1 is not `legacy` (nothing to relink); a99
+    // is no asset (nothing to hash).
+    let relink = Conn::open(server, subst).replay("asset-relink");
+    assert_eq!(relink["exit"]["value"]["unchanged"], true, "{relink}");
+    let hash = Conn::open(server, subst).replay("asset-hash-unknown");
+    assert_eq!(
+        hash["exit"]["cause"][0]["error"]["code"], "ASSET_NOT_FOUND",
+        "{hash}"
+    );
     let catalog = Conn::open(server, subst).replay_to("fonts-catalog", REPORT_KEYS);
     assert!(
         catalog["exit"]["value"]["entries"]

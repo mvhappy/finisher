@@ -105,6 +105,20 @@ export const AssetReprobePayload = Schema.Struct({
  */
 export const AssetReprobeSuccess = Schema.Unknown;
 /**
+ * Arch D40 (plan arch-schema9 Task 11): `asset.hash` asks the server to hash asset `asset`'s file
+ * whole now (a `media.hash` job; its hash is committed as `asset.hash` by the system author).
+ */
+export const AssetHashPayload = Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.String });
+/** `{asset, job}` (the job to wait on), or `{asset, contentHash, unchanged: true}` when the record holds one. */
+export const AssetHashSuccess = Schema.Unknown;
+/**
+ * Arch D40 (plan arch-schema9 Task 15): `asset.relink` converts a `legacy` asset (schema 8's
+ * path) to a root by the server's rule, committing one `asset.update` by the system author.
+ */
+export const AssetRelinkPayload = Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.String });
+/** `{asset, relinked: true, location, fingerprint, rev, txId}`, or `{asset, unchanged: true}` for an asset that is not `legacy`. */
+export const AssetRelinkSuccess = Schema.Unknown;
+/**
  * 6D Task 17: `media.matte.encode` makes a `matte` asset for video asset `source`: a matte
  * producer's alpha frames (test-hooks builds: `media.testMatteProducer`; sub-project 8's plugins
  * later), encoded by `media.matteEncode` at the source's sample table and committed as one

@@ -257,4 +257,32 @@ pub const EDIT_COMMANDS: &[Command] = &[
             || schema_of::<asset::ReprobeArgs>("asset.reprobe"),
         )
     },
+    // Arch D40: the server hashes the file and commits `asset.hash` as its system author.
+    Command {
+        // The server commits as its own author, with no key or dry run of the caller's: a
+        // mutation (`--dry-run` and `--idem-key` refused), not a project write.
+        write: false,
+        composable: false,
+        ..write(
+            "asset.hash",
+            "asset",
+            "<aN> [--wait]",
+            "hash an asset's file whole now; --wait waits for the hash to be recorded (server only)",
+            || schema_of::<asset::HashArgs>("asset.hash"),
+        )
+    },
+    // Arch D40: the server converts a schema-8 `legacy` asset to a root (one `asset.update`).
+    Command {
+        // The server commits as its own author, with no key or dry run of the caller's: a
+        // mutation (`--dry-run` and `--idem-key` refused), not a project write.
+        write: false,
+        composable: false,
+        ..write(
+            "asset.relink",
+            "asset",
+            "<aN>",
+            "convert a legacy asset (a schema-8 project's path) to a root the server chooses (server only)",
+            || schema_of::<asset::RelinkArgs>("asset.relink"),
+        )
+    },
 ];

@@ -8,6 +8,9 @@
 //! `add` and `update` pre-check the file's size against `limits.json` (`ASSET_TOO_LARGE` with no
 //! round trip) and ask the server to place a workspace file into `assets/` (`asset.probe
 //! {place}`: the asset records the placed copy); a file the user owns is linked where it lies.
+//! Arch D40 (plan arch-schema9): `hash` has the server hash an asset's file whole now (Task 11:
+//! its `media.hash` job commits `asset.hash`; `--wait` waits for it), `relink` has it convert a
+//! `legacy` asset (schema 8's path) to a root (Task 15: one `asset.update`).
 
 use clap::{Args, Subcommand};
 use fin_core::{AssetMove, CoreError, Op};
@@ -28,6 +31,8 @@ pub enum AssetCmd {
     Move(MoveArgs),
     Remove(RemoveArgs),
     Reprobe(ReprobeArgs),
+    Hash(HashArgs),
+    Relink(RelinkArgs),
     Ls(super::inspect::AssetLsArgs),
 }
 
@@ -197,4 +202,68 @@ pub fn reprobe(backend: &dyn Backend, g: &Globals, a: &ReprobeArgs) -> Result<Va
         doc["dryRun"] = json!(true);
     }
     Ok(doc)
+}
+
+/// Hash an asset's file whole now (the server's `media.hash` job commits it as `asset.hash`):
+/// what a bundle export or a cloud upload waits for (`ASSET_HASH_MISSING`).
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HashArgs {
+    #[arg(value_name = "aN")]
+    pub asset: String,
+    /// Wait for the hash to be recorded (at most 600 s; `fin wait <job>` waits longer).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
+}
+
+/// `fin asset hash`: `{asset, job}` (the job hashing it; with `--wait`, once it succeeded, plus
+/// `jobs`), or `{asset, contentHash, unchanged: true}` when the record already holds the hash.
+pub fn hash(backend: &dyn Backend, g: &Globals, a: &HashArgs) -> Result<Value, CoreError> {
+    if backend.dry_run_only() {
+        return Err(
+            unavailable(json!({ "mode": "offline", "operation": "asset.hash" }))
+                .with_fix("the server hashes asset files: start finisherd and run it again"),
+        );
+    }
+    let branch = target_branch(backend, g)?;
+    let mut doc =
+        backend.project_call("asset.hash", json!({ "branch": branch, "asset": a.asset }))?;
+    if let (true, Some(job)) = (a.wait, doc["job"].as_str().map(str::to_string)) {
+        let waited = super::job::wait(
+            backend,
+            &super::job::WaitArgs {
+                ids: vec![job],
+                any: false,
+                timeout: Some("600".into()),
+            },
+        )?;
+        doc["jobs"] = waited["jobs"].clone();
+    }
+    Ok(doc)
+}
+
+/// Convert a `legacy` asset (a schema-8 project's path) to a root the server chooses, as the
+/// server does at open: the file must be where it was, unchanged.
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelinkArgs {
+    #[arg(value_name = "aN")]
+    pub asset: String,
+}
+
+/// `fin asset relink`: `{asset, relinked: true, location, fingerprint, rev, txId}`, or `{asset,
+/// unchanged: true}` for an asset that is not `legacy`.
+pub fn relink(backend: &dyn Backend, g: &Globals, a: &RelinkArgs) -> Result<Value, CoreError> {
+    if backend.dry_run_only() {
+        return Err(
+            unavailable(json!({ "mode": "offline", "operation": "asset.relink" }))
+                .with_fix("the server relinks assets: start finisherd and run it again"),
+        );
+    }
+    let branch = target_branch(backend, g)?;
+    backend.project_call(
+        "asset.relink",
+        json!({ "branch": branch, "asset": a.asset }),
+    )
 }
