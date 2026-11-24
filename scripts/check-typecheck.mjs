@@ -1,5 +1,7 @@
 // Typecheck gate: `tsc --noEmit -p` for every workspace package (the directories
-// `pnpm-workspace.yaml` lists that have a package.json). A package without a tsconfig.json, or
+// `pnpm-workspace.yaml` lists that have a package.json), once for its tsconfig.json and once for
+// each other `tsconfig.*.json` beside it (e.g. a harness program with its own compiler options,
+// #594). A package without a tsconfig.json, or
 // a workspace that lists none, fails the gate; so does any diagnostic (TYPECHECK_FAILED). Uses
 // the repository's own TypeScript.
 import { spawnSync } from "node:child_process";
@@ -50,9 +52,13 @@ for (const dir of projects) {
     violations.push(`TYPECHECK_FAILED: ${dir}/tsconfig.json is missing`);
     continue;
   }
-  const run = spawnSync(process.execPath, [tsc, "--noEmit", "-p", join(root, dir)], { cwd: root, encoding: "utf8" });
-  if (run.status !== 0) {
-    violations.push(`TYPECHECK_FAILED: ${dir}\n${(run.stdout + run.stderr).trim()}`);
+  const extra = readdirSync(join(root, dir)).filter((f) => /^tsconfig\..+\.json$/.test(f)).sort();
+  for (const config of ["tsconfig.json", ...extra]) {
+    const run = spawnSync(process.execPath, [tsc, "--noEmit", "-p", join(root, dir, config)], { cwd: root, encoding: "utf8" });
+    if (run.status !== 0) {
+      const name = config === "tsconfig.json" ? dir : `${dir}/${config}`;
+      violations.push(`TYPECHECK_FAILED: ${name}\n${(run.stdout + run.stderr).trim()}`);
+    }
   }
 }
 report(violations);

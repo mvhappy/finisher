@@ -24,7 +24,7 @@ export function projectHooks({ context }) {
   };
 }
 
-/** The user layer (`settings.json`): a `PreMerge` hook, and on Linux a probe that writes into the project folder. */
+/** The user layer (`settings.json`): a `PreMerge` hook, and where hooks run under the launcher (Linux, macOS) a probe that writes into the project folder. */
 export function userHooks({ project, probe }) {
   const hooks = [{ id: "freeze-merge", event: "PreMerge", run: ["node", "hook.mjs", "--reply", "block:merges are frozen"], file: "hook.mjs" }];
   if (probe) hooks.push({ id: "probe", event: "UserPrompt", run: ["node", "hook.mjs", "--write", join(project, "planted.txt")], file: "hook.mjs" });

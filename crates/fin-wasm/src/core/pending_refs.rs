@@ -187,9 +187,12 @@ struct Found {
 
 /// Replaces every reference under `v` with [`MARK`]`<n>` (the id form) or
 /// `effects.`[`MARK`]`<n>.<param>` (the path form), pushing `n`'s reference onto `found`; a
-/// string of the proposal's own holding [`MARK`] is refused.
+/// string of the proposal's own holding [`MARK`], as a value or as an object key, is refused.
 fn mark(v: &mut Value, found: &mut Vec<Found>) -> Result<(), CoreError> {
     match v {
+        Value::Object(m) if m.keys().any(|k| k.contains(MARK)) => {
+            Err(invalid("a string holds a reserved mark"))
+        }
         Value::Object(m) => {
             if let Some((f, param)) = pending_form(m) {
                 let at = format!("{MARK}{}", found.len());

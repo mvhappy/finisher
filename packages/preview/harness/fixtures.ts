@@ -6,14 +6,14 @@
 // built `fin` against this server and `call` makes one RPC as `fin` does (the fixture project of
 // `project.ts`, #317).
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
-import { FIN_BUILD, finBinary, finEnv, makeRunRoot } from "./run-env.ts";
+import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs } from "./run-env.ts";
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
@@ -63,8 +63,7 @@ async function startHarness(): Promise<Started> {
     writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
     return await launchServer(root, serverData, projectRoot);
   } catch (e) {
-    for (const d of [root, serverData]) rmSync(d, { recursive: true, force: true });
-    throw e;
+    failAfterRemoving(e, [root, serverData]);
   }
 }
 
@@ -136,7 +135,7 @@ async function launchServer(root: string, serverData: string, projectRoot: strin
       const killer = setTimeout(() => child.kill("SIGKILL"), 10_000);
       await exited;
       clearTimeout(killer);
-      for (const d of [root, serverData]) rmSync(d, { recursive: true, force: true });
+      removeRunDirs([root, serverData]);
     },
   };
 }
@@ -168,7 +167,7 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
   const executablePath = await electronExecutable(shell);
   // Each launch has its own profile (GPU and code caches never carry between runs), removed with it.
   const userData = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-electron-"));
-  const cleanUp = () => rmSync(userData, { recursive: true, force: true });
+  const cleanUp = () => removeRunDirs([userData]);
   // Playwright's Electron launch handshake sometimes never completes on a heavily loaded machine
   // (the app itself is up); a failed launch kills the process, so it is tried again with more time.
   // The attempts (60 + 90 + 120 s of launch, 30 s for the window each) fit the test's timeout.
@@ -192,10 +191,7 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
       };
     } catch (e) {
       await app?.close().catch(() => undefined);
-      if (attempt === 3) {
-        cleanUp();
-        throw e;
-      }
+      if (attempt === 3) failAfterRemoving(e, [userData]);
     }
   }
 }

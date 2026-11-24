@@ -348,8 +348,8 @@ mod os {
     }
 
     /// Marks every descriptor from 3 up close-on-exec: `close_range(CLOSE_RANGE_CLOEXEC)` on
-    /// Linux, and where that is refused (an older kernel, a container's seccomp profile) or off
-    /// Linux, `fcntl` on each number below the soft `RLIMIT_NOFILE`. Any failure is an error.
+    /// Linux, `fcntl` on each open one on macOS (`fds`, #190); else on each number below the
+    /// soft `RLIMIT_NOFILE` (an older kernel, a seccomp profile). Any failure is an error.
     pub fn cloexec_from_3() -> Result<(), String> {
         #[cfg(target_os = "linux")]
         // SAFETY: `close_range` with `CLOSE_RANGE_CLOEXEC` only sets flags on descriptors.
@@ -364,14 +364,19 @@ mod os {
         {
             return Ok(());
         }
-        // SAFETY: plain data, written by getrlimit before use.
-        let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
-        // SAFETY: a valid out pointer.
-        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } != 0 {
-            return Err(format!("getrlimit: {}", std::io::Error::last_os_error()));
-        }
-        let top = i32::try_from(r.rlim_cur.min(1 << 20)).unwrap_or(1 << 20);
-        for fd in 3..top {
+        let fds = match fin_sandbox::macos::fds::open_descriptors() {
+            Some(fds) => fds,
+            None => {
+                // SAFETY: plain data, written by getrlimit before use.
+                let mut r: libc::rlimit = unsafe { std::mem::zeroed() };
+                // SAFETY: a valid out pointer.
+                if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) } != 0 {
+                    return Err(format!("getrlimit: {}", std::io::Error::last_os_error()));
+                }
+                (3..i32::try_from(r.rlim_cur.min(1 << 20)).unwrap_or(1 << 20)).collect()
+            }
+        };
+        for fd in fds.into_iter().filter(|&fd| fd >= 3) {
             // SAFETY: `fcntl` only queries and sets descriptor flags.
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
             if flags < 0 {
