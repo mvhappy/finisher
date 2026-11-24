@@ -108,7 +108,7 @@ import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
 import type { PathEnv } from "./cli-kernel.ts";
 import { patchPaths } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
-import { guardJob, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
+import { DENIED, guardJob, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
 import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
@@ -182,6 +182,16 @@ export interface Explained {
   readonly folder?: string;
   /** An ask no remembered allow can lift (a search, a path that does not normalise or walks elsewhere): its card offers no remember. */
   readonly remember?: false;
+  /** What the decision resolved each target to, when it resolved them (`RequestPaths.opened`): the built-in tools open exactly that file. */
+  readonly opened?: readonly string[];
+  /** A path, a rule folder or the path worker did not answer in time, so the decision failed closed (`builtin/workspace-rules.ts`, a decision taken again after a card). */
+  readonly late?: true;
+}
+
+/** What one decision learnt beside its answer (`Explained.opened`, `late`). */
+interface Facts {
+  paths?: RequestPaths;
+  late: boolean;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -258,7 +268,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
   // The path worker loads now, so a first decision rarely waits for it (`path-worker.ts`); a test's
   // `PathEnv` runs its jobs in-process and needs none.
   if (typeof d.platform !== "object") void (d.paths ?? pathWorker()).prewarm();
-  const explain = (s: Session, req: ProviderRequest) =>
+  const decide = (s: Session, req: ProviderRequest, facts: Facts) =>
     Effect.gen(function* () {
       const layered = yield* Effect.try({ try: () => d.rules.layers({ session: s }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
       const text = textOf(req.input);
@@ -281,6 +291,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       // A file tool's cards and lifts name its targets' resolved paths (module docs), resolved once
       // and only when an ask needs them (`path-rules.ts` "Cost"): until then it is never lifted.
       const paths = new RequestPaths(req.tool, req.input, pathCtx, big);
+      facts.paths = paths;
       const targets = Effect.tryPromise({ try: () => paths.targets(), catch: (e) => finError("INTERNAL", `file paths cannot be resolved: ${String(e)}`) });
       const specific = specificOf(names);
       // The lifts are the layers' own (a big input's renamed rules match no remembered allow).
@@ -325,6 +336,8 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         };
         // An interrupted decision (its turn ended) takes its job out of the queue (`signal`, #576 review).
         answer = yield* Effect.promise((signal) => (d.paths ?? pathWorker()).run(job, d.platform, signal));
+        // A job the worker could not answer (a deadline, a dead worker) is `DENIED` itself.
+        if (answer === DENIED) facts.late = true;
       }
       if (guarded) {
         const verdict = answer.verdict ?? "unresolvable";
@@ -356,6 +369,15 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         return { decision: "allow", reason: "remembered", rule: lifted[0]!.id, layer: lifted[0]!.layer, command: all[0]!.name } satisfies Explained;
       }
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
+    });
+  // The decision, with what it resolved and whether it failed closed for want of time (`Explained`).
+  const explain = (s: Session, req: ProviderRequest) =>
+    Effect.gen(function* () {
+      const facts: Facts = { late: false };
+      const x: Explained = yield* decide(s, req, facts);
+      const opened = facts.paths?.opened();
+      const late = facts.late || facts.paths?.late === true;
+      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late ? { late: true as const } : {}) } satisfies Explained;
     });
   return {
     explain,

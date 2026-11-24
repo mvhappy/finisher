@@ -75,6 +75,8 @@ export interface ToolCall {
   readonly input: unknown;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
+  /** A built-in workspace tool's: the real path the rules decided on, the file it must open (`builtin/workspace-rules.ts`). */
+  readonly opened?: string;
 }
 
 export interface ToolOutcome {

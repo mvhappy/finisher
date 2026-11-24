@@ -447,6 +447,8 @@ export class RequestPaths {
   readonly #ctx: PathRuleContext;
   readonly #big: boolean;
   #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> | undefined;
+  #spelled: Spelling | undefined;
+  #late = false;
 
   constructor(tool: string, input: unknown, ctx: PathRuleContext, big: boolean) {
     this.class = liftClass(tool, ctx.writeTools);
@@ -458,7 +460,26 @@ export class RequestPaths {
 
   /** The request's spellings and the workspace's real path (null: one does not normalise, or is not resolved). */
   spelling(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
-    return (this.#resolved ??= this.#resolve());
+    return (this.#resolved ??= this.#resolve().then((r) => ((this.#spelled = r.spelled), r)));
+  }
+
+  /**
+   * What this decision resolved each target to (the first view's real path), once it did;
+   * undefined when nothing needed them or one did not normalise (`builtin/workspace-rules.ts`
+   * holds the call to that file).
+   */
+  opened(): readonly string[] | undefined {
+    return this.#spelled?.targets.map((views) => views[0]!.real);
+  }
+
+  /** Whether a path or a rule's folder did not answer within its wait, so the rules failed closed (module docs, "Cost"). */
+  get late(): boolean {
+    return this.#late;
+  }
+
+  /** A rule folder that never answered (`pathRuleHit`). */
+  markLate(): void {
+    this.#late = true;
   }
 
   async #resolve(): Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> {
@@ -467,7 +488,10 @@ export class RequestPaths {
     const env = envOf(this.#ctx.platform);
     const raw = rawOf(this.#tool, this.#input);
     if (workspace === undefined || raw === null || raw.targets > TARGETS_HARD_MAX) return none;
-    if (!(await answered(probesOf(raw.raw, raw.pattern, workspace, this.#ctx.requestHome, env), env))) return none;
+    if (!(await answered(probesOf(raw.raw, raw.pattern, workspace, this.#ctx.requestHome, env), env))) {
+      this.#late = true;
+      return none;
+    }
     const { cwd, resolved } = cwdOf(this.#ctx, env);
     const spelled = spellingOf(this.#tool, this.#input, this.#ctx, env, cwd);
     return { spelled: spelled !== null && this.#capped(raw) ? { ...spelled, capped: true } : spelled, cwd, resolved };
@@ -539,6 +563,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
       command = `tool:${tool}(${first === undefined ? ctx.text : targetOf(first, env).path})`;
       lifted = false;
       never = true;
+      paths.markLate();
     } else {
       const l = lexical[i]!;
       const p = patternCached(l, l.folder === undefined ? undefined : real.get(l.folder), env, fold);

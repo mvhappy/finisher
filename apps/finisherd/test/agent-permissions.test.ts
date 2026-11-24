@@ -4,7 +4,7 @@
 // whose answer goes back through `respond`, each decision an `approval` node with `by`; a
 // built-in `fin` call that meets `APPROVAL_PENDING` waits on the card (`waitingApproval`) and
 // the model gets the outcome as the tool result.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,8 @@ import { cataloguePricing, type ToolCall, type ToolExecutor, type ToolOutcome } 
 import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
+import { cardPath } from "./support/card-path.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 const KEY = Buffer.alloc(32, 3);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
@@ -226,6 +228,55 @@ describe("provider requests in the runtime", () => {
       expect.objectContaining({ requestId: "r1", decision: "deny", by: "user" }),
       expect.objectContaining({ requestId: "r2", decision: "deny", by: "policy", reason: "expired" }),
     ]);
+  });
+});
+
+describe("a provider request is decided again after its card's allow (#589 gap 3)", () => {
+  const finish = { emit: [{ type: "turnCompleted", stopReason: "endTurn" }] };
+
+  test("a deny rule added while the card waits wins: the provider hears the rule's deny", async () => {
+    const adapter = FakeAdapter([{ turns: [[...request("r1", "WebFetch", { url: "https://a.example" }), finish]] }]);
+    const rules = [rule("fetch", "ask", "tool:WebFetch")];
+    const h = routed(adapter, rules);
+    await h.runtime.boot();
+    const { session: s } = await Effect.runPromise(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+    await until(() => store.approvals(s.id).length === 1, "the card");
+    rules.push(rule("nofetch", "deny", "tool:WebFetch"));
+    await Effect.runPromise(h.approvals.answer(store.approvals(s.id)[0]!.id, "allow", PERSON));
+    await until(() => store.get(s.id)!.status === "idle", "idle");
+    expect(adapter.log.answers.map((a) => [a.id, a.answer])).toEqual([["r1", { kind: "approval", allow: false, message: expect.stringContaining("nofetch") }]]);
+    expect(approvalNodes(s.id).filter((n) => n.requestId !== undefined)).toEqual([expect.objectContaining({ requestId: "r1", decision: "deny", by: "policy", reason: "rule", rule: "nofetch", answeredBy: "console:owner" })]);
+  });
+
+  test("a link retargeted while the card waits: denied targetMoved, saying the call may be retried; the same file is allowed", async () => {
+    const base = realpathSync.native(dir);
+    for (const d of ["docs", "keys"]) {
+      mkdirSync(join(base, d));
+      writeFileSync(join(base, d, "x.txt"), d);
+    }
+    symlinkSync(join(base, "docs"), join(base, "l"), DIR_LINK);
+    const read = (id: string) => request(id, "Read", { file_path: join(base, "l", "x.txt") });
+    const adapter = FakeAdapter([{ turns: [[...read("r1"), ...read("r2"), finish]] }]);
+    const h = routed(adapter, [rule("txt", "ask", "tool:Read(*.txt)")]);
+    await h.runtime.boot();
+    const { session: s } = await Effect.runPromise(h.runtime.start({ projectId: "P1", prompt: "go" }, PEOPLE, META));
+    await until(() => store.approvals(s.id).length === 1, "the card");
+    expect(store.approvals(s.id)[0]!.subject).toMatchObject({ command: `tool:Read(${cardPath(join(base, "docs", "x.txt"))})` });
+    unlinkSync(join(base, "l"));
+    symlinkSync(join(base, "keys"), join(base, "l"), DIR_LINK);
+    await Effect.runPromise(h.approvals.answer(store.approvals(s.id)[0]!.id, "allow", PERSON));
+    // The next request asks about the file the link reaches now; allowed, it is decided the same again.
+    await until(() => store.approvals(s.id).length === 2, "the second card");
+    const second = store.approvals(s.id).find((a) => a.status === "open")!;
+    expect(second.subject).toMatchObject({ command: `tool:Read(${cardPath(join(base, "keys", "x.txt"))})` });
+    await Effect.runPromise(h.approvals.answer(second.id, "allow", PERSON));
+    await until(() => store.get(s.id)!.status === "idle", "idle");
+    const answers = adapter.log.answers.map((a) => [a.id, a.answer]);
+    expect(answers).toEqual([
+      ["r1", { kind: "approval", allow: false, message: expect.stringMatching(/another file.*Retry/) }],
+      ["r2", { kind: "approval", allow: true }],
+    ]);
+    expect(approvalNodes(s.id).filter((n) => n.requestId === "r1")).toEqual([expect.objectContaining({ decision: "deny", by: "policy", reason: "targetMoved" })]);
   });
 });
 

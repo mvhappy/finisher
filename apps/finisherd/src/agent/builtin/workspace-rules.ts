@@ -47,7 +47,17 @@
 //     that cannot be read, is an error the call may be retried after, never a do-not-retry
 //     denial; its error leaves host paths out (`pathFree`; an `INTERNAL` one reaches the model by
 //     its code and a fixed message only).
-// - **allow:** the call runs.
+// - **Decided again** (owner decision 2026-11-24, #589 gap 3): after a card's allow the same call
+//   is decided again, right before it runs, so a deny added during the wait wins: a deny is
+//   `RULE_DENIED`; an allow, or an ask naming the same file as the card (the rules' resolved
+//   name), runs; an ask naming another file (a link moved meanwhile) is `CONFLICT {reason:
+//   targetMoved}`, whose retry opens a card naming it; a decision that failed closed because a
+//   path, a rule folder or the path worker did not answer in time (`Explained.late`) is
+//   `CONFLICT {reason: decisionLate}`; rules that cannot be read, a retryable error. Neither
+//   CONFLICT says do not retry.
+// - **allow:** the call runs, on the file the deciding decision resolved when it resolved one
+//   (`ToolCall.opened`): the tool opens it and compares identities (`workspace-tools.ts`), so a
+//   link swapped after the decision is refused, never followed.
 //
 // `builtinExecutor` is the built-in harness's whole executor as `wiring.ts` runs it: the `fin`
 // tool's waits (`waitingOnApprovals`) around these rules around `builtinTools`. The `fin` tool
@@ -166,16 +176,44 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
       if (s === undefined) return ruleDenied({ reason: "noSession" });
       const decided = await Effect.runPromiseExit(d.permissions.explain(s, { tool: c.tool, input: c.input }));
       if (Exit.isFailure(decided)) return retryable(errorOf(decided), "Finisher could not read its rules: retry this call later.");
-      const x = decided.value;
+      let x = decided.value;
       if (x.decision === "deny") return ruleDenied(x);
       if (x.decision === "ask") {
         const outcome = await asked(d, waiters, s, c, x, signal);
         if (outcome !== "allow") return outcome;
+        // Decided again on the same call, right before it runs (module docs, "Decided again").
+        const again = await decidedAgain(d, c, x);
+        if (!("decision" in again)) return again;
+        x = again;
       }
       if (signal.aborted) return interrupted();
-      return exec.run(c, signal);
+      // The file the (last) decision resolved: the tool opens exactly that one (`workspace-tools.ts`).
+      const opened = x.opened?.[0];
+      return exec.run(opened === undefined ? c : { ...c, opened }, signal);
     },
   };
+}
+
+/**
+ * The call decided again after its card's allow (module docs, "Decided again"): the decision it
+ * runs under, or the tool result refusing it.
+ */
+async function decidedAgain(d: WorkspaceRulesDeps, c: ToolCall, first: Explained): Promise<Explained | ToolOutcome> {
+  const s = d.session(c.sessionId);
+  if (s === undefined) return ruleDenied({ reason: "noSession" });
+  const decided = await Effect.runPromiseExit(d.permissions.explain(s, { tool: c.tool, input: c.input }));
+  if (Exit.isFailure(decided)) return retryable(errorOf(decided), "Finisher could not read its rules: retry this call later.");
+  const x = decided.value;
+  // A path that did not answer in time: fail closed, but this is no rule's answer.
+  if (x.late === true && x.decision !== "allow") {
+    return retryable(finError("CONFLICT", "the call's path could not be resolved in time when it was decided again", { reason: "decisionLate" }), "Retry this call: it is decided again then.");
+  }
+  if (x.decision === "deny") return ruleDenied(x);
+  // Asked about another file than the card named (a link moved meanwhile): the retry's card names it.
+  if (x.decision === "ask" && x.command !== first.command) {
+    return retryable(finError("CONFLICT", "the call's path leads to another file than its card named", { reason: "targetMoved" }), "Retry this call: a person is asked about the file it reaches now.");
+  }
+  return x;
 }
 
 /** The card's subject: its name relative to the workspace (`workspace-names.ts`). */

@@ -11,7 +11,17 @@
 //   most 256 MiB.
 // - **Writes** are temp-then-rename in the target's folder (arch §6.7), so a reader never sees
 //   half a file; `create` refuses an existing file, `append` rewrites the whole file.
+// - **The file the rules decided on** (`WorkspaceLimits.opened`, #589 gap 3; spec agent §7.4):
+//   a call the path rules resolved runs on that file or not at all. A read opens first, then
+//   compares the open file's identity (`dev:ino`, bigint; on Windows the volume serial and file
+//   index Node reports) with the decided path's; a write compares, right before its rename, its
+//   folder's identity and its name with the decided path's (Node has no `renameat`, so a folder
+//   swapped between that check and the rename stays a residual); a listing compares its folder's
+//   identity before reading it (Node lists a folder by path, not by handle). A mismatch, an
+//   identity that cannot be read or one of 0 is `CONFLICT {reason: targetChanged}`: retry, and
+//   the call is decided again on the file as it is now.
 import { randomBytes } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { finError } from "../../errors.ts";
@@ -32,6 +42,8 @@ export interface WorkspaceLimits {
   readonly workspaceMax?: number;
   /** Compare paths case-insensitively (default: on Windows and macOS). */
   readonly fold?: boolean;
+  /** The real path the rules decided on (module docs): the call runs on that file or is refused. */
+  readonly opened?: string;
 }
 
 const notAllowed = (path: string, reason: string) =>
@@ -53,6 +65,19 @@ export function segments(path: unknown, platform: NodeJS.Platform = process.plat
 }
 
 const fold = (p: string, on: boolean) => (on ? p.toLowerCase() : p);
+const folds = (l: WorkspaceLimits) => l.fold ?? (process.platform === "win32" || process.platform === "darwin");
+
+const changed = (rel: string) =>
+  finError("CONFLICT", `${rel || "."} changed while this call was decided: it is not the file the rules decided on`, { path: rel, reason: "targetChanged" }, "retry this call: it is decided again on the file as it is now");
+
+/** A file's identity (module docs), or undefined when it cannot be compared (0: no identity). */
+const idOf = (st: BigIntStats | undefined) => (st === undefined || st.ino === 0n ? undefined : `${st.dev}:${st.ino}`);
+
+/** Throws `CONFLICT {reason: targetChanged}` unless `have` is the file at `decided` (module docs). */
+async function sameAs(decided: string, have: BigIntStats, rel: string): Promise<void> {
+  const want = idOf(await stat(decided, { bigint: true }).catch(() => undefined));
+  if (want === undefined || want !== idOf(have)) throw changed(rel);
+}
 
 function inside(real: string, root: string, on: boolean): boolean {
   const r = fold(real, on);
@@ -80,7 +105,7 @@ async function realOf(p: string): Promise<string> {
 /** The confined real path of `path` under `root` (both resolved). */
 export async function confine(path: unknown, root: string, limits: WorkspaceLimits = {}): Promise<{ real: string; root: string; rel: string }> {
   const parts = segments(path);
-  const on = limits.fold ?? (process.platform === "win32" || process.platform === "darwin");
+  const on = folds(limits);
   await mkdir(root, { recursive: true });
   const realRoot = await realpath(root);
   const real = await realOf(join(realRoot, ...parts));
@@ -118,6 +143,8 @@ async function read(args: Record<string, unknown>, root: string, l: WorkspaceLim
   if (!st.isFile()) throw finError("USAGE", `${rel} is not a file`, { path: rel });
   const fh = await open(real, "r");
   try {
+    // Opened first, then held to the file the rules decided on (module docs).
+    if (l.opened !== undefined) await sameAs(l.opened, await fh.stat({ bigint: true }), rel);
     const buf = Buffer.alloc(Math.max(0, Math.min(limit, st.size - offset)));
     const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
     const end = offset + bytesRead;
@@ -148,7 +175,13 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   await mkdir(dirname(real), { recursive: true });
   // The parent made: check again that nothing on the way out was a link made meanwhile.
   const parent = await realpath(dirname(real));
-  if (!inside(parent, realRoot, l.fold ?? (process.platform === "win32" || process.platform === "darwin"))) throw notAllowed(rel, "outside");
+  if (!inside(parent, realRoot, folds(l))) throw notAllowed(rel, "outside");
+  // The folder and name the rules decided on (module docs): a rename lands by name in its folder.
+  if (l.opened !== undefined) {
+    const name = (p: string) => fold(basename(p).normalize("NFC"), folds(l));
+    if (name(l.opened) !== name(real)) throw changed(rel);
+    await sameAs(dirname(l.opened), await stat(parent, { bigint: true }), rel);
+  }
   const tmp = join(parent, `.${randomBytes(6).toString("hex")}.tmp`);
   try {
     await writeFile(tmp, bytes, { flag: "wx", mode: 0o600 });
@@ -195,6 +228,7 @@ async function list(args: Record<string, unknown>, root: string, l: WorkspaceLim
   const st = await stat(real).catch(() => undefined);
   if (st === undefined) throw finError("NOT_FOUND", `${rel || "."}: no such folder in the workspace`, { path: rel });
   if (!st.isDirectory()) throw finError("USAGE", `${rel} is not a folder`, { path: rel });
+  if (l.opened !== undefined) await sameAs(l.opened, await stat(real, { bigint: true }), rel);
   const all = await readdir(real, { withFileTypes: true });
   const entries = [];
   for (const e of all.slice(0, LIST_MAX)) {
