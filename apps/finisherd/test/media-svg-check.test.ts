@@ -789,6 +789,9 @@ describe("looks: one look-started check at a time (#568)", () => {
     const queued = s.checks.ensure(fps[1] as string, paths[1] as string);
     await until(() => s.jobs.length > 0);
     expect(s.checks.ensure(fps[1] as string, paths[1] as string)).toBe(queued);
+    // The queued look has read nothing yet: only the head was staged.
+    await sleep(200);
+    expect(s.stages.calls).toBe(1);
     s.pass(s.jobs[0] as FakeJob, svgPass((s.jobs[0] as FakeJob).params));
     await until(() => s.jobs.length > 1);
     s.pass(s.jobs[1] as FakeJob, svgPass((s.jobs[1] as FakeJob).params));
