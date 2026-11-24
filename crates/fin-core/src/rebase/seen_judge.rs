@@ -50,14 +50,16 @@ use super::seen_legs::{groups, legs, unshift};
 use super::seen_pos::{back, exempt, follow, geometry, slot_changes};
 use super::seen_reads::{Plan, Reads, Role, kinds};
 
+#[cfg(feature = "test-hooks")]
 thread_local! {
     /// The mutation canary ([`canary_drop_entity_hits`]).
     static DROP_ENTITY_HITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A mutation canary for the property tests: with `on`, the judge drops its entity hits on
-/// this thread, which the commutation property must then catch. Never set outside tests (an
-/// integration test cannot reach a `#[cfg(test)]` item of the library).
+/// this thread, which the commutation property must then catch. Only in the test-only
+/// `test-hooks` build (an integration test cannot reach a `#[cfg(test)]` item of the library).
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub fn canary_drop_entity_hits(on: bool) {
     DROP_ENTITY_HITS.with(|c| c.set(on));
@@ -104,10 +106,18 @@ impl<'a> Judge<'a> {
             let mut sent = tx.ops[k].clone();
             let kind = kinds(&sent);
             let mut found = entities(&fp, &created, kind.copies);
-            // A put-back item comes back into its link group: the group is read too.
+            // A put-back item comes back into its link group: the group is read too, by its
+            // value; none our transaction made, as `entities`. A group already listed is
+            // upgraded, as `entities` merges roles. No footprint lists a group today (a
+            // restore's names what its items use, never their group), so the upgrade has no
+            // reachable case to test; it keeps the read whole if one ever does.
             for g in groups(&tx.ops[k]) {
-                if !g.contains('$') && !found.iter().any(|(x, _)| *x == g) {
-                    found.push((g, Role::Writes));
+                if g.contains('$') || created.contains(&g) {
+                    continue;
+                }
+                match found.iter_mut().find(|(x, _)| *x == g) {
+                    Some((_, r)) => *r = (*r).min(Role::Writes),
+                    None => found.push((g, Role::Writes)),
                 }
             }
             let mut plan = Plan {
@@ -312,6 +322,7 @@ impl<'a> Judge<'a> {
                 }
             }
         }
+        #[cfg(feature = "test-hooks")]
         if DROP_ENTITY_HITS.with(std::cell::Cell::get) {
             removed.clear();
             changed.clear();

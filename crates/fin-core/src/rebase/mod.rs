@@ -35,6 +35,8 @@ pub use footprint::{
 };
 pub use map::{Assoc, MapResult, Mapping, Recover, StepMap, Unmapped};
 pub use seen::{SeenWindow, Since, Window, remap_conflict};
-pub use seen_judge::{Judge, canary_drop_entity_hits, judge_rewinding, rewind};
+#[cfg(feature = "test-hooks")]
+pub use seen_judge::canary_drop_entity_hits;
+pub use seen_judge::{Judge, judge_rewinding, rewind};
 pub(crate) use steps::Mirrored;
 pub use steps::{Prepared, Step, StepCache, StepUnit, steps_from, steps_with_units};
