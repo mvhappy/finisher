@@ -19,8 +19,10 @@ hold an optional full BLAKE3, a sampled fingerprint without mtime and `(root, re
 (D40). Upcasters only rewrite shapes (D5). Old-layout folders open read-only `OLD_LAYOUT` with
 no conversion (§4.9.5).
 
-**Out of scope.** Arch D47's persisted parts (mask lists, generator items): they take their own
-step later (Task 1 point 5 says which class). Plugin host files (`apps/finisherd/src/plugins/`,
+**Out of scope.** Arch D47's mask lists and D48's caption pins: additive steps of their own
+later (plan `2026-11-23-arch-vocabularies.md`; Task 1 point 5 says which class). D47's generator
+item kind and open transition kind and params are **not** out of scope: they ride this step
+(Task 8 points 9 and 10). Plugin host files (`apps/finisherd/src/plugins/`,
 `crates/fin-plugin-*` beyond what compiles) and `crates/fin-sandbox`. The job-input
 materialiser (D38). Bundle export and cloud upload (not built; Task 11 leaves their gate).
 
@@ -75,9 +77,13 @@ migration. Nothing in the data says whether an older reader could have kept goin
    ("versions follow content", as segments do): finer, but the writer needs a since-version per
    op and field, and a reader gains only the records that use nothing new, which (a) already
    gives through tolerance. Rejected for now; (a)'s field admits it later without a step.
-5. **D47's parts.** Under point 2 a `masks` list **beside** the existing `mask` and a new item
-   kind are additive; replacing `mask` by a list is breaking. That choice belongs to the D47
-   plan; nothing here depends on it.
+5. **D47's parts.** Under point 2 a `masks` list **beside** the existing `mask` is additive;
+   replacing `mask` by a list is breaking. A new item kind and an open transition kind are
+   **not** additive (vocabularies plan, "Spec corrections" 1): an older reader skips a ripple or
+   overwrite `item.insert`, remove, trim or move of the new kind, each of which changes items it
+   knows, and Task 3 skips a whole op that fails to decode, so a new member inside a
+   `track.restore` or `timeline.restore` drops the whole track. Both ride the 8 → 9 step
+   (Task 8 points 9 and 10).
 
 **Files.** `crates/fin-core/src/upgrade/steps.rs` (new: `Step`, `StepClass`, both tables,
 `MIN_READER_SCHEMA`, moved out of `mod.rs`); `upgrade/mod.rs` (runner only);
@@ -441,7 +447,10 @@ the DB together.
    A record labelled 8 whose intent holds one of the three is `INVALID_FORMAT` (`record_v8`).
    Compatibility cases: `crates/fin-core/tests/upgrade_v9_riders.rs` (lane C). The generator
    item member and the open transition kind and params (D47 #314, `2026-11-23-arch-vocabularies.md`
-   Tasks 3 and 5) join the same step; their points follow with those branches.
+   Tasks 3 and 5) join the same step: point 10.
+   Generator and pack-effect params and pack transitions follow the scope rule in sub-project 4's
+   Task 3 note (client policy, structural bounds in replay/internal, `notYet` → `NEWER_FORMAT`
+   for newer copies).
    Undo stacks per person (D44 #309, `2026-11-23-arch-subject.md` Task 6): 9's reader derives an
    undo or redo record's stack as `stack_key(author)` (agent, mcp, plugin, policy and system
    authors keep their own stack; every other author is the owner's), or from `Tx.stack` on an
@@ -449,12 +458,39 @@ the DB together.
    edit now clears the redo `fin` filled), so it is part of the breaking step. Compatibility
    fixture: `crates/fin-core/tests/upgrade_v9_riders.rs` (a schema-8 log with `fin` and
    `device:d1` edits derives one owner stack).
+10. **D47's members new in 9** (#314, vocabularies plan Tasks 3 and 5). Neither has a step of
+   its own: no value at 8 holds them, so the step tables, `client_ops_v8.rs` and
+   `m0012_schema9` are unchanged, and both steps stay `Breaking`.
+   - `ItemBody::Generator {generator, params?, sourceIn?, seed?}`, id prefix `gen`: structurally
+     valid everywhere; video tracks only (`TRACK_KIND_MISMATCH`, client policy); a client
+     `item.insert` of one is `INVALID_OP {reason: "notYet"}` until 8H's pins. Eval gives it a
+     layer with no source (`LAYER_UNAVAILABLE {reason: notYet}`); export preflight refuses it.
+   - `Transition.kind` is an open kind name (`crossfade`, `dissolve`, or a qualified
+     `@publisher/name:kind`; readers decode the wide grammar) and `params` is optional, omitted
+     when empty: every existing transition keeps its bytes. A client `transition.set` of a pack
+     kind is `notYet`; a pack transition closes as a cut at the window's midpoint with
+     `LAYER_UNAVAILABLE {reason: notYet, transition}` on both sides (`RangeRefs.transitions`),
+     and export preflight refuses it. `asset.remove` counts a transition whose params name the
+     asset as a user (`ASSET_IN_USE`).
+   - A record or snapshot labelled 8 that holds either (a generator item; a transition with
+     `params` or a kind other than `crossfade` and `dissolve`) is `INVALID_FORMAT`
+     (`record_v8`, `snapshot_v8`).
 
 **Files.** `crates/fin-core/src/model/{mod,asset}.rs`, `ops/{asset_add,asset_update,
 asset_hash,defs,dispatch,mod}.rs`, `ops/util/asset_file.rs`, `upgrade/{steps,record_v8,
 snapshot_v8,client_ops,client_ops_v8}.rs`, `events/intent.rs` (the path token scrubs
 `location.path`; a `legacy` path as today); `crates/fin-store/src/migrations/{mod,
-m0012_schema9}.rs`.
+m0012_schema9}.rs`. Point 10 (the vocabularies plan's Tasks 3 and 5 lists, as built):
+`crates/fin-core/src/model/{item,common_parts,kind_name,transition_kind,timeline}.rs`, `ids.rs`,
+`ops/{item_insert,item_restore,item_split,item_slip,keyframe_set,keyframe_remove,param_set,
+effect_add,effect_restore,transition_set,asset_remove,defs_items}.rs`,
+`ops/util/{kind_params,lookup,content,contents,prune,values}.rs`, `params/`, `eval/`,
+`compose/transition.rs`, `view/lines.rs`, `history/{merge,pick}.rs`; `crates/fin-store/src/
+counters.rs`; `crates/fin-compositor/src/{source,transition,placement}.rs`;
+`crates/fin-media/src/export/preflight/items.rs`; `crates/fin-workers/src/media/pictures.rs`;
+`crates/fin-eval/src/{checks,checks_diff}.rs`; `crates/fin/src/commands/{item,transition,echo,
+schema}.rs`; `crates/fin-plugin-api/src/features.rs`, `crates/fin-plugin-sdk/{src/model.rs,
+public-api.json}`; `apps/finisherd/src/media/preflight.ts`.
 
 **Test-first steps.**
 - [ ] 8.1 Goldens, frozen in and out: a schema-8 snapshot with an absolute-path asset, a
@@ -475,6 +511,18 @@ m0012_schema9}.rs`.
   {class: "breaking"}` (pinned by a test that runs `upcast` with target 8).
 - [ ] 8.6 Each old folder fixture still opens `OLD_LAYOUT` with its golden state (now with
   `legacy` locations in `expected_v9.json` beside the older expectations).
+- [ ] 8.7 Generator (`crates/fin-core/tests/generator_skew.rs`): a schema-8 record (embedded in
+  `item.restore`, flattened in `item.insert`) or snapshot holding a generator item is
+  `INVALID_FORMAT`; a schema-9 generator `item.insert` in ripple mode before two clips, its
+  ripple remove, a ripple trim and a move are each `NEWER_FORMAT {class: "breaking"}` for a
+  schema-8 reader, never a partial state; the pinned runner (`upcast` with target 8) beside
+  test 8.5 in `upgrade/mod.rs`.
+- [ ] 8.8 Transitions (`crates/fin-core/tests/transition_skew.rs`, `ops_transitions.rs`): a
+  schema-8 snapshot or record (`transition.set`, `track.restore`) holding a pack kind or params
+  is `INVALID_FORMAT`, and one with a built-in kind and no params upcasts; a reader at 9 keeps a
+  later `track.restore` or `timeline.restore` holding an unknown pack kind (no op skipped); the
+  pinned runner refuses a pack `transition.set` record as breaking (beside 8.5);
+  `asset.remove` of an asset a transition param names is `ASSET_IN_USE`.
 - **Acceptance.** `cargo test -p fin-core -p fin-store`; then Task 9 makes the workspace build.
 
 ## Task 9 (#301): consumers of the path
@@ -525,7 +573,9 @@ library/layer.ts}`, `packages/eval`, `crates/fin-eval`.
 
 - [ ] 10.1 Regenerate `packages/core-types` (`pnpm --filter @finisher/core-types generate`):
   `schema/fin-core.schema.json` and `src/generated/` gain `AssetLocation`, `AssetRoot`,
-  `contentHash`, `asset.hash`, `SCHEMA_VERSION` 9 and `MIN_READER_SCHEMA`. No hand-written
+  `contentHash`, `asset.hash`, `SCHEMA_VERSION` 9 and `MIN_READER_SCHEMA`, and, once for all
+  riders, `Tx.seenRev`, `Tx.stack`, `Tx.subject`, `ReviewEntry.stack`, the generator item and
+  `KindName`, `TransitionKindName` with `params`, and `RangeRefs.transitions`. No hand-written
   model type: fix TS call sites that read `asset.path` (Task 9's list) against the generated
   types.
 - [ ] 10.2 Re-bless, each commit naming its reason: the `fin` and RPC contract fixtures
@@ -680,7 +730,9 @@ offline. Read-only (`OLD_LAYOUT`) folders are never converted.
   classes, the floor fields, the tolerant read, 8 → 9), §3.11, §4.9.5 (correct the stage-1
   table row, see "Spec contradictions"), §4.9.6, §5.7; media spec §3.1, §7.2, §9.1;
   control-plane spec §7.1, §7.3; mobile decisions §2; plugins-first-class §3.14 (the
-  client-op step from 8). Record both owner decisions of 2026-11-23 (the `folder` root kind in
+  client-op step from 8). For point 10 (vocabularies plan Tasks 3.5 and 5.4, written by those
+  branches): sub-project 4 §3.2, §4.9.6, §5.1 and the Task 3 scope rule; media §4.4, §5.1;
+  plugins §10.4; plugins-first-class §3.3, §10. Record both owner decisions of 2026-11-23 (the `folder` root kind in
   arch D40 and sub-project 4 §5.7; older code writing until it meets an unknown member in
   sub-project 4 §2 principle 6 and §3.2).
 - [ ] 16.2 Close #298, #301, #302 after the merge, citing the merge commit; note on #97 that
@@ -717,8 +769,9 @@ unless the design review changes it.
 - **D39's "unknown ops are tolerated" against exact replay (D5):** a reader cannot skip an op
   that changes state it knows. Resolved by the classification rule (Task 1 point 2): a step
   with such an op is breaking.
-- **Arch §6.2 and §976 say D47's parts ride this bump "where they can":** they do not ride it
-  here (scope), and replacing `mask` by a list would be breaking under Task 1's rule.
+- **Arch §6.2 and §976 say D47's parts ride this bump "where they can":** the generator item
+  and the open transition kind and params ride it (Task 8 point 10, owner 2026-11-23); mask
+  lists do not (scope), and replacing `mask` by a list would be breaking under Task 1's rule.
 - **Media §7.2 leaves open whether a key names the full hash once filled:** artifact ids are
   named by committed ops, so the identity cannot switch at fill time (Task 13 point 1).
 - **§4.9.5 "no upcaster, old folders are `OLD_LAYOUT`"** does not cover layout-2 folders made
