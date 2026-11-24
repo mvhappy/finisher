@@ -794,3 +794,326 @@ fn send_form_frozen_after_mark_sent() {
 fn propose_on_partial_branch_refused() {
     unimplemented!("open a session on a partial branch once gates-plan Task 6 lands");
 }
+
+// A parameter path naming an effect of an earlier pending tx (#572):
+// `"path": {"pending": txId, "placeholder": "$f", "param": "radius"}`.
+
+/// `effect.add` of a blur `id` on `item`.
+fn blur(item: &str, id: &str) -> Value {
+    json!({"op": "effect.add", "item": item, "id": id, "kind": "blur"})
+}
+
+/// `param.set` of `path` of `item` to `value`.
+fn set_param(item: &str, path: Value, value: f64) -> Value {
+    json!({"op": "param.set", "item": item, "path": path, "value": value})
+}
+
+/// `keyframe.set` of `path` of `item` at `at` seconds, linear.
+fn set_key(item: &str, path: Value, at: i64, value: f64) -> Value {
+    json!({"op": "keyframe.set", "item": item, "path": path, "at": at.to_string(),
+        "value": value, "interp": {"type": "linear"}})
+}
+
+/// `keyframe.remove` of the key of `path` of `item` at `at` seconds.
+fn remove_key(item: &str, path: Value, at: i64) -> Value {
+    json!({"op": "keyframe.remove", "item": item, "path": path, "at": at.to_string()})
+}
+
+/// The path naming `param` of the effect `placeholder` of the pending tx `tx_id`.
+fn path_ref(tx_id: &str, placeholder: &str, param: &str) -> Value {
+    json!({"pending": tx_id, "placeholder": placeholder, "param": param})
+}
+
+fn ops(v: Vec<Value>) -> Vec<Op> {
+    v.into_iter()
+        .map(|o| serde_json::from_value(o).unwrap())
+        .collect()
+}
+
+/// The effect `fx` of any item of `p`, as its JSON holds it.
+fn effect(p: &Project, fx: &str) -> Value {
+    let v = serde_json::to_value(p).unwrap();
+    let tracks = v["timelines"].as_array().unwrap().iter();
+    let items = tracks.flat_map(|tl| tl["tracks"].as_array().unwrap().iter());
+    items
+        .flat_map(|tr| tr["items"].as_array().unwrap().iter())
+        .flat_map(|i| i["effects"].as_array().cloned().unwrap_or_default())
+        .find(|e| e["id"] == fx)
+        .unwrap_or_else(|| panic!("no effect {fx}"))
+}
+
+/// The keyframes of `path` of item `id` of `p`.
+fn keys(p: &Project, id: &str, path: &str) -> Value {
+    let v = serde_json::to_value(p).unwrap();
+    let tracks = v["timelines"].as_array().unwrap().iter();
+    let items = tracks.flat_map(|tl| tl["tracks"].as_array().unwrap().iter());
+    let item = items
+        .flat_map(|tr| tr["items"].as_array().unwrap().iter())
+        .find(|i| i["id"] == id)
+        .unwrap_or_else(|| panic!("no item {id}"));
+    item["keyframes"][path].clone()
+}
+
+#[test]
+fn later_pending_sets_param_of_pending_effect() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    let set = set_param(&c1, path_ref("p1", "$f", "radius"), 5.0);
+    sess.propose(&proposal("p2", &[set])).unwrap();
+    let fx = sess.pending_bindings("p1").unwrap()["$f"].clone();
+    let committed = sess.project().clone();
+    let want = predicted(
+        &committed,
+        ops(vec![
+            blur(&c1, "$f"),
+            set_param(&c1, json!("effects.$f.radius"), 5.0),
+        ]),
+    );
+    assert_eq!(sess.speculative(), &want);
+    assert_eq!(
+        effect(sess.speculative(), &fx)["params"]["radius"],
+        json!(5.0)
+    );
+
+    // Not sendable before the one it follows resolved; then it names the real id.
+    assert_eq!(sess.send_form("p2").unwrap_err().code, "INVALID_REQUEST");
+    send(&mut sess, &mut s, "p1");
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(ev[0]["type"], "resolved");
+    let real = ev[0]["bindings"]["$f"].as_str().unwrap().to_string();
+    let form = sess.send_form("p2").unwrap();
+    let sent = serde_json::to_value(&form.tx.ops).unwrap();
+    assert_eq!(sent[0]["path"], json!(format!("effects.{real}.radius")));
+    send(&mut sess, &mut s, "p2");
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([]));
+    let head = s.head();
+    assert_eq!(sess.project(), &head);
+    assert_eq!(effect(&head, &real)["params"]["radius"], json!(5.0));
+}
+
+#[test]
+fn later_pending_keys_param_of_pending_effect() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    let p2 = [
+        set_key(&c1, path_ref("p1", "$f", "radius"), 1, 2.0),
+        set_key(&c1, path_ref("p1", "$f", "radius"), 3, 8.0),
+        remove_key(&c1, path_ref("p1", "$f", "radius"), 3),
+    ];
+    sess.propose(&proposal("p2", &p2)).unwrap();
+    let fx = sess.pending_bindings("p1").unwrap()["$f"].clone();
+    let committed = sess.project().clone();
+    let want = predicted(
+        &committed,
+        ops(vec![
+            blur(&c1, "$f"),
+            set_key(&c1, json!("effects.$f.radius"), 1, 2.0),
+            set_key(&c1, json!("effects.$f.radius"), 3, 8.0),
+            remove_key(&c1, json!("effects.$f.radius"), 3),
+        ]),
+    );
+    assert_eq!(sess.speculative(), &want);
+    let path = format!("effects.{fx}.radius");
+    assert_eq!(
+        keys(sess.speculative(), &c1, &path)
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    drain_all(&mut sess, &mut s);
+    let head = s.head();
+    let real = effect_ids(&head, &c1);
+    assert_eq!(real.len(), 1, "{real:?}");
+    let path = format!("effects.{}.radius", real[0]);
+    assert_eq!(keys(&head, &c1, &path).as_array().unwrap().len(), 1);
+}
+
+/// The ids of the effects of item `id` of `p`.
+fn effect_ids(p: &Project, id: &str) -> Vec<String> {
+    let v = serde_json::to_value(p).unwrap();
+    let tracks = v["timelines"].as_array().unwrap().iter();
+    let items = tracks.flat_map(|tl| tl["tracks"].as_array().unwrap().iter());
+    items
+        .flat_map(|tr| tr["items"].as_array().unwrap().iter())
+        .filter(|i| i["id"] == id)
+        .flat_map(|i| i["effects"].as_array().cloned().unwrap_or_default())
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Sends every pending tx in order, applying each record, until nothing is pending.
+fn drain_all(sess: &mut Session, s: &mut Server) {
+    while let Some(row) = sess.pending().first().cloned() {
+        send(sess, s, &row.tx_id);
+        catch_up(sess, s);
+    }
+    assert_eq!(sess.project(), &s.head());
+}
+
+#[test]
+fn path_ref_follows_recompute() {
+    let s = server();
+    let mut sess = session(&s);
+    let (c1, c2) = (s.id("c1"), s.id("c2"));
+    sess.propose(&proposal("p0", &[blur(&c2, "$e")])).unwrap();
+    sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    let set = set_param(&c1, path_ref("p1", "$f", "radius"), 5.0);
+    sess.propose(&proposal("p2", &[set])).unwrap();
+    let e = sess.pending_bindings("p0").unwrap()["$e"].clone();
+    let before = sess.pending_bindings("p1").unwrap()["$f"].clone();
+    assert_eq!(
+        effect(sess.speculative(), &before)["params"]["radius"],
+        json!(5.0)
+    );
+
+    // Withdrawing p0 recomputes p1's effect under p0's id; p2's path follows it.
+    sess.withdraw("p0").unwrap();
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new(), "{ev}");
+    let after = sess.pending_bindings("p1").unwrap()["$f"].clone();
+    assert_eq!(after, e, "p1's effect now has p0's speculative id");
+    assert_eq!(
+        effect(sess.speculative(), &after)["params"]["radius"],
+        json!(5.0)
+    );
+    let committed = sess.project().clone();
+    let want = predicted(
+        &committed,
+        ops(vec![
+            blur(&c1, "$f"),
+            set_param(&c1, json!("effects.$f.radius"), 5.0),
+        ]),
+    );
+    assert_eq!(sess.speculative(), &want);
+}
+
+/// The events of `kind`, by txId (and `because`, for a drop).
+fn of_type(ev: &Value, kind: &str) -> Vec<String> {
+    ev.as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == kind)
+        .map(|e| match e["because"].as_str() {
+            Some(b) => format!("{}<{b}", e["txId"].as_str().unwrap()),
+            None => e["txId"].as_str().unwrap().to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn path_ref_dropped_with_because() {
+    let s = server();
+    let c1 = s.id("c1");
+    let set = set_param(&c1, path_ref("p1", "$f", "radius"), 5.0);
+
+    // Withdrawn.
+    let mut sess = session(&s);
+    sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    sess.propose(&proposal("p2", std::slice::from_ref(&set)))
+        .unwrap();
+    sess.withdraw("p1").unwrap();
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p2<p1"], "{ev}");
+    assert_eq!(ev[0]["error"]["code"], "NOT_FOUND");
+    assert_eq!(states(&sess), json!([]));
+
+    // Refused by the server.
+    let mut sess = session(&s);
+    sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    sess.propose(&proposal("p2", &[set])).unwrap();
+    sess.mark_sent("p1").unwrap();
+    let refusal = fin_core::CoreError::new("CONFLICT", "refused");
+    sess.reject("p1", refusal).unwrap();
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1", "p2<p1"], "{ev}");
+    assert_eq!(states(&sess), json!([]));
+    assert!(std::ptr::eq(sess.speculative(), sess.project()));
+}
+
+#[test]
+fn pending_path_ref_misplaced_refused() {
+    let s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    let refused = |sess: &mut Session, o: Value, reason: &str| {
+        let e = sess.propose(&proposal("p2", &[o])).unwrap_err();
+        assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
+        assert_eq!(e.details["reason"], reason, "{e:?}");
+        assert_eq!(states(sess), json!([["p1", "queued"]]));
+        assert_eq!(events(sess), json!([]));
+    };
+    let at_path = "a pending path reference stands only at a parameter path";
+    let at_id = "a pending reference stands only where an id does";
+    // The path form where an id stands, and in a label.
+    let mut at_item = op(trim("x", 1));
+    at_item["item"] = path_ref("p1", "$f", "radius");
+    refused(&mut sess, at_item, at_path);
+    let label = json!({"op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1",
+        "label": path_ref("p1", "$f", "radius")});
+    refused(&mut sess, label, at_path);
+    // The id form at a path slot.
+    let two = json!({"pending": "p1", "placeholder": "$f"});
+    refused(&mut sess, set_param(&c1, two.clone(), 5.0), at_id);
+    refused(&mut sess, set_key(&c1, two, 1, 5.0), at_id);
+    // A param that is not a string, or a fourth key: not the form (the object stays as it is).
+    let odd = json!({"pending": "p1", "placeholder": "$f", "param": 3});
+    assert_eq!(
+        sess.propose(&proposal("p2", &[set_param(&c1, odd, 5.0)]))
+            .unwrap_err()
+            .code,
+        "INVALID_FORMAT"
+    );
+    // A placeholder p1 does not bind.
+    let e = sess
+        .propose(&proposal(
+            "p2",
+            &[set_param(&c1, path_ref("p1", "$g", "radius"), 5.0)],
+        ))
+        .unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND", "{e:?}");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+}
+
+#[test]
+fn bare_speculative_effect_id_in_key_path_refused() {
+    let s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    let out = sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    let fx = out.bindings["$f"].clone();
+    let path = json!(format!("effects.{fx}.radius"));
+    refused_speculative(
+        &mut sess,
+        &proposal("p2", &[set_key(&c1, path.clone(), 1, 2.0)]),
+        &fx,
+    );
+    refused_speculative(&mut sess, &proposal("p2", &[remove_key(&c1, path, 1)]), &fx);
+}
+
+#[test]
+fn same_tx_path_placeholder_proposes() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    let p1 = [
+        blur(&c1, "$f"),
+        set_param(&c1, json!("effects.$f.radius"), 5.0),
+        set_key(&c1, json!("effects.$f.radius"), 1, 2.0),
+    ];
+    sess.propose(&proposal("p1", &p1)).unwrap();
+    let want = predicted(sess.project(), ops(p1.to_vec()));
+    assert_eq!(sess.speculative(), &want);
+    let form = sess.send_form("p1").unwrap();
+    let sent = serde_json::to_value(&form.tx.ops).unwrap();
+    assert_eq!(sent[1]["path"], "effects.$f.radius", "its own placeholder");
+    drain_all(&mut sess, &mut s);
+}
