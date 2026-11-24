@@ -291,11 +291,20 @@ impl SourceFrames {
         let follows = |p: &LogRec| p.branch == rec.branch && p.seq + 1 == rec.seq;
         // The frame carried from the previous record, when it is that record's own; a record
         // that does not replay (it would fail the log's own read too) falls back to the log.
+        // A newer record is replayed as the log replays it, tolerantly (arch D39): the strict
+        // replay refuses it, and each such frame read from the log would replay a prefix.
         let carried = match (self.last.take(), prev) {
             (Some((b, s, f)), Some(p)) if follows(p) && b == p.branch && s == p.seq => {
-                crate::replay::apply_committed(&f, &p.record.intent, &p.record.bindings)
-                    .ok()
-                    .map(|a| a.project)
+                let r = &p.record;
+                if r.schema_version > crate::model::SCHEMA_VERSION {
+                    crate::replay::apply_committed_tolerant(&f, &r.intent, &r.bindings, &[])
+                        .ok()
+                        .map(|(a, _)| a.project)
+                } else {
+                    crate::replay::apply_committed(&f, &r.intent, &r.bindings)
+                        .ok()
+                        .map(|a| a.project)
+                }
             }
             _ => None,
         };

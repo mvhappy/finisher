@@ -89,6 +89,17 @@ pub(crate) fn count_unread<T: DeserializeOwned + PartialEq>(
     decoded: &Value,
     skip: &[&str],
 ) -> usize {
+    count_unread_upto::<T>(doc, decoded, skip, usize::MAX)
+}
+
+/// [`count_unread`], stopping at the `upto`th key found: each probe of an unread key decodes
+/// the whole document, so a caller that only asks whether there is one stops at the first.
+pub(crate) fn count_unread_upto<T: DeserializeOwned + PartialEq>(
+    doc: &Value,
+    decoded: &Value,
+    skip: &[&str],
+    upto: usize,
+) -> usize {
     let Value::Object(a) = doc else {
         return 0;
     };
@@ -100,9 +111,13 @@ pub(crate) fn count_unread<T: DeserializeOwned + PartialEq>(
     let mut n = 0;
     let mut count = |_: &[String], _: &str| {
         n += 1;
+        if n >= upto {
+            // Enough found: the walk stops here.
+            return Err(CoreError::new("INTERNAL", "enough unread keys"));
+        }
         Ok(())
     };
-    // Counting never fails.
+    // Counting fails only to stop at `upto`.
     let _ = walk::<T>(
         doc,
         &Value::Object(view),

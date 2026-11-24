@@ -27,12 +27,13 @@ use crate::error::CoreError;
 use crate::model::{Project, SCHEMA_VERSION};
 use crate::ops::Op;
 use crate::record::{Record, decode_record};
-use crate::strict::count_unread;
+use crate::strict::{count_unread, count_unread_upto};
 use crate::tx::Diff;
 
 /// What the tolerant read of one record left out: `skipped_ops` of its intent (that did not
-/// decode, or, counted by the caller, did not apply) and `ignored_keys` anywhere in its
-/// envelope or intent. Present only when either is non-zero.
+/// decode, or, counted by the caller, did not apply; at least as many as did not decode in
+/// its `resolved` or `inverse`, whose loss an undo would carry) and `ignored_keys` anywhere in
+/// its envelope or intent. Present only when either is non-zero.
 ///
 /// `dropped`: where the ops that did not decode sat in the stored `intent.ops`, ascending.
 /// The tolerant replay names each op it applies by its stored index
@@ -80,9 +81,12 @@ pub fn read_record(v: Value) -> Result<(Record, Option<Partial>), CoreError> {
     };
     let mut doc = v.clone();
     let dropped = keep_ops(doc.pointer_mut("/intent/ops"));
-    let skipped_ops = dropped.len();
-    keep_ops(doc.get_mut("resolved"));
-    keep_ops(doc.get_mut("inverse"));
+    // An op `resolved` or `inverse` alone holds counts too: an undo of the record would
+    // apply an inverse without it.
+    let skipped_ops = dropped
+        .len()
+        .max(keep_ops(doc.get_mut("resolved")).len())
+        .max(keep_ops(doc.get_mut("inverse")).len());
     // Placements are ignored by replay: ones this code cannot read are dropped, not refused.
     let mut ignored_keys = 0;
     let record = match decode_record(doc.clone()) {
@@ -136,7 +140,8 @@ pub fn read_snapshot(v: Value) -> Result<(Project, bool), CoreError> {
     let cannot = || newer_format("snapshot", version, floor, SCHEMA_VERSION);
     let mut project: Project = serde_json::from_value(v.clone()).map_err(|_| cannot())?;
     let decoded = serde_json::to_value(&project).map_err(|_| cannot())?;
-    let dropped = count_unread::<Project>(&v, &decoded, &[SNAPSHOT_FLOOR_KEY]) > 0;
+    // Whether anything was left out: the walk stops at the first unread key.
+    let dropped = count_unread_upto::<Project>(&v, &decoded, &[SNAPSHOT_FLOOR_KEY], 1) > 0;
     project.schema_version = SCHEMA_VERSION;
     Ok((project, dropped))
 }
@@ -188,6 +193,24 @@ pub fn decoded_diff(mut diff: Diff, dropped: &[usize]) -> Diff {
     diff
 }
 
+/// [`decoded_diff`] undone: `diff` in a decoded intent's op indices, in the stored record's
+/// (`dropped`: the stored indices of the ops the read left out, ascending).
+pub fn stored_diff_of(mut diff: Diff, dropped: &[usize]) -> Diff {
+    let stored = |op: &mut u32| {
+        let mut i = usize::try_from(*op).unwrap_or(usize::MAX);
+        for &d in dropped {
+            if d > i {
+                break;
+            }
+            i += 1;
+        }
+        *op = u32::try_from(i).unwrap_or(u32::MAX);
+    };
+    diff.changes.iter_mut().for_each(|c| stored(&mut c.op));
+    diff.shifts.iter_mut().for_each(|s| stored(&mut s.op));
+    diff
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -226,5 +249,53 @@ mod tests {
         expected["schemaVersion"] = json!(SCHEMA_VERSION + 1);
         expected["intent"]["schemaVersion"] = json!(SCHEMA_VERSION + 1);
         assert_eq!(out, expected);
+    }
+
+    /// A newer writer's stored diff with a change and a shift after an op the read dropped:
+    /// both are renumbered past it, and the dropped op's own entries are left out.
+    #[test]
+    fn a_decoded_diff_renumbers_changes_and_shifts_past_a_dropped_op() {
+        let diff: Diff = serde_json::from_value(json!({
+            "changes": [
+                { "kind": "marker", "id": "m1", "change": "added", "op": 0 },
+                { "kind": "marker", "id": "m9", "change": "added", "op": 1 },
+                { "kind": "item", "id": "i1", "change": "removed", "op": 2 } ],
+            "shifts": [
+                { "track": "t1", "from": "1", "by": "2", "op": 1 },
+                { "track": "t2", "from": "5", "by": "1", "op": 2 } ] }))
+        .unwrap();
+        let out = decoded_diff(diff, &[1]);
+        let changes: Vec<(&str, u32)> = out.changes.iter().map(|c| (c.id.as_str(), c.op)).collect();
+        assert_eq!(changes, [("m1", 0), ("i1", 1)]);
+        let shifts: Vec<(&str, u32)> = out
+            .shifts
+            .iter()
+            .map(|s| (s.track.as_str(), s.op))
+            .collect();
+        assert_eq!(shifts, [("t2", 1)]);
+        // And back to the stored indices: the kept entries where the writer put them.
+        let back = stored_diff_of(out, &[1]);
+        let ops: Vec<u32> = back.changes.iter().map(|c| c.op).collect();
+        assert_eq!(ops, [0, 2]);
+        assert_eq!(back.shifts[0].op, 2);
+    }
+
+    /// An op only the record's `inverse` holds that this code does not know makes the read
+    /// partial: an undo of the record would apply its inverse without it.
+    #[test]
+    fn an_unknown_op_in_the_inverse_alone_makes_the_read_partial() {
+        let v = json!({ "txId": "t1", "seq": 1, "kind": "edit", "schemaVersion": SCHEMA_VERSION + 1,
+            "minSchemaVersion": SCHEMA_VERSION,
+            "parentHash": null, "author": "a", "committedAt": 1,
+            "intent": { "txId": "t1", "author": "a", "branch": "main", "baseRev": 0,
+                        "schemaVersion": SCHEMA_VERSION + 1,
+                        "ops": [{ "op": "marker.remove", "marker": "m1" }] },
+            "resolved": [{ "op": "marker.remove", "marker": "m1" }],
+            "inverse": [{ "op": "future.op", "target": "tl1" }],
+            "bindings": {} });
+        let (record, partial) = read_record(v).unwrap();
+        assert!(record.inverse.is_empty());
+        let p = partial.expect("read in part");
+        assert_eq!((p.skipped_ops, p.dropped), (1, vec![]));
     }
 }
