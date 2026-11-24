@@ -542,52 +542,107 @@ fn priming_in_steps_changes_nothing() {
     }
 }
 
-/// Audit RENDER-9 (review S1 of RENDER-3): a gain curve the plan cuts at a range edge that is
-/// not a whole sample is measured from that piece's rounded ends, so a fade crossing such an
-/// edge is off the full mix by a few 1e-6 FS (about −107 dBFS); whole-sample edges, or
-/// fractional ones no fade crosses, are exact. No effects, speed 1: this is the gain path alone.
+/// Audit RENDER-9 (review S1 of RENDER-3): a range whose edges are not whole samples, or are
+/// whole samples off the 32-sample control grid, mixes exactly the full mix's slice under
+/// every curve: fades, keyframed gain (bézier, linear, hold), keyframed pan, an equal-power
+/// crossfade's two sides, and a nested item's fade and keyframed gain over its contents' own
+/// fade. The plan keeps the full evaluation's own gain and pan pieces where a range cuts them,
+/// so each piece is measured from its uncut samples and no control point lands on a range
+/// edge. No effects, speed 1: this is the curve path alone.
 #[test]
-fn fractional_edges_on_fades_are_bounded() {
-    let fade = json!({"audio": {"fadeIn": "2", "fadeOut": "1"}});
-    let faded = project(track(json!([clip("c1", "mo", "1", "6", "1", fade)])), None);
-    let plain = project(
-        track(json!([clip("c1", "mo", "1", "6", "1", json!({}))])),
-        None,
+fn fractional_edges_are_exact() {
+    let kf = |at: &str, value: f64, interp: Value| json!({"id": format!("k{at}"), "at": at, "value": value, "interp": interp});
+    let bez = json!({"type": "bezier", "x1": 0.25, "y1": 0.1, "x2": 0.25, "y2": 1.0});
+    let lin = json!({"type": "linear"});
+    let hold = json!({"type": "hold"});
+    let faded = track(json!([clip(
+        "c1",
+        "mo",
+        "1",
+        "6",
+        "1",
+        json!({"audio": {"fadeIn": "2", "fadeOut": "1"}})
+    )]));
+    let gain = track(json!([clip(
+        "c1",
+        "mo",
+        "1",
+        "6",
+        "1",
+        json!({"keyframes": {"audio.gain": [kf("0", -24.0, bez.clone()),
+            kf("3", 0.0, lin.clone()), kf("5", -9.0, hold.clone())]}})
+    )]));
+    let pan = track(json!([clip(
+        "c1",
+        "st",
+        "1",
+        "6",
+        "1",
+        json!({"keyframes": {"audio.pan": [kf("0", -1.0, lin.clone()),
+            kf("4", 1.0, bez.clone()), kf("6", 0.0, hold.clone())]}})
+    )]));
+    let crossfade = json!([{"id": "t1", "kind": "audio", "name": "A1", "items": [
+        clip("c1", "st", "0", "4", "0", json!({})),
+        clip("c2", "mo", "4", "4", "10", json!({"audio": {"fadeOut": "3/2"}}))
+    ], "transitions": [{"id": "tr1", "between": ["c1", "c2"], "kind": "crossfade",
+        "duration": "2", "curve": "equalPower"}]}]);
+    let nested = (
+        json!([{"id": "t1", "kind": "video", "name": "V1", "items": [
+            {"id": "n1", "kind": "nested", "timeline": "tl2", "start": "1", "duration": "6",
+             "sourceIn": "3/2", "audio": {"fadeIn": "3/2", "fadeOut": "1"},
+             "keyframes": {"audio.gain": [kf("1", 0.0, lin.clone()), kf("4", -12.0, hold)]}}
+        ]}]),
+        track(json!([clip(
+            "c1",
+            "mo",
+            "0",
+            "9",
+            "4",
+            json!({"audio": {"fadeIn": "3"}, "keyframes": {"audio.pan": [kf("2", 0.5, lin),
+                kf("5", -0.5, bez)]}})
+        )])),
     );
-    let (wf, wp) = (full(&faded, "8"), full(&plain, "8"));
-    let err = |p: &Project, w: &Stereo, t: &str, d: &str| range_error(p, w, t, d).0;
-    // Whole-sample edges under a fade: exact.
-    for (t, d) in [("3/2", "1/2"), ("21/20", "1/10"), ("6", "1/2"), ("1", "1")] {
-        assert_eq!(err(&faded, &wf, t, d), 0.0, "fade, [{t}, +{d})");
-    }
-    // Fractional edges no fade crosses: exact.
-    for (t, d) in [
+    let cases = [
+        ("fades", project(faded, None)),
+        ("keyframed gain", project(gain, None)),
+        ("keyframed pan", project(pan, None)),
+        ("crossfade", project(crossfade, None)),
+        ("nested", project(nested.0, Some(nested.1))),
+    ];
+    // Fractional edges, whole samples off the grid (9601/9600 s is sample 48,005), and grid
+    // edges, through every curve's ramps and on its piece edges.
+    let ranges = [
         ("21/20", "1/7"),
         ("10/7", "4/7"),
         ("1001/1000", "1001/30000"),
-    ] {
-        assert_eq!(err(&plain, &wp, t, d), 0.0, "no fade, [{t}, +{d})");
-    }
-    // Fractional edges under a fade (the review's repro): bounded, not exact.
-    let mut worst = 0.0f32;
-    for (t, d) in [
-        ("21/20", "1/7"),
-        ("10/7", "4/7"),
-        ("1001/1000", "1001/30000"),
+        ("9601/9600", "1/3"),
+        ("2", "1/7"),
+        ("5/2", "3/2"),
+        ("29/7", "5/3"),
+        ("3", "1/1000"),
+        ("4", "2/7"),
+        ("47/10", "1001/1000"),
         ("6", "2/7"),
-    ] {
-        let e = err(&faded, &wf, t, d);
-        assert!(e <= FRACTIONAL_EDGE, "fade, [{t}, +{d}): {e:e}");
-        worst = worst.max(e);
+        ("6", "1/2"),
+        ("13/2", "1/7"),
+        ("1", "1"),
+    ];
+    let mut bad = Vec::new();
+    for (what, p) in &cases {
+        let whole = full(p, "9");
+        for (t, d) in ranges {
+            let (e, at) = range_error(p, &whole, t, d);
+            if e != 0.0 {
+                bad.push(format!("{what}, [{t}, +{d}): {e:e} at frame {at}"));
+            }
+        }
     }
     assert!(
-        worst > 0.0,
-        "RENDER-9 is fixed: make these cases exact and drop the bound"
+        bad.is_empty(),
+        "ranges off the full mix:\n{}",
+        bad.join("\n")
     );
 }
-
-/// RENDER-9's bound: a curve piece cut at a fractional range edge (spec §8.2, Bound).
-const FRACTIONAL_EDGE: f32 = 1e-5;
 
 /// A source that records the first frame it was asked for and its longest read.
 struct Watched(Box<dyn PcmSource>, Rc<Cell<i64>>, Rc<Cell<usize>>);

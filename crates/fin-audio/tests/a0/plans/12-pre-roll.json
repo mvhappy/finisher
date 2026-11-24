@@ -548,7 +548,7 @@
               0.0,
               0.0
             ],
-            "from": "17/6",
+            "from": "0",
             "interp": {
               "type": "hold"
             },
@@ -562,7 +562,7 @@
         "item": "c1",
         "pan": [
           {
-            "from": "17/6",
+            "from": "0",
             "interp": {
               "type": "hold"
             },
@@ -780,7 +780,7 @@
               0.0,
               0.0
             ],
-            "from": "17/6",
+            "from": "1",
             "interp": {
               "type": "hold"
             },
@@ -794,7 +794,7 @@
         "item": "c2",
         "pan": [
           {
-            "from": "17/6",
+            "from": "1",
             "interp": {
               "type": "hold"
             },

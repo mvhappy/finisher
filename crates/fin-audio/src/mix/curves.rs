@@ -8,7 +8,9 @@
 //! keyframed gain or pan; none on other segments, which then read exactly as before; the sum
 //! of a pan is clamped once). A piece that rounds to
 //! no samples is dropped; samples of the item no piece covers are a gap (silence for gain,
-//! centre for pan).
+//! centre for pan). A range's plan keeps the pieces of the item's whole evaluation (audit
+//! RENDER-9), so a piece may start before the item's first sample or end after its last: it is
+//! still measured from its own edges, as the full mix measures it.
 //!
 //! **Control points.** Values are evaluated only at control points, the multiples of
 //! [`CONTROL`] on the timeline's sample grid and every piece (or gap) edge, and ramped linearly
