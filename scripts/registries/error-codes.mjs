@@ -1,6 +1,6 @@
 // Index emitter (#552; D51 plan `2026-11-23-arch-errors.md`, Task 1 point 2): the error
 // catalogue's feature modules, `crates/fin-errors/src/codes/<feature>.rs`, each exporting
-// `pub const CODES: &[Entry]`, listed in one generated index that `codes/mod.rs` includes. A new
+// `pub const CODES: &[Entry]`, listed in one generated index module that `codes/mod.rs` declares. A new
 // feature is a file; a new code is a row in its feature's file, never a line here. It reads file
 // names and file text only (an index emitter imports nothing but `node:`). Features are sorted by
 // file name: the order of `ALL` is not observable (`catalogue()` sorts by code). One entry per
