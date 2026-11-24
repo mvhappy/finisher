@@ -9,6 +9,7 @@ Next step: review; merge after fu-608-seen-oracle lands, then close #609 with th
 
 Blockers/questions: none.
 
-Last verification (2026-11-24, on fu-608-seen-oracle f3299d7fc): cargo test -p fin-core ok;
+Last verification (2026-11-24, on fu-608-seen-oracle f3299d7fc): cargo test -p fin-core ok
+(review follow-up: seen_rev 34 ok, clippy ok);
 clippy -D warnings ok; seen_rev_props release PROPTEST_CASES=4096 x4 ok, debug 30000 x3 ok;
 gates ok. Bench (release): rewind 4096 records 1.85 s -> 31-55 ms, 1024: 0.45 s -> 8-11 ms.

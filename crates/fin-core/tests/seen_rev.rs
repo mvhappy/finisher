@@ -802,3 +802,52 @@ fn an_inverse_taking_an_id_takes_the_next_one() {
     let (old, new) = (vec!["m1".to_string()], vec!["m1".to_string(), want]);
     assert_eq!(seen, [(1, new.clone(), old), (0, new.clone(), new)]);
 }
+
+/// Counted from the state being rewound, not the head: bob adds `m2` and then removes it, so
+/// the head's counters would hand `m2` out again to record 0's inverse, which runs where `m2`
+/// still is.
+#[test]
+fn an_inverse_below_a_removal_counts_ids_from_its_own_state() {
+    let tl = with_clips(&[10]).timelines[0].id.clone();
+    let marker = |label: &str| -> Op {
+        MarkerAdd {
+            id: "$m".into(),
+            timeline: tl.clone(),
+            at: secs(2),
+            duration: None,
+            label: label.into(),
+            color: None,
+        }
+        .into()
+    };
+    let mut log = Log::new(apply(&with_clips(&[10]), vec![marker("intro")]).project);
+    log.commit("bob", "b1", vec![marker("outro")]);
+    let removal: Op = fin_core::MarkerRemove {
+        marker: "m2".into(),
+    }
+    .into();
+    log.commit("bob", "b2", vec![removal]);
+    let mut taking = log.inverses[0].clone();
+    taking.push(marker("back"));
+    let next =
+        |p: &Project| fin_core::IdAlloc::next(&mut MemIds::after(p), fin_core::IdKind::Marker);
+    assert_eq!(
+        (next(&log.states[1]), next(log.head())),
+        ("m3".into(), "m2".into())
+    );
+    let inverses: Vec<&[Op]> = vec![&taking, &log.inverses[1]];
+    let mut seen = Vec::new();
+    rewind("tx-mine", log.head(), &inverses, |i, before, _| {
+        let mut all: Vec<String> = before.timelines[0]
+            .markers
+            .iter()
+            .map(|m| m.id.clone())
+            .collect();
+        all.sort();
+        seen.push((i, all));
+        Ok(())
+    })
+    .unwrap();
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(seen, [(1, ids(&["m1", "m2"])), (0, ids(&["m1", "m3"]))]);
+}

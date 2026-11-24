@@ -486,6 +486,8 @@ pub fn rewind(
             // The same inverse on the same state from the same counters: it applies as it did
             // on `before` (and takes no id when that took none).
             after = undo(tx_id, after, inverse, &mut start.unwrap_or_default())?;
+            // Checked in debug builds only: a release build relies on apply being deterministic
+            // (the same state and the same counters give the same result).
             debug_assert!(after == before, "an inverse replayed twice differs");
         }
     }
