@@ -717,13 +717,13 @@ backend. `backend.rs` is not edited: `saw` calls `Backend::project_call("branch.
   `a_rewind_replaces_the_file_cursor`, `two_reads_in_parallel_leave_a_valid_cursor`.
 
 **Steps.**
-- [x] 7.1 Test first, `cli_seen.rs` (the online harness of `cli_edit_online.rs`):
+- [ ] 7.1 *(7a done; `look_and_listen_answer_rev` is 7b, #688)* Test first, `cli_seen.rs` (the online harness of `cli_edit_online.rs`):
   `every_read_in_sees_answers_rev` (table-driven over `SEES`), `sees_matches_the_registry`
   (every name exists, no `write` command is listed), `look_and_listen_answer_rev`,
   `a_read_marks_the_cursor` (the fake server records `branch.seen`), `since_lists_another_
   authors_record`, `dry_run_does_not_mark`, `person_cursor_is_written_to_fin_config`,
   `agent_credential_writes_no_file`, `mark_failure_keeps_the_read`. Run: fail.
-- [x] 7.2 `seen.rs`, the config section, the call sites; `media.look` and `media.listen`
+- [ ] 7.2 *(7a done; the `look` and `listen` rev is 7b, #688)* `seen.rs`, the config section, the call sites; `media.look` and `media.listen`
   already read the head in the handler (`apps/finisherd/src/media/look.ts:4`): return that rev
   in their success types if they do not (check; a contract addition, additive).
 - [x] 7.3 `fin schema` output schemas and the view goldens (`crates/fin/tests/view_golden/`)
@@ -819,7 +819,7 @@ never move the session's read cursor.
   (line 430): "Design (2026-11-23, #303): built", each with one sentence and the pointer to
   sub-project 4 §4.3.
 - [x] 10.2 Sub-project 7 §19 table row "arch D41" (line 1197): built, with the task commits.
-- [x] 10.3 The corrections of "Spec corrections" below.
+- [ ] 10.3 *(1–3 and 5 applied; 4 and 6 wait on the owner, #303)* The corrections of "Spec corrections" below.
 - [ ] 10.4 Close #303 and #350 citing the merge commits; file what Batch reviews left open.
 - [ ] 10.5 Verify: `pnpm gates`; commit `docs(specs): D41 as built (#303, #350)`.
 
@@ -920,13 +920,15 @@ never move the session's read cursor.
 5. Sub-project 7 §11.2 lists `fin context` among the reads that return a rev. Under Task 7
    point 1 it answers the head's rev but is not a read that moves the cursor. Proposed: "every
    read returns its rev; the reads that show project state move the cursor".
-6. Arch D41 and sub-project 4 §4.3 say "every write carries `seenRev`". As built: every write
-   **an author plans from a read** (`tx.commit`, a plugin command's commit). A record the server
-   plans carries none: a system author's (hash fill, relink), a job's result (reprobe, the
-   matte), and a history record (undo, redo, merge, cherry-pick, revert), which §4.3's planners
-   judge over the whole span against every author. **Stated residual:** a cherry-pick, merge or
-   revert meets another author's unseen change under the rebase's rules (same edge, same
-   parameter, removal), not the entity rule. Owner to confirm; follow-up with D42 (#307).
+6. Arch D41 and sub-project 4 §4.3 say "every write carries `seenRev`". As built: against a server
+   that announces `tx.seenRev`, every write **an author plans from a read** (`tx.commit`, a plugin
+   command's commit). A record the server plans carries none: a system author's (hash fill,
+   relink), a job's result (reprobe, the matte, authored as the caller), and a history record
+   (undo, redo, merge, cherry-pick, revert), which sub-project 4 §4.4's and §4.5's planners rebase
+   over every record since their frame, whoever wrote it (§4.3's rules). **Stated residual:** an
+   undo, redo, cherry-pick, merge or revert, and a reprobe or matte result, meets another author's
+   unseen change under the rebase's rules (same edge, same parameter, removal), not the entity
+   rule. Owner to confirm; tracked in #703.
 
 ## Owner questions
 
