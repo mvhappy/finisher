@@ -232,8 +232,8 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Before a keyed run returns a failure: whether its key committed meanwhile (then
-    /// [`Builder::replay`] holds that commit).
+    /// Before a keyed run returns a failure or a server plan: whether its key committed
+    /// meanwhile (then [`Builder::replay`] holds that commit).
     fn look_again(&mut self) -> Result<bool, CoreError> {
         let Some(key) = self
             .tx_key
@@ -453,8 +453,9 @@ impl<'a> Builder<'a> {
         }
         // A retry (`--idem-key`) whose key committed (spec §3.11: also for a `--dry-run`, which
         // then answers that commit, without `dryRun`): that commit, with the pins it was
-        // planned with, is the answer, as [`Builder::look_up`] found it, or a failure of
-        // `fonts.plan` or the dry run's plan finds it ([`Builder::answer_or`]).
+        // planned with, is the answer, as [`Builder::look_up`] found it, a failure of
+        // `fonts.plan` or the dry run's plan finds it ([`Builder::answer_or`]), or the server's
+        // plan answers it (#601).
         let mut earlier = self.replay.take();
         let mut fonts = None;
         if earlier.is_none() {
@@ -470,15 +471,16 @@ impl<'a> Builder<'a> {
         let mut resolved = resolved;
         if dry && earlier.is_none() {
             let planned = with_fonts(resolved.clone(), &fonts);
-            match self.dry_answer(&tx, pins, planned, fonts.clone(), &opts) {
-                Ok(doc) => return Ok(doc),
-                // The commit that landed meanwhile holds its own pins: this attempt's are not
-                // what it planned, so they are not echoed (as for a replay, `fonts` is unset).
-                Err(e) => {
-                    earlier = Some(self.answer_or(e)?);
-                    fonts = None;
-                }
-            }
+            // The commit that landed meanwhile holds its own pins: this attempt's are not what
+            // it planned, so they are not echoed (as for a replay, `fonts` is unset).
+            earlier = Some(
+                match self.dry_answer(&tx, pins, planned, fonts.clone(), &opts) {
+                    Ok(Some(doc)) => return Ok(doc),
+                    Ok(None) => self.replay.take().expect("adopted"),
+                    Err(e) => self.answer_or(e)?,
+                },
+            );
+            fonts = None;
         }
         resolved = with_fonts(resolved, &fonts);
         let replayed = earlier.is_some();
