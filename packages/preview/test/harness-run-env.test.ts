@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync 
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { finBinary, finEnv, makeRunRoot, removeRunDirs } from "../harness/run-env.ts";
+import { finBinary, finEnv, failAfterRemoving, makeRunRoot, removeRunDirs } from "../harness/run-env.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -86,5 +86,24 @@ describe("the client-path run's fin", () => {
       expect(opts.maxRetries).toBeGreaterThanOrEqual(10);
       expect(opts.retryDelay).toBeGreaterThan(0);
     }
+  });
+
+  it("a_failed_cleanup_keeps_the_original_error", () => {
+    // Review of #593: on an error path the reason the run failed must survive a failed cleanup.
+    const cause = new Error("finisherd exited 1: SERVER_DATA_UNSAFE");
+    const ok = () => undefined;
+    expect(() => failAfterRemoving(cause, ["a"], ok)).toThrow(cause);
+    const locked = () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    };
+    let thrown: unknown;
+    try {
+      failAfterRemoving(cause, ["a"], locked);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).message).toContain("SERVER_DATA_UNSAFE");
+    expect((thrown as AggregateError).errors[0]).toBe(cause);
   });
 });

@@ -38,8 +38,7 @@ export function makeRunRoot(base: string, shortBase = tmpdir(), platform = proce
     mkdirSync(projectRoot);
     return { root, serverData, projectRoot };
   } catch (e) {
-    removeRunDirs([serverData, root]);
-    throw e;
+    failAfterRemoving(e, [serverData, root]);
   }
 }
 
@@ -47,7 +46,7 @@ type Rm = (path: string, opts: { recursive: true; force: true; maxRetries: numbe
 
 /**
  * Removes the run's folders (#593). On Windows the server's workers and SQLite handles close a
- * moment after the server exits, and a remove then fails EPERM or EBUSY: Node's `rm` retries
+ * moment after the server exits (a stopped server's files can stay locked briefly), and a remove then fails EPERM or EBUSY: Node's `rm` retries
  * those only when asked. Every folder is tried; the first failure is thrown after the rest.
  */
 export function removeRunDirs(dirs: ReadonlyArray<string | undefined>, rm: Rm = rmSync): void {
@@ -61,6 +60,19 @@ export function removeRunDirs(dirs: ReadonlyArray<string | undefined>, rm: Rm = 
     }
   }
   if (failed !== undefined) throw failed;
+}
+
+/**
+ * On an error path: removes `dirs` and throws `error`; if the removal fails too, both, the
+ * original first (an `AggregateError` with its message), so the reason the run failed survives.
+ */
+export function failAfterRemoving(error: unknown, dirs: ReadonlyArray<string | undefined>, rm: Rm = rmSync): never {
+  try {
+    removeRunDirs(dirs, rm);
+  } catch (cleanup) {
+    throw new AggregateError([error, cleanup], String(error instanceof Error ? error.message : error));
+  }
+  throw error;
 }
 
 /** The command that builds the `fin` the run uses (`finBinary`): the profile CI builds too. */

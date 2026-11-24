@@ -39,5 +39,5 @@ Stage 2 (a drawn frame) comes with 6F Task 16.
   its parent's access: a TEMP that grants another account or an AppContainer capability (some
   sandboxing tools add such entries) makes finisherd refuse it (`SERVER_DATA_UNSAFE`), as it
   would its own server data; point TEMP at a folder only you can open. The run's folders are
-  removed with retries, as a stopped server's workers release their files a moment later. The checkout needs its submodules
-  (`git submodule update --init --depth 1`) for the release `fin`.
+  removed with retries: a stopped server's files can stay locked for a moment. The checkout
+  needs its submodules (`git submodule update --init --depth 1`) for the release `fin`.

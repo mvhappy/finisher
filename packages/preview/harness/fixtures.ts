@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
-import { FIN_BUILD, finBinary, finEnv, makeRunRoot, removeRunDirs } from "./run-env.ts";
+import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs } from "./run-env.ts";
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
@@ -63,8 +63,7 @@ async function startHarness(): Promise<Started> {
     writeFileSync(join(serverData, "settings.json"), JSON.stringify({ server: { projectRoots: [projectRoot] } }));
     return await launchServer(root, serverData, projectRoot);
   } catch (e) {
-    removeRunDirs([root, serverData]);
-    throw e;
+    failAfterRemoving(e, [root, serverData]);
   }
 }
 
@@ -192,10 +191,7 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
       };
     } catch (e) {
       await app?.close().catch(() => undefined);
-      if (attempt === 3) {
-        cleanUp();
-        throw e;
-      }
+      if (attempt === 3) failAfterRemoving(e, [userData]);
     }
   }
 }
