@@ -156,9 +156,10 @@ impl Store {
         opts: &CommitOpts,
         dry_run: bool,
     ) -> Result<CommittedTx, StoreError> {
-        check_shape(&tx)?;
-        // Every answer, a retry answered before any write included, starts with none (#634).
+        // Every answer starts with none (#634): a refusal of its shape, and a retry answered
+        // before any write.
         self.seen_through = None;
+        check_shape(&tx)?;
         // The stored intent never holds a `clip.*` alias, nor a schema-1 shape (plan 4C
         // Decision 6).
         let tx = match fin_core::normalize(tx.clone()) {

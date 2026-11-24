@@ -427,10 +427,12 @@ out); `packages/contracts/src/branch-seen.ts` (new: payload and success), `rpc.t
    `baseRev` and the row is written with it. An author that has read nothing knows nothing
    stale; the record still carries a `seenRev`, and the window still starts at its base, so
    even a first write is never remapped over another author's change.
-7. *Rewinds.* **Decided:** the row holds the generation of its read. A cursor of another
-   generation than the commit's is not used: the write is refused `HISTORY_REWOUND` with
-   `details.seenRev` and the fix "read the branch again"; a `branch.seen` at the new
-   generation replaces the row.
+7. *Rewinds.* **Decided:** the row holds the generation of its read, and the store checks it
+   as a base's (`history::check`): a cursor of an older generation is accepted when every
+   rewind since it started above its rev (that history still holds), else the write is refused
+   `HISTORY_REWOUND` with `details.seenRev` and the fix "read the branch again"; a
+   `branch.seen` at the new generation replaces the row. (Corrected by the #634 re-check:
+   point 8's cap keeps the own-records advance below such a rewind.)
 8. *What moves a cursor besides an ack: the author's own committed write, over its own
    records only.* **Decided (design judge, 2026-11-24, #634 review B1; replaces "a write's
    answer moves nothing").** Under the write lock the store computes, for a committed tx with
@@ -457,11 +459,14 @@ out); `packages/contracts/src/branch-seen.ts` (new: payload and success), `rpc.t
    *Consequence.* In normal operation `SEEN_TOO_OLD` then means an unseen record of another
    author lies more than 1024 revs back, not the author's own output. The cap counts from
    `min(seenRev, baseRev)`, so an old `baseRev` still counts, as does a cursor that did not
-   move (a crash between the commit and the advance, a deduped retry).
+   move (a crash between the commit and the advance, a deduped retry) or one the cap holds:
+   after a rewind above it, an author that never reads again stays at `<= p - 1` on the old
+   generation and reaches `SEEN_TOO_OLD` 1024 revs later.
    Cases: `own_commits_advance_the_cursor`, `advance_stops_before_another_authors_record`,
    `raced_other_commit_is_not_skipped`, `concurrent_ack_wins`,
    `two_own_commits_in_flight_both_advance`, `deduped_answer_moves_nothing`,
-   `lone_writer_past_1024_records_commits`. Built on `arch-634-seen-on` (fin-store
+   `lone_writer_past_1024_records_commits`, `rewind_above_the_cursor_caps_seen_through`,
+   `a_retry_answered_before_the_write_clears_seen_through`. Built on `arch-634-seen-on` (fin-store
    `branch/seen_window.rs` and `commit.rs`, fin-node's `CommitAnswer.seenThrough`, finisherd
    `ReadCursors.advance`).
 9. *Scope and reach.* **Decided:** `branch.seen` needs `project.read` and resolves `branch`
@@ -766,9 +771,9 @@ many lines; else read from the environment variable `FIN_SEEN_REV`); `commands/p
   (no cursor yet) its own base and the snapshot's generation, an explicitly blind first write
   that is still never remapped. After a commit succeeded the file cursor takes the answer's
   `seenThrough` by the ack rule (the own-records rule, Task 4 point 8; a first write seeds it
-  there); a dry run, a refusal and an answer without `seenThrough` write nothing. Under a kept principal `fin` sends
-  none (the server stamps). `--seen-rev` needs no generation flag: it is checked against the
-  snapshot's.
+  there); a dry run, a refusal and an answer without `seenThrough` write nothing. Under a
+  kept principal `fin` sends none (the server stamps). `--seen-rev` needs no generation flag:
+  it is checked against the snapshot's.
 - **Older servers.** A server without the feature gets no `seenRev`, no `seenGeneration` and
   no `plugin.command.run` `seenRev` (its strict tx check would refuse the unknown field,
   `crates/fin-core/src/strict.rs:24`).

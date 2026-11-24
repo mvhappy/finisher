@@ -7288,8 +7288,10 @@ export interface CommitAnswer {
   /**
    * A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
    * in `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's
-   * cursor may move to by the ack rule ([`crate::Store::take_seen_through`]). Absent for a
-   * plan, a retry of a committed txId and a tx without `seenRev`.
+   * cursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below
+   * the first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the
+   * next write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId
+   * and a tx without `seenRev`.
    */
   seenThrough?: number;
   tx: Tx;

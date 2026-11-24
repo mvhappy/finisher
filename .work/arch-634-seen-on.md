@@ -20,6 +20,5 @@ scan cap). Branch 2 (`arch-350-approval-exact`, plan Task 6) stacks on this one.
 - Arch spec §6.3 "Not built" note left (file changed by three open branches).
 
 ## Last verification
-- Re-check fixes: fin-store seen_rev 28 (2 new, red before the fix); fin-node 23 binaries ok;
-  clippy -D warnings clean (fin-store, fin-node); vitest read-cursors, agent-session-seen,
-  plugins-commands-seen, chain-seen 45 passed; typecheck clean.
+- Re-check 2 optionals: fin-store seen_rev 28; clippy fin-store clean; pnpm regen (doc only)
+  and check-generated-types clean.
