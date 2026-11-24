@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal, ReviewItem, ReviewView } from "@finisher/contracts";
-import type { BranchView, CommittedTx, ReviewEntry, ReviewPlan, WriteGuard } from "@finisher/core-types";
+import { type BranchView, type CommittedTx, type ReviewEntry, type ReviewPlan, SCHEMA_VERSION, type WriteGuard } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -67,7 +67,8 @@ function engineOf(e: Engine): ReviewEngine {
   };
 }
 
-const asset = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+/** An `asset.add` of its own file below the project folder, with a made-up `fp2` fingerprint named by `txId` (arch D40). */
+const asset = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: `fp2:${Buffer.from(txId).toString("hex").padEnd(64, "0").slice(0, 64)}` });
 
 interface Fixture {
   readonly e: Engine;
@@ -90,12 +91,12 @@ async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  const m0 = JSON.parse(await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }))) as CommittedTx;
+  const m0 = JSON.parse(await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }))) as CommittedTx;
   const assetId = m0.bindings["$a"]!;
   const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branch: BranchView };
   const shared = created.branch.id;
   const commitAs = async (author: string, txId: string, ops: unknown[] = [asset(txId)], branch = shared) => {
-    return JSON.parse(await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops }))) as CommittedTx;
+    return JSON.parse(await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: SCHEMA_VERSION, ops }))) as CommittedTx;
   };
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
@@ -341,7 +342,7 @@ describe("per-author items", () => {
           : Effect.flatMap(
               Effect.promise(async () => {
                 limited++;
-                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: SCHEMA_VERSION, ops: [asset(`moved-${n}`)] }));
               }),
               () => engine.plan(p, from, into, include),
             ),
@@ -744,7 +745,7 @@ describe("auto merge of an author's item (#307 review)", () => {
           ? engine.plan(p, from, into)
           : Effect.flatMap(
               Effect.promise(async () => {
-                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: SCHEMA_VERSION, ops: [asset(`moved-${n}`)] }));
               }),
               () => engine.plan(p, from, into, include),
             ),
@@ -954,7 +955,7 @@ describe("a decision whose final read cannot be planned (#307 review)", () => {
           ? engine.plan(p, from, into)
           : Effect.flatMap(
               Effect.promise(async () => {
-                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: SCHEMA_VERSION, ops: [asset(`moved-${n}`)] }));
               }),
               () => engine.plan(p, from, into, include),
             ),
@@ -1100,7 +1101,7 @@ describe("adopting a pre-0003 author-less item (#354)", () => {
           ? engine.plan(p, from, into)
           : Effect.flatMap(
               Effect.promise(async () => {
-                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: 2, ops: [asset(`moved-${n}`)] }));
+                if (moves-- > 0) await raw.commit(JSON.stringify({ txId: `moved-${++n}`, author: "ann", branch: from, baseRev: await raw.head(from), schemaVersion: SCHEMA_VERSION, ops: [asset(`moved-${n}`)] }));
               }),
               () => engine.plan(p, from, into, include),
             ),

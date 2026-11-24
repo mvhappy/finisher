@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, ReviewItem } from "@finisher/contracts";
-import type { BranchView, CommittedTx, ReviewPlan } from "@finisher/core-types";
+import { type BranchView, type CommittedTx, type ReviewPlan, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -63,7 +63,8 @@ function engineOf(e: Engine): ReviewEngine {
   };
 }
 
-const asset = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+/** An `asset.add` of its own file below the project folder, with a made-up `fp2` fingerprint named by `txId` (arch D40). */
+const asset = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: `fp2:${Buffer.from(txId).toString("hex").padEnd(64, "0").slice(0, 64)}` });
 
 type Gate = () => Promise<"fail" | void>;
 /** One-shot gates around the engine: each runs once, at the first call that reaches it. */
@@ -102,7 +103,7 @@ async function fixture(): Promise<Fixture> {
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }));
+  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }));
   const shared = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branch: BranchView }).branch.id;
   const gates: Gates = {};
   const plans: string[] = [];
@@ -130,7 +131,7 @@ async function fixture(): Promise<Fixture> {
   const warned: string[] = [];
   (reviews.workflow as unknown as { warn: (m: string) => void }).warn = (m) => void warned.push(m);
   const commitAs = async (author: string, txId: string, branch = shared) => {
-    await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops: [asset(txId)] }));
+    await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   };
   return { e, control, reviews, w: reviews.workflow, shared, gates, plans, writes, warned, restarted: () => makeReviews(control, { engine }), commitAs };
 }

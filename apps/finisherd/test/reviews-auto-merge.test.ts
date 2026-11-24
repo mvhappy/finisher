@@ -19,7 +19,7 @@ import {
   type Snapshot,
   WRITE_RPCS,
 } from "@finisher/contracts";
-import type { BranchView, CommittedTx, ReviewPlan } from "@finisher/core-types";
+import { type BranchView, type CommittedTx, type ReviewPlan, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -85,7 +85,8 @@ function engineOf(e: Engine): ReviewEngine {
   };
 }
 
-const asset = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+/** An `asset.add` of its own file below the project folder, with a made-up `fp2` fingerprint named by `txId` (arch D40). */
+const asset = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: `fp2:${Buffer.from(txId).toString("hex").padEnd(64, "0").slice(0, 64)}` });
 
 interface Fixture {
   readonly e: Engine;
@@ -110,11 +111,11 @@ async function fixture(txIds: ReadonlyArray<string> = ["f1", "f2"], wrap: (e: Re
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [asset("m0")] }));
+  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [asset("m0")] }));
   const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b1", author: AGENT_AUTHOR, name: "feature", from: "main" }))) as { branch: BranchView };
   const feature = created.branch.id;
   const commitOn = async (branch: string, txId: string) => {
-    await e.commit(JSON.stringify({ txId, author: AGENT_AUTHOR, branch, baseRev: await e.head(branch), schemaVersion: 2, ops: [asset(txId)] }));
+    await e.commit(JSON.stringify({ txId, author: AGENT_AUTHOR, branch, baseRev: await e.head(branch), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   };
   for (const t of txIds) await commitOn(feature, t);
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
