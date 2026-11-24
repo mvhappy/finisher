@@ -22,6 +22,9 @@ import { sourceOf } from "../src/diagnostics.ts";
 import { childEnv } from "../src/env.ts";
 import { serve, StderrLogger } from "../src/main.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
+
+/** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
+const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL;
 import { addAsset, commit, confirmed, connectProved, type Exit, generationOf, hello, insert, minted, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 
 const DAY = 86_400_000;
@@ -83,7 +86,7 @@ describe("Credentials (units)", () => {
         expect.objectContaining({ code: "SCOPE_DENIED", details: expect.objectContaining({ scopes: [s] }) }),
       );
     }
-    for (const by of [LOCAL, { ...LOCAL, kind: "agent" as const, id: "01a" }]) {
+    for (const by of [LOCAL, { ...NOT_A_PERSON, kind: "agent" as const, id: "01a" }]) {
       expect(() => creds.mint(by, { kind: "agent", label: "x" })).toThrow(expect.objectContaining({ code: "HUMAN_ONLY" }));
     }
     for (const req of [
