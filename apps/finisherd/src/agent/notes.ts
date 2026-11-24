@@ -9,26 +9,28 @@
 //   `SCOPE_DENIED {reason: noSession}` (the scope rule has no `kinds`: that refusal would be
 //   `principalKind`); a session naming another project than its own is `PROJECT_NOT_FOUND`, as
 //   `agent.context` answers. A session that never had a run is `INVALID_REQUEST {reason: noRun}`.
-// - **The file stays in the workspace:** the notes folder is made one segment at a time from the
-//   project folder, each `lstat`ed (a link or file the agent planted at a segment is
-//   `PATH_NOT_ALLOWED`, never followed). The file is then created through fin-node's
+// - **The file stays in the workspace:** the notes folder is made through fin-node's
+//   `mkdirBeneath` (#396): one name at a time from the project folder's handle, each made
+//   relative to its parent's open handle and opened without following a link (a link or file
+//   the agent planted at a segment is `PATH_NOT_ALLOWED`; a folder it swaps for a link meanwhile
+//   gets no empty folder where the link leads). The file is then created through fin-node's
 //   `createBeneath` (the write twin of `readBeneath`, arch D52): its folder is reached on the open
 //   handle with no link on the way beneath the project folder (Windows: beneath the session's
-//   workspace, as `localFrameReader` reads), so a sandboxed session that swaps `notes` for a link
-//   after the `lstat` gets `PATH_NOT_ALLOWED`, not a file where the link leads; the name is
-//   created exclusively, so a file or link already there is stepped over by the next number,
-//   never followed or overwritten. A failed append leaves the file (a stray note in the
+//   workspace, as `localFrameReader` reads) and the name is created relative to that handle, so
+//   a sandboxed session that swaps `notes` for a link gets `PATH_NOT_ALLOWED` or the file in the
+//   folder the handle holds, never a file where the link leads; the name is created
+//   exclusively, so a file or link already there is stepped over by the next number, never
+//   followed or overwritten. A failed append leaves the file (a stray note in the
 //   session's own workspace is harmless; an unlink by path could follow a swapped link).
 // - **Not keyed:** a note is no project write; `--idem-key` is the flag guard's `USAGE`.
 // - `SessionNotes` reads the notes of a session for `agent.context` (the count and the newest).
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { type AgentNotePayload, type AgentNoteSuccess, NOTE_MAX_BYTES, type Node, type Principal } from "@finisher/contracts";
-import { createBeneath } from "@finisher/fin-node";
+import { createBeneath, mkdirBeneath } from "@finisher/fin-node";
 import type { StatementSync } from "node:sqlite";
 import type { ControlStore } from "../control/db.ts";
 import { attempt, finError } from "../errors.ts";
-import { mkdirSafe } from "../jobs/fsafe.ts";
 import { type NodeRow, toNode } from "./store-rows.ts";
 import type { Appended, AgentStore, NewNode } from "./store.ts";
 
@@ -109,14 +111,14 @@ export function agentNote(deps: NoteDeps, p: Principal, req: AgentNotePayload) {
     const runId = deps.store.activeRun(s.id) ?? deps.store.runs(s.id).at(-1)?.id;
     if (runId === undefined) throw finError("INVALID_REQUEST", "the session has no run yet: a note is a node of a run", { field: "session", reason: "noRun" }, "write the note once the session has started a run");
     const rel = `workspace/${s.id}/notes`;
+    const project = await realpath(root);
     try {
-      await mkdirSafe(root, rel);
+      await mkdirBeneath(project, join(project, rel));
     } catch (e) {
-      throw code(e) === "JOB_FAILED" ? outside(rel) : e;
+      throw code(e) === "PATH_NOT_ALLOWED" ? outside(rel) : e;
     }
     // The base `createBeneath` decides beneath: the project folder's real path, or on Windows the
     // session's workspace, as `localFrameReader` reads.
-    const project = await realpath(root);
     const base = process.platform === "win32" ? join(project, "workspace", s.id) : project;
     const file = await writeFile(base, join(project, rel), rel, deps.store.notes.count(s.id) + 1, req.text);
     const { node } = await deps.append({ sessionId: s.id, runId, kind: "note", payload: { text: req.text } });

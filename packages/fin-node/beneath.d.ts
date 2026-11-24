@@ -19,3 +19,13 @@ export declare function readBeneath(root: string, path: string, maxBytes: number
  * (`ASSET_NOT_FOUND` for a missing folder).
  */
 export declare function createBeneath(root: string, path: string, bytes: Buffer): Promise<void>;
+
+/**
+ * The folder twin of `createBeneath` (#396): makes the folder `path` (inside `root`, a canonical
+ * folder, joined with plain components) and every folder on the way, owner-only, each one made
+ * relative to its parent's open handle from the root's and opened without following a link; an
+ * existing folder is kept. Nothing is made where a link leads, even one swapped in meanwhile.
+ * Otherwise rejects with `PATH_NOT_ALLOWED` (`details.reason`: `outsideRoot`, `symlink` or
+ * `notAFolder`) or the I/O error.
+ */
+export declare function mkdirBeneath(root: string, path: string): Promise<void>;

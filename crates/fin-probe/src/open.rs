@@ -10,7 +10,13 @@
 //! - Windows: the file opened as itself (`FILE_FLAG_OPEN_REPARSE_POINT`); a reparse point is
 //!   refused, and the handle's final path must be inside the root's. Windows has no FIFOs in
 //!   folders; a non-file handle is still refused before any read.
+//!
+//! The create side ([`create_in`], [`mkdir_in`]) makes one name relative to an open folder
+//! handle (`openat`/`mkdirat`; Windows `NtCreateFile` with the folder as `RootDirectory` and
+//! `FILE_OPEN_REPARSE_POINT`), so a folder swapped for a link after its handle was opened
+//! cannot move the new name out of it (#396).
 
+use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io;
 use std::path::{Component, Path};
@@ -125,16 +131,35 @@ fn not_a_folder(r: Refused) -> Refused {
     match r {
         #[cfg(unix)]
         Refused::Io(e) if e.raw_os_error() == Some(libc::ENOTDIR) => Refused::Outside("notAFolder"),
+        #[cfg(windows)]
+        Refused::Io(e) if e.raw_os_error() == Some(sys::ERROR_DIRECTORY as i32) => {
+            Refused::Outside("notAFolder")
+        }
         other => other,
     }
 }
 
-/// A new file `name` in the folder `dir` (opened by [`open_folder_beneath`] from `root`),
-/// created exclusively (a file or link already at the name is `AlreadyExists`, never followed
-/// or overwritten), owner-only, open for writing. On Windows `path` (the file's full path) is
-/// created and its handle's final path must be inside `dir`'s.
+/// A new file named as `path`'s last component in the folder `dir` (opened by
+/// [`open_folder_beneath`] from `root`), created exclusively relative to `dir`'s handle (a file
+/// or link already at the name is `AlreadyExists`, never followed or overwritten), owner-only,
+/// open for writing.
 pub(crate) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
-    sys::create_in(dir, path)
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    sys::create_in(dir, name)
+}
+
+/// The folder `name` in the folder `dir`, made (owner-only) unless it is there, relative to
+/// `dir`'s handle and opened without following a link: a link at the name is
+/// `Outside("symlink")`, anything else that is not a folder `Outside("notAFolder")`, and nothing
+/// is ever made where a link leads.
+pub(crate) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+    let made = sys::mkdir_in(dir, name).map_err(not_a_folder)?;
+    if !made.metadata()?.is_dir() {
+        return Err(Refused::Outside("notAFolder"));
+    }
+    Ok(made)
 }
 
 /// The no-`openat2` walk, for the create side's tests.
@@ -145,7 +170,7 @@ pub(crate) fn walk_for_test(dir: &File, rel: &Path) -> Result<File, Refused> {
 
 #[cfg(unix)]
 mod sys {
-    use std::ffi::CString;
+    use std::ffi::{CString, OsStr};
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::fd::{AsRawFd, FromRawFd};
@@ -220,10 +245,7 @@ mod sys {
     }
 
     /// `O_CREAT | O_EXCL` never follows a link at the name (it is `EEXIST`, as a file is).
-    pub(super) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
-        let name = path
-            .file_name()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    pub(super) fn create_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
         let c = c_path(name)?;
         let flags = libc::O_WRONLY
             | libc::O_CREAT
@@ -233,6 +255,26 @@ mod sys {
             | libc::O_CLOEXEC;
         // SAFETY: valid fd and NUL-terminated name; the mode is the variadic third argument.
         let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), flags, 0o600 as libc::c_uint) };
+        if fd < 0 {
+            return Err(refused(io::Error::last_os_error()));
+        }
+        // SAFETY: openat returned a new descriptor that nothing else owns.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    /// `mkdirat` never follows a link at the name (it is `EEXIST`); the open after it is
+    /// `O_NOFOLLOW`, so a link found there is refused, not entered.
+    pub(super) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+        let c = c_path(name)?;
+        // SAFETY: valid fd and NUL-terminated name.
+        if unsafe { libc::mkdirat(dir.as_raw_fd(), c.as_ptr(), 0o700) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::EEXIST) {
+                return Err(refused(e));
+            }
+        }
+        // SAFETY: valid fd and NUL-terminated name.
+        let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), FLAGS | libc::O_NOFOLLOW) };
         if fd < 0 {
             return Err(refused(io::Error::last_os_error()));
         }
@@ -290,18 +332,31 @@ mod sys {
 
 #[cfg(windows)]
 mod sys {
-    use std::ffi::OsString;
+    use std::ffi::{OsStr, OsString};
     use std::fs::{File, OpenOptions};
     use std::io;
-    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
     use std::path::{Path, PathBuf};
+    use std::ptr;
 
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
+        FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
+    pub(super) use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
+    use windows_sys::Win32::Foundation::{
+        HANDLE, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
+        FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_TRAVERSE, GetFinalPathNameByHandleW, SYNCHRONIZE, VOLUME_NAME_DOS,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     use super::Refused;
 
@@ -355,19 +410,93 @@ mod sys {
         Ok(dir)
     }
 
-    /// `CREATE_NEW` on the link itself (`FILE_FLAG_OPEN_REPARSE_POINT`): a file or link at the
-    /// name is `AlreadyExists`. A folder swapped for a junction after `dir` was opened leaves an
-    /// empty file where it leads, refused here before a byte is written.
-    pub(super) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)?;
-        if !final_path(&file)?.starts_with(final_path(dir)?) {
-            return Err(Refused::Outside("outsideRoot"));
+    /// `NtCreateFile` of the one name `name` relative to `dir`'s handle (`RootDirectory`): the
+    /// name is looked up in the folder the handle holds, whatever its path now leads to, and a
+    /// reparse point at the name is opened as itself (`FILE_OPEN_REPARSE_POINT`), never entered.
+    fn nt_create(
+        dir: &File,
+        name: &OsStr,
+        access: u32,
+        disposition: u32,
+        options: u32,
+    ) -> io::Result<File> {
+        let w: Vec<u16> = name.encode_wide().collect();
+        // One name only: no separator, NUL or `:` (an alternate data stream).
+        if w.is_empty() || w.iter().any(|&c| matches!(c, 0 | 0x5C | 0x2F | 0x3A)) {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
-        Ok(file)
+        let bytes =
+            u16::try_from(w.len() * 2).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let us = UNICODE_STRING {
+            Length: bytes,
+            MaximumLength: bytes,
+            Buffer: w.as_ptr().cast_mut(),
+        };
+        let oa = OBJECT_ATTRIBUTES {
+            Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: dir.as_raw_handle() as HANDLE,
+            ObjectName: &us,
+            // Names compare as Win32 compares them, so an existing name is never missed.
+            Attributes: OBJ_CASE_INSENSITIVE,
+            SecurityDescriptor: ptr::null(),
+            SecurityQualityOfService: ptr::null(),
+        };
+        let mut h: HANDLE = ptr::null_mut();
+        // SAFETY: an all-zero IO_STATUS_BLOCK is valid; it is only written by the call.
+        let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        // SAFETY: every pointer is valid for the call; the returned handle is owned below.
+        let st = unsafe {
+            NtCreateFile(
+                &mut h,
+                access,
+                &oa,
+                &mut iosb,
+                ptr::null(),
+                FILE_ATTRIBUTE_NORMAL,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                disposition,
+                options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+                ptr::null(),
+                0,
+            )
+        };
+        if st < 0 {
+            // SAFETY: a pure mapping function.
+            return Err(io::Error::from_raw_os_error(
+                unsafe { RtlNtStatusToDosError(st) } as i32,
+            ));
+        }
+        // SAFETY: NtCreateFile succeeded and returned a handle nobody else owns.
+        Ok(unsafe { File::from_raw_handle(h as RawHandle) })
+    }
+
+    /// `FILE_CREATE` (a file or link at the name is `AlreadyExists`) in the folder `dir` holds.
+    pub(super) fn create_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+        let access = FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        Ok(nt_create(
+            dir,
+            name,
+            access,
+            FILE_CREATE,
+            FILE_NON_DIRECTORY_FILE,
+        )?)
+    }
+
+    /// `FILE_OPEN_IF` of a folder in the folder `dir` holds; a junction or other reparse point
+    /// at the name is opened as itself and refused (a file there is `ERROR_DIRECTORY`).
+    pub(super) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
+        let access = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        let made = nt_create(
+            dir,
+            name,
+            access,
+            FILE_OPEN_IF,
+            FILE_DIRECTORY_FILE | FILE_OPEN_FOR_BACKUP_INTENT,
+        )?;
+        if made.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(Refused::Outside("symlink"));
+        }
+        Ok(made)
     }
 
     pub(super) fn open_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
