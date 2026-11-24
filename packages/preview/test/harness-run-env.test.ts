@@ -1,0 +1,41 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { finBinary, finEnv, makeRunRoot } from "../harness/run-env.ts";
+
+const made: string[] = [];
+afterEach(() => {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("the client-path run's folders (#317)", () => {
+  it("run_root_behind_a_link_is_canonical", () => {
+    // A temp dir reached through a link (macOS `/var` → `/private/var`, a Windows 8.3 TEMP).
+    const real = mkdtempSync(join(tmpdir(), "fin-run-env-"));
+    made.push(real);
+    mkdirSync(join(real, "target"));
+    const link = join(real, "link");
+    symlinkSync(join(real, "target"), link, process.platform === "win32" ? "junction" : "dir");
+    const { root, serverData, projectRoot } = makeRunRoot(link);
+    expect(root.startsWith(realpathSync(join(real, "target")))).toBe(true);
+    // What the server reports for a project it places in its root: the canonical folder.
+    const placed = join(projectRoot, "Client path");
+    mkdirSync(placed);
+    const rel = relative(projectRoot, realpathSync(placed));
+    expect(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)).toBe(true);
+    expect(realpathSync(serverData)).toBe(serverData);
+  });
+});
+
+describe("the client-path run's fin", () => {
+  it("fin_env_scrubs_what_the_cli_tests_scrub", () => {
+    const env = finEnv("/sd", { PATH: "/bin", FIN_SERVER: "x", FIN_CREDENTIAL: "c", FIN_PROJECT_DIR: "p", FIN_SESSION: "s", FIN_CALL: "1", FIN_DEADLINE_S: "3", FIN_DIAGNOSTICS: "1", DO_NOT_TRACK: "1" });
+    expect(env).toEqual({ PATH: "/bin", FIN_SERVER_DATA: "/sd", FIN_SECRETS: "file", FIN_TEST_CHECK_OUTPUT: "1" });
+  });
+
+  it("fin_binary_is_the_release_build_of_the_target_dir", () => {
+    expect(finBinary("/repo", {}, "linux")).toBe(join(resolve("/repo", "target"), "release", "fin"));
+    expect(finBinary("/repo", { CARGO_TARGET_DIR: "/t" }, "win32")).toBe(join(resolve("/t"), "release", "fin.exe"));
+  });
+});

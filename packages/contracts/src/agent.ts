@@ -245,7 +245,7 @@ export const AgentSessionStartPayload = Schema.Struct({
   title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(AGENT_TITLE_MAX))),
   prompt: Schema.optionalKey(Text),
   attachments: Schema.optionalKey(Attachments),
-  /** The editor's state (#319): accepted and validated; delivered to the provider once 7G's runtime takes it. */
+  /** The editor's state (#319): the provider gets it as a `<client-context>` block after the prompt's text; the node stores it apart. */
   context: Schema.optionalKey(ClientContext),
   budget: Schema.optionalKey(BudgetSpec),
   coWriter: Schema.optionalKey(Schema.Boolean),
@@ -271,7 +271,7 @@ export const AgentSessionPromptPayload = Schema.Struct({
   sessionId: Id,
   text: Text,
   attachments: Schema.optionalKey(Attachments),
-  /** The editor's state (#319): accepted and validated; delivered to the provider once 7G's runtime takes it. */
+  /** The editor's state (#319): the provider gets it as a `<client-context>` block after the prompt's text; the node stores it apart. */
   context: Schema.optionalKey(ClientContext),
 });
 export const AgentSessionPromptSuccess = Schema.Struct({ run: Run });
@@ -472,6 +472,13 @@ export type ProviderInfo = typeof ProviderInfo.Type;
 
 /** The local endpoint's preset: shown, never its address (no record holds its host or port). */
 export const LocalPreset = Schema.Literals(["ollama", "lmstudio", "custom"]);
+
+/**
+ * `agent.providers {fresh?}`: `fresh` asks the CLIs again (`--version`, `auth status`) instead of
+ * reading the detection cache (`AUTH_TTL_MS`, 30 s), and the cache keeps that answer: plan 7H's
+ * check right before an eval session's start (#474). An agent's or MCP client's `fresh` is ignored (it reads the cache).
+ */
+export const AgentProvidersPayload = Schema.Struct({ fresh: Schema.optionalKey(Schema.Boolean) });
 
 /**
  * `agent.providers`: the harnesses, whether an OpenRouter key is set (never the key), and the

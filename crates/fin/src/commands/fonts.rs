@@ -499,3 +499,7 @@ pub fn read(backend: &dyn Backend, globals: &Globals, cmd: &FontsCmd) -> Result<
         )),
     }
 }
+
+/// The declared outputs (arch D54, #325).
+#[path = "fonts_out.rs"]
+pub mod out;

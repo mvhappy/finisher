@@ -128,7 +128,8 @@ the copy must not carry:
   helpers that only the deleted modules used.
 - `Cargo.toml`: rewritten. No features, no optional dependencies, no dev-dependencies or
   examples; `log` without `release_max_level_debug` (upstream's setting unified over the whole
-  workspace's `log`, capping the level in release builds); `publish = false`.
+  workspace's `log`, capping the level in release builds); `publish = false`; no `[lints]` table
+  (upstream's `unexpected_cfgs` entry restates rustc's default).
 - `src/codec.rs`: the `h264`, `h265` and `vp8` module declarations removed; an intra-doc link to
   the deleted `decoder` module made plain text.
 - `src/codec/av1.rs`: the `synthesizer` and `writer` modules removed (they write AV1 headers for

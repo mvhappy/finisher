@@ -79,7 +79,7 @@ pub fn measure_caption(
     })
 }
 
-/// 1/64 px as px.
+/// Layout units (26.6 fixed point, 1/64 px) as px: a unit, not a default.
 fn px(v: i32) -> f64 {
     f64::from(v) / 64.0
 }

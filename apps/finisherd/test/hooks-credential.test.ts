@@ -26,7 +26,7 @@ import { HookConfig } from "../src/hooks/config.ts";
 import { type HookProcessDeps, HookSlots, isCommandHook, runCommandHook } from "../src/hooks/process.ts";
 import { ulid } from "../src/control/ulid.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
-import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER, HOOK_SCOPES } from "../src/hooks/credential.ts";
+import { HOOK_CREDENTIAL_ABSOLUTE_S, HOOK_CREDENTIAL_IDLE_S, HOOK_CREDENTIAL_MAKER, HOOK_MINTER, HOOK_SCOPES } from "../src/hooks/credential.ts";
 import { MODE_SCOPES } from "../src/agent/credentials.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 import { probeLauncher } from "../src/sandbox/status.ts";
@@ -139,7 +139,7 @@ function revokes(serverData: string, id: string): string[] {
 }
 
 /** The hooks' maker as `credentials.mintWithId` takes it. */
-const HOOKS_MAKER: Principal = { ...LOCAL, id: "hooks" };
+const HOOKS_MAKER: Principal = HOOK_MINTER;
 
 /** P's `finisher.hooks.json` holds `hooks`, trusted as it is now. */
 function trustProjectHooks(r: Running, hooks: readonly unknown[]): void {

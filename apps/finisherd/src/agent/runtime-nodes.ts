@@ -1,19 +1,52 @@
 // The nodes `AgentRuntime` appends itself, built in one place (7G Task 1, split out of
 // `runtime.ts` to keep it under the size limit): a user message, a steer, and the `notice` and
 // `approval` nodes. Each answers the `NewNode` for `append`; moves only, the payloads are as
-// they were inline. 7G Task 7 adds the `note` node here.
+// they were inline. 7G Task 7 adds the `note` node here. A person's message stores what they
+// said (`saidPayload`, #319); `deliverSteer` is where a steer goes (moved out of `runtime.ts`).
 
-import type { RunTrigger } from "@finisher/contracts";
-import type { NewNode } from "./store.ts";
+import type { RunTrigger, SessionStatus } from "@finisher/contracts";
+import { providerText, type Said, saidPayload } from "./client-context.ts";
+import { call, type Live } from "./runtime-live.ts";
+import type { Appended, NewNode } from "./store.ts";
 
 /** A prompt's `userMessage` node (the run's first), with its attachments when it has any. */
-export function userMessageNode(sessionId: string, runId: string, text: string, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>): NewNode {
-  return { sessionId, runId, kind: "userMessage", payload: { text, trigger, ...(attachments?.length ? { attachments } : {}) } };
+export function userMessageNode(sessionId: string, runId: string, said: Said, trigger: RunTrigger & ("prompt" | "steer"), attachments?: ReadonlyArray<unknown>): NewNode {
+  return { sessionId, runId, kind: "userMessage", payload: { ...saidPayload(said), trigger, ...(attachments?.length ? { attachments } : {}) } };
 }
 
 /** A steer delivered to the live provider: a `userMessage` in the active run. */
-export function steerNode(sessionId: string, runId: string, text: string): NewNode {
-  return { sessionId, runId, kind: "userMessage", payload: { text, trigger: "steer" } };
+export function steerNode(sessionId: string, runId: string, said: Said): NewNode {
+  return { sessionId, runId, kind: "userMessage", payload: { ...saidPayload(said), trigger: "steer" } };
+}
+
+/** What `deliverSteer` reads of the session (all read before the steer goes anywhere). */
+export interface SteerTarget {
+  readonly sessionId: string;
+  readonly status: SessionStatus;
+  readonly live: Live | undefined;
+  /** Holds the steer with the session's run waiting for a live slot; undefined when it has none. */
+  hold(said: Said): Promise<unknown>;
+  append(n: NewNode): Promise<Appended>;
+}
+
+/**
+ * `agent.session.steer`'s delivery (Decision 6): a run waiting for a slot takes it into its first
+ * turn; a running turn takes it when its provider steers (the node stores the typed text and
+ * context, the provider gets `providerText`), else it is held for the next run. Undefined when no
+ * run takes it (the caller starts one).
+ */
+export async function deliverSteer(t: SteerTarget, said: Said): Promise<{ queued: boolean } | undefined> {
+  if (await t.hold(said)) return { queued: true };
+  const live = t.live;
+  if ((t.status !== "running" && t.status !== "waitingApproval") || !live?.runId) return undefined;
+  if (!live.caps.steer) {
+    live.held.push(said);
+    return { queued: true };
+  }
+  const { node } = await t.append(steerNode(t.sessionId, live.runId, said));
+  const err = await call(live.provider.steer({ text: providerText(said), nodeId: node.id, at: node.createdAt }));
+  if (err) throw err;
+  return { queued: false };
 }
 
 /** The session's review request reached its branch head (7B Task 11): a `notice`, the run goes on. */

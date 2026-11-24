@@ -14,9 +14,12 @@
 //   runtime's own answer (a resume of an idle session changes nothing). People resume anything
 //   in reach. Checked at stage 4 (`reach.ts`) and again in the runtime's serialised resume.
 // - **`resendReturned`**: the texts of the last `notice {steerReturned}` of the session's last
-//   run, in order, joined as the runtime joins held steers (`\n\n`), become the resume's prompt.
-import { type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
+//   run, in order, joined as the runtime joins held steers (`\n\n`), become the resume's prompt,
+//   with the newest `clientContext` among them (#319) unless the resume carries its own (an
+//   empty one: none).
+import { type ClientContext, type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
+import { joinSaid, type Said, said, storedSteers } from "./client-context.ts";
 import type { AgentStore } from "./store.ts";
 
 export const PARENT_INTERRUPT = "parentInterrupt";
@@ -41,8 +44,8 @@ export function resumeDenied(s: Session | undefined, by: Principal): FinError | 
 
 const PAGE = 1000;
 
-/** The texts of the last `steerReturned` notice of `s`'s last run, joined; `INVALID_REQUEST` when there is none. */
-export async function returnedSteers(store: AgentStore, s: Session): Promise<string> {
+/** The steers of the last `steerReturned` notice of `s`'s last run, joined (`joinSaid`); `INVALID_REQUEST` when there is none. */
+export async function returnedSteers(store: AgentStore, s: Session): Promise<Said> {
   const run = store.runs(s.id).at(-1);
   let last: unknown;
   if (run !== undefined) {
@@ -57,24 +60,28 @@ export async function returnedSteers(store: AgentStore, s: Session): Promise<str
       from = page.at(-1)!.seq + 1;
     }
   }
-  const steers = (last as { steers?: ReadonlyArray<{ text?: unknown }> } | undefined)?.steers ?? [];
-  const texts = steers.flatMap((x) => (typeof x.text === "string" ? [x.text] : []));
+  const texts = storedSteers(last);
   if (texts.length === 0) {
     throw finError("INVALID_REQUEST", "the session's last run handed no steers back", { field: "resendReturned", reason: "noSteerReturned", sessionId: s.id }, "resume it with a prompt instead");
   }
-  return texts.join("\n\n");
+  return joinSaid(texts);
 }
 
-/** A resume's prompt: `given`, or (`resendReturned`) the texts handed back; never both. */
-export async function resendPrompt(store: AgentStore, s: Session, given: string | undefined, resendReturned: boolean): Promise<string | undefined> {
-  if (!resendReturned) return given;
+/**
+ * A resume's prompt: `given`, or (`resendReturned`) the steers handed back; never both. A call
+ * that supplies `context` decides it, an empty one meaning "no context": the returned steers'
+ * context is used only when the call has none.
+ */
+export async function resendPrompt(store: AgentStore, s: Session, given: string | undefined, resendReturned: boolean, context?: ClientContext): Promise<Said | undefined> {
+  if (!resendReturned) return given === undefined ? undefined : said(given, context);
   if (given !== undefined) throw finError("INVALID_REQUEST", "a resume takes a prompt or resendReturned, not both", { field: "resendReturned", reason: "promptAndResend" }, "drop one of them");
-  return returnedSteers(store, s);
+  const back = await returnedSteers(store, s);
+  return context === undefined ? back : said(back.text, context);
 }
 
 /** A resume's prompt for `by` (`resumeDenied` first): read in the resume's turn, before its `UserPrompt` hook (7F). */
-export async function resumePrompt(store: AgentStore, s: Session, by: Principal, given: string | undefined, resendReturned: boolean): Promise<string | undefined> {
+export async function resumePrompt(store: AgentStore, s: Session, by: Principal, given: string | undefined, resendReturned: boolean, context?: ClientContext): Promise<Said | undefined> {
   const denied = resumeDenied(s, by);
   if (denied !== null) throw denied;
-  return resendPrompt(store, s, given, resendReturned);
+  return resendPrompt(store, s, given, resendReturned, context);
 }

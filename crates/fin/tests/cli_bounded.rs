@@ -132,11 +132,12 @@ fn a_proxy_that_runs_out_names_its_job_and_the_cached_read() {
     // The learning call and the join; nothing after the wait ran out.
     assert_eq!(count(&fake, "media.proxy"), 2, "{:?}", fake.tags());
 
-    // A cache hit answers at once, from the first call.
+    // A cache hit answers at once, from the first call (`levels`: the server's five).
     let hit = Scripted::start(|tag, _| {
-        basics(tag).unwrap_or(Reply::Ok(
-            json!({ "asset": "a1", "key": "k", "state": "ready", "cached": true }),
-        ))
+        basics(tag).unwrap_or(Reply::Ok(json!({
+            "asset": "a1", "key": "k", "levels": [256, 1024, 4096, 16384, 65536],
+            "state": "ready", "cached": true,
+        })))
     });
     let (code, doc) = run(&hit, &["media", "wave", "a1"]);
     assert_eq!((code, &doc["state"]), (0, &json!("ready")), "{doc}");
