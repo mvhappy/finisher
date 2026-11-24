@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 const PROJECTS = ["apps/finisherd", "packages/contracts", "packages/core-types", "packages/fin-node", "packages/plugin-sdk"];
@@ -69,4 +72,33 @@ test("a package's other tsconfig.*.json is checked too, naming the config", () =
   assert.match(r.out, /TS2322/);
   f["packages/contracts/harness/h.ts"] = "export const h: number = 1;\n";
   assert.equal(gate(fixtureRoot(f)).code, 0);
+});
+
+test("in a git root only tracked tsconfig.*.json are checked, not a local one (#630)", () => {
+  const f = files();
+  f["packages/contracts/tsconfig.local.json"] = JSON.stringify({ extends: "./tsconfig.json", include: ["local"] });
+  f["packages/contracts/local/l.ts"] = 'export const l: number = "not a number";\n';
+  const root = fixtureRoot(f);
+  const git = (...args) => assert.equal(spawnSync("git", ["-C", root, ...args], { encoding: "utf8" }).status, 0);
+  git("init", "-q");
+  git("add", "--", ".", ":!packages/contracts/tsconfig.local.json");
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+  git("add", "--", "packages/contracts/tsconfig.local.json");
+  const tracked = gate(root);
+  assert.equal(tracked.code, 1);
+  assert.match(tracked.out, /TYPECHECK_FAILED: packages\/contracts\/tsconfig\.local\.json/);
+});
+
+test("a root untracked inside another repo's tree lists its configs from the directory (#630)", () => {
+  const f = files();
+  f["packages/contracts/tsconfig.harness.json"] = JSON.stringify({ extends: "./tsconfig.json", include: ["harness"] });
+  f["packages/contracts/harness/h.ts"] = 'export const h: number = "not a number";\n';
+  const outer = fixtureRoot({ "README.md": "outer\n" });
+  assert.equal(spawnSync("git", ["-C", outer, "init", "-q"], { encoding: "utf8" }).status, 0);
+  const root = join(outer, "inner");
+  cpSync(fixtureRoot(f), root, { recursive: true });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /TYPECHECK_FAILED: packages\/contracts\/tsconfig\.harness\.json/);
 });
