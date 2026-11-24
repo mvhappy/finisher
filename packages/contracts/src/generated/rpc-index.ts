@@ -5,6 +5,7 @@ import * as m_device from "../rpc/device.ts";
 import * as m_diagnostics from "../rpc/diagnostics.ts";
 import * as m_media from "../rpc/media.ts";
 import * as m_models from "../rpc/models.ts";
+import * as m_project from "../rpc/project.ts";
 import * as m_review from "../rpc/review.ts";
 import * as m_server from "../rpc/server.ts";
 import * as m_workspace from "../rpc/workspace.ts";
@@ -16,6 +17,7 @@ export const FEATURE_RPCS = [
   ...m_diagnostics.RPCS,
   ...m_media.RPCS,
   ...m_models.RPCS,
+  ...m_project.RPCS,
   ...m_review.RPCS,
   ...m_server.RPCS,
   ...m_workspace.RPCS,
@@ -28,6 +30,7 @@ export const FEATURE_RULES = {
   ...m_diagnostics.RULES,
   ...m_media.RULES,
   ...m_models.RULES,
+  ...m_project.RULES,
   ...m_review.RULES,
   ...m_server.RULES,
   ...m_workspace.RULES,
@@ -40,6 +43,7 @@ export const FEATURE_STREAMS: ReadonlyArray<string> = [
   ...m_diagnostics.STREAMS,
   ...m_media.STREAMS,
   ...m_models.STREAMS,
+  ...m_project.STREAMS,
   ...m_review.STREAMS,
   ...m_server.STREAMS,
   ...m_workspace.STREAMS,
