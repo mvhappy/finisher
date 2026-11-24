@@ -48,8 +48,6 @@ export interface RpcRule {
 }
 
 const PROJECT: ReadonlyArray<ResolverName> = ["project"];
-const BRANCH: ReadonlyArray<ResolverName> = ["project", "branch"];
-const REVIEW: ReadonlyArray<ResolverName> = ["review"];
 
 /**
  * Every RPC's rule (spec §4.5 and §4.8); the mapped type makes a missing RPC a type error and
@@ -57,18 +55,6 @@ const REVIEW: ReadonlyArray<ResolverName> = ["review"];
  * and the writers with `WRITE_RPCS`.
  */
 export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
-  // A new branch is the writer's own; its parent is only read.
-  "branch.create": { scopes: ["project.write"], resolve: BRANCH, writes: [], author: "author" },
-  "branch.list": { scopes: ["project.read"], resolve: PROJECT },
-  "branch.set": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
-  "history.undo": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
-  "history.redo": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
-  "history.checkpoint": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
-  "history.merge": { scopes: ["project.write"], resolve: BRANCH, writes: ["into"] },
-  "history.cherryPick": { scopes: ["project.write"], resolve: BRANCH, writes: ["into"] },
-  "history.revert": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
-  "history.log": { scopes: ["project.read"], resolve: BRANCH },
-  "branch.seen": { scopes: ["project.read"], resolve: BRANCH }, "branch.seen.ack": { scopes: ["project.read"], resolve: BRANCH }, // arch D41 (#303)
   // The job engine (5C-2, spec §6.7). None writes through the store's guard (no `writes`); none of
   // the job scopes is human-only, but a kind's own scopes join `jobs.submit` and may be (then the
   // confirmation applies by default). Ownership and reach are the handler's (`jobs/access.ts`).
