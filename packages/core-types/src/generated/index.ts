@@ -523,6 +523,9 @@ export type Op =
   | (StyleRemove & {
       op: "style.remove";
     })
+  | (StyleSetSafeArea & {
+      op: "style.setSafeArea";
+    })
   | (FontPinOp & {
       op: "font.pin";
     })
@@ -5119,7 +5122,8 @@ export interface EffectRestore {
   };
 }
 /**
- * `style.add`: a project style named `name`, from `from`, with `set` applied.
+ * `style.add`: a project style named `name`, from `from`, with `set` applied, then the copied
+ * `safeArea` and the `origin`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "StyleAdd".
@@ -5128,9 +5132,33 @@ export interface StyleAdd {
   from?: string;
   id: string;
   name: string;
+  origin?: string;
+  safeArea?: SafeArea;
   set?: {
     [k: string]: ParamValue;
   };
+}
+/**
+ * A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at
+ * the reference size `width × height`, scaled to the timeline by axis as a named zone is
+ * (`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.
+ *
+ * Structural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a
+ * pack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,
+ * `left + right < width`, `top + bottom < height`, `zone` at most
+ * [`MAX_SAFE_AREA_ZONE_BYTES`] bytes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SafeArea".
+ */
+export interface SafeArea {
+  bottom: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+  zone?: string;
 }
 /**
  * `style.set`: sets `path` of `style` to `value`; no `value` resets it to the default
@@ -5151,6 +5179,16 @@ export interface StyleSet {
  * via the `definition` "StyleRemove".
  */
 export interface StyleRemove {
+  style: string;
+}
+/**
+ * `style.setSafeArea`: `style` takes `area`; no `area` clears it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StyleSetSafeArea".
+ */
+export interface StyleSetSafeArea {
+  area?: SafeArea;
   style: string;
 }
 /**
@@ -6108,11 +6146,15 @@ export interface Fonts {
  * - `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision
  *   29) and how lines are set;
  * - `stroke`, `background` and `highlight` (the spoken word's colour) are optional;
- * - `position` places the block inside the safe zone `safeZone` (a v1 name, read from
+ * - `position` places the block inside its safe zone: `safeArea` when the style has one (a
+ *   copied zone, arch D48, #316), else the v1 zone `safeZone` names (read from
  *   `fin_core::captions::frozen_v1::zones`);
  * - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
  *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
- * - `animation` (schema 7) is the words' animation preset; absent is `none`.
+ * - `animation` (schema 7) is the words' animation preset; absent is `none`;
+ * - `origin` (schema 10) is provenance only: the built-in (`preset:<name>`) or pack style
+ *   (`@publisher/pack:<name>`) the style was copied from. Eval, replay and validation never
+ *   read it, and an edit keeps it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionStyle".
@@ -6128,7 +6170,9 @@ export interface CaptionStyle {
   maxDuration?: Rational;
   maxLines: number;
   name: string;
+  origin?: string;
   position: CaptionPosition;
+  safeArea?: SafeArea;
   safeZone: string;
   stroke?: Stroke;
   text: TextStyle;
@@ -7307,6 +7351,15 @@ export interface CommitAnswer {
    */
   link?: Link;
   rev: number;
+  /**
+   * A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
+   * in `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's
+   * cursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below
+   * the first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the
+   * next write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId
+   * and a tx without `seenRev`.
+   */
+  seenThrough?: number;
   tx: Tx;
 }
 /**
@@ -11956,6 +12009,12 @@ export interface PluginCommandRunResult {
    */
   data?: unknown;
   /**
+   * A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
+   * judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),
+   * so `fin plugin run` names the other author as an edit's refusal does.
+   */
+  details?: unknown;
+  /**
    * A dry run: nothing was committed.
    */
   dryRun?: boolean;
@@ -14627,4 +14686,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;

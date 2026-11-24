@@ -92,4 +92,9 @@ pub struct PluginCommandRunResult {
     /// A dry run: nothing was committed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
+    /// A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
+    /// judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),
+    /// so `fin plugin run` names the other author as an edit's refusal does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
 }

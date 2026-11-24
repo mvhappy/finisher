@@ -188,8 +188,9 @@ export interface Explained {
   /** What the decision resolved each target to, for a request that binds (`RequestPaths.opened`): the built-in tools open exactly that. */
   readonly opened?: readonly Decided[];
   /**
-   * What did not answer in time, when the decision failed closed for it (`builtin/workspace-rules.ts`,
-   * a decision taken again after a card); never on a deny a rule or check gave on its own.
+   * What did not answer in time, when the decision failed closed for it: a deny so caused is the
+   * retryable `decisionLate` (first decision or one taken again after a card, `builtin/workspace-rules.ts`,
+   * `provider-requests.ts`); never on a deny a rule or check gave on its own.
    */
   readonly late?: Late;
 }
@@ -325,7 +326,11 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const judged = req.workspace ?? fallback();
       // An unknown workspace would judge the path against `/` and fail open (review 7D opt2 S3):
       // deny instead, since the CLI still resolves against its workspace.
-      if (guarded && judged === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+      // A check's own deny (as the write check's below, when no worker ran): never late (#676 review).
+      if (guarded && judged === undefined) {
+        facts.certain = true;
+        return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+      }
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
       // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the
       // workspace): its kernel path too, since nothing else stops a link. A shell command is
@@ -358,7 +363,11 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         if (verdict === "inventoryWritable") return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(answer.folder === undefined ? {} : { folder: answer.folder }) } satisfies Explained;
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }
-      if (writeChecked && !(named && answer.inside === true)) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
+      if (writeChecked && !(named && answer.inside === true)) {
+        // Late only when the worker that judged it was (`LATE`); otherwise the check's own deny.
+        facts.certain = answer !== LATE;
+        return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
+      }
       // A CLI's own shell is its child: under "cli" it is unconfined too (AM-7), and nothing lifts
       // its managed ask, so it is decided there before any other ask (AM-2).
       const shell = SHELL_TOOLS.includes(req.tool);

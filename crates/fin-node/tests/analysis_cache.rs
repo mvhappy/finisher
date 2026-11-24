@@ -658,6 +658,71 @@ fn names_in(dir: &std::path::Path) -> Vec<String> {
     v
 }
 
+/// #616: a kind folder segment that is a link (made while the cache is open, or a pack kind's
+/// `@<publisher>`/`<name>`, which the adoption leaves alone) refuses the commit, `CACHE_IO`, and
+/// nothing is written through it.
+#[cfg(unix)]
+#[test]
+fn a_commit_never_writes_through_a_kind_folder_link() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let away = fx.jobs.join("away");
+    fs::create_dir_all(&away).unwrap();
+    let links = [
+        fx.root().join("transcript"),
+        fx.root().join("@acme"),
+        fx.root().join("@other").join("vision"),
+    ];
+    fs::create_dir_all(fx.root().join("@other")).unwrap();
+    for l in &links {
+        std::os::unix::fs::symlink(&away, l).unwrap();
+    }
+    let r = recipe("fp:1", 1);
+    let other = ArtifactKind::parse("@other/vision:faces").unwrap();
+    let jobs = [
+        fx.job("j1", &r, &transcript_bytes(2)),
+        pack_job(&fx, "j2", &faces(), &r, br#"{"faces":[]}"#),
+        pack_job(&fx, "j3", &other, &r, br#"{"faces":[]}"#),
+    ];
+    for job in &jobs {
+        let e = cache.commit(job).unwrap_err();
+        assert_eq!(e.code, "CACHE_IO", "{e:?}");
+        assert!(
+            cache
+                .get(&job.artifact.to_string(), None)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(names_in(&away).is_empty(), "{:?}", names_in(&away));
+    // Nothing staged is left behind.
+    let staged = |root: &std::path::Path| {
+        names_in(root)
+            .into_iter()
+            .filter(|n| n.starts_with(".tmp-"))
+            .collect::<Vec<_>>()
+    };
+    assert!(staged(&fx.root()).is_empty(), "{:?}", staged(&fx.root()));
+    // A dangling link is refused alike.
+    std::os::unix::fs::symlink(fx.jobs.join("nowhere"), fx.root().join("@dangle")).unwrap();
+    let dangle = ArtifactKind::parse("@dangle/vision:faces").unwrap();
+    let e = cache
+        .commit(&pack_job(&fx, "j5", &dangle, &r, br#"{"faces":[]}"#))
+        .unwrap_err();
+    assert_eq!(e.code, "CACHE_IO", "{e:?}");
+    assert!(!fx.jobs.join("nowhere").exists());
+    // A file where a kind folder goes is refused alike.
+    fs::remove_file(&links[0]).unwrap();
+    fs::write(&links[0], b"x").unwrap();
+    assert_eq!(cache.commit(&jobs[0]).unwrap_err().code, "CACHE_IO");
+    // Missing segments are made, as before.
+    let fresh = ArtifactKind::parse("@new/vision:faces").unwrap();
+    cache
+        .commit(&pack_job(&fx, "j4", &fresh, &r, br#"{"faces":[]}"#))
+        .unwrap();
+    assert!(fx.root().join("@new").join("vision").join("faces").is_dir());
+}
+
 #[test]
 fn a_pack_kind_lands_under_its_plugin_and_is_found_and_counted() {
     let fx = Fx::new();

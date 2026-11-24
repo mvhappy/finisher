@@ -51,7 +51,6 @@ const INPUT_ONLY: &[&str] = &[
     "track.move",
     "track.set",
     "caption.split",
-    "caption.style",
     "style.remove",
     "item.link",
     "transition.remove",
@@ -263,12 +262,20 @@ impl<'a> Ctx<'a> {
                 set(map, "words", words);
             }
             "transition.set" => self.transitions(map),
+            // The style the commit gave the caption: a preset's copy (#316) is the commit's.
+            "caption.style" => {
+                let i = self.find("caption.setStyle", &[("item", &args["item"])]);
+                set(map, "style", i.map(|i| self.ops[i]["style"].clone()));
+            }
             "style.add" | "style.set" => {
                 let style = map.get("style").and_then(Value::as_str).unwrap_or_default();
-                let font = self.after(None).and_then(|p| {
-                    fin_core::captions::style_of(p, self.id(style)).map(|s| json!(style_key(s)))
-                });
-                set(map, "font", font);
+                let after = self
+                    .after(None)
+                    .and_then(|p| fin_core::captions::style_of(p, self.id(style)));
+                set(map, "font", after.map(|s| json!(style_key(s))));
+                // The style's copied area after the commit (#316), as its font key: `null` when
+                // the commit cannot tell.
+                set(map, "safeArea", after.map(|s| json!(s.safe_area)));
             }
             "keyframe.set" | "keyframe.remove" => self.keyframe(map, cmd, args),
             "fonts.repin" => set(map, "from", None),
@@ -344,11 +351,12 @@ impl<'a> Ctx<'a> {
 
     /// `caption import`: the caption inserts the step owns, as committed (#385), not the retry's
     /// import of a transcript or style that may have changed since: where the first lands, how
-    /// many blocks, their placeholders (the commit's `bindings` keys) and their words. SRT
-    /// `warnings` are the retry's reading of the file, so unknown. All `null` when the step owns
-    /// no caption insert.
+    /// many blocks, their placeholders (the commit's `bindings` keys), their words and the style
+    /// they name (a preset's copy, #316). SRT `warnings` are the retry's reading of the file, so
+    /// unknown. All `null` when the step owns no caption insert.
     fn caption_import(&mut self, map: &mut Map<String, Value>) {
         let mut caps = Vec::new();
+        let mut style = None;
         for i in 0..self.ops.len() {
             if let Op::ItemInsert(ins) = &self.committed.tx.ops[i]
                 && let ItemBody::Caption { block } = &ins.body
@@ -356,8 +364,10 @@ impl<'a> Ctx<'a> {
             {
                 self.used[i] = true;
                 caps.push((ins.at, ins.id.clone(), block.words.len()));
+                style.get_or_insert_with(|| block.style.clone());
             }
         }
+        set(map, "style", style.map(|s| json!(s)));
         let owned = (!caps.is_empty()).then_some(&caps);
         let at = owned.and_then(|c| c.iter().map(|(at, _, _)| *at).min());
         set(map, "at", at.map(|a| json!(a)));

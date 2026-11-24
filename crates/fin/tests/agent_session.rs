@@ -98,11 +98,12 @@ fn try_state_is_per_session() {
     assert_eq!(state["tries"], serde_json::json!([]), "{state}");
     ok(host.agent(&a, &wa, &insert));
     ok(host.agent(&b, &wb, &insert));
+    // fin-config.json is byte-identical after the agents' calls (the person's reads below move
+    // the person's own read cursor in it, arch D41), and a person's fin keeps its own default.
+    assert_eq!(config_bytes(&host), before);
     assert_eq!(items_on(&host, &dir, &try_id), 1);
     assert_eq!(items_on(&host, &dir, &root_b), 1);
     assert_eq!(items_on(&host, &dir, a.root.as_ref().unwrap()), 0);
-    // fin-config.json is byte-identical, and a person's fin keeps its own default.
-    assert_eq!(config_bytes(&host), before);
     let person = ok(host.fin(&dir, &["branch", "default"]));
     let mine = ok(host.fin(&dir, &["branch", "ls"]));
     let mine_id = mine["branches"]

@@ -67,7 +67,8 @@ export { CommittedTxSchema };
 /**
  * `tx.commit`'s answer, passed through, typed as the generated `CommitAnswer`: the `CommittedTx`,
  * and on a plan whose txId is already committed `deduped: true` (that commit, not a plan;
- * announced as `tx.commit.dryRun.deduped`, #617).
+ * announced as `tx.commit.dryRun.deduped`, #617). A committed tx with `seenRev` also answers
+ * `seenThrough`, the rev its author's cursor may move to (the own-records rule, arch D41, #634).
  */
 export const TxCommitSuccess = CommitAnswerSchema;
 

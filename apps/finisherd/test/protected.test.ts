@@ -66,6 +66,8 @@ function writeInto(tag: string, ref: string): Record<string, unknown> {
   for (const f of ["branch", "into"]) if (f in p) p[f] = ref;
   if ("itemId" in p) p.itemId = ITEM;
   if (tag === "tx.commit") p.tx = { txId: "t", branch: ref, author: "a", ops: [] };
+  // A presence drag names its branch inside the state (arch D50, #321); a view state names none.
+  if (tag === "presence.update") p.state = { at: { generation: { incarnation: "i", n: 0 }, rev: 0 }, drag: { branch: ref, ops: [{ op: "item.move" }] } };
   return p;
 }
 

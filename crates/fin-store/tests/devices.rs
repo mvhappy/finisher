@@ -795,7 +795,12 @@ fn a_plan_of_a_committed_tx_id_is_noted_deduped() {
     assert_eq!(again.bindings, made.bindings);
     // The answer fin-node sends: the commit's fields, `deduped` only when true.
     let answer = |committed, deduped| {
-        serde_json::to_value(fin_store::CommitAnswer { committed, deduped }).unwrap()
+        serde_json::to_value(fin_store::CommitAnswer {
+            committed,
+            deduped,
+            seen_through: None,
+        })
+        .unwrap()
     };
     let marked = answer(again, true);
     assert_eq!(marked["deduped"], true);

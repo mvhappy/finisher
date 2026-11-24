@@ -1939,6 +1939,12 @@
             "tx.ops.*.op": "style.set"
           },
           "method": "tx.commit"
+        },
+        {
+          "match": {
+            "tx.ops.*.op": "style.setSafeArea"
+          },
+          "method": "tx.commit"
         }
       ],
       "toolName": "style_set",

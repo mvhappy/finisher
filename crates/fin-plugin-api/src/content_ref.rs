@@ -90,3 +90,27 @@ impl fmt::Display for ContentRef {
         write!(f, "{}:{}", self.id, self.name)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A caption style copied from a pack records this reference as its `origin` (#316), whose
+    /// structural cap is `fin_core::MAX_STYLE_ORIGIN_BYTES`: the longest reference this grammar
+    /// admits is exactly that long, so every pack style can be copied.
+    #[test]
+    fn the_longest_reference_is_a_style_origins_cap() {
+        let publisher = format!("a{}", "b".repeat(38));
+        let longest = format!("@{publisher}/{}:{}", "c".repeat(64), "d".repeat(64));
+        ContentRef::parse(&longest).unwrap();
+        assert_eq!(longest.len(), fin_core::MAX_STYLE_ORIGIN_BYTES);
+        fin_core::check_style_origin(&longest).unwrap();
+        for longer in [
+            format!("@{publisher}b/{}:{}", "c".repeat(64), "d".repeat(64)),
+            format!("@{publisher}/{}:{}", "c".repeat(65), "d".repeat(64)),
+            format!("@{publisher}/{}:{}", "c".repeat(64), "d".repeat(65)),
+        ] {
+            assert!(ContentRef::parse(&longer).is_err(), "{longer}");
+        }
+    }
+}

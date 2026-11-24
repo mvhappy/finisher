@@ -163,6 +163,10 @@ pub trait Backend {
     fn project_id(&self) -> Result<String, CoreError> {
         Err(offline_only("project.open"))
     }
+    /// Whether the server announced `feature` in `server.hello` (`tx.seenRev`, arch D41).
+    fn has_feature(&self, _feature: &str) -> bool {
+        false
+    }
     /// `fonts.fetch`: blocks until done, with progress on stderr (`client_fonts`).
     fn fonts_fetch(&self, _payload: Value) -> Result<Value, CoreError> {
         Err(offline_only("fonts.fetch"))
@@ -527,6 +531,11 @@ impl Backend for Online {
 
     fn project_id(&self) -> Result<String, CoreError> {
         self.project_ref()
+    }
+
+    fn has_feature(&self, feature: &str) -> bool {
+        self.with_client(|c| Ok(c.has_capability(feature)))
+            .unwrap_or(false)
     }
 
     fn fonts_fetch(&self, payload: Value) -> Result<Value, CoreError> {

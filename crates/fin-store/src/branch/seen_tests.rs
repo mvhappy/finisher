@@ -129,9 +129,36 @@ fn summary_query_is_bounded() {
         .unwrap_or(10_000);
     let head = commit_by(&mut s, &vec!["b"; n]);
     DECODED.with(|d| d.set(0));
+    SCANNED.with(|d| d.set(0));
     let sum = s.seen_summary(MAIN, start, head, "me").unwrap();
     let decoded = DECODED.with(std::cell::Cell::get);
     assert!(decoded <= 21, "{decoded} records decoded");
+    // The scan stops at `SEEN_SCAN_MAX` revs past `from` (#634): `more` counts what it read.
+    let scanned = SCANNED.with(std::cell::Cell::get);
+    assert!(scanned <= SEEN_SCAN_MAX, "{scanned} rows scanned");
     assert_eq!(sum.others.len(), SEEN_NOTICES_MAX);
-    assert_eq!(sum.more, (n - SEEN_NOTICES_MAX) as u64);
+    let read = (n as u64).min(SEEN_SCAN_MAX);
+    assert_eq!(sum.more, read - SEEN_NOTICES_MAX as u64);
+    assert_eq!(sum.through, start + SEEN_NOTICES_MAX as u64);
+}
+
+/// #634 (cost): a window longer than `SEEN_SCAN_MAX` revs is read in parts. One call scans at
+/// most that many rows; `through` stops where the scan did, so the next read goes on from there
+/// (and `through < upTo` says the window was not read to its end).
+#[test]
+fn a_long_window_is_read_in_parts() {
+    let (_tmp, mut s) = store();
+    let start = s.head(MAIN);
+    let mut authors = vec!["me"; SEEN_SCAN_MAX as usize + 40];
+    authors[SEEN_SCAN_MAX as usize + 10] = "b";
+    let head = commit_by(&mut s, &authors);
+    SCANNED.with(|d| d.set(0));
+    let first = s.seen_summary(MAIN, start, head, "me").unwrap();
+    assert!(SCANNED.with(std::cell::Cell::get) <= SEEN_SCAN_MAX);
+    assert_eq!((first.through, first.more), (start + SEEN_SCAN_MAX, 0));
+    assert!(first.others.is_empty());
+    let next = s.seen_summary(MAIN, first.through, head, "me").unwrap();
+    assert_eq!(next.through, head);
+    let revs: Vec<u64> = next.others.iter().map(|o| o.rev).collect();
+    assert_eq!(revs, vec![start + SEEN_SCAN_MAX + 11]);
 }

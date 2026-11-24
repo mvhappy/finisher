@@ -19,6 +19,7 @@ import { MODELS_PAYLOADS } from "./payloads/models.ts";
 import { OPS_PAYLOADS } from "./payloads/ops.ts";
 import { PATCHES_PAYLOADS } from "./payloads/patches.ts";
 import { PLUGIN_PAYLOADS } from "./payloads/plugin.ts";
+import { PRESENCE_PAYLOADS } from "./payloads/presence.ts";
 import { PROJECT_PAYLOADS } from "./payloads/project.ts";
 import { REGISTRY_PAYLOADS } from "./payloads/registry.ts";
 import { REVIEW_PAYLOADS } from "./payloads/review.ts";
@@ -50,6 +51,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   ...OPS_PAYLOADS,
   ...PATCHES_PAYLOADS,
   ...PLUGIN_PAYLOADS,
+  ...PRESENCE_PAYLOADS,
   ...PROJECT_PAYLOADS,
   ...REGISTRY_PAYLOADS,
   ...REVIEW_PAYLOADS,

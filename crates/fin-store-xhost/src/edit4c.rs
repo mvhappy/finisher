@@ -188,6 +188,8 @@ pub fn editor(a: &Args, em: &mut Emitter) -> Result<(), String> {
         name: "Bold small".into(),
         from: Some("preset:bold".into()),
         set: BTreeMap::from([("text.size".to_string(), ParamValue::Number(60.0))]),
+        safe_area: None,
+        origin: None,
     };
     let set = CaptionSetStyle {
         item: caps[1].clone(),
