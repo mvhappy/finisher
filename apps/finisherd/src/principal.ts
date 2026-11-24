@@ -37,10 +37,6 @@ export const CONSOLE: Principal = Object.freeze({
   subject: OWNER_SUBJECT,
 });
 
-export function isProved(p: Principal): boolean {
-  return p.kind !== "anonymous";
-}
-
 /**
  * Whether a person is present (arch D53, #242): a person's principal whose connection's peer
  * process is neither an agent session's CLI's descendant nor a peer that cannot be cleared

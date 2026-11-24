@@ -18,7 +18,7 @@
 // The Rust commit runs on fin-node's worker thread; holding a SQLite transaction open across
 // it would sweep unrelated writers on the connection into it, so the lock stands in for the
 // transaction's isolation between steps 2 and 4.
-import type { FinError, InstalledRow, PluginInstallRequest, PluginPlanRequest, RefreshApplied } from "@finisher/contracts";
+import { type FinError, type InstalledRow, type PluginInstallRequest, type PluginPlanRequest, type RefreshApplied, samePrincipal } from "@finisher/contracts";
 import type { InstallPlan, InstalledPlugin } from "@finisher/core-types";
 import { Effect, Semaphore } from "effect";
 import { ulid } from "../control/ulid.ts";
@@ -413,7 +413,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     discard: (planId: string, by: Asker): Effect.Effect<{ discarded: true }, FinError> =>
       Effect.gen(function* () {
         const row = tables.plan(planId);
-        if (row === undefined || row.byKind !== by.kind || row.byId !== by.id) {
+        if (row === undefined || !samePrincipal({ kind: row.byKind, id: row.byId }, by)) {
           return yield* Effect.fail(finError("PLAN_EXPIRED", `no plan ${planId}: it expired, was used or was never made`, { reason: "missing" }, "Make a new plan."));
         }
         tables.deletePlan(row.id);
