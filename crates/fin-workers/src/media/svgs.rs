@@ -18,8 +18,10 @@
 //! scale × `out / timeline`; Decision 3). Rasters are cached by (checked BLAKE3, raster size,
 //! faces) in [`State`], a faced one reused only while its faces are all still pinned and their
 //! bytes here, as a cold conversion finds them (#130 re-review, R3: a stat of each face's file,
-//! its bytes kept by `fonts.rs` while it is unchanged); the parsed tree is not (Decision 14:
-//! parsing is cheap, the raster is what is kept).
+//! its bytes kept by `fonts.rs` while it is unchanged), a faceless one (drawn while one of them
+//! was not) only while one of them still is not (#584: so a layer missing a face is no new
+//! conversion every frame); the parsed tree is not (Decision 14: parsing is cheap, the raster is
+//! what is kept).
 //!
 //! **Fonts** (#275). The frame context carries the project's pins (`Ctx::project`) and the
 //! bytes of its font files (`Ctx::fonts`, the worker's font cache and the manifest's font
@@ -35,8 +37,9 @@
 //! (not retryable) when none of their pinned faces has bytes here (the host starts no check
 //! without them), else `why: otherFaces` (retryable: the faced check is still to come). The look
 //! converts with exactly the faces its check bounded and shaped with or with none: when one of
-//! them is no longer pinned or has no bytes here, the text draws nothing and its pinned families
-//! are `faceMissing`.
+//! them has no bytes here, the text draws nothing and its pinned families are `faceMissing`;
+//! when one of them is no longer pinned (all with bytes here), they are `otherFaces` (#584: the
+//! host checks the faces the snapshot pins).
 
 use std::io::Read;
 
@@ -65,9 +68,12 @@ struct Raster {
     blake3: String,
     size: Size,
     /// The faces named for it (the check's) and those its text was converted with
-    /// (`Faces::loaded`: none when one of them was unpinned or its bytes were not here; such a
-    /// raster is never reused, so a face whose bytes arrive later is drawn).
+    /// (`Faces::loaded`: none when one of them was unpinned or its bytes were not here).
     named: Vec<SvgFace>,
+    /// Whether every face named was pinned with its bytes here when it was drawn: it is reused
+    /// only while that still holds as it did (a faced raster while its faces are there, a
+    /// faceless one while one is not, so a face whose bytes arrive later is drawn).
+    here: bool,
     faces: Vec<(String, u32)>,
     /// The font families its text asked for (`svgFonts`).
     families: Vec<String>,
@@ -83,6 +89,9 @@ pub(crate) struct State {
     rasters: Vec<Raster>,
     /// The part skips of the last picture given, by its layer's item ([`notes`]).
     notes: Option<(String, Vec<LayerIssue>)>,
+    /// How many times [`look_faces`] made the faces to convert with (tests: a warm hit makes none).
+    #[cfg(test)]
+    faces_made: usize,
 }
 
 fn issue(e: CoreError) -> LayerIssue {
@@ -372,6 +381,10 @@ pub(super) fn picture<'a>(
         Some(&(_, size)) => size,
         None => {
             let bytes = read_checked(asset, ctx, key, &src.asset)?;
+            #[cfg(test)]
+            {
+                s.faces_made += 1;
+            }
             let f = faces.insert(look_faces(ctx.fonts.bytes(), &named, ctx.project));
             let size = prepare(&bytes, f).map_err(issue)?.size;
             if s.intrinsic.len() == SIZES_KEPT {
@@ -392,24 +405,28 @@ pub(super) fn picture<'a>(
     // are still pinned and their bytes here (#130 re-review, R3: a font file removed or replaced
     // between jobs or frames is drawn no more). Their bytes are the ones it was drawn with (the
     // same SHA-256), so a conversion now would load the same faces; the font sources give kept
-    // bytes after a stat of their file (`fonts.rs`), so a hit reads and parses no font.
-    let here = || {
-        all_pinned(&named, ctx.project)
-            && named
-                .iter()
-                .all(|f| ctx.fonts.bytes().get(&f.sha256).is_some())
-    };
+    // bytes after a stat of their file (`fonts.rs`), so a hit reads and parses no font. A
+    // faceless one while one of them is still unpinned or without bytes (#584): a conversion now
+    // would load none.
+    let pinned = all_pinned(&named, ctx.project);
+    let here = pinned
+        && named
+            .iter()
+            .all(|f| ctx.fonts.bytes().get(&f.sha256).is_some());
     let cached = s
         .rasters
         .iter()
-        .position(|r| {
-            r.blake3 == key && r.size == size && r.named == named && r.faces.len() == named.len()
-        })
-        .filter(|_| here());
+        .position(|r| r.blake3 == key && r.size == size && r.named == named && r.here == here);
     let raster = match cached {
         Some(i) => s.rasters.remove(i),
         None => {
-            let faces = faces.unwrap_or_else(|| look_faces(ctx.fonts.bytes(), &named, ctx.project));
+            let faces = faces.unwrap_or_else(|| {
+                #[cfg(test)]
+                {
+                    s.faces_made += 1;
+                }
+                look_faces(ctx.fonts.bytes(), &named, ctx.project)
+            });
             let bytes = match read_now {
                 Some(read) => read,
                 None => {
@@ -423,6 +440,9 @@ pub(super) fn picture<'a>(
                 blake3: key.to_string(),
                 size,
                 faces: faces.loaded().to_vec(),
+                // What it was drawn with, not the sources a moment before (#584 review): a face
+                // gone, replaced or unreadable between the two makes a faceless raster.
+                here: faces.loaded().len() == named.len(),
                 named,
                 families,
                 rgba,
@@ -435,7 +455,9 @@ pub(super) fn picture<'a>(
         &raster.faces,
         ctx.project,
         check.faces_refused.as_ref(),
-        if raster.faces.len() == raster.named.len() {
+        // Dropped for a face without bytes (`faceMissing`); for an unpinned one, the families
+        // are as the faces the snapshot pins find them (#584).
+        if raster.faces.len() == raster.named.len() || !pinned {
             &[][..]
         } else {
             &raster.named[..]
