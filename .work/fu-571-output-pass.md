@@ -2,25 +2,29 @@
 
 ## Goal
 #571 owner decision (2026-11-24): one pre-release breaking pass over fin's output shapes,
-items 1, 3, 4, 5, 7, 18–31, plus the output conventions as a check (timestamps ms, one
-warning shape, string tag on every union, one type per key, `session` for session ids).
+items 1, 3, 4, 5, 7, 18–31, and the output conventions as a check; every allow-list entry
+fixed (78 key-type keys renamed where two meanings share a name), except the rpc-scoped
+sessionId/child of stored agent records.
 
 ## Status
-- Committed: the conventions check (scripts/output-conventions.mjs, wired into
-  check-registry.mjs; contracts test over relayed RPC results), baseline exceptions.
-- Uncommitted, untested (disk under 25 GB stopped the build): items 3, 4, 7, 21, 22, 23 (pause/resume
-  `{jobs, dispatch}` at source), 26, 27, 28, 30, union tags (`kind`) on writes, reprobe, log, help,
-  guide (at source), look, listen, render, project create, try drop, fonts ls; UnixMs and
-  Warning types; approvals `session`; project open `resolved` one object.
+- Done and tested: first cut (items 3, 4, 5, 7, 21, 22, 23, 26, 27, 28, 30, kind tags, UnixMs),
+  items 1, 24, 25, 29 (all but agent rollback), timestamps (edgePosition), fin context reshaped.
+- fin-outputs findings left: 60 OUTPUT_KEY_TYPE, union tag registry.refresh (item 31),
+  warning agent.rollback; rpc findings not yet recounted.
 
 ## Next step
-- Free disk, build natives + fin, run fin tests, fix fallout, commit per item.
-- Then: 18, 19, 20, 24, 25, 29 (warnings), 1 (schema Dynamic), skill texts, spec, regen.
+- Key renames per the rules: count beside a list is `<list>Total`; an id vs an object: rename
+  the rarer meaning (`projectId`/`libraryId` refs, review `item` object -> `review`, plugin
+  object -> `installed`, …); trusted.{root,…} -> rootVersion…; help map texts.
+- Empty the allow-list of fixed entries; skill texts, guide topics, renderers; agent spec §11.2.
 
 ## Blockers/questions
-- Off limits: files of d51-t3-typed-errors (rollback.ts, media/{render,look,listen,thumbs,pcm,proxy}.ts, …).
-- One type per key over all outputs: ~60 keys conflict beyond the items (owner).
-- job cancel of an ended job: an error code needs fin-errors (Task 3 files).
+- Off limits until d51-t3-typed-errors lands: rollback.ts (warning), media/{thumbs,pcm,proxy}.ts
+  (items 19, 20), look/listen/render RPC `job`, registries.ts (item 31 tag), contracts jobs.ts
+  (job rights keys), arch spec (D39 note), fin-errors (job cancel of an ended job).
+- Design question: scalar-or-list values ("all"|[...] rights, "*"|[...] whoami, library kinds,
+  scan.poll "demand"|n) have two types under one key.
 
 ## Last verification
-- node --test scripts/output-conventions.test.mjs scripts/check-registry.test.mjs: pass.
+- cargo test -p fin (FIN_REQUIRE_SERVER=1): pass but rpc_contract replay (base, D41 `since`).
+- vitest library, diagnostics, plugins-registries, agent-context, agent-note: pass.
