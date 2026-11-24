@@ -54,7 +54,7 @@ const mint = (): string => `01jf00000000000000000000${String(++minted).padStart(
 
 describe("the root an added file is under (Task 7.1)", () => {
   test("media_chain_step_2_adds_linked_folders", () => {
-    expect(CONTROL_CHAINS.get("media")).toMatchObject({ formatVersion: 2, minReaderVersion: 1 });
+    expect(CONTROL_CHAINS.get("media")).toMatchObject({ formatVersion: 3, minReaderVersion: 1 });
     const cols = (store.db.prepare("PRAGMA table_info(linked_folders)").all() as Array<{ name: string }>).map((c) => c.name);
     expect(cols).toEqual(["id", "root", "rootKey", "createdAt", "createdBy"]);
   });
