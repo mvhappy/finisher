@@ -4,7 +4,7 @@ import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { STREAM_RPCS } from "./diagnostics.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
 import { FinRpcs } from "./rpc.ts";
-import { needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
+import { needsConfirmation, requiredScopes, ruleOf, TARGET_RPCS, WRITE_RPCS } from "./scope-checks.ts";
 import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
 import { isDryRunCommit } from "./tx-commit.ts";
 
@@ -208,6 +208,16 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
   // A new branch's author is stamped by the server for branch-limited principals.
   expect(ruleOf("branch.create").author).toBe("author");
   expect(ruleOf("project.recover").author).toBe("author");
+});
+
+test("targets_name_the_branch_of_the_calls_that_act_on_one_without_a_record", () => {
+  // Arch D40 review N1: the server's own commit of a hash or a relink still acts on the
+  // caller's branch, so the policy stage checks it as `project.acknowledgeRewind`'s.
+  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "project.acknowledgeRewind"]);
+  for (const t of TARGET_RPCS) {
+    expect(ruleOf(t).targets, t).toEqual(["branch"]);
+    expect(WRITE_RPCS.has(t), t).toBe(false);
+  }
 });
 
 test("reopening_a_closed_project_needs_project_write", () => {

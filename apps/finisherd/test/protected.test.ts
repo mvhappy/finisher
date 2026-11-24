@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultScopes, type FinError, HUMAN_ONLY, MINT_DEFAULT_SCOPES, type Principal, SCOPES, type Scope, WRITE_RPCS, ruleOf } from "@finisher/contracts";
+import { defaultScopes, type FinError, HUMAN_ONLY, MINT_DEFAULT_SCOPES, type Principal, SCOPES, type Scope, TARGET_RPCS, WRITE_RPCS, ruleOf } from "@finisher/contracts";
 import { SCHEMA_VERSION, type WriteGuard } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -70,7 +70,7 @@ function writeInto(tag: string, ref: string): Record<string, unknown> {
 }
 
 /** The write RPCs and the RPCs that act on a branch without a record (`targets`). */
-const CHECKED = [...WRITE_RPCS, "project.acknowledgeRewind"].sort();
+const CHECKED = [...WRITE_RPCS, ...TARGET_RPCS].sort();
 
 describe("the policy stage", () => {
   test("protected_branches_runs_after_agent_branch_limits", () => {

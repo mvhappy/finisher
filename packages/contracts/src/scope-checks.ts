@@ -9,6 +9,11 @@ export const WRITE_RPCS: ReadonlySet<FinRpcTag> = new Set(
   (Object.keys(RPC_SCOPES) as FinRpcTag[]).filter((t) => (RPC_SCOPES[t] as RpcRule).writes !== undefined),
 );
 
+/** The RPCs that change a branch's state without a record through the guard: exactly the rules with `targets`. */
+export const TARGET_RPCS: ReadonlySet<FinRpcTag> = new Set(
+  (Object.keys(RPC_SCOPES) as FinRpcTag[]).filter((t) => (RPC_SCOPES[t] as RpcRule).targets !== undefined),
+);
+
 /** `tag`'s rule with its types erased. */
 export function ruleOf(tag: FinRpcTag): RpcRule {
   return RPC_SCOPES[tag] as RpcRule;
