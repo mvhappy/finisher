@@ -696,3 +696,32 @@ fn new_measurer_recomputes_the_queue() {
     assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
     assert!(sess.sent_prediction().is_some());
 }
+
+/// #574: a schema-1 proposal is normalized as the store commits it (its `clip.*` aliases
+/// become `item.*` ops, schema current) before it is applied; one holding a later op kind is
+/// `SCHEMA_VERSION`, as the store refuses it.
+#[test]
+fn schema_one_proposal_is_normalized() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let p1 = json!({
+        "txId": "p1",
+        "author": "test",
+        "branch": fin_store::MAIN,
+        "schemaVersion": 1,
+        "ops": [{"op": "clip.insert", "id": "$c", "track": "t1", "at": "12", "asset": a1,
+                 "sourceIn": "0", "duration": "2"}],
+    });
+    sess.propose(&p1.to_string()).unwrap();
+    assert_eq!(pending_span(&sess, "p1", "$c"), span("12", "2"));
+    let form = sess.send_form("p1").unwrap();
+    assert_eq!(form.tx.schema_version, fin_core::SCHEMA_VERSION);
+    assert_eq!(op(form.tx.ops[0].clone())["op"], "item.insert");
+    let mut p2 = p1.clone();
+    p2["txId"] = "p2".into();
+    p2["ops"] = json!([op(trim(&s.id("c1"), 1))]);
+    let e = sess.propose(&p2.to_string()).unwrap_err();
+    assert_eq!(e.code, "SCHEMA_VERSION", "{e:?}");
+    drain(&mut sess, &mut s);
+}

@@ -6,8 +6,9 @@
 //! - **Two states.** `committed` is the server's state at the session's rev; `speculative` is it
 //!   with the queue drawn. Frames and audio evaluate `speculative`; the state hash stays the
 //!   committed one. With nothing drawn the speculative state *is* the committed one.
-//! - **What a pending transaction is.** A client `Tx` with a client-made `txId`, applied as the
-//!   server applies a client's ([`fin_core::ApplyMode::Client`], ids from
+//! - **What a pending transaction is.** A client `Tx` with a client-made `txId`, normalized as
+//!   the store commits one ([`fin_core::normalize`]: a schema-1 shape upgraded) and applied as
+//!   the server applies a client's ([`fin_core::ApplyMode::Client`], ids from
 //!   [`fin_core::MemIds::after`], the session's measurer). Its `argsHash` is `blake3:<hex>` of
 //!   the compact JSON of its ops as proposed, computed once, so a resend is recognised and a
 //!   reuse is `IDEM_KEY_REUSED`.
@@ -368,13 +369,24 @@ impl Pending {
             .collect();
         let ord = self.next_ord;
         let (form, refs) = decode(p.ops, &drawn, ord)?;
-        self.entries.push(Entry {
+        // As the store commits a client tx: a schema-1 shape upgraded, values canonical (#574).
+        let normal = fin_core::normalize(Tx {
             tx_id: p.tx_id,
             author: p.author,
             branch: p.branch,
+            base_rev: rev,
             schema_version: p.schema_version,
+            ops: form,
+            args_hash: None,
+            via: None,
+        })?;
+        self.entries.push(Entry {
+            tx_id: normal.tx_id,
+            author: normal.author,
+            branch: normal.branch,
+            schema_version: normal.schema_version,
             ord,
-            form,
+            form: normal.ops,
             refs,
             args_hash,
             bytes: ops_json.len(),
