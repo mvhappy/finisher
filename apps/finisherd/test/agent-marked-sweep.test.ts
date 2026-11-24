@@ -366,14 +366,22 @@ async function setsidNode(env: Record<string, string>, args: readonly string[] =
   await new Promise((r) => c.stdout.once("end", r));
   const pid = Number(out.trim());
   expect(Number.isInteger(pid) && pid > 1).toBe(true);
-  // Until it has `exec`ed node (perl's own environment is a platform binary's: hidden).
-  for (let n = 0; n < 250 && !(processEnvironment(pid) ?? []).includes("FIN_TEST_READY=1"); n++) await wait(20);
+  // Until it has `exec`ed node (perl's own environment is a platform binary's: hidden). A read
+  // mid-exec may fail (the kernel's EIO): not yet.
+  const ready = (): boolean => {
+    try {
+      return (processEnvironment(pid) ?? []).includes("FIN_TEST_READY=1");
+    } catch {
+      return false;
+    }
+  };
+  for (let n = 0; n < 250 && !ready(); n++) await wait(20);
   const start = processStart(pid);
   onTestFinished(() => {
     if (start !== null && alive(pid, start)) process.kill(pid, "SIGKILL");
   });
   expect(start).not.toBeNull();
-  expect(processEnvironment(pid)).toContain("FIN_TEST_READY=1");
+  expect(ready()).toBe(true);
   return { pid, start: start! };
 }
 
