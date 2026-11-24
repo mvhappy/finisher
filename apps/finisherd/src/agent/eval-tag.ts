@@ -3,14 +3,12 @@
 // `agentChainHooks().authorize`), before the policy stage, so a refused tag never reaches a rule's
 // `ask` (no card, whose subject would carry it, no approval that could enter the training trace);
 // the start handler (`rpc.ts`) checks it again for a chain without the agent hooks.
-import type { FinError, Principal } from "@finisher/contracts";
+import { type FinError, isConsole, isLocalCli, type Principal } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 
-/** An allow-list, so `agent`, `device` and any later kind are refused. A kind check until arch D53's predicates. */
-export const EVAL_TAGGERS: ReadonlySet<Principal["kind"]> = new Set(["console", "local"]);
-
+/** Only a person at the server (arch D53 predicates: `console`, the local CLI); `agent`, `device` and any later kind are refused. */
 export function evalTagRefusal(p: Principal): FinError | undefined {
-  if (EVAL_TAGGERS.has(p.kind)) return undefined;
+  if (isConsole(p) || isLocalCli(p)) return undefined;
   return finError("SCOPE_DENIED", "only a person at the server tags an eval session", { tag: "agent.session.start", scopes: [], principal: p.kind, reason: "evalTag" }, "start it from the console without eval");
 }
 

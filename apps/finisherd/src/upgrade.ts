@@ -28,7 +28,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
-import { type ProtocolRange, WS_PROTOCOL_PREFIX, WS_TICKET_PREFIX } from "@finisher/contracts";
+import { isConsole, isDevice, isLocalCli, type ProtocolRange, WS_PROTOCOL_PREFIX, WS_TICKET_PREFIX } from "@finisher/contracts";
 import { Context, Effect, Exit, Fiber, Scope } from "effect";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
@@ -185,8 +185,8 @@ export const MAX_WS_PER_OWNER = 8;
 /** WebSockets of `local` as a whole (every `fin` and tool of the user). */
 export const MAX_WS_LOCAL = 32;
 
-/** The principal kinds the reserved WebSockets are for. */
-const RESERVED_KINDS: ReadonlySet<string> = new Set(["device", "console"]);
+/** Whether the reserved WebSockets are for `p`: a device's and the console's. */
+const hasReservedSocketRoom = (p: Principal): boolean => isDevice(p) || isConsole(p);
 
 /**
  * Live WebSockets by owner and by principal: `acquire` answers the release of a slot, or
@@ -204,11 +204,11 @@ export class WebSocketSlots {
 
   acquire(principal: Principal, owner: string): (() => void) | undefined {
     const key = principalKeyOf(principal);
-    const reserved = RESERVED_KINDS.has(principal.kind);
+    const reserved = hasReservedSocketRoom(principal);
     const room = reserved ? this.#max : Math.max(0, this.#max - RESERVED_WS);
     if (this.#total >= room) return undefined;
     if ((this.#byOwner.get(owner) ?? 0) >= MAX_WS_PER_OWNER) return undefined;
-    const perPrincipal = principal.kind === "local" ? MAX_WS_LOCAL : MAX_WS_PER_OWNER;
+    const perPrincipal = isLocalCli(principal) ? MAX_WS_LOCAL : MAX_WS_PER_OWNER;
     if ((this.#byPrincipal.get(key) ?? 0) >= perPrincipal) return undefined;
     const bump = (m: Map<string, number>, k: string, d: number) => {
       const n = (m.get(k) ?? 0) + d;
