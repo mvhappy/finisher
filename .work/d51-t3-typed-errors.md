@@ -4,18 +4,18 @@
 Typed `FinError` details by code, writers checked in tests (`finish()`, server strict mode), the ratchet.
 
 ## Status
-- Built: contracts `detailsOf`/`checkDetails`/`DetailsArgs`, generated `ERROR_DETAILS_SCHEMA`; typed `finError` + `finErrorRaw`; strict check at `protocol.ts` `client.write`; `finish()` check, `catalogue_details.rs`; `FIN_STRICT_ERRORS=1` in vitest, e2e, fin's test server.
-- Uncatalogued codes settled (coordinator 2026-11-24): SANDBOX_ENV, FONT_MISSING typed rows (internal); IO_ERROR, PROTOCOL_MISMATCH, JOB_INPUT_INVALID, FONT_UNPINNED Open rows admitted by the ledger gate's new `uncatalogued` break kind; LEASE_HELD, STORE_BUSY test sites use finErrorRaw. finisherd, contracts, preview tsc clean.
+- Steps 3.1-3.4 done and ticked; the plan's Task 3 "As built" note is written.
+- 3.3 strict runs (2026-11-24, after merging sp4c-edit-breadth): finisherd 387 files in batches of six, `fin` 57 binaries with FIN_REQUIRE_SERVER=1. No strict refusal outside strict-errors.test.ts's own cases; no row typed by the runs.
+- Fixed from the runs: DETAIL_KEYS (os, sessionId, sha256); contracts JOB_ERROR_CODES lists JOB_INPUT_INVALID.
+- Failures left are base failures: #560, #615, #644, #698.
 
 ## Next step
-- 3.3: finisherd suite under strict mode, one file at a time with a 300 s cap (a batch of 87 files hung 2 h: first quarter, agent-*); grep logs for `FIN_STRICT_ERRORS:`; declare rows only for refusals. Then fin suite (FIN_REQUIRE_SERVER=1). Export CARGO_TARGET_DIR first: fresh-bins otherwise builds into the checkout's target/.
-- 3.4 spec done for arch §19, §4 rule 5, control-plane §4.13; still: the plan's Task 3 "As built" note (step 3.1's encode point: protocol.ts strictFrame), tick steps.
-- 3.5 clippy, gates, typechecks.
+- 3.5: finish `node scripts/gates.mjs` (known: fin-workers test build, #656), merge sp4c-edit-breadth again if it moved, push.
+- Then the Batch B review (Tasks 3-4) and Task 3b.
 
 ## Blockers/questions
-- Stopped 2026-11-24 at 24 GB free (rule: stop under 25 GB).
-- First quarter's partial run: no strict refusals logged; failures seen are not strict-mode (agent-console budget-card tests: card undefined) — check against the base.
-- HTTP front error bodies (`http/front.ts` send) are not strict-checked; only the RPC protocol.
+- HTTP front error bodies (`http/front.ts` send) are not strict-checked; only the RPC protocol (recorded in the plan).
 
 ## Last verification
-- cargo test -p fin-errors: ok. node --test scripts/check-error-ledger.test.mjs: 14 passed. check-error-ledger.mjs: ok.
+- cargo test -p fin-errors ok; cargo test -p fin --test catalogue_details ok; clippy -p fin-errors -p fin --all-targets --features fin-store/test-hooks -D warnings ok.
+- node --test check-error-ledger + generate-errors: 15 passed. contracts test: 154 passed. tsc finisherd, contracts, preview: clean.
