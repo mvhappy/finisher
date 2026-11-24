@@ -1,5 +1,6 @@
 project create d --name n
 project open d --relocate
+project list
 project status
 project takeover --confirm
 project verify

@@ -229,7 +229,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6F Task 19: server-rendered preview frames (Decision 22).
       const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache });
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
-      // capability job of its own (the cache keeps its answer for the run).
+      // capability job of its own (the cache keeps its answer for the run; the frames service keeps
+      // the probe's).
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
       return { capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }) };
     },

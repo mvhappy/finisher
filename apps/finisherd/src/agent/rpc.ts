@@ -18,7 +18,7 @@
 //   branch and tries, which `fin` reads and writes in place of `fin-config.json`.
 // - The owner's settings (`agent.key.*`, `agent.local.*`, `training.closedTargets.*`) are
 //   `admin.ts`'s; no answer holds a key.
-import { type AgentWarning, type FinError, isAgentSession, isConsole, isLocalCli, type Principal, type Session } from "@finisher/contracts";
+import { type AgentWarning, type ClientContext, type FinError, isAgentSession, isConsole, isLocalCli, type Principal, type Session } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import { protectedOutcome } from "../chain/protected.ts";
@@ -26,6 +26,8 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 import { approvalHandlers } from "./approvals-rpc.ts";
+import { invalidateClaudeDetection } from "./claude/detect.ts";
+import { invalidateCodexDetection } from "./codex/detect.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
 import { agentNote } from "./notes.ts";
 import { BUNDLED_TOPICS, guide } from "./guide.ts";
@@ -38,6 +40,9 @@ import type { AgentRuntimeParts } from "./wiring.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown; readonly client: { readonly id: number } };
+
+/** The credential kinds whose `agent.providers {fresh}` reads the cache (#474 review). */
+const NO_FRESH: ReadonlySet<string> = new Set(["agent", "mcp"]);
 
 export interface AgentRpcDeps {
   /** `handlers.ts`' `guard`: defects become `INTERNAL`, the call is timed into `rpc.stats`. */
@@ -62,7 +67,7 @@ export interface AgentRpcDeps {
 /** The session the calling credential is (its id); `SESSION_NOT_FOUND` for any other. */
 function selfOf(store: AgentStore, options: object): Effect.Effect<Session, FinError> {
   const p = chainOf(options)?.principal;
-  const s = p !== undefined && isAgentSession(p) ? store.get(p.id) : undefined;
+  const s = p != null && isAgentSession(p) ? store.get(p.id) : undefined;
   return s === undefined
     ? Effect.fail(finError("SESSION_NOT_FOUND", "this credential is not an agent session's", {}, "Run this from inside an agent session."))
     : Effect.succeed(s);
@@ -138,14 +143,14 @@ export function agentHandlers(deps: AgentRpcDeps) {
       })),
     "agent.session.wait": ({ ids, any, timeoutMs }: { ids: ReadonlyArray<string>; any?: boolean; timeoutMs: number }, options: Options) =>
       guard("agent.session.wait", Effect.map(runtime.waitChildren(by(options), ids, any === true, timeoutMs), (children) => ({ children }))),
-    "agent.session.prompt": ({ sessionId, text, attachments }: { sessionId: string; text: string; attachments?: ReadonlyArray<unknown> }, options: Options) =>
-      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments), (run) => ({ run }))),
-    "agent.session.steer": ({ sessionId, text }: { sessionId: string; text: string }, options: Options) =>
-      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p)),
+    "agent.session.prompt": ({ sessionId, text, attachments, context }: { sessionId: string; text: string; attachments?: ReadonlyArray<unknown>; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments, context), (run) => ({ run }))),
+    "agent.session.steer": ({ sessionId, text, context }: { sessionId: string; text: string; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p, context)),
     "agent.session.interrupt": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.interrupt", options, sessionId, (s, p) => Effect.map(runtime.interrupt(s.id, p), (session) => ({ session }))),
-    "agent.session.resume": ({ sessionId, prompt, resendReturned }: { sessionId: string; prompt?: string; resendReturned?: boolean }, options: Options) =>
-      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true)),
+    "agent.session.resume": ({ sessionId, prompt, resendReturned, context }: { sessionId: string; prompt?: string; resendReturned?: boolean; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true, context)),
     "agent.session.end": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.end", options, sessionId, (s, p) => Effect.map(runtime.end(s.id, p), (session) => ({ session }))),
     // 7B Decision 23: the guard is the session's reach (its subtree less its live children's) with the caller's credential.
@@ -210,8 +215,19 @@ export function agentHandlers(deps: AgentRpcDeps) {
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).
     ...approvalHandlers({ guard, store, lookup: agents.lookup, runtime, approvals: agents.approvals, principalOf: by }),
-    "agent.providers": (_: unknown, options: Options) =>
-      guard("agent.providers", Effect.suspend(() => admin.providers(agents.adapters, inReachOf(by(options))))),
+    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache. Not an agent's
+    // or an MCP client's (both read the cache), so neither can make the server run the CLIs at will.
+    "agent.providers": (req: { fresh?: boolean }, options: Options) =>
+      guard(
+        "agent.providers",
+        Effect.suspend(() => {
+          if (req.fresh === true && !NO_FRESH.has(by(options).kind)) {
+            invalidateClaudeDetection();
+            invalidateCodexDetection();
+          }
+          return admin.providers(agents.adapters, inReachOf(by(options)));
+        }),
+      ),
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
     "agent.context": (req: { projectId: string; only?: "budget" }, options: Options) =>
       guard("agent.context", agentContext({ store, projects: deps.projects, budget: (s) => runtime.budgetOf(s).readings(), now: deps.now }, by(options), req)),

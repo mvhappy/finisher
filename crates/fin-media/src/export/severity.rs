@@ -16,12 +16,14 @@ pub enum Severity {
 }
 
 /// The codes that only warn: a source time past its asset (the last frame holds), a colour
-/// profile drawn as BT.709, and an audio item stretched beyond what WSOLA does well (below 1/4
-/// or above 4: it plays, at a lower quality).
+/// profile drawn as BT.709, an audio item stretched beyond what WSOLA does well (below 1/4
+/// or above 4: it plays, at a lower quality), and NaN or ±inf source samples the mix played as
+/// silence (RENDER-8).
 pub const WARN: &[&str] = &[
     "SOURCE_OUT_OF_RANGE",
     "COLOUR_PROFILE_UNSUPPORTED",
     "AUDIO_STRETCH_EXTREME",
+    "AUDIO_NON_FINITE",
 ];
 
 /// The skip codes known to refuse (any code not in [`WARN`] refuses, these and unknown ones

@@ -1,0 +1,179 @@
+//! The `job` group's and `fin wait`'s answers (arch D54 outputs, #325 Task 4c): the server's
+//! `jobs.*` answers as [`super::run`] and [`super::wait`] pass them on unchanged
+//! (`@finisher/contracts`, `job-rpcs.ts` and `jobs.ts`). A job is [`JobView`], `JobViewSchema`;
+//! its rights are fin-plugin-api's [`JobRights`]. Its params and result stay `Value` (each
+//! kind's own, see [`JobView`]).
+
+use fin_plugin_api::protocol::JobRights;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `fin job ls`: newest first; `next` when there is a further page.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LsOutput {
+    pub jobs: Vec<JobView>,
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+/// `fin job pause|resume`: the job's view after a pause or resume of one job, `{}` for
+/// `--all` (`JobsTargetSuccess`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetOutput {
+    #[serde(default)]
+    pub job: Option<JobView>,
+}
+
+/// `fin wait`: the jobs' views, in the order asked. Every one `succeeded`; with `--any`, every
+/// finished one did and the others are still `queued`, `running` or `paused`
+/// (`JobsListOfViews`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WaitOutput {
+    pub jobs: Vec<JobView>,
+}
+
+/// `fin job show` and `fin job cancel` (once the run ended): one job as the server shows it
+/// (`JobViewSchema`); the element of the other answers' `jobs` and `job`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JobView {
+    pub id: String,
+    pub kind: String,
+    pub kind_version: u32,
+    pub family: String,
+    /// The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a
+    /// plugin's among them, has its own).
+    pub params: Value,
+    pub owner: JobOwner,
+    /// The plugin the job was submitted through.
+    #[serde(default)]
+    pub via: Option<JobVia>,
+    /// A plugin job's rights (only the plugin host sets them).
+    #[serde(default)]
+    pub rights: Option<JobRights>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub library: Option<String>,
+    #[serde(default)]
+    pub parent: Option<String>,
+    pub priority: Priority,
+    pub state: JobState,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    #[serde(default)]
+    pub idem_key: Option<String>,
+    #[serde(default)]
+    pub dedupe_key: Option<String>,
+    /// The latest progress of an unfinished job (in memory only).
+    #[serde(default)]
+    pub progress: Option<JobProgress>,
+    /// What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own
+    /// result, e.g. `media.look`'s frames).
+    #[serde(default)]
+    pub result: Option<Value>,
+    /// Why a job did not succeed (a `cancelled` one: `JOB_CANCELLED`).
+    #[serde(default)]
+    pub error: Option<JobError>,
+    /// A batch kind's failed items.
+    #[serde(default)]
+    pub item_errors: Option<Vec<JobItemError>>,
+    pub warm: bool,
+    /// Milliseconds since the Unix epoch, as `startedAt`, `finishedAt` and `nextRunAt`.
+    pub created_at: u64,
+    #[serde(default)]
+    pub started_at: Option<u64>,
+    /// Set once the job ended (`succeeded`, `failed`, `cancelled`, `interrupted`).
+    #[serde(default)]
+    pub finished_at: Option<u64>,
+    /// When a retry is due.
+    #[serde(default)]
+    pub next_run_at: Option<u64>,
+}
+
+/// A job's owner: the submitting principal's `{kind, id}`, or `system`'s (`JobOwnerSchema`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobOwner {
+    pub kind: String,
+    pub id: String,
+}
+
+/// The plugin a job was submitted through (`JobViaSchema`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobVia {
+    pub plugin: String,
+}
+
+/// A job's priority (`PRIORITIES`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum Priority {
+    Interactive,
+    Normal,
+    Background,
+}
+
+/// A job's state (`JOB_STATES`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum JobState {
+    Queued,
+    Running,
+    Paused,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+/// A job's latest progress (`ProgressSchema`): `done` (of `total`) `unit`s, at `at` (ms since
+/// the Unix epoch).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobProgress {
+    pub done: f64,
+    #[serde(default)]
+    pub total: Option<f64>,
+    pub unit: ProgressUnit,
+    #[serde(default)]
+    pub phase: Option<String>,
+    pub at: u64,
+}
+
+/// What a job's progress counts (`ProgressUnitSchema`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum ProgressUnit {
+    Bytes,
+    Items,
+    Frames,
+    Seconds,
+}
+
+/// A job's (or an item's) error as stored: `{code, message, details, fix?}`
+/// (`FinErrorDataSchema`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobError {
+    pub code: String,
+    pub message: String,
+    /// `FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a
+    /// kind, a worker or a plugin fails with.
+    pub details: Value,
+    #[serde(default)]
+    pub fix: Option<String>,
+}
+
+/// One failed item of a batch job (`JobItemErrorSchema`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobItemError {
+    pub item: String,
+    pub error: JobError,
+}

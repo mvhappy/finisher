@@ -45,7 +45,7 @@ export const HOOK_LABEL_PREFIX = "hook ";
  * The maker recorded on a hook credential (the mint's audit row; `createdBy` `local:hooks`): the
  * server, not a person, so it carries no subject (arch D53).
  */
-export const HOOK_MINTER: Principal = { kind: LOCAL.kind, id: "hooks", scopes: LOCAL.scopes, projects: LOCAL.projects, branches: LOCAL.branches, human: LOCAL.human };
+export const HOOK_MINTER: Principal = Object.freeze({ kind: LOCAL.kind, id: "hooks", scopes: LOCAL.scopes, projects: LOCAL.projects, branches: LOCAL.branches, human: LOCAL.human });
 /** A hook credential's `createdBy`: the start sweep and the recursion guard know it by it. */
 export const HOOK_CREDENTIAL_MAKER = `${HOOK_MINTER.kind}:${HOOK_MINTER.id}`;
 /** Idle expiry of a hook credential (renewed by every run and every call it makes). */

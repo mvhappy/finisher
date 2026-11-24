@@ -29,7 +29,7 @@
 // pairing only (owner decision 4); the journal (`auth.pair`) holds neither.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Device, PairPendingItem, PendingView, Platform, Principal, Route, RouteKind } from "@finisher/contracts";
-import { isConsole, MAX_OPEN_OFFERS, MAX_PENDING, nameProblem, PAIR_OFFER_DEFAULT_TTL_S, PAIR_OFFER_MAX_TTL_S, PairRedeemBody, PENDING_TTL_S } from "@finisher/contracts";
+import { isConsole, MAX_OPEN_OFFERS, MAX_PENDING, nameProblem, OWNER_SUBJECT, PAIR_OFFER_DEFAULT_TTL_S, PAIR_OFFER_MAX_TTL_S, PairRedeemBody, PENDING_TTL_S } from "@finisher/contracts";
 import { qrSvg } from "@finisher/fin-node";
 import { Context, Effect, PubSub, Schema, Stream } from "effect";
 import { calculateJwkThumbprint } from "jose";
@@ -379,7 +379,7 @@ export class Pairing {
   }
 
   #consoleOf(offer: Offer): Principal {
-    return { kind: "console", id: offer.createdBy.slice(offer.createdBy.indexOf(":") + 1), scopes: [], projects: "*", branches: "*", human: true };
+    return { kind: "console", id: offer.createdBy.slice(offer.createdBy.indexOf(":") + 1), scopes: [], projects: "*", branches: "*", human: true, subject: OWNER_SUBJECT };
   }
 
   #live(pendingId: string): Pending {

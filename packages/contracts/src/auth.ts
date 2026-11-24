@@ -11,7 +11,7 @@ export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "
 export type PrincipalKind = typeof PrincipalKind.Type;
 
 /** The kinds that may carry a `subject` (arch D53): a person's. */
-const SUBJECT_KINDS: ReadonlySet<string> = new Set(["local", "console", "device"]);
+const SUBJECT_KINDS: ReadonlySet<PrincipalKind> = new Set<PrincipalKind>(["local", "console", "device"]);
 
 const PrincipalFields = Schema.Struct({
   kind: PrincipalKind,

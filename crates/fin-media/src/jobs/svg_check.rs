@@ -47,8 +47,9 @@ pub const SVG_STACK: &str = "usvg 0.49.0, resvg 0.49.0";
 /// `font-variation-settings` lists of more than 16 entries refused. 7 (#130 re-review, R1): mid
 /// placements counted only on the shapes a `marker-mid` can be drawn on, as usvg draws them (a
 /// close no placement, a move after a move one), arcs' cubics counted within a budget, never
-/// built.
-pub const SVG_PREPASS_VERSION: u32 = 7;
+/// built. 8 (#584): never on what usvg does not draw in place (a `<defs>`, a `<symbol>`, an
+/// unused mask and the like) unless it is referenced.
+pub const SVG_PREPASS_VERSION: u32 = 8;
 
 /// The job's one input file (in `in/`).
 pub const SVG_CHECK_INPUT: &str = "in/svg.svg";
