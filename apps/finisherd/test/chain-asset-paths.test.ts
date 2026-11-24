@@ -139,9 +139,30 @@ describe("an asset path outside a principal's roots (6E Task 24)", () => {
     // `keys/` is inside the project by name only: the path is checked canonical, and refused as
     // sent, never as where the link leads (#503).
     const e = failure(await h.call("tx.commit", commit(add("keys/id_rsa"))));
-    expect(e).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: "keys/id_rsa" } });
+    expect(e).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { path: "keys/id_rsa", reason: "linkOutside" } });
     expect(JSON.stringify(e)).not.toContain(outside);
+    // #620: a path inside the project by name says a link on the way leads outside, without
+    // naming where, and tells the agent to copy the file into its workspace.
+    expect(e?.message).toBe("tx.commit: keys/id_rsa leads outside the folders this credential may use: a link on the way leads outside");
+    expect(e?.fix).toContain("copy the file itself into the session's workspace");
+    expect(e?.fix).not.toMatch(/`|\bfin(isherd)?\s+[a-z-]+/);
     expect(failure(await h.call("tx.commit", commit(add(join(dirA, "keys", "id_rsa"))))))?.toMatchObject({ code: "PATH_NOT_ALLOWED" });
+    expect(h.seen).toEqual([]);
+  });
+
+  // #620 review: inside a root by name means after `..` is resolved, not a string prefix; a
+  // drive-relative Windows path is no project path. Neither is a link's doing.
+  test("agent_path_out_by_dotdot_or_drive_is_no_link", async () => {
+    branch = "br5";
+    const h = harness(agent());
+    // `C:foo` is drive-relative on Windows only (elsewhere a file name in the project, accepted).
+    const drive = process.platform === "win32" ? ["C:foo", "C:../x"] : [];
+    for (const sent of [`${dirA}/../home/.ssh/id_rsa`, `${dirA}/keys/../../home/.ssh/id_rsa`, ...drive]) {
+      const e = failure(await h.call("tx.commit", commit(add(sent))));
+      expect(e?.code, sent).toBe("PATH_NOT_ALLOWED");
+      expect((e?.details as { reason?: string }).reason, sent).not.toBe("linkOutside");
+      expect(e?.message, sent).not.toContain("a link on the way");
+    }
     expect(h.seen).toEqual([]);
   });
 
@@ -150,7 +171,12 @@ describe("an asset path outside a principal's roots (6E Task 24)", () => {
   test("agent_commit_asset_update_outside_roots_refused", async () => {
     branch = "br5";
     const h = harness(agent());
-    expect(failure(await h.call("tx.commit", commit(update(outside))))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { tag: "tx.commit", path: outside } });
+    const e = failure(await h.call("tx.commit", commit(update(outside))));
+    expect(e).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { tag: "tx.commit", path: outside } });
+    // #620: a path outside by name is no link's doing: the plain refusal (an agent's copy hint kept).
+    expect(e?.message).toBe(`tx.commit: ${outside} is outside the folders this credential may use`);
+    expect((e?.details as { reason?: string }).reason).toBeUndefined();
+    expect(e?.fix).toContain("copy the file itself into the session's workspace");
     expect(failure(await h.call("tx.commit", commit(update("clip.mp4"))))).toBeUndefined();
   });
 });
@@ -178,8 +204,9 @@ describe("a workspace link leading out of the workspace (7G Task 10)", () => {
       for (const p of [ws("out.png"), ws("in-project.mp4"), ws("d", "id_rsa")]) {
         const e = failure(await h.call("asset.probe", place(p)));
         const d = e?.details as { path?: string; reason?: string } | undefined;
-        // #503: a target outside the agent's roots is the plain reach refusal, named as sent.
-        const reason = principal.kind === "agent" && p !== ws("in-project.mp4") ? undefined : "workspaceLink";
+        // #503: a target outside the agent's roots is the reach refusal, named as sent (#620: a
+        // link on the way leads outside, the target unnamed).
+        const reason = principal.kind === "agent" && p !== ws("in-project.mp4") ? "linkOutside" : "workspaceLink";
         expect([e?.code, d?.path, d?.reason], `${principal.kind} ${p}`).toEqual(["PATH_NOT_ALLOWED", p, reason]);
       }
       expect(h.seen, principal.kind).toEqual([]);

@@ -302,6 +302,7 @@ export type TypeOnlyExports = [
   finNode.PrivateDirReport,
   finNode.ProcessFacts,
   finNode.RenderFactsOptions,
+  finNode.RootIdentity,
   finNode.SandboxMechanism,
   finNode.SandboxStatus,
   finNode.TickPoint,
