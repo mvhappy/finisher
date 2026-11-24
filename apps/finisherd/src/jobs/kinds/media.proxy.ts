@@ -25,7 +25,7 @@ import type { FinError } from "@finisher/contracts";
 import type { ProxyParams } from "@finisher/core-types";
 import type { MediaCache } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError, toFinError } from "../../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { mediaBatchMemory } from "../../media/memory.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
@@ -274,7 +274,7 @@ export function outcomeOf(items: ReadonlyMap<string, { readonly value?: unknown 
   const details = e.details as { fix?: unknown } | null | undefined;
   if (e.fix !== undefined || typeof details?.fix !== "string") return e;
   const { fix, ...rest } = details as { fix: string };
-  return finError(e.code, e.message, rest, fix);
+  return finErrorRaw(e.code, e.message, rest, fix);
 }
 
 /** `media.proxy` v1. */

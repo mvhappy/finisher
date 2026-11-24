@@ -287,6 +287,9 @@ impl Server {
             .env_remove("FIN_SERVER")
             // Tests never touch the OS keychain (5B Decision 4); a test's own env may override it.
             .env("FIN_SECRETS", "file")
+            // Writers are strict in tests (arch D51, #323): the server checks every error it sends
+            // against the error catalogue; a refused one answers `INTERNAL` naming code and path.
+            .env("FIN_STRICT_ERRORS", "1")
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
@@ -387,12 +390,33 @@ pub fn finish(args: &[&str], out: Output) -> Run {
             stderr.is_empty(),
             "stderr on success for {args:?}: {stderr}"
         );
+    } else {
+        check_error_details(args, &json);
     }
     Run {
         code,
         json,
         stdout,
         stderr,
+    }
+}
+
+/// Writers are strict (arch D51, #323): the error a failed run printed carries details its code's
+/// catalogue row takes (a typed code's declared fields and no other, an untyped code's any
+/// object). A code the catalogue does not list is `internal` and not checked.
+pub fn check_error_details(args: &[&str], doc: &Value) {
+    let Some(error) = doc.get("error") else { return };
+    let Some(code) = error.get("code").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(row) = fin_errors::find(code) else {
+        return;
+    };
+    let details = error.get("details").cloned().unwrap_or(Value::Null);
+    if let Err(reason) = (row.check)(&details) {
+        panic!(
+            "{args:?}: error.details of {code} are not what its catalogue row declares: {reason}: {doc}"
+        );
     }
 }
 

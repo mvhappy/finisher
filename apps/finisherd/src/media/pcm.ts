@@ -24,7 +24,7 @@ import type { CommittedTx, EntryMeta, PcmParams, PcmResult } from "@finisher/cor
 import { type MediaCache, mediaPcmPlan, mediaVersions, probe as probeFile } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { retryBusy } from "../busy-retry.ts";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PCM } from "../jobs/kinds/media.pcm.ts";
 import type { StageFile, StageSpec } from "../library/api.ts";
@@ -127,7 +127,7 @@ export function audioAssetsOf(project: ProjectJson, only?: ReadonlySet<string>):
 
 export function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the PCM job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the PCM job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 const MAKING = new Set(["queued", "running", "paused"]);

@@ -191,6 +191,9 @@ import { run as runEval } from "./e2e/eval.mjs";
 
 // The servers of every scenario keep their secrets in files, never in the OS keychain (5B Decision 4).
 process.env.FIN_SECRETS ??= "file";
+// Writers are strict in the scenarios too (arch D51, #323): the server checks every error it
+// sends against the error catalogue (`apps/finisherd/src/protocol.ts` `strictFrame`).
+process.env.FIN_STRICT_ERRORS ??= "1";
 
 // Both agent CLIs are on by default (owner 2026-11-16 "ship"), so a scenario's `agent.providers`
 // runs a `claude` or `codex` it finds. Each scenario gets fresh CLI homes of its own, as the unit

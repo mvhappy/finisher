@@ -1595,3 +1595,13 @@ export const RevGapSchema = Schema.Struct({
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const revGapMatches: Same<typeof RevGapSchema.Type, RevGap> = true;
+
+/** The Effect schema of each typed code's details, by code; an untyped code has none. */
+export const ERROR_DETAILS_SCHEMA = {
+  ASSET_HASH_MISSING: AssetHashMissingSchema,
+  ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
+  COMMAND_RETIRED: CommandRetiredSchema,
+  LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
+  PENDING_FULL: PendingFullSchema,
+  REV_GAP: RevGapSchema,
+} as const;

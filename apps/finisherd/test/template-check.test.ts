@@ -19,7 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { exitCodeOf } from "@finisher/contracts/errors";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { finError } from "../src/errors.ts";
+import { finError, finErrorRaw } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_RULES, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
@@ -731,7 +731,7 @@ function fakeEngine() {
     submit: (_owner: unknown, spec: { params: Job["params"] }) =>
       Effect.suspend(() => {
         calls.submit += 1;
-        return faults.submit === undefined ? Effect.void : Effect.fail(finError(faults.submit, "refused"));
+        return faults.submit === undefined ? Effect.void : Effect.fail(finErrorRaw(faults.submit, "refused"));
       }).pipe(Effect.andThen(() => Effect.sync(() => {
         let resolve!: (v: JobView) => void;
         const done = new Promise<JobView>((r) => (resolve = r));
@@ -749,7 +749,7 @@ function fakeEngine() {
       }))),
     wait: (ids: readonly string[], opts: { timeoutMs: number }) => {
       calls.wait += 1;
-      if (faults.wait !== undefined) return Effect.fail(finError(faults.wait, "the wait failed"));
+      if (faults.wait !== undefined) return Effect.fail(finErrorRaw(faults.wait, "the wait failed"));
       const job = jobs.find((j) => j.id === ids[0]) as Job;
       return Effect.promise(() => job.done).pipe(
         Effect.map((v) => [v]),

@@ -10,7 +10,7 @@
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { ListenParams } from "@finisher/core-types";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_LISTEN } from "../jobs/kinds/media.listen.ts";
 import { type MediaRpcDeps, type Rat, type TimelineJson, extent, le, rational, show } from "./look.ts";
 
@@ -33,7 +33,7 @@ const rangeError = (message: string, details: Record<string, unknown>, fix: stri
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
   const e = job.error;
-  return Effect.fail(e == null ? finError("JOB_FAILED", `the listen ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix));
+  return Effect.fail(e == null ? finError("JOB_FAILED", `the listen ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }
 
 /**
