@@ -2,7 +2,7 @@
 
 Goal: D50 plan Task 7 (#321) with the Q18 amendment: presence contract, hub, RPCs; spec notes.
 
-Status: built and pushed (contract, hub, handlers, Connections.onClose, tests, spec 7.3,
+Status: review fixes in (no self-echo, per-connection rate, UTF-8 bound, tolerant view, focus-only refused); merged integration (handler modules); built and pushed (contract, hub, handlers, Connections.onClose, tests, spec 7.3,
 hello fixture capabilities). Not merged.
 
 Next step: owner/coordinator review; then rerun on a quiet host: the server-spawning suites
