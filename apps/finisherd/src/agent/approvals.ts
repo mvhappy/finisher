@@ -94,6 +94,7 @@ import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
+import { rememberable, scopesOf } from "./remember-scopes.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
@@ -174,27 +175,7 @@ export interface Approvals {
   answer(id: string, decision: ApprovalDecision, by: Principal, remember?: RememberScope): Effect.Effect<Answered, FinError>;
 }
 
-/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
-export const rememberable = (a: Pick<Approval, "subject">): boolean => (a.subject as { remember?: unknown } | null)?.remember !== false;
-
-/** Every scope a card may offer, in the order a client shows them. */
-export const REMEMBER_SCOPES: readonly RememberScope[] = ["session", "projectLocal", "project"];
-
-/** Whether a card is a built-in workspace card (its command relative to the session's workspace, `subject.workspace`). */
-export const isWorkspaceCard = (a: Pick<Approval, "subject">): boolean => {
-  const root = (a.subject as { workspace?: unknown } | null)?.workspace;
-  return root === "real" || root === "given";
-};
-
-/**
- * The scopes a card offers (module docs), from what the server wrote, never from a stored
- * `rememberScopes` (a card written before it has none): none under `remember: false`, `session`
- * alone for a built-in workspace card, else every scope.
- */
-export function scopesOf(a: Pick<Approval, "subject">): readonly RememberScope[] {
-  if (!rememberable(a)) return [];
-  return isWorkspaceCard(a) ? ["session"] : REMEMBER_SCOPES;
-}
+export { isWorkspaceCard, REMEMBER_SCOPES, rememberable, scopesOf } from "./remember-scopes.ts";
 
 /** `INVALID_REQUEST {reason: workspaceCard}`: a built-in workspace card remembered past its session (module docs). */
 export function workspaceCardScope(a: Pick<Approval, "id">, scope: RememberScope): FinError {
