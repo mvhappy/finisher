@@ -340,7 +340,7 @@ A contribution kind is accepted only once a batch consumes it; until then a mani
 | `fontCatalogs` | fin-fonts catalog merge (4C Decision 30) | low | 8A |
 | `captionStyles` | `style.add --from @pub/pack:<name>` (copied into the project) | low | 8A |
 | `commands`, `hooks` | §3.8, agent §9 | per permissions | 8B (`commands`), 7F (`hooks`, host API 1.2.0, no `modify`) |
-| `skills`, `prompts`, `roles`, `rubrics` | `fin guide`, saved prompts, roles as data (agent §6.2, §6.4), critic rubrics (10) | **medium**: they steer agents; never auto-updated (§5.3) | when 7B or 10 consume them; **`skills`: not yet**, 7G's `fin guide` serves the bundled topics only (agent spec §11.2, §29; owner decision OD9, 2026-11-17), so consuming a `skills` pack needs a host API minor and this section's never-auto-updated path |
+| `skills`, `prompts`, `roles`, `rubrics` | `fin guide`, saved prompts, roles as data (agent §6.2, §6.4), critic rubrics (10) | **medium**: they steer agents; never auto-updated (§5.3) | when 7B or 10 consume them; **`skills`: not yet**, 7G's `fin guide` serves the bundled topics only (agent spec §11.2, §29; owner decision OD9, 2026-11-17), so consuming a `skills` pack means adding `kind:skills` to `HOST_FEATURES` (`crates/fin-plugin-api/src/features.rs`) and this section's never-auto-updated path |
 | `analyzers` | §8.1 | per permissions | 8C |
 | `providers` | §9 | per permissions | 8G |
 | `codecBackends`, `matteProducers`, `audioProcessors` | §10 | per permissions | 8H |
