@@ -121,12 +121,22 @@ impl Drop for Sd {
 /// The user-id condition's descriptor: `MATCH_FILTER` to Everyone (the token's ordinary check)
 /// and to the capability (the AppContainer check, which only a capability or package ACE passes).
 fn match_descriptor(capability: &str) -> io::Result<Sd> {
-    let sddl = format!("D:(A;;0x{MATCH_FILTER:x};;;WD)(A;;0x{MATCH_FILTER:x};;;{capability})");
+    descriptor(&format!(
+        "D:(A;;0x{MATCH_FILTER:x};;;WD)(A;;0x{MATCH_FILTER:x};;;{capability})"
+    ))
+}
+
+/// The filters' own descriptor: full control to SYSTEM and Administrators, read to every
+/// signed-in user, so a non-elevated `finisherd` can see whether they are there ([`installed`];
+/// the engine's default answers a medium token `ERROR_ACCESS_DENIED` for a filter that exists).
+const FILTER_SDDL: &str = "O:BAG:BAD:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;AU)";
+
+fn descriptor(sddl: &str) -> io::Result<Sd> {
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: a NUL-terminated SDDL string and a valid out-pointer.
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            wide(&sddl).as_ptr(),
+            wide(sddl).as_ptr(),
             SDDL_REVISION_1,
             &mut sd,
             null_mut(),
@@ -216,6 +226,7 @@ fn add_in_transaction(e: &Engine, persistent: bool, capability: &str) -> io::Res
         check(c, "FwpmSubLayerAdd0")?;
     }
     let sd = match_descriptor(&capability_sid(capability))?;
+    let readable = descriptor(FILTER_SDDL)?;
     // SAFETY: a valid self-relative descriptor.
     let sd_len = unsafe { GetSecurityDescriptorLength(sd.0) };
     let mut sd_blob = FWP_BYTE_BLOB {
@@ -275,7 +286,7 @@ fn add_in_transaction(e: &Engine, persistent: bool, capability: &str) -> io::Res
         };
         let mut id = 0u64;
         // SAFETY: as above; the conditions, descriptor and SID live until the loop ends.
-        let c = unsafe { FwpmFilterAdd0(e.0, &filter, null_mut(), &mut id) };
+        let c = unsafe { FwpmFilterAdd0(e.0, &filter, readable.0, &mut id) };
         if !already(c) {
             check(c, "FwpmFilterAdd0")?;
         }
