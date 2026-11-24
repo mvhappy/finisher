@@ -23,6 +23,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::Size;
+
 /// The Lottie stack a verdict holds for: the thorvg `fin-graphics` links (`fin-workers`'
 /// `tests/media_template_check.rs` checks it against `fin_graphics::lottie::THORVG_VERSION`;
 /// fin-node, which reads it for the verdict's key, links no thorvg). Part of the verdict's key.
@@ -86,12 +88,56 @@ pub struct TemplateChecks {
 }
 
 /// One passing template check, as the look needs it: the BLAKE3 a check last passed for the
-/// fingerprint.
+/// fingerprint, and the size classes its bytes' kept verdicts cover (#238).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TemplateChecked {
     pub fingerprint: String,
     pub blake3: String,
+    /// The largest class with a kept pass ([`TEMPLATE_CHECK_SIDE`]: only the base check's; a file
+    /// written before #238 lists none other).
+    #[serde(default = "base_side")]
+    pub side: u32,
+    /// The smallest class with a kept refusal, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<TemplateSizeRefusal>,
+}
+
+/// A kept refusal of a sized check: its class and its `TEMPLATE_INVALID` reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateSizeRefusal {
+    pub side: u32,
+    pub reason: String,
+}
+
+fn base_side() -> u32 {
+    TEMPLATE_CHECK_SIDE
+}
+
+/// What a listed check says of a raster of one class ([`TemplateChecked::covers`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeCover<'a> {
+    /// A kept pass at this class or a larger one: draw.
+    Checked,
+    /// A kept refusal at this class or a smaller one.
+    Refused(&'a TemplateSizeRefusal),
+    /// Neither: the host checks this class first.
+    Unchecked,
+}
+
+impl TemplateChecked {
+    /// What the kept verdicts say of a raster of `class` ([`template_size_class`]): a pass at C
+    /// covers every class up to C, a refusal at C every class from C.
+    pub fn covers(&self, class: u32) -> SizeCover<'_> {
+        if class <= self.side {
+            return SizeCover::Checked;
+        }
+        match &self.refused {
+            Some(r) if class >= r.side => SizeCover::Refused(r),
+            _ => SizeCover::Unchecked,
+        }
+    }
 }
 
 impl TemplateChecks {
@@ -100,3 +146,117 @@ impl TemplateChecks {
         self.checks.iter().find(|c| c.fingerprint == fingerprint)
     }
 }
+
+/// The size classes a look's raster above [`TEMPLATE_CHECK_SIDE`] is checked at (#238, spec
+/// §11.1), by its longer side; the last is the largest raster a look draws, square (the ladder
+/// clamps each axis on its own).
+pub const TEMPLATE_SIZE_CLASSES: [u32; 4] = [1024, 2048, 4096, 8192];
+
+/// The frames a passing sized check draws: the middle one, and again with every slot set.
+pub const TEMPLATE_SIZE_CHECK_FRAMES: u32 = 2;
+
+/// The class of a raster: [`TEMPLATE_CHECK_SIDE`] when its longer side fits it, else the
+/// smallest of [`TEMPLATE_SIZE_CLASSES`] that holds its longer side (the last for any larger).
+pub fn template_size_class(raster: Size) -> u32 {
+    let side = raster.width.max(raster.height);
+    if side <= TEMPLATE_CHECK_SIDE {
+        return TEMPLATE_CHECK_SIDE;
+    }
+    let last = TEMPLATE_SIZE_CLASSES[TEMPLATE_SIZE_CLASSES.len() - 1];
+    TEMPLATE_SIZE_CLASSES
+        .into_iter()
+        .find(|c| side <= *c)
+        .unwrap_or(last)
+}
+
+/// The raster a check at `class` draws a template of `intrinsic` size at: the longer side
+/// `class` and the shorter `⌈shorter × class / longer⌉` (at least 1), so it holds every ladder
+/// size of that class; the last class is drawn `class × class`.
+pub fn template_class_raster(intrinsic: Size, class: u32) -> Size {
+    if class >= TEMPLATE_SIZE_CLASSES[TEMPLATE_SIZE_CLASSES.len() - 1] {
+        return Size::new(class, class);
+    }
+    let (w, h) = (
+        u64::from(intrinsic.width.max(1)),
+        u64::from(intrinsic.height.max(1)),
+    );
+    let long = w.max(h);
+    let short = |v: u64| {
+        (v * u64::from(class))
+            .div_ceil(long)
+            .clamp(1, u64::from(class)) as u32
+    };
+    if w >= h {
+        Size::new(class, short(h))
+    } else {
+        Size::new(short(w), class)
+    }
+}
+
+/// A sized check's memory, by class (bytes): what the kernel enforces, the sampler's backstop
+/// where memory is only sampled, and the worker's own address space (`RLIMIT_AS`, Linux).
+/// finisherd's `media.templateSizeCheck` kind holds the same table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TemplateSizeLimits {
+    pub enforced: u64,
+    pub sampled: u64,
+    pub address_space: u64,
+}
+
+/// [`TemplateSizeLimits`] of `side`, one of [`TEMPLATE_SIZE_CLASSES`] (else `None`).
+pub fn template_size_limits(side: u32) -> Option<TemplateSizeLimits> {
+    const MIB: u64 = 1 << 20;
+    let (enforced, sampled, address_space) = match side {
+        1024 | 2048 => (512, 1024, 1024),
+        4096 => (1024, 1536, 2048),
+        8192 => (2048, 3072, 4096),
+        _ => return None,
+    };
+    Some(TemplateSizeLimits {
+        enforced: enforced * MIB,
+        sampled: sampled * MIB,
+        address_space: address_space * MIB,
+    })
+}
+
+/// `media.templateSizeCheck` v1 (#238): the base check's input, drawn at the class `side` (one
+/// of [`TEMPLATE_SIZE_CLASSES`]) at [`template_class_raster`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateSizeCheckParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    pub fingerprint: String,
+    pub blake3: String,
+    pub side: u32,
+}
+
+impl TemplateSizeCheckParams {
+    /// `side` is a class.
+    pub fn check(&self) -> Result<(), String> {
+        if TEMPLATE_SIZE_CLASSES.contains(&self.side) {
+            Ok(())
+        } else {
+            Err(format!(
+                "params.side: {} is not one of {TEMPLATE_SIZE_CLASSES:?}",
+                self.side
+            ))
+        }
+    }
+}
+
+/// What a passing sized check answers ([`TemplateCheckResult`]'s fields and its class).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSizeCheckResult {
+    pub blake3: String,
+    pub side: u32,
+    pub frames: u32,
+    pub millis: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_rss_bytes: Option<u64>,
+}
+
+#[cfg(test)]
+#[path = "template_check_tests.rs"]
+mod tests;

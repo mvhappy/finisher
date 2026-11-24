@@ -222,14 +222,21 @@ impl Graphic {
     }
 
     /// Writes the job's `in/template-checks.json`: a passing check of `bytes` (the file's, unless
-    /// a test names others) for the manifest's fingerprint, or none.
+    /// a test names others) for the manifest's fingerprint at every size class, or none.
     fn checked(&self, job: &Job, bytes: Option<&[u8]>) {
+        self.checked_at(job, bytes, 8192);
+    }
+
+    /// [`Graphic::checked`] with passes up to the class `side` only (#238).
+    fn checked_at(&self, job: &Job, bytes: Option<&[u8]>, side: u32) {
         let checks = TemplateChecks {
             version: TEMPLATE_CHECKS_VERSION,
             checks: bytes
                 .map(|b| TemplateChecked {
                     fingerprint: "fp-lottie".into(),
                     blake3: blake3::hash(b).to_hex().to_string(),
+                    side,
+                    refused: None,
                 })
                 .into_iter()
                 .collect(),
@@ -380,6 +387,54 @@ fn unchecked_template_not_loaded_at_look() {
         assert_eq!(skip[0]["details"]["reason"], reason, "{skip}");
         assert_eq!(skip[0]["details"]["retryable"], retryable, "{skip}");
         assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    }
+}
+
+/// #238: a look drawing the template at 644 × 215 (class 1024) with only the base check's pass
+/// listed skips the layer `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side: 1024}`, retryable,
+/// and draws nothing; with a pass at 1024 it draws.
+#[test]
+fn larger_raster_skips_size_unchecked_with_class() {
+    if !gpu_or_skip("larger_raster_skips_size_unchecked_with_class") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    let at = Rational::zero();
+    let bytes = std::fs::read(fx.path()).unwrap();
+    let job = fx.job();
+    fx.checked_at(&job, Some(&bytes), 256);
+    let (res, rgba) = look(&job, &fx.params(at));
+    let skip = serde_json::to_value(&res.skipped).unwrap();
+    assert_eq!(skip[0]["code"], "TEMPLATE_UNCHECKED", "{skip}");
+    assert_eq!(skip[0]["details"]["reason"], "sizeUnchecked", "{skip}");
+    assert_eq!(skip[0]["details"]["side"], 1024, "{skip}");
+    assert_eq!(skip[0]["details"]["retryable"], true, "{skip}");
+    assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]));
+    let job = fx.job();
+    fx.checked_at(&job, Some(&bytes), 1024);
+    let (res, _) = look(&job, &fx.params(at));
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+}
+
+/// #238: the class is decided before thorvg loads the template: a template thorvg refuses
+/// (`TEMPLATE_INVALID {reason: loadFailed}` once loaded) at a class with no pass is skipped
+/// `sizeUnchecked`, never loaded.
+#[test]
+fn thorvg_not_loaded_before_class_decision() {
+    if !gpu_or_skip("thorvg_not_loaded_before_class_decision") {
+        return;
+    }
+    // Frames outside the shim's bounds (op ≤ ip): thorvg's load refuses it.
+    let mut t = template(&[]);
+    t["op"] = json!(0);
+    let fx = Graphic::new(t);
+    let bytes = std::fs::read(fx.path()).unwrap();
+    for (side, code) in [(1024, "TEMPLATE_INVALID"), (256, "TEMPLATE_UNCHECKED")] {
+        let job = fx.job();
+        fx.checked_at(&job, Some(&bytes), side);
+        let (res, _) = look(&job, &fx.params(Rational::zero()));
+        let skip = serde_json::to_value(&res.skipped).unwrap();
+        assert_eq!(skip[0]["code"], code, "{side}: {skip}");
     }
 }
 

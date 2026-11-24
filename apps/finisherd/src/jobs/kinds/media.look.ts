@@ -31,12 +31,14 @@ import { mediaEncoderQualityKind } from "./media.encoderQuality.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
+import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
 import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
+import { mediaTemplateSizeCheckKind } from "./media.templateSizeCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
 import { mediaPreviewFramesKind } from "./media.previewFrames.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
@@ -290,6 +292,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           if (dir === undefined) throw finError("PROJECT_NOT_FOUND", `project ${p.projectId ?? ""} is not open`, { projectId: p.projectId ?? null }, "open the project and look again");
           const dest = await lookDestination(dir, p.outDir, [deps.serverData]);
           const jobDir = jobDirs(root, ctx.job.id).job;
+          // #238: a template skipped for its size class has that class checked, unwaited.
+          await noteTemplateSizeSkips(join(jobDir, "in"), ctx.result.skipped, deps.templateChecks).catch(() => undefined);
           const samples = planSamplesOf(ctx.extra);
           const name = new RegExp(`^${p.outName}-(\\d+)\\.png$`);
           const frames: LookFrame[] = [];
@@ -369,6 +373,7 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, font: deps.svgChecks.font, ...deps.svgCheckLimits }));
   if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
+  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateSizeCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
   const { onBranch } = deps.projects;
   const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
   if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));

@@ -23,6 +23,7 @@ import { finError, toFinError } from "../../errors.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
+import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
@@ -131,6 +132,8 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         if (frames.length !== p.keys.length || frames.some((f, i) => f.key !== p.keys[i])) {
           return yield* Effect.fail(finError("JOB_FAILED", "the worker answered other entries than it was asked for", { keys: p.keys.length }));
         }
+        // #238: a template skipped for its size class has that class checked, unwaited.
+        yield* Effect.promise(() => noteTemplateSizeSkips(join(jobDirs(root, ctx.job.id).job, "in"), ctx.result.skipped, deps.templateChecks).catch(() => undefined));
         const out = join(jobDirs(root, ctx.job.id).job, "out");
         const projects = p.projectId == null ? [] : [p.projectId];
         for (const key of p.keys) yield* Effect.tryPromise({ try: () => cache.commit(out, key, projects), catch: toFinError });

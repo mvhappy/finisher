@@ -49,7 +49,8 @@
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
 //! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
 //!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
-//!   or a client's commit accepts it (`template_check.rs`).
+//!   or a client's commit accepts it (`template_check.rs`); `media.templateSizeCheck` v1 (#238)
+//!   draws it at a size class a look meets first (`template_check::run_sized`).
 //! - `media.encoderQuality` v1 (6E Task 30, cold): the per-machine quality check of each
 //!   hardware video encoder the probe lists (`encoder_quality.rs`), whose answer `finisherd`
 //!   keeps in its server data for the export's encoder choice.
@@ -142,6 +143,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("media.shaderCache", 1),
     KindVersion::new("media.svgCheck", 2),
     KindVersion::new("media.templateCheck", 2),
+    KindVersion::new("media.templateSizeCheck", 1),
     KindVersion::new("media.matteEncode", 1),
     #[cfg(feature = "test-hooks")]
     KindVersion::new("media.testMatteProducer", 1),
@@ -313,6 +315,7 @@ impl Family for MediaFamily {
             ("media.shaderCache", 1) => shader_cache::run(job),
             ("media.svgCheck", 2) => svg_check::run(job, ctx, self.warm),
             ("media.templateCheck", 2) => template_check::run(job, ctx, self.warm),
+            ("media.templateSizeCheck", 1) => template_check::run_sized(job, ctx, self.warm),
             ("media.matteEncode", 1) => matte_encode::run(job, ctx, self.warm, &mut self.state),
             #[cfg(feature = "test-hooks")]
             (crate::test_family::matte_producer::KIND, 1) => {

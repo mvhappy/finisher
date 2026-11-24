@@ -118,6 +118,9 @@ fn main() {
         g.subschema_for::<fin_media::jobs::TemplateCheckParams>();
         g.subschema_for::<fin_media::jobs::TemplateCheckResult>();
         g.subschema_for::<fin_media::jobs::TemplateChecks>();
+        // `media.templateSizeCheck` (#238): params and result.
+        g.subschema_for::<fin_media::jobs::TemplateSizeCheckParams>();
+        g.subschema_for::<fin_media::jobs::TemplateSizeCheckResult>();
         // `media.matteEncode` (6D Task 17) and its test-hooks producer.
         g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
         g.subschema_for::<fin_media::jobs::MatteEncodeResult>();

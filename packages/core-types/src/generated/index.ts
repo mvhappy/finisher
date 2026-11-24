@@ -13424,7 +13424,7 @@ export interface TemplateCheckResult {
 }
 /**
  * One passing template check, as the look needs it: the BLAKE3 a check last passed for the
- * fingerprint.
+ * fingerprint, and the size classes its bytes' kept verdicts cover (#238).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TemplateChecked".
@@ -13432,6 +13432,25 @@ export interface TemplateCheckResult {
 export interface TemplateChecked {
   blake3: string;
   fingerprint: string;
+  /**
+   * The smallest class with a kept refusal, if any.
+   */
+  refused?: TemplateSizeRefusal;
+  /**
+   * The largest class with a kept pass ([`TEMPLATE_CHECK_SIDE`]: only the base check's; a file
+   * written before #238 lists none other).
+   */
+  side?: number;
+}
+/**
+ * A kept refusal of a sized check: its class and its `TEMPLATE_INVALID` reason.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeRefusal".
+ */
+export interface TemplateSizeRefusal {
+  reason: string;
+  side: number;
 }
 /**
  * `in/template-checks.json` of a `media.look`: the passing checks of the manifest's template
@@ -13445,6 +13464,32 @@ export interface TemplateChecked {
 export interface TemplateChecks {
   checks: TemplateChecked[];
   version: number;
+}
+/**
+ * `media.templateSizeCheck` v1 (#238): the base check's input, drawn at the class `side` (one
+ * of [`TEMPLATE_SIZE_CLASSES`]) at [`template_class_raster`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeCheckParams".
+ */
+export interface TemplateSizeCheckParams {
+  asset?: string;
+  blake3: string;
+  fingerprint: string;
+  side: number;
+}
+/**
+ * What a passing sized check answers ([`TemplateCheckResult`]'s fields and its class).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TemplateSizeCheckResult".
+ */
+export interface TemplateSizeCheckResult {
+  blake3: string;
+  frames: number;
+  millis: number;
+  peakRssBytes?: number;
+  side: number;
 }
 /**
  * `test.badHello` (family `testbad`): its `hello` claims another envelope.
