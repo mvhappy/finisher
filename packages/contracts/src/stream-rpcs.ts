@@ -4,7 +4,6 @@ import { FEATURE_STREAMS } from "./generated/rpc-index.ts";
 
 /** The RPCs whose success is a stream: never timed into `rpc.stats` (a call's lifetime is not a latency). */
 export const STREAM_RPCS: ReadonlyArray<string> = [
-  "agent.watch",
   // The contract's feature modules' streams (`rpc/<feature>.ts`, #230).
   ...FEATURE_STREAMS,
 ];

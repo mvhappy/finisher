@@ -283,7 +283,7 @@ The pin is deleted in this PR's last commit. Task 4's PRs each carry their own, 
 | 4c | `history`, `branch` | `2026-11-23-arch-seen-rev.md` (D41) if it changes history payloads |
 | 4d | `jobs`, `library` | P3b (`p3-448-pcm-import`) merged |
 | 4e | `plugins`, `registry` | P4 (`plug-451-artifact-schema`, `arch-186-plugin-command-identity`, `arch-313-artifact-kinds`) merged |
-| 4f | `agent` (every `agent.*` RPC and all of `scopes-agent.ts`, in one PR, or two PRs each moving a named set of tags with exactly their rules), `training`, `rules`, `hooks`, `prompts` | 7G, 7H and 7E-2 between task merges; `2026-11-23-arch-subject.md` (D53/D44) |
+| 4f | `agent` (every `agent.*` RPC, including `agent.rules.*`, `agent.hooks.list` and `agent.savedPrompt.*`, and all of `scopes-agent.ts`, in one PR, or two PRs each moving a named set of tags with exactly their rules), `training`. As built: one PR; `scopes-agent.ts` is deleted, so a later task that names it edits `rpc/agent.ts` | 7G, 7H and 7E-2 between task merges; `2026-11-23-arch-subject.md` (D53/D44) |
 
 The exact prefix list per PR comes from `[...FinRpcs.requests.keys()]` grouped by first segment when the PR starts.
 
