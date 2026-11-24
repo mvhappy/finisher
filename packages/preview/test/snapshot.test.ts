@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { isKnownCode } from "@finisher/contracts/errors";
 import { describe, expect, it, vi } from "vitest";
 import type { SnapshotGetResult } from "../src/session/rpc.ts";
 import { PreviewSession, type SessionEvent } from "../src/session/snapshot.ts";
@@ -225,5 +227,18 @@ describe("PreviewSession fixes", () => {
     await vi.waitFor(() => expect(rpc.streams).toHaveLength(6));
     expect(delays).toEqual([250, 500, 1_000]);
     await session.close();
+  });
+});
+
+describe("the codes the session acts on (#323)", () => {
+  it("retryable codes are catalogue codes", () => {
+    const src = readFileSync(new URL("../src/session/snapshot.ts", import.meta.url), "utf8");
+    const retryable = /const RETRYABLE = new Set\(\[([^\]]*)\]\)/.exec(src)?.[1] ?? "";
+    const reasons = /function reasonOf[\s\S]*?\n}/.exec(src)?.[0] ?? "";
+    const codes = [...`${retryable} ${reasons}`.matchAll(/"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]!);
+    expect(codes).toContain("REV_GAP");
+    expect(codes).toContain("HISTORY_REWOUND");
+    // `EVENTS_LAGGED` is HISTORY_REWOUND's `details.reason`, not a code.
+    for (const code of codes.filter((c) => c !== "EVENTS_LAGGED")) expect(isKnownCode(code), code).toBe(true);
   });
 });

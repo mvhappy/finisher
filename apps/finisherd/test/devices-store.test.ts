@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { DEVICE_RETENTION_MS, DeviceStore, SEEN_WRITE_MS } from "../src/auth/devices.ts";
 import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { FinError } from "@finisher/contracts";
 
 let tmp: string;

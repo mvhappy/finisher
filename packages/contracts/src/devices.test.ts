@@ -1,25 +1,9 @@
-import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { DEVICE_ERROR_CODES, nameProblem } from "./devices.ts";
+import { exitCodeOf } from "./error-catalogue.ts";
 
-// `fin`'s exit classes, read from the Rust lists the way `exit_code` reads them.
-const output = readFileSync(new URL("../../../crates/fin/src/output_codes.rs", import.meta.url), "utf8");
-function list(name: string): string[] {
-  const m = output.match(new RegExp(`const ${name}: &\\[&str\\] = &\\[([\\s\\S]*?)\\];`));
-  if (!m) throw new Error(`no ${name} in output_codes.rs`);
-  return [...m[1]!.replaceAll(/\/\/.*$/gm, "").matchAll(/"([A-Z0-9_]+)"/g)].map((x) => x[1]!);
-}
-function exitCode(code: string): number {
-  if (list("DENIED_CODES").includes(code)) return 7;
-  if (list("USAGE_CODES").includes(code)) return 2;
-  if ([...list("CONFLICT_CODES"), ...list("JOB_RESULT_CODES")].includes(code)) return 4;
-  if (list("UNAVAILABLE_CODES").includes(code)) return 5;
-  if (list("VALIDATION_CODES").includes(code)) return 3;
-  return 6;
-}
-
-test("codes_have_exit_classes (5B Decision 33: the Rust and TS tables agree)", () => {
-  for (const [code, { exit }] of Object.entries(DEVICE_ERROR_CODES)) expect(exitCode(code), code).toBe(exit);
+test("codes_have_exit_classes (5B Decision 33: the catalogue's classes agree)", () => {
+  for (const [code, { exit }] of Object.entries(DEVICE_ERROR_CODES)) expect(exitCodeOf(code), code).toBe(exit);
   expect(DEVICE_ERROR_CODES.DEVICE_LIMIT.exit).toBe(4);
   expect(DEVICE_ERROR_CODES.DEVICE_REVOKED.exit).toBe(7);
   expect(DEVICE_ERROR_CODES.ENV_MOVED.exit).toBe(7);

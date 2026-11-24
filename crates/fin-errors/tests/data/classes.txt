@@ -260,6 +260,7 @@ REVIEW_LIMIT	conflict
 REVIEW_NOT_FOUND	validation
 REVIEW_STALE	conflict
 REVIEW_UNDECIDED	validation
+REV_GAP	conflict
 REV_UNAVAILABLE	validation
 ROLE_INVALID	validation
 ROLE_UNKNOWN	validation

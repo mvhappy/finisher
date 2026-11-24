@@ -198,6 +198,7 @@ impl Pending {
         let last = &mut self.entries[n - 1];
         last.form = canonical.ops[off..].to_vec();
         own_minted(&mut last.form, last.ord, off);
+        self.track_bound(n - 1);
         let (tx, _) = self.concat(0..n, self.frame().rev);
         let applied =
             apply_in(&self.frame().project, &tx, ApplyEnv::measuring(m)).map_err(failed)?;

@@ -9,7 +9,7 @@
 // holder's `pluginData` directory when `fs pluginData` is granted (`plugin-data.ts`), 2 GiB of memory, 8 processes and
 // 1,024 open files. 5C's worker codes become the plugin codes of spec §13 when a job fails.
 import { type FinErrorData, JOB_ERROR_CODES } from "@finisher/contracts";
-import { FIN_ERROR_CODES } from "../../console/exit-codes.ts";
+import { ERROR_CLASS } from "@finisher/contracts/errors";
 import { type AuthorityGenerations, memoryGenerations } from "./authority.ts";
 import { holderOfClass, jobDataDir } from "./plugin-data.ts";
 import { childEnv } from "../../env.ts";
@@ -58,8 +58,8 @@ export interface PluginFamilyDeps {
   readonly versions?: Readonly<Record<string, string | undefined>>;
 }
 
-/** Codes the host knows: the FinError table and 5C's job codes. */
-const HOST_CODES: ReadonlySet<string> = new Set([...FIN_ERROR_CODES, ...Object.keys(JOB_ERROR_CODES)]);
+/** Codes the host knows: the error catalogue's and 5C's job codes. */
+const HOST_CODES: ReadonlySet<string> = new Set([...Object.keys(ERROR_CLASS), ...Object.keys(JOB_ERROR_CODES)]);
 
 /**
  * 5C's codes as a plugin job's (spec §13; `WORKER_OOM` and the rest are kept). A code the host

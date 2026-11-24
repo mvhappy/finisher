@@ -5,7 +5,7 @@ import { AuditEntrySchema, AuditKindSchema } from "./audit.ts";
 import { EnvStateSchema, type ProtocolRange, ProtocolRangeSchema, RouteSchema } from "./devices.ts";
 import { HookEvent, HookLayer } from "./hooks.ts";
 import { SubjectIdSchema } from "./principal-is.ts";
-import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scopes.ts";
+import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scope-names.ts";
 
 export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "device", "agent", "mcp", "plugin"]);
 export type PrincipalKind = typeof PrincipalKind.Type;

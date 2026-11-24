@@ -18,7 +18,7 @@ import { mediaVersions, stagedBlake3, validateJobParams } from "@finisher/fin-no
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { finError } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
@@ -29,6 +29,10 @@ import { memoryPolicy, SAMPLED_KEEP_PEAK_BYTES, verdictOf } from "../src/media/s
 import { svgTwins } from "./support/fingerprint-twins.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { writeBoundManifest } from "./support/bound-manifest.ts";
+import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
+import { type FakeJob, fakeCheckEngine, sleep, svgPass, templatePass, until } from "./support/fake-check-engine.ts";
+import { type LookCheckQueue, makeLookCheckQueue } from "../src/media/look-check-queue.ts";
+import { makeTemplateChecks } from "../src/media/template-check.ts";
 
 let work: string;
 beforeAll(() => {
@@ -698,4 +702,164 @@ describe("a deduped check's staging", () => {
     expect((await pb).blake3).toBe(blake3);
     expect(views.map((v) => v.state)).toEqual(["succeeded"]);
   });
+});
+
+// #568: looks' SVG checks run whole, one at a time per server, in the queue the template checks
+// share; `asset.probe` and `media.svgVerdict` never wait behind them.
+describe("looks: one look-started check at a time (#568)", () => {
+  /** The checks over a fake engine; stagings counted, with the stage files there at each. */
+  const fakeLooks = (opts: { waitMs?: number; queueMax?: number; looks?: LookCheckQueue } = {}) => {
+    const serverData = mkdtempSync(join(work, "sd-"));
+    const stageDir = join(serverData, "tmp", "svg-check");
+    let checks: SvgChecks | undefined;
+    const fake = fakeCheckEngine((p) => checks?.staged(p.blake3) !== undefined);
+    const stages = { calls: 0, peakFiles: 0 };
+    checks = makeSvgChecks({
+      serverData,
+      engine: () => fake.engine,
+      waitMs: opts.waitMs ?? 100,
+      ...(opts.queueMax === undefined ? {} : { queueMax: opts.queueMax }),
+      ...(opts.looks === undefined ? {} : { looks: opts.looks }),
+      stage: async (path, stage) => {
+        stages.calls += 1;
+        const out = await (await import("@finisher/fin-node")).probe(path, stage);
+        stages.peakFiles = Math.max(stages.peakFiles, readdirSync(stageDir).length);
+        return out;
+      },
+    });
+    const stageFiles = () => (existsSync(stageDir) ? readdirSync(stageDir).length : 0);
+    return { ...fake, checks, stages, stageFiles, serverData };
+  };
+  const svgs = async (k: number, tag: string) => {
+    const paths = Array.from({ length: k }, (_, i) => write(svg(`<rect width="${i + 1}" height="3" id="${tag}"/>`)));
+    return { paths, fps: await Promise.all(paths.map(fingerprintOf)) };
+  };
+
+  test("N look SVGs: one job at a time, in order, one stage file at a time, all listed", async () => {
+    const s = fakeLooks();
+    const { paths, fps } = await svgs(3, "order");
+    const ensures = paths.map((p, i) => s.checks.ensure(fps[i] as string, p));
+    for (let i = 0; i < 3; i += 1) {
+      await until(() => s.jobs.length > i);
+      // Room for the others to start too, if anything let them (past several of the look's waits).
+      await sleep(250);
+      expect(s.jobs).toHaveLength(i + 1);
+      s.pass(s.jobs[i] as FakeJob, svgPass((s.jobs[i] as FakeJob).params));
+    }
+    expect((await Promise.all(ensures)).map((o) => o.kind)).toEqual(["verdict", "verdict", "verdict"]);
+    expect(s.jobs.map((j) => j.params.fingerprint)).toEqual(fps);
+    expect(s.stages.peakFiles).toBe(1);
+    for (const fp of fps) expect(await s.checks.passing(fp)).toBeDefined();
+  }, 30_000);
+
+  test("past the cap a look is notStarted: nothing staged, nothing backed off", async () => {
+    const s = fakeLooks({ queueMax: 2 });
+    const { paths, fps } = await svgs(3, "cap");
+    const ensures = [s.checks.ensure(fps[0] as string, paths[0] as string), s.checks.ensure(fps[1] as string, paths[1] as string)];
+    await until(() => s.jobs.length > 0);
+    expect(await s.checks.ensure(fps[2] as string, paths[2] as string)).toEqual({ kind: "notStarted" });
+    expect([s.stages.calls, s.stageFiles()]).toEqual([1, 1]);
+    s.pass(s.jobs[0] as FakeJob, svgPass((s.jobs[0] as FakeJob).params));
+    await until(() => s.jobs.length > 1);
+    s.pass(s.jobs[1] as FakeJob, svgPass((s.jobs[1] as FakeJob).params));
+    await Promise.all(ensures);
+    // Not backed off: the next look checks it.
+    const third = s.checks.ensure(fps[2] as string, paths[2] as string);
+    await until(() => s.jobs.length > 2);
+    s.pass(s.jobs[2] as FakeJob, svgPass((s.jobs[2] as FakeJob).params));
+    expect((await third).kind).toBe("verdict");
+    expect(s.stageFiles()).toBe(0);
+  }, 30_000);
+
+  test("writeLookSvgChecks tries no other file of a fingerprint once a look is notStarted", async () => {
+    const inDir = mkdtempSync(join(work, "in-"));
+    const asset = (id: string) => ({ asset: id, kind: "svg", fingerprint: "fp-full", original: { path: `/p/${id}`, size: 1, mtimeNs: "0" }, proxies: [] });
+    writeBoundManifest(inDir, { assets: [asset("a1"), asset("a2")], fonts: {} });
+    const ensured: string[] = [];
+    await writeLookSvgChecks(inDir, { lookPass: async () => undefined, ensure: async (_fp, path) => (ensured.push(path), { kind: "notStarted" as const }) });
+    await until(() => ensured.length > 0);
+    await sleep(50);
+    expect(ensured).toEqual(["/p/a1"]);
+  });
+
+  test("a call joining a queued look gets the same promise: one submit", async () => {
+    const s = fakeLooks();
+    const { paths, fps } = await svgs(2, "join");
+    const head = s.checks.ensure(fps[0] as string, paths[0] as string);
+    const queued = s.checks.ensure(fps[1] as string, paths[1] as string);
+    await until(() => s.jobs.length > 0);
+    expect(s.checks.ensure(fps[1] as string, paths[1] as string)).toBe(queued);
+    // The queued look has read nothing yet: only the head was staged.
+    await sleep(200);
+    expect(s.stages.calls).toBe(1);
+    s.pass(s.jobs[0] as FakeJob, svgPass((s.jobs[0] as FakeJob).params));
+    await until(() => s.jobs.length > 1);
+    s.pass(s.jobs[1] as FakeJob, svgPass((s.jobs[1] as FakeJob).params));
+    await Promise.all([head, queued]);
+    expect(s.calls.submit).toBe(2);
+  }, 30_000);
+
+  test("media.svgVerdict's ensure and asset.probe's check complete while a look is parked", async () => {
+    const s = fakeLooks();
+    const { paths, fps } = await svgs(3, "parked");
+    const look = s.checks.ensure(fps[0] as string, paths[0] as string);
+    await until(() => s.jobs.length > 0);
+    // The svgVerdict's bytes (ensure given their BLAKE3) and a probe's stage: their own jobs, now.
+    const verdict = s.checks.ensure(fps[1] as string, paths[1] as string, await stagedBlake3(paths[1] as string));
+    await until(() => s.jobs.length > 1);
+    s.pass(s.jobs[1] as FakeJob, svgPass((s.jobs[1] as FakeJob).params));
+    expect(await verdict).toMatchObject({ kind: "verdict", verdict: { ok: true } });
+    const stage = s.checks.stagePath() as string;
+    await (await import("@finisher/fin-node")).probe(paths[2] as string, stage);
+    const probed = Effect.runPromise(s.checks.check(fps[2] as string, stage));
+    await until(() => s.jobs.length > 2);
+    s.pass(s.jobs[2] as FakeJob, svgPass((s.jobs[2] as FakeJob).params));
+    expect((await probed).blake3).toBe(await stagedBlake3(paths[2] as string));
+    // The look is still parked on its job.
+    expect(s.jobs[0]?.state).toBe("queued");
+    s.pass(s.jobs[0] as FakeJob, svgPass((s.jobs[0] as FakeJob).params));
+    expect((await look).kind).toBe("verdict");
+  }, 30_000);
+
+  test("a look's stage and font files stay held past its wait until the job ends", async () => {
+    const s = fakeLooks({ waitMs: 50 });
+    const path = write(svg('<text font-family="Test Sans">held</text>'));
+    const fp = await fingerprintOf(path);
+    const blake3 = await stagedBlake3(path);
+    // The faceless pass first: a faced look checks the bytes it names.
+    const plain = s.checks.ensure(fp, path);
+    await until(() => s.jobs.length > 0);
+    s.pass(s.jobs[0] as FakeJob, svgPass((s.jobs[0] as FakeJob).params));
+    await plain;
+    const sha256 = "c".repeat(64);
+    const faced = s.checks.ensure(fp, path, undefined, [{ sha256, face: 0, path: "/fonts/held.ttf" }]);
+    await until(() => s.jobs.length > 1);
+    await sleep(400);
+    expect([s.checks.staged(blake3) !== undefined, s.checks.font(sha256), s.stageFiles()]).toEqual([true, "/fonts/held.ttf", 1]);
+    s.pass(s.jobs[1] as FakeJob, svgPass((s.jobs[1] as FakeJob).params));
+    expect(await faced).toMatchObject({ kind: "verdict", verdict: { ok: true } });
+    expect([s.checks.staged(blake3), s.checks.font(sha256), s.stageFiles()]).toEqual([undefined, undefined, 0]);
+  }, 30_000);
+
+  test("one queue per server: a template look and an SVG look run one after the other", async () => {
+    const looks = makeLookCheckQueue();
+    const s = fakeLooks({ looks });
+    const templates = makeTemplateChecks({ serverData: s.serverData, engine: () => s.engine, waitMs: 100, looks });
+    const lottie = join(work, `t${n++}.lottie`);
+    writeDotLottie(lottie, lottieTemplate("shared-queue"));
+    const template = templates.ensure(await fingerprintOf(lottie), lottie);
+    await until(() => s.jobs.length > 0);
+    const { paths, fps } = await svgs(1, "after-template");
+    const look = s.checks.ensure(fps[0] as string, paths[0] as string);
+    await sleep(300);
+    expect(s.jobs).toHaveLength(1);
+    // The template's input is the template checks' (not the fake's `staged`): ended by hand.
+    const head = s.jobs[0] as FakeJob;
+    head.end({ id: head.id, state: "succeeded", result: templatePass(head.params) } as unknown as JobView);
+    await template;
+    expect(await templates.passing(await fingerprintOf(lottie))).toBeDefined();
+    await until(() => s.jobs.length > 1);
+    s.pass(s.jobs[1] as FakeJob, svgPass((s.jobs[1] as FakeJob).params));
+    expect((await look).kind).toBe("verdict");
+  }, 30_000);
 });
