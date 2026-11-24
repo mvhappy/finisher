@@ -62,11 +62,16 @@ fn a_schema_9_record_keeps_its_bytes_with_or_without_seen_rev() {
     ] {
         let bytes = fixture(name);
         let r = upcast_record(serde_json::from_slice(&bytes).unwrap()).unwrap();
-        assert_eq!(r.schema_version, 9, "{name}");
+        assert_eq!(r.schema_version, SCHEMA_VERSION, "{name}");
         assert_eq!(r.intent.seen_rev, seen, "{name}");
+        // Byte for byte but the version the additive 9 → 10 (#316) stamps (the record's and
+        // its intent's); an upcast adds no floor (a writer's stamp, not a reader's).
+        let want = String::from_utf8(bytes)
+            .unwrap()
+            .replace(r#""schemaVersion":9,"#, r#""schemaVersion":10,"#);
         assert_eq!(
             String::from_utf8(encode_record(&r)).unwrap(),
-            String::from_utf8(bytes).unwrap(),
+            want,
             "{name}: byte for byte"
         );
     }

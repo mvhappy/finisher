@@ -123,6 +123,8 @@ fn font_needs_lists_styles_and_scripts() {
         name: "Light".into(),
         from: None,
         set: [("text.weight".to_string(), ParamValue::Number(300.0))].into(),
+        safe_area: None,
+        origin: None,
     };
     let ops = vec![
         add.into(),

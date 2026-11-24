@@ -4,8 +4,9 @@
 //! did makes the branch partial from its seq: still followed and read, never written to
 //! (`NEWER_FORMAT` `class: "additive"`), and nothing state-derived is written past it.
 //!
-//! The values are synthetic (`schemaVersion = SCHEMA_VERSION + 1`, floor `SCHEMA_VERSION`): no
-//! real additive step exists yet.
+//! The values are synthetic (`schemaVersion = SCHEMA_VERSION + 1`, floor `SCHEMA_VERSION`), so
+//! they stay one step above whatever the current version is; 9 → 10 (#316) is the first real
+//! additive step, and since it this code writes the floor 9 beside its version.
 
 mod additive_support;
 
@@ -96,7 +97,11 @@ fn a_newer_record_with_nothing_unknown_leaves_the_branch_writable() {
         mine["schemaVersion"], S,
         "older code writes at its own version"
     );
-    assert!(mine.get("minSchemaVersion").is_none());
+    assert_eq!(
+        mine["minSchemaVersion"],
+        fin_core::MIN_READER_SCHEMA,
+        "with its own floor"
+    );
 }
 
 /// Plan step 3.4 (store half): a newer DB snapshot with a field this Finisher does not know is
@@ -278,7 +283,7 @@ fn a_breaking_record_is_reported_with_its_versions() {
 
 /// Blocker 6: a project created by an additive writer (its file one model version up, with
 /// this Finisher's floor) opens writable; without the floor it is newer. The file this code
-/// writes has no `minSchemaVersion`.
+/// writes carries its own floor (9 since the additive 9 → 10, #316).
 #[test]
 fn a_project_made_by_an_additive_writer_opens_writable() {
     let e = env();
@@ -287,7 +292,11 @@ fn a_project_made_by_an_additive_writer_opens_writable() {
     a.close().unwrap();
     let path = fin_store::project_file(&e.dir);
     let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert!(file.get("minSchemaVersion").is_none(), "{file}");
+    assert_eq!(
+        file["minSchemaVersion"],
+        fin_core::MIN_READER_SCHEMA,
+        "{file}"
+    );
     file["schemaVersion"] = json!(S + 1);
     file["minSchemaVersion"] = json!(S);
     fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();

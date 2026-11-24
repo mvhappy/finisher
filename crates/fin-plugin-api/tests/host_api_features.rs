@@ -194,6 +194,9 @@ fn the_host_announces_the_built_rows() {
             "model:item.generator",
             "model:transition.params",
             "model:transition.kind.qualified",
+            "model:captionstyle.safeArea",
+            "model:captionstyle.origin",
+            "model:style.setSafeArea",
         ])
     );
 }

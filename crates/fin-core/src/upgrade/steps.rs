@@ -19,7 +19,9 @@
 //!
 //! The steps 1 → 2 through 7 → 8 are recorded breaking, as they shipped (each locked older
 //! binaries out); 8 → 9 (an asset's `location` in place of its `path`, arch D40) is breaking
-//! by the rule. A writer says the floor in the data (`minSchemaVersion` on a record,
+//! by the rule. 9 → 10 (a caption style's copied `safeArea` and `origin`, the same pair on
+//! `style.add`, and `style.setSafeArea`, which writes only the area; arch D48, #316) is the
+//! first additive step: a reader at 9 keeps reading. A writer says the floor in the data (`minSchemaVersion` on a record,
 //! `minModelSchemaVersion` on a snapshot), omitted when it equals the version.
 
 use serde_json::Value;
@@ -57,13 +59,17 @@ pub fn step_class(from: u32) -> Option<StepClass> {
         .map(|s| s.class)
 }
 
-/// The step of an additive version (module docs): the value as it is. No step is additive yet.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the run of every additive step; none yet")
-)]
+/// The step of an additive version (module docs): the value as it is.
 pub(crate) fn identity(v: Value) -> Result<Value, CoreError> {
     Ok(v)
+}
+
+const fn additive(from: u32) -> Step {
+    Step {
+        from,
+        class: StepClass::Additive,
+        run: identity,
+    }
 }
 
 const fn breaking(from: u32, run: fn(Value) -> Result<Value, CoreError>) -> Step {
@@ -83,6 +89,7 @@ pub(crate) const RECORD_STEPS: &[Step] = &[
     breaking(6, record_v6::run),
     breaking(7, record_v7::run),
     breaking(8, record_v8::run),
+    additive(9),
 ];
 
 pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
@@ -94,6 +101,7 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
     breaking(6, snapshot_v6::run),
     breaking(7, snapshot_v7::run),
     breaking(8, snapshot_v8::run),
+    additive(9),
 ];
 
 /// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
@@ -102,10 +110,10 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
 /// their time form, spec §5.12), though the stored record step is not; 3 → 4 through 7 → 8 are
 /// identities for records and snapshots too (the module docs of [`super`]). 8 → 9 is not: a
 /// schema-8 `asset.add` no longer decodes, and the client-op step from 8
-/// ([`super::client_ops`]) refuses it. A bump adds its `from` here, or leaves it out when the
+/// ([`super::client_ops`]) refuses it. 9 → 10 is (additive). A bump adds its `from` here, or leaves it out when the
 /// step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
 /// step reads it, as is any version above the current one).
-pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7];
+pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7, 9];
 
 /// The oldest model schema that reads every value this code writes: one above the last
 /// breaking step (1 when there is none). A writer stamps it as the floor beside the version.
@@ -165,10 +173,14 @@ mod tests {
     }
 
     /// 1 → 2 through 7 → 8 shipped breaking, and 8 → 9 is breaking too, so a reader needs
-    /// schema 9.
+    /// schema 9; 9 → 10 is additive and keeps that floor.
     #[test]
     fn min_reader_schema_is_one_above_the_last_breaking_step() {
-        assert!(RECORD_STEPS.iter().all(|s| s.class == StepClass::Breaking));
+        assert!(
+            RECORD_STEPS
+                .iter()
+                .all(|s| (s.class == StepClass::Breaking) == (s.from < 9))
+        );
         assert_eq!(MIN_READER_SCHEMA, 9);
         assert_eq!(min_reader(&[]), 1);
         let synthetic = [

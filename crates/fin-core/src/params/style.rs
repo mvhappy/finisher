@@ -369,7 +369,13 @@ pub fn set_style(
             }
         }
         "position.offset" => style.position.offset = number(path, v, base.position.offset)?,
-        "safeZone" => style.safe_zone = text(path, v)?.unwrap_or(base.safe_zone),
+        // A set or a reset of the name drops a copied area (#316, arch D48), so the named zone
+        // is what renders: the one place every path goes through (`style.set`, `style.add`'s
+        // `set`, a caption's override). `style.setSafeArea` sets the area alone.
+        "safeZone" => {
+            style.safe_zone = text(path, v)?.unwrap_or(base.safe_zone);
+            style.safe_area = None;
+        }
         "maxChars" | "maxLines" => {
             let d = if path == "maxChars" {
                 base.max_chars

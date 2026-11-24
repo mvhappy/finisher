@@ -338,6 +338,8 @@ fn set_style_golden() {
                 name: "Mine".into(),
                 from: None,
                 set: BTreeMap::new(),
+                safe_area: None,
+                origin: None,
             }
             .into(),
         ],
@@ -492,6 +494,8 @@ fn overflow_is_checked_for_what_the_tx_changed() {
                 name: "Mine".into(),
                 from: None,
                 set: BTreeMap::new(),
+                safe_area: None,
+                origin: None,
             }
             .into(),
             set_style("cap2", "$st", None),

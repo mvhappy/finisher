@@ -3,7 +3,10 @@
 //
 // - **Policy first.** `permissions.ts` decides: `allow` and `deny` are answered at once through
 //   `ProviderSession.respond` and recorded as an `approval` node with `by: policy` (the rule,
-//   layer or mode that decided).
+//   layer or mode that decided). A deny only for want of time (`Explained.late`: a path, a rule
+//   folder or the path worker did not answer in time; never a deny a rule matched for certain)
+//   is denied `decisionLate`, whose message tells the model to retry (#676); the CLI protocol has
+//   no retry flag, so the message is all that says it.
 // - **Ask.** A request a rule marks `ask` opens a `provider` approval (the card's subject is
 //   the tool's name and input, written by the server; the same quotas and one-card-per-identical
 //   request as a rule's, `approvals.ts`), its node, and the session waits (`waitingApproval`);
@@ -148,7 +151,7 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
     case "targetMoved":
       return "A person allowed this call, but its path now leads to another file than the one they were asked about (a link moved). Retry the call to ask about the file it reaches now.";
     case "decisionLate":
-      return "A person allowed this call, but Finisher could not resolve its path or a rule's folder in time when it decided it again (a slow or hung mount). Retry the call; while that stays slow, an allowed card cannot run it.";
+      return "Finisher could not resolve this call's path or a rule's folder in time (a slow or hung mount), so it refused the call. Retry the call; while that stays slow, Finisher refuses it, even after a person allows it.";
     case "user":
       return "A person denied this call.";
     default:
@@ -270,6 +273,11 @@ export class ProviderRequests {
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };
     // The folder an overlap names, for the person who must fix it (review 7D codexo-13).
     if (x.folder !== undefined) ctx.log("agent runtime: a CLI-home folder reaches where a session can write", { folder: x.folder, rule: x.rule });
+    // A deny only for want of time is no rule's answer: `decisionLate`, which says retry (#676).
+    if (x.decision === "deny" && x.late !== undefined) {
+      ctx.log("agent runtime: a request could not be decided in time", { ...x.late, tool });
+      return answer(false, { reason: "decisionLate" });
+    }
     if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
