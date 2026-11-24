@@ -115,6 +115,8 @@ impl Inner {
     /// reaches the folder acquired, that evidence is about another folder (or none):
     /// [`super::Status::moved`], so a release may still mark our record there.
     pub(super) fn fence_lost(&self, reason: String) -> super::LeaseLost {
+        // Sampled after the fence's read: a real loss followed by a move is marked moved too,
+        // which is harmless, since the release verifies the record in the folder acquired.
         let moved = self.acquired.as_ref().is_some_and(|a| !a.is_at(&self.dir));
         self.set_lost_as(reason, moved)
     }

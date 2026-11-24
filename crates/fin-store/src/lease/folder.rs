@@ -25,7 +25,7 @@
 use std::fs::File;
 use std::io;
 #[cfg(unix)]
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The folder a lease was acquired in (module docs).
@@ -113,11 +113,8 @@ impl Acquired {
         #[cfg(unix)]
         {
             let _ = path;
-            let mut file = self.open_record(libc::O_RDONLY)?;
-            uncached(&file);
-            let mut out = Vec::new();
-            file.read_to_end(&mut out)?;
-            Ok(out)
+            crate::fsio::read_uncached_by(&|flags| self.open_record(libc::O_RDONLY | flags))
+                .map_err(no_stale_retry)
         }
         #[cfg(not(unix))]
         {
@@ -133,10 +130,13 @@ impl Acquired {
             let _ = path;
             let mut attempt = 0;
             loop {
-                let wrote = self.open_record(libc::O_WRONLY).and_then(|mut f| {
-                    f.write_all(bytes)?;
-                    crate::fsio::sync_file(&f)
-                });
+                let wrote = self
+                    .open_record(libc::O_WRONLY)
+                    .and_then(|mut f| {
+                        f.write_all(bytes)?;
+                        crate::fsio::sync_file(&f)
+                    })
+                    .map_err(no_stale_retry);
                 match wrote {
                     Err(e) if attempt < crate::fsio::RETRIES && crate::fsio::is_transient(&e) => {
                         attempt += 1;
@@ -168,28 +168,16 @@ impl Acquired {
     }
 }
 
-/// Asks the OS not to serve `file` from its cache (as `fsio::read_uncached_once` falls back
-/// to): `F_NOCACHE` on Apple platforms, dropping the cached pages elsewhere. Advice only.
+/// A stale NFS handle (`ESTALE`) stays stale through a held directory handle, unlike a
+/// reopen by path: not retried (`fsio::is_transient` sees no OS error), so the release fails
+/// closed at once.
 #[cfg(unix)]
-fn uncached(file: &File) {
-    use std::os::fd::AsRawFd;
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    // SAFETY: `file` owns the descriptor for the whole call; F_NOCACHE takes an int.
-    unsafe {
-        libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1);
+fn no_stale_retry(e: io::Error) -> io::Error {
+    if e.raw_os_error() == Some(libc::ESTALE) {
+        io::Error::other(e)
+    } else {
+        e
     }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: as above; advice only.
-    unsafe {
-        libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
-    }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "linux",
-        target_os = "android"
-    )))]
-    let _ = file.as_raw_fd();
 }
 
 /// Device and inode, `None` without an inode.

@@ -24,6 +24,9 @@ pub enum HangPoint {
     /// In [`super::Lease::release`], after its looks, before it looks for the folder again
     /// and writes.
     ReleaseBeforeWrite,
+    /// In [`super::Lease::release`], after it looked for the folder again, right before it
+    /// writes.
+    ReleaseAtWrite,
 }
 
 #[derive(Debug, Default)]

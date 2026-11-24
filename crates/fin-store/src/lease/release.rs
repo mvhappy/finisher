@@ -81,6 +81,8 @@ impl Inner {
             ..io.last.clone()
         };
         let bytes = record::encode(&next);
+        #[cfg(any(test, feature = "test-hooks"))]
+        self.hang.at(super::HangPoint::ReleaseAtWrite);
         // Through the folder's handle where there is one (`super::folder`), else the path.
         let acquired = self.acquired.as_ref();
         let write = |b: &[u8]| match acquired {
@@ -98,7 +100,10 @@ impl Inner {
             return Err(format!("cannot write lease.json: {e}"));
         }
         let mut seen = record::read_settled_with(&path, &read);
+        // The claims are listed by path: only while it still reaches the folder acquired.
+        let still_here = || acquired.is_none_or(|a| a.locate(&self.dir).is_ok_and(|d| d == dir));
         if matches!(seen, Ok(Seen::Corrupt(_)))
+            && still_here()
             && claim::list(&dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= self.epoch))
             && write(&bytes).is_ok()
         {

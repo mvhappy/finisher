@@ -359,3 +359,31 @@ fn a_folder_moved_while_being_released_is_not_released() {
     assert!(!releasing.join().unwrap());
     assert!(!read_record(&away.join(".finisher")).released);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_right_before_the_write_gets_nothing_written() {
+    // After the last look, the write goes through the folder's handle: a folder swapped in
+    // at that moment is untouched, and the folder acquired gets the release.
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let hooks = a.hooks();
+    hooks.hang(HangPoint::ReleaseAtWrite);
+    let releasing = std::thread::spawn(move || a.release());
+    hooks.wait_hung();
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    fs::create_dir_all(&dot).unwrap();
+    let b = acquire(&dot, B, local(&c));
+    let newcomer = fs::read(dot.join("lease.json")).unwrap();
+    hooks.release();
+    assert!(releasing.join().unwrap());
+    assert!(read_record(&away.join(".finisher")).released);
+    assert_eq!(
+        fs::read(dot.join("lease.json")).unwrap(),
+        newcomer,
+        "untouched"
+    );
+    assert_eq!(b.check(), Ok(1));
+}
