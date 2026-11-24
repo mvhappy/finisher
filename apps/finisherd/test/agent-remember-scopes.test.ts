@@ -11,7 +11,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
-import { hostPathOf, inSessionWorkspace } from "../src/agent/host-paths.ts";
+import { hostPathOf, hostPathRule, hostPathsIn, inSessionWorkspace } from "../src/agent/host-paths.ts";
 import { remember } from "../src/agent/remember.ts";
 import { withScopes } from "../src/agent/remember-scopes.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
@@ -37,6 +37,22 @@ describe("host-paths", () => {
       expect(hostPathOf(c), c).toBeUndefined();
     }
   });
+  test("hostPathRule also takes a host-absolute pattern (the stored-rule flags); hostPathOf does not", () => {
+    expect(hostPathRule("tool:Read(/home/u/*.key)")).toBe("/home/u/*.key");
+    expect(hostPathRule("tool:Write(C:/Users/*/a.txt)")).toBe("C:/Users/*/a.txt");
+    expect(hostPathRule("tool:Read(//host/share/**)")).toBe("//host/share/**");
+    expect(hostPathRule("tool:Read(/data/notes.md)")).toBe("/data/notes.md");
+    expect(hostPathOf("tool:Read(/home/u/*.key)")).toBeUndefined();
+    for (const c of ["tool:Read(*/a.key)", "tool:Read(**/a.key)", "tool:Read(C*/a)", "tool:Read(sub/*.key)", "tool:Bash(/bin/*)", "tool:Read"]) expect(hostPathRule(c), c).toBeUndefined();
+  });
+  test("hostPathsIn finds each host-path token of a text: `/` or a drive at the start or after a delimiter, or `file:`", () => {
+    expect(hostPathsIn("cat /home/u/.ssh/id")).toEqual(["/home/u/.ssh/id"]);
+    expect(hostPathsIn("file:///home/u/notes")).toEqual(["file:///home/u/notes"]);
+    expect(hostPathsIn("read /home/u/proj/a.md and C:/x/y.txt")).toEqual(["/home/u/proj/a.md", "C:/x/y.txt"]);
+    expect(hostPathsIn("f(/a) x=/b, '/c' \"/d\" `/e`")).toEqual(["/a", "/b", "/c", "/d", "/e"]);
+    expect(hostPathsIn("open D:\\data\\a.txt")).toEqual(["D:\\data\\a.txt"]);
+    for (const t of ["rust atomics", "https://x.y/a/b", "a/b/c", "profile: x", "https:/x", "1/2"]) expect(hostPathsIn(t), t).toEqual([]);
+  });
   test("a path in a session's workspace holds `/workspace/<session>/` (or ends there), on either slash", () => {
     expect(inSessionWorkspace("/p/workspace/S1/a.txt", "S1")).toBe(true);
     expect(inSessionWorkspace("/p/workspace/S1", "S1")).toBe(true);
@@ -61,10 +77,19 @@ describe("scopesOf", () => {
     for (const c of ["tool:Bash(ls)", "tool:Bash(cat /p/workspace/S1/a.txt)", "tool:shell(ls -la)"]) expect(offered(c), c).toEqual(LOCAL);
   });
   test("a relative, glob or fin-command card offers every scope; a workspace card session; remember: false none", () => {
-    for (const c of ["tool:Read(a.txt)", "tool:Read(/data/*.md)", "checkpoint", "tool:WebFetch"]) expect(offered(c), c).toEqual(ALL);
+    for (const c of ["tool:Read(a.txt)", "tool:Read(sub/*.md)", "checkpoint", "tool:WebFetch"]) expect(offered(c), c).toEqual(ALL);
+    // A host-absolute glob is a host path too (no such card is rememberable: it holds a `*`).
+    expect(offered("tool:Read(/data/*.md)")).toEqual(LOCAL);
     expect(offered("tool:workspace_read(./a.txt)", { workspace: "real" })).toEqual(SESSION);
     expect(offered("tool:Read(/data/a.txt)", { remember: false })).toEqual([]);
     expect(offered("tool:Bash(ls)", { remember: false })).toEqual([]);
+  });
+  test("a text card holding a host path offers session and projectLocal; in the session's workspace session alone", () => {
+    for (const c of ["tool:mcp__x__run(cat /home/u/.ssh/id)", "tool:WebFetch(file:///home/u/notes)", "tool:Task(read /home/u/proj/a.md)", "tool:mcp__x__run(open C:/Users/me/a.txt)"]) expect(offered(c), c).toEqual(LOCAL);
+    expect(offered("tool:Task(read /p/workspace/S1/a.md)")).toEqual(SESSION);
+    // One token outside the workspace is enough.
+    expect(offered("tool:Task(diff /p/workspace/S1/a.md /home/u/b.md)")).toEqual(LOCAL);
+    for (const c of ["tool:WebSearch(rust atomics)", "tool:WebFetch(https://x.y/a/b)", "tool:Task(summarise a/b.md)"]) expect(offered(c), c).toEqual(ALL);
   });
   test("a card written with its session lists what it offers (`subjectOf`)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/workspace/S1/a.txt" }, rule: "harness.ask", layer: "local" as const };
@@ -142,6 +167,12 @@ describe("answers and remember over a real control.db", () => {
       expect(() => remember(deps(), a, "allow", scope, PEOPLE), scope).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "hostPath" }) }));
     }
     expect(remember(deps(), a, "allow", "session", PEOPLE).rule).toMatchObject({ sessionId: a.sessionId });
+  });
+  test("a text card naming a host path refuses project (hostPath); projectLocal is written", async () => {
+    const a = await card(() => "tool:mcp__x__run(cat /home/u/notes.md)");
+    expect(a.subject).toMatchObject({ rememberScopes: LOCAL });
+    expect(await refusedAnswer(a, "project")).toMatchObject({ details: { field: "remember", reason: "hostPath", scope: "project" } });
+    expect(remember(deps(), a, "allow", "projectLocal", PEOPLE).rule).toMatchObject({ command: "tool:mcp__x__run(cat /home/u/notes.md)" });
   });
   test("a shell text card refuses project (shellCard); projectLocal is written", async () => {
     const a = await card(() => "tool:Bash(ls -la)");

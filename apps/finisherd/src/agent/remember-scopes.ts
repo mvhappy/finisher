@@ -2,7 +2,7 @@
 // #592 and #672): pure, so the store can fill them in on cards it serves (`store-rows.ts` `toApproval`).
 import type { Approval, FinError, RememberScope } from "@finisher/contracts";
 import { finError } from "../errors.ts";
-import { hostPathOf, inSessionWorkspace } from "./host-paths.ts";
+import { hostPathOf, hostPathsIn, inSessionWorkspace } from "./host-paths.ts";
 import { SHELL_TOOLS } from "./shell-tools.ts";
 
 /** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
@@ -35,17 +35,21 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
  * written before this rule is judged the same), in order: a built-in workspace card, `session`
  * (#592); a shell text card (`tool:Bash(…)`, `tool:shell(…)`: its text may hold a host path no
  * rule can see), `session` and `projectLocal` (#672); a host-absolute path card
- * (`host-paths.ts`), `session` alone inside the session's workspace (`/workspace/<session>/`,
- * as #592), else `session` and `projectLocal` (#672); any other card, every scope.
+ * (`host-paths.ts`), or any other `tool:` card whose text holds a host-path token (an MCP
+ * tool's command, a `file:` URL, a prompt naming a file), `session` alone when every path is
+ * inside the session's workspace (`/workspace/<session>/`, as #592), else `session` and
+ * `projectLocal` (#672); any other card, every scope.
  */
 export function limitOf(a: { readonly subject: unknown; readonly sessionId?: string }): { readonly scopes: readonly RememberScope[]; readonly reason?: ScopeLimit } {
   if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
   const command = commandOf(a);
   if (command === undefined) return { scopes: REMEMBER_SCOPES };
   if (SHELL_CARD.test(command)) return { scopes: LOCAL_ONLY, reason: "shellCard" };
-  const path = hostPathOf(command);
-  if (path === undefined) return { scopes: REMEMBER_SCOPES };
-  return { scopes: a.sessionId !== undefined && inSessionWorkspace(path, a.sessionId) ? SESSION_ONLY : LOCAL_ONLY, reason: "hostPath" };
+  const whole = hostPathOf(command);
+  const paths = whole !== undefined ? [whole] : command.startsWith("tool:") ? hostPathsIn(command) : [];
+  if (paths.length === 0) return { scopes: REMEMBER_SCOPES };
+  const sid = a.sessionId;
+  return { scopes: sid !== undefined && paths.every((p) => inSessionWorkspace(p, sid)) ? SESSION_ONLY : LOCAL_ONLY, reason: "hostPath" };
 }
 
 /**
@@ -62,7 +66,7 @@ export function scopeRefused(a: Pick<Approval, "id" | "subject" | "sessionId">, 
   const { scopes, reason = "workspaceCard" } = limitOf(a);
   const what = reason === "workspaceCard" ? "names a file of this session's workspace"
     : reason === "shellCard" ? "is a shell command, whose text may hold this machine's paths"
-    : scopes.length === 1 ? "names a file of this session's workspace by its host path" : "names a file by this machine's absolute path";
+    : scopes.length === 1 ? "names a file of this session's workspace by its host path" : "names a file by this machine's absolute path, which a shared rule cannot hold";
   return finError("INVALID_REQUEST", `approval ${a.id} ${what}: it can be remembered for ${scopes.join(" or ")} only, not ${scope}`, { field: "remember", reason, approval: a.id, scope }, `answer with remember ${scopes.join(" or ")}, or without remember`);
 }
 

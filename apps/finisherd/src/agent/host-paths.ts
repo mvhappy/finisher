@@ -1,22 +1,47 @@
-// Host-absolute path rules (owner decision 2026-11-24, #672): a rule command naming one file by
-// its host path, `tool:<Tool>(<path>)` with no `*`, whose path is posix-absolute (`/…`), a
-// Windows drive path (`C:/…`, or `C:\…` as a tool spells it) or UNC (`//host/share/…`, `\\…`).
-// Such a rule cannot travel: the path is this machine's (and leaks its layout), so a remembered
-// card naming one offers no `project` scope (`remember-scopes.ts` `scopesOf`); the stored-rule
-// flags reuse it later. Pure: no file is looked at. Shell commands (`tool:Bash(…)`, text, not a
-// path) are none: `remember-scopes.ts` judges them on their own.
+// Host paths in rule commands (owner decision 2026-11-24, #672). A host path is this machine's: a
+// rule holding one cannot travel (it lifts nothing elsewhere and leaks the host's layout), so a
+// card naming one offers no `project` scope (`remember-scopes.ts` `scopesOf`). Pure: no file is
+// looked at.
+//
+// - `hostPathOf`: a host-absolute path rule as a card remembers it, `tool:<Tool>(<path>)` with no
+//   `*`, whose path is posix-absolute (`/…`), a Windows drive path (`C:/…`, or `C:\…` as a tool
+//   spells it) or UNC (`//host/share/…`, `\\…`). Shell commands (`tool:Bash(…)`, text, not a
+//   path) are none: `remember-scopes.ts` judges them on their own.
+// - `hostPathRule`: the same, and a pattern whose fixed prefix (before its first `*`) is
+//   host-absolute (`tool:Read(/home/u/*.key)`), for rules written by hand (the stored-rule flags).
+// - `hostPathsIn`: the host-path tokens of a text card's text (an MCP tool's command, a fetched
+//   URL, a prompt): `/…` (UNC `//…` too) or a drive path `C:/…`, `C:\…` at the start or after a
+//   space, `(`, `=`, `,` or a quote, or a `file:` URL there.
 import { SHELL_TOOLS } from "./shell-tools.ts";
 
 const PATH_RULE = /^tool:([^(]+)\((.*)\)$/s;
 const ABSOLUTE = /^(?:[/\\]|[A-Za-z]:[/\\])/;
+const TOKEN = /(?:^|[\s(=,'"`])((?:file:|[A-Za-z]:[/\\]|\/|\\\\)[^\s'"`,()]*)/g;
 
-/** The path of a host-absolute path rule (module docs), else `undefined`. */
+/** A `tool:<Tool>(<argument>)` command's tool and argument, unless the tool is a shell. */
+function argumentOf(command: string): string | undefined {
+  const m = PATH_RULE.exec(command);
+  return m === null || SHELL_TOOLS.includes(m[1]!) ? undefined : m[2]!;
+}
+
+/** The path of a host-absolute path rule with no `*` (module docs), else `undefined`. */
 export function hostPathOf(command: string): string | undefined {
   if (command.includes("*")) return undefined;
-  const m = PATH_RULE.exec(command);
-  if (m === null || SHELL_TOOLS.includes(m[1]!)) return undefined;
-  const path = m[2]!;
-  return ABSOLUTE.test(path) ? path : undefined;
+  const path = argumentOf(command);
+  return path !== undefined && ABSOLUTE.test(path) ? path : undefined;
+}
+
+/** The path or pattern of a host-absolute path rule, `*` allowed after a host-absolute prefix (module docs). */
+export function hostPathRule(command: string): string | undefined {
+  const path = argumentOf(command);
+  if (path === undefined) return undefined;
+  const star = path.indexOf("*");
+  return ABSOLUTE.test(star < 0 ? path : path.slice(0, star)) ? path : undefined;
+}
+
+/** The host-path tokens of a text (module docs), in order. */
+export function hostPathsIn(text: string): string[] {
+  return [...text.matchAll(TOKEN)].map((m) => m[1]!);
 }
 
 /** Whether `path` (host-absolute) lies in session `sessionId`'s workspace: it holds `/workspace/<sessionId>/`, or ends in `/workspace/<sessionId>`. */
