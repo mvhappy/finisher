@@ -15,7 +15,8 @@
 //   which the rules would read as the home. An absolute path, `..`, or
 //   a path or folder name with white space around it (the rules trim it, the tool does not, so
 //   `"a.key "` is another file), or on Windows a name ending in `.` (Win32 strips it, so
-//   `x.key.` opens `x.key`), is `PATH_NOT_ALLOWED` before any rule or card.
+//   `x.key.` opens `x.key`) or holding a `:` (a file's stream, `x.key::$DATA`; #592), is
+//   `PATH_NOT_ALLOWED` before any rule or card.
 // - **deny:** the call does not run; its tool result is `RULE_DENIED` (exit 7: do not retry),
 //   whose message is the provider requests' `denyMessage` (the rule and its layer, or the mode)
 //   and whose details name the reason, rule and layer. No host path reaches the model or the
@@ -27,8 +28,9 @@
 //   (`approval-wait.ts`, waits of `slice` ms). An allow consumes the card and the call runs; a
 //   deny or an expiry is `APPROVAL_DENIED` (exit 7). Identical calls pending at once share one
 //   card (`approvals.ts`), so one allow runs each of them. A card whose call sees it expire is
-//   expired then (`withdraw`; CLI cards have their own timers, `provider-requests.ts`), so the
-//   session leaves `waitingApproval` without waiting for the hourly sweep.
+//   expired then (`withdraw`; CLI cards have their own timers, `provider-requests.ts`), whether
+//   or not the run closed meanwhile (only an open row changes; #592), so the session leaves
+//   `waitingApproval` without waiting for the hourly sweep.
 //   - **The wait cap:** a session has at most `MAX_WAITS_PER_SESSION` waits at once, and the
 //     loop runs up to 8 reads in parallel. A wait refused with `APPROVAL_LIMIT` is no answer: the
 //     call looks at its card itself every `WAIT_POLL_MS` (`status`) and tries the wait again, so
@@ -111,9 +113,6 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = {
 const trailingDot = (path: string) =>
   finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: on Windows a file or folder name ending in "." is refused`, { path, reason: "trailingDot" }, "name the path without a trailing dot");
 
-const stream = (path: string) =>
-  finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: on Windows a name with ":" names a file's stream, refused`, { path, reason: "stream" }, "name the path without a colon");
-
 const whitespace = (path: string) =>
   finError("PATH_NOT_ALLOWED", `${JSON.stringify(path)}: a path or folder name with leading or trailing white space is refused`, { path, reason: "whitespace" }, "name the path without spaces around it or its folder names");
 
@@ -138,11 +137,9 @@ function asOpened(call: ToolCall, platform: NodeJS.Platform): ToolCall {
   if (typeof path === "string" && (path !== path.trim() || path.split(/[\\/]+/).some((p) => p !== p.trim()))) throw whitespace(path);
   // Win32 strips a name's trailing `.` (and spaces, refused above): `x.key.` opens `x.key`.
   if (platform === "win32" && typeof path === "string" && path.split(/[\\/]+/).some((p) => p.endsWith(".") && p !== "." && p !== "..")) throw trailingDot(path);
-  // A `:` in a Windows name names a stream of a file (`x.key::$DATA`, `d::$INDEX_ALLOCATION`):
-  // never a plain file the rules could judge (#592). A leading `X:` is refused as absolute.
-  if (platform === "win32" && typeof path === "string" && !/^[A-Za-z]:/.test(path) && path.split(/[\\/]+/).some((p) => p.includes(":"))) throw stream(path);
   let parts: string[];
   try {
+    // On Windows a `:` in a name (a file's stream) is refused here too (`segments`, #592).
     parts = segments(path, platform);
   } catch (e) {
     throw pathFree(call.tool, e);

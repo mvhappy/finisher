@@ -9,9 +9,9 @@
 // - **deny** or **expiry:** the tool result is `APPROVAL_DENIED` (exit 7: do not retry), with
 //   the approval and how it ended.
 // An interrupt (the call's abort signal) stops the wait: `SESSION_INTERRUPTED`, as any call.
-// An expiry seen after an abort is `SESSION_INTERRUPTED` too; one on time expires the card's row
-// at once (`withdraw`, only an open row changes), so the session leaves `waitingApproval`
-// without waiting for the hourly sweep.
+// An expiry seen after an abort is `SESSION_INTERRUPTED` too; either way the card's row is
+// expired at once (`withdraw`, only an open row changes; #592), so the session leaves
+// `waitingApproval` without waiting for the hourly sweep.
 // A wait refused by the session's wait cap (`APPROVAL_LIMIT`, `MAX_WAITS_PER_SESSION`) is no
 // answer: given `status`, the call looks at its card itself every `WAIT_POLL_MS` and waits
 // again; without it (or on any other failed wait), the model gets `fin`'s `APPROVAL_PENDING`
