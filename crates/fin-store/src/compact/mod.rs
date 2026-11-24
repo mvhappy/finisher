@@ -133,12 +133,12 @@ mod state;
 mod view;
 
 use std::io;
-use std::path::Path;
 use std::time::Duration;
 
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::storage_kind::StorageKind;
 use crate::tick::Direct;
-use crate::{Store, StoreError, fsio};
+use crate::{Store, StoreError};
 pub(crate) use phased::{due_with, run_with};
 pub(crate) use state::CompactState;
 pub use state::{CompactReport, CompactionStatus, PendingCompaction};
@@ -214,23 +214,32 @@ pub(super) fn fence_at(checked: Result<u64, fin_core::CoreError>, min_epoch: u64
     }
 }
 
-/// `write_once` of `dir/name`, then an uncached read-back that `check` must accept (also
+/// `put_once` of `dir/name`, then an uncached read-back that `check` must accept (also
 /// when the name already existed: identical content is adopted, anything else is refused).
+/// Never through a link: `dir` validated before and after it is made.
 pub(super) fn fsio_write(
-    dir: &Path,
+    folder: &dyn SegmentStore,
+    dir: &FolderKey,
     name: &str,
     bytes: &[u8],
     check: &dyn Fn(&[u8]) -> bool,
 ) -> Result<(), String> {
-    let no_links = || crate::reserved::no_links(dir).map_err(|e| e.to_string());
+    let key = dir.child(name).map_err(|e| e.to_string())?;
+    let no_links = || {
+        folder
+            .validate(std::slice::from_ref(dir))
+            .map_err(|e| e.to_string())
+    };
     no_links()?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    folder
+        .make_dir(dir)
+        .map_err(|e| format!("cannot create {}: {e}", folder.describe(dir).display()))?;
     no_links()?;
-    let written = fsio::write_once(dir, name, bytes);
-    let path = dir.join(name);
+    let written = folder.put_once(&key, bytes);
+    let path = folder.describe(&key);
     let mut left = crate::export::READBACK_RETRIES;
     let read = loop {
-        match fsio::read_uncached(&path) {
+        match folder.read(&key, ReadHow::Uncached) {
             Err(e) if e.kind() == io::ErrorKind::NotFound && left > 0 => {
                 left -= 1;
                 std::thread::sleep(crate::export::READBACK_DELAY);

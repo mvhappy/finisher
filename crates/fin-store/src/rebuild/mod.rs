@@ -154,6 +154,8 @@ impl Why {
 pub(crate) struct Plan<'a> {
     pub(crate) db_path: &'a Path,
     pub(crate) project_dir: &'a Path,
+    /// The project folder's files (`Store::folder`).
+    pub(crate) folder: &'a std::sync::Arc<dyn crate::folder::SegmentStore>,
     pub(crate) file: &'a ProjectFile,
     pub(crate) identity: &'a ServerIdentity,
     pub(crate) kind: StorageKind,
@@ -194,8 +196,9 @@ fn corrupt_unrecoverable(plan: &Plan, why: &Why) -> StoreError {
 }
 
 /// The `genesisHash`es of the folder's segments that are not `expected` (step 2).
-fn foreign_genesis(project_dir: &Path, expected: &str) -> Vec<String> {
-    let mut found: Vec<String> = crate::scan::scan(project_dir)
+fn foreign_genesis(folder: &dyn crate::folder::SegmentStore, expected: &str) -> Vec<String> {
+    let mut found: Vec<String> = crate::scan::Scanner::new()
+        .scan_folder(folder)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|e| match e {
@@ -249,7 +252,7 @@ pub(crate) fn rebuild(
         (None, None) => return Err(corrupt_unrecoverable(plan, &why)),
     };
     let expected = genesis_hash(&genesis_of(&rev0));
-    let foreign = foreign_genesis(plan.project_dir, &expected);
+    let foreign = foreign_genesis(plan.folder.as_ref(), &expected);
     if !foreign.is_empty() {
         let g = genesis_of(&rev0);
         return Err(CoreError::new(
@@ -408,6 +411,7 @@ fn build(
         plan.file.id.clone(),
         tmp.to_path_buf(),
         plan.project_dir,
+        plan.folder.clone(),
         plan.identity.clone(),
         heads,
         (plan.kind, None),
@@ -418,7 +422,7 @@ fn build(
     // A database whose seed differed from the log is rebuilt from the log alone (#384): no
     // seed at all (a child's was compared against a start taken from its parent's).
     if !old.is_some_and(crate::diffs::seeds_differed_at) {
-        store.import.seeds = seeds::read(plan.project_dir, &plan.file.id, &expected);
+        store.import.seeds = seeds::read(plan.folder.as_ref(), &plan.file.id, &expected);
     }
     let imported = store.import()?;
     let now = crate::commit::now_ms();
@@ -513,6 +517,7 @@ fn build(
     report.verify = crate::verify::run(&crate::verify::Subject {
         conn: &store.conn,
         project_dir: plan.project_dir,
+        folder: plan.folder.as_ref(),
         project_id: &plan.file.id,
         kind: plan.kind,
         live: None,

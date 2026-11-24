@@ -75,7 +75,7 @@ pub struct Namespace {
 
 /// Who the namespace is for.
 pub(crate) struct Device<'a> {
-    pub project_dir: &'a Path,
+    pub folder: &'a dyn crate::folder::SegmentStore,
     pub project_id: &'a str,
     pub server_id: &'a str,
     /// Wall-clock unix ms, for the warnings.
@@ -149,10 +149,10 @@ fn free_from(d: &Device<'_>, from: u32, holds: impl Fn(&str) -> bool) -> u32 {
 /// ([`claims::list_strict`], #431); a device keeping its namespace stays tolerant.
 fn choose(conn: &Connection, d: &Device<'_>) -> Result<(u32, Option<Collision>), StoreError> {
     let log: BTreeSet<String> = log_tags(conn)?;
-    if let Some(kept) = choose_in(conn, d, &claims::list(d.project_dir)?, &log) {
+    if let Some(kept) = choose_in(conn, d, &claims::list(d.folder)?, &log) {
         return Ok(kept);
     }
-    let strict = claims::list_strict(d.project_dir)?;
+    let strict = claims::list_strict(d.folder)?;
     Ok(choose_in(conn, d, &strict, &log).expect("a strict listing always chooses"))
 }
 
@@ -270,10 +270,10 @@ fn claim(conn: &Connection, d: &Device<'_>, me: &str, n: u32, tag: &str) -> Resu
     let known = meta(conn, &key)?;
     // A claim compaction folded into a claim set counts as its file would (review, 2026-11-21).
     // A folder that cannot be listed now fails the claim rather than hide a folded one.
-    let found = match claims::read_by_name(d.project_dir, &name) {
+    let found = match claims::read_by_name(d.folder, &name) {
         Some(c) => Some(c),
         // Strict: an unreadable claim set may hold the folded claim and its nonce (#431).
-        None => claims::list_strict(d.project_dir)?
+        None => claims::list_strict(d.folder)?
             .of(me)
             .find(|c| c.n == n)
             .cloned(),
@@ -300,7 +300,7 @@ fn claim(conn: &Connection, d: &Device<'_>, me: &str, n: u32, tag: &str) -> Resu
         tag: tag.to_string(),
         nonce: nonce.clone(),
     };
-    let back = claims::write(d.project_dir, &c)?;
+    let back = claims::write(d.folder, &c)?;
     if back.nonce != nonce {
         return twin(conn, d, me, tag);
     }

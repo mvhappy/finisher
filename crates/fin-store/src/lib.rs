@@ -244,6 +244,8 @@ pub struct Store {
     db_path: PathBuf,
     /// The user's project folder, which receives the export.
     project_dir: PathBuf,
+    /// Its files (arch D55): every read, write and listing of the project folder.
+    folder: std::sync::Arc<dyn folder::SegmentStore>,
     /// This server's id ([`server_id()`]), the `writerId` of exported segments.
     server_id: String,
     /// Why this server's id was renewed at open (its server data is a clone).
@@ -337,6 +339,11 @@ impl Store {
         &self.project_dir
     }
 
+    /// The project folder's files ([`folder::SegmentStore`]).
+    pub fn folder(&self) -> &std::sync::Arc<dyn folder::SegmentStore> {
+        &self.folder
+    }
+
     /// This server's id, the `writerId` of the segments it exports.
     pub fn server_id(&self) -> &str {
         &self.server_id
@@ -354,7 +361,7 @@ impl Store {
     /// Who this store is as a device ([`devices`]).
     pub(crate) fn device(&self) -> devices::Device<'_> {
         devices::Device {
-            project_dir: &self.project_dir,
+            folder: self.folder.as_ref(),
             project_id: &self.project_id,
             server_id: &self.server_id,
             now: devices_now(),

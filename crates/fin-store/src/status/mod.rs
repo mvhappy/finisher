@@ -215,12 +215,16 @@ pub(crate) struct Follow {
     pub(crate) queued: Vec<StoreEvent>,
 }
 
-/// Conflict copies of the project file in `project_dir` (none when it cannot be listed).
-pub(crate) fn project_file_copies(project_dir: &Path) -> Vec<String> {
-    std::fs::read_dir(project_dir)
-        .map(|rd| {
-            let mut v: Vec<String> = rd
-                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+/// Conflict copies of the project file in the project folder (none when it cannot be
+/// listed; a name that is not a key is not one).
+pub(crate) fn project_file_copies(folder: &dyn crate::folder::SegmentStore) -> Vec<String> {
+    folder
+        .list_names(&crate::folder::FolderKey::root(), false)
+        .map(|l| {
+            let mut v: Vec<String> = l
+                .entries
+                .into_iter()
+                .filter_map(|e| Some(e.key?.name()?.to_owned()))
                 .filter(|n| crate::conflict_names::classify_project_file(n).is_some())
                 .collect();
             v.sort();
