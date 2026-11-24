@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fin_store::lease::record::{self, LeaseRecord};
-use fin_store::lease::{Contender, FakeClock, Lease, LeaseState, Params};
+use fin_store::lease::{Contender, FakeClock, HangPoint, Lease, LeaseState, Params};
 use fin_store::storage_kind::StorageKind;
 use tempfile::TempDir;
 
@@ -210,7 +210,10 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-#[cfg(unix)]
+/// Where a folder moved away from its path is found by its handle (`lease::folder`).
+const FOUND_BY_HANDLE: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_folder_swapped_after_acquire_is_released_through_the_folder_acquired() {
     // #629: the project folder renamed away and another project's folder put at its path
@@ -238,7 +241,7 @@ fn a_folder_swapped_after_acquire_is_released_through_the_folder_acquired() {
     assert_eq!(b.check(), Ok(1), "the newcomer's holder still holds it");
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_folder_removed_after_acquire_is_released_where_it_went() {
     let (tmp, p, _dot) = project();
@@ -273,8 +276,11 @@ fn a_copy_swapped_in_after_acquire_is_never_released() {
         "the copy untouched"
     );
     assert!(!read_record(&dot).released);
-    assert_eq!(released, cfg!(unix));
-    assert_eq!(read_record(&away.join(".finisher")).released, cfg!(unix));
+    assert_eq!(released, FOUND_BY_HANDLE);
+    assert_eq!(
+        read_record(&away.join(".finisher")).released,
+        FOUND_BY_HANDLE
+    );
 }
 
 #[test]
@@ -304,5 +310,52 @@ fn a_moved_lease_past_its_self_fence_deadline_never_releases() {
     a.fail_heartbeats(u32::MAX);
     c.advance(s(21));
     assert!(!a.release());
+    assert!(!read_record(&away.join(".finisher")).released);
+}
+
+#[test]
+fn a_lease_lost_for_another_reason_never_releases_after_its_folder_moved() {
+    // Only a fence that read the path once it no longer reached the folder lets a lost lease
+    // release; a loss of another kind (a heartbeat thread that panicked) does not.
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    a.hooks().lose("the heartbeat thread panicked");
+    assert!(!a.release());
+    assert!(!read_record(&away.join(".finisher")).released);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_lease_its_heartbeat_found_moved_releases_where_the_folder_went() {
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    c.advance(s(5));
+    a.hooks().wait_exited(); // the beat found lease.json missing at the path: lost
+    assert!(matches!(a.state(), LeaseState::Lost { .. }));
+    assert!(a.release());
+    assert!(read_record(&away.join(".finisher")).released);
+}
+
+#[test]
+fn a_folder_moved_while_being_released_is_not_released() {
+    // The folder is looked for again right before the write: moved after the looks, the
+    // release writes nothing.
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let hooks = a.hooks();
+    hooks.hang(HangPoint::ReleaseBeforeWrite);
+    let releasing = std::thread::spawn(move || a.release());
+    hooks.wait_hung();
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    hooks.release();
+    assert!(!releasing.join().unwrap());
     assert!(!read_record(&away.join(".finisher")).released);
 }

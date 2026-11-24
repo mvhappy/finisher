@@ -21,6 +21,9 @@ pub enum HangPoint {
     /// In [`super::Lease::check`], after it read the record (the record lock released),
     /// before it lists claims.
     CheckAfterVerify,
+    /// In [`super::Lease::release`], after its looks, before it looks for the folder again
+    /// and writes.
+    ReleaseBeforeWrite,
 }
 
 #[derive(Debug, Default)]
@@ -79,6 +82,11 @@ impl LeaseHooks {
         let h = &self.0.hang;
         lock(&h.state).2 = true;
         h.cv.notify_all();
+    }
+
+    /// Loses the lease for a reason no fence found (as a heartbeat thread that panicked).
+    pub fn lose(&self, reason: &str) {
+        self.0.set_lost(reason.to_string());
     }
 
     /// How many full checks (with folder I/O) this lease has done.

@@ -66,6 +66,8 @@ impl Inner {
         self.no_newer_claim_in(&dir, server_now).map_err(refused)?;
         self.releasable()?;
         self.set_lost("released by a clean close".to_string());
+        #[cfg(any(test, feature = "test-hooks"))]
+        self.hang.at(super::HangPoint::ReleaseBeforeWrite);
         crate::reserved::no_links(&dir).map_err(|e| e.to_string())?;
         if let Some(a) = &self.acquired
             && a.locate(&self.dir)? != dir
@@ -79,22 +81,36 @@ impl Inner {
             ..io.last.clone()
         };
         let bytes = record::encode(&next);
-        if let Err(e) = fsio::write_in_place(&path, &bytes) {
+        // Through the folder's handle where there is one (`super::folder`), else the path.
+        let acquired = self.acquired.as_ref();
+        let write = |b: &[u8]| match acquired {
+            Some(a) => a.write_record(&path, b),
+            None => fsio::write_in_place(&path, b),
+        };
+        let read = || match acquired {
+            Some(a) => a.read_record(&path),
+            None => fsio::read_uncached_once(&path),
+        };
+        if let Err(e) = write(&bytes) {
             if e.kind() != ErrorKind::NotFound {
-                let _ = fsio::write_in_place(&path, &record::encode(&io.last));
+                let _ = write(&record::encode(&io.last));
             }
             return Err(format!("cannot write lease.json: {e}"));
         }
-        let mut seen = record::read_settled(&path);
+        let mut seen = record::read_settled_with(&path, &read);
         if matches!(seen, Ok(Seen::Corrupt(_)))
             && claim::list(&dir).is_ok_and(|c| c.iter().all(|c| c.epoch <= self.epoch))
-            && fsio::write_in_place(&path, &bytes).is_ok()
+            && write(&bytes).is_ok()
         {
-            seen = record::read_settled(&path);
+            seen = record::read_settled_with(&path, &read);
         }
         match seen {
             Ok(Seen::Valid(r)) if r == next => {
-                registry::wrote(&self.key, &next);
+                // The registry knows the folder by its path at the acquisition: a release
+                // where the folder went is not that folder's record any more.
+                if dir == self.dir {
+                    registry::wrote(&self.key, &next);
+                }
                 io.last = next;
                 Ok(())
             }

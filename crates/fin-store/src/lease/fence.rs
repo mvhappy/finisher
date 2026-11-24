@@ -111,6 +111,14 @@ impl Inner {
         }
     }
 
+    /// Loses the lease to evidence a fence (a check or a beat) found. If `dir` no longer
+    /// reaches the folder acquired, that evidence is about another folder (or none):
+    /// [`super::Status::moved`], so a release may still mark our record there.
+    pub(super) fn fence_lost(&self, reason: String) -> super::LeaseLost {
+        let moved = self.acquired.as_ref().is_some_and(|a| !a.is_at(&self.dir));
+        self.set_lost_as(reason, moved)
+    }
+
     /// A look could not tell: the next commit must not trust an earlier full check
     /// ([`super::Lease::check_recent`]), nor one running now, and runs one of its own.
     pub(super) fn doubt(&self) {
