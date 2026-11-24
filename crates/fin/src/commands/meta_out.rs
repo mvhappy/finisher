@@ -71,8 +71,7 @@ pub struct HelpEntry {
 }
 
 /// `fin help @<pub>/<name>`: the plugin's commands as `fin plugin commands <id>` lists them
-/// (its [`CommandsOutput`](crate::commands::plugin::out::CommandsOutput), `plugin` always
-/// named).
+/// (the same answer, with `plugin` always named).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginHelp {
