@@ -44,8 +44,16 @@ pub fn takes_seen_rev(name: &str) -> bool {
     matches!(name, "batch" | "apply") || registry::find(name).is_some_and(|c| c.composable)
 }
 
-/// `USAGE`: `--seen-rev` given where the server would not judge it (an older server, offline).
-pub fn unjudged() -> CoreError {
+/// `USAGE`: `--seen-rev` given where nothing would judge it: offline (no server), or a server
+/// that does not announce `tx.seenRev`.
+pub fn unjudged(offline: bool) -> CoreError {
+    if offline {
+        return usage(
+            "--seen-rev needs the Finisher server: offline, nothing judges what was read",
+            json!({ "flag": "seen-rev", "offline": true }),
+            "leave --seen-rev out offline, or run the edit with the server running",
+        );
+    }
     usage(
         "this server does not judge --seen-rev: the write would go unchecked",
         json!({ "flag": "seen-rev", "feature": crate::seen::FEATURE }),

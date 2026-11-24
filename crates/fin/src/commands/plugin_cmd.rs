@@ -36,8 +36,8 @@ pub const CACHE_ENV: &str = "FIN_CACHE_DIR";
 /// fin's global flags `--project`, `--branch` and `--dry-run` are fin's wherever they stand, as
 /// for every fin command (clap's `global` flags); a plugin property spelled like one of them
 /// (or `--help`) is passed in `--args-json` (`plugin_args::RESERVED`, shown so by its usage
-/// line). `--idem-key` and `--timeline` are refused: a run is never retried and acts on no
-/// timeline of fin's choosing. `--help`/`-h` after the id is `fin help @<id>`. Any other flag
+/// line). `--idem-key`, `--timeline` and `--seen-rev` are refused: a run is never retried, acts
+/// on no timeline of fin's choosing and is judged from the person's last read (arch D41). `--help`/`-h` after the id is `fin help @<id>`. Any other flag
 /// between the id and the command word is refused: a command's flags follow it.
 #[derive(Debug, PartialEq)]
 pub struct Invocation {

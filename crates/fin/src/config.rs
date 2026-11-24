@@ -107,15 +107,6 @@ pub fn seen_cursor(
     Ok(SeenCursor::of(&load(sd)?["seen"][project_id][branch_id]))
 }
 
-/// Forgets every read cursor of `project_id` (`fin project rebuild`).
-pub fn forget_seen(sd: &Path, project_id: &str) -> Result<(), CoreError> {
-    update(sd, |doc| {
-        if let Some(m) = doc.get_mut("seen").and_then(Value::as_object_mut) {
-            m.remove(project_id);
-        }
-    })
-}
-
 /// Replaces the read cursor of `branch_id` with what `f` makes of it (`None`: left as it is),
 /// in one locked update; whether it was replaced.
 pub fn update_seen(

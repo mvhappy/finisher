@@ -535,16 +535,50 @@ fn a_cursor_older_than_a_rebuild_or_rewind_says_which_read_moves_it() {
 }
 
 #[test]
-fn rebuild_forgets_the_persons_cursors_of_the_project() {
+fn rebuild_keeps_the_persons_cursor() {
+    // Never a blind write after a rebuild: other authors' records since the cursor would go
+    // unjudged and untold. The store refuses it until a read (`cli_seen_live.rs`).
     let fake = Fake::person();
-    fake.set_cursor(3, "g1");
+    fake.set_cursor(3, "g0");
     support::ok(fake.run(&["project", "rebuild"]));
-    assert_eq!(fake.cursor(), Value::Null);
-    // The next write is a blind first write at the rebuilt database's generation.
+    assert_eq!(
+        fake.cursor(),
+        json!({ "rev": 3, "generation": generation("g0") })
+    );
     support::ok(fake.run(ADD));
     let commit = &fake.sent("tx.commit")[0];
-    assert_eq!(commit["tx"]["seenRev"], HEAD, "{commit}");
-    assert_eq!(commit["seenGeneration"], generation("g1"));
+    assert_eq!(commit["tx"]["seenRev"], 3, "{commit}");
+    assert_eq!(commit["seenGeneration"], generation("g0"));
+}
+
+#[test]
+fn seen_rev_offline_is_refused_in_its_own_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("snapshot.json");
+    std::fs::write(&file, empty_snapshot().to_string()).unwrap();
+    let args = [ADD, &["--seen-rev", "2"]].concat();
+    let mut cmd = support::fin_cmd(&dir.path().join("no-server"), dir.path(), &args);
+    cmd.env("FIN_OFFLINE_SNAPSHOT", &file);
+    let run = support::finish(&args, cmd.output().unwrap());
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    let e = &run.json["error"];
+    assert_eq!(
+        e["details"],
+        json!({ "flag": "seen-rev", "offline": true }),
+        "{e}"
+    );
+    let words = format!("{} {}", e["message"], e["fix"]);
+    assert!(words.contains("needs the Finisher server"), "{words}");
+    assert!(
+        !words.contains("this server") && !words.contains("update"),
+        "{words}"
+    );
+    // Without the flag the offline edit plans as before.
+    let plain = support::fin_cmd(&dir.path().join("no-server"), dir.path(), ADD)
+        .env("FIN_OFFLINE_SNAPSHOT", &file)
+        .output()
+        .unwrap();
+    assert_eq!(support::finish(ADD, plain).code, 0);
 }
 
 #[test]

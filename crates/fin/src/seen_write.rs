@@ -17,7 +17,8 @@
 //!
 //! A cursor read before the branch was rebuilt or rewound below it is refused `HISTORY_REWOUND`
 //! (`details.seenRev`): the fix names the reads that move the cursor (`fin view`, `fin status`,
-//! `seen::SEES`). `fin project rebuild` forgets the person's cursors of the project ([`forget`]).
+//! `seen::SEES`). The cursor is kept, never dropped for a blind write: records of other authors
+//! since it would then be neither judged nor shown (refuse more, never less).
 //!
 //! After a commit the answer's `seenThrough` (the own-records rule, Task 4 point 8: the
 //! largest rev with no other author's record since `seenRev`) moves the file cursor by the ack
@@ -101,7 +102,7 @@ pub fn for_write(
     let judged = !backend.dry_run_only() && backend.has_feature(super::FEATURE);
     let Some(now) = snap.generation.clone().filter(|_| judged) else {
         return match seen_flag::get() {
-            Some(_) => Err(seen_flag::unjudged()),
+            Some(_) => Err(seen_flag::unjudged(backend.dry_run_only())),
             None => Ok(()),
         };
     };
@@ -145,15 +146,6 @@ pub fn for_plugin(backend: &dyn Backend, branch: &str) -> Result<Option<u64>, Co
         Some(c) if &c.generation == now => c.rev,
         _ => snap.rev,
     }))
-}
-
-/// `fin project rebuild` succeeded: the person's cursors of the project name a history the
-/// rebuilt database may not hold (every write from them would be `HISTORY_REWOUND`), so they
-/// are forgotten; the next write is a blind first write. Never fails.
-pub fn forget(backend: &dyn Backend) {
-    if let Ok(Some((sd, project_id))) = backend.config_scope() {
-        let _ = config::forget_seen(&sd, &project_id);
-    }
 }
 
 /// The server answered the commit of `tx_id` with `answer`: its `seenThrough` moves the file

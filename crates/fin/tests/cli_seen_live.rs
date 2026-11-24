@@ -150,3 +150,35 @@ fn a_persons_write_is_refused_until_read_then_commits() {
     let done = ok(host.fin(&dir, &trim));
     assert!(done["txId"].is_string(), "{done}");
 }
+
+#[test]
+fn after_a_rebuild_a_write_says_which_read_moves_the_cursor_then_commits() {
+    let Some(host) = AgentHost::start("seen_live_rebuild") else {
+        return;
+    };
+    let (dir, _project) = host.project();
+    // The person reads, then the database is rebuilt from the folder (a new incarnation).
+    ok(host.fin(&dir, &["view"]));
+    ok(host.fin(&dir, &["project", "rebuild"]));
+    let add = ["marker", "add", "--at", "1s", "--label", "x"];
+    let refused = host.fin(&dir, &add);
+    let e = &refused.json["error"];
+    assert_eq!(e["code"], "HISTORY_REWOUND", "{}", refused.stdout);
+    let rev = &e["details"]["seenRev"];
+    assert!(rev.is_u64(), "{e}");
+    let fix = e["fix"].as_str().unwrap_or_default();
+    assert!(
+        fix.starts_with(&format!(
+            "your last read of the branch (rev {rev}) was before it was rebuilt or rewound"
+        )),
+        "{fix}"
+    );
+    assert!(
+        fix.contains("fin view") && fix.contains("fin status"),
+        "{fix}"
+    );
+    // A read moves the cursor to the rebuilt history; the same write commits.
+    ok(host.fin(&dir, &["view"]));
+    let done = ok(host.fin(&dir, &add));
+    assert!(done["txId"].is_string(), "{done}");
+}
