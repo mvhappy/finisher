@@ -188,3 +188,121 @@ fn a_self_fenced_lease_never_releases() {
     assert_eq!(fs::read(dir.join("lease.json")).unwrap(), before);
     assert!(!read_record(&dir).released);
 }
+
+/// `p/.finisher` in a fresh temp dir, and `p`.
+fn project() -> (TempDir, PathBuf, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("p");
+    fs::create_dir_all(p.join(".finisher")).unwrap();
+    let dot = p.join(".finisher");
+    (tmp, p, dot)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &to.join(e.file_name()));
+        } else {
+            fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_after_acquire_is_released_through_the_folder_acquired() {
+    // #629: the project folder renamed away and another project's folder put at its path
+    // (finisherd fails such an open). The release reaches the folder it acquired, wherever
+    // it went, and leaves the newcomer's lease alone.
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    fs::create_dir_all(&dot).unwrap();
+    let b = acquire(&dot, B, local(&c));
+    let newcomer = fs::read(dot.join("lease.json")).unwrap();
+    // A fence at the path sees the newcomer's record: lost for writing, as before.
+    assert!(a.check().is_err());
+    assert!(a.release(), "released through the folder acquired");
+    let r = read_record(&away.join(".finisher"));
+    assert!(r.released, "{r:?}");
+    assert_eq!((r.server_id.as_str(), r.epoch), (A, 1));
+    assert_eq!(
+        fs::read(dot.join("lease.json")).unwrap(),
+        newcomer,
+        "untouched"
+    );
+    assert_eq!(b.check(), Ok(1), "the newcomer's holder still holds it");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_removed_after_acquire_is_released_where_it_went() {
+    let (tmp, p, _dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&p.join(".finisher"), A, local(&c));
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    assert!(a.release());
+    assert!(read_record(&away.join(".finisher")).released);
+    assert!(!p.exists(), "nothing made at the old path");
+}
+
+#[test]
+fn a_copy_swapped_in_after_acquire_is_never_released() {
+    // A copy made while held carries our very record (server id, epoch). Put at the path in
+    // place of the folder acquired, it is another folder: its record is left as held. On Unix
+    // the folder acquired is released where it went; elsewhere nothing is released (the
+    // folder at the path is not the one acquired: fail closed).
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let copy = tmp.path().join("copy");
+    copy_dir(&p, &copy);
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    fs::rename(&copy, &p).unwrap();
+    let copied = fs::read(dot.join("lease.json")).unwrap();
+    let released = a.release();
+    assert_eq!(
+        fs::read(dot.join("lease.json")).unwrap(),
+        copied,
+        "the copy untouched"
+    );
+    assert!(!read_record(&dot).released);
+    assert_eq!(released, cfg!(unix));
+    assert_eq!(read_record(&away.join(".finisher")).released, cfg!(unix));
+}
+
+#[test]
+fn a_lease_lost_in_its_own_folder_never_releases_after_the_folder_moves() {
+    // Lost to evidence in the folder acquired (another server's record there), then moved
+    // away: the move does not make it releasable.
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let theirs = LeaseRecord::new(C, 7, 0, "holder c", 0);
+    fin_store::fsio::write_in_place(&dot.join("lease.json"), &record::encode(&theirs)).unwrap();
+    assert!(a.check().is_err());
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    assert!(!a.release());
+    assert_eq!(read_record(&away.join(".finisher")), theirs, "untouched");
+}
+
+#[test]
+fn a_moved_lease_past_its_self_fence_deadline_never_releases() {
+    let (tmp, p, dot) = project();
+    let c = FakeClock::new();
+    let a = acquire(&dot, A, local(&c));
+    let away = tmp.path().join("away");
+    fs::rename(&p, &away).unwrap();
+    assert!(a.check().is_err(), "lease.json is missing at the path");
+    a.fail_heartbeats(u32::MAX);
+    c.advance(s(21));
+    assert!(!a.release());
+    assert!(!read_record(&away.join(".finisher")).released);
+}

@@ -507,3 +507,20 @@ fn a_deleted_lease_json_is_lost_to_a_restarted_holder_and_held_while_another_pro
     e.poll(&mut b);
     assert_eq!(b.read_only(), Some(ReadOnlyReason::LeaseHeld));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_store_whose_folder_was_moved_away_releases_the_folder_it_acquired() {
+    // #629: a project folder renamed away while its store is open (finisherd fails an open
+    // whose folder was swapped, `openTrusted`): the clean close releases that folder's lease
+    // where it went.
+    let e = env();
+    let a = e.create("a");
+    let away = e.dir.with_file_name("away");
+    fs::rename(&e.dir, &away).unwrap();
+    let report = a.close().unwrap();
+    assert_eq!(report.error, None);
+    let lease = fs::read(away.join(".finisher").join("lease.json")).unwrap();
+    assert!(String::from_utf8_lossy(&lease).contains("\"released\":true"));
+    assert!(!e.dir.exists());
+}

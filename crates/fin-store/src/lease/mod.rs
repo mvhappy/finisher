@@ -59,6 +59,7 @@ mod acquire;
 pub mod claim;
 pub mod clock;
 mod fence;
+mod folder;
 mod handle;
 mod heartbeat;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -252,6 +253,8 @@ pub struct Lease {
 
 pub(crate) struct Inner {
     dir: PathBuf,
+    /// The folder `dir` reached at the acquisition, which a release goes through (#629).
+    acquired: Option<folder::Acquired>,
     key: registry::Key,
     epoch: u64,
     previous: Previous,
@@ -288,6 +291,9 @@ struct Status {
     doubts: u64,
     failed: u64,
     fail_next: u32,
+    /// The lease was lost while `dir` no longer reached the folder acquired: what was seen
+    /// there is not about this lease's record, which a release may still mark (`release`).
+    moved: bool,
 }
 
 impl Lease {
@@ -318,6 +324,7 @@ impl Lease {
         registry::started(&key, &record);
         let inner = Arc::new(Inner {
             dir: dir.to_path_buf(),
+            acquired: folder::Acquired::open(dir),
             key,
             epoch: record.epoch,
             previous,
@@ -335,6 +342,7 @@ impl Lease {
                 doubts: 0,
                 failed: 0,
                 fail_next: 0,
+                moved: false,
             }),
             stop: Mutex::new(false),
             wake: Condvar::new(),
@@ -558,7 +566,9 @@ impl Inner {
 
     /// Marks the lease lost (the first reason stays) and returns why it is lost.
     fn set_lost(&self, reason: String) -> LeaseLost {
+        let moved = self.acquired.as_ref().is_some_and(|a| !a.is_at(&self.dir));
         let mut s = lock(&self.status);
+        s.moved |= s.lost.is_none() && moved;
         self.lose(&mut s, reason);
         LeaseLost {
             transient: false,
