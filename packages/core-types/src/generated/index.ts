@@ -11808,18 +11808,21 @@ export interface PcmParams {
  * library's root by name (`library:<library>`, #327: the binding holds the root here and the
  * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
  * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
- * from its registry and catalogue (the worker reads the binding's).
+ * from its registry and catalogue: host only, the worker reads the binding's and its params
+ * carry none of them (`workerParams`, #327, #654).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyLibraryFile".
  */
 export interface ProxyLibraryFile {
   /**
-   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.
+   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
+   * params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
+   * params leave it out (#654).
    */
-  expect: unknown;
+  expect?: unknown;
   /**
-   * The library hydrates cloud-only files when read.
+   * The library hydrates cloud-only files when read. Host only, as `expect`.
    */
   hydrate?: boolean;
   /**

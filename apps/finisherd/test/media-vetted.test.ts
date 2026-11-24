@@ -3,7 +3,7 @@
 // location and fingerprint (arch D40, plan arch-schema9 Task 9.3), keeping the file's canonical
 // path; kept in `control.db`, never in the project. Over a real project engine and fin-node's
 // real probe; the agent runtime's unconfined stamp over the fake provider.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { FinError, Principal, Probe } from "@finisher/contracts";
@@ -260,9 +260,14 @@ describe("roots read as they are spelled now", () => {
   const FOLDER = "01jf0000000000000000000009";
   const LIB = "01jd0000000000000000000009";
   const FP = "fp2:" + "0".repeat(64);
-  const recase = (from: string, to: string): void => {
+  /** Renames `from` to `to`, a change of case; answers whether the volume ignores case. */
+  const recase = (from: string, to: string): boolean => {
     renameSync(from, to);
+    // A volume that ignores case (APFS and NTFS by default) still finds the folder at its old
+    // spelling, and realpath answers the new one; elsewhere a link there stands in for that.
+    if (existsSync(from)) return true;
     symlinkSync(to, from);
+    return false;
   };
 
   test.skipIf(process.platform === "win32")("a_root_whose_spelling_went_stale_still_holds_its_files", async () => {
@@ -276,13 +281,15 @@ describe("roots read as they are spelled now", () => {
     folders.register({ id: "01jf000000000000000000000a", root: other }, CONSOLE);
     folders.register({ id: "01jf000000000000000000000b", root: join(work, "media", "Gone") }, CONSOLE);
     vetted = new VettedOriginals(control.db, { clock: () => now, folders, roots: () => ({ project: dir, libraries: [{ id: LIB, root: lib }] }) });
-    recase(shoot, join(work, "media", "shoot"));
+    const ignoresCase = recase(shoot, join(work, "media", "shoot"));
     recase(lib, join(work, "media", "lib"));
     const take = png(join(work, "media", "shoot", "day1", "take.png"));
     const rootOf = async (f: string) => (await Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, f, FP)))?.root;
     expect(await rootOf(take)).toEqual({ kind: "folder", id: FOLDER, path: "day1/take.png" });
     const clip = png(join(work, "media", "lib", "clip.png"));
     expect(await rootOf(clip)).toEqual({ kind: "library", id: LIB, path: "clip.png" });
+    // `other` is a folder of its own only where the volume tells it from `Other`.
+    if (ignoresCase) return;
     const away = png(join(work, "media", "other", "x.png"));
     expect(await rootOf(away)).toMatchObject({ kind: "folder", path: "x.png", pending: { root: join(work, "media", "other") } });
   });

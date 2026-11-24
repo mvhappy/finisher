@@ -18,6 +18,7 @@ export * from "./rules.ts";
 export * from "./saved-prompts.ts";
 export * from "./hooks.ts";
 export * from "./diagnostics.ts";
+export * from "./stream-rpcs.ts";
 export * from "./auth.ts";
 export * from "./principal-is.ts";
 export * from "./credentials.ts";

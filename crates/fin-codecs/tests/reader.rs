@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use fin_codecs::FrameReader;
 use fin_codecs::fixture::{ClipSpec, pattern_clip};
-use fin_container::Limits;
+use fin_container::{Demuxer, Limits};
 use fin_media::testing::read_id_y;
 use fin_media::{Size, frame_at};
 
@@ -70,4 +70,25 @@ fn a_vfr_clip_reads_the_frame_frame_at_chooses() {
         let frame = r.frame(at.index).unwrap();
         assert_eq!(read_id_y(&frame.planes[0].data, 320, 180), Some(i as u32));
     }
+}
+
+#[test]
+fn a_reader_from_a_demuxer_shares_its_sample_table() {
+    let spec = ClipSpec {
+        frames: 12,
+        ..Default::default()
+    };
+    let demux = Demuxer::open(
+        Cursor::new(pattern_clip(&spec).unwrap()),
+        &Limits::default(),
+    )
+    .unwrap();
+    let shared = std::sync::Arc::clone(demux.video_arc().expect("a video track"));
+    let mut r =
+        FrameReader::from_demuxer(demux, &fin_codecs::ProbeResult::software_only()).unwrap();
+    // The demuxer's own table, not a second one (#650).
+    assert!(std::ptr::eq(r.table(), &shared.table));
+    assert_eq!(r.table().len(), 12);
+    let f = r.frame(11).unwrap();
+    assert_eq!(read_id_y(&f.planes[0].data, 320, 180), Some(11));
 }
