@@ -81,7 +81,8 @@ function fromLog(deps: MatteDeps, found: unknown, req: MatteEncodeRequest): Effe
 }
 
 /**
- * `media.matte.encode`. Errors: `JOB_PARAMS_INVALID` (a `txId` that is not plain), `PROJECT_NOT_FOUND`,
+ * `media.matte.encode`. Errors: `INVALID_REQUEST {field: txId}` (a `txId` that is not plain: a request
+ * field, refused before anything is read, media spec §7.2, #595), `PROJECT_NOT_FOUND`,
  * `BRANCH_NOT_FOUND`, `ASSET_NOT_FOUND`, `ASSET_TYPE_UNSUPPORTED` (not a video asset),
  * `ASSET_CHANGED`, `MATTE_PRODUCER_UNAVAILABLE`, `IDEM_KEY_REUSED` (the key another author, another kind, another command or another branch's write holds), `WAIT_TIMEOUT`, then the jobs'
  * own (`SHM_REFUSED`, `JOB_INPUT_INVALID`, `CODEC_UNAVAILABLE`, …). Answers `{asset, path, rev,
@@ -90,7 +91,7 @@ function fromLog(deps: MatteDeps, found: unknown, req: MatteEncodeRequest): Effe
  */
 export function matteEncode(deps: MatteDeps, owner: JobOwner, meta: CallMeta, req: MatteEncodeRequest, hasProducer: boolean): Effect.Effect<unknown, FinError> {
   return Effect.gen(function* () {
-    if (!TX_ID.test(req.txId)) return yield* Effect.fail(finError("JOB_PARAMS_INVALID", "txId: letters, digits, _ and - only", { field: "txId" }));
+    if (!TX_ID.test(req.txId)) return yield* Effect.fail(finError("INVALID_REQUEST", "txId: letters, digits, _ and - only", { field: "txId" }, "name the write with letters, digits, _ and - only"));
     yield* deps.registry.ensure(req.projectId);
     const logged = fromLog(deps, yield* deps.registry.txGet(req.projectId, req.txId), req);
     if (logged !== undefined) return yield* logged;

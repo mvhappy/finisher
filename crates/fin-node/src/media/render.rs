@@ -155,7 +155,9 @@ impl Engine {
     /// under `roots` (the `Roots` JSON, `media/roots.ts` `rootsOf`), after reading the
     /// facts again at `rev`, running the preflight over them and checking them against
     /// `params.factsDigest`. Resolves to `{rev, planSamples, audioPlan, legacy, sizeCap, qualified}` JSON. Rejects
-    /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params'), `REV_UNAVAILABLE`, the
+    /// `JOB_PARAMS_INVALID {field}` (an argument that is not the params': the `media.render` kind's
+    /// own params check, which derives the arguments from the job's params; no RPC request field
+    /// reaches here, #595), `REV_UNAVAILABLE`, the
     /// preflight's first refusal (`EXPORT_TEMPLATE_UNSUPPORTED`, `ORIGINALS_MISSING`,
     /// `ASSET_CHANGED`, `CODEC_UNAVAILABLE`, `CAPTIONS_UNMEASURED`, …), `PLAN_MISMATCH {reason:
     /// hash}` when the facts moved otherwise, `INVALID_RANGE`, `INVALID_TIME`, `INVALID_REQUEST`,
