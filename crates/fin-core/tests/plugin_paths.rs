@@ -495,6 +495,8 @@ fn asset_path_is_the_only_path_in_the_model() {
         ("AssetLocation", "path"),
         ("AssetLocation", "root"),
         ("CaptionSource", "artifact"),
+        // A style's provenance (#316): `preset:<name>` or `@publisher/pack:<name>`, no file.
+        ("CaptionStyle", "origin"),
         ("FontPin", "source"),
         ("Item", "source"),
         ("Mask", "matte"),
@@ -545,6 +547,8 @@ fn asset_add_and_update_are_the_only_ops_writing_a_file_path() {
         ("Item", "source"),
         ("ItemInsert", "source"),
         ("Mask", "matte"),
+        // `style.add`'s provenance of a copied style (#316): a preset or a pack style's name.
+        ("StyleAdd", "origin"),
     ];
     let mut want = pairs(&files);
     want.extend(pairs(&members));

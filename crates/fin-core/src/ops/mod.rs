@@ -5,7 +5,7 @@
 //! `item.split`, `item.move`, `item.slide`, `item.link`, `item.unlink`, `transition.set`,
 //! `transition.remove`, `track.add|remove|move|set`, `timeline.add|set|remove`,
 //! `marker.add|set|remove`, `bin.add|move|remove`, `asset.move|remove|reprobe|update|hash`,
-//! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove`,
+//! `param.set`, `effect.add|remove|move`, `keyframe.set|remove`, `style.add|set|remove|setSafeArea`,
 //! `font.pin|unpin|repin`, `caption.setText|split|merge|setStyle`, `mask.set|remove` (and the
 //! `clip.*` aliases of `item.insert`, `item.trim` and `item.delete`, [`alias`]). Internal ops
 //! exist only as inverses (`item.remove`, `item.restore`, `track.restore`,
@@ -76,6 +76,7 @@ mod skew_probe;
 mod style_add;
 mod style_remove;
 mod style_set;
+mod style_set_safe_area;
 mod timeline_add;
 mod timeline_remove;
 mod timeline_restore;
@@ -121,6 +122,7 @@ pub use mask_set::MaskSet;
 pub use param_set::ParamSet;
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
 pub use skew_probe::SkewProbeOp;
+pub use style_set_safe_area::StyleSetSafeArea;
 pub use timeline_add::TimelineAdd;
 pub use timeline_remove::TimelineRemove;
 pub use timeline_restore::TimelineRestore;

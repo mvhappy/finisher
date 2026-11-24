@@ -931,6 +931,8 @@ fn update_moves_a_pin_in_use() {
         name: "S".into(),
         from: None,
         set: BTreeMap::new(),
+        safe_area: None,
+        origin: None,
     };
     let caption: Op = ItemInsert {
         id: "$cap".into(),

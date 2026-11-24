@@ -174,8 +174,9 @@ pub fn verify(
     edit_lists(&mut open()?, e)?;
     frame_timing(&demux, e)?;
     let mut warnings = Vec::new();
-    let mut reader = FrameReader::open(open()?, &Limits::default(), probe)
-        .map_err(|x| unreadable("decode", &x))?;
+    // The checked demuxer moves into the reader: one sample table, not two (#650).
+    let mut reader =
+        FrameReader::from_demuxer(demux, probe).map_err(|x| unreadable("decode", &x))?;
     if let Some(cancel) = ctl.decoder_cancel() {
         reader.set_cancel(cancel);
     }

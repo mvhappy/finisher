@@ -12,9 +12,9 @@ pub use fin_core::{
     Common, Crop, Curve, DEFAULT_RESOLUTION, DEFAULT_TIMELINE_NAME, DisplaySize, Effect, Fit,
     FontFace, FontFile, FontFormat, FontPin, FontSource, Fonts, FrameBlend, ImageInfo, Interp,
     Item, ItemBody, Keyframe, KindName, LottieInfo, LutInfo, MAX_IMAGE_DIMENSION, Marker, Mask,
-    ParamValue, Project, Resolution, Rotation, SCHEMA_VERSION, SlotSpec, Stroke, Timeline, Track,
-    TrackKind, Transform, Transition, TransitionKind, TransitionKindName, VideoInfo, Word,
-    new_project,
+    ParamValue, Project, Resolution, Rotation, SCHEMA_VERSION, SafeArea, SlotSpec, Stroke,
+    Timeline, Track, TrackKind, Transform, Transition, TransitionKind, TransitionKindName,
+    VideoInfo, Word, new_project,
 };
 // The ops a plugin proposes, with their payload and mode types.
 pub use fin_core::{
@@ -24,8 +24,9 @@ pub use fin_core::{
     ItemDelete, ItemInsert, ItemLink, ItemMove, ItemRemove, ItemRestore, ItemSlide, ItemSlip,
     ItemSplit, ItemTrim, ItemUnlink, KeyframeRemove, KeyframeRestore, KeyframeSet, MarkerAdd,
     MarkerRemove, MarkerSet, MaskRemove, MaskSet, Op, ParamSet, SlideSides, StyleAdd, StyleRemove,
-    StyleSet, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet, TrackAdd, TrackMove,
-    TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet, TrimMode,
+    StyleSet, StyleSetSafeArea, TimelineAdd, TimelineRemove, TimelineRestore, TimelineSet,
+    TrackAdd, TrackMove, TrackRemove, TrackRestore, TrackSet, TransitionRemove, TransitionSet,
+    TrimMode,
 };
 // A caption style's text (`CaptionStyle.text`).
 pub use fin_core::layout::{Align, TextStyle};

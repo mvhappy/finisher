@@ -550,17 +550,30 @@ pub fn binding<I: IntoIterator<Item = (fin_media::jobs::InputName, fin_media::jo
 }
 
 /// Binds library file `f` below `root` in `job` as the host's materialiser does (the catalogue's
-/// `expect` and `hydrate`, which `f` carries), and lists it.
-pub fn bind_library(job: &Job, f: &fin_media::jobs::ProxyLibraryFile, root: &Path) {
+/// `expect` and `hydrate`, which the host's `f` carries), lists it, and answers `f` as a worker's
+/// params carry it: neither `expect` nor `hydrate` (host only, #654).
+pub fn bind_library(
+    job: &Job,
+    f: &fin_media::jobs::ProxyLibraryFile,
+    root: &Path,
+) -> fin_media::jobs::ProxyLibraryFile {
     let b = binding([(
         f.input.clone(),
         fin_media::jobs::Bound::LibraryFile {
             root: root.to_str().unwrap().into(),
-            expect: f.expect.clone(),
+            expect: f
+                .expect
+                .clone()
+                .expect("the host's file carries its expect"),
             hydrate: f.hydrate,
         },
     )]);
     write_inputs(job, None, &b);
+    fin_media::jobs::ProxyLibraryFile {
+        expect: None,
+        hydrate: false,
+        ..f.clone()
+    }
 }
 
 /// Adds `name`, bound as `b`, to the inputs `job` lists and binds.

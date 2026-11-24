@@ -12,6 +12,7 @@ import type { Transport } from "../connections.ts";
 import type { DeviceAccess } from "../net/remote-wiring.ts";
 import type { Pairing } from "./pairing.ts";
 import "./devices.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 
@@ -80,3 +81,6 @@ export function deviceHandlers({ guard, pairing, access, connections }: { readon
     "auth.devices.watch": () => watchDevices(access),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => deviceHandlers({ guard: ctx.guard, pairing: ctx.pairing, access: ctx.deviceAccess, connections: ctx.connections });

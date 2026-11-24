@@ -145,7 +145,20 @@ pub const EDIT_ROWS: &[Row] = &[
     row!("caption.merge", op!("caption.merge"), TX),
     row!("caption.style", op!("caption.setStyle"), TX),
     row!("style.add", op!("style.add"), TX),
-    row!("style.set", op!("style.set"), TX),
+    row!(
+        "style.set",
+        &[
+            RpcUse {
+                method: "tx.commit",
+                matches: &[(OP, Match::Eq("style.set"))]
+            },
+            RpcUse {
+                method: "tx.commit",
+                matches: &[(OP, Match::Eq("style.setSafeArea"))]
+            },
+        ],
+        TX
+    ),
     row!("style.remove", op!("style.remove"), TX),
     row!("fonts.pin", op!("font.pin"), TX),
     row!("fonts.repin", op!("font.repin"), TX),

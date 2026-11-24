@@ -174,7 +174,9 @@ fn library_file(path: &Path) -> ProxyLibraryFile {
         input: fin_media::jobs::InputName::library(LIB).unwrap(),
         root: None,
         rel: serde_json::to_value(RawRel::new(vec![name.as_bytes().to_vec()]).unwrap()).unwrap(),
-        expect: json!({ "size": meta.len(), "mtimeNs": fin_probe::FileMeta::of(&meta).mtime_ns.to_string() }),
+        expect: Some(
+            json!({ "size": meta.len(), "mtimeNs": fin_probe::FileMeta::of(&meta).mtime_ns.to_string() }),
+        ),
         hydrate: false,
     }
 }

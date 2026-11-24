@@ -18,6 +18,7 @@ import type { PluginTables } from "../tables.ts";
 import { withHostCommit } from "./commit-channel.ts";
 import type { PluginHost } from "./processes.ts";
 import { sessionReach } from "./rights.ts";
+import type { HandlerCtx } from "../../handler-ctx.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
@@ -111,3 +112,20 @@ export function serverPluginCommands(d: { readonly serverData: string; readonly 
     }),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => {
+  const commands = commandHandlers({
+    service: ctx.pluginCommands,
+    projects: ctx.registry,
+    chained: () => ctx.chained.current,
+    sessionOf: (p) => ctx.agents.store.get(p.id),
+    authorOf: (p) => ctx.hooks.authorOf?.(p),
+    cursorOf: (a, p, b) => ctx.agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
+    guard: ctx.guard,
+  });
+  return {
+    "plugin.commands": (payload: object, options: object) => commands["plugin.commands"](payload, options),
+    "plugin.command.run": (payload: unknown, options: object) => commands["plugin.command.run"](payload as PluginCommandRunRequest, options),
+  };
+};
