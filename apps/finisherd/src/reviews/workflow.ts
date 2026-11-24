@@ -21,7 +21,7 @@
 // waits for it, so it never opens an item on a root archived under it; once it released the mark,
 // the root's archive sweep may run detached (`sweep.ts`, #367).
 import type { FinError, Principal, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
-import { REVIEW_OPEN_STATES } from "@finisher/contracts";
+import { actsForAgent, REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { CommittedTx, DropManyReport, Generation, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { authorOf } from "../chain/policy.ts";
@@ -391,7 +391,7 @@ export class ReviewWorkflow {
   /** Verdict entries for `item` (Decision 20); never fails. */
   emit(c: Caller, item: ReviewItem, verdict: ReviewVerdictValue, txIds: ReadonlyArray<string>, counts: "accepted" | "rejected" | "none", reason?: string): void {
     const p = c.principal;
-    const session = c.internal !== undefined || p.kind === "agent" || p.kind === "mcp" ? c.meta.actor.session : undefined;
+    const session = c.internal !== undefined || actsForAgent(p) ? c.meta.actor.session : undefined;
     const who = c.internal !== undefined ? policyVerdict(c.internal) : { by: verdictBy(p) };
     const entries = verdictEntries({ item, verdict, ...who, txIds, counts, sessionId: session, reason, now: this.clock() });
     this.verdicts.emit(item.projectId, c.meta.actor, entries);

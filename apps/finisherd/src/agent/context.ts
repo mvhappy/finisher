@@ -13,7 +13,7 @@
 //   and the current run's model and tool calls against their caps. No render minutes (OD10).
 // - Notes are the `note` nodes of 7G Task 7 (`notes.ts`): their count and the newest 5, each text
 //   cut to 200 characters (code points; a note over the node's inline size is read from its blob).
-import { type AgentContextPayload, type AgentContextSuccess, CONTEXT_NEWEST, CONTEXT_NOTE_CHARS, type ContextBudget, type ContextBudgetLine, type FinError, type Principal, type Session } from "@finisher/contracts";
+import { type AgentContextPayload, type AgentContextSuccess, CONTEXT_NEWEST, CONTEXT_NOTE_CHARS, type ContextBudget, type ContextBudgetLine, type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect } from "effect";
 import { attempt, finError } from "../errors.ts";
@@ -121,7 +121,7 @@ function sessionView(deps: ContextDeps, s: Session): Effect.Effect<AgentContextS
 /** `agent.context` for `p`. */
 export function agentContext(deps: ContextDeps, p: Principal, req: AgentContextPayload): Effect.Effect<AgentContextSuccess, FinError> {
   return Effect.suspend((): Effect.Effect<AgentContextSuccess, FinError> => {
-    const s = p.kind === "agent" ? deps.store.get(p.id) : undefined;
+    const s = isAgentSession(p) ? deps.store.get(p.id) : undefined;
     if (s !== undefined && s.projectId !== req.projectId) return Effect.fail(notFound(req.projectId));
     if (req.only === "budget") return Effect.succeed(s === undefined ? {} : { budget: budgetOf(deps, s) });
     if (s !== undefined) return sessionView(deps, s);

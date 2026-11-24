@@ -40,7 +40,7 @@
 //
 // The `auto` merge path does not pass the chain (5E's internal path merges through `mergeReview`
 // directly): its `PreMerge`/`PostMerge` are `review.ts`'s, so a merge fires them once.
-import type { FinError, FinRpcTag, Principal, ReviewItem, Session } from "@finisher/contracts";
+import { type FinError, type FinRpcTag, isAgentSession, isProved, type Principal, type ReviewItem, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { commandsOf } from "../agent/command-of.ts";
 import type { ChainHooks } from "../chain/hooks.ts";
@@ -82,14 +82,14 @@ const text = (payload: unknown, key: string): string | undefined => {
 const opt = <K extends string>(key: K, v: string | undefined) => (v === undefined ? {} : ({ [key]: v } as Record<K, string>));
 
 export function chainHooks(d: ChainHooksDeps): ChainHookPoints {
-  const sessionOf = (p: Principal) => (p.kind === "agent" ? d.sessions.get(p.id) : undefined);
+  const sessionOf = (p: Principal) => (isAgentSession(p) ? d.sessions.get(p.id) : undefined);
 
   /** `(project, mergeId)` of the merges `PostMerge` fired for, oldest first. */
   const merged = new Set<string>();
 
   /** Where a call's hooks run: its project (none: server-scoped) and session; `undefined` for an `anonymous` caller. */
   const atOf = (principal: Principal, payload: unknown, projectIds?: ReadonlyArray<string>, names?: readonly string[]): HookAt | undefined => {
-    if (principal.kind === "anonymous") return undefined;
+    if (!isProved(principal)) return undefined;
     const session = sessionOf(principal);
     const projectId = text(payload, "projectId") ?? session?.projectId ?? projectIds?.[0];
     return { ...(projectId === undefined ? {} : { projectId }), principal, ...(session === undefined ? {} : { session }), ...(names === undefined ? {} : { names }) };

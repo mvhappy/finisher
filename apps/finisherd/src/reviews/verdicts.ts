@@ -6,7 +6,7 @@
 // Review text is content: the only text an entry may carry is `reason`, and only while training
 // is in force (the journal strips it otherwise too). Titles, summaries and comments never go in.
 // Emitting never fails a call: the decision has landed; what the journal refuses is a warning.
-import type { Principal, ReviewItem } from "@finisher/contracts";
+import { actsForAgent, type Principal, type ReviewItem } from "@finisher/contracts";
 import { type Journal, kindVersion } from "@finisher/fin-node";
 
 export const VERDICT_KIND = "review.verdict";
@@ -39,7 +39,7 @@ export interface ReviewVerdictPayload {
  */
 export function verdictBy(p: { readonly kind: Principal["kind"] | "policy" }): ReviewVerdictBy {
   if (p.kind === "policy") return "policy";
-  return p.kind === "agent" || p.kind === "mcp" ? "agent" : "user";
+  return actsForAgent(p) ? "agent" : "user";
 }
 
 export interface VerdictInput {
