@@ -1,9 +1,11 @@
 //! Fix texts in `fin` terms for the edit refusals whose core fix names ops (`item.split`,
 //! `item.unlink`, `compose::overwrite`): what to run next, with the ids from the error's
-//! details (plan 4C Task 23). Other errors keep the core's fix.
+//! details (plan 4C Task 23). Other errors keep the core's fix. A write refused by its
+//! `seenRev` names who changed what ([`seen_conflict`], arch D41).
 
 use fin_core::CoreError;
-use serde_json::Value;
+use fin_core::rebase::reasons::{CHANGED_SINCE_SEEN, MOVED_SINCE_SEEN, SEEN_TOO_OLD};
+use serde_json::{Value, json};
 
 fn s<'v>(d: &'v Value, key: &str) -> &'v str {
     d.get(key).and_then(Value::as_str).unwrap_or("<id>")
@@ -86,6 +88,92 @@ pub fn for_cli(e: CoreError) -> CoreError {
     e.with_fix(fix)
 }
 
+/// A `CONFLICT` of a write judged from its `seenRev` (arch D41, #303; plan Task 8 point 4): the
+/// fix names the author of the first conflict's record and says to read the branch, and
+/// `details.lines` has a line per conflict naming a record: its op, the record's rev and author,
+/// and each change of it that met the write. Any other error unchanged. No retry is made: the
+/// author has to look.
+pub fn seen_conflict(mut e: CoreError) -> CoreError {
+    let reason = e
+        .details
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if e.code != "CONFLICT"
+        || ![CHANGED_SINCE_SEEN, MOVED_SINCE_SEEN, SEEN_TOO_OLD].contains(&reason)
+    {
+        return e;
+    }
+    let conflicts = e.details["conflicts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let who = conflicts
+        .first()
+        .and_then(|c| c.pointer("/details/since/author"))
+        .and_then(Value::as_str)
+        .unwrap_or("another author");
+    let fix = match reason {
+        CHANGED_SINCE_SEEN => format!(
+            "{who} changed it since you last read the branch (details.lines); read the branch \
+             (fin view) and send the edit again"
+        ),
+        MOVED_SINCE_SEEN => format!(
+            "{who} moved what it names since you last read the branch (details.lines); read the \
+             branch (fin view) and send the edit again"
+        ),
+        _ => "the branch was read too long ago: read the branch again (fin view)".to_string(),
+    };
+    let lines: Vec<String> = conflicts.iter().filter_map(conflict_line).collect();
+    if !lines.is_empty() {
+        e.details["lines"] = json!(lines);
+    }
+    e.with_fix(fix)
+}
+
+/// `op 0: rev 6 by agent:editor:s2 (fin log 01tx6): updated item c1 (end)`.
+fn conflict_line(c: &Value) -> Option<String> {
+    let since = c.pointer("/details/since")?;
+    let mut what: Vec<String> = (since["changes"].as_array().into_iter().flatten())
+        .map(|ch| {
+            let mut w = format!("{} {} {}", s(ch, "change"), s(ch, "kind"), s(ch, "id"));
+            if let Some(more) = ch
+                .get("edge")
+                .or_else(|| ch.get("path"))
+                .and_then(Value::as_str)
+            {
+                w.push_str(&format!(" ({more})"));
+            }
+            w
+        })
+        .collect();
+    what.extend(
+        (since["shifts"].as_array().into_iter().flatten()).map(|sh| {
+            format!(
+                "shifted track {} from {} by {}",
+                s(sh, "track"),
+                s(sh, "from"),
+                s(sh, "by")
+            )
+        }),
+    );
+    let what = if what.is_empty() {
+        "committed".to_string()
+    } else {
+        what.join(", ")
+    };
+    let log = c["againstTx"]
+        .as_str()
+        .map(|t| format!(" (fin log {t})"))
+        .unwrap_or_default();
+    Some(format!(
+        "op {}: rev {} by {}{log}: {what}",
+        c["opIndex"],
+        since["rev"],
+        since["author"].as_str().unwrap_or("?")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +240,44 @@ mod tests {
         }
         let other = CoreError::new("CLIP_OVERLAP", "x").with_fix("core fix");
         assert_eq!(for_cli(other).fix.as_deref(), Some("core fix"));
+    }
+
+    #[test]
+    fn a_seen_refusal_names_the_author_the_rev_and_each_change() {
+        let since = json!({ "rev": 6, "author": "agent:editor:s2",
+            "changes": [{ "kind": "item", "id": "c1", "change": "updated", "op": 0, "edge": "end" }],
+            "shifts": [{ "track": "t1", "from": "4", "by": "-1", "op": 0 }] });
+        let conflict = |reason: &str| {
+            json!({ "txId": "01me", "opIndex": 0, "reason": reason,
+            "againstTx": "01tx6", "fix": "core", "details": { "since": since } })
+        };
+        for (reason, says) in [
+            ("CHANGED_SINCE_SEEN", "agent:editor:s2 changed it"),
+            ("MOVED_SINCE_SEEN", "agent:editor:s2 moved what it names"),
+        ] {
+            let e = CoreError::new("CONFLICT", "x")
+                .with_details(json!({ "reason": reason, "conflicts": [conflict(reason)] }))
+                .with_fix("core");
+            let e = seen_conflict(e);
+            let fix = e.fix.unwrap();
+            assert!(fix.contains(says) && fix.contains("fin view"), "{fix}");
+            assert_eq!(
+                e.details["lines"],
+                json!([
+                    "op 0: rev 6 by agent:editor:s2 (fin log 01tx6): updated item c1 (end), \
+                        shifted track t1 from 4 by -1"
+                ])
+            );
+        }
+        let old = CoreError::new("CONFLICT", "x").with_details(json!({ "reason": "SEEN_TOO_OLD",
+            "conflicts": [{ "txId": "01me", "opIndex": 0, "reason": "SEEN_TOO_OLD" }] }));
+        let old = seen_conflict(old);
+        assert!(old.fix.unwrap().contains("fin view"));
+        assert!(old.details.get("lines").is_none());
+        // A rebase's own conflict keeps the core's fix.
+        let other = CoreError::new("CONFLICT", "x")
+            .with_details(json!({ "reason": "SAME_EDGE", "conflicts": [] }))
+            .with_fix("core");
+        assert_eq!(seen_conflict(other).fix.as_deref(), Some("core"));
     }
 }

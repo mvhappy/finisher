@@ -373,14 +373,22 @@ fn answer(v: Value, name: &str) -> Result<Value, CoreError> {
         return Ok(v);
     };
     if result.outcome == CommandOutcome::Conflict {
-        return Err(CoreError::new(
+        // The store's `CONFLICT` details (a refusal by `seenRev` names who changed what, D41).
+        let mut details = result
+            .details
+            .clone()
+            .filter(Value::is_object)
+            .unwrap_or(json!({}));
+        details["name"] = json!(name);
+        (details["rev"], details["ops"]) = (json!(result.rev), json!(result.ops));
+        let e = CoreError::new(
             "CONFLICT",
-            format!(
-                "{name}'s change conflicts with a commit made while it ran: nothing was committed"
-            ),
-        )
-        .with_details(json!({ "name": name, "rev": result.rev, "ops": result.ops }))
-        .with_fix("run the command again: it starts from the branch's head"));
+            format!("{name}'s change conflicts with a commit made since: nothing was committed"),
+        );
+        let e = e.with_details(details);
+        return Err(super::fixes::seen_conflict(e.with_fix(
+            "run the command again: it starts from the branch's head",
+        )));
     }
     Ok(serde_json::to_value(result).unwrap_or(v))
 }
@@ -416,6 +424,7 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
         timeline: None,
     };
     let branch = target_branch(backend, &globals)?;
+    let seen_rev = crate::seen::write::for_plugin(backend, &branch)?;
     loop {
         let info = list.commands.iter().find(|c| c.name == name);
         let writes = info.is_none_or(|c| c.writes);
@@ -426,7 +435,7 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
             name: name.clone(),
             args: args.clone(),
             dry_run: inv.dry_run.then_some(true),
-            seen_rev: None,
+            seen_rev,
         };
         let payload = serde_json::to_value(&req)
             .map_err(|e| internal(format!("cannot encode the run: {e}"), json!({})))?;
