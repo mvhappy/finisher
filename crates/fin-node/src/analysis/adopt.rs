@@ -237,15 +237,16 @@ enum Verdict {
 }
 
 /// A `checked_open` of a pair's file: a missing file, or one the cache never makes (a link at
-/// a segment, not a regular file, hard-linked, over the cap, changed while opened), is
-/// [`Verdict::Invalid`] and is deleted without following a link; any other refusal (`io`,
-/// `busy`: permissions, `EMFILE`, `EIO`) is [`Verdict::Unreadable`].
+/// a segment, not a regular file, hard-linked, over the cap), is [`Verdict::Invalid`] and is
+/// deleted without following a link; any other refusal (`io`, `busy`: permissions, `EMFILE`,
+/// `EIO`; `changed`: replaced while opened, as a restore running beside the open does) is
+/// [`Verdict::Unreadable`].
 fn opened(open: Result<std::fs::File, CoreError>) -> Result<std::fs::File, Verdict> {
     open.map_err(|e| {
         let reason = e.details["reason"].as_str().unwrap_or("");
         if matches!(
             reason,
-            "missing" | "link" | "notRegular" | "hardLinked" | "overCap" | "truncated" | "changed"
+            "missing" | "link" | "notRegular" | "hardLinked" | "overCap"
         ) {
             return Verdict::Invalid;
         }
