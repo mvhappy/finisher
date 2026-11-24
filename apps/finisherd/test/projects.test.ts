@@ -1,5 +1,5 @@
 // In-process ProjectRegistry tests (fin-node `test-hooks` build via vitest.config.ts).
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -295,6 +295,35 @@ describe("ProjectRegistry", () => {
     const r2 = await registry();
     const failed = await failure(r2.rootOf(projectId));
     expect(failed.code).toBe("IO_ERROR");
+  });
+
+  // #626: the root recorded is the folder the engine opened. A copy of the project (same id,
+  // another folder) swapped in after the engine opened the original, before the root is taken,
+  // fails the open (nothing registered, no root); the next open trusts the folder there now.
+  test("a project folder replaced while it opens fails the open and records no root", async () => {
+    const dir = join(tmp, "p");
+    const engine = await Engine.create(join(tmp, "sd"), dir, "Demo", "30");
+    const projectId = engine.projectId;
+    await engine.close();
+    const copy = join(tmp, "copy");
+    cpSync(dir, copy, { recursive: true });
+    const copyIno = statSync(copy, { bigint: true }).ino;
+    let swaps = 0;
+    const r = await registry({
+      openedForTest: async (d) => {
+        if (d !== dir || swaps++ > 0) return;
+        renameSync(dir, join(tmp, "original"));
+        renameSync(copy, dir);
+      },
+    });
+    const failed = await failure(r.open(dir));
+    expect(failed).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
+    expect(r.isOpen(projectId)).toBe(false);
+    expect(r.engineOf(projectId)).toBeUndefined();
+    // Opened again, the folder at the path now (the copy) is the root, as the engine opened it.
+    expect((await run(r.open(dir))).projectId).toBe(projectId);
+    const root = await run(r.rootOf(projectId));
+    expect(root).toMatchObject({ real: realpathSync(dir), ino: copyIno });
   });
 
   test("an engine that finishes opening after shutdown started is closed, not registered", async () => {
