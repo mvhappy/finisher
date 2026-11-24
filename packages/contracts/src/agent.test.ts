@@ -20,6 +20,7 @@ import {
   WATCH_ITEM_TYPES,
   WatchItem,
 } from "./agent.ts";
+import { AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, ListedRule } from "./rules.ts";
 import { AgentSavedPromptRunPayload, SavedPrompt } from "./saved-prompts.ts";
 import { ProviderKey } from "./agent-admin.ts";
 import { defaultScopes, PrincipalKind } from "./auth.ts";
@@ -164,6 +165,7 @@ const AGENT_RPCS = [
   "agent.rules.list",
   "agent.rules.add",
   "agent.rules.remove",
+  "agent.rules.localize",
   "agent.project.trust",
   "agent.savedPrompt.list",
   "agent.savedPrompt.run",
@@ -252,6 +254,7 @@ const TABLE: Record<AgentTag, { scopes: string[]; only?: RuleWho; kinds?: string
   "agent.rules.list": { scopes: ["agent.read"] },
   "agent.rules.add": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
   "agent.rules.remove": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
+  "agent.rules.localize": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
   "agent.project.trust": { scopes: ["agent.admin"], only: "people", kinds: ["console", "device"], confirmed: true },
   // Saved prompts (7B Task 10): anyone reads the list; a run is a person's (`SESSION_DRIVERS`).
   "agent.savedPrompt.list": { scopes: ["agent.read"] },
@@ -374,5 +377,32 @@ describe("saved prompts (7B Task 10)", () => {
     expect(run({ projectId: "p", name: "make-shorts", params: { count: 5, tone: "calm" } })._tag).toBe("Success");
     expect(run({ projectId: "p", name: "make-shorts", params: { count: 1.5 } })._tag).toBe("Failure");
     expect(run({ name: "make-shorts" })._tag).toBe("Failure");
+  });
+});
+
+describe("host-path rules and agent.rules.localize (#672)", () => {
+  const rule = { id: "r1", effect: "allow", command: "tool:Read(/data/a.txt)", layer: "project", source: "finisher.rules.json", createdAt: 0, applies: true };
+  it("a listed rule may flag a host path as own or foreign, nothing else", () => {
+    const decode = Schema.decodeUnknownExit(ListedRule);
+    for (const hostPath of ["own", "foreign"]) expect(decode({ ...rule, hostPath })._tag, hostPath).toBe("Success");
+    expect(decode(rule)._tag).toBe("Success");
+    expect(decode({ ...rule, hostPath: "mine" })._tag).toBe("Failure");
+    expect(Schema.decodeUnknownExit(AgentRulesListSuccess)({ rules: [{ ...rule, hostPath: "foreign" }] })._tag).toBe("Success");
+  });
+  it("a localize names its project, may be a dry run, and answers what moved, what stays foreign and the file's hash", () => {
+    const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
+    expect(payload({ projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", dryRun: true })._tag).toBe("Success");
+    for (const bad of [{}, { projectId: "p", dryRun: "yes" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
+    const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
+    expect(success({ moved: [{ ...rule, hostPath: "own" }], foreign: [], rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
+    expect(success({ moved: [], foreign: [], rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ moved: [], foreign: [], rulesHash: "abc" })._tag).toBe("Failure");
+  });
+  it("a localize is confirmed, except a dry run (it changes nothing)", () => {
+    expect(needsConfirmation("agent.rules.localize", { projectId: "p" })).toBe(true);
+    expect(needsConfirmation("agent.rules.localize", { projectId: "p", dryRun: false })).toBe(true);
+    expect(needsConfirmation("agent.rules.localize", { projectId: "p", dryRun: true })).toBe(false);
+    expect(requiredScopes("agent.rules.localize", { projectId: "p", dryRun: true })).toEqual(["agent.admin"]);
   });
 });

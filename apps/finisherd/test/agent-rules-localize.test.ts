@@ -1,0 +1,308 @@
+// Host-path rules in the shared rules file (owner decision 2026-11-24, #672): `agent.rules.list`
+// flags a host-absolute path rule of `finisher.rules.json` `own` (a `remember` on this server wrote
+// it: its record proves it) or `foreign`; `agent.rules.localize` (a person's, confirmed unless a
+// dry run) moves this server's own ones to the project's `local` layer, with their proof, in one
+// rewrite of the file, refreshing a trust that covered the file as it was. Foreign ones stay.
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ListedRule, Principal } from "@finisher/contracts";
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { ruleLine } from "../src/agent/console-rules.ts";
+import { RuleStore } from "../src/agent/rule-store.ts";
+import { LayeredRules, NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
+import { rulesHandlers } from "../src/agent/rules-rpc.ts";
+import { AgentStore } from "../src/agent/store.ts";
+import { hashOf, RULES_FILE } from "../src/agent/trust.ts";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { runConsole } from "../src/console/main.ts";
+import type { Prompt } from "../src/console/prompt.ts";
+import { AgentServer, code, open } from "./support/agent-server.ts";
+import { addAsset, commit, confirmed, ok, tx } from "./support/ndjson-client.ts";
+import { person } from "./support/person.ts";
+
+const P = "P1";
+const OWNER: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
+type Entry = { id: string; effect: string; command: string; where?: unknown; note?: string };
+type Localized = { moved: ListedRule[]; foreign: ListedRule[]; rulesHash: string };
+
+describe("localize over a real control.db", () => {
+  let dir: string;
+  let proj: string;
+  let control: ControlStore;
+  let ruleStore: RuleStore;
+  let audits: Array<{ kind: string; details: Record<string, string> }>;
+  let handlers: ReturnType<typeof rulesHandlers>;
+  const clock = manualClock(1_794_571_200_000);
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "rules-localize-"));
+    proj = join(dir, "proj");
+    mkdirSync(proj);
+    control = openControlStore(dir, { serverId: "sid", checkpoint: false });
+    const store = new AgentStore(control, dir, clock, systemIds(clock));
+    ruleStore = new RuleStore(control.db);
+    audits = [];
+    const dirOf = (id: string) => (id === P ? proj : undefined);
+    handlers = rulesHandlers({
+      guard: (_tag, self) => self,
+      store,
+      rules: new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf }),
+      ruleStore,
+      audit: { append: (e: { kind: string; details: Record<string, string> }) => void audits.push(e) } as never,
+      clock,
+      roles: new Map(),
+      dirOf,
+      principalOf: () => OWNER,
+    });
+  });
+  afterEach(async () => {
+    await control.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const file = () => join(proj, RULES_FILE);
+  /** The file as `remember` writes it (two-space JSON and a newline), with `extra` top-level keys. */
+  const write = (rules: Entry[], extra: Record<string, unknown> = {}) => writeFileSync(file(), `${JSON.stringify({ ...extra, rules }, null, 2)}\n`);
+  const bytes = () => readFileSync(file());
+  /** A rule a `remember` on this server wrote into the file: its record. */
+  const recorded = (e: Entry, approvalId = `A-${e.id}`) => ruleStore.remembered({ ruleId: e.id, layer: "project", projectId: P, effect: "allow", command: e.command, approvalId, createdAt: 1 });
+  const trustNow = () => ruleStore.trust(P, hashOf(bytes()), "console:owner", 1);
+  const list = () => Effect.runSync(handlers["agent.rules.list"]({ projectId: P }, {})) as { rules: ListedRule[]; rulesHash?: string };
+  const localize = (dryRun?: boolean) => Effect.runSync(handlers["agent.rules.localize"]({ projectId: P, ...(dryRun === undefined ? {} : { dryRun }) }, {})) as Localized;
+
+  const own: Entry = { id: "own1", effect: "allow", command: "tool:Read(/data/notes.md)" };
+  const ownWin: Entry = { id: "own2", effect: "allow", command: "tool:Write(C:/Users/me/a.txt)" };
+  const ownUnc: Entry = { id: "own3", effect: "allow", command: "tool:Read(//host/share/a.txt)" };
+  const foreignAllow: Entry = { id: "far1", effect: "allow", command: "tool:Read(/home/other/x.md)" };
+  const ownDeny: Entry = { id: "den1", effect: "deny", command: "tool:Read(/etc/shadow)" };
+  const relative: Entry = { id: "rel1", effect: "allow", command: "tool:Read(a.txt)", note: "kept as written" };
+  const plain: Entry = { id: "ask1", effect: "ask", command: "checkpoint" };
+
+  test("the listing flags host-path rules of the file own (recorded) or foreign (no record: another machine's, or a deny)", () => {
+    write([own, ownWin, ownUnc, foreignAllow, ownDeny, relative, plain]);
+    for (const e of [own, ownWin, ownUnc, relative]) recorded(e);
+    const flags = (rs: ListedRule[]) => Object.fromEntries(rs.filter((r) => r.layer === "project").map((r) => [r.id, r.hostPath]));
+    const want = { own1: "own", own2: "own", own3: "own", far1: "foreign", den1: "foreign", rel1: undefined, ask1: undefined };
+    // Untrusted (ignored rules) and trusted alike.
+    expect(flags(list().rules)).toEqual(want);
+    trustNow();
+    expect(flags(list().rules)).toEqual(want);
+    // Local rules are never flagged (they never leave the server).
+    ruleStore.add({ id: "loc1", effect: "allow", command: "tool:Read(/data/x)", projectId: P, source: "agent.rules.add", createdAt: 1 });
+    expect(list().rules.find((r) => r.id === "loc1")!.hostPath).toBeUndefined();
+  });
+
+  test("a dry run changes nothing and answers what it would do", () => {
+    write([own, foreignAllow, plain]);
+    recorded(own);
+    trustNow();
+    const before = bytes();
+    const r = localize(true);
+    expect(r.moved.map((m) => [m.id, m.layer, m.hostPath])).toEqual([["own1", "project", "own"]]);
+    expect(r.foreign.map((m) => [m.id, m.hostPath])).toEqual([["far1", "foreign"]]);
+    expect(r.rulesHash).toBe(hashOf(before));
+    expect(bytes().equals(before)).toBe(true);
+    expect(ruleStore.all()).toEqual([]);
+    expect(ruleStore.trustOf(P)!.rulesHash).toBe(hashOf(before));
+    expect(ruleStore.proves({ id: "own1", effect: "allow", command: own.command, layer: "project", source: RULES_FILE, createdAt: 0 }, P)).toBe(true);
+    expect(audits).toEqual([]);
+  });
+
+  test("own rules move to the project's local layer with their proof, still lift, and list as local and remembered; other rules' bytes are kept", () => {
+    write([relative, own, plain, ownWin, foreignAllow, ownUnc, ownDeny], { version: 1, comment: "team rules" });
+    for (const e of [own, ownWin, ownUnc]) recorded(e);
+    // A local ask of the project: the file's remembered allow lifts it while the file is trusted.
+    ruleStore.add({ id: "ask-local", effect: "ask", command: "tool:Read(/data/notes.md)", projectId: P, source: "agent.rules.add", createdAt: 1 });
+    trustNow();
+    const decide = () => {
+      const layered = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj }).layers({ projectIds: [P] });
+      return new RuleSet(layered.rules, layered.lifts).decide([own.command], undefined, NOTHING_RESOLVED).effect;
+    };
+    expect(decide()).toBe("allow");
+    const r = localize();
+    expect(r.moved.map((m) => m.id)).toEqual(["own1", "own2", "own3"]);
+    expect(r.foreign.map((m) => m.id)).toEqual(["far1", "den1"]);
+    // The file keeps everything else as written: its other keys, its other rules (and their unknown keys), in order.
+    const kept = `${JSON.stringify({ version: 1, comment: "team rules", rules: [relative, plain, foreignAllow, ownDeny] }, null, 2)}\n`;
+    expect(bytes().toString("utf8")).toBe(kept);
+    expect(r.rulesHash).toBe(hashOf(bytes()));
+    // Each moved rule is a local rule of the project, proven, lifting as before.
+    const local = ruleStore.all().filter((x) => x.id !== "ask-local");
+    expect(local.map((x) => [x.command, x.effect, x.projectId, x.sessionId, x.source])).toEqual([
+      [own.command, "allow", P, undefined, "approval:A-own1"],
+      [ownWin.command, "allow", P, undefined, "approval:A-own2"],
+      [ownUnc.command, "allow", P, undefined, "approval:A-own3"],
+    ]);
+    for (const x of local) expect(ruleStore.proves(x, undefined), x.command).toBe(true);
+    expect(decide()).toBe("allow");
+    const listed = list().rules;
+    for (const x of local) expect(listed.find((l) => l.id === x.id), x.command).toMatchObject({ layer: "local", remembered: true, applies: true });
+    expect(listed.filter((l) => l.layer === "project").map((l) => l.id)).toEqual(["rel1", "ask1", "far1", "den1"]);
+    // The project records are gone: the file no longer holds the rules.
+    expect(ruleStore.proves({ id: "own1", effect: "allow", command: own.command, layer: "project", source: RULES_FILE, createdAt: 0 }, P)).toBe(false);
+    // Audited: each add, each removal, and the trust moved to the new hash.
+    const kinds = audits.map((a) => a.kind);
+    expect(kinds.filter((k) => k === "agent.rule.add")).toHaveLength(3);
+    expect(kinds.filter((k) => k === "agent.rule.remove")).toHaveLength(3);
+    expect(audits.find((a) => a.kind === "agent.project.trust")!.details).toMatchObject({ rpc: "agent.rules.localize", projectId: P, rulesHash: r.rulesHash });
+    expect(audits.find((a) => a.kind === "agent.rule.remove")!.details).toMatchObject({ rpc: "agent.rules.localize", ruleId: "own1", layer: "project", projectId: P });
+    expect(JSON.stringify(audits)).not.toContain("/data/notes.md");
+  });
+
+  test("a trust that covered the old file moves to the new one; another trust, or none, is left alone", () => {
+    write([own, plain]);
+    recorded(own);
+    trustNow();
+    expect(ruleStore.trustOf(P)!.rulesHash).toBe(localize().rulesHash);
+    // A trust of some other version of the file is not refreshed.
+    write([own, plain]);
+    recorded(own, "A-again");
+    ruleStore.trust(P, `sha256:${"1".repeat(64)}`, "console:owner", 1);
+    const r = localize();
+    expect(ruleStore.trustOf(P)!.rulesHash).toBe(`sha256:${"1".repeat(64)}`);
+    expect(r.moved).toHaveLength(1);
+    expect(audits.filter((a) => a.kind === "agent.project.trust")).toHaveLength(1);
+  });
+
+  test("an untrusted project's own rules move too; nothing is trusted by it", () => {
+    write([own]);
+    recorded(own);
+    const r = localize();
+    expect(r.moved).toHaveLength(1);
+    expect(ruleStore.trustOf(P)).toBeUndefined();
+    expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [] });
+  });
+
+  test("foreign rules are reported and never touched; a second run is a no-op", () => {
+    write([foreignAllow, own, ownDeny]);
+    recorded(own);
+    trustNow();
+    localize();
+    const after = bytes();
+    const rules = ruleStore.all();
+    const n = audits.length;
+    const again = localize();
+    expect(again.moved).toEqual([]);
+    expect(again.foreign.map((f) => f.id)).toEqual(["far1", "den1"]);
+    expect(again.rulesHash).toBe(hashOf(after));
+    expect(bytes().equals(after)).toBe(true);
+    expect(ruleStore.all()).toEqual(rules);
+    expect(audits).toHaveLength(n);
+  });
+
+  test("a rule with a where, or one whose record names another command, is foreign", () => {
+    const withWhere = { ...own, id: "w1", where: { mode: "draft" } };
+    const edited = { ...own, id: "e1", command: "tool:Read(/data/other.md)" };
+    write([withWhere, edited]);
+    recorded({ ...withWhere });
+    recorded({ ...edited, command: own.command });
+    const r = localize(true);
+    expect(r.moved).toEqual([]);
+    expect(r.foreign.map((f) => f.id)).toEqual(["w1", "e1"]);
+  });
+
+  test("a failed file write changes nothing: the local rules, the records and the trust roll back", () => {
+    write([own, plain]);
+    recorded(own);
+    trustNow();
+    const before = bytes();
+    const trust = ruleStore.trustOf(P);
+    // A read-only folder: the temporary file beside the rules file cannot be made, so the write fails.
+    chmodSync(proj, 0o500);
+    try {
+      expect(() => localize()).toThrow();
+    } finally {
+      chmodSync(proj, 0o700);
+    }
+    expect(bytes().equals(before)).toBe(true);
+    expect(ruleStore.all()).toEqual([]);
+    expect(ruleStore.trustOf(P)).toEqual(trust);
+    expect(ruleStore.proves({ id: "own1", effect: "allow", command: own.command, layer: "project", source: RULES_FILE, createdAt: 0 }, P)).toBe(true);
+    expect(audits).toEqual([]);
+  });
+
+  test("no file is nothing to do; a file that is not rules is refused; an unknown project is PROJECT_NOT_FOUND", () => {
+    expect(localize()).toEqual({ moved: [], foreign: [], rulesHash: "none" });
+    writeFileSync(file(), "{ not json");
+    expect(() => localize()).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "invalidRules" }) }));
+    expect(() => Effect.runSync(handlers["agent.rules.localize"]({ projectId: "nope" }, {}))).toThrow();
+  });
+
+  test("the console line marks own and foreign host paths", () => {
+    const base: ListedRule = { id: "r", effect: "allow", command: "tool:Read(/a)", layer: "project", source: RULES_FILE, createdAt: 0, applies: true };
+    expect(ruleLine({ ...base, hostPath: "own" })).toContain("[host path: this server's, agent rules localize moves it]");
+    expect(ruleLine({ ...base, hostPath: "foreign" })).toContain("[host path: not this server's]");
+    expect(ruleLine(base)).not.toContain("host path");
+  });
+});
+
+describe("over a running server", () => {
+  let tmp: string;
+  let server: AgentServer;
+  let n = 0;
+  const id = () => `01L${String(++n).padStart(23, "0")}`;
+  beforeEach(() => {
+    tmp = mkdtempSync(join(tmpdir(), "finisherd-localize-"));
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    server = new AgentServer(serverData);
+  });
+  afterEach(async () => {
+    await server.stop();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const NOT_A_TERMINAL: Prompt = { isInteractive: () => false, show: () => undefined, ask: async () => "" };
+  async function run(argv: string[], prompt: Prompt = NOT_A_TERMINAL) {
+    let out = "";
+    let err = "";
+    const exit = await runConsole([...argv, "--server-data", server.serverData], { prompt, output: { out: (t) => void (out += `${t}\n`), err: (t) => void (err += `${t}\n`) } });
+    return { exit, out, err };
+  }
+
+  test("people only, confirmed unless a dry run; the console's localize lists, asks, and moves", async () => {
+    await server.start();
+    const local = await server.local();
+    const dir = join(tmp, "P");
+    const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir, name: "P", rate: "30" })).projectId;
+    ok(await commit(local, projectId, tx(id(), 0, [addAsset()])));
+    const opened = await open(server.core, local, projectId);
+    const a = await server.agent(opened.credentialPath);
+    const owner = await server.console();
+    const command = "tool:Read(/data/notes.md)";
+    writeFileSync(join(dir, RULES_FILE), `${JSON.stringify({ rules: [{ id: "own1", effect: "allow", command }, { id: "far1", effect: "deny", command: "tool:Read(/x/y)" }] }, null, 2)}\n`);
+    server.agents.ruleStore.remembered({ ruleId: "own1", layer: "project", projectId, effect: "allow", command, approvalId: "A1", createdAt: 1 });
+    // An agent, and `fin` (local), cannot call it, not even as a dry run.
+    for (const c of [a, local]) {
+      const e = await c.call("agent.rules.localize", { projectId, dryRun: true });
+      expect(e.ok ? undefined : [e.error.code, (e.error.details as { reason?: string }).reason]).toEqual(["SCOPE_DENIED", "principalKind"]);
+    }
+    // A person's: without the code it is refused, a dry run needs none.
+    expect(code(await owner.call("agent.rules.localize", { projectId }))).toBe("CONFIRMATION_REQUIRED");
+    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).moved.map((m) => m.id)).toEqual(["own1"]);
+    // The console: ls shows the flags; a dry run runs anywhere; the move needs a terminal and the project id typed back.
+    const ls = await run(["agent", "rules", "ls", "--project", projectId]);
+    expect(ls.out).toContain("own1  project  allow tool:Read(/data/notes.md)");
+    expect(ls.out).toContain("[host path: this server's");
+    const dry = await run(["agent", "rules", "localize", dir, "--dry-run"]);
+    expect(dry.exit).toBe(0);
+    expect(dry.out).toContain("Would move 1 rule");
+    expect(dry.out).toContain("far1");
+    expect((await run(["agent", "rules", "localize", projectId])).exit).toBe(7);
+    const p = person();
+    const moved = await run(["agent", "rules", "localize", projectId], p);
+    expect(moved.exit).toBe(0);
+    expect(moved.out).toContain("Moved 1 rule");
+    expect(p.asked).toEqual(["Type the project id's first 8 characters to confirm: "]);
+    const after = ok<{ rules: ListedRule[] }>(await owner.call("agent.rules.list", { projectId })).rules;
+    expect(after.find((r) => r.command === command)).toMatchObject({ layer: "local", projectId, remembered: true });
+    expect(after.filter((r) => r.layer === "project").map((r) => r.id)).toEqual(["far1"]);
+    // Nothing left to move: the console says so and asks nothing.
+    const none = await run(["agent", "rules", "localize", projectId], person());
+    expect(none.out).toContain("Nothing to move");
+    expect(ok<Localized>(await confirmed(owner, "agent.rules.localize", { projectId })).moved).toEqual([]);
+  });
+});
