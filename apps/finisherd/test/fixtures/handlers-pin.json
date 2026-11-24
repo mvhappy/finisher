@@ -187,5 +187,6 @@
   "tx.commit": "UNAUTHENTICATED:unproved",
   "tx.get": "UNAUTHENTICATED:unproved",
   "workspace.gc": "UNAUTHENTICATED:unproved",
-  "workspace.list": "UNAUTHENTICATED:unproved"
+  "workspace.list": "UNAUTHENTICATED:unproved",
+  "workspace.watch": "UNAUTHENTICATED:unproved"
 }

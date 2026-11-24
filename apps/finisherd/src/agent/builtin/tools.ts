@@ -173,7 +173,7 @@ async function runOne(deps: BuiltinToolsDeps, call: ToolCall, signal: AbortSigna
     );
   }
   if ((WORKSPACE_TOOLS as ReadonlyArray<string>).includes(call.tool)) {
-    return workspaceTool(call.tool as WorkspaceToolName, call.input, call.cwd);
+    return workspaceTool(call.tool as WorkspaceToolName, call.input, call.cwd, call.opened === undefined ? {} : { opened: call.opened });
   }
   throw finError("USAGE", `no tool named ${call.tool}`, { tool: call.tool, tools: [...TOOL_NAMES] });
 }

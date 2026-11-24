@@ -40,46 +40,12 @@ export interface RpcRule {
   readonly allProjects?: (payload: never) => boolean;
 }
 
-const PROJECT: ReadonlyArray<ResolverName> = ["project"];
-
 /**
  * Every RPC's rule (spec §4.5 and §4.8); the mapped type makes a missing RPC a type error and
  * types each escalation by its RPC's payload; `scopes.test.ts` compares the keys with `FinRpcs`
  * and the writers with `WRITE_RPCS`.
  */
 export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
-  // Plugins and registries (sub-project 8A Decision 29). Reads and refreshes are open to any
-  // principal with `plugin.read` (a refresh by a non-human installs nothing); the registries
-  // themselves are the owner's (`plugin.admin` is human-only).
-  "registry.list": { scopes: ["plugin.read"] },
-  "registry.status": { scopes: ["plugin.read"] },
-  "registry.add": { scopes: ["plugin.admin"], resolve: ["registryPaths"] },
-  "registry.remove": { scopes: ["plugin.admin"] },
-  "registry.forget": { scopes: ["plugin.admin"] },
-  "registry.refresh": { scopes: ["plugin.read"] },
-  "plugin.list": { scopes: ["plugin.read"] },
-  "plugin.search": { scopes: ["plugin.read"] },
-  "plugin.info": { scopes: ["plugin.read"] },
-  "plugin.content.get": { scopes: ["plugin.read"] },
-  // The lifecycle (9b): anyone with `plugin.read` may plan (nothing runs, and only a person's
-  // plan installs); a downgrade is a person's choice. Installing, updating and removing are the
-  // owner's (`plugin.install`), enabling and disabling too (`plugin.admin`). A suggestion is
-  // about a project the caller reads.
-  "plugin.plan": { scopes: ["plugin.read"], escalate: (p) => (p.allowDowngrade === true ? ["plugin.install"] : []) },
-  // Giving up a plan is its maker's (the handler checks who made it); nothing else changes.
-  "plugin.discard": { scopes: ["plugin.read"] },
-  "plugin.install": { scopes: ["plugin.install"] },
-  "plugin.remove": { scopes: ["plugin.install"] },
-  "plugin.enable": { scopes: ["plugin.admin"] },
-  "plugin.disable": { scopes: ["plugin.admin"] },
-  "plugin.suggest": { scopes: ["plugin.suggest", "project.read"], resolve: PROJECT },
-  // Plugin commands (8B Task 9): a run reads the project, and a command that writes needs
-  // `project.write` too. Its commit goes through `tx.commit`'s own rule as the live invoker
-  // (branch limits, author, guard), so the run itself names no `writes`. Listing is what the
-  // caller can run, filtered to it, so it needs what a run needs, `project.read` (Task 10:
-  // agent sessions hold no `plugin.read`, and `fin @<id> <command>` maps its line by the list).
-  "plugin.commands": { scopes: ["project.read"] },
-  "plugin.command.run": { branchDefault: "main", scopes: ["project.read"], resolve: ["project", "branch", "pluginCommand"], escalate: (_, facts) => (facts.commandWrites === true ? ["project.write"] : []) },
   // The contract's feature modules' rules (`rpc/<feature>.ts`, #230).
   ...FEATURE_RULES,
 };

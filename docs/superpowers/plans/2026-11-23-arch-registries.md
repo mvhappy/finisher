@@ -282,7 +282,7 @@ The pin is deleted in this PR's last commit. Task 4's PRs each carry their own, 
 | 4b | `project`, `snapshot`, `tx`, `ops`, `patches`, `asset`, `fonts` | A1 schema 9 (`arch-d40-schema9`) if it adds or changes an `asset.*` or `project.*` RPC; `2026-11-23-arch-client-gates.md` and `2026-11-23-arch-client-additions.md` (D50: `project.list`, patch stream, presence) |
 | 4c | `history`, `branch` | `2026-11-23-arch-seen-rev.md` (D41) if it changes history payloads |
 | 4d | `jobs`, `library` | P3b (`p3-448-pcm-import`) merged |
-| 4e | `plugins`, `registry` | P4 (`plug-451-artifact-schema`, `arch-186-plugin-command-identity`, `arch-313-artifact-kinds`) merged |
+| 4e | `plugins`, `registry` | P4 (`plug-451-artifact-schema`, `arch-186-plugin-command-identity`, `arch-313-artifact-kinds`) merged. As built: `arch-186` is a plan change only (no contract change), so 4e went first; one module, `rpc/plugins.ts` |
 | 4f | `agent` (every `agent.*` RPC, including `agent.rules.*`, `agent.hooks.list` and `agent.savedPrompt.*`, and all of `scopes-agent.ts`, in one PR, or two PRs each moving a named set of tags with exactly their rules), `training`. As built: one PR; `scopes-agent.ts` is deleted, so a later task that names it edits `rpc/agent.ts` | 7G, 7H and 7E-2 between task merges; `2026-11-23-arch-subject.md` (D53/D44) |
 
 The exact prefix list per PR comes from `[...FinRpcs.requests.keys()]` grouped by first segment when the PR starts.
@@ -298,7 +298,7 @@ The exact prefix list per PR comes from `[...FinRpcs.requests.keys()]` grouped b
 **Review fixes (Codex, 2026-11-23).**
 - Finding 3: Step 0 moves a feature's schemas to a leaf module before its RPCs move, with the barrel's exports preserved; a feature module imports no value from `rpc.ts`; Task 3's cold-import tests run in every drain PR; the agent RPCs and rules move together in 4f.
 - Finding 4: no pin spans PRs; the red test checks the tags actually moved, for a new module or an addition to an existing one; discovery is tested on a fixture.
-- [ ] Last PR only: delete the one-line re-export shims nobody imports; `FinRpcs` becomes `RpcGroup.make(...FEATURE_RPCS)`.
+- [x] Last PR only: delete the one-line re-export shims nobody imports; `FinRpcs` becomes `RpcGroup.make(...FEATURE_RPCS)`. As built (4e): no shim was left unused; `INLINE_RPCS` stays empty until `index.test.ts` drops its import (#677).
 
 ---
 
