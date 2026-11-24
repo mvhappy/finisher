@@ -172,9 +172,11 @@ fn path_mids(d: &str, budget: &mut u64) -> u64 {
                         Some((x, y))
                     }
                     Some(arc) => {
-                        // Counted one by one: where the last ends is where the next starts.
+                        // Counted one by one: where the last ends is where the next starts. The
+                        // public `Shape` iterator (a move, then the cubics svgtypes' own
+                        // `to_cubic_beziers` makes: kurbo's `append_iter`, whose type is hidden).
                         let (mut n, mut end) = (0u64, None);
-                        for el in arc.append_iter(ARC_TOLERANCE) {
+                        for el in kurbo::Shape::path_elements(&arc, ARC_TOLERANCE).skip(1) {
                             if *budget == 0 {
                                 return UNCOUNTED;
                             }
@@ -203,4 +205,39 @@ fn path_mids(d: &str, budget: &mut u64) -> u64 {
         }
     }
     v.mids()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An arc's mid placements are its cubics as usvg's own path parser makes them (svgtypes'
+    /// `SimplifyingPathParser`, kurbo's `to_cubic_beziers` at its tolerance), one per segment
+    /// but the last: counted through kurbo's public `Shape` iterator, the count fails here if
+    /// kurbo's subdivision or svgtypes' tolerance drift apart (#584).
+    #[test]
+    fn arc_cubics_are_svgtypes_own() {
+        for d in [
+            "M0 0 A10 10 0 0 1 20 0",
+            "M0 0 A10 10 0 1 1 20 0",
+            "M0 0 A100 50 30 1 0 150 80",
+            "M5 5 a1e4 1e4 0 1 1 1 1",
+            "M0 0 A1e6 3 45 1 1 2e6 0",
+            "M0 0 A0.01 0.01 0 0 1 0.02 0",
+            "M0 0 A0 10 0 0 1 20 0",
+        ] {
+            use svgtypes::SimplePathSegment as P;
+            let (mut drawn, mut cubics) = (0u64, 0u64);
+            for s in svgtypes::SimplifyingPathParser::from(d) {
+                match s.unwrap() {
+                    P::MoveTo { .. } => {}
+                    P::CurveTo { .. } => (drawn, cubics) = (drawn + 1, cubics + 1),
+                    _ => drawn += 1,
+                }
+            }
+            let mut budget = MAX_ARC_CUBICS;
+            assert_eq!(path_mids(d, &mut budget), drawn.saturating_sub(1), "{d}");
+            assert_eq!(MAX_ARC_CUBICS - budget, cubics, "{d}");
+        }
+    }
 }
