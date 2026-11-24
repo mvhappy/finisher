@@ -13,7 +13,14 @@
 //!    `meta.json`): the worker has exited and nothing else writes the staging directory.
 //! 5. The staging directory is renamed to `<key[0..2]>/<key>/`. A directory already there
 //!    without a row (a commit that crashed after its rename) is kept when it passes
-//!    `adopt::verify_dir` (first wins), else replaced.
+//!    `adopt::verify_dir` (first wins), else replaced. Before the rename the index is synced
+//!    (`Index::sync`, #548): a delete of the key's row (an eviction, or a lookup or the open
+//!    dropping a row whose directory went) may still sit unsynced in the WAL, and a power loss
+//!    keeps a prefix of the index's transactions, so the old row (another commit's meta: the
+//!    encoder, the files' sizes and BLAKE3 and `createdAt` are outside the key; and its
+//!    projects) would come back over this directory with this commit's insert lost, and the
+//!    adoption trusts an indexed directory. A busy or failed sync is `CACHE_IO {reason:
+//!    index}` and nothing is placed.
 //! 6. Only then is the row inserted (with the projects, pinned for the open ones). A crash
 //!    between 5 and 6 leaves a valid directory without a row, which the next open adopts.
 //!
@@ -189,6 +196,12 @@ impl Cache {
                 return Ok(existing);
             }
             remove_any(&dest).map_err(|e| io("cannot replace a damaged entry", e))?;
+        }
+        // Durable before the directory is placed: no deleted row can come back over it (#548).
+        self.index.sync()?;
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(to) = &self.faults.copy_index_before_place {
+            std::fs::copy(self.root.join("index.db"), to).map_err(|e| io("test hook", e))?;
         }
         std::fs::rename(staging, &dest).map_err(|e| io("cannot move the entry into place", e))?;
         sync_dir(shard);

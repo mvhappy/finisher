@@ -913,3 +913,49 @@ fn an_http_pin_holds_an_entry_against_eviction() {
     assert!(!present(&mut c, &key));
     assert!(c.pin(&key, "http:bad id").is_err());
 }
+
+/// #548: an index row never stands over another commit's directory after a power loss. The
+/// index is SQLite WAL with `synchronous=NORMAL`: a power loss keeps a prefix of its
+/// transactions, so a lost gc delete takes the later commit's insert with it, and the adoption
+/// trusts an indexed directory. A recommit of a key need not be byte-identical (the encoder,
+/// the files' sizes and BLAKE3, `createdAt` are outside the key), so the old row would answer
+/// another entry's meta. The test takes the main database file alone (every unsynced WAL frame
+/// lost) just before the rename, as the worst state a power loss there can leave.
+#[test]
+fn a_lost_gc_delete_cannot_stand_over_a_recommit() {
+    let fx = Fx::new();
+    let (out, key) = fx.job("j1", &input("fp1"), FILES);
+    {
+        let (mut c, _) = fx.open(None);
+        c.commit(&out, &key, &["p1".into()]).unwrap();
+    }
+    // The gc's delete sits in the WAL; the next commit of the key writes other bytes.
+    let other: &[(&str, &[u8])] = &[("proxy.mp4", b"other mp4 bytes"), ("table.bin", b"t2")];
+    let (out2, key2) = fx.job("j2", &input("fp1"), other);
+    assert_eq!(key2, key);
+    let db = fx.root().join("index.db");
+    let copy = fx.data.join("index.db.at-place");
+    {
+        let (mut c, _) = fx.open(None);
+        assert_eq!(c.gc(Some(0)).unwrap().evicted, 1);
+        c.faults.copy_index_before_place = Some(copy.clone());
+        c.commit(&out2, &key, &["p2".into()]).unwrap();
+    }
+    // The power loss: the main file as it was when the directory was placed, no WAL.
+    fs::copy(&copy, &db).unwrap();
+    for ext in ["-wal", "-shm"] {
+        let _ = fs::remove_file(fx.root().join(format!("index.db{ext}")));
+    }
+    let (mut c, adopted) = fx.open(None);
+    assert_eq!((adopted.adopted, adopted.dropped), (1, 0), "{adopted:?}");
+    let meta = c.lookup(&key).unwrap().expect("adopted");
+    assert_eq!(meta, meta_for(&input("fp1"), other));
+    assert_eq!(
+        c.read_file(&key, "proxy.mp4", 0, 1 << 20).unwrap().unwrap(),
+        b"other mp4 bytes"
+    );
+    assert!(c.projects_of(&key).unwrap().is_empty());
+    // A recommit of the old bytes answers the entry the directory holds (first wins).
+    let (out3, _) = fx.job("j3", &input("fp1"), FILES);
+    assert_eq!(c.commit(&out3, &key, &[]).unwrap(), meta);
+}
