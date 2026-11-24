@@ -515,6 +515,7 @@ fn source_in(project: &Project, item: &str) -> Option<Value> {
     match &it.body {
         ItemBody::Clip { source_in, .. }
         | ItemBody::Graphic { source_in, .. }
+        | ItemBody::Generator { source_in, .. }
         | ItemBody::Nested { source_in, .. } => Some(json!(source_in)),
         _ => None,
     }

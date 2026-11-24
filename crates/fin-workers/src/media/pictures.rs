@@ -170,7 +170,8 @@ impl PictureProvider for Pictures<'_> {
             ItemKind::Graphic => lotties::picture(&mut s.lotties, &ctx, l),
             ItemKind::Caption => captions_src::picture(&mut s.captions, &ctx, l),
             // Never asked: the compositor draws both itself (6D Decisions 10 and 11).
-            ItemKind::Adjustment | ItemKind::Nested => Err(not_yet()),
+            // A generator is drawn by its pack's stage (8H; arch D47).
+            ItemKind::Adjustment | ItemKind::Nested | ItemKind::Generator => Err(not_yet()),
         }
     }
 

@@ -131,15 +131,19 @@ fn value_asset(v: &PlanValue, out: &mut BTreeSet<String>) {
     }
 }
 
-/// The local times at which `item`'s effect and slot values can differ within `[la, lb)`:
-/// `la`, and every effect or slot keyframe strictly inside. Asset values step, so between two
-/// of these times each holds.
+/// The local times at which `item`'s effect, slot and generator param values can differ
+/// within `[la, lb)`: `la`, and every effect, slot or generator param keyframe strictly
+/// inside. Asset values step, so between two of these times each holds.
 fn param_times(item: &Item, la: Rational, lb: Rational) -> BTreeSet<Rational> {
     let mut out: BTreeSet<Rational> = item
         .common
         .keyframes
         .iter()
-        .filter(|(path, _)| path.starts_with("effects.") || path.starts_with("slots."))
+        .filter(|(path, _)| {
+            ["effects.", "slots.", "params."]
+                .iter()
+                .any(|p| path.starts_with(p))
+        })
         .flat_map(|(_, kfs)| kfs.iter().map(|k| k.at))
         .filter(|at| la < *at && *at < lb)
         .collect();
@@ -232,6 +236,12 @@ impl<'a> Walk<'a> {
                 let slots = r.slots(slots, template);
                 slots.values().for_each(|v| value_asset(v, &mut assets));
             }
+            // A generator reads no asset of its own; its asset-typed params (8H), stored or
+            // keyframed, are inputs.
+            if let ItemBody::Generator { params, .. } = &item.body {
+                let params = r.generator_params(params);
+                params.values().for_each(|v| value_asset(v, &mut assets));
+            }
         }
         if let Some(mask) = &item.common.mask
             && self.project.assets.contains_key(&mask.matte)
@@ -244,7 +254,10 @@ impl<'a> Walk<'a> {
             | ItemBody::Graphic { asset, .. } => {
                 assets.insert(asset.clone());
             }
-            ItemBody::Caption { .. } | ItemBody::Adjustment {} | ItemBody::Nested { .. } => {}
+            ItemBody::Caption { .. }
+            | ItemBody::Adjustment {}
+            | ItemBody::Nested { .. }
+            | ItemBody::Generator { .. } => {}
         }
         self.record(&item.id, kind_of(&item.body), assets);
         match &item.body {

@@ -396,3 +396,30 @@ fn frame_blend_not_animatable() {
     assert_eq!(spec["type"]["values"], json!(["none", "blend"]));
     assert_eq!(spec["default"], json!("none"));
 }
+
+/// Arch D47 (#314): the generator item kind, a structural member of schema 9. Its record is
+/// `{kind: "generator", generator, params, sourceIn, seed}`: `params` sparse, `sourceIn` and
+/// `seed` omitted at 0; no asset.
+#[test]
+fn generator_item_round_trips() {
+    let text = r#"{"id":"gen1","start":"1","duration":"4","kind":"generator","generator":"@acme/fx:noise","params":{"scale":2.5,"table":{"asset":"a1"}},"sourceIn":"3/2","seed":7}"#;
+    let item: Item = serde_json::from_str(text).unwrap();
+    assert_eq!(serde_json::to_string(&item).unwrap(), text);
+    assert_eq!(item.kind_name(), "generator");
+    assert_eq!(item.asset(), None);
+    assert!(item.ids().contains(&"a1"));
+    // Defaults are left out: a bare built-in name, no params, sourceIn and seed 0.
+    let spelled = json!({ "id": "gen2", "start": "0", "duration": "2", "kind": "generator",
+                          "generator": "noise", "params": {}, "sourceIn": "0", "seed": 0 });
+    let item: Item = serde_json::from_value(spelled).unwrap();
+    assert_eq!(
+        serde_json::to_string(&item).unwrap(),
+        r#"{"id":"gen2","start":"0","duration":"2","kind":"generator","generator":"noise"}"#
+    );
+    // The kind name's grammar is structural.
+    for bad in ["Glow!", "@a:b", "@acme/fx:", ""] {
+        let v = json!({ "id": "gen3", "start": "0", "duration": "2", "kind": "generator",
+                        "generator": bad });
+        assert!(serde_json::from_value::<Item>(v).is_err(), "{bad:?}");
+    }
+}

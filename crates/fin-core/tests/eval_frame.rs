@@ -1299,3 +1299,30 @@ fn frame_blend_in_plan_for_clips_only() {
     let l: Layer = serde_json::from_value(old).unwrap();
     assert_eq!(l.frame_blend, fin_core::FrameBlend::None);
 }
+
+/// Arch D47 (#314): a generator item is a layer of kind `generator` with no source; its
+/// transform, opacity and effects resolve as any visual item's. Drawing it is 8H's (the
+/// compositor answers `LAYER_UNAVAILABLE {reason: notYet}`).
+#[test]
+fn generator_layer_has_no_source() {
+    let g: Item = serde_json::from_value(serde_json::json!({
+        "id": "gen1", "start": "1", "duration": "4", "kind": "generator",
+        "generator": "@acme/fx:noise", "params": { "scale": 2.5 }, "sourceIn": "1", "seed": 7,
+        "opacity": 0.5, "fit": "cover"
+    }))
+    .unwrap();
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![track("t1", TrackKind::Video, vec![g])],
+    )]);
+    let l = one(&p, "2");
+    assert_eq!((l.kind, l.source.clone()), (ItemKind::Generator, None));
+    assert_eq!((l.local, l.opacity), (secs(1), 0.5));
+    assert_eq!(
+        l.fit,
+        fin_core::Fit::Contain,
+        "no picture of its own to fit"
+    );
+    assert!(l.graphic.is_none() && l.caption.is_none() && l.children.is_none());
+    assert_eq!(serde_json::to_value(l.kind).unwrap(), "generator");
+}

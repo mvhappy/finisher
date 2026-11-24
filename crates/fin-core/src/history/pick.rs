@@ -140,7 +140,13 @@ pub fn plan_cherry_pick(
     };
     let rebased = BoundIds::new(&r.intent.ops, &r.bindings)
         .map_err(|e| Conflict::from_rerun(&e, tx_id, 0, None))
-        .and_then(|mut ids| rebase_apply(&head, &rebase, &mut ids, mode))
+        .and_then(|mut ids| rebase_apply(&head, &rebase, &mut ids, mode));
+    if let Err(c) = &rebased
+        && let Some(e) = super::newer_refusal(&rec, c)
+    {
+        return Err(e);
+    }
+    let rebased = rebased
         .map_err(|c| authors.fill_conflict(c))
         .map_err(|c| CoreError::from(Conflicts::one(on_skipped(c, &before))))?;
     let from = root_rec.map_or_else(|| rec.branch.clone(), |r| r.branch);

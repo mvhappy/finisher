@@ -140,6 +140,7 @@ pub fn params(scope: Option<&str>, path: Option<&str>) -> Result<Value, CoreErro
         "image",
         "adjustment",
         "nested",
+        "generator",
     ];
     if let Some(s) = scope
         && !SCOPES.contains(&s)

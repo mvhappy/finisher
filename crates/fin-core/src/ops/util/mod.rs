@@ -15,6 +15,7 @@ pub(crate) mod contents;
 pub(crate) mod fades;
 mod group;
 pub(crate) mod keys;
+pub(crate) mod kind_params;
 mod limits;
 pub(crate) mod lists;
 mod lock;

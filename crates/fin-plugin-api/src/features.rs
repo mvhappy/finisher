@@ -146,8 +146,8 @@ pub const TEMPLATE_ENCODER: Feature = Feature::Field("formatTemplates[].video.en
 pub const ANALYZER_QUALIFIED_KIND: Feature = Feature::Field("analyzers[].artifact.qualified");
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
-/// kinds it consumes, the three fields, the five methods it serves and the model step of host API
-/// 1.5 (`asset.update`, model schema 8, 7G Task 9). It is the one availability set: what a
+/// kinds it consumes, the three fields, the five methods it serves, the model step of host API
+/// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
 /// here in the commit that makes it consumable or serves it.
@@ -167,6 +167,13 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Call(HostMethod::NetRead),
     Feature::Call(HostMethod::Log),
     Feature::Model("asset.update"),
+    // Model schema 9 (arch D40, D47): an asset's `location` (`AssetLocation`, `AssetRoot`) in
+    // place of `path` on `asset.add` and `asset.update`, its `contentHash`, the `asset.hash`
+    // op, and the `generator` item kind (#314; creating one is refused until 8H).
+    Feature::Model("asset.location"),
+    Feature::Model("asset.contentHash"),
+    Feature::Model("asset.hash"),
+    Feature::Model("item.generator"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

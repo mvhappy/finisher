@@ -104,6 +104,9 @@ pub(super) const fn enabled(path: &'static str, kind: &'static str) -> ParamSpec
     )
 }
 
+/// The `enabled` switch of an effect of a kind this build has no spec for (a pack's, until 8H).
+static PACK_ENABLED: ParamSpec = enabled("enabled", "");
+
 pub(super) const SPECS: &[ParamSpec] = &[
     enabled("colorAdjust.enabled", "colorAdjust"),
     number(
@@ -207,9 +210,15 @@ pub(super) fn find(
     show: impl Fn(&str) -> String,
 ) -> Result<&'static ParamSpec, CoreError> {
     if !is_kind(kind) {
+        // Every effect has its switch; a pack kind's other params have no spec until 8H pins
+        // the pack (`reason: notYet`, which a copy of a newer record maps to `NEWER_FORMAT`).
+        if param == "enabled" {
+            return Ok(&PACK_ENABLED);
+        }
         return Err(
             CoreError::new("PARAM_UNKNOWN", format!("no effect kind {kind}"))
-                .with_details(json!({ "path": param, "kind": kind, "alternatives": KINDS }))
+                .with_details(json!({ "reason": "notYet", "path": param, "kind": kind,
+                                      "alternatives": KINDS }))
                 .with_fix(format!("use an effect kind: {}", KINDS.join(", "))),
         );
     }

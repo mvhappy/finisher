@@ -161,25 +161,14 @@ pub trait LogView {
 /// The intent of `rec` as a copy (merge, cherry-pick) re-runs it, under `tx_id`. A newer
 /// record this reader understood in full is copied at this version (the step was additive:
 /// the same value means the same at both); one it read only in part is `NEWER_FORMAT`
-/// `{class: "additive"}`, since a copy would drop what it does not know (arch D39). The copy
+/// `{class: "additive"}`, since a copy would drop what it does not know (arch D39), and so is
+/// one whose re-run this build's policy refuses for want of a spec ([`newer_refusal`]). The copy
 /// is a planned record: what the source's author read, the stack it acted on and who wrote it
 /// are the source's, not the copy's, so `seenRev`, `stack` and `subject` are dropped (#303).
 pub(crate) fn copied_intent(log: &dyn LogView, rec: &LogRec, tx_id: &str) -> Result<Tx, CoreError> {
     let r = &rec.record;
     if r.schema_version > SCHEMA_VERSION && log.partial(rec)? {
-        return Err(CoreError::new(
-            "NEWER_FORMAT",
-            format!(
-                "record {} was written by Finisher model {}; this Finisher (model \
-                 {SCHEMA_VERSION}) reads it only in part and cannot copy it",
-                r.tx_id, r.schema_version
-            ),
-        )
-        .with_details(serde_json::json!({
-            "kind": "record", "txId": r.tx_id, "branch": rec.branch, "class": "additive",
-            "sinceSeq": rec.seq, "schemaVersion": r.schema_version, "supported": SCHEMA_VERSION,
-        }))
-        .with_fix("update Finisher to copy this change"));
+        return Err(cannot_copy(rec, "reads it only in part"));
     }
     Ok(Tx {
         tx_id: tx_id.to_string(),
@@ -189,6 +178,66 @@ pub(crate) fn copied_intent(log: &dyn LogView, rec: &LogRec, tx_id: &str) -> Res
         subject: None,
         ..r.intent.clone()
     })
+}
+
+/// `NEWER_FORMAT {class: "additive"}`: this code cannot copy `rec`, a newer model's record,
+/// because it `why` (arch D39): an "update needed", not damage or a conflict.
+fn cannot_copy(rec: &LogRec, why: &str) -> CoreError {
+    let r = &rec.record;
+    CoreError::new(
+        "NEWER_FORMAT",
+        format!(
+            "record {} was written by Finisher model {}; this Finisher (model \
+             {SCHEMA_VERSION}) {why} and cannot copy it",
+            r.tx_id, r.schema_version
+        ),
+    )
+    .with_details(serde_json::json!({
+        "kind": "record", "txId": r.tx_id, "branch": rec.branch, "class": "additive",
+        "sinceSeq": rec.seq, "schemaVersion": r.schema_version, "supported": SCHEMA_VERSION,
+    }))
+    .with_fix("update Finisher to copy this change")
+}
+
+/// A copy of `rec` that re-ran into `c`: `NEWER_FORMAT {class: "additive"}` when `rec` is a
+/// newer model's record and `c` a client-policy refusal of what this build has no spec for
+/// yet (`details.reason: notYet`: a generator param's `INVALID_OP`, a pack effect's or its
+/// param's `PARAM_UNKNOWN`). The newer writer accepted it; a copy re-runs an edit as a client's
+/// (`merge::rerun_mode`), so this reader would refuse what an updated one copies (#314).
+pub(crate) fn newer_refusal(rec: &LogRec, c: &crate::rebase::Conflict) -> Option<CoreError> {
+    newer_policy(rec, &c.reason, c.details.as_deref())
+}
+
+/// [`newer_refusal`] of an error raised before the re-run: reading the source frame
+/// ([`source_frame`], [`SourceFrames::reads`]) re-runs the record there in the copy's mode.
+/// Any other error is returned as it is.
+fn newer_error(rec: &LogRec, e: CoreError) -> CoreError {
+    newer_policy(rec, &e.code, Some(&e.details)).unwrap_or(e)
+}
+
+/// The mapping of [`newer_refusal`]: a refusal `code` with `details` of a copy of `rec`. Only a
+/// refusal for want of a spec (`reason: notYet`: `INVALID_OP` and `TRACK_KIND_MISMATCH` of a
+/// generator, `PARAM_UNKNOWN` of a pack effect) is what an update may accept. Any other
+/// refusal, a `PARAM_UNKNOWN` for an effect or a mask the target no longer has among them, is
+/// the conflict it is at any schema.
+fn newer_policy(
+    rec: &LogRec,
+    code: &str,
+    details: Option<&serde_json::Value>,
+) -> Option<CoreError> {
+    if rec.record.schema_version <= SCHEMA_VERSION || !not_yet(details) {
+        return None;
+    }
+    let why = match code {
+        "PARAM_UNKNOWN" => "has no spec for what it sets",
+        _ => "cannot apply it yet",
+    };
+    Some(cannot_copy(rec, why))
+}
+
+/// Whether refusal `details` say the refusal is for want of a spec (`reason: notYet`).
+fn not_yet(details: Option<&serde_json::Value>) -> bool {
+    details.is_some_and(|d| d.get("reason").and_then(|r| r.as_str()) == Some("notYet"))
 }
 
 /// Who wrote the records a plan names as causes: `recs` (the records the plan read: their
@@ -263,7 +312,7 @@ pub(crate) fn source_frame(
         return Ok(FrameReads::default());
     }
     let frame = log.state_at(&rec.branch, rec.seq.saturating_sub(1))?;
-    FrameReads::read(&frame, tx, mode)
+    FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))
 }
 
 /// [`source_frame`] along one source branch, record after record (a merge's candidates): the
@@ -318,7 +367,7 @@ impl SourceFrames {
             Some(f) => f,
             None => log.state_at(&rec.branch, rec.seq.saturating_sub(1))?,
         };
-        let reads = FrameReads::read(&frame, tx, mode)?;
+        let reads = FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))?;
         self.last = Some((rec.branch.clone(), rec.seq, frame));
         Ok(reads)
     }
@@ -379,4 +428,23 @@ pub struct Planned {
     /// One per item the record puts back with a ripple restore or move
     /// (`rebase::placement`), in op order; empty for other ops.
     pub placements: Vec<crate::rebase::placement::Placement>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// Only a refusal for want of a spec waits for an update: an item with no effect or no
+    /// mask (`PARAM_UNKNOWN` without `reason: notYet`) is a conflict at any schema.
+    #[test]
+    fn only_not_yet_refusals_wait_for_an_update() {
+        assert!(super::not_yet(Some(
+            &json!({ "reason": "notYet", "path": "params.x" })
+        )));
+        assert!(!super::not_yet(Some(
+            &json!({ "path": "mask.feather", "item": "c1", "alternatives": [] })
+        )));
+        assert!(!super::not_yet(Some(&json!({ "reason": "removed" }))));
+        assert!(!super::not_yet(None));
+    }
 }

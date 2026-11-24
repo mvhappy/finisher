@@ -792,7 +792,7 @@ fn specs_serialise_deterministically() {
         serde_json::to_value(opacity).unwrap(),
         json!({
             "path": "opacity",
-            "scope": { "type": "item", "kinds": ["clip", "caption", "graphic", "image", "adjustment", "nested"] },
+            "scope": { "type": "item", "kinds": ["clip", "caption", "graphic", "image", "adjustment", "nested", "generator"] },
             "type": { "type": "number", "min": 0.0, "max": 1.0 },
             "animatable": true,
             "default": 1.0,
