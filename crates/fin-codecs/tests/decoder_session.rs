@@ -611,3 +611,24 @@ fn mf_and_videotoolbox_have_no_session() {
     assert_eq!(d.backend().0, "d3d11va");
     assert_eq!(send_threads(&hw), ["fin-decoder"]);
 }
+
+/// A session opened from a shared track holds that track, not a copy of it (#602): the
+/// sample table of a long clip is tens of megabytes.
+#[test]
+fn a_session_shares_its_track() {
+    let t = Arc::new(track());
+    let hw = fake("d3d11va", DecodeBehaviour::Correct);
+    let s = DecoderSession::spawn_for_test(
+        factories(&[&hw]),
+        &DecoderConfig::shared(&t),
+        LONG,
+        &DecoderHangs::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        Arc::strong_count(&t),
+        2,
+        "the session holds the shared track"
+    );
+    drop(s);
+}
