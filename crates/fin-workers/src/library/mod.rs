@@ -1,5 +1,6 @@
 //! The `library` worker family (plan 5D Task 6; spec §6.2, §7): `library.scan`,
-//! `library.probe` and `library.hash`. Every byte it reads under a library root goes through
+//! `library.probe` and `library.hash`, and `media.hash` (arch D40: `library.hash`'s read of a
+//! project asset's file, under the asset's root). Every byte it reads under a library root goes through
 //! `fin-library` (the walker's [`Source`](fin_library::Source) for directories,
 //! [`open_for_read`](fin_library::open_for_read) for files); the clippy `disallowed-methods`
 //! gate (`clippy.toml`) keeps every other path-based read out of this crate, and the family
@@ -35,6 +36,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("library.scan", 1),
     KindVersion::new("library.probe", 1),
     KindVersion::new("library.hash", 1),
+    KindVersion::new("media.hash", 1),
 ];
 /// Test builds add `test.stage`, the stage framework's test kind (plan 5D Task 11).
 #[cfg(feature = "test-hooks")]
@@ -42,6 +44,7 @@ static KINDS: &[KindVersion] = &[
     KindVersion::new("library.scan", 1),
     KindVersion::new("library.probe", 1),
     KindVersion::new("library.hash", 1),
+    KindVersion::new("media.hash", 1),
     KindVersion::new("test.stage", 1),
 ];
 
@@ -78,7 +81,8 @@ impl Family for LibraryFamily {
         match (job.kind.as_str(), job.kind_version) {
             ("library.scan", 1) => scan::run(job, ctx),
             ("library.probe", 1) => probe::run(job, ctx, self.warm),
-            ("library.hash", 1) => hash::run(job, ctx, self.warm),
+            // Arch D40 (plan arch-schema9 Task 11): a project asset's file, the same read.
+            ("library.hash", 1) | ("media.hash", 1) => hash::run(job, ctx, self.warm),
             #[cfg(feature = "test-hooks")]
             ("test.stage", 1) => stage_test::run(job, ctx),
             (kind, version) => Err(JobError::new(
