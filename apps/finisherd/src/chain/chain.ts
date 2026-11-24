@@ -276,6 +276,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
         payload: resolved.payload,
         projects: deps.projects,
         projectIds: resolved.projects,
+        facts: resolved.facts,
         headers,
         reviews: deps.reviews,
         ...(host === undefined || tag !== "tx.commit" ? {} : { host }),

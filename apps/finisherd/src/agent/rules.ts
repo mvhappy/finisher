@@ -59,7 +59,7 @@
 //   `projectId`, `pinned`, a job's `project`, an opened folder's, and any `projectId`).
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type { FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
+import type { BranchField, FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
 import { indexedProjectDir, resolveWrites } from "../chain/resolve.ts";
@@ -463,6 +463,8 @@ function addedPaths(input: PolicyInput): Effect.Effect<string[] | undefined> {
  * its `names` sets (#342: no other rule's `where` is read, so a call none of them decides opens no
  * engine). Branch references resolve only once the call names a branch, or omits one its RPC
  * defaults (`RpcRule.branchDefault`, #501): with none, no `where.branch` holds whatever they are.
+ * Besides `from`, `branch` and the rule's `writes`/`targets`, the branches are its `branchFields`
+ * (#533) and, for `jobs.submit`, the submitted kind's in `params` (`RuleFacts.kindBranchFields`, #534).
  */
 function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
   return Effect.gen(function* () {
@@ -484,6 +486,19 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
       const payloadProject = field(input.payload, "projectId");
       if (input.rule.branchDefault !== undefined && typeof payloadProject === "string" && typeof field(input.payload, "branch") !== "string") {
         const id = yield* quiet(input.projects.resolveBranch(payloadProject, input.rule.branchDefault));
+        if (id !== undefined) branches.push(id);
+      }
+      // The rule's `branchFields` (#533) and a submitted kind's, in its `params` (#534): a field
+      // the call omits is its default, again only for a call that names its project.
+      const kindFields = input.tag === "jobs.submit" ? (input.facts?.kindBranchFields ?? []) : [];
+      const reads = [
+        ...(input.rule.branchFields ?? []).map((f) => ({ ...f, value: field(input.payload, f.field), project: payloadProject })),
+        ...kindFields.map((f) => ({ ...f, value: field(field(input.payload, "params"), f.field), project: field(input.payload, "project") })),
+      ];
+      for (const r of reads) {
+        const named = typeof r.value === "string";
+        if (!named && (r.default === undefined || r.value !== undefined || typeof r.project !== "string")) continue;
+        const id = yield* quiet(named ? input.projects.resolveBranch(projectId, r.value as string) : input.projects.resolveBranch(r.project as string, r.default!));
         if (id !== undefined) branches.push(id);
       }
       for (const ref of branches.length === 0 ? [] : refNames) {

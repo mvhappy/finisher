@@ -2,7 +2,7 @@
 // 20, 31–40). A family's crate registers its `FamilySpec`, its kinds' `KindSpec`s and its
 // helpers' `HelperProgram`s here; the engine reads them. Params are validated by Rust
 // (`validateJobParams`), never here.
-import { type FinError, type FinErrorData, type HelperSpec, type JobOwner, type JobRights, type JobView, type JobVia, type MappedFile, type Priority, SCOPES } from "@finisher/contracts";
+import { type BranchField, type FinError, type FinErrorData, type HelperSpec, type JobOwner, type JobRights, type JobView, type JobVia, type MappedFile, type Priority, SCOPES } from "@finisher/contracts";
 import type { FileHandle } from "node:fs/promises";
 import type { Effect } from "effect";
 import type { JobError as JobErrorMsg } from "@finisher/core-types";
@@ -54,6 +54,12 @@ export interface KindSpec<P = unknown, R = unknown> {
   readonly paramsReach?: (params: P, job: { readonly project?: string | undefined }) => ReadonlyArray<string>;
   /** A job of this kind names its `project` (`INVALID_REQUEST {field: project}` otherwise; review M3). */
   readonly requiresProject?: boolean;
+  /**
+   * The `params` fields naming the branch a job of this kind acts on (#534), each with the
+   * default its code reads when absent: command rules read them for `where.branch` on
+   * `jobs.submit`. Required for an `rpc` kind that `requiresProject`; `[]`: it names none.
+   */
+  readonly branchFields?: ReadonlyArray<BranchField>;
   readonly resources: OrFn<P, ReadonlyArray<PoolName>>;
   readonly warm?: boolean;
   readonly defaultPriority: Priority;
@@ -490,6 +496,7 @@ export function makeKindRegistry(): KindRegistry {
         const f = families.get(k.family) as FamilySpec;
         if (f.profile === "plugin" || f.pluginId !== undefined) refuse(`kind ${k.kind}: a plugin family's kind cannot be submitted by RPC (sub-project 8)`);
         if (typeof k.paramsReach !== "function") refuse(`kind ${k.kind}: an rpc kind declares paramsReach`);
+        if (k.requiresProject === true && k.branchFields === undefined) refuse(`kind ${k.kind}: an rpc kind of a project declares branchFields (\`[]\`: none)`);
       }
       // `crashRestarts` (6C Task 18) is for a cold batch: its one-item count is checked per job.
       if (k.crashRestarts === true && (k.batch === undefined || k.warm === true)) refuse(`kind ${k.kind}: crashRestarts needs a cold batch kind`);
