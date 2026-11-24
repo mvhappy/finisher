@@ -419,8 +419,6 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     // `details.buffer` events behind (5C-2: list again, then watch again); a principal with
     // `details.limit` `jobs.wait`/`jobs.watch` calls already open (5C-2 review M1).
     "JOB_QUEUE_FULL",
-    // The WASM core's pending-op queue is full (arch D50, #321).
-    "PENDING_FULL",
     "WORKER_UNAVAILABLE",
     "WORKER_PROTOCOL_MISMATCH",
     "WAIT_TIMEOUT",
@@ -474,4 +472,6 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "TOKEN_RATE_LIMITED",
     // A branch policy change waits for the project's writes in flight (5E Decision 18): try again.
     "POLICY_BUSY",
+    // The WASM core's pending-op queue is full (arch D50, #321).
+    "PENDING_FULL",
 ];
