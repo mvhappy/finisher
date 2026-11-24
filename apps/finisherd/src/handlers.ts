@@ -1,6 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
 import { randomBytes } from "node:crypto";
-import { type FinError, FinRpcs, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
+import { type FinError, FinRpcs, isAgentSession, isDevice, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
 import { Effect, Option, Stream } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { HandshakeTag, revokeSelf } from "./auth/handshake.ts";
@@ -63,7 +63,7 @@ import { dropPayload, metaJson } from "./history.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import { libraryHandlers } from "./library/rpc.ts";
-import { pluginHandlers } from "./plugins/rpc.ts";
+import { askerOf, pluginHandlers } from "./plugins/rpc.ts";
 import { modelRpcsLive } from "./analysis/wiring.ts";
 import { commandHandlers, PluginCommandsTag } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
@@ -223,7 +223,7 @@ export const HandlersLive = FinRpcs.toLayer(
     const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
     /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */
     const defaultBranchOf = (p: { readonly kind: string; readonly id: string }) => {
-      const s = p.kind === "agent" ? agents.store.get(p.id) : undefined;
+      const s = isAgentSession(p) ? agents.store.get(p.id) : undefined;
       return s === undefined ? {} : { defaultBranch: agents.store.state(s.id).defaultBranch };
     };
     /** The chained handlers, for a plugin command's commit as its invoker (set below). */
@@ -284,7 +284,7 @@ export const HandlersLive = FinRpcs.toLayer(
       "auth.revokeSelf": (_, options) => {
         const self = principalOf(options);
         // A device revokes itself through the one device path (5B Decision 24); its own connection answers, then closes.
-        if (self.kind === "device") {
+        if (isDevice(self)) {
           return guard(
             "auth.revokeSelf",
             Effect.sync(() => {
@@ -521,9 +521,9 @@ export const HandlersLive = FinRpcs.toLayer(
         guard("fonts.fetch", Effect.andThen(req.pinned === undefined ? Effect.void : registry.ensure(req.pinned), fonts.fetch(req))),
       "fonts.plan": ({ projectId, branch, ops }) => guard("fonts.plan", registry.fontsPlan(projectId, branch, ops)),
       "diagnostics.status": () => guard("diagnostics.status", diagnostics.status()),
-      // Content only on explicit request (`content: true`, human-only); otherwise, and for a caller
+      // Content only on explicit request (`content: true`, a person present, #242); otherwise, and for a caller
       // that is not a person, it is removed (Decision 22; owner decision, review of Task 7 L4).
-      "diagnostics.export": (req, options) => guard("diagnostics.export", diagnostics.export(req, !principalOf(options).human || req.content !== true)),
+      "diagnostics.export": (req, options) => guard("diagnostics.export", diagnostics.export(req, !askerOf(options).present || req.content !== true)),
       "diagnostics.purge": ({ selector }, options) =>
         guard(
           "diagnostics.purge",
@@ -587,7 +587,7 @@ export const HandlersLive = FinRpcs.toLayer(
       policies,
       agentAsk,
       // Copied or moved server data refuses devices until its owner decides (5B Decision 31).
-      refuse: (p) => (p.kind === "device" && environment.state() === "moved" ? envMoved() : undefined),
+      refuse: (p) => (isDevice(p) && environment.state() === "moved" ? envMoved() : undefined),
       pluginCommands: { writes: (p, name) => (pluginCommands === undefined ? Effect.succeed(undefined) : pluginCommands.registry.writes(p, name)) },
     });
     chained = served as unknown as typeof chained;
