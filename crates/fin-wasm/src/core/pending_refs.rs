@@ -172,6 +172,8 @@ impl Pending {
         let e = &mut rest[0];
         for (k, name) in foreign(&e.form, e.ord) {
             let Some(t) = before.iter().find(|t| t.ord == k) else {
+                // Only an earlier entry's name can be met; `own_only` refuses to send one.
+                debug_assert!(false, "{} names {name} of no earlier entry", e.tx_id);
                 continue;
             };
             let placeholder = strip(&name);

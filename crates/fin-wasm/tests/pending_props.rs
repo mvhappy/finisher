@@ -80,6 +80,22 @@ fn edit() -> impl Strategy<Value = Edit> {
         })
 }
 
+/// An own script for `queued_equals_serial`: a blur first, then mostly keys and sets of its
+/// radius (keys at four times, so a later key often meets an earlier pending one, #623).
+fn keyed_script() -> impl Strategy<Value = Vec<Edit>> {
+    let keyed = prop_oneof![
+        4 => edit().prop_map(|e| Edit { kind: 10, ..e }),
+        1 => edit().prop_map(|e| Edit { kind: 9, ..e }),
+        1 => edit().prop_map(|e| Edit { kind: 8, ..e }),
+        2 => edit(),
+    ];
+    (
+        edit().prop_map(|e| Edit { kind: 8, ..e }),
+        prop::collection::vec(keyed, 1..12),
+    )
+        .prop_map(|(first, rest)| std::iter::once(first).chain(rest).collect())
+}
+
 fn act() -> impl Strategy<Value = Act> {
     prop_oneof![
         4 => edit().prop_map(Act::Propose),
@@ -416,7 +432,7 @@ proptest! {
     #![proptest_config(config(48))]
 
     #[test]
-    fn queued_equals_serial(script in prop::collection::vec(edit(), 1..12)) {
+    fn queued_equals_serial(script in keyed_script()) {
         let serial = script_run(&script, false);
         let queued = script_run(&script, true);
         prop_assert_eq!(queued, serial);
