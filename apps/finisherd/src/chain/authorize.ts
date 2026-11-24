@@ -119,7 +119,8 @@ export function authorize(
     // its call reopens by id (a reopened folder would join its roots; review of Task 11).
     // Other principals' folders are reach by their project's id.
     // A folder named by id is refused as recorded, never as where a link in its place leads (#318).
-    const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: p }));
+    // A path is refused as sent, never as where a link on the way leads (#503).
+    const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: resolved.shown?.get(p) ?? p }));
     if (isDevice(principal)) {
       if (resolved.openDir !== undefined) checks.push({ path: resolved.openDir, shown: resolved.openDirShown ?? resolved.openDir });
       if (resolved.facts.reopens === true) {
@@ -146,6 +147,8 @@ export function authorize(
       }
     }
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
+    // Resolve's refusals that name what only a caller in reach may see (#503: a link's target).
+    if (resolved.afterReach !== undefined) return yield* Effect.fail(resolved.afterReach);
   });
 }
 

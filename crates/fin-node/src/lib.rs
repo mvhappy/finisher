@@ -100,7 +100,7 @@ pub use analysis::{AnalysisCache, analysis_artifact_ref, analysis_cache_open};
 #[cfg(feature = "test-hooks")]
 pub use asset_place::asset_stage_rewrite_for_test;
 pub use asset_place::{AssetPlaceTask, asset_check, asset_place, asset_stage};
-pub use create_beneath::{CreateBeneathTask, create_beneath};
+pub use create_beneath::{CreateBeneathTask, MkdirBeneathTask, create_beneath, mkdir_beneath};
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
 pub use jobhost::{
