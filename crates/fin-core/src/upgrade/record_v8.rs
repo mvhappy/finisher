@@ -76,8 +76,7 @@ pub(super) fn d47_member(v: &Value) -> bool {
             let kind = map.get("kind").and_then(Value::as_str);
             let generator = kind == Some("generator") && map.contains_key("generator");
             let transition = map.contains_key("between")
-                && (map.contains_key("params")
-                    || !matches!(kind, Some("crossfade" | "dissolve")));
+                && (map.contains_key("params") || !matches!(kind, Some("crossfade" | "dissolve")));
             generator || transition || map.values().any(d47_member)
         }
         Value::Array(list) => list.iter().any(d47_member),
