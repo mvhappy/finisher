@@ -420,6 +420,8 @@ The scenario (release `finisherd` and `fin`, the `fake` harness from a scripts f
 
 - [ ] **Step 1:** write; a fresh reviewer checks each claim against the code. **Step 2:** four gates → PASS. **Commit** `docs: 7G workspace and the full fin as built`.
 
+*As built (`sp7g-close`, 2026-11-24):* written, not ticked: no fresh reviewer has checked the claims yet (Step 1), and Task 15's full `rtk pnpm e2e` and GPU step are unrun. Spec 7 (revision 15): status line, §1.4's 7G row, §7.2's defaults (live), §11 (§11.1–11.2 as built, new §11.3 marking each Decision above *As built* or *Deviation*: Decision 8, paper edits, is not built; Decision 17 is amended), §15 (the new codes, the details 7G adds, the gc skip reasons), §18 (`agent/workspace/` and the other 7G files), new §29 (OD1–OD12 as built; residuals). Arch §8.5 and §9 (items 1, 3, 5, 8, 10, 12) and sub-project 8 §4.2 (`skills`: not yet, OD9) carry pointers. Residuals recorded in §29.2: Task 5 (paper edits, 8C Task 19) and committed placements never collected (each tracked by #167 only: no issue of its own), gc residuals #668, GPU assertions #680, Windows (#619 done; Task 11's `gc_reparse_point_not_followed` in #668) and Task 17 (not run). The plan's Decision 15 names the budget part `agent.context {only: "budget"}`, as built; `renderOutputMs` is `renderMinutes` in `agent/render-minutes.ts`.
+
 ### Task 17: Cross-platform validation (controller-run; needs the hosts) — tier: opus (controller)
 
 - [ ] 1. `FIN_REQUIRE_SERVER=1 cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm test:gates`, `pnpm e2e` (all scenarios) on macOS (Apple silicon), Windows 11 (non-elevated) and the Linux VM.
