@@ -1,23 +1,27 @@
-// #396 (2): the notes folder is made beneath the project folder on open handles, never by full
-// path. A session that swaps its own folder for a link out of the workspace after the server
-// looked at it gets no empty `notes` folder where the link leads. The swap is made at the window
-// a path-checked mkdir would leave open: right after the session folder's `lstat`.
+// #396 (review should-fix c): the note's folder is made and its file written by two native calls
+// (fin-node's `mkdirBeneath`, then `createBeneath`), both rooted at the project folder as the
+// registry opened it and walked one folder handle at a time from it. A session that swaps
+// `workspace` for a link (a junction on Windows) to a tree with the same names between the two
+// calls gets no file there: the write meets the link on its walk and is refused. The swap is made
+// at that boundary, after the real `mkdirBeneath` returns. (The Rust twins, a held-handle test
+// and a Windows junction test, are in `fin-probe`'s `create.rs`.)
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Principal } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { trustRoot } from "../src/project-root.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
-let onLstat: ((path: string) => void) | undefined;
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const real = await importOriginal<typeof import("node:fs/promises")>();
-  const lstat = (async (path: string, ...rest: unknown[]) => {
-    const st = await (real.lstat as (p: string, ...r: unknown[]) => Promise<unknown>)(path, ...rest);
-    onLstat?.(String(path));
-    return st;
-  }) as typeof real.lstat;
-  return { ...real, lstat, default: { ...real, lstat } };
+let afterMkdir: (() => void) | undefined;
+vi.mock("@finisher/fin-node", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@finisher/fin-node")>();
+  const mkdirBeneath = async (root: string, path: string) => {
+    await real.mkdirBeneath(root, path);
+    afterMkdir?.();
+  };
+  return { ...real, mkdirBeneath };
 });
 
 const { agentNote } = await import("../src/agent/notes.ts");
@@ -31,30 +35,33 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-note-race-")));
 });
 afterEach(() => {
-  onLstat = undefined;
+  afterMkdir = undefined;
   rmSync(tmp, { recursive: true, force: true });
 });
 
-test("a_session_folder_swapped_for_a_link_makes_no_folder_outside", async () => {
+test("workspace_swapped_between_folder_and_file_writes_nothing_outside", async () => {
   const project = join(tmp, "P");
   const outside = join(tmp, "outside");
-  const own = join(project, "workspace", S);
-  mkdirSync(own, { recursive: true });
-  mkdirSync(outside);
-  onLstat = (path) => {
-    if (path !== own) return;
-    onLstat = undefined;
-    renameSync(own, `${own}.moved`);
-    symlinkSync(outside, own, "dir");
+  const notes = (top: string) => join(top, S, "notes");
+  mkdirSync(join(project, "workspace"), { recursive: true });
+  mkdirSync(notes(outside), { recursive: true });
+  afterMkdir = () => {
+    afterMkdir = undefined;
+    renameSync(join(project, "workspace"), join(project, "moved"));
+    symlinkSync(outside, join(project, "workspace"), DIR_LINK);
   };
+  const root = await trustRoot(project);
+  const appended: unknown[] = [];
   const deps = {
     store: { get: () => ({ id: S, projectId: P }), activeRun: () => "r1", runs: () => [], notes: { count: () => 0 } },
-    dirOf: () => project,
-    append: async () => ({ node: { id: "n1" } }),
+    rootOf: async () => root,
+    append: async (n: unknown) => (appended.push(n), { node: { id: "n1" } }),
   } as unknown as NoteDeps;
   const who = { kind: "agent", id: S } as Principal;
   const exit = await Effect.runPromiseExit(agentNote(deps, who, { projectId: P, text: "note" }));
-  expect(readdirSync(outside)).toEqual([]);
-  // Either refused (the link is met on the way) or written in the folder the handle holds.
-  if (Exit.isFailure(exit)) expect(JSON.stringify(exit.cause)).toContain("PATH_NOT_ALLOWED");
+  expect(afterMkdir, "the swap ran").toBeUndefined();
+  expect(Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "succeeded").toContain("PATH_NOT_ALLOWED");
+  expect(readdirSync(notes(outside))).toEqual([]);
+  expect(readdirSync(notes(join(project, "moved")))).toEqual([]);
+  expect(appended).toEqual([]);
 });

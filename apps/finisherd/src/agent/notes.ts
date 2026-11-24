@@ -9,35 +9,38 @@
 //   `SCOPE_DENIED {reason: noSession}` (the scope rule has no `kinds`: that refusal would be
 //   `principalKind`); a session naming another project than its own is `PROJECT_NOT_FOUND`, as
 //   `agent.context` answers. A session that never had a run is `INVALID_REQUEST {reason: noRun}`.
-// - **The file stays in the workspace:** the notes folder is made through fin-node's
-//   `mkdirBeneath` (#396): one name at a time from the project folder's handle, each made
-//   relative to its parent's open handle and opened without following a link (a link or file
-//   the agent planted at a segment is `PATH_NOT_ALLOWED`; a folder it swaps for a link meanwhile
-//   gets no empty folder where the link leads). The file is then created through fin-node's
-//   `createBeneath` (the write twin of `readBeneath`, arch D52): its folder is reached on the open
-//   handle with no link on the way beneath the project folder (Windows: beneath the session's
-//   workspace, as `localFrameReader` reads) and the name is created relative to that handle, so
-//   a sandboxed session that swaps `notes` for a link gets `PATH_NOT_ALLOWED` or the file in the
-//   folder the handle holds, never a file where the link leads; the name is created
-//   exclusively, so a file or link already there is stepped over by the next number, never
-//   followed or overwritten. A failed append leaves the file (a stray note in the
-//   session's own workspace is harmless; an unlink by path could follow a swapped link).
+// - **The file stays in the workspace:** both writes start at the project folder as the registry
+//   opened it (`rootOf`: its real path then, #396 review B3); a folder replaced since (a link,
+//   or another folder) is `PATH_NOT_ALLOWED {reason: projectReplaced}`, never followed. The
+//   notes folder is made through fin-node's `mkdirBeneath`: one name at a time from the project
+//   folder's handle, each made relative to its parent's open handle and opened without following
+//   a link (a link or file the agent planted at a segment is `PATH_NOT_ALLOWED`; a folder it
+//   swaps for a link meanwhile gets no empty folder where the link leads). The file is then
+//   created through fin-node's `createBeneath` (the write twin of `readBeneath`, arch D52),
+//   rooted at the project folder on every platform: its folder is reached again from the
+//   project folder's handle one folder handle at a time (review B2: never by path, so a junction
+//   at `workspace` swapped in between the two calls is refused, not entered) and the name is
+//   created relative to that handle, so a sandboxed session that swaps a folder for a link gets
+//   `PATH_NOT_ALLOWED`, never a file where the link leads; the name is created exclusively, so a
+//   file or link already there is stepped over by the next number, never followed or
+//   overwritten. A failed append leaves the file (a stray note in the session's own workspace
+//   is harmless; an unlink by path could follow a swapped link).
 // - **Not keyed:** a note is no project write; `--idem-key` is the flag guard's `USAGE`.
 // - `SessionNotes` reads the notes of a session for `agent.context` (the count and the newest).
-import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { type AgentNotePayload, type AgentNoteSuccess, isAgentSession, NOTE_MAX_BYTES, type Node, type Principal } from "@finisher/contracts";
 import { createBeneath, mkdirBeneath } from "@finisher/fin-node";
 import type { StatementSync } from "node:sqlite";
 import type { ControlStore } from "../control/db.ts";
 import { attempt, finError } from "../errors.ts";
+import { stillRoot, type TrustedRoot } from "../project-root.ts";
 import { type NodeRow, toNode } from "./store-rows.ts";
 import type { Appended, AgentStore, NewNode } from "./store.ts";
 
 export interface NoteDeps {
   readonly store: AgentStore;
-  /** The project's folder (the registry's), `undefined` when the project is not open here. */
-  readonly dirOf: (projectId: string) => string | undefined;
+  /** The project's folder as the registry opened it (opened on demand), `undefined` when it cannot be. */
+  readonly rootOf: (projectId: string) => Promise<TrustedRoot | undefined>;
   /** The runtime's append: the node is stored and published to `agent.watch`. */
   readonly append: (n: NewNode) => Promise<Appended>;
 }
@@ -73,6 +76,9 @@ const tooLong = (bytes: number) =>
 
 const empty = () => finError("INVALID_REQUEST", "a note has no text", { field: "text", bytes: 0, max: NOTE_MAX_BYTES }, "run fin note with the text to keep, or - to read it from stdin");
 
+const replaced = (path: string) =>
+  finError("PATH_NOT_ALLOWED", "the project folder is no longer the folder the server opened", { path, reason: "projectReplaced" }, "put the project folder back, or open it again where it is now, and run fin note again");
+
 const outside = (path: string) => finError("PATH_NOT_ALLOWED", "the session's notes folder is not a plain folder of its workspace", { path, reason: "workspaceLink" }, "remove the link or file the session planted at workspace/<session>/notes and run fin note again");
 
 /** How many numbers past the next one a note tries before its folder counts as crowded. */
@@ -106,21 +112,19 @@ export function agentNote(deps: NoteDeps, p: Principal, req: AgentNotePayload) {
     const bytes = Buffer.byteLength(req.text, "utf8");
     if (bytes === 0) throw empty();
     if (bytes > NOTE_MAX_BYTES) throw tooLong(bytes);
-    const root = deps.dirOf(s.projectId);
+    const root = await deps.rootOf(s.projectId);
     if (root === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not open on this server", { projectId: s.projectId });
     const runId = deps.store.activeRun(s.id) ?? deps.store.runs(s.id).at(-1)?.id;
     if (runId === undefined) throw finError("INVALID_REQUEST", "the session has no run yet: a note is a node of a run", { field: "session", reason: "noRun" }, "write the note once the session has started a run");
     const rel = `workspace/${s.id}/notes`;
-    const project = await realpath(root);
+    if (!(await stillRoot(root))) throw replaced(rel);
+    const project = root.real;
     try {
       await mkdirBeneath(project, join(project, rel));
     } catch (e) {
       throw code(e) === "PATH_NOT_ALLOWED" ? outside(rel) : e;
     }
-    // The base `createBeneath` decides beneath: the project folder's real path, or on Windows the
-    // session's workspace, as `localFrameReader` reads.
-    const base = process.platform === "win32" ? join(project, "workspace", s.id) : project;
-    const file = await writeFile(base, join(project, rel), rel, deps.store.notes.count(s.id) + 1, req.text);
+    const file = await writeFile(project, join(project, rel), rel, deps.store.notes.count(s.id) + 1, req.text);
     const { node } = await deps.append({ sessionId: s.id, runId, kind: "note", payload: { text: req.text } });
     return { node: node.id, file };
   });
