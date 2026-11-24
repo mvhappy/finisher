@@ -425,10 +425,11 @@ export abstract class RuntimeEngine {
     const callId = this.ids.ulid();
     const s = this.session(sessionId);
     // The call is announced (its node and id stored) before anything runs it, in the neutral form (#322).
-    const { inserted } = await this.append({ sessionId, runId, kind: "toolCall", providerId: e.providerId, callId, payload: this.store.toolCalls.neutral(s.harness, e.tool, e.input) });
+    const neutral = this.store.toolCalls.neutral(s.harness, e.tool, e.input);
+    const { inserted } = await this.append({ sessionId, runId, kind: "toolCall", providerId: e.providerId, callId, payload: neutral });
     if (!inserted) return;
     live.calls.set(e.providerId, { callId, runId });
-    this.record("a tool call", () => this.journal.toolCall({ session: s, runId, callId, providerId: e.providerId, tool: e.tool, input: e.input }));
+    this.record("a tool call", () => this.journal.toolCall({ session: s, runId, callId, providerId: e.providerId, call: neutral }));
     const exec = this.deps.tools?.[s.harness];
     if (exec === undefined) return; // the provider runs its own tools (a CLI)
     const cap = this.budget(s).canTool();

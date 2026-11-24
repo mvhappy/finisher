@@ -81,17 +81,12 @@ export type DecidedBy = "user" | "policy";
  */
 export type ApprovalDecision = "allow" | "deny" | "expired";
 /**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ApprovalKind".
- */
-export type ApprovalKind = "rule" | "budget" | "provider" | "plugin";
-/**
- * What runs the agent.
+ * A name from a static table (fin-core events::names), or one a newer build wrote that this build's table lacks (kept when a stored entry is read; arch D51, D39).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Harness".
+ * via the `definition` "StoredName".
  */
-export type Harness = "builtin" | "claudeCode" | "codex" | "fake" | "plugin";
+export type StoredName = string;
 /**
  * A name from code or a static table (fin-core events::names); "other" for a value not in the table.
  *
@@ -104,13 +99,6 @@ export type Name = string;
  * via the `definition` "Hashed".
  */
 export type Hashed = string;
-/**
- * The model's weights class, from the catalogue at the time (§12.7).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Weights".
- */
-export type Weights = "open" | "closed" | "unknown";
 /**
  * Large or structured content (the agent kinds): inline JSON, or a [`BlobRef`] when
  * it would not fit an entry (Decision 20).
@@ -149,6 +137,13 @@ export type FinEndpoint =
       kind: "pipe";
     };
 /**
+ * What runs the agent.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Harness".
+ */
+export type Harness = "builtin" | "claudeCode" | "codex" | "fake" | "plugin";
+/**
  * The session's mode (§6.1).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -172,13 +167,6 @@ export type Code = string;
  * via the `definition` "SignIn".
  */
 export type SignIn = "plan" | "key" | "unknown";
-/**
- * What started the session.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SessionTrigger".
- */
-export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
 /**
  * How a tool result's txIds were joined to its call (§12.3).
  *
@@ -1980,7 +1968,7 @@ export type EventPayload =
     }
   | {
       kind: "agent.toolCall";
-      kv: 1;
+      kv: 2;
       payload: AgentToolCall;
     }
   | {
@@ -3096,6 +3084,13 @@ export type SandboxMechanism =
  */
 export type SandboxProfile = "agent" | "hook" | "worker" | "plugin";
 /**
+ * What started the session.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionTrigger".
+ */
+export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
+/**
  * Where an undo takes a unit's inverse from ([`UnitEntry::source`]).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3316,7 +3311,7 @@ export interface AgentApproval {
   approvalId: IdRef;
   by: DecidedBy;
   decision: ApprovalDecision;
-  kind: ApprovalKind;
+  kind: StoredName;
   latencyMs: number;
   provenance?: Provenance;
   sessionId: IdRef;
@@ -3330,11 +3325,11 @@ export interface AgentApproval {
  * via the `definition` "Provenance".
  */
 export interface Provenance {
-  harness: Harness;
+  harness: StoredName;
   model: Name;
   modelHash?: Hashed;
   provider: Name;
-  weights: Weights;
+  weights: StoredName;
 }
 /**
  * Large content, stored as a blob (Decision 20): its content address, its length and its
@@ -3405,7 +3400,7 @@ export interface AgentInput {
  * via the `definition` "AgentSession".
  */
 export interface AgentSession {
-  harness: Harness;
+  harness: StoredName;
   mode: AgentMode;
   model: Name;
   modelHash?: Hashed;
@@ -3417,8 +3412,8 @@ export interface AgentSession {
   sessionId: IdRef;
   signIn?: SignIn;
   totals?: SessionTotals;
-  trigger: SessionTrigger;
-  weights: Weights;
+  trigger: StoredName;
+  weights: StoredName;
 }
 /**
  * A session's totals at `ended`.
@@ -3436,8 +3431,8 @@ export interface SessionTotals {
   wallS: number;
 }
 /**
- * `agent.toolCall`: the agent called a tool. `callId` is the `FIN_CALL` its `fin` run
- * carries; `command` names the `fin` command when the tool ran `fin`.
+ * `agent.toolCall` (v2): the agent called a tool. `callId` is the `FIN_CALL` its `fin` run
+ * carries.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AgentToolCall".
@@ -3446,9 +3441,10 @@ export interface AgentToolCall {
   args?: Body;
   argsHash: Hashed;
   callId: IdRef;
-  command?: Name;
+  commands?: StoredName[];
+  opaque?: boolean;
   provenance?: Provenance;
-  tool: Name;
+  tool: StoredName;
   turnId: IdRef;
 }
 /**
@@ -3488,7 +3484,7 @@ export interface AgentTurn {
   capture: Capture;
   costBasis: CostBasis;
   costMicros?: number;
-  harness: Harness;
+  harness: StoredName;
   inputTokens: number;
   latencyMs: number;
   messagesDelta?: Body;
@@ -3511,7 +3507,7 @@ export interface AgentTurn {
   turnId: IdRef;
   upstream?: Name;
   upstreamHash?: Hashed;
-  weights: Weights;
+  weights: StoredName;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

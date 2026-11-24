@@ -425,7 +425,13 @@ pub static OP_KINDS: NameTable = NameTable::new("OP_KINDS", crate::ops::Op::NAME
 pub use super::names_details::DETAIL_KEYS;
 
 pub use super::agent_names::{
-    AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES, AGENT_TOOLS, AGENT_UPSTREAMS, agent_upstream,
+    AGENT_HARNESSES, AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES, AGENT_TOOLS, AGENT_TRIGGERS,
+    AGENT_UPSTREAMS, AGENT_WEIGHTS, APPROVAL_KINDS, MAX_TOOL_COMMANDS, agent_upstream,
+    cli_commands_capped,
+};
+pub(crate) use super::agent_names::{
+    stored_agent_tool, stored_approval_kind, stored_cli_commands, stored_harness, stored_trigger,
+    stored_weights,
 };
 pub use super::names_rpc::RPC_METHODS;
 
@@ -448,6 +454,10 @@ pub static TABLES: &[&NameTable] = &[
     &AGENT_ROLES,
     &AGENT_TOOLS,
     &AGENT_UPSTREAMS,
+    &AGENT_HARNESSES,
+    &AGENT_WEIGHTS,
+    &AGENT_TRIGGERS,
+    &APPROVAL_KINDS,
     &super::names_jobs::JOB_KINDS,
     &super::names_jobs::WORKER_FAMILIES,
     &super::names_jobs::SIGNALS,

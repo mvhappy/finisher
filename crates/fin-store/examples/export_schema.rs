@@ -91,6 +91,8 @@ fn main() {
         g.subschema_for::<fin_core::events::AnyPayload>();
         g.subschema_for::<fin_core::events::EventPayload>();
         fin_core::events::kinds::register_schemas(g);
+        // The journal writer's closed trigger list (#322): stored payloads read it as a `StoredName`.
+        g.subschema_for::<fin_core::events::payloads::SessionTrigger>();
         g.subschema_for::<fin_core::events::CollectPolicy>();
         g.subschema_for::<fin_journal::PrivacySettings>();
         g.subschema_for::<fin_journal::ConsentState>();

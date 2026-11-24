@@ -875,7 +875,7 @@ MyProject/                      (may live on local disk, NAS, or a cloud-synced 
 - `cli.command` (registry name, flag names, keyed `argsHash`, duration, exit code, error code, online, dry run, txIds);
 - `rpc.stats`, `eval.stats`, `fonts.fetch`, `storage.state`, `error.internal`, `error.panic` (location and message hash; the message as content), `journal.dropped`.
 
-**Agent kinds (sub-project 7):** the v0 reservations are replaced by version 1 of `agent.session`, `agent.turn`, `agent.toolCall` and `agent.toolResult`, the new `agent.approval`, and the retirement of `agent.editVerdict` (verdicts are `review.verdict`). The kinds, their provenance fields, the agent-trace store that holds their content and the join to commits are in `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` §12 (as built by 7A, §24), which wins over this document.
+**Agent kinds (sub-project 7):** the v0 reservations are replaced by version 1 of `agent.session`, `agent.turn`, `agent.toolCall` and `agent.toolResult`, the new `agent.approval`, and the retirement of `agent.editVerdict` (verdicts are `review.verdict`); `agent.toolCall` is at version 2 since #322 (D51: the call's neutral kind and command ids; v1 lines are read as v2). The kinds, their provenance fields, the agent-trace store that holds their content and the join to commits are in `docs/specs/2026-11-07-sub-project-7-agent-runtime-design.md` §12 (as built by 7A, §24), which wins over this document.
 
 Also reserved: `ui.action` (9) and `review.verdict` (10).
 
