@@ -18272,7 +18272,7 @@
           "type": "object"
         },
         "PluginHelp": {
-          "description": "`fin help @<pub>/<name>`: the plugin's commands as `fin plugin commands <id>` lists them\n(its [`CommandsOutput`](crate::commands::plugin::out::CommandsOutput), `plugin` always\nnamed).",
+          "description": "`fin help @<pub>/<name>`: the plugin's commands as `fin plugin commands <id>` lists them\n(the same answer, with `plugin` always named).",
           "properties": {
             "commands": {
               "items": {
