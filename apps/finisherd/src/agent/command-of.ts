@@ -52,8 +52,8 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "media.frames",
   // Every edit command fetches a snapshot for its base, so `view` names no RPC.
   "snapshot.get",
-  // Arch D41 (#303): every `fin` read reports what it showed (`branch.seen`, then
-  // `branch.seen.ack` after its output), as does the server's own read-cursor code; no command owns them.
+  // Arch D41 (#303): every `fin` read will call these around its output (`branch.seen`, then
+  // `branch.seen.ack`; seen-rev plan Task 7), so no single command owns them.
   "branch.seen",
   "branch.seen.ack",
   "fonts.plan",
