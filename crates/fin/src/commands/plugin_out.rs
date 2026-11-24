@@ -20,6 +20,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::registry_output::BoolConst;
+
 /// `fin plugin search`: the newest listing of each plugin the added registries list
 /// (`plugin.search`'s `Listing[]`, wrapped).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -431,7 +433,7 @@ pub enum RefreshResult {
 #[serde(deny_unknown_fields)]
 pub struct RefreshOk {
     pub id: String,
-    pub ok: bool,
+    pub ok: BoolConst<true>,
     pub status: RegistryEntry,
     pub report: RefreshReport,
 }
@@ -441,7 +443,7 @@ pub struct RefreshOk {
 #[serde(deny_unknown_fields)]
 pub struct RefreshFailed {
     pub id: String,
-    pub ok: bool,
+    pub ok: BoolConst<false>,
     pub error: RefreshError,
 }
 
@@ -517,3 +519,7 @@ pub struct Updated {
 pub struct ForgetOutput {
     pub forgotten: bool,
 }
+
+#[cfg(test)]
+#[path = "plugin_out_tests.rs"]
+mod tests;

@@ -32989,6 +32989,7 @@
               "type": "string"
             },
             "ok": {
+              "const": false,
               "type": "boolean"
             }
           },
@@ -33006,6 +33007,7 @@
               "type": "string"
             },
             "ok": {
+              "const": true,
               "type": "boolean"
             },
             "report": {
