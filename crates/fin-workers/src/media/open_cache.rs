@@ -21,8 +21,9 @@
 //! no-follow opener, refused when the file's size, mtime or id differ from the binding's.
 //!
 //! **Cancel** (#555): every reader handed out carries the running job's cancel flag, and a job
-//! that ended cancelled closes every entry ([`OpenCache::end_job`]): a cancel latches a hardware
-//! decoder's session dead. The open itself runs before the flag is set, bounded by the decoder
+//! that ended cancelled after it checked out a reader closes every entry
+//! ([`OpenCache::end_job`]): a cancel latches a hardware decoder's session dead. A job that
+//! decoded nothing through the cache (`media.capabilities`, `media.pcm`) leaves them be. The open itself runs before the flag is set, bounded by the decoder
 //! session's open deadline.
 
 use std::fs::File;
@@ -143,6 +144,8 @@ pub struct OpenCache {
     inputs: Inputs,
     /// The running job's cancel (#555); a fresh, unset flag until a job sets its own.
     cancel: Arc<AtomicBool>,
+    /// Whether the running job checked out a reader (gave one its cancel).
+    armed: bool,
 }
 
 /// What [`OpenCache::get`] did.
@@ -171,6 +174,7 @@ impl OpenCache {
     /// a kept reader never holds an earlier job's.
     pub fn set_cancel(&mut self, flag: Arc<AtomicBool>) {
         self.cancel = flag;
+        self.armed = false;
     }
 
     /// The running job's cancel, for the readers a job opens outside the cache.
@@ -178,10 +182,12 @@ impl OpenCache {
         Arc::clone(&self.cancel)
     }
 
-    /// After each job: a job that ended cancelled closes every entry, as a cancel latches a
-    /// hardware decoder's session dead and the next job must not inherit it.
+    /// After each job: a job that ended cancelled after it checked out a reader closes every
+    /// entry, as a cancel latches a hardware decoder's session dead and the next job must not
+    /// inherit it. A job that checked none out (one that keeps a warm worker's sources on
+    /// purpose, `media.capabilities`) closes nothing.
     pub fn end_job(&mut self) {
-        if self.cancel.load(Ordering::SeqCst) {
+        if std::mem::take(&mut self.armed) && self.cancel.load(Ordering::Acquire) {
             self.close_all();
         }
     }
@@ -190,6 +196,7 @@ impl OpenCache {
     fn arm_last(&mut self) {
         if let Some((_, Entry::Open(o))) = self.entries.last_mut() {
             o.reader.set_cancel(Arc::clone(&self.cancel));
+            self.armed = true;
         }
     }
 

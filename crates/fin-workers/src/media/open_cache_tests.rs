@@ -286,3 +286,140 @@ fn a_cancel_ends_a_stuck_decoder_within_2s() {
     cache.end_job();
     assert!(cache.entries.is_empty(), "the dead session is not kept");
 }
+
+/// A proxy entry of asset `a1` (fingerprint `fp`) whose payload is the AV1 pattern clip of
+/// `frames` frames, filed as the cache files it: its root (kept alive), directory and row.
+fn proxy_entry(frames: u32) -> (tempfile::TempDir, PathBuf, ManifestProxy) {
+    use fin_media::backend::VendorClass;
+    use fin_media::cache::{CacheKey, EntryFile, EntryMeta};
+    use fin_media::jobs::{ProxyCodec, ProxySourceAudio, ProxyTier};
+    let input = fin_media::jobs::proxy::key_input(
+        "fp",
+        ProxyTier::Preview,
+        ProxyCodec::Av1,
+        VendorClass::Gpu,
+        ProxySourceAudio::None,
+    );
+    let key = CacheKey::compute(&input).to_string();
+    let root = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(root.path())
+        .unwrap()
+        .join(&key[..2])
+        .join(&key);
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = ClipSpec {
+        frames,
+        keyint: 8,
+        ..ClipSpec::default()
+    };
+    let mp4 = pattern_clip(&spec).unwrap();
+    let software = ProbeResult::software_only();
+    let r = FrameReader::open(
+        std::io::Cursor::new(mp4.clone()),
+        &Limits::default(),
+        &software,
+    );
+    let table = fin_media::table_bin::encode(r.unwrap().table());
+    let file = |name: &str, bytes: &[u8]| {
+        std::fs::write(dir.join(name), bytes).unwrap();
+        EntryFile {
+            name: name.into(),
+            bytes: bytes.len() as u64,
+            blake3: blake3::hash(bytes).to_hex().to_string(),
+        }
+    };
+    let files = vec![file("proxy.mp4", &mp4), file("table.bin", &table)];
+    let meta = EntryMeta {
+        key: key.clone(),
+        fingerprint: input.fingerprint,
+        recipe: input.recipe,
+        recipe_version: input.recipe_version,
+        params: input.params,
+        render_version: input.render_version,
+        decoder_class: input.decoder_class,
+        encoder: None,
+        files,
+        media: None,
+        tone_mapped: None,
+        created_at: 0,
+    };
+    std::fs::write(dir.join("meta.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    let row = ManifestProxy {
+        tier: ProxyTier::Preview,
+        key: key.clone(),
+        input: InputName::cache(&key).unwrap(),
+        codec: ProxyCodec::Av1,
+    };
+    (root, dir, row)
+}
+
+/// Frame `i` of the proxy entry `p` at `dir`, opened from `caps` when it is not open.
+fn proxy_frame_of(
+    cache: &mut OpenCache,
+    p: &ManifestProxy,
+    dir: &Path,
+    caps: &ProbeResult,
+    i: usize,
+) -> (Got, Result<(), CoreError>) {
+    let got = (cache.get_proxy(&asset(), p, dir, caps)).unwrap_or_else(|r| panic!("{r:?}"));
+    let (reader, _) = cache.last_proxy().expect("an open proxy");
+    (got, reader.frame(i).map(|_| ()))
+}
+
+/// #555, `get_proxy`: a kept proxy reader decodes under the job that checks it out, as a kept
+/// original's does.
+#[test]
+fn a_reused_proxy_reader_carries_the_running_jobs_cancel() {
+    let (_root, dir, p) = proxy_entry(32);
+    let caps = session_caps(DecodeBehaviour::Correct);
+    let mut cache = OpenCache::default();
+    let first = flag();
+    cache.set_cancel(first.clone());
+    assert_eq!(
+        proxy_frame_of(&mut cache, &p, &dir, &caps, 0).0,
+        Got::Opened
+    );
+    cache.end_job();
+    let second = flag();
+    cache.set_cancel(second.clone());
+    first.store(true, Ordering::SeqCst);
+    let (got, r) = proxy_frame_of(&mut cache, &p, &dir, &caps, 1);
+    assert_eq!(got, Got::Reused);
+    r.expect("the earlier job's cancel is not this job's");
+    second.store(true, Ordering::SeqCst);
+    let e = proxy_frame_of(&mut cache, &p, &dir, &caps, 30)
+        .1
+        .unwrap_err();
+    assert_eq!(e.code, "JOB_CANCELLED", "{e:?}");
+    cache.end_job();
+    assert!(
+        cache.entries.is_empty(),
+        "the cancelled job's reader is gone"
+    );
+}
+
+/// #555: a cancelled job that checked out no reader (`media.capabilities` keeps a warm
+/// worker's sources on purpose, `media.pcm`, `media.shaderCache`) closes nothing.
+#[test]
+fn a_cancelled_job_that_decoded_nothing_here_keeps_the_sources() {
+    let c = clip(8);
+    let o = facts(&c.path);
+    let caps = session_caps(DecodeBehaviour::Correct);
+    let mut cache = OpenCache::default();
+    cache.set_cancel(flag());
+    frame_of(&mut cache, &o, &caps, 0).1.unwrap();
+    cache.end_job();
+    let cancelled = flag();
+    cache.set_cancel(cancelled.clone());
+    cancelled.store(true, Ordering::SeqCst);
+    cache.end_job();
+    assert_eq!(
+        cache.entries.len(),
+        1,
+        "a job that armed no reader closes none"
+    );
+    cache.set_cancel(flag());
+    let (got, r) = frame_of(&mut cache, &o, &caps, 1);
+    assert_eq!(got, Got::Reused);
+    r.expect("the next job decodes");
+}

@@ -38,7 +38,7 @@ impl CancelToken {
         match reason {
             CancelReason::Cancel => {
                 self.0.store(CANCEL, Ordering::Release);
-                self.1.store(true, Ordering::SeqCst);
+                self.1.store(true, Ordering::Release);
             }
             CancelReason::Pause => {
                 let _ = self
