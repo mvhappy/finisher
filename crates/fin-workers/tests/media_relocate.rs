@@ -23,7 +23,8 @@
 //!
 //! An export's bytes are not compared: SVT-AV1 encodes with one thread per logical processor
 //! (`render_encode::export_config`), and its one-pass VBR output then differs run to run on one
-//! machine (media spec §13.2: byte-identical with one thread only). The render case compares what
+//! machine (media spec §13.2: byte-identical with one thread only; with the encoder held to one
+//! thread this case's bytes matched). The render case compares what
 //! is deterministic (the plan, render and mix digests, the frame and sample counts) and holds the
 //! moved export to T5 through the worker's own decode check.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
@@ -65,6 +66,10 @@ use support::{
 const SIZE: Size = Size::new(640, 360);
 /// The project font file's asset id (its input is `font:<id>`, design point 1 and finding 5).
 const FONT_ASSET: &str = "font1";
+/// T5's floors (media spec §13.2), as `fin-workers`' private `render_verify::T5_PSNR` and
+/// `T5_SSIM`: the worker only warns below them (`EXPORT_QUALITY_LOW`), so this test enforces them.
+const T5_PSNR: f64 = 38.0;
+const T5_SSIM: f64 = 0.97;
 
 fn s(n: i64) -> Rational {
     Rational::from_int(n)
@@ -508,14 +513,22 @@ fn a_relocated_render_reads_its_original_from_the_moved_inputs() {
     // run read the same original and drew the same export (module docs: not the same bytes).
     assert_eq!(got.report.digests, want.report.digests);
     assert_eq!(got.report.frames, want.report.frames);
+    // The same encoder both times, with no hang fallback: the bytes differ by threading alone.
+    assert_eq!(got.report.video.encoder, want.report.video.encoder);
+    assert!(
+        got.report.fell_back.is_empty() && want.report.fell_back.is_empty(),
+        "{:?} {:?}",
+        got.report.fell_back,
+        want.report.fell_back
+    );
     assert_eq!(
         (got.report.verify.frames, got.report.verify.samples),
         (want.report.verify.frames, want.report.verify.samples)
     );
     // T5 (media spec §13.2): the moved export, decoded, against the frames it was sent.
     for q in [got.report.verify.first, got.report.verify.last] {
-        assert!(q.psnr.is_none_or(|p| p >= 38.0), "{q:?}");
-        assert!(q.ssim >= 0.97, "{q:?}");
+        assert!(q.psnr.is_none_or(|p| p >= T5_PSNR), "{q:?}");
+        assert!(q.ssim >= T5_SSIM, "{q:?}");
     }
     let file = std::fs::read(moved.job.join("out/export.mp4")).unwrap();
     assert_eq!(blake3::hash(&file).to_hex().as_str(), got.report.blake3);

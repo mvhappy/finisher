@@ -1,7 +1,7 @@
 # arch-d38-inputs-c
 
 Goal: D38 (#327) batch C: plan `2026-11-23-arch-job-inputs.md` Tasks 6–7.
-Status: Task 6 done (media_relocate un-ignored; render compares digests + T5). Task 7 specs done.
-Next step: push; independent review; fix findings; report (no merge).
+Status: Tasks 6–7 done; review (claude-m Opus 5.5) findings 1–5 fixed; finding 6 noted on #654.
+Next step: owner merges into sp4c-edit-breadth; then close #327 citing the merge, note #440 (plan 7.3).
 Blockers/questions: none.
-Last verification: media_relocate 7/7 alone x3, with media_frames+media_thumbs x3, concurrent x5; clippy -D warnings ok.
+Last verification: media_relocate 7/7 with media_frames+media_thumbs x3; clippy -D warnings; file-size, rust-fmt, ci-tests, commit-messages gates ok.
