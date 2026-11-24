@@ -3214,6 +3214,28 @@ export type SandboxMechanism =
       need: string;
     };
 /**
+ * Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without
+ * it a container without `internetClient` is still refused every connection, but can tell an
+ * open port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SandboxNetworkFilter".
+ */
+export type SandboxNetworkFilter =
+  | {
+      kind: "installed";
+    }
+  | {
+      kind: "missing";
+    }
+  | {
+      kind: "unreadable";
+      reason: string;
+    }
+  | {
+      kind: "notApplicable";
+    };
+/**
  * The four profiles (spec §8.10). `SandboxProfile` in TypeScript.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -13412,6 +13434,10 @@ export interface SandboxLauncherProbe {
 export interface SandboxStatus {
   agent: SandboxMechanism;
   hook: SandboxMechanism;
+  /**
+   * Windows: whether the no-network WFP filter is there (#441).
+   */
+  network: SandboxNetworkFilter;
   os: SandboxOs;
   plugin: SandboxMechanism;
   worker: SandboxMechanism;

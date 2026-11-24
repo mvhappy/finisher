@@ -500,7 +500,8 @@ mod tests {
         assert!(got.iter().any(|g| g.path == i.hook_file));
         let plan = crate::windows::plan::hook(&i).unwrap();
         assert_eq!(plan.container, capability::SERVER_HOOKS_CONTAINER);
-        assert_eq!(plan.capabilities.len(), 2);
+        // The toolchain's, the call's and the no-network capability (#441).
+        assert_eq!(plan.capabilities.len(), 3);
     }
 }
 

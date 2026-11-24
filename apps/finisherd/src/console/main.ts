@@ -23,6 +23,7 @@ import { pair } from "./commands/pair.ts";
 import { project } from "./commands/project.ts";
 import { remote } from "./commands/remote.ts";
 import { review } from "./commands/review.ts";
+import { sandbox } from "./commands/sandbox.ts";
 import { status } from "./commands/status.ts";
 import { tls } from "./commands/tls.ts";
 import { training } from "./commands/training.ts";
@@ -58,6 +59,8 @@ const COMMANDS: Record<string, (ctx: CommandContext) => Promise<number>> = {
   remote,
   tls,
   env,
+  // #441: the Windows no-network filter, a one-off elevated step.
+  sandbox: (ctx) => sandbox(ctx),
 };
 
 export const HELP = `Usage: finisherd [serve] [--server-data <dir>]
@@ -139,6 +142,7 @@ Agent sessions (sub-project 7):
   models fetch <model>...                  fetch models now (also with analysis.models.autoFetch off)
   review policy show --project <dir|id> [--json]
                                            protected branches, required review, auto merge
+  sandbox network status [--json]          Windows: whether the no-network firewall filter is installed
 These change something (each needs an interactive terminal and your confirmation):
   agent approve <approval> allow|deny [--add <amount> [--kind tokens|money|wallMs]] [--remember session|project|projectLocal]
                                            --add raises a budget: USD, tokens (200k) or time (30m);
@@ -162,6 +166,8 @@ These change something (each needs an interactive terminal and your confirmation
                                            delete what no edit needs: ended sessions' drafts, old looks,
                                            copies no commit ever named (shows the list first)
   models rm <model>...                     delete models' files (refused while a stage or a job uses one)
+  sandbox network install|uninstall        Windows: add or remove the no-network firewall filter
+                                           (asks for an administrator's approval)
   review policy set --project <dir|id> [--protect <branch>]... [--unprotect <branch>]...
               [--require-review on|off] [--auto-merge on|off]
                                            auto merge answers AUTO_MERGE_UNAVAILABLE for now
