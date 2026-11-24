@@ -16,8 +16,9 @@
 //! - **The sent tx** is also predicted alone from the state at its `baseRev` over the records
 //!   since ([`crate::core::pending_exact`]); its part of what is drawn is that prediction. When
 //!   that fails the queue is held.
-//! - **Its record** at rev `h` ([`crate::core::pending_resolve`]): when the head of the concat,
-//!   predicted alone over the records before `h`, equals the record's result (modulo ids), the
+//! - **Its record** at rev `h` ([`crate::core::pending_resolve`]): when the head as drawn (its
+//!   exact prediction when drawn so, else the head of the concat predicted alone over the records
+//!   before `h`) equals the record's result (modulo ids), the
 //!   rest continue from their parts of the last prediction, the record's real ids written for
 //!   the placeholders they name, over the frame at `h`. Otherwise (a difference only the server
 //!   makes, or a held queue) they are rebased as when it is refused, with its record among the
