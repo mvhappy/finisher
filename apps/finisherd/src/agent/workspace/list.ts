@@ -9,7 +9,8 @@
 // - **Nothing outside:** the listing is fin-node's `workspaceScan` from the project folder as
 //   the registry opened it (`rootOf`, its identity checked on the handle, #620), and no link,
 //   junction or other reparse point is listed or entered; `session` is one plain folder name.
-// - Only files whose size equals a referenced placement's are hashed.
+// - Only files whose size equals a referenced placement's are hashed; with a `HashCache` (a
+//   `workspace.watch`), only those whose identity changed since its last scan.
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { type FinError, isAgentSession, type Principal, type Session, WORKSPACE_DIR, WORKSPACE_LIST_MAX, type WorkspaceFile, type WorkspaceListPayload, type WorkspaceListSuccess } from "@finisher/contracts";
@@ -17,6 +18,7 @@ import { type TreeFile, workspaceScan } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attempt, finError } from "../../errors.ts";
 import type { TrustedRoot } from "../../project-root.ts";
+import type { HashCache } from "./hash-cache.ts";
 import type { WorkspaceLock } from "./lock.ts";
 import type { Placement } from "./placements.ts";
 
@@ -90,7 +92,7 @@ export async function placementsAt(root: TrustedRoot, placements: readonly Place
 }
 
 /** `workspace.list` for `p` (module docs). */
-export function workspaceList(deps: WorkspaceDeps, p: Principal, req: typeof WorkspaceListPayload.Type): Effect.Effect<WorkspaceListSuccess, FinError> {
+export function workspaceList(deps: WorkspaceDeps, p: Principal, req: typeof WorkspaceListPayload.Type, cache?: HashCache): Effect.Effect<WorkspaceListSuccess, FinError> {
   return Effect.gen(function* () {
     const own = yield* attempt(async () => callerSession(deps, p, req.projectId));
     const root = yield* attempt(() => rootFor(deps, req.projectId));
@@ -107,7 +109,7 @@ export function workspaceList(deps: WorkspaceDeps, p: Principal, req: typeof Wor
     let truncated = false;
     for (const dir of dirs) {
       const left = WORKSPACE_LIST_MAX - files.length;
-      const scan = yield* attempt(() => workspaceScan(root.real, dir, sizes, left, { dev: root.dev, ino: root.ino }));
+      const scan = yield* attempt(() => (cache === undefined ? workspaceScan(root.real, dir, sizes, left, { dev: root.dev, ino: root.ino }) : cache.scan(root, dir, sizes, left)));
       truncated ||= scan.truncated;
       for (const f of scan.files) {
         const registered = f.blake3 !== undefined && hashes.has(f.blake3);

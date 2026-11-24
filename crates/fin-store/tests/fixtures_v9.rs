@@ -114,10 +114,11 @@ fn old_fixtures_open_old_layout_with_their_v9_goldens() {
                 );
                 assert_eq!(asset.content_hash, None, "{name} {id}");
             }
-            got.insert(
-                branch,
-                json!({ "rev": rev, "project": serde_json::to_value(&project).unwrap() }),
-            );
+            // The golden is the frozen v9 state: the additive 9 → 10 (#316) only stamps the
+            // version, so it is compared at 9.
+            let mut at_9 = serde_json::to_value(&project).unwrap();
+            at_9["schemaVersion"] = json!(9);
+            got.insert(branch, json!({ "rev": rev, "project": at_9 }));
         }
         let golden = fixture_file(name, "expected_v9.json");
         let got = Value::Object(got);

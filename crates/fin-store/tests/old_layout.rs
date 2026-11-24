@@ -151,6 +151,7 @@ fn newer_format_wins_over_old_layout() {
     let e = old_project(|f| {
         version_1(f);
         f.insert("schemaVersion".into(), (SCHEMA_VERSION + 1).into());
+        f.remove("minSchemaVersion");
     });
     let s = e.open("b");
     assert_eq!(s.read_only(), Some(ReadOnlyReason::NewerFormat));

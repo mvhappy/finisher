@@ -1,23 +1,26 @@
 // The job-input materialiser seam (#327, arch D38; plan 2026-11-23-arch-job-inputs.md Task 5):
 // a family's materialiser binds a job's inputs from its `prepare`; the grants stay with the job,
 // host-only, and never reach the worker; the worker gets the kind's projection of the params;
-// `collect` runs before `onSucceeded` and `release` after the job's directory goes; a retry that
+// `collect` runs before `onSucceeded` and `release` after the job's directory goes (a cancel
+// during `prepare` and a crash between `collect` and `onSucceeded` included, #654); a retry that
 // reuses a prepared directory reuses its grants. The local materialiser's request is checked
 // against a stub of `materialiseMediaInputs`.
-import { existsSync } from "node:fs";
-import type { HostMsg, JobSpawnRequest } from "@finisher/core-types";
-import { Effect } from "effect";
-import { afterEach, describe, expect, test } from "vitest";
-import { type JobInputMaterialiser, localJobInputMaterialiser, type Materialised, type MaterialiseJob, workerExtra } from "../src/jobs/materialiser.ts";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mediaLookKind } from "../src/jobs/kinds/media.look.ts";
-import { mediaPcmKind } from "../src/jobs/kinds/media.pcm.ts";
+import type { HostMsg, JobSpawnRequest, PcmParams } from "@finisher/core-types";
+import { mediaPcmPlan, validateJobParams } from "@finisher/fin-node";
+import { Effect } from "effect";
+import { afterEach, describe, expect, test } from "vitest";
+import { INPUT_READS, type JobInputMaterialiser, localJobInputMaterialiser, type Materialised, type MaterialiseJob, type MaterialiseRequest, workerExtra } from "../src/jobs/materialiser.ts";
+import { mediaLookKind, registerMediaFamily } from "../src/jobs/kinds/media.look.ts";
+import { MEDIA_PCM, mediaPcmKind } from "../src/jobs/kinds/media.pcm.ts";
+import { mediaPreviewFramesKind } from "../src/jobs/kinds/media.previewFrames.ts";
 import { mediaProxyKind } from "../src/jobs/kinds/media.proxy.ts";
 import { mediaRenderKind, renderWorkerParams } from "../src/jobs/kinds/media.render.ts";
 import { FakeHost } from "./support/fake-host.ts";
-import { closeTestEngines, testEngine, until } from "./support/jobs.ts";
+import { closeTestEngines, run, testEngine, until } from "./support/jobs.ts";
+import { fakeFp2 } from "./support/media.ts";
 
 afterEach(async () => {
   await closeTestEngines();
@@ -25,8 +28,11 @@ afterEach(async () => {
 
 const READS = ["/srv/project/media/clip.mov", "/srv/cache/ab/abab/proxy.mp4"];
 
-/** A materialiser that records what it is asked, in order. */
-function stub(answer: Materialised = { reads: READS, absent: [] }) {
+/**
+ * A materialiser that records what it is asked, in order; `write`: it writes an empty input list
+ * and binding, as a real one does (a media kind maps both files).
+ */
+function stub(answer: Materialised = { reads: READS, absent: [] }, write = false) {
   const calls: string[] = [];
   const jobs: MaterialiseJob[] = [];
   const m: JobInputMaterialiser = {
@@ -34,6 +40,11 @@ function stub(answer: Materialised = { reads: READS, absent: [] }) {
       Effect.sync(() => {
         calls.push("materialise");
         jobs.push(job);
+        if (write) {
+          mkdirSync(job.inDir, { recursive: true });
+          writeFileSync(join(job.inDir, "inputs.json"), JSON.stringify({ version: 1, inputs: [] }));
+          writeFileSync(join(job.inDir, "inputs.local.json"), JSON.stringify({ version: 1, inputs: {} }));
+        }
         return answer;
       }),
     collect: () => Effect.sync(() => void calls.push("collect")),
@@ -42,13 +53,22 @@ function stub(answer: Materialised = { reads: READS, absent: [] }) {
   return { m, calls, jobs };
 }
 
-/** A cold `test` worker that answers each `start` (crashing the first `crashFirst` of them). */
-function host(crashFirst = 0) {
+/** `s`'s `release`, recording first whether the job's directory under `serverData` is gone. */
+function recordGone(s: ReturnType<typeof stub>, serverData: () => string): void {
+  const release = s.m.release;
+  (s.m as { release: JobInputMaterialiser["release"] }).release = (id) => {
+    s.calls.push(`gone:${!existsSync(join(serverData(), "jobs", id))}`);
+    return release(id);
+  };
+}
+
+/** A cold worker of `family` (`test.warm`'s) that answers each `start` (crashing the first `crashFirst` of them). */
+function host(crashFirst = 0, family = "test", kind = "test.warm") {
   const starts: Array<Extract<HostMsg, { t: "start" }>> = [];
   const spawns: JobSpawnRequest[] = [];
   const fake = new FakeHost((h, proc, req) => {
     spawns.push(req);
-    h.emit({ type: "hello", proc, hello: { v: 1, minor: 0, role: "worker", family: "test", kinds: [{ kind: "test.warm", version: 1 }], warm: false, pid: 1000 + proc } });
+    h.emit({ type: "hello", proc, hello: { v: 1, minor: 0, role: "worker", family, kinds: [{ kind, version: 1 }], warm: false, pid: 1000 + proc } });
   });
   fake.onSend = (h, proc, msg: HostMsg) => {
     if (msg.t !== "start") return;
@@ -103,7 +123,6 @@ describe("the materialiser seam", () => {
   test("collect runs before onSucceeded and release after the directory is deleted", async () => {
     const { fake } = host();
     const s = stub();
-    let dir = "";
     const t = await testEngine({
       jobHost: fake.factory,
       testKinds: {
@@ -117,16 +136,116 @@ describe("the materialiser seam", () => {
         },
       },
     });
-    const m = s.m.release;
-    (s.m as { release: JobInputMaterialiser["release"] }).release = (id) => {
-      dir = `${t.serverData}/jobs/${id}`;
-      s.calls.push(`gone:${!existsSync(dir)}`);
-      return m(id);
-    };
+    recordGone(s, () => t.serverData);
     const v = await t.runJob("test.warm", { value: 1 });
     expect(v.state).toBe("succeeded");
     await until(() => s.calls.find((c) => c.startsWith("release:")));
     expect(s.calls).toEqual(["materialise", "collect", "onSucceeded", "gone:true", `release:${v.id}`]);
+  });
+
+  test("a cancel during prepare releases what was bound once the directory is gone", async () => {
+    const { fake, starts } = host();
+    const s = stub();
+    let bound: () => void = () => undefined;
+    const binding = new Promise<void>((r) => (bound = r));
+    const t = await testEngine({
+      jobHost: fake.factory,
+      testKinds: {
+        families: { test: { materialiser: s.m } },
+        overrides: {
+          // Bound, then still preparing when the cancel comes.
+          "test.warm": { warm: false, prepare: (ctx) => Effect.flatMap(ctx.materialise!({}), () => Effect.andThen(Effect.sync(bound), Effect.never)) },
+        },
+      },
+    });
+    recordGone(s, () => t.serverData);
+    const v = await t.submit("test.warm", { value: 1 });
+    await binding;
+    await run(t.engine.cancel(v.id));
+    expect((await t.wait(v.id)).state).toBe("cancelled");
+    await until(() => s.calls.find((c) => c.startsWith("release:")));
+    expect(s.calls).toEqual(["materialise", "gone:true", `release:${v.id}`]);
+    expect(starts).toEqual([]);
+  });
+
+  test("a crash between collect and onSucceeded: the next start collects again, runs the hook, then releases", async () => {
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "fin-materialise-crash-")));
+    try {
+      const first = host();
+      const s1 = stub();
+      const t1 = await testEngine({
+        serverData: data,
+        jobHost: first.fake.factory,
+        testKinds: {
+          families: { test: { materialiser: s1.m } },
+          overrides: {
+            // `out/` collected; the hook never ends before the crash.
+            "test.warm": { warm: false, prepare: (ctx) => Effect.map(ctx.materialise!({}), () => ({ extra: {} })), onSucceeded: () => Effect.never },
+          },
+        },
+      });
+      const v = await t1.submit("test.warm", { value: 1 });
+      await until(() => s1.calls.includes("collect") && t1.jobs.row(v.id)?.phase === "hooks");
+      await t1.crash();
+      expect(s1.calls).toEqual(["materialise", "collect"]);
+      const second = host();
+      const s2 = stub();
+      // The restart's recovery runs the hook while the engine starts.
+      recordGone(s2, () => data);
+      const t2 = await testEngine({
+        serverData: data,
+        jobHost: second.fake.factory,
+        testKinds: {
+          families: { test: { materialiser: s2.m } },
+          overrides: { "test.warm": { warm: false, onSucceeded: () => Effect.sync(() => void s2.calls.push("onSucceeded")) } },
+        },
+      });
+      expect((await t2.wait(v.id)).state).toBe("succeeded");
+      await until(() => s2.calls.find((c) => c.startsWith("release:")));
+      // The directory was kept for the hook; nothing is bound again and no worker starts.
+      expect(s2.calls).toEqual(["collect", "onSucceeded", "gone:true", `release:${v.id}`]);
+      expect([first.starts.length, second.starts.length]).toEqual([1, 0]);
+    } finally {
+      await closeTestEngines();
+      rmSync(data, { recursive: true, force: true });
+    }
+  });
+
+  test("a real kind's start: its worker params, and an extra that holds no grant", async () => {
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "fin-materialise-start-")));
+    try {
+      const { fake, starts, spawns } = host(0, "media", MEDIA_PCM);
+      const s = stub(undefined, true);
+      const t = await testEngine({
+        serverData: data,
+        jobHost: fake.factory,
+        register: (k) => {
+          registerMediaFamily(k, { serverData: data, projects: {} as never, materialiser: s.m });
+          k.registerKind(mediaPcmKind({ serverData: data, projects: { onBranch: () => Effect.die("unused") }, cache: () => undefined }));
+        },
+      });
+      const fp = fakeFp2("lib");
+      const plan = mediaPcmPlan({ fingerprint: fp, recipe: "pcm16m", channels: 1, duration: "1" });
+      const file = { library: "L1", input: "library:L1", root: "/Volumes/Library", rel: { components: ["Y2xpcC53YXY="] }, expect: { size: 1, mtimeNs: "1" }, hydrate: true };
+      const params: PcmParams = { fingerprint: fp, recipe: "pcm16m", layout: plan.layout, decoderClass: plan.decoderClass, key: plan.key, file };
+      // The catalogue's facts are required where the host takes the params.
+      const { expect: _e, ...noExpect } = file;
+      expect(validateJobParams(MEDIA_PCM, 1, { ...params, file: noExpect })).toMatchObject({ ok: false });
+      const v = await t.submit(MEDIA_PCM, params);
+      await until(() => starts.length > 0);
+      const start = starts[0]!;
+      // The kind's projection: the file by its library's input and raw `rel`, no catalogue fact.
+      expect(start.job.params).toEqual({ fingerprint: fp, recipe: "pcm16m", layout: plan.layout, decoderClass: plan.decoderClass, key: plan.key, file: { library: "L1", input: "library:L1", rel: file.rel } });
+      // The grants are the materialiser's, host-only: on the spawn and the row, never in `start`.
+      expect(start.job.extra ?? {}).toEqual({});
+      expect(strings([start.job.params, start.job.extra]).filter((x) => x.startsWith("/"))).toEqual([]);
+      expect(readGrants(spawns[0]!)).toEqual(expect.arrayContaining(READS));
+      expect((t.jobs.row(v.id)?.extra as Record<string, unknown> | undefined)?.[INPUT_READS]).toEqual([...READS].sort());
+      await t.wait(v.id);
+    } finally {
+      await closeTestEngines();
+      rmSync(data, { recursive: true, force: true });
+    }
   });
 
   test("a retry reuses the binding of its prepared directory", async () => {
@@ -219,14 +338,42 @@ describe("the media kinds' projections", () => {
   const library = { library: "L1", input: "library:L1", root: "/Volumes/Library", rel: { components: [] }, expect: { size: 1, mtimeNs: "1" }, hydrate: false };
   const none = () => undefined;
 
-  test("a library proxy's and a library PCM's worker params carry no root", () => {
+  test("a library proxy's and a library PCM's worker params carry no root and no catalogue fact", () => {
     const proxy = mediaProxyKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) } as never, cache: none, report: none });
     const pcm = mediaPcmKind({ serverData: "/sd", projects: { onBranch: () => Effect.die(0) } as never, cache: none });
     const p = { fingerprint: "fp", key: "k".repeat(64), file: library };
     for (const k of [proxy, pcm] as Array<{ workerParams?: (p: never) => unknown }>) {
       const worker = k.workerParams!(p as never) as { file: Record<string, unknown> };
-      expect(worker.file).toEqual({ library: "L1", input: "library:L1", rel: { components: [] }, expect: { size: 1, mtimeNs: "1" }, hydrate: false });
+      // `expect` and `hydrate` are the binding's (`in/inputs.local.json`), which the worker reads (#654).
+      expect(worker.file).toEqual({ library: "L1", input: "library:L1", rel: { components: [] } });
       expect(strings(worker).filter((x) => x.startsWith("/"))).toEqual([]);
+    }
+  });
+
+  test("a look and a preview bind under the roots their prepare resolved under", async () => {
+    const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-materialise-roots-")));
+    try {
+      const resolved = JSON.stringify({ project: "/at-prepare", libraries: {}, folders: {} });
+      const projects = {
+        prepareMediaJob: () => Effect.succeed({ rev: 1, planSamples: [], legacy: {}, roots: resolved }),
+        // The registry's roots now: moved since the prepare.
+        rootsOf: () => ({ project: "/moved-since", libraries: {}, folders: {} }),
+        dirOf: none,
+      };
+      const look = mediaLookKind({ serverData: sd, projects });
+      const preview = mediaPreviewFramesKind({ serverData: sd, projects, cache: none } as never);
+      const params = { projectId: "p1", branch: "main", timeline: "tl1", at: ["0"], outName: "look", outDir: "/elsewhere" };
+      for (const [i, k] of [look, preview].entries()) {
+        const asked: MaterialiseRequest[] = [];
+        const materialise = (r: MaterialiseRequest) => Effect.sync(() => (asked.push(r), { reads: [], absent: [] }));
+        const job = { id: `01ROOTS${i}`, params };
+        mkdirSync(join(sd, "jobs", job.id), { recursive: true });
+        const r = await Effect.runPromise(Effect.result(k.prepare!({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise } as never)));
+        expect(r._tag).toBe("Success");
+        expect(asked.map((a) => a.roots)).toEqual([resolved]);
+      }
+    } finally {
+      rmSync(sd, { recursive: true, force: true });
     }
   });
 

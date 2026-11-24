@@ -4,7 +4,8 @@
 //! 2026-11-18 (Q-W: Codex and Claude Code run `direct` on Windows, outside Finisher's
 //! AppContainer).
 //!
-//! - **plugin:** no network at all, loopback included; server data unreadable; Credential
+//! - **plugin:** no network at all, loopback included (with the no-network WFP filter, #441: an
+//!   open and a closed host port answer alike; `FIN_REQUIRE_WFP=1` requires it); server data unreadable; Credential
 //!   Manager denied; the S8 paths (junctions, alternate data streams, 8.3 names, `\\?\` and
 //!   `\\.\`, `..`, admin shares) refused against its granted folders.
 //! - **worker:** a second process refused by the job's active-process limit; the S8 paths
@@ -546,8 +547,8 @@ const CONTROL: std::time::Duration = std::time::Duration::from_secs(5);
 const QUIET: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// A connection from the container to `l` (`addr`) is refused and never arrives, after an
-/// unconfined control connected and arrived.
-fn unreachable(run: &dyn Fn(&[&str]) -> Value, l: &TcpListener, addr: &str, what: &str) -> i64 {
+/// unconfined control connected and arrived; the container's answer (`error`, `ms`).
+fn unreachable(run: &dyn Fn(&[&str]) -> Value, l: &TcpListener, addr: &str, what: &str) -> Answer {
     ok(
         &unconfined(&["connect", addr]),
         &format!("unconfined {what}"),
@@ -556,27 +557,88 @@ fn unreachable(run: &dyn Fn(&[&str]) -> Value, l: &TcpListener, addr: &str, what
         arrives(l, CONTROL),
         "the control connection to {what} did not arrive"
     );
-    let e = refused(&run(&["connect", addr]), what);
+    let v = run(&["connect", addr]);
+    let e = refused(&v, what);
     assert!(
         !arrives(l, QUIET),
         "ESCAPE: a connection from the container reached the {what} listener"
     );
-    e
+    (e, v["ms"].as_u64().expect("the probe times its connect"))
+}
+
+/// A port on `ip` that nothing listens on (bound, then closed): refused unconfined; the
+/// container's answer (`error`, `ms`).
+fn closed_port(run: &dyn Fn(&[&str]) -> Value, ip: std::net::IpAddr, what: &str) -> Answer {
+    let closed = {
+        let c = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
+        c.local_addr().unwrap().to_string()
+    };
+    let control = unconfined(&["connect", &closed]);
+    assert_eq!(
+        control["error"].as_i64(),
+        Some(WSAECONNREFUSED),
+        "{what}: {control}"
+    );
+    let v = run(&["connect", &closed]);
+    (
+        refused(&v, &format!("closed {what} port")),
+        v["ms"].as_u64().expect("the probe times its connect"),
+    )
+}
+
+/// A refused attempt: its error and how long it took (ms).
+type Answer = (i64, u64);
+
+/// `FIN_REQUIRE_WFP=1`: the no-network filter must be installed (#441), never a note.
+const REQUIRE_WFP: &str = "FIN_REQUIRE_WFP";
+/// The most an open port's and a closed port's refusals may differ in time (#441). A blocked
+/// connect fails at once; a dropped one waits out the probe's 3 s.
+const SAME_TIME_MS: u64 = 500;
+
+/// Whether the no-network WFP filter is there; without it a note, or a failure under
+/// `FIN_REQUIRE_WFP=1`.
+fn wfp_filter() -> bool {
+    let required = std::env::var(REQUIRE_WFP).as_deref() == Ok("1");
+    match fin_sandbox::windows::wfp::installed() {
+        Ok(true) => true,
+        other => {
+            assert!(
+                !required,
+                "{REQUIRE_WFP}=1 but the no-network filter is not there: {other:?}"
+            );
+            eprintln!(
+                "NOTE (#441): no no-network WFP filter ({other:?}): open and closed host ports are not compared"
+            );
+            false
+        }
+    }
 }
 
 /// No connection from the container reaches a listener on loopback (IPv4, IPv6) or on the
-/// host's LAN address, each after an unconfined control. A dropped attempt times out
-/// (`WSAETIMEDOUT`); a closed LAN port may answer `WSAECONNREFUSED` (#441: the container can
-/// tell closed ports from open ones, but no connection is made).
+/// host's LAN address, each after an unconfined control. With the no-network WFP filter
+/// (#441) an open port and a closed one of each address answer the same error in about the
+/// same time, so the container cannot tell them apart.
 fn no_network(run: &dyn Fn(&[&str]) -> Value) {
+    let filter = wfp_filter();
+    let mut pairs: Vec<(&str, Answer, Answer)> = vec![];
     let (l, lan) = listener();
     let lo = l.local_addr().unwrap().to_string();
-    unreachable(run, &l, &lo, "loopback");
+    let open = unreachable(run, &l, &lo, "loopback");
+    pairs.push((
+        "loopback",
+        open,
+        closed_port(run, std::net::Ipv4Addr::LOCALHOST.into(), "loopback"),
+    ));
     match TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) {
         Ok(v6) => {
             v6.set_nonblocking(true).unwrap();
             let a = v6.local_addr().unwrap().to_string();
-            unreachable(run, &v6, &a, "IPv6 loopback");
+            let open = unreachable(run, &v6, &a, "IPv6 loopback");
+            pairs.push((
+                "IPv6 loopback",
+                open,
+                closed_port(run, std::net::Ipv6Addr::LOCALHOST.into(), "IPv6 loopback"),
+            ));
         }
         Err(e) => eprintln!("NOTE: no IPv6 loopback here ({e}): the IPv6 attempt is not made"),
     }
@@ -585,26 +647,25 @@ fn no_network(run: &dyn Fn(&[&str]) -> Value) {
             let ll = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
             ll.set_nonblocking(true).unwrap();
             let la = ll.local_addr().unwrap().to_string();
-            unreachable(run, &ll, &la, "LAN");
-            // A closed LAN port: refused unconfined; from the container, refused too (#441).
-            let closed = {
-                let c = TcpListener::bind(SocketAddr::new(ip, 0)).unwrap();
-                c.local_addr().unwrap().to_string()
-            };
-            let control = unconfined(&["connect", &closed]);
-            assert_eq!(
-                control["error"].as_i64(),
-                Some(WSAECONNREFUSED),
-                "{control}"
-            );
-            let e = refused(&run(&["connect", &closed]), "closed LAN port");
-            if e == WSAECONNREFUSED {
-                eprintln!(
-                    "NOTE (#441): the closed LAN port answered the container WSAECONNREFUSED"
-                );
-            }
+            let open = unreachable(run, &ll, &la, "LAN");
+            pairs.push(("LAN", open, closed_port(run, ip, "LAN")));
         }
         None => eprintln!("NOTE: no LAN address on this host: the LAN attempt is not made"),
+    }
+    for (what, open, closed) in &pairs {
+        eprintln!("#441 {what}: open port {open:?}, closed port {closed:?} (error, ms)");
+        if filter {
+            assert_eq!(
+                open.0, closed.0,
+                "{what}: an open and a closed port answer different errors"
+            );
+            assert!(
+                open.1.abs_diff(closed.1) <= SAME_TIME_MS,
+                "{what}: an open port answered in {} ms, a closed one in {} ms",
+                open.1,
+                closed.1
+            );
+        }
     }
 }
 

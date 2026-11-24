@@ -570,8 +570,9 @@ fn status_online_fields() {
         l[1].ends_with(&format!("({st1}) (unmeasured: font missing)")),
         "{l:?}"
     );
+    // The import copied preset:bold into the project (#316): its caption names the copy.
     assert!(
-        l[2].ends_with("(preset:bold) (unmeasured: font unpinned)"),
+        l[2].ends_with(&format!("({}) (unmeasured: font unpinned)", tag.id("st2"))),
         "{l:?}"
     );
 }

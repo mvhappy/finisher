@@ -59,6 +59,8 @@ fn style(family: &str, weight: f64) -> Op {
             ("text.weight".to_string(), ParamValue::Number(weight)),
         ]
         .into(),
+        safe_area: None,
+        origin: None,
     }
     .into()
 }

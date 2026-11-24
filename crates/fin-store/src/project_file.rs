@@ -487,8 +487,9 @@ mod tests {
         assert!(!f.is_newer());
     }
 
-    /// Every schema version up to ours reads as current; a newer one reads (and is flagged
-    /// newer) instead of failing; 0 never existed.
+    /// Every schema version up to ours reads as current; a newer one without a floor this code
+    /// meets reads (and is flagged newer) instead of failing, one with such a floor (an additive
+    /// step's, as this code writes since 9 → 10) is not newer; 0 never existed.
     #[test]
     fn older_schema_version_still_opens() {
         let tmp = tempfile::tempdir().unwrap();
@@ -497,6 +498,7 @@ mod tests {
             rate: Rational::from_int(30),
         };
         let mut file = ProjectFile::new("01jbcdefghjkmnpqrstvwxyz00", genesis, "local".into());
+        let floor = file.min_schema_version.take();
         for v in 1..=SCHEMA_VERSION + 1 {
             file.schema_version = v;
             write(&local(tmp.path()), &file).unwrap();
@@ -504,6 +506,9 @@ mod tests {
             assert_eq!(read.schema_version, v);
             assert_eq!(read.is_newer(), v > SCHEMA_VERSION, "{v}");
         }
+        file.min_schema_version = floor;
+        write(&local(tmp.path()), &file).unwrap();
+        assert!(!read_project_file_once(tmp.path()).unwrap().is_newer());
         file.schema_version = 0;
         write(&local(tmp.path()), &file).unwrap();
         match read_project_file_once(tmp.path()) {

@@ -90,6 +90,8 @@ pub const CODES: &[Entry] = &[
     // replies (`server.status`, a session's start), never the error a command exits with.
     Entry::open(F, "SANDBOX_DISABLED", Unavailable),
     Entry::open(F, "PLUGINS_UNCONFINED", Unavailable),
+    // Windows: the no-network firewall filter is not installed (#441): a warning too.
+    Entry::typed::<SandboxNetworkUnfiltered>(F, Unavailable),
     // The launcher cannot hide Unix sockets on this host (plan 7C Decision 26): a warning too.
     Entry::open(F, "SANDBOX_SOCKETS_EXPOSED", Unavailable),
     Entry::open(F, "TOOL_TIMEOUT", Unavailable),
@@ -120,4 +122,30 @@ pub struct SandboxEnv {
 
 impl Details for SandboxEnv {
     const CODE: &'static str = "SANDBOX_ENV";
+}
+
+/// `SANDBOX_NETWORK_UNFILTERED` (#441): on Windows the no-network firewall filter is missing (or
+/// its state cannot be read), so a sandboxed container without network can tell an open port of
+/// the host from a closed one. A warning; the fix is `finisherd sandbox network install`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxNetworkUnfiltered {
+    /// The host's OS (`windows`).
+    pub os: String,
+    pub reason: NetworkUnfilteredReason,
+    /// The engine's error, for `statusUnreadable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Why `SANDBOX_NETWORK_UNFILTERED` was raised.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkUnfilteredReason {
+    FilterMissing,
+    StatusUnreadable,
+}
+
+impl Details for SandboxNetworkUnfiltered {
+    const CODE: &'static str = "SANDBOX_NETWORK_UNFILTERED";
 }

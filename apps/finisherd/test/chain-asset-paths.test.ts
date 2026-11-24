@@ -11,13 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal, Scope } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type ChainDeps, withChain } from "../src/chain/chain.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { Connections } from "../src/connections.ts";
 import type { Audit } from "../src/control/audit.ts";
 import type { CataloguedFile } from "../src/library/reach.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
+import { DIR_LINK, NO_FILE_SYMLINK, tryFileLink } from "./support/link-or-skip.ts";
 
 const A = "01aaaaaaaaaaaaaaaaaaaaaaaa";
 const LIB = "01jd0000000000000000000001";
@@ -203,14 +204,20 @@ describe("an asset path outside a principal's roots (6E Task 24)", () => {
 // A probe to place (`place: true`) of such a path is refused up front instead.
 describe("a workspace link leading out of the workspace (7G Task 10)", () => {
   const ws = (...p: string[]) => join(dirA, "workspace", "s1", ...p);
+  // File links need the symlink privilege on Windows (#619): without it every case here skips.
+  let fileLinks = true;
   beforeAll(() => {
     mkdirSync(ws(), { recursive: true });
-    symlinkSync(outside, ws("out.png"));
+    fileLinks = tryFileLink(outside, ws("out.png"));
+    if (!fileLinks) return;
     symlinkSync(join(dirA, "clip.mp4"), ws("in-project.mp4"));
-    symlinkSync(join(tmp, "home", ".ssh"), ws("d"));
+    symlinkSync(join(tmp, "home", ".ssh"), ws("d"), DIR_LINK);
     mkdirSync(join(dirA, "workspace", "s2"), { recursive: true });
     writeFileSync(join(dirA, "workspace", "s2", "own.png"), "x");
     symlinkSync(join(dirA, "workspace", "s2", "own.png"), ws("to-s2.png"));
+  });
+  beforeEach((ctx) => {
+    if (!fileLinks) ctx.skip(NO_FILE_SYMLINK);
   });
   const place = (path: string) => ({ ...probe(path), place: true });
 

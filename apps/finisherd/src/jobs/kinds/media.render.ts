@@ -265,7 +265,8 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           }),
         ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
         // The originals and font files, bound (no font cache: an export draws no caption yet). An
-        // original not there fails here, never in the worker (the local prepare refused it already).
+        // original not there fails here, never in the worker: the prepare's preflight refuses one
+        // already gone when it re-reads the facts; the binding catches one gone since (#654).
         const bound = yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
         const gone = bound.absent.filter((a) => a.input.startsWith("asset:")).map((a) => ({ asset: a.input.slice("asset:".length), reason: "missing" }));
         if (gone.length > 0) return yield* Effect.fail(originalsMissing(gone));

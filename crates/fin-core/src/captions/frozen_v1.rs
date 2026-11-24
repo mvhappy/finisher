@@ -186,6 +186,8 @@ pub fn default_style() -> CaptionStyle {
         gap: d.gap.parse().unwrap_or_default(),
         max_duration: None,
         animation: None,
+        safe_area: None,
+        origin: None,
     }
 }
 
@@ -236,6 +238,8 @@ static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
             gap: ratio(1, 2),
             max_duration: Some(ratio(3, 1)),
             animation: None,
+            safe_area: None,
+            origin: None,
         },
         CaptionStyle {
             id: "preset:clean".into(),
@@ -256,6 +260,8 @@ static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
             gap: ratio(1, 2),
             max_duration: None,
             animation: None,
+            safe_area: None,
+            origin: None,
         },
         CaptionStyle {
             id: "preset:punch".into(),
@@ -275,6 +281,8 @@ static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
             gap: ratio(1, 4),
             max_duration: Some(ratio(3, 2)),
             animation: None,
+            safe_area: None,
+            origin: None,
         },
         CaptionStyle {
             id: "preset:subtitle".into(),
@@ -291,6 +299,8 @@ static PRESETS: LazyLock<Vec<CaptionStyle>> = LazyLock::new(|| {
             gap: ratio(1, 1),
             max_duration: Some(ratio(6, 1)),
             animation: None,
+            safe_area: None,
+            origin: None,
         },
     ]
 });

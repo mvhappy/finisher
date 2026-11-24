@@ -10,7 +10,10 @@
 //! 2. every style path of the parameter registry holds a value of its shape and in its range
 //!    (what `style.add`'s `set` would enforce: colours, ranges, enum names, safe zones, the
 //!    rationals' canonical form);
-//! 3. the name is not empty.
+//! 3. the name is not empty;
+//! 4. a copied `safeArea` keeps the bounds `style.setSafeArea` checks
+//!    ([`crate::model::SafeArea::check`], one function, the same message), and an `origin`
+//!    its own.
 
 use serde_json::Value;
 
@@ -40,6 +43,12 @@ pub fn parse_style_file(bytes: &[u8]) -> Result<CaptionStyle, String> {
     }
     if style.name.is_empty() {
         return Err("name is empty".into());
+    }
+    if let Some(area) = &style.safe_area {
+        area.check().map_err(|e| e.message)?;
+    }
+    if let Some(origin) = &style.origin {
+        crate::model::check_style_origin(origin).map_err(|e| e.message)?;
     }
     for spec in specs().iter().filter(|s| s.scope == Scope::Style) {
         let value = get_style(&style, spec.path).map_err(|e| e.message)?;

@@ -290,6 +290,7 @@ export const ERROR_CLASS = {
   RULE_DENIED: "denied",
   SANDBOX_DISABLED: "unavailable",
   SANDBOX_ENV: "internal",
+  SANDBOX_NETWORK_UNFILTERED: "unavailable",
   SANDBOX_SOCKETS_EXPOSED: "unavailable",
   SANDBOX_UNAVAILABLE: "unavailable",
   SAVED_PROMPT_UNKNOWN: "validation",
@@ -381,6 +382,13 @@ export const ERROR_CLASS = {
 /** Every code of the catalogue. */
 export type ErrorCode = keyof typeof ERROR_CLASS;
 
+/**
+ * Why `SANDBOX_NETWORK_UNFILTERED` was raised.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NetworkUnfilteredReason".
+ */
+export type NetworkUnfilteredReason = "filterMissing" | "statusUnreadable";
 /**
  * What [`PendingFull`] counts.
  *
@@ -1214,6 +1222,7 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   SANDBOX_ENV: SandboxEnv;
+  SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfiltered;
   SANDBOX_SOCKETS_EXPOSED: {
     [k: string]: unknown;
   };
@@ -1621,6 +1630,25 @@ export interface SandboxEnv {
    */
   sessionId?: string | null;
 }
+/**
+ * `SANDBOX_NETWORK_UNFILTERED` (#441): on Windows the no-network firewall filter is missing (or
+ * its state cannot be read), so a sandboxed container without network can tell an open port of
+ * the host from a closed one. A warning; the fix is `finisherd sandbox network install`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "SandboxNetworkUnfiltered".
+ */
+export interface SandboxNetworkUnfiltered {
+  /**
+   * The engine's error, for `statusUnreadable`.
+   */
+  error?: string | null;
+  /**
+   * The host's OS (`windows`).
+   */
+  os: string;
+  reason: NetworkUnfilteredReason;
+}
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 /** A value Rust has validated, passed through: `Schema.Unknown` typed as its generated type. */
@@ -1651,6 +1679,8 @@ export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const NetworkUnfilteredReasonSchema = Schema.Literals(["filterMissing", "statusUnreadable"]);
+export const networkUnfilteredReasonMatches: Same<typeof NetworkUnfilteredReasonSchema.Type, NetworkUnfilteredReason> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
 export const pendingFullWhatMatches: Same<typeof PendingFullWhatSchema.Type, PendingFullWhat> = true;
 export const PendingFullSchema = Schema.Struct({
@@ -1670,6 +1700,12 @@ export const SandboxEnvSchema = Schema.Struct({
   sessionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const sandboxEnvMatches: Same<typeof SandboxEnvSchema.Type, SandboxEnv> = true;
+export const SandboxNetworkUnfilteredSchema = Schema.Struct({
+  error: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  os: Schema.String,
+  reason: NetworkUnfilteredReasonSchema,
+});
+export const sandboxNetworkUnfilteredMatches: Same<typeof SandboxNetworkUnfilteredSchema.Type, SandboxNetworkUnfiltered> = true;
 
 /** The Effect schema of each typed code's details, by code; an untyped code has none. */
 export const ERROR_DETAILS_SCHEMA = {
@@ -1681,4 +1717,5 @@ export const ERROR_DETAILS_SCHEMA = {
   PENDING_FULL: PendingFullSchema,
   REV_GAP: RevGapSchema,
   SANDBOX_ENV: SandboxEnvSchema,
+  SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
 } as const;

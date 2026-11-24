@@ -103,6 +103,14 @@
       ],
       "type": "object"
     },
+    "NetworkUnfilteredReason": {
+      "description": "Why `SANDBOX_NETWORK_UNFILTERED` was raised.",
+      "enum": [
+        "filterMissing",
+        "statusUnreadable"
+      ],
+      "type": "string"
+    },
     "PendingFull": {
       "additionalProperties": false,
       "description": "`PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of\npending transactions would pass a bound (`fin-wasm` `core::pending`: 64 transactions, 1 MiB\nof op JSON). It drains as the server answers: propose again then. Also why a queued tx is\ndropped behind a sent one held past 4,096 records (#586).",
@@ -188,6 +196,31 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "SandboxNetworkUnfiltered": {
+      "additionalProperties": false,
+      "description": "`SANDBOX_NETWORK_UNFILTERED` (#441): on Windows the no-network firewall filter is missing (or\nits state cannot be read), so a sandboxed container without network can tell an open port of\nthe host from a closed one. A warning; the fix is `finisherd sandbox network install`.",
+      "properties": {
+        "error": {
+          "description": "The engine's error, for `statusUnreadable`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "os": {
+          "description": "The host's OS (`windows`).",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/NetworkUnfilteredReason"
+        }
+      },
+      "required": [
+        "os",
+        "reason"
       ],
       "type": "object"
     }
@@ -2693,6 +2726,14 @@
       "code": "SANDBOX_ENV",
       "details": {
         "$ref": "#/$defs/SandboxEnv"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "SANDBOX_NETWORK_UNFILTERED",
+      "details": {
+        "$ref": "#/$defs/SandboxNetworkUnfiltered"
       },
       "feature": "agent"
     },
