@@ -38,9 +38,29 @@ export function makeRunRoot(base: string, shortBase = tmpdir(), platform = proce
     mkdirSync(projectRoot);
     return { root, serverData, projectRoot };
   } catch (e) {
-    for (const d of [serverData, root]) if (d !== undefined) rmSync(d, { recursive: true, force: true });
+    removeRunDirs([serverData, root]);
     throw e;
   }
+}
+
+type Rm = (path: string, opts: { recursive: true; force: true; maxRetries: number; retryDelay: number }) => void;
+
+/**
+ * Removes the run's folders (#593). On Windows the server's workers and SQLite handles close a
+ * moment after the server exits, and a remove then fails EPERM or EBUSY: Node's `rm` retries
+ * those only when asked. Every folder is tried; the first failure is thrown after the rest.
+ */
+export function removeRunDirs(dirs: ReadonlyArray<string | undefined>, rm: Rm = rmSync): void {
+  let failed: unknown;
+  for (const d of dirs) {
+    if (d === undefined) continue;
+    try {
+      rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      failed ??= e;
+    }
+  }
+  if (failed !== undefined) throw failed;
 }
 
 /** The command that builds the `fin` the run uses (`finBinary`): the profile CI builds too. */
