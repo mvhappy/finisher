@@ -111,6 +111,7 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "agent.account.confirm",
   // 5E: `review.watch` is a stream and `review.policy*` is the console's; the rest are `fin review`.
   "review.watch",
+  "workspace.watch", // 7G Task 12: the drafts bin, the UI's stream (people only)
   "review.policy",
   "review.policy.get",
   // 5B: pairing, devices, the environment and settings, reached through the console and apps.
