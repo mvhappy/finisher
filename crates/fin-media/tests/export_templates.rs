@@ -459,6 +459,7 @@ fn severity_table() {
         "SOURCE_OUT_OF_RANGE",
         "COLOUR_PROFILE_UNSUPPORTED",
         "AUDIO_STRETCH_EXTREME",
+        "AUDIO_NON_FINITE",
     ] {
         assert_eq!(severity::of(code), Severity::Warn, "{code}");
     }
@@ -470,7 +471,8 @@ fn severity_table() {
         [
             "SOURCE_OUT_OF_RANGE",
             "COLOUR_PROFILE_UNSUPPORTED",
-            "AUDIO_STRETCH_EXTREME"
+            "AUDIO_STRETCH_EXTREME",
+            "AUDIO_NON_FINITE"
         ]
     );
     assert!(severity::REFUSE.contains(&"AUDIO_EFFECT_UNAVAILABLE"));

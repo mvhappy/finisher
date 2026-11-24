@@ -15,6 +15,9 @@ import { Connections } from "../src/connections.ts";
 import { Audit, type AuditInput } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
+
+/** `LOCAL` without the owner's subject: the base of a non-person principal in these fixtures (arch D53). */
+const { subject: _ownerSubject, ...NOT_A_PERSON } = LOCAL_P;
 import { makePlugins, type MakePluginsOptions } from "../src/plugins/registries.ts";
 import { type ManifestCheck, refusalOf } from "../src/plugins/manifest-check.ts";
 import type { InstallPlan, ValidationReport } from "@finisher/core-types";
@@ -328,7 +331,7 @@ describe("approval", () => {
   test("fin_install_is_human_only_for_local_and_agent", async () => {
     const tags = ["plugin.install", "plugin.remove", "plugin.enable", "plugin.disable"] as const;
     for (const tag of tags) {
-      for (const p of [LOCAL_P, { ...LOCAL_P, kind: "agent" as const, id: AGENT.id, scopes: [...SCOPES] }, { ...LOCAL_P, kind: "mcp" as const, id: MCP.id, scopes: [...SCOPES] }]) {
+      for (const p of [LOCAL_P, { ...NOT_A_PERSON, kind: "agent" as const, id: AGENT.id, scopes: [...SCOPES] }, { ...NOT_A_PERSON, kind: "mcp" as const, id: MCP.id, scopes: [...SCOPES] }]) {
         const seen: string[] = [];
         const audited: AuditInput[] = [];
         const connections = new Connections("socket", () => "/sd/run/fin.sock");

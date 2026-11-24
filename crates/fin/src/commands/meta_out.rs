@@ -14,12 +14,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::commands::plugin::out::{CommandEntry, CommandsSource};
+
 /// `fin help`: the map (no topic), a group's or one command's entries, or (`fin help
 /// @<pub>/<name>`) a plugin's commands.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum HelpOutput {
-    Map(MapOutput),
+    Map(Box<MapOutput>),
     Group(HelpGroup),
     Plugin(PluginHelp),
 }
@@ -69,14 +71,13 @@ pub struct HelpEntry {
 }
 
 /// `fin help @<pub>/<name>`: the plugin's commands as `fin plugin commands <id>` lists them
-/// (`source`: `server`, or `cache` offline).
+/// (the same answer, with `plugin` always named).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginHelp {
     pub digest: String,
-    pub source: String,
-    /// `fin plugin commands`' entries (typed with that command, #325 Task 4d).
-    pub commands: Vec<Value>,
+    pub source: CommandsSource,
+    pub commands: Vec<CommandEntry>,
     pub plugin: String,
 }
 
@@ -101,6 +102,10 @@ pub struct Principal {
     pub projects: AllOrList,
     pub branches: AllOrList,
     pub human: bool,
+    /// The person this principal is (arch D53): `owner` on `local`, `console` and a device;
+    /// absent on every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
 }
 
 /// `"*"` (every one) or a list of ids.

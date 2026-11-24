@@ -24,7 +24,7 @@ import type { Environment } from "../src/env/descriptor.ts";
 import { makeFront } from "../src/http/front.ts";
 import { loopbackPolicy } from "../src/http/policy.ts";
 import { serve, StderrLogger } from "../src/main.ts";
-import { confirmed, connectProved, ok, type ServerInfo } from "./support/ndjson-client.ts";
+import { confirmed, connectProved, keyOf, NdjsonClient, ok, prove, type ServerInfo } from "./support/ndjson-client.ts";
 
 const CONSOLE: Principal = { kind: "console", id: "console", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
 const DEVICE: Principal = { kind: "device", id: "01device00000000000000000a", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
@@ -125,6 +125,7 @@ describe("pairing", () => {
     const device = pairing.approve(CONSOLE, pendingId);
     expect(device).toMatchObject({ name: "Studio tablet", platform: "ios", jkt: key.jkt, approvedBy: "console:console" });
     expect(devices.byJkt(key.jkt)?.id).toBe(device.id);
+    expect(devices.principalOf(device).subject).toBe("owner");
     expect(pairing.status(pendingId, key.jkt)).toEqual({ state: "approved", deviceId: device.id });
     expect(await codeOf(() => pairing.approve(CONSOLE, pendingId))).toBe("INVALID_REQUEST");
   });
@@ -553,6 +554,36 @@ describe("the RPCs", () => {
       expect(code(await local.call("auth.pair.reject", { pendingId: "x" }))).toBe("HUMAN_ONLY");
       await local.close();
       await c.close();
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(fiber));
+    }
+  });
+
+  test("a paired device proves as the owner's subject; so do local and the console (arch D53)", { timeout: 30_000 }, async () => {
+    const sd = join(tmp, "server");
+    mkdirSync(sd, { mode: 0o700 });
+    let ready!: (i: ServerInfo) => void;
+    const info = new Promise<ServerInfo>((r) => (ready = r));
+    const fiber = Effect.runFork(serve({ serverData: sd, onReady: (i) => ready(i as ServerInfo) }).pipe(Effect.provide(StderrLogger)));
+    try {
+      const server = { info: await info, serverData: sd };
+      const { pairDevice } = await import("./support/device.ts");
+      const { device } = await pairDevice(server);
+      const ws = await device.ws();
+      try {
+        expect(await ws.call("auth.whoami", {})).toMatchObject({ exit: { value: { principal: { kind: "device", human: true, subject: "owner" } } } });
+      } finally {
+        ws.close();
+      }
+      for (const name of ["local", "console"] as const) {
+        const client = await NdjsonClient.connect(server.info.socket);
+        try {
+          expect(ok<{ principal: Principal }>(await prove(client, server.info, keyOf(sd, name), name)).principal).toMatchObject({ kind: name, subject: "owner" });
+          expect(ok<{ principal: Principal }>(await client.call("auth.whoami", {})).principal.subject).toBe("owner");
+        } finally {
+          await client.close();
+        }
+      }
     } finally {
       await Effect.runPromise(Fiber.interrupt(fiber));
     }
