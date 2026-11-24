@@ -16,7 +16,7 @@ import { Effect, Exit } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { finError } from "../src/errors.ts";
 import { type CheckEngine, type EnsureOutcome, makeSvgChecks, type SvgVerdict } from "../src/media/svg-check.ts";
-import { makeSvgVerdicts, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
+import { makeSvgVerdicts, ORIGINAL_FLAGS, SVG_READ_LIMIT, type SvgVerdictDeps } from "../src/media/svg-verdict.ts";
 import { stat as statFile } from "node:fs/promises";
 
 let dir: string;
@@ -371,6 +371,13 @@ describe("media.svgVerdict", () => {
     } finally {
       writerMeets(fifo);
     }
+  });
+
+  test.skipIf(process.platform === "win32")("svg_verdict_original_open_flags", () => {
+    // The open never follows a link, never waits on a FIFO, and never makes a terminal swapped in
+    // after the lstat the daemon's controlling one (as fin-probe's `open.rs`; #277).
+    for (const flag of [constants.O_NOFOLLOW, constants.O_NONBLOCK, constants.O_NOCTTY]) expect(ORIGINAL_FLAGS & flag).toBe(flag);
+    expect(ORIGINAL_FLAGS & (constants.O_WRONLY | constants.O_RDWR)).toBe(0);
   });
 
   test("svg_verdict_failure_is_only_the_bytes_own", async () => {

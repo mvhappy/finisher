@@ -27,8 +27,9 @@
 // `SVG_READ_LIMIT + 1` bytes and under a deadline that fails that request only and frees the queue
 // (review N1): polling re-reads nothing, and a stalled file system holds up no other verdict.
 // Only a regular file is read (as 6D's look, `svg-check.ts`): a link, a FIFO or a device is never
-// opened here (`lstat`, then `O_NOFOLLOW | O_NONBLOCK` and the handle's own stat for one swapped
-// in), so no open waits on a pool thread past the deadline and no link is hashed at its target;
+// opened here (`lstat`, then `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY` and the handle's own stat for one
+// swapped in), so no open waits on a pool thread past the deadline, no link is hashed at its target
+// and no terminal becomes the daemon's controlling one;
 // it is `ORIGINALS_MISSING {reason: io}`, as any file that cannot be read.
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
@@ -104,8 +105,12 @@ export interface SvgFs {
   readonly read: (path: string, limit: number, id: FileId) => Promise<Uint8Array>;
 }
 
-/** Not following a link, not waiting on a FIFO (Windows has neither flag: 0, and the lstat refuses both). */
-const ORIGINAL = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+/**
+ * Not following a link, not waiting on a FIFO, never making a terminal swapped in after the lstat
+ * the daemon's controlling one (as fin-probe's `open.rs`; Windows has none of these flags: 0, and
+ * the lstat refuses a link, a FIFO and a device).
+ */
+export const ORIGINAL_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0);
 
 /** Read by the request's `unreadable` as `reason: io`. */
 const notRegular = () => Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
@@ -122,7 +127,7 @@ const tooLarge = (bytes: number | bigint, limit: number): FinError =>
 
 /** The file's bytes, read in chunks, at most `limit + 1` of them (a file that grew after its stat is caught here, review N4). */
 async function readUpTo(path: string, limit: number, id: FileId): Promise<Uint8Array> {
-  const f = await open(path, ORIGINAL);
+  const f = await open(path, ORIGINAL_FLAGS);
   try {
     // What was opened is the regular file stat'ed (a FIFO or another file swapped in is refused).
     const held = await f.stat({ bigint: true });
