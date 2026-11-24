@@ -28,7 +28,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { CREDENTIAL_LABEL_MAX, type HookLayer, type Principal, type Scope } from "@finisher/contracts";
+import { CREDENTIAL_LABEL_MAX, type HookLayer, isAgentSession, type Principal, type Scope } from "@finisher/contracts";
 import type { Credentials } from "../auth/credentials.ts";
 import { type RevokeDeps, revokeCredential } from "../auth/revoke.ts";
 import { MODE_SCOPES, writeCredentialFile } from "../agent/credentials.ts";
@@ -161,7 +161,7 @@ export class HookCredentials implements HookCredentialPort {
   }
 
   isHook(p: { readonly kind: string; readonly id: string }): boolean {
-    if (p.kind !== "agent") return false;
+    if (!isAgentSession(p)) return false;
     // Held now, or any the hooks' maker minted (one this server forgot, a leftover): one map lookup each.
     return this.#ids.has(p.id) || this.#d.credentials.get(p.id)?.createdBy === HOOK_CREDENTIAL_MAKER;
   }
