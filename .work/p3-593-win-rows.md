@@ -9,12 +9,15 @@
 - README: Windows rows, TEMP access (SERVER_DATA_UNSAFE on a TEMP granting others).
 
 ## Next step
-- Review, then land; close #593.
+- Land; close #593.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
+- Review (Opus 5.5, claude-m): no blockers; optional 1 (cleanup masking errors) and 3 applied.
+- Windows after review fixes: unit 8 passed; harness 2 passed, 1 skipped, nothing left.
+- Linux: @finisher/preview test 74 passed; gates 54/54.
 - Linux: harness-run-env.test.ts 7 passed (new case failed before the fix); tsc clean.
 - Windows (private TEMP): harness client-path 2 passed, 1 skipped, no folders left;
   harness-run-env.test.ts 7 passed. User TEMP on that PC: refused SERVER_DATA_UNSAFE
