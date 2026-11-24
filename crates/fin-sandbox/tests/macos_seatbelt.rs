@@ -134,10 +134,17 @@ fn the_worker_reads_the_os_build() {
     fixture(&t);
     let plist = "/System/Library/CoreServices/SystemVersion.plist";
     let (sandboxed, unsandboxed) = both(&t, &policy(&t), &["read", plist]);
-    assert_eq!(sandboxed, Outcome::Ran(None), "{plist} under the worker profile");
+    assert_eq!(
+        sandboxed,
+        Outcome::Ran(None),
+        "{plist} under the worker profile"
+    );
     assert_eq!(unsandboxed, Outcome::Ran(None), "{plist} unsandboxed");
     let outside = "/usr/share/dict/web2";
     let (sandboxed, unsandboxed) = both(&t, &policy(&t), &["read", outside]);
-    assert!(sandboxed.denied(), "{outside} under the worker profile: {sandboxed:?}");
+    assert!(
+        sandboxed.denied(),
+        "{outside} under the worker profile: {sandboxed:?}"
+    );
     assert_eq!(unsandboxed, Outcome::Ran(None), "{outside} unsandboxed");
 }
