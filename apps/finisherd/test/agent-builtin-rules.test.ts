@@ -2,7 +2,8 @@
 // `workspace_read|write|list` call is decided by the same engine as a CLI's request
 // (`providerPermissions`) before it runs: a deny is a tool error naming the rule, an ask a
 // `provider` card the call waits on, an allow runs it.
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -968,6 +969,16 @@ describe("a built-in tool opens the file the rules decided on (#589 gap 3)", () 
     });
     expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
     expect(existsSync(join(ws, "docs", "new.txt"))).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")("an append whose decided file became something else than a file is refused, never an overwrite (re-check O1)", async () => {
+    const rules = [rule("keys", "deny", "tool:Read(keys/*)"), rule("wkeys", "deny", "tool:Write(keys/*)")];
+    const { ws, e } = await swapped("swapFifo", rules, "workspace_write", { path: "docs/f.txt", content: "+", mode: "append" }, (w) => {
+      unlinkSync(join(w, "docs", "f.txt"));
+      execFileSync("mkfifo", [join(w, "docs", "f.txt")]);
+    });
+    expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    expect(lstatSync(join(ws, "docs", "f.txt")).isFIFO()).toBe(true);
   });
 
   test("with nothing swapped the bound read, write and listing run (review B1)", async () => {

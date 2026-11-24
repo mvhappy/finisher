@@ -198,6 +198,8 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   const existing = await lstat(real).catch(() => undefined);
   if (existing?.isDirectory()) throw finError("USAGE", `${rel} is a folder`, { path: rel });
   if (mode === "create" && existing !== undefined) throw finError("ALREADY_EXISTS", `${rel} already exists`, { path: rel }, "write it with mode overwrite or append");
+  // A decided file that is no longer a regular file (swapped since): never written over, so an append never turns into an overwrite.
+  if (l.opened?.id !== undefined && existing?.isFile() !== true) throw changed(rel);
   const before = existing?.isFile() ? existing.size : 0;
   const bytes = mode === "append" && existing?.isFile() ? Buffer.concat([l.opened === undefined ? await readFile(real) : await oldContent(real, l, rel), Buffer.from(content, "utf8")]) : Buffer.from(content, "utf8");
   const fileMax = l.fileMax ?? FILE_MAX;
