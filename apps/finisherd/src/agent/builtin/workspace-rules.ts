@@ -26,7 +26,8 @@
 //   session (spec §9.1): the result leaves out the name the rules decided on, and a card names
 //   its path relative to the workspace (`workspace-names.ts`), so it offers `remember: session`
 //   alone (`subject.rememberScopes`; `project` and `projectLocal` are refused `workspaceCard`,
-//   owner decision 2026-11-24, #592).
+//   owner decision 2026-11-24, #592; a CLI card naming its host path there offers `session`
+//   alone too, refused `hostPath`, #672).
 // - **ask:** a `provider` card, written as a CLI request's is (`approvals.ts` `subjectOf`, rpc
 //   `provider.request`, its `remember: false` cases), which moves the session to
 //   `waitingApproval`; the call waits on it as a `fin` call waits on a rule's card
