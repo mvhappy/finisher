@@ -296,9 +296,12 @@ export function resolve(
     if (want.has("probePath")) {
       const sent = yield* requireAbsolute("path", String(out.path));
       const path = yield* canonical(sent);
-      // Only for a project the caller reaches: nothing about another project's folder is looked up before the reach check.
+      // Only for a caller with the rule's scopes and the project in reach (#503), as `openDir`:
+      // this stage runs before the scope check, and the refusal names where the link leads.
       const pid = out.projectId;
-      if (out.place === true && typeof pid === "string" && (job === undefined || job.principal.projects === "*" || job.principal.projects.includes(pid))) {
+      const p = job?.principal;
+      const reaches = p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || (typeof pid === "string" && p.projects.includes(pid)));
+      if (out.place === true && typeof pid === "string" && reaches) {
         yield* workspaceLinkOut(deps, pid, sent, path);
       }
       paths.push(path);

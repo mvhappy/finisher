@@ -182,4 +182,15 @@ describe("a workspace link leading out of the workspace (7G Task 10)", () => {
     // Without `place` a person's probe links any file, as before (its commit is refused later).
     expect(failure(await harness(LOCAL).call("asset.probe", probe(ws("out.png"))))).toBeUndefined();
   });
+
+  // #503: the refusal runs at resolve, before the scope check. A caller that reaches the
+  // project but lacks the probe's scope is SCOPE_DENIED, and never sees where the link leads.
+  test("workspace_link_out_without_scope_is_scope_denied", async () => {
+    const readOnly: Principal = { ...agent(), scopes: MINT.filter((s) => s !== "project.write") };
+    const h = harness(readOnly);
+    const e = failure(await h.call("asset.probe", place(ws("out.png"))));
+    expect(e?.code).toBe("SCOPE_DENIED");
+    expect(JSON.stringify(e)).not.toContain(outside);
+    expect(h.seen).toEqual([]);
+  });
 });
