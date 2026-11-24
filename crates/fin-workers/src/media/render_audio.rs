@@ -19,10 +19,14 @@
 //!    check** (6C Decision 18): a miss is the warning `LOUDNESS_TARGET_UNREACHABLE`, never a
 //!    failure, and silence with a target is reported with it and no gain.
 //!
-//! **What the mix would skip refuses or warns** (Decision 11, by [`severity::of`]), checked
-//! when each pass opens its mixer, before any block: an effect the engine does not know
+//! **What the mix would skip refuses or warns** (Decision 11, by `severity::of`, in [`skips`]),
+//! checked when each pass opens its mixer, before any block: an effect the engine does not know
 //! (`AUDIO_EFFECT_UNAVAILABLE`), an asset the sources gave nothing for (`ORIGINALS_MISSING`)
 //! and an item stretched beyond what WSOLA does well (the warning `AUDIO_STRETCH_EXTREME`).
+//! What it skipped while mixing is checked once the pass ends: NaN or ±inf source samples it
+//! heard as silence, by asset (the warning `AUDIO_NON_FINITE {asset, samples}`, RENDER-8; as
+//! `media.listen`'s `nonFinite`). Pass 2's warnings are pass 1's (the same samples), so only
+//! pass 1's are reported.
 //!
 //! **Timings** ([`AudioCtl::stats`], Task 16): each block of each mix gives a `decodeAudio`
 //! sample (the decoders' reads, by the first decoder's backend; none when nothing is decoded) and
@@ -39,10 +43,8 @@
 //! read fails the export). A timeline with no audio item gives a silent track of the range's
 //! length. A failure removes the scratch file.
 
-use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use fin_audio::listen::stretch_extreme;
 use fin_audio::loudness::{Limiter, Measured, Meter, normalise, verify};
 use fin_audio::{GainDecision, Mixer, Stereo};
 use fin_codecs::audio::{AudioEncoder, AudioEncoderConfig, open_audio_encoder};
@@ -51,7 +53,6 @@ use fin_core::eval::AudioPlan;
 use fin_core::events::payloads::RenderPhase;
 use fin_core::{CoreError, Rational};
 use fin_media::backend::EncodePurpose;
-use fin_media::export::severity::{self, Severity};
 use fin_media::export::template::{FormatTemplate, LoudnessTarget};
 use fin_media::jobs::render::{
     LoudnessMeasured, RENDER_AUDIO_RATE, RenderPurpose, RenderRange, ReportAudio, ReportLoudness,
@@ -64,6 +65,10 @@ use super::diag::RenderBook;
 use super::mix_sources::MixSources;
 use super::proxy_audio::{AudioPackets, Spill};
 use super::sources::micros_since;
+
+#[path = "render_audio_skips.rs"]
+mod skips;
+use skips::{heard, skips};
 
 /// The packets' scratch file in the job's `out/` (6C's spill format).
 pub const SCRATCH: &str = "audio.pkt";
@@ -195,73 +200,6 @@ fn decide(target: Option<&LoudnessTarget>, m: &Measured) -> (GainDecision, Optio
     }
 }
 
-/// What a mix of `plan` on `mixer` would skip (module docs), as Decision 11's codes: the
-/// warnings, or the first that refuses.
-fn skips(plan: &AudioPlan, mixer: &Mixer) -> Result<Vec<CoreError>, CoreError> {
-    let mut all = Vec::new();
-    // An export's sources answer an asset they cannot read as an error, so one they leave out
-    // was never in the manifest. Pooled sources are keyed `<asset>\0<k>`.
-    let missing: BTreeSet<&str> = mixer
-        .missing()
-        .iter()
-        .map(|a| a.split('\0').next().unwrap_or(a))
-        .collect();
-    if !missing.is_empty() {
-        let assets: Vec<_> = missing
-            .iter()
-            .map(|a| json!({ "asset": a, "reason": "notInManifest" }))
-            .collect();
-        all.push(
-            CoreError::new(
-                "ORIGINALS_MISSING",
-                "the export has no original of an asset the audio plays",
-            )
-            .with_details(json!({ "assets": assets })),
-        );
-    }
-    let fx = mixer.skipped_effects();
-    if !fx.is_empty() {
-        let items: Vec<_> = fx
-            .iter()
-            .map(|s| json!({ "item": s.item, "effect": s.effect, "kind": s.kind }))
-            .collect();
-        all.push(
-            CoreError::new(
-                "AUDIO_EFFECT_UNAVAILABLE",
-                format!(
-                    "this build does not know the audio effect kind {:?}",
-                    fx[0].kind
-                ),
-            )
-            .with_details(json!({ "items": items }))
-            .with_fix("update finisher, or remove or disable the effect"),
-        );
-    }
-    let mut seen = BTreeSet::new();
-    for it in &plan.items {
-        if stretch_extreme(it.speed) && seen.insert(&it.item) {
-            all.push(
-                CoreError::new(
-                    "AUDIO_STRETCH_EXTREME",
-                    format!(
-                        "item {} plays at speed {}: the time stretch does well only from 1/4 to \
-                         4, so it sounds worse",
-                        it.item, it.speed
-                    ),
-                )
-                .with_details(json!({ "item": it.item, "speed": it.speed })),
-            );
-        }
-    }
-    let (refuse, warn): (Vec<_>, Vec<_>) = all
-        .into_iter()
-        .partition(|e| severity::of(&e.code) == Severity::Refuse);
-    match refuse.into_iter().next() {
-        Some(e) => Err(e),
-        None => Ok(warn),
-    }
-}
-
 /// Interleaved little-endian `f32` of `b` into `h`, through `bytes` (a reused buffer).
 fn digest_into(h: &mut blake3::Hasher, b: &Stereo, bytes: &mut Vec<u8>) {
     bytes.clear();
@@ -283,7 +221,7 @@ fn pass(
 ) -> Result<(String, Vec<CoreError>), CoreError> {
     let (plan, srcs) = sources.open(a.plan)?;
     let mut mixer = Mixer::new(&plan, srcs)?;
-    let warnings = skips(&plan, &mixer)?;
+    let mut warnings = skips(&plan, &mixer)?;
     let total = a.range.samples;
     let mut h = blake3::Hasher::new();
     let (mut buf, mut bytes) = (Stereo::default(), Vec::new());
@@ -333,6 +271,7 @@ fn pass(
     if reported != total {
         ctl.progress(phase, total, total);
     }
+    warnings.extend(heard(&mixer)?);
     Ok((h.finalize().to_hex().to_string(), warnings))
 }
 

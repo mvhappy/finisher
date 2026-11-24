@@ -23,6 +23,7 @@ use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_container::{AudioTrackConfig, CodecConfig, Mp4Options, Mp4Writer};
 use fin_core::eval::{AudioEffectPlan, AudioItem, GainSegment, PanSegment};
 use fin_core::{Interp, Rational};
+use fin_media::export::severity::{self, Severity};
 use fin_media::export::template::{FormatTemplate, LoudnessTarget, find};
 use fin_media::jobs::render::audio_sample_at;
 use fin_media::jobs::{
@@ -138,6 +139,9 @@ struct Synth {
     clock: Option<(Rc<Cell<std::time::Instant>>, Duration)>,
     /// The first open's reads (`at`, frames).
     reads: Reads,
+    /// One source per item, keyed and renamed `<asset>\0<k>` (as `mix_sources` pools a
+    /// decoded original).
+    pooled: bool,
 }
 
 impl Synth {
@@ -195,8 +199,12 @@ impl MixSources for Synth {
             0.0
         };
         let mut out: BTreeMap<String, Box<dyn PcmSource>> = BTreeMap::new();
-        for it in &plan.items {
+        let mut plan = plan.clone();
+        for (k, it) in plan.items.iter_mut().enumerate() {
             if let Some(sig) = self.signals.get(&it.asset) {
+                if self.pooled {
+                    it.asset = format!("{}\0{k}", it.asset);
+                }
                 out.insert(
                     it.asset.clone(),
                     Box::new(SynthSource {
@@ -208,7 +216,7 @@ impl MixSources for Synth {
                 );
             }
         }
-        Ok((plan.clone(), out))
+        Ok((plan, out))
     }
 }
 
@@ -672,6 +680,105 @@ fn extreme_stretch_warns() {
                 serde_json::json!({ "item": "i-slow", "speed": r(1, 8) })
             ),
         ]
+    );
+}
+
+/// `sig` with `bad` at the given `(source sample, channel)`s.
+fn spoiled(sig: Signal, bad: Vec<(i64, usize, f32)>) -> Signal {
+    Rc::new(move |i| {
+        let mut v = sig(i);
+        for &(at, ch, x) in &bad {
+            if at == i {
+                v[ch] = x;
+            }
+        }
+        v
+    })
+}
+
+#[test]
+fn non_finite_samples_warn_by_asset() {
+    // RENDER-8: what the mixer heard as silence is one warning per asset, counted once (pass 1;
+    // pass 2 mixes the same samples).
+    let p = plan(
+        vec![item("a1", s(0), s(2)), item("a2", s(0), s(2))],
+        s(0),
+        s(2),
+    );
+    let t = with_loudness(template("av1-web"), None);
+    let mut src = Synth::of(spoiled(
+        sine(440.0, 0.1),
+        vec![(100, 0, f32::NAN), (30_000, 1, f32::INFINITY)],
+    ));
+    src.signals.insert(
+        "a2".into(),
+        spoiled(sine(220.0, 0.1), vec![(60_000, 0, f32::NEG_INFINITY)]),
+    );
+    let (_j, out) = ok(&p, &t, &mut src);
+    let got: Vec<_> = out
+        .warnings
+        .iter()
+        .map(|w| (w.code.as_str(), w.details.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (
+                "AUDIO_NON_FINITE",
+                serde_json::json!({ "asset": "a1", "samples": 2 })
+            ),
+            (
+                "AUDIO_NON_FINITE",
+                serde_json::json!({ "asset": "a2", "samples": 1 })
+            ),
+        ]
+    );
+    assert_eq!(severity::of("AUDIO_NON_FINITE"), Severity::Warn);
+    // The same mix with clean sources warns of nothing.
+    let mut clean = Synth::of(sine(440.0, 0.1));
+    clean.signals.insert("a2".into(), sine(220.0, 0.1));
+    let (_j, out) = ok(&p, &t, &mut clean);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+}
+
+#[test]
+fn non_finite_pooled_keys_fold_into_their_asset() {
+    // Two items of one asset under distinct pooled keys, in a range that starts and ends inside
+    // them: one warning for the asset, its keys' counts summed; a bad sample the range never
+    // reads counts for nothing.
+    let mut second = item("a1", s(2), s(4));
+    second.item = "i-a1b".into();
+    let p = plan(vec![item("a1", s(0), s(2)), second], s(1), s(3));
+    let t = with_loudness(template("av1-web"), None);
+    let mut src = Synth::of(spoiled(
+        sine(440.0, 0.1),
+        vec![
+            (10_000, 0, f32::NAN),
+            (50_000, 0, f32::NAN),
+            (120_000, 1, f32::INFINITY),
+            (130_000, 0, f32::NEG_INFINITY),
+            (160_000, 1, f32::NAN),
+        ],
+    ));
+    src.pooled = true;
+    let (_, keys) = src.open(&p).unwrap();
+    assert_eq!(
+        keys.keys().collect::<Vec<_>>(),
+        ["a1\u{0}0", "a1\u{0}1"],
+        "distinct pooled keys"
+    );
+    let (_j, out) = ok(&p, &t, &mut src);
+    let got: Vec<_> = out
+        .warnings
+        .iter()
+        .map(|w| (w.code.as_str(), w.details.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [(
+            "AUDIO_NON_FINITE",
+            serde_json::json!({ "asset": "a1", "samples": 3 })
+        )]
     );
 }
 
