@@ -271,7 +271,7 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       // Every plan a previous process stored goes, unexpired or not (#242 review): an older
       // build stored a plan as a person's under an older maker rule, and a row cannot tell.
       // A sweep that fails does not block start (#580): the lifecycle refuses those plans instead.
-      yield* Effect.catch(plugins.lifecycle.sweep({ atStart: true }), (e) => Effect.logWarning(`finisherd: plugin plans of the previous run could not be swept: ${e.code}`));
+      yield* Effect.catch(plugins.lifecycle.sweep({ atStart: true }), (e) => Effect.logWarning(`finisherd: plugin plans of the previous run could not be swept: ${e.code}: ${e.message}`));
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const timer = setInterval(() => void Effect.runPromise(Effect.ignore(plugins.lifecycle.sweep())), sweepMs);

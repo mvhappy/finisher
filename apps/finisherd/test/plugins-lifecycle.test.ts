@@ -553,7 +553,8 @@ describe("a person present", () => {
   test("a start sweep the database refuses does not block start; the plans it left are refused at approval (#580)", async () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     const old = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
-    now += 1;
+    // The clock steps back across the restart: the refusal does not read it.
+    now -= MINUTE;
     const fonts = { setExtraCatalogs: () => Effect.succeed([]) } as unknown as FontsShape;
     const bundledRoot = join(tmp, "no-bundled");
     mkdirSync(bundledRoot);
@@ -570,12 +571,12 @@ describe("a person present", () => {
         ),
       );
       expect(refuse).toHaveBeenCalled();
-      // The row stays (the delete failed), but no approval uses it.
+      // The row stays (the delete failed), but no approval uses it; the refusal frees its slot.
       expect(s.tables.plan(old.planId)).toBeDefined();
       const e = await failure(started.install({ planId: old.planId, digest: old.digest }, CONSOLE));
       expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLAN_EXPIRED", "beforeStart"]);
+      expect(s.tables.plan(old.planId)).toBeUndefined();
       // A person's plan made after the start applies.
-      now += 1;
       const mine = (await run(started.plan({ id: "@acme/pack" }, CONSOLE))).plan;
       expect((await run(started.install({ planId: mine.planId, digest: mine.digest }, CONSOLE))).plugin).toMatchObject({ id: "@acme/pack" });
     } finally {
@@ -646,9 +647,10 @@ describe("a person present", () => {
     const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
     for (const [name, pid] of ORIGINS) {
       expect((await failure(chainedAt(s, pid)("plugin.install", { planId: plan.planId, digest: plan.digest })))?.details, name).toMatchObject({ reason: "agentProcess" });
-      const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, { ...CONSOLE, present: false }));
-      expect([e?.code, (e?.details as { reason?: string }).reason], name).toEqual(["HUMAN_ONLY", "approver"]);
     }
+    // What either origin is to the lifecycle: a person's principal not present.
+    const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, { ...CONSOLE, present: false }));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["HUMAN_ONLY", "approver"]);
     expect(s.tables.installed()).toEqual([]);
     expect(s.tables.plan(plan.planId)).toMatchObject({ human: true, unusable: false });
   });
