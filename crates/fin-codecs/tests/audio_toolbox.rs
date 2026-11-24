@@ -671,6 +671,23 @@ fn afconvert(dir: &std::path::Path, src: &[f32], channels: u16, format: &str) ->
     afconvert_to(dir, src, channels, None, &["-f", "caff", "-d", format])
 }
 
+/// A scratch dir under the temp dir, removed when dropped (also when a test panics).
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// `afconvert <args>` of `src`, written as a float WAV with `mask` (the `dwChannelMask`, as
 /// [`wav`] takes it).
 fn afconvert_to(
@@ -705,8 +722,8 @@ fn afconvert_to(
 /// tell: 2,112 frames are whole periods of 1 kHz at 48 kHz).
 #[test]
 fn toolbox_caf_from_afconvert() {
-    let dir = std::env::temp_dir().join(format!("fin-caf-aac-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("fin-caf-aac");
+    let dir = &scratch.0;
     // (format, channels, frames, level tolerance in dB, impulse tolerance in samples)
     for (format, channels, n, db, at) in [
         ("aac", 2u16, 48_001usize, 0.3, 0usize),
@@ -718,7 +735,7 @@ fn toolbox_caf_from_afconvert() {
             2 => stereo_sine(1000.0, -6.0, n),
             _ => channel(&stereo_sine(1000.0, -6.0, n), 2, 0),
         };
-        let Some(bytes) = afconvert(&dir, &src, channels, format) else {
+        let Some(bytes) = afconvert(dir, &src, channels, format) else {
             break;
         };
         let (r, pcm, layout) = read(bytes).unwrap_or_else(|e| panic!("{format}: {e:?}"));
@@ -751,7 +768,7 @@ fn toolbox_caf_from_afconvert() {
                 vec![v; channels as usize]
             })
             .collect();
-        let bytes = afconvert(&dir, &impulses, channels, format).unwrap();
+        let bytes = afconvert(dir, &impulses, channels, format).unwrap();
         let (_, pcm, _) = read(bytes).unwrap();
         let left = channel(&pcm, channels as usize, 0);
         for (w, win) in left.as_chunks::<4_800>().0.iter().enumerate() {
@@ -764,7 +781,6 @@ fn toolbox_caf_from_afconvert() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Which of `tones` is strongest in `x` (its index), and by how many dB over the next.
@@ -804,8 +820,8 @@ const HZ: [f64; 8] = [500.0, 700.0, 1100.0, 60.0, 1700.0, 2300.0, 2900.0, 3700.0
 #[test]
 fn toolbox_multichannel_order_from_afconvert() {
     use ChannelPos::*;
-    let dir = std::env::temp_dir().join(format!("fin-aac-order-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("fin-aac-order");
+    let dir = &scratch.0;
     let n = 2 * RATE as usize;
     for (mask, channels, tag, want) in [
         (0x60F, 6usize, "MPEG_5_1_D", vec![C, L, R, Ls, Rs, Lfe]),
@@ -816,11 +832,12 @@ fn toolbox_multichannel_order_from_afconvert() {
         for file in ["caff", "m4af"] {
             let src = tones(hz, n);
             let args = ["-f", file, "-d", "aac", "-l", tag];
-            let Some(bytes) = afconvert_to(&dir, &src, channels as u16, Some(mask), &args) else {
+            let Some(bytes) = afconvert_to(dir, &src, channels as u16, Some(mask), &args) else {
                 return;
             };
             let (r, pcm, layout) = read(bytes).unwrap_or_else(|e| panic!("{file}: {e:?}"));
             assert_eq!(r.backend().0, "audiotoolbox");
+            assert_eq!(pcm.len(), n * channels, "{file}: the source's frames");
             let carries: Vec<ChannelPos> = (0..channels)
                 .map(|c| {
                     let x = channel(&pcm, channels, c);
@@ -839,10 +856,8 @@ fn toolbox_multichannel_order_from_afconvert() {
                 "{file}: the layout names what each channel carries"
             );
             assert_eq!(layout.0, want, "{file}: AudioToolbox's order");
-            assert_eq!(pcm.len(), n * channels, "{file}: the source's frames");
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// HE-AAC v2 (parametric stereo over a mono core) from `afconvert`, in CAF and MP4: a different
@@ -850,20 +865,32 @@ fn toolbox_multichannel_order_from_afconvert() {
 #[test]
 fn toolbox_he_aac_v2_keeps_its_sides() {
     use ChannelPos::*;
-    let dir = std::env::temp_dir().join(format!("fin-aac-ps-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("fin-aac-ps");
+    let dir = &scratch.0;
     let (n, hz) = (2 * RATE as usize, [500.0, 3000.0]);
     for file in ["caff", "m4af"] {
-        let Some(bytes) = afconvert_to(&dir, &tones(&hz, n), 2, None, &["-f", file, "-d", "aacp"])
+        let Some(bytes) = afconvert_to(dir, &tones(&hz, n), 2, None, &["-f", file, "-d", "aacp"])
         else {
             return;
         };
+        if file == "caff" {
+            // The CAF `desc` (the first chunk) states the AAC core: 24 kHz mono for v2, so
+            // the stereo below is parametric, not HE-AAC v1's coded stereo.
+            assert_eq!(&bytes[8..12], b"desc");
+            let rate = f64::from_be_bytes(bytes[20..28].try_into().unwrap());
+            let channels = u32::from_be_bytes(bytes[44..48].try_into().unwrap());
+            assert_eq!(
+                (&bytes[28..32], rate, channels),
+                (&b"aac "[..], 24_000.0, 1)
+            );
+        }
         let (r, pcm, layout) = read(bytes).unwrap_or_else(|e| panic!("{file}: {e:?}"));
         assert_eq!(
             (r.info().sample_rate, r.backend().0),
             (RATE, "audiotoolbox")
         );
         assert_eq!(layout.0, [L, R], "{file}");
+        assert_eq!(pcm.len(), n * 2, "{file}: the source's frames");
         for c in 0..2 {
             let x = channel(&pcm, 2, c);
             let (k, margin) = strongest(&x[n / 4..n / 4 + RATE as usize], &hz);
@@ -874,7 +901,5 @@ fn toolbox_he_aac_v2_keeps_its_sides() {
             assert_eq!(k, c, "{file}: channel {c} carries the other side");
             assert!(margin >= 10.0, "{file} channel {c}: {margin:.1} dB");
         }
-        assert_eq!(pcm.len(), n * 2, "{file}: the source's frames");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
