@@ -7,12 +7,12 @@
 // `NOT_FOUND`; every file that is not the one the model fingerprinted is one `ASSET_CHANGED`.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import type { FinError, Principal } from "@finisher/contracts";
@@ -50,8 +50,11 @@ let serverData: string;
 const engines: Engine[] = [];
 const scopes: Scope.Closeable[] = [];
 
-// A FileHandle no path closes is closed by the GC, which Node raises as an uncaught
-// `ERR_INVALID_STATE` (#518, #647): after each test a forced GC finds it, and the test fails.
+// Every handle a test's copies open is closed by the time it ends (#518, #647). One left open
+// is found two ways after each test: a forced GC closes an unreachable one, which Node 24
+// reports as a process warning ("Closing file descriptor N on garbage collection") and newer
+// Node as an uncaught `ERR_INVALID_STATE`; one still reachable (a copy waiting on something
+// the test holds) is still open under the test's folder. Once after the last test, the GC again.
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
 const gcClosed: string[] = [];
@@ -59,16 +62,50 @@ const onUncaught = (e: unknown) => {
   const err = e as { code?: unknown; message?: unknown } | null;
   if (err?.code === "ERR_INVALID_STATE" && String(err.message).includes("garbage collection")) gcClosed.push(String(err.message));
 };
-beforeAll(() => void process.on("uncaughtException", onUncaught));
-afterAll(() => void process.off("uncaughtException", onUncaught));
-// Registered first, so it runs after the cleanup below (hooks run as a stack).
-afterEach(async () => {
+const onWarning = (w: Error) => {
+  if (w.name === "Warning" && /on garbage collection/.test(w.message)) gcClosed.push(w.message);
+};
+/** The handles a forced GC closes now. */
+async function closedByGc(): Promise<string[]> {
   for (let i = 0; i < 3; i++) {
     gc();
     await new Promise((r) => setImmediate(r));
   }
-  expect(gcClosed.splice(0), "FileHandles closed by the GC").toEqual([]);
+  return gcClosed.splice(0);
+}
+beforeAll(() => {
+  process.on("uncaughtException", onUncaught);
+  process.on("warning", onWarning);
 });
+afterAll(async () => {
+  try {
+    expect(await closedByGc(), "FileHandles closed by the GC").toEqual([]);
+  } finally {
+    process.off("uncaughtException", onUncaught);
+    process.off("warning", onWarning);
+  }
+});
+/**
+ * The files under `dir` this process holds open (Linux's `/proc`; elsewhere none are known). A
+ * handle left open by a copy that never ends is found here even while it is still reachable,
+ * when no GC can close it.
+ */
+function openUnder(dir: string): string[] {
+  let fds: string[];
+  try {
+    fds = readdirSync("/proc/self/fd");
+  } catch {
+    return [];
+  }
+  return fds.flatMap((fd) => {
+    try {
+      const target = readlinkSync(join("/proc/self/fd", fd));
+      return target.startsWith(dir + sep) ? [target] : [];
+    } catch {
+      return [];
+    }
+  });
+}
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-asset-url-")));
@@ -79,7 +116,11 @@ beforeEach(() => {
 afterEach(async () => {
   for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
   for (const e of engines.splice(0)) await e.close();
+  // In one hook, so a leak fails the test that made it (never the next one).
+  const closed = await closedByGc();
+  const left = openUnder(tmp);
   rmSync(tmp, { recursive: true, force: true });
+  expect({ closedByGc: closed, leftOpen: left }, "FileHandles the test's copies did not close").toEqual({ closedByGc: [], leftOpen: [] });
 });
 
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
