@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentJournal } from "../src/agent/journal.ts";
 import { AgentStore } from "../src/agent/store.ts";
+import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { makeDiagnostics } from "../src/diagnostics.ts";
 import { AgentServer, open } from "./support/agent-server.ts";
@@ -81,7 +82,7 @@ describe("on a server", () => {
     const runId = server.core.ids.ulid();
     const callId = server.core.ids.ulid();
     const s = server.core.store.get(s1.id)!;
-    server.core.journal.toolCall({ session: s, runId, callId, providerId: "call_1", tool: "fin", input: { argv: ["item", "trim"] } });
+    server.core.journal.toolCall({ session: s, runId, callId, providerId: "call_1", call: neutralOf("fin", { argv: ["item", "trim"] }, contextOf("builtin")) });
     const inCall = [await write(a, projectId, root, [["fin-actor-call", callId]]), await write(a, projectId, root, [["fin-actor-call", callId]])];
     const outside = await write(a, projectId, root, []);
     server.core.journal.toolResult({ sessionId: s1.id, runId, callId, ok: true, output: { txIds: inCall }, synthetic: false });
