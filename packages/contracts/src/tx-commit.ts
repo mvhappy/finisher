@@ -13,8 +13,15 @@ export const TX_COMMIT_DRY_RUN_CAPABILITY = "tx.commit.dryRun" as const;
  */
 export const TX_COMMIT_DEDUPED_CAPABILITY = "tx.commit.dryRun.deduped" as const;
 
+/**
+ * The `server.hello` capability of a server that stamps `tx.seenRev` on its `agent` and `mcp`
+ * writes from the read cursors it keeps (`branch.seen`, arch D41, #303). Without it a `fin`
+ * knows nothing is judged against what it read.
+ */
+export const TX_SEEN_REV_CAPABILITY = "tx.seenRev" as const;
+
 /** The features `server.hello` announces beside the RPC tags (arch D39: additive, no version bump). */
-export const SERVER_FEATURES: ReadonlyArray<string> = [TX_COMMIT_DRY_RUN_CAPABILITY, TX_COMMIT_DEDUPED_CAPABILITY];
+export const SERVER_FEATURES: ReadonlyArray<string> = [TX_COMMIT_DRY_RUN_CAPABILITY, TX_COMMIT_DEDUPED_CAPABILITY, TX_SEEN_REV_CAPABILITY];
 
 /** Whether a `tx.commit` payload asks for the dry run (`dryRun: true`; anything else commits). */
 export function isDryRunCommit(payload: unknown): boolean {

@@ -120,6 +120,13 @@ pub(crate) enum Call {
     ReviewPlan {
         req_json: String,
     },
+    // `branch.seen`'s summary (arch D41, #303): other authors' records in `(from, upTo]`.
+    BranchSeen {
+        branch: String,
+        from: f64,
+        up_to: f64,
+        reader: String,
+    },
     // Evaluation and pin planning (`crate::eval`).
     EvalFrame {
         branch: String,
@@ -219,7 +226,7 @@ fn parse_generation(json: &str) -> Result<Generation> {
     })
 }
 
-fn parse_count(name: &str, n: f64) -> Result<u64> {
+pub(crate) fn parse_count(name: &str, n: f64) -> Result<u64> {
     // 2^53: the largest integer a JS number holds exactly. NaN fails both checks.
     if n.fract() == 0.0 && (0.0..=9_007_199_254_740_992.0).contains(&n) {
         Ok(n as u64)
@@ -473,7 +480,8 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
         | Call::Revert { .. }
         | Call::Drop { .. }
         | Call::DropMany { .. }
-        | Call::ReviewPlan { .. }) => crate::history::run(store, call),
+        | Call::ReviewPlan { .. }
+        | Call::BranchSeen { .. }) => crate::history::run(store, call),
         call @ (Call::EvalFrame { .. } | Call::EvalAudio { .. } | Call::FontsPlan { .. }) => {
             crate::eval::run(store, call)
         }
@@ -513,6 +521,7 @@ impl Call {
             Call::Status { .. } => "project.status",
             Call::TxGet { .. } => "tx.get",
             Call::Log { .. } => "history.log",
+            Call::BranchSeen { .. } => "branch.seen",
             Call::AcknowledgeRewind { .. } => "project.acknowledgeRewind",
             Call::AcknowledgeSalvage { .. } => "project.acknowledgeSalvage",
             Call::BranchCreate { .. } => "branch.create",

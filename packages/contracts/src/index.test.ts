@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect";
 import type { CommittedTx } from "@finisher/core-types";
 import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
-import { FinError, FinRpcs, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TxCommitSuccess } from "./index.ts";
+import { FinError, FinRpcs, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
 
 test("protocol version is 2 (5A: the handshake, tickets, asset.probe {projectId})", () => {
   expect(PROTOCOL_VERSION).toBe(2);
@@ -31,6 +31,28 @@ test("generation_is_required, probe_requires_project_id (protocol 2)", () => {
   expect(decode("ops.subscribe", { projectId: "p", branch: "main", fromRev: 0, generation })).toBe("Success");
   expect(decode("asset.probe", { path: "/m/a.mov" })).toBe("Failure");
   expect(decode("asset.probe", { projectId: "p", path: "/m/a.mov" })).toBe("Success");
+});
+
+test("branch_seen_payloads (arch D41, #303): a receipt, never a bare rev, moves a cursor", () => {
+  const exit = (tag: string, side: "payloadSchema" | "successSchema", v: unknown) => Schema.decodeUnknownExit(FinRpcs.requests.get(tag)![side] as Schema.Codec<unknown>)(v)._tag;
+  const generation = { incarnation: "i", n: 0 };
+  expect(exit("branch.seen", "payloadSchema", { projectId: "p", branch: "main", upTo: 4 })).toBe("Success");
+  expect(exit("branch.seen", "payloadSchema", { projectId: "p", branch: "main", upTo: 4, from: 2 })).toBe("Success");
+  for (const bad of [-1, 1.5, "4"]) expect(exit("branch.seen", "payloadSchema", { projectId: "p", branch: "main", upTo: bad })).toBe("Failure");
+  // mark_without_a_receipt_is_impossible: the ack takes only a receipt, no RPC takes a rev to keep.
+  expect(exit("branch.seen.ack", "payloadSchema", { projectId: "p", branch: "main", receipt: "r" })).toBe("Success");
+  expect(exit("branch.seen.ack", "payloadSchema", { projectId: "p", branch: "main", receipt: "" })).toBe("Failure");
+  expect(Object.keys((FinRpcs.requests.get("branch.seen.ack")!.payloadSchema as unknown as { fields: object }).fields).sort()).toEqual(["branch", "projectId", "receipt"]);
+  const notice = { rev: 3, author: "agent:editor:s1", txId: "t3", ids: Array.from({ length: SEEN_IDS_MAX }, (_, i) => `c${i}`), idsTotal: 40 };
+  const answer = { kept: true, from: 2, through: 3, generation, others: [notice], more: 0, receipt: "r" };
+  expect(exit("branch.seen", "successSchema", answer)).toBe("Success");
+  expect(exit("branch.seen", "successSchema", { ...answer, others: [{ ...notice, ids: [...notice.ids, "x"] }] })).toBe("Failure");
+  expect(exit("branch.seen", "successSchema", { ...answer, others: Array(SEEN_NOTICES_MAX + 1).fill(notice) })).toBe("Failure");
+  expect(exit("branch.seen.ack", "successSchema", { moved: false })).toBe("Success");
+  // Reads of a resolved branch, with the reader's `project.read`.
+  for (const tag of ["branch.seen", "branch.seen.ack"] as const) expect(ruleOf(tag)).toMatchObject({ scopes: ["project.read"], resolve: ["project", "branch"] });
+  expect(TX_SEEN_REV_CAPABILITY).toBe("tx.seenRev");
+  expect(SERVER_FEATURES).toContain(TX_SEEN_REV_CAPABILITY);
 });
 
 test("snapshot_generation_is_required (NODE-8): protocol 2 commits and subscribes with it", () => {
@@ -100,6 +122,8 @@ test("the group exposes exactly the protocol 2 RPC tags", () => {
       "auth.whoami",
       "branch.create",
       "branch.list",
+      "branch.seen",
+      "branch.seen.ack",
       "branch.set",
       "console.challenge",
       "diagnostics.consent",

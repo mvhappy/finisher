@@ -34,6 +34,7 @@ import {
   FramePlanSchema,
 } from "./media.ts";
 import { MEDIA_RPCS } from "./media-rpcs.ts";
+import { BRANCH_SEEN_RPCS } from "./branch-seen.ts";
 import { MODEL_RPCS } from "./analysis-models.ts";
 import {
   AgentApprovalAnswerPayload,
@@ -473,6 +474,7 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("history.cherryPick", { payload: HistoryCherryPickPayload, success: HistoryResultSuccess, error: FinError }),
   Rpc.make("history.revert", { payload: HistoryRevertPayload, success: HistoryResultSuccess, error: FinError }),
   Rpc.make("history.log", { payload: HistoryLogPayload, success: HistoryLogSuccess, error: FinError }),
+  ...BRANCH_SEEN_RPCS, // arch D41: read cursors (`branch-seen.ts`)
   Rpc.make("project.acknowledgeRewind", {
     payload: ProjectAcknowledgeRewindPayload,
     success: AcknowledgeSuccess,

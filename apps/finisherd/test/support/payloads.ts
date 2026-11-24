@@ -54,6 +54,8 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "project.events": { projectId: P },
   "tx.get": { projectId: P, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb" },
   "history.log": { projectId: P, branch: "main", limit: 20 },
+  "branch.seen": { projectId: P, branch: "main", upTo: 0 },
+  "branch.seen.ack": { projectId: P, branch: "main", receipt: "x" },
   "eval.frame": { projectId: P, at: "0" },
   "eval.audio": { projectId: P, from: "0", to: "1" },
   "fonts.catalog": {},
