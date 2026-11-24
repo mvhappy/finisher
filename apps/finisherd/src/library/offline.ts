@@ -49,7 +49,7 @@ export async function goOffline(svc: LibraryService, id: string, reason: string,
 
 /**
  * The root is usable again: online, the catalog may mark missing again, its watch starts
- * again, and a full scan (`mount`). A catalog that cannot be used (`CATALOG_*`) keeps it
+ * again, stage rows failed for want of its folder are retried afresh, and a full scan (`mount`). A catalog that cannot be used (`CATALOG_*`) keeps it
  * offline whatever the root says.
  */
 export async function goOnline(svc: LibraryService, id: string): Promise<void> {
@@ -60,6 +60,9 @@ export async function goOnline(svc: LibraryService, id: string): Promise<void> {
   await exec(svc.deps.catalogs.indexer.setOffline(id, false)).catch(() => undefined);
   svc.log("debug", `library service: library ${id} is online again`);
   await svc.startWatch(svc.registry.get(id) ?? row);
+  // Its folder is here again: rows failed while the library had none start their attempts over
+  // (#674; sub-project 9's map-a-library operation must do the same, #692).
+  await exec(svc.deps.catalogs.indexer.stagesRetryUnmapped(id)).catch(() => undefined);
   svc.stages.kick(id);
   await svc.submitScan(id, { mode: "full", trigger: "mount" });
 }

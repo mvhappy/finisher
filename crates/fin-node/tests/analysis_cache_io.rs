@@ -238,3 +238,35 @@ fn a_kind_folder_linked_to_an_unreadable_folder_is_gone() {
     assert!(target.join(format!("{}.json", id.hex16)).exists());
     assert!(target.join(format!("{}.meta.json", id.hex16)).exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn a_kind_folder_junction_is_removed_not_followed() {
+    // #616: `remove_file` refuses a directory link or junction, so the adoption removes one with
+    // `remove_dir`, which unlinks it and leaves its target's files alone.
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let r = recipe("fp:1", 1);
+    cache
+        .commit(&fx.job("j1", &r, &transcript_bytes(3)))
+        .unwrap();
+    drop(cache);
+    let dir = fx.root().join("transcript");
+    let target = fx.jobs.join("elsewhere");
+    fs::rename(&dir, &target).unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&dir)
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let (_cache, adopted) = fx.open(None);
+    assert_eq!((adopted.dropped, adopted.deleted), (1, 1), "{adopted:?}");
+    assert!(fs::symlink_metadata(&dir).is_err(), "the junction is gone");
+    let id = r.artifact_ref(BuiltinArtifactKind::Transcript);
+    assert!(
+        target.join(format!("{}.json", id.hex16)).exists(),
+        "its target is untouched"
+    );
+}

@@ -403,6 +403,11 @@ pub(super) fn take_rows(
         "DELETE FROM snapshots WHERE branch = ?1 AND seq >= ?2",
         params![branch, from],
     )?;
+    // A seed only a partial replay settled goes with its row (#577).
+    txn.execute(
+        "DELETE FROM meta WHERE key = ?1 AND CAST(value AS INTEGER) >= ?2",
+        params![format!("{}{branch}", crate::diffs::PARTIAL_PREFIX), from],
+    )?;
     txn.execute(
         "DELETE FROM segments WHERE branch = ?1 AND last_seq >= ?2",
         params![branch, from],

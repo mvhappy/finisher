@@ -55,7 +55,7 @@ test("branch_seen_payloads (arch D41, #303): a receipt, never a bare rev, moves 
   for (const tag of ["branch.seen", "branch.seen.ack"] as const) expect(ruleOf(tag)).toMatchObject({ scopes: ["project.read"], resolve: ["project", "branch"] });
   // Announced once the store judges it (schema 9, plan Task 3), not before.
   expect(TX_SEEN_REV_CAPABILITY).toBe("tx.seenRev");
-  expect(SERVER_FEATURES).not.toContain(TX_SEEN_REV_CAPABILITY);
+  expect(SERVER_FEATURES).toContain(TX_SEEN_REV_CAPABILITY);
 });
 
 test("snapshot_generation_is_required (NODE-8): protocol 2 commits and subscribes with it", () => {
@@ -82,7 +82,7 @@ test("the group exposes exactly the tags of fin-core's generated RPC_METHODS mir
 });
 
 test("ops.subscribe, project.events, the watches and auth.pair.pending are streaming rpcs and the others are not", () => {
-  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch", "models.watch", "workspace.watch"]);
+  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch", "models.watch", "workspace.watch", "presence.subscribe"]);
   for (const [tag, rpc] of FinRpcs.requests) {
     expect(RpcSchema.isStreamSchema(rpc.successSchema), tag).toBe(streams.has(tag));
   }

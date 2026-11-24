@@ -156,6 +156,9 @@ impl Store {
         opts: &CommitOpts,
         dry_run: bool,
     ) -> Result<CommittedTx, StoreError> {
+        // Every answer starts with none (#634): a refusal of its shape, and a retry answered
+        // before any write.
+        self.seen_through = None;
         check_shape(&tx)?;
         // The stored intent never holds a `clip.*` alias, nor a schema-1 shape (plan 4C
         // Decision 6).
@@ -284,7 +287,14 @@ fn plan(
         (tx, applied)
     };
     ids.save(txn)?;
-    ctx.append(Draft {
+    // A rewind since the cursor's generation, above its rev (`check_cursor` passed): the
+    // own-records advance stops below it, where that generation still holds (#634 re-check).
+    let rewound = match (&seen, opts.seen_generation.as_ref()) {
+        (Some(_), Some(g)) => crate::history::rewound_from(txn, &tx.branch, g)?,
+        _ => None,
+    };
+    let author = tx.author.clone();
+    let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
         link: Link::Edit,
         intent: tx,
@@ -292,7 +302,13 @@ fn plan(
         bindings: applied.bindings,
         diff: applied.diff,
         project: applied.project,
-    })
+    })?;
+    // The own-records rule (#634): what the author's cursor may move to once this commits.
+    ctx.seen_through = seen.as_ref().map(|w| {
+        let t = w.through(&author, committed.rev);
+        rewound.map_or(t, |from| t.min(from.saturating_sub(1)))
+    });
+    Ok(committed)
 }
 
 /// How a commit is made, beyond the tx itself.

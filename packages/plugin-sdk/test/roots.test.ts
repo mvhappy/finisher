@@ -161,6 +161,19 @@ describe("files by handle", () => {
     refused(() => f.remove("tmp", "never"), "PLUGIN_COMMAND_FAILED", { reason: "io", handle: "tmp", path: "never" });
   });
 
+  // #513: `write` and `readWrite` open with `O_CREAT`, which the OS refuses on a directory
+  // (`EISDIR`, Windows included): the same `notRegular` as a read, as the Rust SDK answers.
+  test("a directory opened for writing is notRegular", () => {
+    const out = join(tmp, "dir-out");
+    mkdirSync(join(t, "d"), { recursive: true });
+    mkdirSync(join(out, "d"), { recursive: true });
+    const f = files({ tmp: rw, out: rw }, { FIN_PLUGIN_ROOT_TMP: t, FIN_PLUGIN_ROOT_OUT: out });
+    for (const mode of ["write", "readWrite"] as const) {
+      refused(() => f.open("tmp", "d", mode), "PLUGIN_COMMAND_FAILED", { reason: "notRegular", handle: "tmp", path: "d" });
+      refused(() => f.open("out", "d", mode), "PLUGIN_PROTOCOL", { reason: "notRegular", handle: "out", path: "d" });
+    }
+  });
+
   test.skipIf(process.platform === "win32")("links: followed under pkg/data/tmp, refused under in/out", () => {
     symlinkSync(join(input, "a.pcm"), join(t, "link.pcm"));
     symlinkSync(join(input, "a.pcm"), join(input, "link.pcm"));

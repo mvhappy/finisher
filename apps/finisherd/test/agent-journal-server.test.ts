@@ -72,7 +72,9 @@ describe("on a server", () => {
 
   const write = async (a: NdjsonClient, projectId: string, branch: string, headers: ReadonlyArray<[string, string]>) => {
     const txId = id();
-    ok(await a.call("tx.commit", { projectId, tx: { ...tx(txId, 1, [insert(0, 1, asset)]), branch }, generation: await generation(a, projectId, branch) }, headers));
+    // At the head, as `fin` plans a write (an agent's older base is refused, arch D41).
+    const head = ok<{ rev: number }>(await a.call("snapshot.get", { projectId, branch })).rev;
+    ok(await a.call("tx.commit", { projectId, tx: { ...tx(txId, head, [insert(0, 1, asset)]), branch }, generation: await generation(a, projectId, branch) }, headers));
     return txId;
   };
 
