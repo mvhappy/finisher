@@ -120,6 +120,8 @@ fn setup(tag: &str, family: &str, weight: u16, sha256: &str) -> Vec<Op> {
                 ),
             ]
             .into(),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         FontPinOp {

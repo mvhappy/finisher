@@ -53,6 +53,31 @@ fn unknown_top_level_and_nested_keys_are_refused() {
     assert_eq!(check(&later).unwrap_err().details["path"], "/ops/1/ripple");
 }
 
+/// #316: a typo inside a style's copied area is refused from a client, as any nested key.
+#[test]
+fn a_typo_inside_a_safe_area_is_refused() {
+    let area =
+        json!({ "width": 1080, "height": 1920, "top": 1, "bottom": 2, "left": 3, "right": 4 });
+    let mut typo = area.clone();
+    typo["rigth"] = json!(4);
+    let bad = tx(json!([{ "op": "style.setSafeArea", "style": "st1", "area": typo }]));
+    assert_eq!(
+        check(&bad).unwrap_err().details["path"],
+        "/ops/0/area/rigth"
+    );
+    let bad = tx(json!([{ "op": "style.add", "id": "$s", "name": "N", "safeArea": typo }]));
+    assert_eq!(
+        check(&bad).unwrap_err().details["path"],
+        "/ops/0/safeArea/rigth"
+    );
+    let good = tx(json!([
+        { "op": "style.add", "id": "$s", "name": "N", "safeArea": area, "origin": "preset:bold" },
+        { "op": "style.setSafeArea", "style": "$s", "area": area },
+        { "op": "style.setSafeArea", "style": "$s" },
+    ]));
+    check(&good).unwrap();
+}
+
 #[test]
 fn known_keys_written_as_defaults_pass() {
     // `null` for an optional field, an alias of a clip op and an omitted default all decode

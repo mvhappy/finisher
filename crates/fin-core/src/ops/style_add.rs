@@ -2,8 +2,12 @@
 //! placeholder bound to a new `st<n>` id (a literal id restores one: internal only, the
 //! inverse of `style.remove`). The style starts as `from` (a preset `preset:<name>` or a
 //! project style; the default style without it), takes `name`, then each `set` path in path
-//! order. A set path must be a style path with a value of its shape (structural); ranges and
-//! the name's length are policy. The diff records the style (`added`); the inverse is
+//! order, then `safeArea` and `origin` when given (schema 10, arch D48, #316: a copied zone and
+//! the provenance of a copied built-in or pack style; after `set`, so a `safeZone` there does
+//! not clear the area). A set path must be a style path with a value of its shape
+//! (structural), as must the area and the origin keep their bounds
+//! ([`crate::model::SafeArea::check`], [`check_style_origin`]: `INVALID_RANGE`); ranges and the
+//! name's length are policy. The diff records the style (`added`); the inverse is
 //! `style.remove`.
 
 use std::collections::BTreeMap;
@@ -14,16 +18,17 @@ use serde::{Deserialize, Serialize};
 use crate::captions::PRESET_PREFIX;
 use crate::error::CoreError;
 use crate::ids::{IdAlloc, IdKind};
-use crate::model::{ParamValue, Project};
+use crate::model::{ParamValue, Project, SafeArea, check_style_origin};
 use crate::ops::style_remove::StyleRemove;
-use crate::ops::util::{OpDiff, base_style, check_name, check_style_value, wrong_op};
+use crate::ops::util::{OpDiff, base_style, bounds_error, check_name, check_style_value, wrong_op};
 use crate::ops::{Bindings, Op};
 use crate::params::set_style;
 use crate::rebase::Footprint;
 use crate::time::Rational;
 use crate::tx::{ChangeKind, Diff, EntityKind};
 
-/// `style.add`: a project style named `name`, from `from`, with `set` applied.
+/// `style.add`: a project style named `name`, from `from`, with `set` applied, then the copied
+/// `safeArea` and the `origin`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StyleAdd {
@@ -34,6 +39,12 @@ pub struct StyleAdd {
     pub from: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set: BTreeMap<String, ParamValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SafeArea")]
+    pub safe_area: Option<SafeArea>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub origin: Option<String>,
 }
 
 impl From<StyleAdd> for Op {
@@ -68,6 +79,14 @@ pub(crate) fn apply(
         let mut v = value.clone();
         check_style_value(project, path, &mut v, bindings)?;
         set_style(&mut style, path, Some(v))?;
+    }
+    if let Some(area) = &a.safe_area {
+        area.check().map_err(bounds_error)?;
+        style.safe_area = Some(area.clone());
+    }
+    if let Some(origin) = &a.origin {
+        check_style_origin(origin).map_err(bounds_error)?;
+        style.origin = Some(origin.clone());
     }
     let id = bindings.create(project, &a.id, IdKind::Style, ids)?;
     style.id.clone_from(&id);

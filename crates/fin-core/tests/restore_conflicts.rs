@@ -316,6 +316,8 @@ fn cases() -> Vec<Case> {
                     name: "Title".into(),
                     from: None,
                     set: BTreeMap::new(),
+                    safe_area: None,
+                    origin: None,
                 }
                 .into(),
             ],

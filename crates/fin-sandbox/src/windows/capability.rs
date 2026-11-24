@@ -17,6 +17,7 @@
 //! | `finisher-job-<jobId>` | a cold worker | its job's `in/`, `out/`, temp and sources |
 //! | `finisher-worker-<name>` | a warm worker | its own directory (plan Decision 19) |
 //! | `finisher-call-<callId>` | one plugin call or job | its call directory and temp |
+//! | `finisher-no-network` | every process without `internetClient` | nothing: the WFP filter blocks its outbound IP (#441) |
 //!
 //! The agent container is named after the project folder (`<hash>`: the first 24 hex digits of
 //! SHA-256 over the folder, lower-cased, as UTF-8), not the project's UUID: the profile inputs
@@ -30,6 +31,10 @@ use sha2::{Digest, Sha256};
 
 /// `internetClient` (`S-1-15-3-1`): outbound IP, for the `agent` profile only (owner decision 5).
 pub const INTERNET_CLIENT: &str = "S-1-15-3-1";
+/// The capability of every process without `internetClient` (#441): the no-network WFP filter
+/// (`wfp`) blocks every outbound connection of a container that carries it. Frozen: the
+/// installed filter names it, and only an elevated step can change that filter.
+pub const NO_NETWORK: &str = "finisher-no-network";
 /// The capability every `agent`, `hook` and `plugin` process carries for the toolchain roots.
 pub const TOOLCHAIN: &str = "finisher-toolchain";
 /// The longest AppContainer profile name Windows accepts.

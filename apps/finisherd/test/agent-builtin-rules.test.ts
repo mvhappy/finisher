@@ -531,7 +531,7 @@ describe("ruledWorkspaceTools waiting on a card", () => {
   const CALL: ToolCall = { sessionId: "S1", projectId: "P1", runId: "R1", callId: "C1", providerId: "p1", tool: "workspace_read", input: { path: "f.txt" }, cwd: "/w", env: {} };
   const LIMIT = () => finError("APPROVAL_LIMIT", "too many", { limit: 4 }, "wait");
 
-  function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome; session?: Session; platform?: NodeJS.Platform; command?: string; again?: Partial<Explained> }) {
+  function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome; session?: Session; platform?: NodeJS.Platform; command?: string; first?: Partial<Explained>; again?: Partial<Explained> }) {
     const ran: ToolCall[] = [];
     const withdrawn: string[] = [];
     const subjects: unknown[] = [];
@@ -541,7 +541,7 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     const tools = ruledWorkspaceTools(exec, {
       permissions: {
         explain: () => {
-          const first: Explained = { decision: "ask", reason: "rule", rule: "r", layer: "local", command: o.command ?? "tool:workspace_read(f.txt)" };
+          const first: Explained = { decision: "ask", reason: "rule", rule: "r", layer: "local", command: o.command ?? "tool:workspace_read(f.txt)", ...o.first };
           // The second decision (after the card's allow) is `again` over the first.
           return Effect.succeed(explained++ === 0 ? first : { ...first, ...o.again });
         },
@@ -627,6 +627,31 @@ describe("ruledWorkspaceTools waiting on a card", () => {
       expect(out, JSON.stringify(again)).toMatchObject({ ok: false, output: error });
       if (again.decision !== "deny" || again.late !== undefined) expect(JSON.stringify(out)).not.toMatch(/do not retry/i);
       expect(JSON.stringify(out)).not.toContain("/mnt/offline");
+      expect(r.ran).toHaveLength(0);
+    }
+  });
+
+  test("the first decision (#676): a deny only for want of time is a retryable decisionLate; a certain deny stays RULE_DENIED; no card, nothing runs", async () => {
+    const cases: Array<[Partial<Explained>, object]> = [
+      [{ decision: "deny", reason: "rule", rule: "keys", late: { what: "path" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "path" } } }],
+      [{ decision: "deny", reason: "mode", late: { what: "pathWorker" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "pathWorker" } } }],
+      // What was late is named by the rule's id, never by its folder (a host path).
+      [{ decision: "deny", reason: "rule", rule: "r9", late: { what: "ruleFolder", rule: "r9", folder: "/mnt/offline/keys" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "ruleFolder", rule: "r9" }, fix: expect.stringMatching(/rule r9.*mount/) } }],
+      // A deny a rule matched for certain carries no `late` (`permissions.ts` drops it even while
+      // something else was late): it stays the do-not-retry RULE_DENIED.
+      [{ decision: "deny", reason: "rule", rule: "keys", layer: "local" }, { exit: 7, error: { code: "RULE_DENIED", details: { rule: "keys" }, fix: expect.stringMatching(/do not retry/i) } }],
+    ];
+    for (const [first, error] of cases) {
+      const r = rig({ wait: () => Effect.succeed("allow" as const), first });
+      const out = await r.tools.run(CALL, new AbortController().signal);
+      expect(out, JSON.stringify(first)).toMatchObject({ ok: false, output: error });
+      if (first.late !== undefined) {
+        expect(JSON.stringify(out)).not.toMatch(/do not retry/i);
+        expect((out.output as { exit: number }).exit).not.toBe(7);
+        expect(JSON.stringify(out)).not.toMatch(/decided again/);
+      }
+      expect(JSON.stringify(out)).not.toContain("/mnt/offline");
+      expect(r.subjects).toHaveLength(0);
       expect(r.ran).toHaveLength(0);
     }
   });
