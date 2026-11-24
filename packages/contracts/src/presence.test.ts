@@ -74,6 +74,15 @@ describe("state", () => {
     expect(() => state(big)).toThrow(/bytes/);
   });
 
+  test("state_size_counts_utf8_bytes", () => {
+    // Under the bound in characters, over it in bytes (three bytes each).
+    const wide = { timeline: "t", selection: [{ kind: "item", id: "c1" }], pad: "x" };
+    const big = { at, drag: { branch: "main", ops: [{ op: "x", pad: "\u20ac".repeat(PRESENCE_STATE_MAX_BYTES / 2) }] } };
+    expect(JSON.stringify(big).length).toBeLessThan(PRESENCE_STATE_MAX_BYTES);
+    expect(() => state(big)).toThrow(/bytes/);
+    expect(state(wide)).toMatchObject({ timeline: "t" });
+  });
+
   test("drag_branch_must_equal_branch", () => {
     expect(update({ projectId: "p", branch: "main", state: { at, drag: drag(1, "main") } }).branch).toBe("main");
     expect(() => update({ projectId: "p", branch: "main", state: { at, drag: drag(1, "feature") } })).toThrow(/drag/);
@@ -86,6 +95,19 @@ describe("items (readers, D39)", () => {
     const s = { type: "state", sender, connection: "c1", branch: "b1", age: 12, state: { timeline: "t", selection: [{ kind: "item", id: "c1" }] } };
     expect(item(s)).toEqual(s);
     expect(item({ type: "left", sender, connection: "c1" })).toEqual({ type: "left", sender, connection: "c1" });
+  });
+
+  test("reader_tolerates_values_past_the_writer_bounds", () => {
+    // A newer server may widen a bound: an older reader still takes the item.
+    const wider = {
+      playhead: { time: "1.5", rate: 32 },
+      timeline: "t",
+      selection: Array.from({ length: PRESENCE_SELECTION_MAX + 1 }, (_, i) => ({ kind: "item", id: `c${i}` })),
+      focus: { items: ["a"], why: "new" },
+      drag: { branch: "b1", ops: Array.from({ length: PRESENCE_DRAG_OPS_MAX + 1 }, () => ({ op: "x" })) },
+    };
+    const s = item({ type: "state", sender, connection: "c1", branch: "b1", age: 0, state: wider });
+    expect(s).toMatchObject({ type: "state", state: { playhead: { rate: 32 }, focus: { items: ["a"] } } });
   });
 
   test("unknown_type_kind_and_fields_skipped_not_refused", () => {

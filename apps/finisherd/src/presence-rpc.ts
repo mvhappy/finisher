@@ -61,7 +61,7 @@ export function presenceHandlers({
         const ticks = Stream.callback<null>(
           (queue) =>
             Effect.gen(function* () {
-              const sub = hub.subscribe(projectId, sees(principal), () => void Queue.offerUnsafe(queue, null));
+              const sub = hub.subscribe(projectId, sees(principal), () => void Queue.offerUnsafe(queue, null), connKey(options.client.id));
               take = () => sub.take();
               Queue.offerUnsafe(queue, null);
               yield* Effect.addFinalizer(() => Effect.sync(() => sub.close()));
@@ -79,8 +79,12 @@ export function presenceHandlers({
           // An agent's presence is the server's to author (plan Task 8).
           if (isAgentSession(principal)) return { accepted: false, reason: "serverAuthored" } satisfies PresenceUpdateSuccess;
           const branch = yield* projects.resolveBranch(payload.projectId, payload.branch);
-          // `focus` is server-authored: a client's is dropped.
-          const { focus: _focus, ...state } = payload.state as PresenceState;
+          // `focus` is server-authored: a client's is dropped; a state of nothing else is refused
+          // (dropping it would clear the sender instead).
+          const { focus, ...state } = payload.state as PresenceState;
+          if (focus !== undefined && Object.values(state).every((v) => v === undefined)) {
+            return { accepted: false, reason: "serverAuthored" } satisfies PresenceUpdateSuccess;
+          }
           return hub.update({ key: connKey(options.client.id), projectId: payload.projectId, sender: senderOf(principal), branch, state });
         }),
       ),

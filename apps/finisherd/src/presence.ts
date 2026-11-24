@@ -6,7 +6,8 @@
 // - **Key.** A sender is the server's connection (`<transport>:<clientId>`) with the project; the
 //   `connection` items carry is a random id the hub mints per key, so one person's two windows are
 //   two senders and the transport's numbering never leaks.
-// - **Rate.** `update` is a token bucket per key (`PRESENCE_UPDATES_PER_S` a second); one more is
+// - **Rate.** `update` is a token bucket per server connection, across projects
+//   (`PRESENCE_UPDATES_PER_S` a second); one more is
 //   `{accepted: false, reason: "rate"}`, never queued. At most `PRESENCE_SENDERS_MAX` senders per
 //   project (`reason: "full"`).
 // - **Delivery.** A subscriber holds, per sender, only the latest of *state or left* (`pending`);
@@ -17,7 +18,7 @@
 // - **Lifetime.** A state expires `PRESENCE_TTL_MS` after its last update and is removed when its
 //   connection closes (`closeConnection`, from `Connections.close`, which a revoked credential's
 //   ending reaches too).
-// - **Visibility.** A subscriber sees the states of the branches it may read (`sees`); a sender
+// - **Visibility.** A subscriber is never sent its own connection's states. It sees the states of the branches it may read (`sees`); a sender
 //   that moves to a branch it may not read is `left` to it.
 import { randomUUID } from "node:crypto";
 import type { PresenceItem, PresenceSender, PresenceState, PresenceUpdateSuccess } from "@finisher/contracts";
@@ -38,6 +39,8 @@ const REAL: PresenceTimers = {
 
 /** One sender's latest state, as accepted. */
 interface Held {
+  /** The server connection that published it (`<transport>:<clientId>`): never sent to itself. */
+  readonly owner: string;
   readonly sender: PresenceSender;
   readonly connection: string;
   readonly branch: string;
@@ -71,10 +74,13 @@ class Subscriber implements PresenceSubscription {
   readonly projectId: string;
   readonly sees: (branch: string, sender: PresenceSender) => boolean;
   readonly wake: () => void;
+  /** The subscriber's own server connection: its own states are not echoed to it. */
+  readonly self: string | undefined;
   readonly #hub: PresenceHub;
   readonly #timers: PresenceTimers;
 
-  constructor(hub: PresenceHub, timers: PresenceTimers, projectId: string, sees: (branch: string, sender: PresenceSender) => boolean, wake: () => void) {
+  constructor(hub: PresenceHub, timers: PresenceTimers, projectId: string, sees: (branch: string, sender: PresenceSender) => boolean, wake: () => void, self?: string) {
+    this.self = self;
     this.#hub = hub;
     this.#timers = timers;
     this.projectId = projectId;
@@ -84,6 +90,7 @@ class Subscriber implements PresenceSubscription {
 
   /** `held` changed (`undefined`: removed); what this subscriber is owed of it. */
   offer(connection: string, sender: PresenceSender, held: Held | undefined): void {
+    if (held !== undefined && held.owner === this.self) return;
     if (held !== undefined && this.sees(held.branch, held.sender)) this.pending.set(connection, { type: "state", held });
     else if (this.known.has(connection)) this.pending.set(connection, { type: "left", sender, connection });
     else {
@@ -145,8 +152,10 @@ export class PresenceHub {
   /** Per project: the entries by key. */
   readonly #entries = new Map<string, Map<string, Entry>>();
   readonly #subscribers = new Map<string, Set<Subscriber>>();
-  /** Per key: its minted connection id and its bucket, until the connection closes. */
-  readonly #keys = new Map<string, { readonly connection: string; tokens: number; at: number }>();
+  /** Per key: its minted connection id, until the connection closes. */
+  readonly #keys = new Map<string, { readonly connection: string }>();
+  /** Per server connection: its update bucket (one for all the projects it publishes on). */
+  readonly #buckets = new Map<string, { tokens: number; at: number }>();
   /** Per server connection: its keys (one per project it published on). */
   readonly #byConn = new Map<string, Set<string>>();
 
@@ -159,23 +168,25 @@ export class PresenceHub {
     const { projectId, sender, branch, state } = input;
     const key = keyOf(input.key, projectId);
     const now = this.#timers.now();
-    const k = this.#keys.get(key) ?? { connection: randomUUID(), tokens: PRESENCE_UPDATES_PER_S, at: now };
-    k.tokens = Math.min(PRESENCE_UPDATES_PER_S, k.tokens + ((now - k.at) * PRESENCE_UPDATES_PER_S) / 1000);
-    k.at = now;
-    if (k.tokens < 1) return { accepted: false, reason: "rate" };
+    const k = this.#keys.get(key) ?? { connection: randomUUID() };
+    const b = this.#buckets.get(input.key) ?? { tokens: PRESENCE_UPDATES_PER_S, at: now };
+    b.tokens = Math.min(PRESENCE_UPDATES_PER_S, b.tokens + ((now - b.at) * PRESENCE_UPDATES_PER_S) / 1000);
+    b.at = now;
+    this.#buckets.set(input.key, b);
+    if (b.tokens < 1) return { accepted: false, reason: "rate" };
     const entries = this.#entries.get(projectId) ?? new Map<string, Entry>();
     const old = entries.get(key);
     if (isEmpty(state)) {
-      k.tokens -= 1;
+      b.tokens -= 1;
       this.#remember(input.key, key, k);
       if (old !== undefined) this.#remove(projectId, key, old);
       return { accepted: true };
     }
     if (old === undefined && entries.size >= PRESENCE_SENDERS_MAX) return { accepted: false, reason: "full" };
-    k.tokens -= 1;
+    b.tokens -= 1;
     this.#remember(input.key, key, k);
     if (old !== undefined) this.#timers.clear(old.expiry);
-    const held: Held = { sender, connection: k.connection, branch, state, acceptedAt: now };
+    const held: Held = { owner: input.key, sender, connection: k.connection, branch, state, acceptedAt: now };
     const entry: Entry = { held, expiry: undefined };
     entry.expiry = this.#timers.set(() => {
       if (this.#entries.get(projectId)?.get(key) === entry) this.#remove(projectId, key, entry);
@@ -195,19 +206,21 @@ export class PresenceHub {
       this.#keys.delete(key);
     }
     this.#byConn.delete(connKey);
+    this.#buckets.delete(connKey);
   }
 
   /**
    * Registers a subscriber and queues the current states it may see, in one synchronous step (no
-   * change falls between). `wake` is called when something may be taken.
+   * change falls between). `wake` is called when something may be taken. `self`: the subscriber's
+   * own server connection (`<transport>:<clientId>`), whose states it is never sent.
    */
-  subscribe(projectId: string, sees: (branch: string, sender: PresenceSender) => boolean, wake: () => void): PresenceSubscription {
-    const sub = new Subscriber(this, this.#timers, projectId, sees, wake);
+  subscribe(projectId: string, sees: (branch: string, sender: PresenceSender) => boolean, wake: () => void, self?: string): PresenceSubscription {
+    const sub = new Subscriber(this, this.#timers, projectId, sees, wake, self);
     const set = this.#subscribers.get(projectId) ?? new Set<Subscriber>();
     set.add(sub);
     this.#subscribers.set(projectId, set);
     for (const e of this.#entries.get(projectId)?.values() ?? []) {
-      if (sees(e.held.branch, e.held.sender)) sub.pending.set(e.held.connection, { type: "state", held: e.held });
+      if (e.held.owner !== self && sees(e.held.branch, e.held.sender)) sub.pending.set(e.held.connection, { type: "state", held: e.held });
     }
     return sub;
   }
@@ -224,7 +237,7 @@ export class PresenceHub {
     if (set?.size === 0) this.#subscribers.delete(sub.projectId);
   }
 
-  #remember(connKey: string, key: string, k: { readonly connection: string; tokens: number; at: number }): void {
+  #remember(connKey: string, key: string, k: { readonly connection: string }): void {
     this.#keys.set(key, k);
     const keys = this.#byConn.get(connKey) ?? new Set<string>();
     keys.add(key);

@@ -97,7 +97,7 @@ export function presenceStateProblem(s: StateShape): string | undefined {
   if (s.playhead !== undefined && s.timeline === undefined) return "a playhead needs its timeline";
   if (s.drag !== undefined && s.at === undefined) return "a drag needs `at`, the committed position its ops name";
   if (s.selectionTotal !== undefined && (s.selection === undefined || s.selectionTotal < s.selection.length)) return "selectionTotal counts at least the selection sent";
-  if (JSON.stringify(s).length > PRESENCE_STATE_MAX_BYTES) return `the state is larger than ${PRESENCE_STATE_MAX_BYTES} bytes`;
+  if (new TextEncoder().encode(JSON.stringify(s)).length > PRESENCE_STATE_MAX_BYTES) return `the state is larger than ${PRESENCE_STATE_MAX_BYTES} bytes`;
   return undefined;
 }
 
@@ -107,8 +107,20 @@ const stateCheck = Schema.makeFilter((s: StateShape) => presenceStateProblem(s) 
 export const PresenceState = Schema.Struct(fields(ClientSelected)).check(stateCheck);
 export type PresenceState = typeof PresenceState.Type;
 
-/** A state as readers decode it (D39): a selection's `kind` is open; a reader skips one it does not know. */
-export const PresenceStateView = Schema.Struct(fields(Schema.Struct({ kind: open(ClientSelected.fields.kind), id: Schema.String })));
+/**
+ * A state as readers decode it (D39): none of the writer's bounds (a newer server may widen one;
+ * an older reader must not then refuse the whole item), unknown fields dropped, a selection's
+ * `kind` open (a reader skips one it does not know).
+ */
+export const PresenceStateView = Schema.Struct({
+  at: Schema.optionalKey(PresenceAt),
+  timeline: Schema.optionalKey(Schema.String),
+  playhead: Schema.optionalKey(Schema.Struct({ time: Schema.String, rate: Schema.optionalKey(Schema.Number) })),
+  selection: Schema.optionalKey(Schema.Array(Schema.Struct({ kind: open(ClientSelected.fields.kind), id: Schema.String }))),
+  selectionTotal: Schema.optionalKey(Schema.Number),
+  focus: Schema.optionalKey(Schema.Struct({ items: Schema.optionalKey(Schema.Array(Schema.String)), timeline: Schema.optionalKey(Schema.String) })),
+  drag: Schema.optionalKey(Schema.Struct({ branch: Schema.String, ops: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) })),
+});
 export type PresenceStateView = typeof PresenceStateView.Type;
 
 /**

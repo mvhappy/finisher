@@ -42,10 +42,10 @@ beforeEach(() => {
 });
 
 /** A subscriber that records what it takes each time it is woken. */
-function watcher(projectId = "p1", sees: (branch: string) => boolean = () => true) {
+function watcher(projectId = "p1", sees: (branch: string) => boolean = () => true, self?: string) {
   const got: PresenceItem[] = [];
   let wakes = 0;
-  const sub = hub.subscribe(projectId, sees, () => void wakes++);
+  const sub = hub.subscribe(projectId, sees, () => void wakes++, self);
   return {
     sub,
     got,
@@ -103,6 +103,20 @@ describe("states", () => {
     for (const c of conns) expect(c).not.toMatch(/ws:/);
   });
 
+  test("own_state_not_echoed", () => {
+    update("ws:1", view("1"));
+    update("ws:2", view("2"));
+    const me = watcher("p1", () => true, "ws:1");
+    // The initial states: only the other connection's.
+    expect(me.take()).toMatchObject([{ type: "state", state: { playhead: { time: "2" } } }]);
+    update("ws:1", view("3"));
+    update("ws:1", {});
+    expect(me.take()).toEqual([]);
+    clock.advance(1_000);
+    update("ws:2", view("4"));
+    expect(me.take()).toMatchObject([{ type: "state", state: { playhead: { time: "4" } } }]);
+  });
+
   test("empty_state_clears", () => {
     update("ws:1", view());
     const w = watcher();
@@ -131,6 +145,16 @@ describe("rate and loss", () => {
     expect(update("ws:2", view())).toEqual({ accepted: true });
     clock.advance(1_000);
     expect(update("ws:1", view("100"))).toEqual({ accepted: true });
+  });
+
+  test("update_rate_is_per_connection_across_projects", () => {
+    for (let i = 0; i < PRESENCE_UPDATES_PER_S; i++) {
+      expect(update("ws:1", view(String(i)), { project: i % 2 === 0 ? "p1" : "p2" })).toEqual({ accepted: true });
+    }
+    expect(update("ws:1", view("99"), { project: "p3" })).toEqual({ accepted: false, reason: "rate" });
+    // A closed connection's bucket is forgotten with it.
+    hub.closeConnection("ws:1");
+    expect(update("ws:1", view("100"), { project: "p3" })).toEqual({ accepted: true });
   });
 
   test("fanout_coalesced_per_sender", () => {

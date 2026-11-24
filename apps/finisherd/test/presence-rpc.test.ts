@@ -113,6 +113,26 @@ describe("authority", () => {
     expect(codeOf(await update(4, drag("other"), "other"))).toBe("BRANCH_NOT_ALLOWED");
   });
 
+  test("focus_only_state_refused_not_cleared", async () => {
+    expect(await accepted(1, view)).toEqual({ accepted: true });
+    expect(await accepted(1, { focus: { items: ["c1"] } })).toEqual({ accepted: false, reason: "serverAuthored" });
+    const s = subscribe(2);
+    await settle();
+    expect(s.got.map((i) => i.type)).toEqual(["state"]);
+    await s.stop();
+  });
+
+  test("own_state_not_echoed_over_the_rpc", async () => {
+    expect(await accepted(1, view)).toEqual({ accepted: true });
+    const mine = subscribe(1);
+    const theirs = subscribe(2);
+    await settle();
+    expect(mine.got).toEqual([]);
+    expect(theirs.got.map((i) => i.type)).toEqual(["state"]);
+    await mine.stop();
+    await theirs.stop();
+  });
+
   test("agent_principal_update_refused", async () => {
     expect(await accepted(5, view)).toEqual({ accepted: false, reason: "serverAuthored" });
     const s = subscribe(1);
@@ -148,7 +168,8 @@ describe("delivery", () => {
     await settle();
     await accepted(1, { ...view, focus: { items: ["c9"] } });
     await settle();
-    expect(JSON.stringify(s.got)).not.toContain("c9");
+    // Checked by field: a random connection id may hold "c9" as text.
+    expect(s.got.some((i) => i.type === "state" && (i.state as { focus?: unknown }).focus !== undefined)).toBe(false);
     await s.stop();
   });
 
