@@ -1,5 +1,5 @@
 // In-process ProjectRegistry tests (fin-node `test-hooks` build via vitest.config.ts).
-import { cpSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -266,6 +266,35 @@ describe("ProjectRegistry", () => {
     const items = (await Effect.runPromise(Fiber.join(two))) as ReadonlyArray<{ type: string; fromRev?: number }>;
     expect(items[0]?.type).toBe("status");
     expect(items[1]).toMatchObject({ type: "rewound", fromRev: 9 });
+  });
+
+  // #620: `agent.note`'s root. A project opened here, even one closed since (idle or by
+  // project.close), answers from the root recorded when it opened: it is not reopened (no
+  // engine, lease or onOpened). One never opened here is opened, and a failed open is that
+  // open's error, never `undefined` ("not open on this server").
+  test("rootOf answers a closed project from its recorded root and passes a failed open's error through", async () => {
+    const opened: string[] = [];
+    const r = await registry({ onOpened: (id) => opened.push(id) });
+    const dir = join(tmp, "p");
+    const { projectId } = await run(r.create(dir, "Demo", "30"));
+    await new Promise((res) => setTimeout(res, 0));
+    expect(opened).toEqual([projectId]);
+    expect((await run(r.close(projectId))).closed).toBe(true);
+    const root = await run(r.rootOf(projectId));
+    expect(root?.real).toBe(realpathSync(dir));
+    expect(r.engineOf(projectId), "not reopened").toBeUndefined();
+    await new Promise((res) => setTimeout(res, 0));
+    expect(opened).toEqual([projectId]);
+    // A fresh registry over the same server data (a restarted server), the project's database a
+    // folder: the open's own error, as it is.
+    await Effect.runPromise(Scope.close(scope!, Exit.void));
+    scope = undefined;
+    const db = join(tmp, "sd", "projects", projectId, "project.fdb");
+    rmSync(db);
+    mkdirSync(db);
+    const r2 = await registry();
+    const failed = await failure(r2.rootOf(projectId));
+    expect(failed.code).toBe("IO_ERROR");
   });
 
   test("an engine that finishes opening after shutdown started is closed, not registered", async () => {

@@ -135,7 +135,7 @@ export interface ProjectRegistryShape {
    * (reopening on demand is the registry's housekeeping: no `project.write`; a device's roots and an agent's or a job's folder stay as they were). */
   readonly isOpen: (projectId: string) => boolean;
   readonly dirOf: (projectId: string) => string | undefined;
-  readonly rootOf: (projectId: string) => Effect.Effect<TrustedRoot | undefined, FinError>; // #396 B3: the folder as opened (opened on demand)
+  readonly rootOf: (projectId: string) => Effect.Effect<TrustedRoot | undefined, FinError>; // #396 B3: the folder as last opened; opens one never opened here, its errors as they are (#620)
   /** The folders of the projects open here now (a device's roots, 5B Decision 32). */
   readonly openDirs: () => ReadonlyArray<string>;
   /** Every project folder this server knows: open here, closed here, and recorded in `app.db` (read afresh each call). */
@@ -580,7 +580,7 @@ export function makeProjectRegistry(
       ensure: (projectId) => Effect.asVoid(get(projectId)),
       isOpen: (projectId) => byId.has(projectId) || closedHere.has(projectId),
       dirOf: (projectId) => byId.get(projectId)?.dir ?? closedHere.get(projectId),
-      rootOf: (projectId) => Effect.flatMap(get(projectId), () => Effect.promise(async () => roots.get(projectId))),
+      rootOf: (projectId) => Effect.flatMap(Effect.suspend(() => (roots.has(projectId) ? Effect.void : get(projectId))), () => Effect.promise(async () => roots.get(projectId))),
       openDirs: () => [...byId.values()].map((p) => p.dir).concat([...closedHere.values()]),
       knownDirs: () => [...new Set([...byId.values()].map((p) => p.dir).concat([...closedHere.values()], closed ? [] : index.dirs()))],
       indexedDirOf: (projectId) => (closed ? undefined : index.dirOf(projectId)),

@@ -10,8 +10,11 @@
 //   `principalKind`); a session naming another project than its own is `PROJECT_NOT_FOUND`, as
 //   `agent.context` answers. A session that never had a run is `INVALID_REQUEST {reason: noRun}`.
 // - **The file stays in the workspace:** both writes start at the project folder as the registry
-//   opened it (`rootOf`: its real path then, #396 review B3); a folder replaced since (a link,
-//   or another folder) is `PATH_NOT_ALLOWED {reason: projectReplaced}`, never followed. The
+//   opened it (`rootOf`: its real path and identity then, #396 review B3). Each native call
+//   compares that identity with the root handle it opened and writes through (#620), so a
+//   folder replaced since (a link, another folder, nothing), even between the two calls, is
+//   `PATH_NOT_ALLOWED {reason: projectReplaced}` naming the project folder, never followed (an
+//   `lstat` check before the calls would only repeat it, a race apart). The
 //   notes folder is made through fin-node's `mkdirBeneath`: one name at a time from the project
 //   folder's handle, each made relative to its parent's open handle and opened without following
 //   a link (a link or file the agent planted at a segment is `PATH_NOT_ALLOWED`; a folder it
@@ -33,7 +36,7 @@ import { createBeneath, mkdirBeneath } from "@finisher/fin-node";
 import type { StatementSync } from "node:sqlite";
 import type { ControlStore } from "../control/db.ts";
 import { attempt, finError } from "../errors.ts";
-import { stillRoot, type TrustedRoot } from "../project-root.ts";
+import type { TrustedRoot } from "../project-root.ts";
 import { type NodeRow, toNode } from "./store-rows.ts";
 import type { Appended, AgentStore, NewNode } from "./store.ts";
 
@@ -76,8 +79,15 @@ const tooLong = (bytes: number) =>
 
 const empty = () => finError("INVALID_REQUEST", "a note has no text", { field: "text", bytes: 0, max: NOTE_MAX_BYTES }, "run fin note with the text to keep, or - to read it from stdin");
 
-const replaced = (path: string) =>
-  finError("PATH_NOT_ALLOWED", "the project folder is no longer the folder the server opened", { path, reason: "projectReplaced" }, "put the project folder back, or open it again where it is now, and run fin note again");
+/** The project folder (as the server opened it: never where a link in its place leads) was replaced. */
+const replaced = (root: TrustedRoot) =>
+  finError("PATH_NOT_ALLOWED", "the project folder is no longer the folder the server opened", { path: root.real, reason: "projectReplaced" }, "put the project folder back, or open it again where it is now, and run fin note again");
+
+/** A native refusal as the note's: the root's identity is `projectReplaced`, any other link or file on the way `workspaceLink`. */
+const refusedAs = (e: unknown, root: TrustedRoot, rel: string): unknown => {
+  if (code(e) !== "PATH_NOT_ALLOWED") return e;
+  return (e as { details?: { reason?: unknown } }).details?.reason === "projectReplaced" ? replaced(root) : outside(rel);
+};
 
 const outside = (path: string) => finError("PATH_NOT_ALLOWED", "the session's notes folder is not a plain folder of its workspace", { path, reason: "workspaceLink" }, "remove the link or file the session planted at workspace/<session>/notes and run fin note again");
 
@@ -86,18 +96,17 @@ export const NOTE_NAME_TRIES = 64;
 
 /**
  * The note's file: `<rel>/NNNN.md` in `dir`, the first free number from `from`, created beneath
- * `base` (see the header). A link swapped in on the way is `PATH_NOT_ALLOWED`.
+ * `root` (see the header). A link swapped in on the way is `PATH_NOT_ALLOWED`.
  */
-async function writeFile(base: string, dir: string, rel: string, from: number, text: string): Promise<string> {
+async function writeFile(root: TrustedRoot, dir: string, rel: string, from: number, text: string): Promise<string> {
   const bytes = Buffer.from(text, "utf8");
   for (let seq = from; seq < from + NOTE_NAME_TRIES; seq++) {
     const name = `${String(seq).padStart(4, "0")}.md`;
     try {
-      await createBeneath(base, join(dir, name), bytes);
+      await createBeneath(root.real, join(dir, name), bytes, { dev: root.dev, ino: root.ino });
       return `${rel}/${name}`;
     } catch (e) {
-      if (code(e) === "PATH_NOT_ALLOWED") throw outside(rel);
-      if (code(e) !== "ALREADY_EXISTS") throw e;
+      if (code(e) !== "ALREADY_EXISTS") throw refusedAs(e, root, rel);
     }
   }
   throw finError("PATH_NOT_ALLOWED", "the session's notes folder has no free name", { path: rel, reason: "noFreeName", tried: NOTE_NAME_TRIES }, "remove the files the session planted in workspace/<session>/notes and run fin note again");
@@ -117,14 +126,13 @@ export function agentNote(deps: NoteDeps, p: Principal, req: AgentNotePayload) {
     const runId = deps.store.activeRun(s.id) ?? deps.store.runs(s.id).at(-1)?.id;
     if (runId === undefined) throw finError("INVALID_REQUEST", "the session has no run yet: a note is a node of a run", { field: "session", reason: "noRun" }, "write the note once the session has started a run");
     const rel = `workspace/${s.id}/notes`;
-    if (!(await stillRoot(root))) throw replaced(rel);
     const project = root.real;
     try {
-      await mkdirBeneath(project, join(project, rel));
+      await mkdirBeneath(project, join(project, rel), { dev: root.dev, ino: root.ino });
     } catch (e) {
-      throw code(e) === "PATH_NOT_ALLOWED" ? outside(rel) : e;
+      throw refusedAs(e, root, rel);
     }
-    const file = await writeFile(project, join(project, rel), rel, deps.store.notes.count(s.id) + 1, req.text);
+    const file = await writeFile(root, join(project, rel), rel, deps.store.notes.count(s.id) + 1, req.text);
     const { node } = await deps.append({ sessionId: s.id, runId, kind: "note", payload: { text: req.text } });
     return { node: node.id, file };
   });
