@@ -129,7 +129,10 @@ pub fn check_location_path(path: &str) -> Result<(), CoreError> {
         "dotComponent"
     } else if path.contains(':') {
         "colon"
-    } else if path.split('/').any(|c| c.ends_with('.') || c.ends_with(' ')) {
+    } else if path
+        .split('/')
+        .any(|c| c.ends_with('.') || c.ends_with(' '))
+    {
         "trailingDotOrSpace"
     } else if path.split('/').any(is_reserved_name) {
         "reservedName"
@@ -148,7 +151,10 @@ fn is_reserved_name(component: &str) -> bool {
     if matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         return true;
     }
-    let Some(rest) = name.strip_prefix("COM").or_else(|| name.strip_prefix("LPT")) else {
+    let Some(rest) = name
+        .strip_prefix("COM")
+        .or_else(|| name.strip_prefix("LPT"))
+    else {
         return false;
     };
     let mut chars = rest.chars();
