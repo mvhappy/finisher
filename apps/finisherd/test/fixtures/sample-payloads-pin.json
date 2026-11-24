@@ -1,0 +1,643 @@
+{
+  "agent.account.confirm": {
+    "harness": "claudeCode"
+  },
+  "agent.approval.answer": {
+    "decision": "allow",
+    "id": "01dddddddddddddddddddddddd"
+  },
+  "agent.approval.list": {},
+  "agent.approval.wait": {
+    "id": "01dddddddddddddddddddddddd",
+    "timeoutMs": 0
+  },
+  "agent.context": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "agent.guide": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "agent.hooks.list": {},
+  "agent.key.list": {},
+  "agent.key.remove": {
+    "id": "01cccccccccccccccccccccccc"
+  },
+  "agent.key.set": {
+    "key": "sk-or-sample-not-a-key",
+    "provider": "openrouter"
+  },
+  "agent.local.remove": {},
+  "agent.local.set": {
+    "endpoint": "ollama"
+  },
+  "agent.local.show": {},
+  "agent.local.test": {},
+  "agent.note": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "sample"
+  },
+  "agent.project.trust": {
+    "expectedHash": "none",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "agent.providers": {},
+  "agent.rules.add": {
+    "command": "render",
+    "effect": "deny"
+  },
+  "agent.rules.list": {},
+  "agent.rules.remove": {
+    "id": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "agent.savedPrompt.list": {},
+  "agent.savedPrompt.run": {
+    "name": "make-shorts",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "agent.self": {},
+  "agent.self.try": {
+    "action": "record",
+    "branch": "try-1"
+  },
+  "agent.session.delete": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "agent.session.end": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "agent.session.get": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "agent.session.interrupt": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "agent.session.list": {},
+  "agent.session.prompt": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee",
+    "text": "trim the intro"
+  },
+  "agent.session.resume": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "agent.session.rollback": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee",
+    "toRun": 1
+  },
+  "agent.session.start": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "agent.session.steer": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee",
+    "text": "shorter"
+  },
+  "agent.session.wait": {
+    "ids": [
+      "01eeeeeeeeeeeeeeeeeeeeeeee"
+    ],
+    "timeoutMs": 0
+  },
+  "agent.watch": {
+    "sessionId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "asset.hash": {
+    "asset": "a1",
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "asset.probe": {
+    "path": "/nowhere/a.png",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "asset.relink": {
+    "asset": "a1",
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "asset.reprobe": {
+    "asset": "a1",
+    "author": "test",
+    "branch": "main",
+    "deep": true,
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "auth.audit.list": {},
+  "auth.audit.purge": {
+    "all": true
+  },
+  "auth.credential.list": {},
+  "auth.credential.mint": {
+    "kind": "agent",
+    "label": "sample"
+  },
+  "auth.credential.revoke": {
+    "id": "01cccccccccccccccccccccccc"
+  },
+  "auth.credential.rotateMaster": {},
+  "auth.device.list": {},
+  "auth.device.rename": {
+    "id": "01device00000000000000000a",
+    "name": "Sample tablet"
+  },
+  "auth.device.revoke": {
+    "id": "01device00000000000000000a"
+  },
+  "auth.devices.watch": {},
+  "auth.pair.approve": {
+    "pendingId": "01pppppppppppppppppppppppp"
+  },
+  "auth.pair.offer": {},
+  "auth.pair.pending": {},
+  "auth.pair.reject": {
+    "pendingId": "01pppppppppppppppppppppppp"
+  },
+  "auth.prove": {
+    "mac": "x"
+  },
+  "auth.revokeSelf": {},
+  "auth.ticket": {},
+  "auth.whoami": {},
+  "branch.create": {
+    "author": "test",
+    "from": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "branch.list": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "branch.seen": {
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "upTo": 0
+  },
+  "branch.seen.ack": {
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "receipt": "x"
+  },
+  "branch.set": {
+    "author": "test",
+    "branch": "main",
+    "name": "x",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "console.challenge": {},
+  "diagnostics.consent": {
+    "purpose": "diagnostics",
+    "value": "off"
+  },
+  "diagnostics.export": {},
+  "diagnostics.project": {
+    "collect": "never",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "diagnostics.purge": {
+    "selector": "all"
+  },
+  "diagnostics.record": {
+    "kind": "cli.command",
+    "kv": 1,
+    "payload": {}
+  },
+  "diagnostics.status": {},
+  "env.adopt": {},
+  "env.describe": {},
+  "env.name": {
+    "name": "Sample studio"
+  },
+  "env.reset": {},
+  "env.rotateIdentity": {},
+  "eval.audio": {
+    "from": "0",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "to": "1"
+  },
+  "eval.frame": {
+    "at": "0",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "fonts.catalog": {},
+  "fonts.fetch": {},
+  "fonts.plan": {
+    "branch": "main",
+    "ops": [],
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "fonts.status": {},
+  "fonts.url": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "history.checkpoint": {
+    "author": "test",
+    "branch": "main",
+    "name": "c",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "history.cherryPick": {
+    "author": "test",
+    "into": "main",
+    "origin": "01cccccccccccccccccccccccc",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "history.drop": {
+    "author": "test",
+    "drops": [
+      "01cccccccccccccccccccccccc"
+    ],
+    "from": "try",
+    "into": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "history.log": {
+    "branch": "main",
+    "limit": 20,
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "history.merge": {
+    "author": "test",
+    "from": "try",
+    "into": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "history.redo": {
+    "author": "test",
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "history.revert": {
+    "author": "test",
+    "branch": "main",
+    "mergeId": "01cccccccccccccccccccccccc",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "history.undo": {
+    "author": "test",
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "jobs.cancel": {
+    "job": "01dddddddddddddddddddddddd"
+  },
+  "jobs.get": {
+    "job": "01dddddddddddddddddddddddd"
+  },
+  "jobs.list": {},
+  "jobs.pause": {
+    "job": "01dddddddddddddddddddddddd"
+  },
+  "jobs.resume": {
+    "job": "01dddddddddddddddddddddddd"
+  },
+  "jobs.submit": {
+    "kind": "test.echo",
+    "params": {
+      "value": 1
+    }
+  },
+  "jobs.wait": {
+    "ids": [
+      "01dddddddddddddddddddddddd"
+    ],
+    "timeoutMs": 1
+  },
+  "jobs.watch": {},
+  "jobs.workers": {},
+  "library.add": {
+    "root": "/nowhere/library"
+  },
+  "library.file": {
+    "id": "nowhere",
+    "path": "a.mov"
+  },
+  "library.files": {
+    "id": "nowhere"
+  },
+  "library.list": {},
+  "library.lookup": {
+    "fingerprints": [
+      "fp1:0000"
+    ]
+  },
+  "library.remove": {
+    "id": "nowhere"
+  },
+  "library.scan": {
+    "id": "nowhere"
+  },
+  "library.search": {
+    "query": "interview"
+  },
+  "library.set": {
+    "id": "nowhere",
+    "paused": true
+  },
+  "library.status": {
+    "id": "nowhere"
+  },
+  "library.watch": {},
+  "media.cache.gc": {},
+  "media.cache.status": {},
+  "media.capabilities": {},
+  "media.folder.map": {
+    "id": "01jf0000000000000000000007",
+    "root": "/nowhere/folder"
+  },
+  "media.frames": {
+    "asset": "a1",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "sample": {
+      "stride": {
+        "everyFrames": 1
+      }
+    }
+  },
+  "media.listen": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.look": {
+    "at": [
+      "0"
+    ],
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.matte.encode": {
+    "author": "test",
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": "a1",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "media.pcm": {
+    "asset": "a1",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.previewFrames": {
+    "at": [
+      "0"
+    ],
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "timeline": "tl1"
+  },
+  "media.probeDeep": {
+    "asset": "a1",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.proxy": {
+    "asset": "a1",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.proxy.status": {
+    "asset": "a1",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.render": {
+    "dryRun": true,
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.svgVerdict": {
+    "asset": "a1",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.templates": {},
+  "media.thumbs": {
+    "asset": "a1",
+    "at": [
+      "0"
+    ],
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "media.url": {
+    "file": "proxy.mp4",
+    "key": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "media.waveform": {
+    "asset": "a1",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "models.fetch": {
+    "models": [
+      "silero-vad"
+    ]
+  },
+  "models.list": {},
+  "models.rm": {
+    "models": [
+      "silero-vad"
+    ]
+  },
+  "models.watch": {},
+  "ops.subscribe": {
+    "branch": "main",
+    "fromRev": 0,
+    "generation": {
+      "incarnation": "i",
+      "n": 0
+    },
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "patches.subscribe": {
+    "branch": "main",
+    "fromRev": 0,
+    "generation": {
+      "incarnation": "i",
+      "n": 0
+    },
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "plugin.command.run": {
+    "args": {},
+    "name": "plugin:@acme/tools/trim",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "plugin.commands": {},
+  "plugin.content.get": {
+    "id": "@acme/pack",
+    "kind": "captionStyle",
+    "name": "bold"
+  },
+  "plugin.disable": {
+    "id": "@acme/pack"
+  },
+  "plugin.discard": {
+    "planId": "p000000000000000000000000"
+  },
+  "plugin.enable": {
+    "id": "@acme/pack"
+  },
+  "plugin.info": {
+    "id": "@acme/pack"
+  },
+  "plugin.install": {
+    "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "planId": "p000000000000000000000000"
+  },
+  "plugin.list": {},
+  "plugin.plan": {
+    "id": "@acme/pack"
+  },
+  "plugin.remove": {
+    "id": "@acme/pack"
+  },
+  "plugin.search": {},
+  "plugin.suggest": {
+    "id": "@acme/pack",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "reason": "captions in the house style"
+  },
+  "project.acknowledgeRewind": {
+    "branch": "main",
+    "generation": 1,
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.acknowledgeSalvage": {
+    "copy": "x",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.close": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.compact": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.create": {
+    "dir": "/nowhere/never-created",
+    "name": "X",
+    "rate": "30"
+  },
+  "project.events": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.list": {},
+  "project.open": {
+    "dir": "/nowhere/never-opened"
+  },
+  "project.rebuild": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.recover": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.status": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.takeover": {
+    "confirm": false,
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "project.verify": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "registry.add": {
+    "cfg": {
+      "id": "team",
+      "path": "/nowhere/registry"
+    },
+    "root": {
+      "kind": "sha256",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "registry.forget": {
+    "rootSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "registry.list": {},
+  "registry.refresh": {},
+  "registry.remove": {
+    "id": "team"
+  },
+  "registry.status": {
+    "id": "team"
+  },
+  "review.close": {
+    "itemId": "01eeeeeeeeeeeeeeeeeeeeeeee",
+    "state": "dismissed"
+  },
+  "review.comment": {
+    "body": "ok",
+    "itemId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "review.decide": {
+    "decisions": [
+      {
+        "decision": "accept",
+        "txId": "t1"
+      }
+    ],
+    "expect": {
+      "plannedAt": 0,
+      "sourceSeq": 1,
+      "targetSeq": 1
+    },
+    "itemId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "review.get": {
+    "itemId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "review.list": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "review.merge": {
+    "expect": {
+      "plannedAt": 0,
+      "sourceSeq": 1,
+      "targetSeq": 1
+    },
+    "idemKey": "k",
+    "itemId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "review.policy": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "requireReview": true
+  },
+  "review.policy.get": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "review.refresh": {
+    "itemId": "01eeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "review.request": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": "try",
+    "title": "Try"
+  },
+  "review.watch": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "server.hello": {},
+  "server.status": {},
+  "server.stop": {},
+  "settings.write": {
+    "path": "server.origins",
+    "value": []
+  },
+  "snapshot.get": {
+    "branch": "main",
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "training.closedTargets.get": {},
+  "training.closedTargets.set": {
+    "state": "pendingCounsel"
+  },
+  "tx.commit": {
+    "generation": {
+      "incarnation": "i",
+      "n": 0
+    },
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "tx": {}
+  },
+  "tx.get": {
+    "projectId": "01aaaaaaaaaaaaaaaaaaaaaaaa",
+    "txId": "01bbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}
