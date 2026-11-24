@@ -7,13 +7,14 @@ exporting `rpcHandlers(ctx)`. Not `project` (tx.commit stays inline), not Step 6
 
 ## Status
 - auth: done (`auth/rpc.ts`).
-- server, history, media, diagnostics: open.
+- server: done (`server-rpc.ts`; RPC_TAGS/CAPABILITIES re-exported by handlers.ts).
+- history, media, diagnostics: open.
 
 ## Next step
-- Move `server.*` into `server-rpc.ts` (RPC_TAGS/CAPABILITIES move with it, re-exported by handlers.ts).
+- Move `branch.*`/`history.*` (contracts `rpc/history.ts`) into `history-rpc.ts`.
 
 ## Blockers/questions
 - none
 
 ## Last verification
-- auth: typecheck, regen, handlers.test.mjs, check-registries, pin/assembly/chain/protocol and auth suites pass.
+- server: typecheck, regen, pin/assembly/chain/protocol/server/tx-dry-run pass.

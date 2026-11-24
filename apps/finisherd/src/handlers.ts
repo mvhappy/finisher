@@ -1,7 +1,6 @@
 // `FinRpcs` handlers. Every failure reaches the client as `FinError { code, message, details, fix }`.
-import { FinRpcs, isDevice, isDryRunCommit, SERVER_FEATURES } from "@finisher/contracts";
+import { FinRpcs, isDevice, isDryRunCommit } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
-import { SERVER_VERSION } from "./config.ts";
 import { envMoved } from "./env/descriptor.ts";
 import { chainOf, withChain } from "./chain/chain.ts";
 import { byIdAnswer, createProject, openTarget } from "./project-list.ts";
@@ -26,16 +25,13 @@ import { askerOf } from "./plugins/rpc.ts";
 import { txToCommit } from "./plugins/host/commit-channel.ts";
 import type { CommittedTx } from "@finisher/core-types";
 import { assetProbe } from "./handlers-asset.ts";
-import { serverStatus, serverStop } from "./server-admin.ts";
 import { observingArchive, observingMerge } from "./reviews/conflicts.ts";
 import { principalKey } from "./reviews/workflow.ts";
 import { assembleHandlers, type HandlerCtx, handlersOf, makeHandlerCtx } from "./handler-ctx.ts";
 import { HANDLER_MODULES } from "./generated/handlers-index.ts";
 
-/** The RPC tags this server implements. */
-export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
-/** Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted. */
-export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS, ...SERVER_FEATURES].sort();
+/** The RPC tags this server implements, and those plus the features `server.hello` advertises (`server-rpc.ts`). */
+export { CAPABILITIES, RPC_TAGS } from "./server-rpc.ts";
 
 /** The audit's word for a purge selector (never the project id or the date). */
 const purgeReason = (selector: unknown): string =>
@@ -43,22 +39,8 @@ const purgeReason = (selector: unknown): string =>
 
 /** The handlers still written here, over one transport's context (#230 Task 6 moves them into feature modules). */
 export const inlineHandlers = (ctx: HandlerCtx) => {
-  const { registry, fonts, diagnostics, connections, handshake, engine, agents, reviews, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, hooks, plugins, agentRuntime } = ctx;
+  const { registry, fonts, diagnostics, connections, engine, agents, reviews, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, withCredential, auditAs, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, hooks, plugins, agentRuntime } = ctx;
   return handlersOf({
-    // Public: the handshake (5A Decisions 8 and 9).
-    "server.hello": (req, { client }) =>
-      guard(
-        "server.hello",
-        Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), ({ protocolVersion, ...proof }) => ({
-          protocolVersion,
-          serverVersion: SERVER_VERSION,
-          capabilities: CAPABILITIES,
-          ...proof,
-        })),
-      ),
-    // The server itself and the owner's audit log (5A Task 8, `server-admin.ts`).
-    "server.status": () => guard("server.status", serverStatus(admin)),
-    "server.stop": (_, options) => guard("server.stop", serverStop(admin, connections.link(options.client.id)?.afterReply)),
     // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
     "project.create": ({ dir, name, rate, idemKey }) =>
       guard("project.create", createProject(admin.control.serverData, { dir, name, rate, idemKey }, registry.create)), // without `dir`: in the server's project folder (#318)

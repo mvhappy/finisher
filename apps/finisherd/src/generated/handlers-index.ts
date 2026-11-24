@@ -19,6 +19,7 @@ import { rpcHandlers as m_plugins$host$command_rpc } from "../plugins/host/comma
 import { rpcHandlers as m_plugins$rpc } from "../plugins/rpc.ts";
 import { rpcHandlers as m_project_list_rpc } from "../project-list-rpc.ts";
 import { rpcHandlers as m_reviews$rpc } from "../reviews/rpc.ts";
+import { rpcHandlers as m_server_rpc } from "../server-rpc.ts";
 
 /** Every handler module, `[path, rpcHandlers]`, for `assembleHandlers` (`handler-ctx.ts`). */
 export const HANDLER_MODULES = [
@@ -41,4 +42,5 @@ export const HANDLER_MODULES = [
   ["plugins/rpc.ts", m_plugins$rpc],
   ["project-list-rpc.ts", m_project_list_rpc],
   ["reviews/rpc.ts", m_reviews$rpc],
+  ["server-rpc.ts", m_server_rpc],
 ] as const;
