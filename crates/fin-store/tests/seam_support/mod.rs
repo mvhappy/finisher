@@ -4,6 +4,8 @@
 //! its own seam (`OpenOptions::folder_for`).
 #![allow(dead_code)]
 
+pub mod mem_folder;
+
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;

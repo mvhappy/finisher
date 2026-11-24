@@ -14,6 +14,7 @@ use std::time::Duration;
 use fin_core::{CoreError, Rational};
 use fin_store::{CollectPolicy, OpenOptions, Store};
 use integration_support::*;
+use seam_support::mem_folder::MemFolder;
 use seam_support::{Failing, Recording};
 
 /// Every file under `dir`, by its path relative to it (`/`-separated), with its bytes.
@@ -315,6 +316,57 @@ fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
         "a cached scan reads nothing: {again:?}"
     );
     assert_eq!(again.iter().filter(|m| **m == "list").count(), 5);
+}
+
+/// A second implementation passes the suite `LocalFolder` passes (plan Step 5.6).
+#[test]
+fn mem_folder_passes_the_conformance_suite() {
+    fin_store::folder::conformance::conformance(|| Box::new(MemFolder::new(Path::new("mem"))));
+}
+
+/// The folder half of plan Task 8, run before the trait is declared built (Step 5.6): a
+/// creator and a follower share a project whose files are only in memory. The lease is not
+/// behind its own seam yet (Tasks 6–7): it keeps its files on disk at the store's path, which
+/// is all that path ever holds.
+#[test]
+fn two_stores_share_a_project_through_memory() {
+    let e = env();
+    // The lease's own directory, which `.finisher` on disk was made for until now.
+    fs::create_dir_all(e.dir.join(".finisher")).unwrap();
+    let mem = Arc::new(MemFolder::with_lease_at(&e.dir));
+    let mut a = create(&e, "a", with_folder(&e, mem.clone())).unwrap();
+    assert!(held_epoch(&a).is_some(), "a holds the lease");
+    for i in 0..2 {
+        let id = format!("t{i}");
+        commit(&mut a, &id, vec![asset(&format!("/m/{id}.mov"))]);
+        assert_eq!(e.flush(&mut a), 1);
+    }
+    // No database for b: it is rebuilt from the folder in memory, then b follows.
+    let mut b = Store::open_with(&e.data("b"), &e.dir, with_folder(&e, mem.clone())).unwrap();
+    assert_eq!(held_epoch(&b), None, "b follows");
+    assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
+    commit(&mut a, "t2", vec![asset("/m/t2.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    e.poll(&mut b);
+    assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
+    assert_eq!(
+        b.ops_since(fin_store::MAIN, 0).unwrap(),
+        a.ops_since(fin_store::MAIN, 0).unwrap()
+    );
+    assert!(b.verify().ok, "{:?}", b.verify());
+    let files = mem.files();
+    assert!(
+        files.contains_key("finisher.project.json"),
+        "{:?}",
+        files.keys()
+    );
+    let segs = files
+        .keys()
+        .filter(|k| k.starts_with(".finisher/segments/main/"))
+        .count();
+    assert_eq!(segs, 3, "{:?}", files.keys());
+    let on_disk: Vec<String> = walk(&e.dir).into_keys().collect();
+    assert!(on_disk.iter().all(|k| lease_file(k)), "{on_disk:?}");
 }
 
 /// A measurement, run by hand (`--ignored --nocapture`): what `LocalFolder`'s listings cost

@@ -7,10 +7,10 @@ Base: `home/sp4c-edit-breadth` b9d74eeb2. Do not merge; report back to lane E.
 ## Status
 - Task 3 (write side): done (commit below).
 - Task 4 (read side): done.
-- Task 5 (Store holds folder, specs, MemFolder proof): not started.
+- Task 5 (MemFolder proof, specs): done. Store.folder landed in Task 3.
 
 ## Next step
-- Task 5: MemFolder proof (Step 5.6), specs, plan built notes; then independent review.
+- Independent review of Tasks 3–5 (claudeAgent_claude_m), fix findings, report to lane E. Do not merge.
 
 ## Blockers/questions
 - none
