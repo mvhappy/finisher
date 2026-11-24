@@ -844,7 +844,7 @@ describe("confirming a change", () => {
     const h = chainHarness(principals, { projects: { isOpen: () => true, dirOf: () => "/p", resolveBranch: () => undefined } as never }, () => ({
       "agent.account.confirm": (p: unknown) => Effect.sync(() => (reached.push(p), { confirmed: true })),
     }));
-    expect(ruleOf("agent.account.confirm")).toMatchObject({ scopes: ["agent.admin"], kinds: ["console"] });
+    expect(ruleOf("agent.account.confirm")).toMatchObject({ scopes: ["agent.admin"], only: "consoleOnly" });
     for (const client of [2, 3]) {
       const e = errorOf(await h.call(client, "agent.account.confirm", { harness: "claudeCode", challenge: h.challenge(client) }));
       expect(e, String(client)).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "principalKind" } });
