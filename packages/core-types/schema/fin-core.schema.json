@@ -7426,7 +7426,8 @@
             "reason": {
               "type": "string"
             },
-            "retryAtMs": {
+            "retryAt": {
+              "description": "When the next fetch may start, ms since the Unix epoch (`retryAt`: the output\nconventions, #571).",
               "format": "int64",
               "type": "integer"
             },
@@ -7438,7 +7439,7 @@
           "required": [
             "state",
             "reason",
-            "retryAtMs"
+            "retryAt"
           ],
           "type": "object"
         }
@@ -22071,7 +22072,8 @@
           "type": "array"
         },
         "firstCommittedAt": {
-          "format": "int64",
+          "description": "Milliseconds since the Unix epoch (`fin`'s output conventions, #571).",
+          "format": "unix-ms",
           "type": "integer"
         },
         "forkGroup": {
@@ -22387,7 +22389,7 @@
           "type": "string"
         },
         "lastRefreshAt": {
-          "description": "Seconds since the epoch of the last successful refresh, `None` before the first.",
+          "description": "Milliseconds since the epoch of the last successful refresh, `None` before the first\n(`state.json` keeps seconds; converted here, the output conventions, #571).",
           "format": "int64",
           "type": "integer"
         },
@@ -23034,7 +23036,8 @@
           "type": "string"
         },
         "committedAt": {
-          "format": "int64",
+          "description": "Milliseconds since the Unix epoch (`fin`'s output conventions, #571).",
+          "format": "unix-ms",
           "type": "integer"
         },
         "kind": {
@@ -27962,7 +27965,7 @@
       "type": "object"
     },
     "Warning": {
-      "description": "A warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`.",
+      "description": "A warning in `fin`'s one warning shape `{code, message, details}` (#571), e.g.\n`REGISTRY_STALE {days, maxStaleDays, role}`.",
       "properties": {
         "code": {
           "type": "string"
@@ -27970,10 +27973,14 @@
         "details": {
           "additionalProperties": true,
           "type": "object"
+        },
+        "message": {
+          "type": "string"
         }
       },
       "required": [
         "code",
+        "message",
         "details"
       ],
       "type": "object"

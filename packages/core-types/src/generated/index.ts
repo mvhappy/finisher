@@ -2154,7 +2154,11 @@ export type FileState =
     }
   | {
       reason: string;
-      retryAtMs: number;
+      /**
+       * When the next fetch may start, ms since the Unix epoch (`retryAt`: the output
+       * conventions, #571).
+       */
+      retryAt: number;
       state: "failed";
     };
 /**
@@ -13024,6 +13028,9 @@ export interface VerifyReport {
 export interface RecoverGroup {
   branch: string;
   children: string[];
+  /**
+   * Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+   */
   firstCommittedAt: number;
   forkGroup?: string | null;
   forkHash?: string | null;
@@ -13099,7 +13106,8 @@ export interface RefreshReport {
   warnings: Warning[];
 }
 /**
- * A warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`.
+ * A warning in `fin`'s one warning shape `{code, message, details}` (#571), e.g.
+ * `REGISTRY_STALE {days, maxStaleDays, role}`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Warning".
@@ -13109,6 +13117,7 @@ export interface Warning {
   details: {
     [k: string]: unknown;
   };
+  message: string;
 }
 /**
  * `registry.list`'s answer.
@@ -13153,7 +13162,8 @@ export interface RegistryStatus {
    */
   kind: string;
   /**
-   * Seconds since the epoch of the last successful refresh, `None` before the first.
+   * Milliseconds since the epoch of the last successful refresh, `None` before the first
+   * (`state.json` keeps seconds; converted here, the output conventions, #571).
    */
   lastRefreshAt?: number;
   /**
@@ -13347,6 +13357,9 @@ export interface ReviewEntry {
   author: string;
   blame?: string;
   branch: string;
+  /**
+   * Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+   */
   committedAt: number;
   kind: RecordKind;
   opsCount: number;
