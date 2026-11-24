@@ -4,10 +4,10 @@
 // Directories, paths and projects resolve before authorisation (reach needs them). Branch
 // references resolve after it (`resolveWrites`): they need the project's engine, which an
 // unauthorised caller must not get opened, and only the policy stage reads them.
-import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { type FinError, isDevice, type Principal, type RpcRule, type RuleFacts, type Scope, WORKSPACE_DIR } from "@finisher/contracts";
+import { readBeneath } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import type { CataloguedFile } from "../library/reach.ts";
@@ -156,13 +156,13 @@ function workspaceLinkOut(deps: ChainProjects, projectId: string, sent: string, 
 
 /** The most of `finisher.project.json` read before authorisation. */
 export const PROJECT_FILE_MAX = 64 * 1024;
-/** Not following a symlink, not blocking on a FIFO (Windows has neither flag: 0). */
-const NO_FOLLOW = (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 /**
  * The project id `<dir>/finisher.project.json` names, if it can be read: a regular file (not a
  * symlink, FIFO or device), at most 64 KiB, read before any check, so it must not block or
- * flood (review of Task 5, M3).
+ * flood (review of Task 5, M3). Read through fin-node's `readBeneath` from `dir`'s real path, so
+ * a link at the file is refused on its open handle on every platform (#503: Windows has no
+ * `O_NOFOLLOW`, and a linked file could make a stale folder seem to name a project).
  */
 export async function projectIdIn(dir: string): Promise<string | undefined> {
   return (await projectFileIn(dir))?.id;
@@ -170,26 +170,15 @@ export async function projectIdIn(dir: string): Promise<string | undefined> {
 
 /** The id and name `<dir>/finisher.project.json` names, read as `projectIdIn` reads it (`project.list`, #318). */
 export async function projectFileIn(dir: string): Promise<{ id: string; name?: string } | undefined> {
-  let handle;
   try {
-    handle = await open(join(dir, "finisher.project.json"), constants.O_RDONLY | NO_FOLLOW);
-  } catch {
-    return undefined;
-  }
-  try {
-    const st = await handle.stat();
-    if (!st.isFile() || st.size > PROJECT_FILE_MAX) return undefined;
-    const buf = Buffer.alloc(PROJECT_FILE_MAX + 1);
-    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
-    if (bytesRead > PROJECT_FILE_MAX) return undefined;
-    const file = JSON.parse(buf.toString("utf8", 0, bytesRead)) as { id?: unknown; name?: unknown } | null;
+    const real = await realpath(dir);
+    const bytes = await readBeneath(real, join(real, "finisher.project.json"), PROJECT_FILE_MAX);
+    const file = JSON.parse(bytes.toString("utf8")) as { id?: unknown; name?: unknown } | null;
     const id = file?.id;
     if (typeof id !== "string" || id.length === 0) return undefined;
     return typeof file?.name === "string" ? { id, name: file.name } : { id };
   } catch {
     return undefined;
-  } finally {
-    await handle.close().catch(() => undefined);
   }
 }
 
