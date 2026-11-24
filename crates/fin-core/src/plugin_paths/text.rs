@@ -3,41 +3,59 @@
 //!
 //! 1. **Known roots** (home, temp, server data: [`Roots`]), exact. An occurrence of a root in
 //!    any spelling the server log scrub knows (`rootStripper` in finisherd's `plugins/scrub.ts`:
-//!    native, `/`-separated, Windows verbatim `\\?\`, JSON-escaped once and twice, `file:` URL,
-//!    case-folded on Windows) with its tail becomes the file name of the whole run. A root with
-//!    spaces matches whole; one that starts mid-word (`/x` in `a/x/b`) or ends inside a longer
-//!    name (`/Users/x` in `/Users/xavier`) does not.
-//! 2. **Shape scan** for paths under unknown roots, conservative: only a token at the start of
-//!    the text or after whitespace, a quote, an opening bracket, `=` or `,`, that is a POSIX
-//!    path of two or more parts, `~/…`, `C:\…` or `C:/…`, UNC `\\srv\share…`, a `file:` URL or
-//!    a relative run whose `..` escapes. `/cut`, `and/or`, `16:9` and web URLs are kept.
+//!    native, `/`-separated, Windows verbatim `\\?\`, JSON-escaped once and twice, `file:` URL)
+//!    or with its slashes JSON-escaped (`\/Users\/x`), case-folded on Windows and macOS, with its
+//!    tail becomes the file name of the whole run. A root with spaces matches whole; one that
+//!    starts mid-word (`/x` in `a/x/b`) or ends inside a longer name (`/Users/x` in
+//!    `/Users/xavier`) does not.
+//! 2. **Shape scan** ([`shape`]) for paths under unknown roots, conservative: only a token at the
+//!    start of the text or after whitespace, a quote, an opening bracket, `=`, `,`, `;`, `|` or
+//!    `&`, that is a POSIX path of two or more parts, `~/…`, `C:\…` or `C:/…`, one starting with
+//!    `\` of two or more parts (UNC `\\srv\share…`, `\Users\x`, JSON's `\/opt\/x`), a `file:`
+//!    URL or a relative run (no URL) whose `..` escapes. `/cut`, `and/or`, `16:9` and web URLs
+//!    are kept.
 //!
-//! A run ends at whitespace or a closing delimiter (quotes, a backtick, `)]}>`, `,;`), and short
-//! of a `\` that escapes a quote (`\"` in JSON text, a `\\` taken as a pair); trailing sentence
-//! punctuation (`.:!?`) and `\`s stay outside it. The name is [`redacted_path`]'s name rule
-//! (`super::file_name`), never holding a separator, so the output is idempotent and holds no
-//! known root outside a word.
+//! A run ends at whitespace or a closing delimiter (quotes, typographic ones too, a backtick,
+//! `)]}>`, `,;`), and short of a `\` that escapes a quote (`\"` in JSON text, a `\\` taken as a
+//! pair); trailing sentence punctuation (`.:!?`) and `\`s stay outside it. The name is
+//! [`redacted_path`]'s name rule (`super::file_name`), never holding a separator, so the output
+//! holds no known root outside a word and redacting twice is redacting once (but for a name that
+//! itself holds a token, `/opt/a(file:b`).
+//!
+//! Both passes are linear in the text (a payload is redacted on finisherd's main thread before
+//! its size cap is checked): a run is judged once, whatever number of tokens start inside it.
 //!
 //! [`redacted_path`]: super::redacted_path
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::{escapes, file_name};
+use super::file_name;
+
+mod shape;
+#[cfg(test)]
+mod tests;
 
 /// The host folders whose every spelling [`redact_text`] takes out of a text.
 #[derive(Clone, Debug, Default)]
 pub struct Roots {
     /// Each root's spellings, longest first.
     forms: Vec<String>,
-    /// Matched case-insensitively (Windows).
+    /// Matched case-insensitively (Windows, macOS).
     fold: bool,
+    /// The spellings (indices into `forms`, longest first) by their first two bytes,
+    /// ASCII-lowercased when folding ([`pair`]).
+    by_pair: BTreeMap<usize, Vec<usize>>,
+    /// A bit per pair in `by_pair`, so most places are refused before any lookup.
+    pairs: Vec<u64>,
 }
 
 impl Roots {
-    /// `roots` (absolute folders; others are skipped), case-folded on Windows only.
+    /// `roots` (absolute folders; others are skipped), case-folded where the default file
+    /// system is case-insensitive (Windows, macOS).
     pub fn new<S: AsRef<str>>(roots: impl IntoIterator<Item = S>) -> Self {
-        Self::with_case_folding(roots, cfg!(windows))
+        Self::with_case_folding(roots, cfg!(any(windows, target_os = "macos")))
     }
 
     /// `roots`, matched case-insensitively when `fold`.
@@ -56,8 +74,47 @@ impl Roots {
         forms.retain(|f| f.len() >= 2);
         forms.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         forms.dedup();
-        Self { forms, fold }
+        let mut by_pair = BTreeMap::<usize, Vec<usize>>::new();
+        let mut pairs = vec![0u64; 1024];
+        for (k, f) in forms.iter().enumerate() {
+            let (b0, b1) = (f.as_bytes()[0], f.as_bytes()[1]);
+            // Every spelling starts with `/`, `\` or an ASCII letter; a folded non-ASCII
+            // letter after it may be spelled with other bytes, so it takes any second byte.
+            let seconds = if fold && !b1.is_ascii() {
+                0..=255
+            } else {
+                b1..=b1
+            };
+            for b1 in seconds {
+                let bit = pair(b0, b1, fold);
+                by_pair.entry(bit).or_default().push(k);
+                pairs[bit / 64] |= 1 << (bit % 64);
+            }
+        }
+        Self {
+            forms,
+            fold,
+            by_pair,
+            pairs,
+        }
     }
+
+    /// The spellings that may start at the head of `rest`, longest first.
+    fn starting(&self, rest: &[u8]) -> impl Iterator<Item = &str> {
+        let bit = pair(rest[0], rest.get(1).copied().unwrap_or(0), self.fold);
+        let some = self
+            .pairs
+            .get(bit / 64)
+            .is_some_and(|w| w & (1 << (bit % 64)) != 0);
+        let ks = if some { self.by_pair.get(&bit) } else { None };
+        ks.into_iter().flatten().map(|&k| self.forms[k].as_str())
+    }
+}
+
+/// The key of a spelling's first two bytes, ASCII-lowercased when `fold`.
+fn pair(b0: u8, b1: u8, fold: bool) -> usize {
+    let key = |b: u8| usize::from(if fold { b.to_ascii_lowercase() } else { b });
+    key(b0) << 8 | key(b1)
 }
 
 /// `C:` alone: a drive, no folder.
@@ -81,8 +138,12 @@ fn spellings(r: &str) -> Vec<String> {
         out.push(w);
     }
     let sep = if slash.starts_with('/') { "" } else { "/" };
-    out.push(format!("file://{sep}{slash}"));
-    out.push(file_url(r));
+    let urls = [format!("file://{sep}{slash}"), file_url(r)];
+    // JSON may escape a `/` as `\/`.
+    let json = |t: &str| t.replace('/', r"\/");
+    out.extend(urls.iter().map(|u| json(u)));
+    out.push(json(&slash));
+    out.extend(urls);
     out.push(slash);
     out
 }
@@ -115,7 +176,7 @@ fn file_url(r: &str) -> String {
 /// path was found.
 pub fn redact_text<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
     let known = strip_roots(text, roots);
-    match shape_scan(&known) {
+    match shape::shape_scan(&known) {
         Cow::Owned(s) => Cow::Owned(s),
         Cow::Borrowed(_) => known,
     }
@@ -123,7 +184,35 @@ pub fn redact_text<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
 
 /// Characters a run never crosses: closing delimiters.
 fn closes(c: char) -> bool {
-    matches!(c, '"' | '\'' | '`' | ')' | ']' | '}' | '>' | ',' | ';')
+    matches!(
+        c,
+        '"' | '\''
+            | '`'
+            | ')'
+            | ']'
+            | '}'
+            | '>'
+            | ','
+            | ';'
+            | '“'
+            | '”'
+            | '‘'
+            | '’'
+            | '«'
+            | '»'
+            | '「'
+            | '」'
+    )
+}
+
+/// Characters after which the shape scan reads a token.
+fn opens(c: char) -> bool {
+    c.is_whitespace() || (closes(c) && !matches!(c, ')' | ']' | '}' | '>')) || opens_in_run(c)
+}
+
+/// The openers a run may hold (they close nothing), so a token may start inside a run.
+fn opens_in_run(c: char) -> bool {
+    matches!(c, '(' | '[' | '{' | '<' | '=' | '|' | '&')
 }
 
 /// The end of the run starting at `from`: whitespace, a closing delimiter or a `\` escaping a
@@ -147,6 +236,11 @@ fn run_end(text: &str, from: usize) -> usize {
     text.len()
 }
 
+/// Trailing sentence punctuation and `\`s, which stay outside a run.
+fn trailing(b: u8) -> bool {
+    matches!(b, b'\\' | b':' | b'!' | b'?' | b'.')
+}
+
 /// `run` without its trailing sentence punctuation and `\`s (a `..` segment's dots are kept),
 /// never shorter than `min` bytes.
 fn trim_run(run: &str, min: usize) -> &str {
@@ -155,8 +249,8 @@ fn trim_run(run: &str, min: usize) -> &str {
         let r = &run[..end];
         let dots = r == ".." || r.ends_with("/..") || r.ends_with("\\..");
         match r.as_bytes()[end - 1] {
-            b'\\' | b':' | b'!' | b'?' => end -= 1,
-            b'.' if !dots => end -= 1,
+            b'.' if dots => break,
+            b if trailing(b) => end -= 1,
             _ => break,
         }
     }
@@ -173,14 +267,56 @@ fn prefix_len(hay: &str, form: &str, fold: bool) -> Option<usize> {
     if !fold {
         return hay.starts_with(form).then_some(form.len());
     }
+    // ASCII against ASCII compares bytes, a mismatch ending it early; else chars, folded.
+    let (hb, fb) = (hay.as_bytes(), form.as_bytes());
+    let ascii = (0..fb.len()).try_for_each(|k| match hb.get(k) {
+        None => Err(true),
+        Some(&c) if c.is_ascii() && fb[k].is_ascii() => match c.eq_ignore_ascii_case(&fb[k]) {
+            true => Ok(()),
+            false => Err(true),
+        },
+        Some(_) => Err(false),
+    });
+    match ascii {
+        Ok(()) => return Some(form.len()),
+        Err(true) => return None,
+        Err(false) => {}
+    }
     let mut h = hay.char_indices();
     for f in form.chars() {
         let (_, c) = h.next()?;
-        if c != f && !c.to_lowercase().eq(f.to_lowercase()) {
+        let same = if c.is_ascii() && f.is_ascii() {
+            c.eq_ignore_ascii_case(&f)
+        } else {
+            c == f || c.to_lowercase().eq(f.to_lowercase())
+        };
+        if !same {
             return None;
         }
     }
     Some(h.next().map_or(hay.len(), |(i, _)| i))
+}
+
+/// The length of the run a root spelling `n` bytes long starts at the head of `rest`, when the
+/// run goes on below the root (or is the root alone), never into a longer name. A refused
+/// occurrence costs only the punctuation after it, so no run is rescanned (B1).
+fn root_run(rest: &str, n: usize) -> Option<usize> {
+    let b = rest.as_bytes();
+    let to = match b.get(n) {
+        None | Some(b'/' | b'\\') => rest.len(),
+        // Otherwise only a run trimmed back to the root itself is taken: what follows the root
+        // to the run's end must all be trailing punctuation.
+        Some(_) => {
+            let m = n + b[n..].iter().take_while(|&&c| trailing(c)).count();
+            let to = rest[m..].chars().next().map_or(m, |c| m + c.len_utf8());
+            if to < rest.len() && run_end(&rest[..to], n) == to {
+                return None;
+            }
+            to
+        }
+    };
+    let run = trim_run(&rest[..run_end(&rest[..to], n).max(n)], n);
+    matches!(run.as_bytes().get(n), None | Some(b'/' | b'\\')).then_some(run.len())
 }
 
 /// Pass 1: each known root's spelling, with its tail, as its file name.
@@ -191,17 +327,16 @@ fn strip_roots<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
     let mut out = String::new();
     let mut copied = 0;
     let mut i = 0;
-    let mut prev: Option<char> = None;
     while i < text.len() {
         let rest = &text[i..];
-        let found = if prev.is_some_and(joins) {
+        let mut forms = roots.starting(rest.as_bytes()).peekable();
+        // Only where a spelling may start is one tried, and the char before read.
+        let found = if forms.peek().is_none() || text[..i].chars().next_back().is_some_and(joins) {
             None
         } else {
-            roots.forms.iter().find_map(|form| {
+            forms.find_map(|form| {
                 let n = prefix_len(rest, form, roots.fold)?;
-                let run = trim_run(&rest[..run_end(rest, n).max(n)], n);
-                // The tail goes on below the root, never on into a longer name.
-                matches!(run.as_bytes().get(n), None | Some(b'/' | b'\\')).then_some(run.len())
+                root_run(rest, n)
             })
         };
         if let Some(len) = found {
@@ -209,68 +344,12 @@ fn strip_roots<'a>(text: &'a str, roots: &Roots) -> Cow<'a, str> {
             out.push_str(file_name(&rest[..len]));
             i += len;
             copied = i;
-            prev = text[..i].chars().next_back();
             continue;
         }
-        let c = rest.chars().next().unwrap_or_default();
-        prev = Some(c);
-        i += c.len_utf8();
-    }
-    if copied == 0 {
-        return Cow::Borrowed(text);
-    }
-    out.push_str(&text[copied..]);
-    Cow::Owned(out)
-}
-
-/// Characters after which the shape scan reads a token.
-fn opens(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '(' | '[' | '{' | '<' | '=' | ',')
-}
-
-/// Whether `tok` has the shape of a path outside the project (see the module docs).
-fn path_shaped(tok: &str) -> bool {
-    let b = tok.as_bytes();
-    let parts = |t: &str, seps: &[char]| t.split(seps).filter(|s| !s.is_empty()).count();
-    match b {
-        [b'~', b'/' | b'\\', ..] => true,
-        [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic() => true,
-        [b'\\', b'\\', ..] => parts(tok, &['\\', '/']) >= 2,
-        [b'/', ..] => parts(tok, &['/']) >= 2,
-        _ if tok
-            .get(..5)
-            .is_some_and(|s| s.eq_ignore_ascii_case("file:")) =>
-        {
-            true
+        i += 1;
+        while !text.is_char_boundary(i) {
+            i += 1;
         }
-        _ => tok.contains(['/', '\\']) && escapes(tok),
-    }
-}
-
-/// Pass 2: each path-shaped token as its file name; a token whose name is empty is kept.
-fn shape_scan(text: &str) -> Cow<'_, str> {
-    let mut out = String::new();
-    let mut copied = 0;
-    let mut i = 0;
-    let mut at_start = true;
-    while i < text.len() {
-        if at_start {
-            let tok = trim_run(&text[i..run_end(text, i)], 0);
-            if path_shaped(tok) {
-                let name = file_name(tok);
-                if !name.is_empty() {
-                    out.push_str(&text[copied..i]);
-                    out.push_str(name);
-                    i += tok.len();
-                    copied = i;
-                    at_start = false;
-                    continue;
-                }
-            }
-        }
-        let c = text[i..].chars().next().unwrap_or_default();
-        at_start = opens(c);
-        i += c.len_utf8();
     }
     if copied == 0 {
         return Cow::Borrowed(text);

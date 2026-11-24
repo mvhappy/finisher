@@ -59,6 +59,10 @@ const ROWS: &[(&str, &str)] = &[
     ),
     ("load file:///C:/Users/Jo%20Doe/a.mov", "load a.mov"),
     ("<file:///Users/x/a.mov>", "<a.mov>"),
+    // JSON-escaped slashes (`\/`), a known root's and an unknown one's.
+    (r"see \/Users\/x\/a.mov", "see a.mov"),
+    (r#"{"p":"\/Users\/x\/a.mov"}"#, r#"{"p":"a.mov"}"#),
+    (r#"{"p":"\/opt\/media\/a.mov"}"#, r#"{"p":"a.mov"}"#),
     // Trailing sentence punctuation stays outside; closing delimiters end the path.
     ("saved to /Users/x/out.mp4.", "saved to out.mp4."),
     ("is it /Users/x/a.mov?", "is it a.mov?"),
@@ -82,6 +86,26 @@ const ROWS: &[(&str, &str)] = &[
     ("see ../../secret/a.mov", "see a.mov"),
     ("load file:///tmp/z.mov", "load z.mov"),
     ("f(/opt/a/b.mov)", "f(b.mov)"),
+    // Typographic and other quotes open and close a token.
+    ("see “/opt/media/secret/a.mov”", "see “a.mov”"),
+    (
+        "see ‘/opt/media/a.mov’ and «/opt/m/b.mov»",
+        "see ‘a.mov’ and «b.mov»",
+    ),
+    ("見る「/opt/media/a.mov」", "見る「a.mov」"),
+    // A single leading `\` with two or more segments; `;`, `|` and `&` open a token.
+    (r"see \Users\x\a.mov", "see a.mov"),
+    (r"see \??\D:\x\a.mov", "see a.mov"),
+    ("a.mov;/opt/media/b.mov", "a.mov;b.mov"),
+    (
+        "x|/opt/media/a.mov && y&/opt/media/b.mov",
+        "x|a.mov && y&b.mov",
+    ),
+    // A path inside a URL's query.
+    (
+        "see https://example.org/p?f=/opt/x/a.mov now",
+        "see https://example.org/p?f=a.mov now",
+    ),
     // Prose and web URLs are kept.
     ("use /cut and/or 16:9 now", "use /cut and/or 16:9 now"),
     (
@@ -118,7 +142,8 @@ fn no_known_root_is_left() {
         let out = redact_text(text, &roots);
         for r in ROOTS {
             let slash = r.replace('\\', "/");
-            for form in [r.to_owned(), slash, r.replace('\\', r"\\")] {
+            let json_slash = slash.replace('/', r"\/");
+            for form in [r.to_owned(), slash, json_slash, r.replace('\\', r"\\")] {
                 assert!(!out.contains(&form), "{text} -> {out} holds {form}");
             }
         }
@@ -186,4 +211,77 @@ fn hook_payload_strings_get_the_whole_string_rule_then_the_text_rule() {
             "n": 1,
         })
     );
+}
+
+#[test]
+fn known_roots_fold_case_where_the_file_system_does() {
+    let roots = Roots::new(["/Users/My Name"]);
+    let out = redact_text("see /users/my name/a.mov", &roots);
+    if cfg!(any(windows, target_os = "macos")) {
+        assert_eq!(out, "see a.mov");
+    } else {
+        // Only the shape scan sees it, and stops at the space.
+        assert_eq!(out, "see my name/a.mov");
+    }
+}
+
+/// B1: both passes are linear. Each adversarial text (384 KiB) is redacted well under the bound
+/// (about 5 ms in a release build, 30-150 ms in a debug one; retried on a loaded host). Before
+/// the fix the shape scan took about 4.4 s on 64 KiB of `(` in a release build, so about 160 s
+/// on these.
+#[test]
+fn adversarial_texts_redact_in_linear_time() {
+    const BYTES: usize = 384 * 1024;
+    const BOUND: std::time::Duration =
+        std::time::Duration::from_millis(if cfg!(debug_assertions) { 3_000 } else { 500 });
+    let roots = Roots::with_case_folding(ROOTS, false);
+    let folded = Roots::with_case_folding(ROOTS, true);
+    let units = [
+        // The shape scan: openers that never end a run.
+        "(",
+        "{",
+        "=",
+        "<",
+        "[",
+        "|",
+        "(/",
+        "(\\/",
+        "(./",
+        "(a/..",
+        "(file:",
+        "(file://a:(",
+        "(C:/a:(",
+        "(~/",
+        "(\\",
+        "(http://x/../..",
+        // The roots pass: a root whose tail check fails, each spelling.
+        "(/Users/xx",
+        "(/Users/x.",
+        "(/Users/x.!",
+        "(\\/Users\\/xx",
+        "(file:///Users/xx",
+        "(C:\\Users\\Jo Doex",
+        "(\\\\srv\\share\\mediax",
+    ];
+    for unit in units {
+        let text = unit.repeat(BYTES / unit.len());
+        for r in [&roots, &folded] {
+            let mut took = std::time::Duration::MAX;
+            // Retried on a slow run only (a loaded host).
+            for _ in 0..3 {
+                if took < BOUND {
+                    break;
+                }
+                let start = std::time::Instant::now();
+                let out = redact_text(&text, r);
+                took = took.min(start.elapsed());
+                assert!(out.len() <= text.len());
+            }
+            assert!(
+                took < BOUND,
+                "{unit:?} x {}: {took:?}",
+                text.len() / unit.len()
+            );
+        }
+    }
 }
