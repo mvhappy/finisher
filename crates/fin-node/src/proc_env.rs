@@ -24,6 +24,10 @@
 //!
 //! napi-free: `tests/proc_env.rs` includes it by path; `lib.rs` binds it.
 
+// Elsewhere only the parser's tests and the macOS reads use these (the napi stubs answer
+// "unsupported"), so they are dead code there.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 /// What `KERN_PROCARGS2` holds for one process (module docs), as bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcArgs {
