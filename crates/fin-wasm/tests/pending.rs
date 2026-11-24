@@ -1084,6 +1084,33 @@ fn pending_path_ref_misplaced_refused() {
 }
 
 #[test]
+fn pending_path_ref_param_checked() {
+    let s = server();
+    let mut sess = session(&s);
+    let c1 = s.id("c1");
+    sess.propose(&proposal("p1", &[blur(&c1, "$f")])).unwrap();
+    let code = |sess: &mut Session, param: &str| {
+        let set = set_param(&c1, path_ref("p1", "$f", param), 5.0);
+        let e = sess.propose(&proposal("p2", &[set])).unwrap_err();
+        assert_eq!(states(sess), json!([["p1", "queued"]]));
+        e.code
+    };
+    // The reserved mark inside `param` never reaches a stored op.
+    assert_eq!(code(&mut sess, "radius\u{1}pending\u{1}0"), "INVALID_FORMAT");
+    // `param` cannot move the effect segment: a dot, an empty or unknown name.
+    for param in ["radius.x", "", "nope"] {
+        assert_eq!(code(&mut sess, param), "PARAM_UNKNOWN", "{param:?}");
+    }
+    // Two path refs in one proposal both resolve.
+    let two = [
+        set_param(&c1, path_ref("p1", "$f", "radius"), 5.0),
+        set_key(&c1, path_ref("p1", "$f", "radius"), 1, 7.0),
+    ];
+    sess.propose(&proposal("p2", &two)).unwrap();
+    assert_eq!(states(&sess), json!([["p1", "queued"], ["p2", "queued"]]));
+}
+
+#[test]
 fn bare_speculative_effect_id_in_key_path_refused() {
     let s = server();
     let mut sess = session(&s);
