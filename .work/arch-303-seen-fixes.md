@@ -1,24 +1,26 @@
 # arch-303-seen-fixes
 
 ## Goal
-Review fixes for the seen-rev judgment (#303 Task 2): `rebase/{seen,seen_entity,seen_pos,seen_end}.rs`.
+The seen-rev judgment (#303 Task 2) as a state judgment: `rebase::Judge`
+(`seen_judge.rs`, `seen_reads.rs`), the diff judgment deleted.
 
 ## Status
-- Done, tested: unseen start trim vs effect keyframe offsets (read as sent, before
-  canonicalization); a restore no longer erases an earlier removal (`REMOVED`); `effect.add`
-  and a split are no anchor move; `since` holds the causing entries; deleted address at the
-  same time is `MOVED_SINCE_SEEN`; a trim that grew the last item is no append; mixed
-  ripple/overwrite appends pass (#582's mixed-append half); `seen_entity_conflicts` for a
-  failed fresh apply; `Window::mode` (explicit apply mode, `None` infers); `remap_conflict`
-  shifts narrowed to the tracks of the items an op names.
+- Judgment done in fin-core; store wiring (Task 3) open.
+- #582 closable once this lands (`mixed_appends_in_one_record_pass`).
 
-## Next step
-- Task 3 (store): pass `Window::mode` with the mode it applied in; call
-  `seen_entity_conflicts(tx, k, window)` when the fresh apply of op `k` fails.
+## Next step (Task 3, store)
+- Build the window's frames from the head down with each record's stored `inverse` (as
+  `rebase::rewind` does) and call `Judge::step` per record; an inverse that fails to apply is
+  `CONFLICT {reason: SEEN_TOO_OLD}`.
+- Pass `Window::mode` with the mode the store applied the tx in.
+- Fresh apply of op `k` failed: `Judge::failed_op(tx, k, window)`, else the apply error.
+- Benchmark (release, `tests/seen_rev_bench.rs`, ignored): 4096 records, 2000 items on 20
+  tracks: 2.04 s (rewind 1.84 s, of which project clones `apply.rs:174` 1.16 s; judge steps
+  0.20 s). The clone dominates; not optimised yet.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- `cargo test -p fin-core`, clippy `--all-targets -D warnings`, `cargo fmt --check`,
-  `node scripts/check-file-size.mjs`: green.
+- `cargo test -p fin-core` (1190 passed), clippy `--all-targets -D warnings`, `cargo fmt
+  --check`, `node scripts/check-file-size.mjs`: green; seen props at 40000 cases: green.
