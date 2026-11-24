@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod cases;
+mod reads;
 
 use crate::common::gen4c::{G, World};
 use crate::seen_support::*;
@@ -79,12 +80,12 @@ pub fn placed(op: &Op) -> Option<(String, Rational)> {
     }
 }
 
-/// `t` with each place it names on a track (an insert's or move's) read back through the
-/// shifts of records `rs` there, the latest first: where it lands below them, so that his
+/// `t` with each place it names on a track (an insert's or move's) read back through
+/// `shifts` (bob's records', in order) there, the latest first: where it lands below them, so that his
 /// ripples, replayed after it, carry it where it is in the base (#635). The judge reads ours'
 /// position back through his shifts the same way, so an exact check, not an excuse for any
 /// difference on that track.
-pub fn unshifted(t: &fin_core::Tx, rs: &[&fin_core::CommittedTx]) -> fin_core::Tx {
+pub fn unshifted(t: &fin_core::Tx, shifts: &[Vec<fin_core::Shift>]) -> fin_core::Tx {
     use fin_core::rebase::{Assoc, StepMap};
     let mut t = t.clone();
     for op in &mut t.ops {
@@ -93,19 +94,20 @@ pub fn unshifted(t: &fin_core::Tx, rs: &[&fin_core::CommittedTx]) -> fin_core::T
             Op::ItemMove(m) => (&m.track, &mut m.at),
             _ => continue,
         };
-        for c in rs.iter().rev() {
-            for s in c.diff.shifts.iter().rev().filter(|s| s.track == *track) {
-                let inverse = fin_core::Shift {
-                    track: s.track.clone(),
-                    from: s.from.checked_add(s.by).unwrap(),
-                    by: s.by.checked_neg().unwrap(),
-                    op: s.op,
-                };
-                *at = StepMap::from_shifts(vec![inverse])
-                    .map(track, *at, Assoc::After)
-                    .unwrap()
-                    .pos;
+        for s in shifts.iter().rev().flat_map(|c| c.iter().rev()) {
+            if s.track != *track {
+                continue;
             }
+            let inverse = fin_core::Shift {
+                track: s.track.clone(),
+                from: s.from.checked_add(s.by).unwrap(),
+                by: s.by.checked_neg().unwrap(),
+                op: s.op,
+            };
+            *at = StepMap::from_shifts(vec![inverse])
+                .map(track, *at, Assoc::After)
+                .unwrap()
+                .pos;
         }
     }
     t
@@ -245,11 +247,62 @@ pub fn strip(p: &Project, ids: &[String]) -> Project {
     p
 }
 
-/// Record `c`, as stored, replayed on `p` (`apply_committed`: its intent and bindings).
-pub fn replay(p: &Project, c: &fin_core::CommittedTx) -> Option<Project> {
-    fin_core::apply_committed(p, &c.tx, &c.bindings)
+/// Record `c`, as stored, replayed on `p` (`apply_committed`: its intent and bindings), its
+/// put-backs of the items `as_was` names ([`put_back_as_was`]) taking each item as `p` holds
+/// it: replayed after ours, his snapshot would put back what ours changed on the item, which in
+/// the real order comes after it (#608). The pair itself stays (removing an item can dissolve
+/// its neighbours' link group, which his put-back rebuilds), and what his other ops and
+/// records did to the item is compared (#635).
+pub fn replay(p: &Project, c: &fin_core::CommittedTx, as_was: &[String]) -> Option<Project> {
+    let mut tx = c.tx.clone();
+    for op in &mut tx.ops {
+        if let Op::ItemRestore(r) = op
+            && as_was.contains(&r.item.id)
+            && let Some(now) = item_in(p, &r.item.id)
+        {
+            r.item = now;
+        }
+    }
+    fin_core::apply_committed(p, &tx, &c.bindings)
         .ok()
         .map(|a| a.project)
+}
+
+/// Item `id` in `p`.
+fn item_in(p: &Project, id: &str) -> Option<fin_core::Item> {
+    p.timelines
+        .iter()
+        .flat_map(|tl| &tl.tracks)
+        .flat_map(|t| &t.items)
+        .find(|i| i.id == id)
+        .cloned()
+}
+
+/// The state at `seen` with alice's records `mine` replayed on it, and the shifts of bob's
+/// records `theirs` replayed after them, when the two commute: hers then his give the base.
+/// `None` when she has no such record or they do not commute.
+fn hoisted(
+    log: &Log,
+    (seen, base): (usize, usize),
+    mine: &[usize],
+    theirs: &[usize],
+) -> Option<(Project, Vec<Vec<fin_core::Shift>>)> {
+    if mine.is_empty() || theirs.is_empty() {
+        return None;
+    }
+    let mut p = log.states[seen].clone();
+    for &r in mine {
+        let c = &log.records[r];
+        p = fin_core::apply_committed(&p, &c.tx, &c.bindings).ok()?.project;
+    }
+    let (start, mut shifts) = (p.clone(), Vec::new());
+    for &r in theirs {
+        let c = &log.records[r];
+        let a = fin_core::apply_committed(&p, &c.tx, &c.bindings).ok()?;
+        shifts.push(a.diff.shifts);
+        p = a.project;
+    }
+    (p == log.states[base]).then_some((start, shifts))
 }
 
 /// One case: the history, a window `(seen, head]` with the write planned at `base` (alice's
@@ -267,9 +320,18 @@ pub fn commutes(
     (seen, base): (usize, usize),
     ours: &[G],
 ) -> Result<Case, TestCaseError> {
-    let (frame, head) = (&log.states[base], log.head());
+    let frame = &log.states[base];
     let mut world = World::new(frame, MemIds::after(frame), true);
-    let ops = world.run(ours);
+    commutes_ops(log, (seen, base), world.run(ours))
+}
+
+/// [`commutes`] for alice's `ops`, as planned at `base`.
+pub fn commutes_ops(
+    log: &Log,
+    (seen, base): (usize, usize),
+    ops: Vec<Op>,
+) -> Result<Case, TestCaseError> {
+    let (frame, head) = (&log.states[base], log.head());
     if ops.is_empty() {
         return Ok(Case::Skipped);
     }
@@ -309,7 +371,9 @@ pub fn commutes(
     };
     // Which records of `(from, base]` to replay: bob's, but none that left the state as it
     // was; alice's runs that did are transparent, any other record of hers moves `from` up.
+    // `mine`: those other records of hers; `all`: bob's since `seen`.
     let (mut from, mut replayed) = (seen, Vec::new());
+    let (mut mine, mut all) = (Vec::new(), Vec::new());
     let mut i = seen;
     while i < base {
         let c = &log.records[i];
@@ -321,6 +385,7 @@ pub fn commutes(
             match (i..=j).rev().find(|&k| log.states[i] == log.states[k + 1]) {
                 Some(k) => i = k + 1,
                 None => {
+                    mine.extend(i..=j);
                     from = j + 1;
                     replayed.clear();
                     i = j + 1;
@@ -330,16 +395,32 @@ pub fn commutes(
         }
         if log.states[i] != log.states[i + 1] {
             replayed.push(i);
+            all.push(i);
         }
         i += 1;
     }
+    // Her records moved first, below bob's, when they commute with his: then his records
+    // below hers are judged too (the judge reads ours' places back through her shifts,
+    // `seen_pos::follow`), with ours applied right above hers (#635).
+    let (start, shifts) = match hoisted(log, (seen, base), &mine, &all) {
+        Some((start, shifts)) => {
+            replayed = all;
+            (start, shifts)
+        }
+        None => {
+            let shifts = replayed
+                .iter()
+                .map(|&r| log.records[r].diff.shifts.clone())
+                .collect();
+            (log.states[from].clone(), shifts)
+        }
+    };
     if replayed.is_empty() {
         return Ok(Case::Skipped);
     }
     let right = apply_at(frame, &sent);
     // Ours where its author placed it, read back below bob's ripples.
-    let theirs: Vec<_> = replayed.iter().map(|&r| &log.records[r]).collect();
-    let mut left = apply_at(&log.states[from], &unshifted(&sent, &theirs));
+    let mut left = apply_at(&start, &unshifted(&sent, &shifts));
     // Ours applies only after bob's records (his removal of a style let our unpin of its
     // font run): his records enabled it, and it overwrites nothing of his. Not when one of
     // them made an entity ours names: ours would then write what another author created.
@@ -357,7 +438,10 @@ pub fn commutes(
         return Ok(Case::Enabled);
     }
     for &r in &replayed {
-        let next = left.as_ref().and_then(|p| replay(p, &log.records[r]));
+        let as_was = put_back_as_was(log, r);
+        let next = left
+            .as_ref()
+            .and_then(|p| replay(p, &log.records[r], &as_was));
         // A record of bob's that no longer runs after ours, though it changed nothing ours
         // writes (its footprint): it depended on what ours takes away (a copy of a style ours
         // removes, an item bob took off a track ours removes). Nothing of his is lost.
@@ -370,17 +454,13 @@ pub fn commutes(
     if left == right {
         return Ok(Case::Checked);
     }
-    // Bob's new entities, none on a track ours is on: a copy he made elsewhere. And the
-    // items a record of his put back whole as they were (a remove and restore in one record):
-    // replayed after ours, his snapshot overwrites what ours did to them, which in the real
-    // order comes after it.
+    // Bob's new entities, none on a track ours is on: a copy he made elsewhere.
     let made: Vec<String> = replayed
         .iter()
         .flat_map(|&r| &log.records[r].diff.changes)
         .filter(|ch| ch.change == fin_core::ChangeKind::Added)
         .filter(|ch| !ch.track.as_ref().is_some_and(|t| names.tracks.contains(t)))
         .map(|ch| ch.id.clone())
-        .chain(replayed.iter().flat_map(|&r| put_back_as_was(log, r)))
         .collect();
     if left.as_ref().map(|p| strip(p, &made)) == right.as_ref().map(|p| strip(p, &made)) {
         return Ok(Case::Copied);
@@ -399,7 +479,7 @@ pub fn commutes(
     // Ours and bob's records appended tracks or timelines: a default name counts the list
     // it joined, so the new ones' names depend on the order. `joined`: every track and
     // timeline new since `from`, bob's and ours.
-    let old = &log.states[from];
+    let old = &start;
     let joined: Vec<String> = right
         .iter()
         .flat_map(|p| {

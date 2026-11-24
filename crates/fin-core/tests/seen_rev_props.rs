@@ -194,6 +194,54 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
     Ok(t.into_inner())
 }
 
+/// Placing edits on few items of the clip tracks (`t1`, `t2`, `t4`): ripples, lifts, trims,
+/// overwrites and linked moves, so that bob's records and ours meet one place (#635).
+fn g_place() -> impl Strategy<Value = G> {
+    let t = || prop_oneof![Just(0usize), Just(1), Just(3)];
+    let k = || 0usize..3;
+    prop_oneof![
+        4 => (t(), prop::option::of(k()), -6i64..30, 3i64..30, any::<bool>())
+            .prop_map(|(t, k, off, len, overwrite)| G::Insert { t, k, off, len, overwrite, kind: 0 }),
+        3 => (t(), k(), prop::bool::weighted(0.7)).prop_map(|(t, k, lift)| G::Delete { t, k, lift }),
+        2 => (t(), k(), any::<bool>(), prop_oneof![-12i64..=-1, 1i64..=12], 0u8..4)
+            .prop_map(|(t, k, start, n, mode)| G::Trim { t, k, start, n, mode }),
+        3 => (t(), k(), t(), prop::option::of(k()), -12i64..30, any::<bool>())
+            .prop_map(|(t, k, to, at, off, overwrite)| G::Move { t, k, to, at, off, overwrite }),
+        1 => (k(), t(), prop::option::of(k())).prop_map(|(k, to, at)| G::MoveLinked { k, to, at }),
+        1 => (t(), k(), prop_oneof![-8i64..=-1, 1i64..=8]).prop_map(|(t, k, n)| G::Slide { t, k, n }),
+        1 => (t(), k(), any::<bool>()).prop_map(|(t, k, lift)| G::Remove { t, k, lift }),
+        1 => (k(), any::<bool>()).prop_map(|(k, lift)| G::Restore { k, fresh: false, lift }),
+    ]
+}
+
+/// Runs the commutation property over histories of placing edits ([`g_place`]) with
+/// `runner`: the window's records and ours meet on a track far more often than in
+/// [`run_mixed`].
+fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
+    let strategy = (
+        shape(),
+        prop::collection::vec(g_place(), 2..7),
+        prop::collection::vec(prop::bool::weighted(0.25), 1..6),
+        prop::collection::vec(prop::bool::weighted(0.15), 1..6),
+        prop::collection::vec(g_place(), 1..3),
+        (any::<usize>(), any::<usize>()),
+    );
+    let t = std::cell::RefCell::new(Tally::default());
+    runner
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
+            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+            let n = log.records.len();
+            if n == 0 {
+                return Ok(());
+            }
+            let base = n.saturating_sub(b % 2);
+            tally(&t, commutes(&log, (w % (base / 2 + 1), base), &ours)?);
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(t.into_inner())
+}
+
 /// Runs the targeted put-back case with `runner`: bob changes something, alice writes and
 /// undoes it (her put-back may bring back what bob changed), then ours, from before bob's
 /// record, writes.
@@ -243,6 +291,17 @@ fn a_passed_write_commutes_with_the_window() {
     let t = run_mixed(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} cases: {t:?}");
     t.check("mixed", cases);
+}
+
+/// A passed write that places (inserts, moves, puts back) commutes with the window, over
+/// histories of placing edits ([`run_places`]).
+#[test]
+fn a_passed_placement_commutes_with_the_window() {
+    let config = quiet(prop_config(512));
+    let cases = config.cases as usize;
+    let t = run_places(&mut TestRunner::new(config)).unwrap();
+    eprintln!("{cases} placement cases: {t:?}");
+    t.check("placement", cases);
 }
 
 /// Bob's record below alice's own put-back is judged: a write from before bob's record that

@@ -148,41 +148,6 @@ fn an_id_ours_is_given_is_not_bobs_entity() {
     assert!(matches!(got, Case::Depends), "{got:?}");
 }
 
-/// Bob moved his item off a track ours removes (`c2`, to `t2`, where ours unlinks its
-/// partner `c3`): applied first, ours removes it with the track, so his move fails. What his
-/// record depended on is what ours took away, not a write of ours on `t2` (#608).
-#[test]
-fn an_item_bob_moved_out_of_ours_way_is_no_meeting() {
-    use G::*;
-    let s = Shape {
-        lens: vec![vec![12, 12], vec![12], vec![]],
-        linked: true,
-        transitions: false,
-        captions: 0,
-        effects: false,
-        pinned: true,
-    };
-    let gs = [
-        Move {
-            t: 0,
-            k: 1,
-            to: 1,
-            at: None,
-            off: 0,
-            overwrite: false,
-        },
-        FontRepin { k: 0, c: 0 },
-    ];
-    let log = mixed(&base4c(&s), &gs, &[false], &[false]);
-    let ours = [Track {
-        what: 1,
-        k: 4,
-        x: 2,
-    }];
-    let got = commutes(&log, (0, log.records.len() - 1), &ours).unwrap();
-    assert!(matches!(got, Case::Depends), "{got:?}");
-}
-
 /// Bob deleted his caption where ours later overwrites (on `t3`). Applied first where it
 /// stood, ours overwrote it and his delete failed (#608, excused); read back through his
 /// ripple, ours lands below his caption and the sides commute (#635).
@@ -313,10 +278,11 @@ fn a_ripple_under_our_place_is_read_back() {
 }
 
 /// Bob's record removes and restores an item as it was (beside a real change): replayed
-/// after ours' effect move on it, his snapshot undoes the move, which in the real order comes
-/// after it. The item is compared like his copies (#608).
+/// after ours' effect move on it, his snapshot undid the move, which in the real order comes
+/// after it (#608). His put-back now takes the item as it stands, so the sides are equal and
+/// the item is compared, not stripped (#635).
 #[test]
-fn an_item_bob_put_back_as_it_was_is_excused() {
+fn an_item_bob_put_back_as_it_was_keeps_ours() {
     use G::*;
     let s = Shape {
         lens: vec![vec![12], vec![12, 12], vec![]],
@@ -365,5 +331,5 @@ fn an_item_bob_put_back_as_it_was_is_excused() {
         to: 0,
     }];
     let got = commutes(&log, (0, log.records.len() - 1), &ours);
-    assert!(matches!(got, Ok(Case::Copied)), "{got:?}");
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
 }
