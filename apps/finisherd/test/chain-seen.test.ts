@@ -54,8 +54,10 @@ function harness(stamps = true) {
   const h = chainHarness({ 1: AGENT, 2: MCP, 3: LOCAL }, { projects, ...seen }, () => ({
     "tx.commit": (payload: { tx: Record<string, unknown> }, options: Record<string, unknown>) => {
       reached.push({ payload, options });
-      const answer = payload.tx.txId === "refused" ? Effect.fail(finError("CONFLICT", "refused")) : Effect.succeed({ ok: true });
-      return Effect.tap(answer, () => seedFirstWrite(cursors, options, isDryRunCommit(payload)));
+      // A store with no other author: the write commits at base + 1, and that is its `seenThrough`.
+      const plan = isDryRunCommit(payload);
+      const answer = payload.tx.txId === "refused" ? Effect.fail(finError("CONFLICT", "refused")) : Effect.succeed(plan ? { ok: true } : { ok: true, seenThrough: (payload.tx.baseRev as number) + 1 });
+      return Effect.tap(answer, (a) => seedFirstWrite(cursors, options, plan, a));
     },
   }));
   const commit = async (client: number, tx: Record<string, unknown>, more: Record<string, unknown> = {}) => {
@@ -94,9 +96,33 @@ describe("the seen-rev stamp", () => {
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(last.payload.tx.seenRev).toBe(7);
     expect(seenOf(last.options)).toMatchObject({ seenRev: 7, seenGeneration: G, first: true });
-    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toEqual({ rev: 7, generation: G });
+    // Seeded by the own-records rule: at the commit's `seenThrough` (its own record, 8).
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toEqual({ rev: 8, generation: G });
     // The next write is stamped from the row.
-    expect(seenOf((await commit(1, { txId: "t2", baseRev: 9 })).last.options)).toMatchObject({ seenRev: 7, first: false });
+    expect(seenOf((await commit(1, { txId: "t2", baseRev: 9 })).last.options)).toMatchObject({ seenRev: 8, first: false });
+  });
+
+  test("own_commits_advance_the_cursor", async () => {
+    // #634 (plan Task 4 point 8): a committed write moves its author's cursor to its
+    // `seenThrough` by the ack rule; a dry run and a refusal move nothing.
+    const { commit } = harness();
+    cursors.seed(authorOf(AGENT), P, BRANCH_ID, { rev: 7, generation: G });
+    await commit(1, { txId: "d", baseRev: 7 }, { dryRun: true });
+    await commit(1, { txId: "refused", baseRev: 7 });
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)?.rev).toBe(7);
+    await commit(1, { txId: "t2", baseRev: 7 });
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)?.rev).toBe(8);
+    await commit(1, { txId: "t3", baseRev: 8 });
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)?.rev).toBe(9);
+  });
+
+  test("deduped_answer_moves_nothing", async () => {
+    // An answer without `seenThrough` (a retry of a committed txId, a plan) moves nothing.
+    const options = { guard: { denyBranches: [] }, principal: AGENT, seen: { author: authorOf(AGENT), projectId: P, branch: BRANCH_ID, seenRev: 7, seenGeneration: G, first: true } };
+    await Effect.runPromise(seedFirstWrite(cursors, options, false, {}));
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toBeUndefined();
+    await Effect.runPromise(seedFirstWrite(cursors, options, true, { seenThrough: 9 }));
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toBeUndefined();
   });
 
   test("person_commit_keeps_what_it_sent", async () => {
@@ -154,9 +180,9 @@ describe("the seen-rev stamp", () => {
     // #634 item 7: the handler seeds before it vets the commit, so a vet failure after the
     // commit cannot leave the author's next write blind again.
     const options = { guard: { denyBranches: [] }, principal: AGENT, seen: { author: authorOf(AGENT), projectId: P, branch: BRANCH_ID, seenRev: 7, seenGeneration: G, first: true } };
-    const exit = await Effect.runPromiseExit(seedFirstWrite(cursors, options, false, Effect.fail(finError("INTERNAL", "vet failed"))));
+    const exit = await Effect.runPromiseExit(seedFirstWrite(cursors, options, false, { seenThrough: 8 }, Effect.fail(finError("INTERNAL", "vet failed"))));
     expect(Exit.isFailure(exit)).toBe(true);
-    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toEqual({ rev: 7, generation: G });
+    expect(cursors.get(authorOf(AGENT), P, BRANCH_ID)).toEqual({ rev: 8, generation: G });
   });
 
   test("a_payload_the_stamp_cannot_read_still_loses_a_kept_principals_seen_rev", async () => {

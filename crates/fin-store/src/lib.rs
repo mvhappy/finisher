@@ -291,6 +291,8 @@ pub struct Store {
     measurer: Option<std::sync::Arc<dyn fin_core::layout::TextMeasurer>>,
     /// What the last write did ([`Store::take_write_outcome`]).
     write_outcome: Option<WriteOutcome>,
+    /// The last committed write's `seenThrough` ([`Store::take_seen_through`]).
+    seen_through: Option<u64>,
     /// The id namespace this device claimed, once a real write needed it ([`devices`]).
     namespace: Option<devices::Namespace>,
     /// What writes check their target branch against ([`Store::with_guard`]).
@@ -546,6 +548,13 @@ impl Store {
     /// clear it) and after, with no other call on this store in between.
     pub fn take_write_outcome(&mut self) -> Option<WriteOutcome> {
         self.write_outcome.take()
+    }
+
+    /// The last write's `seenThrough` (arch D41, #634; `branch::seen_window`), cleared by the
+    /// call: set only when it committed a tx with `seenRev`, never for a plan, a retry of a
+    /// committed txId or a refusal. Read as [`Store::take_write_outcome`].
+    pub fn take_seen_through(&mut self) -> Option<u64> {
+        self.seen_through.take()
     }
 
     /// Test hook: the next `commit` fails after applying and writing its rows but before the

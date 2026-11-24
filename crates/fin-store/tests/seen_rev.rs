@@ -631,3 +631,112 @@ mod rewound {
         assert_eq!(e.details["seenRev"], 2);
     }
 }
+
+// The own-records rule (#634; plan Task 4 point 8): a committed tx with `seenRev` answers
+// `seenThrough`, the largest rev `t` in `[seenRev, rev]` with no other author's record in
+// `(seenRev, t]`, from the window already read; nothing for a plan, a refusal or a retry.
+
+/// `ann`'s opacity write at the head, her cursor at `seen`: committed, and its `seenThrough`.
+fn ann_at(p: &mut P, id: &str, seen: u64, item: usize, v: f64) -> (CommittedTx, Option<u64>) {
+    let head = p.s.head(MAIN);
+    let op = opacity(&p.c[item].clone(), v);
+    let c = p.send(seen_tx(id, "ann", head, seen, vec![op])).unwrap();
+    (c, p.s.take_seen_through())
+}
+
+#[test]
+fn own_commits_advance_the_cursor() {
+    let mut p = project();
+    let c2 = p.c[1].clone();
+    p.ann("a3", vec![opacity(&c2, 0.5)]);
+    let (c, through) = ann_at(&mut p, "k1", 2, 0, 0.4);
+    assert_eq!((c.rev, through), (4, Some(4)));
+    // Its own last record is no other author's: the next one goes on from there.
+    let (c, through) = ann_at(&mut p, "k2", 4, 0, 0.3);
+    assert_eq!((c.rev, through), (5, Some(5)));
+}
+
+#[test]
+fn advance_stops_before_another_authors_record() {
+    let mut p = project();
+    let (c2, c3) = (p.c[1].clone(), p.c[2].clone());
+    p.ann("a3", vec![opacity(&c2, 0.5)]);
+    p.bob("b4", vec![opacity(&c3, 0.5)]);
+    p.ann("a5", vec![opacity(&c2, 0.6)]);
+    // Bob's record touched nothing hers does: committed, the cursor stops before it.
+    let (c, through) = ann_at(&mut p, "k1", 2, 0, 0.4);
+    assert_eq!((c.rev, through), (6, Some(3)));
+}
+
+#[test]
+fn raced_other_commit_is_not_skipped() {
+    let mut p = project();
+    let (c1, c3) = (p.c[0].clone(), p.c[2].clone());
+    // Ann plans at 2 having read 2; bob commits before her write lands.
+    p.bob("b3", vec![opacity(&c3, 0.5)]);
+    let c = p
+        .send(seen_tx("k1", "ann", 2, 2, vec![opacity(&c1, 0.4)]))
+        .unwrap();
+    assert_eq!(c.rev, 4);
+    assert_eq!(
+        p.s.take_seen_through(),
+        Some(2),
+        "bob's record at 3 was never read"
+    );
+}
+
+#[test]
+fn deduped_answer_moves_nothing() {
+    let mut p = project();
+    let c1 = p.c[0].clone();
+    let sent = seen_tx("k1", "ann", 2, 2, vec![opacity(&c1, 0.4)]);
+    let opts = p.opts();
+    // A plan answers none.
+    p.s.plan_commit_expecting(sent.clone(), None, &opts)
+        .unwrap();
+    assert_eq!(p.s.take_seen_through(), None);
+    p.send(sent.clone()).unwrap();
+    assert_eq!(p.s.take_seen_through(), Some(3));
+    // The retry of a committed txId is answered from the log: none.
+    p.send(sent).unwrap();
+    assert_eq!(p.s.take_seen_through(), None);
+    // A refusal: none.
+    p.bob("b4", vec![opacity(&c1, 0.9)]);
+    assert!(
+        p.send(seen_tx("k2", "ann", 4, 3, vec![opacity(&c1, 0.1)]))
+            .is_err()
+    );
+    assert_eq!(p.s.take_seen_through(), None);
+}
+
+#[test]
+fn lone_writer_past_1024_records_commits() {
+    // Her own output never makes her window too old: each commit's `seenThrough` is her
+    // next cursor (the server's move), and a write past `SEEN_WINDOW_MAX` records commits.
+    let mut p = project();
+    let max = fin_core::rebase::SEEN_WINDOW_MAX as u64;
+    let mut seen = 2;
+    for i in 0..max + 8 {
+        let (c, through) = ann_at(
+            &mut p,
+            &format!("k{i}"),
+            seen,
+            (i % 3) as usize,
+            (i % 10) as f64 / 10.0,
+        );
+        assert_eq!(through, Some(c.rev));
+        seen = c.rev;
+    }
+    assert!(p.s.head(MAIN) > max + 2);
+    // A cursor left at 2 is the one that is too old.
+    let e = p
+        .send(seen_tx(
+            "old",
+            "ann",
+            p.s.head(MAIN),
+            2,
+            vec![opacity(&p.c[0].clone(), 0.2)],
+        ))
+        .unwrap_err();
+    assert_eq!(first(&e).0, "SEEN_TOO_OLD", "{e:?}");
+}

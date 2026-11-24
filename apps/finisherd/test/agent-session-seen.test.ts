@@ -79,14 +79,15 @@ describe("read cursors end to end", () => {
     const w = await writers();
     const { projectId, root } = w;
     const cursorOf = (s: Session) => server.core.store.cursors.get(sessionAuthor(s), projectId, root);
-    // A's first write on the root is blind: it commits and seeds A's cursor at its base.
+    // A's first write on the root is blind: it commits and seeds A's cursor at its own record
+    // (`seenThrough`, the own-records rule, #634).
     const base = await headOf(w.a.client, projectId, root);
     const made = ok<{ bindings: Record<string, string> }>(await commit(w.a.client, projectId, { ...tx(id(), base, [{ op: "clip.insert", id: "$c", track: "t1", at: "0", asset: w.asset, sourceIn: "0", duration: "4" }]), branch: root }));
     const clip = made.bindings.$c!;
-    expect(cursorOf(w.a.session)?.rev).toBe(base);
+    expect(cursorOf(w.a.session)?.rev).toBe(base + 1);
     // A reads the branch (`fin` sends `branch.seen`, then acks once it has shown the answer).
     const read = await seen(w.a.client, projectId, root);
-    expect(read).toMatchObject({ kept: true, from: base, others: [] });
+    expect(read).toMatchObject({ kept: true, from: base + 1, others: [] });
     ok(await w.a.client.call("branch.seen.ack", { projectId, branch: root, receipt: read.receipt }));
     const readAt = read.through;
     expect(cursorOf(w.a.session)?.rev).toBe(readAt);
@@ -108,12 +109,36 @@ describe("read cursors end to end", () => {
     expect(cursorOf(w.a.session)?.rev).toBe(readAt);
     ok(await w.a.client.call("branch.seen.ack", { projectId, branch: root, receipt: again.receipt }));
     expect(cursorOf(w.a.session)?.rev).toBe(readAt + 1);
-    // A's retry, re-planned at the head, commits; its answer does not move the cursor.
+    // A's retry, re-planned at the head, commits; its own record moves its cursor (#634).
     ok(await commit(w.a.client, projectId, { ...tx(id(), readAt + 1, [trim(clip, "-1/2")]), branch: root }));
-    expect(cursorOf(w.a.session)?.rev).toBe(readAt + 1);
+    expect(cursorOf(w.a.session)?.rev).toBe(readAt + 2);
     // B's ack of A's receipt is refused: receipts are the author's own.
     const theirs = await w.b.client.call("branch.seen.ack", { projectId, branch: root, receipt: again.receipt });
     expect(theirs.ok ? undefined : theirs.error.code).toBe("INVALID_REQUEST");
+  });
+
+  test("own commits advance the cursor and stop before a co-writer's record (#634, own-records rule)", async () => {
+    const w = await writers();
+    const { projectId, root } = w;
+    const cursorOf = (s: Session) => server.core.store.cursors.get(sessionAuthor(s), projectId, root);
+    const clipAt = (at: string) => [{ op: "clip.insert", id: "$c", track: "t1", at, asset: w.asset, sourceIn: "0", duration: "1" }];
+    // A writes twice without reading: each of its commits moves its cursor to its own record.
+    for (const at of ["0", "10"]) {
+      const h = await headOf(w.a.client, projectId, root);
+      ok(await commit(w.a.client, projectId, { ...tx(id(), h, clipAt(at)), branch: root }));
+      expect(cursorOf(w.a.session)?.rev).toBe(h + 1);
+    }
+    const mine = cursorOf(w.a.session)!.rev;
+    // B adds an asset (nothing of A's): A's next write commits, judged over B's record, and A's
+    // cursor stops before it (A never read it).
+    ok(await commit(w.b.client, projectId, { ...tx(id(), mine, [addAsset("$b")]), branch: root }));
+    ok(await commit(w.a.client, projectId, { ...tx(id(), mine + 1, clipAt("20")), branch: root }));
+    expect(cursorOf(w.a.session)?.rev).toBe(mine);
+    // A read through B's record and its ack move it on, as before.
+    const read = await seen(w.a.client, projectId, root);
+    expect(read.others.map((o) => o.rev)).toEqual([mine + 1]);
+    ok(await w.a.client.call("branch.seen.ack", { projectId, branch: root, receipt: read.receipt }));
+    expect(cursorOf(w.a.session)?.rev).toBe(mine + 2);
   });
 
   test("a cursor read before a rewind is HISTORY_REWOUND at the store, and server.hello announces tx.seenRev", async () => {

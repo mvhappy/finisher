@@ -284,7 +284,8 @@ fn plan(
         (tx, applied)
     };
     ids.save(txn)?;
-    ctx.append(Draft {
+    let author = tx.author.clone();
+    let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
         link: Link::Edit,
         intent: tx,
@@ -292,7 +293,10 @@ fn plan(
         bindings: applied.bindings,
         diff: applied.diff,
         project: applied.project,
-    })
+    })?;
+    // The own-records rule (#634): what the author's cursor may move to once this commits.
+    ctx.seen_through = seen.as_ref().map(|w| w.through(&author, committed.rev));
+    Ok(committed)
 }
 
 /// How a commit is made, beyond the tx itself.

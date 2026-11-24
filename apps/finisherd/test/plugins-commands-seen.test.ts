@@ -112,13 +112,24 @@ describe("plugin commands carry the invoker's seenRev", () => {
     expect(seenOf(r)).toMatchObject({ seenRev: head, first: false });
   });
 
-  test("a first command write is blind: stamped with the pin and seeds the cursor", async () => {
+  test("a first command write is blind: stamped with the pin and seeds the cursor at its own record", async () => {
     const r = await rig();
     r.as(MCP);
     const head = await r.head();
     value(await r.edit());
     expect(seenOf(r)).toMatchObject({ seenRev: head, first: true });
-    expect(r.cursors.get(AUTHOR, r.projectId, r.main)?.rev).toBe(head);
+    expect(r.cursors.get(AUTHOR, r.projectId, r.main)?.rev).toBe(head + 1);
+  });
+
+  test("the host's pinned commit moves the cursor by the own-records rule", async () => {
+    // #634: the command's commit answers `seenThrough`; the row moves there against its own
+    // value (a read during the run that went further wins).
+    const r = await rig();
+    r.as(MCP);
+    const head = await r.head();
+    r.cursors.seed(AUTHOR, r.projectId, r.main, { rev: head, generation: await generation(r) });
+    expect(value(await r.edit())).toMatchObject({ outcome: "accepted", rev: head + 1 });
+    expect(r.cursors.get(AUTHOR, r.projectId, r.main)?.rev).toBe(head + 1);
   });
 
   test("person_payload_seen_rev_is_used", async () => {

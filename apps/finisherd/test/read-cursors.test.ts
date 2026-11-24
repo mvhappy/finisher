@@ -289,4 +289,55 @@ describe("read cursors", () => {
     off();
     expect(listeners.size).toBe(0);
   });
+
+  // The own-records rule (#634; plan Task 4 point 8): `advance` moves a row to a committed
+  // write's `seenThrough` by the ack rule (the row's generation is the stamp's, and
+  // `stamp.seenRev <= cursor < seenThrough`); a first write seeds it there.
+  const stampOf = (seenRev: number, generation: { incarnation: string; n: number }, first = false) => ({ author: "agent:editor:sA", projectId: P, branch: "main", seenRev, seenGeneration: generation, first });
+
+  test("concurrent_ack_wins", async () => {
+    const g = await generation();
+    cursors.seed("agent:editor:sA", P, "main", { rev: 10, generation: g });
+    // A write stamped at 5 committed with `seenThrough` 8; an ack has moved the row to 10 since.
+    expect(cursors.advance(stampOf(5, g), 8)).toEqual({ moved: false, rev: 10 });
+    expect(cursorOf(A)?.rev).toBe(10);
+    // Another generation's stamp moves nothing either.
+    expect(cursors.advance(stampOf(10, { ...g, n: g.n + 1 }), 12).moved).toBe(false);
+    expect(cursorOf(A)?.rev).toBe(10);
+  });
+
+  test("two_own_commits_in_flight_both_advance", async () => {
+    const g = await generation();
+    for (const order of [[6, 7], [7, 6]]) {
+      cursors.seed("agent:editor:sA", P, "main", { rev: 5, generation: g });
+      // Both stamped at 5; each one's `seenThrough` is its own rev (no other author between).
+      for (const through of order) cursors.advance(stampOf(5, g), through);
+      expect(cursorOf(A)?.rev).toBe(7);
+      control.db.prepare("DELETE FROM read_cursors").run();
+    }
+    // A first write seeds the row at its `seenThrough`; a stamp that is not first makes no row.
+    expect(cursors.advance(stampOf(5, g), 9)).toEqual({ moved: false });
+    expect(cursorOf(A)).toBeUndefined();
+    expect(cursors.advance(stampOf(5, g, true), 9)).toEqual({ moved: true, rev: 9 });
+    expect(cursorOf(A)).toEqual({ rev: 9, generation: g });
+  });
+
+  test("lone_writer_past_1024_records_commits", { timeout: 300_000 }, async () => {
+    // A writer that never reads: each committed write moves its cursor (store `seenThrough`,
+    // then `advance`), so its window never grows past the cap with its own records.
+    const author = "agent:editor:sA";
+    let g = await generation();
+    for (let i = 0; i < 1032; i++) {
+      const base = await head();
+      const row = cursors.get(author, P, "main");
+      const stamp = row === undefined ? stampOf(base, g, true) : stampOf(row.rev, row.generation);
+      const meta = JSON.stringify({ seenGeneration: stamp.seenGeneration });
+      const answer = JSON.parse(await engine.commit(JSON.stringify({ txId: `own${i}`, author, branch: "main", baseRev: base, schemaVersion: 9, seenRev: stamp.seenRev, ops: [addAsset(10_000 + i)] }), undefined, meta)) as { rev: number; seenThrough?: number };
+      expect(answer.seenThrough).toBe(answer.rev);
+      cursors.advance(stamp, answer.seenThrough!);
+      g = (await generation());
+    }
+    expect(cursorOf(A)?.rev).toBe(await head());
+  });
 });
+

@@ -7,8 +7,11 @@
 // (`Receipts`: an HMAC binding author, project, branch id, generation, `from` and `through`), and
 // only its ack moves the cursor, to `through`, when the receipt's generation is the branch's now
 // and `from <= cursor < through`: every other author's record in `(cursor, through]` was in a
-// delivered list. With no row at that generation the ack seeds one. The only other writer is the
-// first committed write of an author on a branch (`seed`: its base, the stamp it was judged at).
+// delivered list. With no row at that generation the ack seeds one. The only other move is the
+// author's own committed write, over its own records only (`advance`, the own-records rule,
+// #634): to the commit's `seenThrough` (fin-store: the largest rev `t` with no other author's
+// record in `(seenRev, t]`) by the same rule, the row's generation the stamp's and
+// `stamp.seenRev <= cursor < seenThrough`; an author's first write seeds the row there.
 //
 // Rows go with their author (#634): a session's with its other state (`store-ledger.ts`), an
 // `mcp` credential's and a hand-minted `agent` one's (author `<kind>:<id>`) when the credential
@@ -141,12 +144,29 @@ export class ReadCursors {
     this.#sql.forget.run(author);
   }
 
-  /**
-   * The first committed write of an author on a branch with no cursor: the row starts at the
-   * write's stamp (its base) and generation. A row written meanwhile (an ack) is kept.
-   */
+  /** A row at `at` unless one exists (tests, and `advance`'s first write). */
   seed(author: string, projectId: string, branch: string, at: Cursor): void {
     this.#sql.seed.run(author, projectId, branch, at.rev, at.generation.incarnation, at.generation.n, this.#now());
+  }
+
+  /**
+   * The own-records rule (#634; plan Task 4 point 8): after a committed write stamped `s`
+   * whose answer's `seenThrough` is `through`, the row moves there when its generation is the
+   * stamp's and `s.seenRev <= cursor < through` (a concurrent ack that went further wins); with
+   * no row, an author's first write (`s.first`) seeds it there. Answers as `ack`.
+   */
+  advance(s: { readonly author: string; readonly projectId: string; readonly branch: string; readonly seenRev: number; readonly seenGeneration: Generation; readonly first: boolean }, through: number): { readonly moved: boolean; readonly rev?: number } {
+    return this.#cs.tx(() => {
+      const row = this.get(s.author, s.projectId, s.branch);
+      if (row === undefined) {
+        if (!s.first) return { moved: false };
+        this.seed(s.author, s.projectId, s.branch, { rev: through, generation: s.seenGeneration });
+        return { moved: true, rev: through };
+      }
+      if (!sameGeneration(row.generation, s.seenGeneration) || !(s.seenRev <= row.rev && row.rev < through)) return { moved: false, rev: row.rev };
+      this.#sql.put.run(s.author, s.projectId, s.branch, through, s.seenGeneration.incarnation, s.seenGeneration.n, this.#now());
+      return { moved: true, rev: through };
+    });
   }
 
   /**

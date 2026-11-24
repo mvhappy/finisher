@@ -431,9 +431,31 @@ out); `packages/contracts/src/branch-seen.ts` (new: payload and success), `rpc.t
    generation than the commit's is not used: the write is refused `HISTORY_REWOUND` with
    `details.seenRev` and the fix "read the branch again"; a `branch.seen` at the new
    generation replaces the row.
-8. *What does not move it.* **Decided:** a write's answer, a dry run and a refusal. They show
-   the author its own change, not the branch; moving the cursor there would launder what
-   others did.
+8. *What moves a cursor besides an ack: the author's own committed write, over its own
+   records only.* **Decided (design judge, 2026-11-24, #634 review B1; replaces "a write's
+   answer moves nothing").** Under the write lock the store computes, for a committed tx with
+   `seenRev`, `seenThrough`: the largest rev `t` in `[seenRev, rev]` such that no record in
+   `(seenRev, t]` is by another author (`rev` itself when the window held none; the rev before
+   the first other-author record otherwise). It comes from the window already read, with no
+   extra read, and is answered beside the record. The server moves a kept cursor to
+   `seenThrough` by the ack rule: the row's generation is the stamp's, and `stamp.seenRev <=
+   cursor < seenThrough`. The first-write seed is the same step from the stamp. Nothing moves
+   for a dry run, a refusal, a failure or a deduped answer. The host's pinned commit follows the
+   same rule against the row. An unkept principal gets `seenThrough` in the answer and applies
+   it to its file cursor (Task 8).
+   *Why it is safe.* The interval is fixed history when it is computed, so another author's
+   commit can only land above `rev` and falls in the next window. A concurrent ack that moved
+   the cursor further makes the range test fail and nothing moves. A rewind after the commit
+   leaves a row of the old generation, which the store refuses `HISTORY_REWOUND` as it would
+   have anyway.
+   *Consequence.* `SEEN_TOO_OLD` then means an unseen record of another author lies more than
+   1024 revs back, never the author's own output.
+   Cases: `own_commits_advance_the_cursor`, `advance_stops_before_another_authors_record`,
+   `raced_other_commit_is_not_skipped`, `concurrent_ack_wins`,
+   `two_own_commits_in_flight_both_advance`, `deduped_answer_moves_nothing`,
+   `lone_writer_past_1024_records_commits`. Built on `arch-634-seen-on` (fin-store
+   `branch/seen_window.rs` and `commit.rs`, fin-node's `CommitAnswer.seenThrough`, finisherd
+   `ReadCursors.advance`).
 9. *Scope and reach.* **Decided:** `branch.seen` needs `project.read` and resolves `branch`
    like `snapshot.get`; `rev` above the head is `INVALID_REQUEST {field: rev}`.
 10. *Row lifetime.* **Decided:** rows of an ended session's author are deleted where the
@@ -816,9 +838,11 @@ never move the session's read cursor.
 - **Tasks 4 and 5 wait for** 7G's `sp7g-f21-plan-reach` (it edits `handlers.ts`,
   `command-rpc.ts`, `command-run.ts`) and for `arch-186-plugin-command-identity`'s follow-ups
   if any reopen `command-run.ts`.
-- **Tasks 7 and 8 wait for** 7G's open `fin` branches (`sp7g-b4-apply`) and for Task 4 (the
-  RPC). D54's output schemas (`2026-11-23-arch-errors.md` and `2026-11-23-arch-fin-commands.md`) are not a prerequisite:
-  whichever lands second adds `since` and `rev` to the declared schemas.
+- **Task 7 lands before the switch-on (#634); Task 6 lands after it.** `sp7g-b4-apply` and
+  `sp7g-f21-plan-reach` are merged; Task 7 waits for nothing but takes `style.rs` after or before
+  `arch-316-presets-copied` by handoff. `fin` calls `branch.seen` only when the server announces
+  `tx.seenRev`, so Task 7 is inert until #634 announces it. #634 must not merge while no `fin`
+  read can move a cursor. Order: 7, #634 (with the own-records rule, Task 4 point 8), 6, 8.
 - Task 9 moved to the D50 plan (additions Task 2).
 - 6F/#148, U2 stages 2–3 and D42's #307 are not prerequisites. #307 (per-author rollback)
   reads `seenRev` nowhere.
@@ -880,6 +904,13 @@ never move the session's read cursor.
 5. Sub-project 7 §11.2 lists `fin context` among the reads that return a rev. Under Task 7
    point 1 it answers the head's rev but is not a read that moves the cursor. Proposed: "every
    read returns its rev; the reads that show project state move the cursor".
+6. Arch D41 and sub-project 4 §4.3 say "every write carries `seenRev`". As built: every write
+   **an author plans from a read** (`tx.commit`, a plugin command's commit). A record the server
+   plans carries none: a system author's (hash fill, relink), a job's result (reprobe, the
+   matte), and a history record (undo, redo, merge, cherry-pick, revert), which §4.3's planners
+   judge over the whole span against every author. **Stated residual:** a cherry-pick, merge or
+   revert meets another author's unseen change under the rebase's rules (same edge, same
+   parameter, removal), not the entity rule. Owner to confirm; follow-up with D42 (#307).
 
 ## Owner questions
 

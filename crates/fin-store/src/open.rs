@@ -317,6 +317,7 @@ impl Store {
             compact: crate::compact::CompactState::default(),
             measurer: opts.measurer.clone(),
             write_outcome: None,
+            seen_through: None,
             guard: crate::WriteGuard::default(),
             when_lost: fin_core::rebase::placement::WhenLost::default(),
             phase: tick::Phase::default(),
