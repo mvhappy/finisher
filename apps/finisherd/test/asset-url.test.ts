@@ -7,18 +7,20 @@
 // `NOT_FOUND`; every file that is not the one the model fingerprinted is one `ASSET_CHANGED`.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { FinError, Principal } from "@finisher/contracts";
 import { requiredScopes, ruleOf } from "@finisher/contracts";
 import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { toFinError } from "../src/errors.ts";
 import { loopbackPolicy } from "../src/http/policy.ts";
 import { GRAPHIC_ASSET_KINDS, MAX_ASSET_URL_BYTES, makeAssetUrls, type AssetUrls } from "../src/media/asset-url.ts";
@@ -48,6 +50,63 @@ let serverData: string;
 const engines: Engine[] = [];
 const scopes: Scope.Closeable[] = [];
 
+// Every handle a test's copies open is closed by the time it ends (#518, #647). One left open
+// is found two ways after each test: a forced GC closes an unreachable one, which Node 24
+// reports as a process warning ("Closing file descriptor N on garbage collection") and newer
+// Node as an uncaught `ERR_INVALID_STATE`; one still reachable (a copy waiting on something
+// the test holds) is still open under the test's folder. Once after the last test, the GC again.
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
+const gcClosed: string[] = [];
+const onUncaught = (e: unknown) => {
+  const err = e as { code?: unknown; message?: unknown } | null;
+  if (err?.code === "ERR_INVALID_STATE" && String(err.message).includes("garbage collection")) gcClosed.push(String(err.message));
+};
+const onWarning = (w: Error) => {
+  if (w.name === "Warning" && /on garbage collection/.test(w.message)) gcClosed.push(w.message);
+};
+/** The handles a forced GC closes now. */
+async function closedByGc(): Promise<string[]> {
+  for (let i = 0; i < 3; i++) {
+    gc();
+    await new Promise((r) => setImmediate(r));
+  }
+  return gcClosed.splice(0);
+}
+beforeAll(() => {
+  process.on("uncaughtException", onUncaught);
+  process.on("warning", onWarning);
+});
+afterAll(async () => {
+  try {
+    expect(await closedByGc(), "FileHandles closed by the GC").toEqual([]);
+  } finally {
+    process.off("uncaughtException", onUncaught);
+    process.off("warning", onWarning);
+  }
+});
+/**
+ * The files under `dir` this process holds open (Linux's `/proc`; elsewhere none are known). A
+ * handle left open by a copy that never ends is found here even while it is still reachable,
+ * when no GC can close it.
+ */
+function openUnder(dir: string): string[] {
+  let fds: string[];
+  try {
+    fds = readdirSync("/proc/self/fd");
+  } catch {
+    return [];
+  }
+  return fds.flatMap((fd) => {
+    try {
+      const target = readlinkSync(join("/proc/self/fd", fd));
+      return target.startsWith(dir + sep) ? [target] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "fin-asset-url-")));
   serverData = join(tmp, "sd");
@@ -57,7 +116,17 @@ beforeEach(() => {
 afterEach(async () => {
   for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
   for (const e of engines.splice(0)) await e.close();
+  // In one hook, so a leak fails the test that made it (never the next one).
+  const closed = await closedByGc();
+  // A released copy may still be closing its handle on the threadpool: give it up to 1 s, so
+  // only a handle that stays open fails (a loaded host must not flake the check).
+  let left = openUnder(tmp);
+  for (let waited = 0; left.length > 0 && waited < 1000; waited += 20) {
+    await new Promise((r) => setTimeout(r, 20));
+    left = openUnder(tmp);
+  }
   rmSync(tmp, { recursive: true, force: true });
+  expect({ closedByGc: closed, leftOpen: left }, "FileHandles the test's copies did not close").toEqual({ closedByGc: [], leftOpen: [] });
 });
 
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
@@ -218,8 +287,12 @@ const wrap = (fh: FileHandle, over: Record<string, unknown>): FileHandle =>
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
     },
   });
-/** `fh` whose reads past the first `after` wait for `gate` (never, by default: a stalled mount). */
-const hang = (fh: FileHandle, after = 0, gate: Promise<void> = new Promise(() => undefined)): FileHandle => {
+/**
+ * `fh` whose reads past the first `after` wait for `gate` (a stalled mount). A test opens its
+ * gate before it ends: a read stalled for good on a promise nothing resolves leaves the copy's
+ * handles to the GC (#518), which no real stalled read does (its pending call holds them).
+ */
+const hang = (fh: FileHandle, after: number, gate: Promise<void>): FileHandle => {
   let n = 0;
   return wrap(fh, {
     read: async (...args: unknown[]) => {
@@ -443,8 +516,9 @@ describe("asset URLs", () => {
 
   test("asset_url_copy_outside_the_lock: a stuck copy blocks no other mint, and the sweep leaves its .tmp alone", async () => {
     const stuck = (path: string) => path.endsWith("pic.png");
+    const held = gate();
     // The in-place fingerprint reads, then the copy hangs (its `.tmp` made).
-    const r = await rig({ openOriginal: async (path, flags) => (stuck(path) ? hang(await open(path, flags), 1) : open(path, flags)) });
+    const r = await rig({ openOriginal: async (path, flags) => (stuck(path) ? hang(await open(path, flags), 1, held.wait) : open(path, flags)) });
     const first = r.url(LOCAL, r.ids.img!);
     let settled = false;
     void first.then(() => (settled = true), () => (settled = true));
@@ -456,6 +530,10 @@ describe("asset URLs", () => {
     await r.urls.sweep();
     expect(staged(r)).toContain(tmpName);
     expect(settled).toBe(false);
+    // Its reads come back: the copy ends (its handles closed) and serves.
+    held.open();
+    expect((await r.get((await first).url)).body.equals(FILES.img!.data)).toBe(true);
+    expect(staged(r)).not.toContain(tmpName);
   });
 
   test("asset_url_copy_deadline: a copy past its deadline fails with a retryable SERVER_TIMEOUT and leaves nothing", async () => {
