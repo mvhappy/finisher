@@ -32,6 +32,7 @@ import { ANONYMOUS, personPresent } from "../principal.ts";
 import { scrubError, scrubParts } from "./scrub.ts";
 import type { Installed, Revoked } from "./lifecycle.ts";
 import { type Asker, isVerifyFailure, type PluginsShape } from "./registries.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown };
@@ -243,3 +244,6 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
   );
   return scrubbed as unknown as typeof handlers;
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => pluginHandlers({ plugins: ctx.plugins, audit: ctx.audit, guard: ctx.guard });

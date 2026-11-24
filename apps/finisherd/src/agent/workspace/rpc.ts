@@ -14,6 +14,7 @@ import { type WatchDeps, workspaceWatch } from "./watch.ts";
 import { type GcDeps, GcLists, type GcRequest, workspaceGc } from "./gc.ts";
 import { committedPaths, headPaths, type HistorySource } from "./history.ts";
 import { workspaceList } from "./list.ts";
+import type { HandlerCtx } from "../../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -85,3 +86,6 @@ export function workspaceHandlers(deps: { readonly guard: Guard; readonly princi
       workspaceWatch(workspace, principalOf(options), projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => workspaceHandlers({ guard: ctx.guard, principalOf: ctx.principalOf, workspace: ctx.workspace }); // 7G Task 11

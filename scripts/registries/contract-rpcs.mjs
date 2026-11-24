@@ -1,7 +1,7 @@
 // Index emitter (#230, XCUT-8 Task 3): the contract's feature modules, `packages/contracts/src/rpc/
 // <feature>.ts`, each exporting `RPCS` (a `const` tuple of `Rpc.make`), `RULES` (their rules) and
 // `STREAMS` (the tags of its streams), are spread into one generated index that `rpc.ts`,
-// `scopes.ts` and `diagnostics.ts` read. It reads file names and file text only (an index
+// `scopes.ts` and `stream-rpcs.ts` read. It reads file names and file text only (an index
 // emitter imports nothing but `node:`). Not modules: `rule.ts` (the rule types), `*.schemas.ts`
 // (a feature's leaf schemas, Task 4 Step 0) and tests. Features are sorted by file name: the
 // order of `FinRpcs.requests` and `RPC_SCOPES` is not observable. One entry per line, so
@@ -46,7 +46,7 @@ export function render(files) {
     ...ids.map((id) => `  ...${id}.RULES,`),
     "};",
     "",
-    "/** The tags of their streams, spread into `STREAM_RPCS` (`diagnostics.ts`). */",
+    "/** The tags of their streams, spread into `STREAM_RPCS` (`stream-rpcs.ts`). */",
     "export const FEATURE_STREAMS: ReadonlyArray<string> = [",
     ...ids.map((id) => `  ...${id}.STREAMS,`),
     "];",
