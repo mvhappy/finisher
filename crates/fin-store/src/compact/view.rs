@@ -96,7 +96,6 @@ pub(super) fn seg_name(s: &SegRef) -> Option<String> {
 /// ([`plan`]); the read itself ([`ViewPlan::scan`]) runs without it.
 pub(super) struct ViewPlan {
     branch: String,
-    project_dir: PathBuf,
     folder: Arc<dyn SegmentStore>,
     storage: StorageKind,
     kind: StorageKind,
@@ -128,7 +127,6 @@ pub(super) fn plan(store: &Store, branch: &str) -> Result<ViewPlan, StoreError> 
     let (genesis, record, fork) = db_inputs(store, branch)?;
     Ok(ViewPlan {
         branch: branch.to_string(),
-        project_dir: store.project_dir.clone(),
         folder: store.folder.clone(),
         storage: store.storage_kind(),
         kind: store.import.kind,
@@ -159,7 +157,6 @@ impl ViewPlan {
     pub(super) fn scan(self) -> Result<Scanned, String> {
         let ViewPlan {
             branch,
-            project_dir,
             folder,
             storage,
             kind,
@@ -168,13 +165,12 @@ impl ViewPlan {
             record,
             fork,
         } = self;
-        let dot = project_dir.join(".finisher");
-        let seg_path = dot.join("segments").join(&branch);
         let seg_dir = FolderKey::segments(&branch).map_err(|e| e.to_string())?;
+        let seg_path = folder.describe(&seg_dir);
         let snap_dir = FolderKey::snapshots(&branch).map_err(|e| e.to_string())?;
         // Fresh (§3.9 Phase 1): a listing refresh where the client caches listings.
         let entries = crate::scan::Scanner::new()
-            .scan_for(&project_dir, storage)
+            .scan_folder_for(folder.as_ref(), storage)
             .map_err(|e| format!("cannot list the project folder: {e}"))?;
         let mut segs = vec![];
         let mut snaps = vec![];

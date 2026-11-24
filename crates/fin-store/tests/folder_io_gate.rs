@@ -6,9 +6,9 @@
 //! `File::{open,create,create_new,options}`, `OpenOptions::new`, `fs::Metadata`, and the
 //! methods `.exists()`, `.try_exists()`, `.is_file()`, `.is_dir()`, `.is_symlink()`,
 //! `.metadata()`, `.file_type()`, `.canonicalize()`, `.read_dir(`; and the crate's wrappers
-//! around them used outside their own module (`reserved::{no_links, dot_is_dir, subdirs}`,
-//! `project_file::{read_project_file, read_project_file_once, write}`, `paths::write_atomic`,
-//! `scan::{scan, stat_now, refresh_listing}`, `.scan_for(`), and `LocalFolder::{open, new}`
+//! around them used outside their own module (`reserved::{no_links, subdirs}`,
+//! `project_file::{read_project_file, read_project_file_once}`, `paths::write_atomic`,
+//! `scan::{scan, refresh_listing}`, `.scan_for(`), and `LocalFolder::{open, new}`
 //! outside `folder/` (a folder made from a path, not the store's). Each file's `use` items are
 //! resolved, so an imported (or aliased) name is counted where it is used; a glob import from
 //! one of those modules fails the gate. Each call site is counted per file and enclosing `fn`
@@ -36,6 +36,10 @@ enum Class {
     ServerData,
     /// Table C: the primitives and classification the local implementation is made of.
     LocalImpl,
+    /// A folder other than the store's, named by a path on this machine: the copy check's
+    /// recorded original, the orphan sweep's create mark, a directory the user names to
+    /// `recover --import`. Never the store's folder (#326, Task 4).
+    OtherPath,
 }
 
 use Class::*;
@@ -60,7 +64,6 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("backup.rs", "remove_stale_temps", ".metadata", 1, ServerData),
     ("backup.rs", "remove_stale_temps", "fs::read_dir", 1, ServerData),
     ("backup.rs", "remove_stale_temps", "fs::remove_file", 1, ServerData),
-    ("compact/view.rs", "scan", ".scan_for", 1, Folder),
     ("copies.rs", "canonical", "fs::canonicalize", 1, LocalImpl),
     ("copies.rs", "check", "project_file::read_project_file_once", 1, LocalImpl),
     ("copies.rs", "is_mount_root", "fs::metadata", 2, LocalImpl),
@@ -75,6 +78,7 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("dblock.rs", "file", "OpenOptions::new", 1, ServerData),
     ("dblock.rs", "file", "fs::create_dir_all", 1, ServerData),
     ("folder/local.rs", "entries", "fs::read_dir", 1, LocalImpl),
+    ("folder/local.rs", "free_identity", "fs::Metadata", 1, LocalImpl),
     ("folder/local.rs", "identity", "fs::symlink_metadata", 1, LocalImpl),
     ("folder/local.rs", "is_dir", ".is_dir", 1, LocalImpl),
     ("folder/local.rs", "list", ".metadata", 1, LocalImpl),
@@ -128,13 +132,6 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("identity.rs", "file_identity", "OpenOptions::new", 1, LocalImpl),
     ("identity.rs", "os_machine_id", "fs::read_to_string", 1, ServerData),
     ("identity.rs", "read", "fs::read_to_string", 2, ServerData),
-    ("import/hydrate.rs", "read_through", "File::open", 1, Folder),
-    ("import/hydrate.rs", "read_through", "reserved::no_links", 1, Folder),
-    ("import/hydrate.rs", "run", "fs::symlink_metadata", 1, Folder),
-    ("import/read.rs", "folder", ".is_dir", 1, Folder),
-    ("import/read.rs", "folder", ".scan_for", 1, Folder),
-    ("import/read.rs", "folder", "scan::stat_now", 1, Folder),
-    ("import/read.rs", "read", "project_file::read_project_file_once", 1, Folder),
     ("lease/acquire/publish.rs", "create_in_place", "OpenOptions::new", 1, Lease),
     ("lease/acquire/publish.rs", "create_in_place", "fs::remove_file", 1, Lease),
     ("lease/acquire/publish.rs", "create_in_place", "fsio::sync_file", 1, Lease),
@@ -158,8 +155,8 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("lease/claim.rs", "create", "fs::remove_file", 1, Lease),
     ("lease/claim.rs", "create", "fsio::sync_file", 1, Lease),
     ("lease/claim.rs", "create", "reserved::no_links", 1, Lease),
-    ("lease/claim.rs", "highest_segment_epoch", "fs::read_dir", 1, Folder),
-    ("lease/claim.rs", "highest_segment_epoch", "reserved::subdirs", 1, Folder),
+    ("lease/claim.rs", "highest_segment_epoch", "fs::read_dir", 1, Lease),
+    ("lease/claim.rs", "highest_segment_epoch", "reserved::subdirs", 1, Lease),
     ("lease/claim.rs", "list_once", ".metadata", 1, Lease),
     ("lease/claim.rs", "list_once", "File::open", 1, Lease),
     ("lease/claim.rs", "list_once", "fs::read_dir", 1, Lease),
@@ -198,12 +195,11 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("locality.rs", "resolve_existing", "fs::canonicalize", 1, LocalImpl),
     ("migrations/mod.rs", "check", ".exists", 1, ServerData),
     ("migrations/mod.rs", "open_inspect", ".exists", 1, ServerData),
-    ("open.rs", "backfill_genesis", "project_file::write", 1, Folder),
     ("open.rs", "folder_for", "LocalFolder::open", 1, LocalImpl),
     ("open.rs", "open_with", ".is_file", 1, ServerData),
-    ("orphans.rs", "look", ".is_dir", 1, Folder),
-    ("orphans.rs", "look", "fs::symlink_metadata", 3, Folder),
-    ("orphans.rs", "look", "project_file::read_project_file_once", 1, Folder),
+    ("orphans.rs", "look", ".is_dir", 1, OtherPath),
+    ("orphans.rs", "look", "fs::symlink_metadata", 3, OtherPath),
+    ("orphans.rs", "look", "project_file::read_project_file_once", 1, OtherPath),
     ("orphans.rs", "mark", "fsio::write_once", 1, ServerData),
     ("orphans.rs", "remove_locked", ".file_type", 1, ServerData),
     ("orphans.rs", "remove_locked", ".is_dir", 1, ServerData),
@@ -221,8 +217,8 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("paths.rs", "write_atomic", "fs::rename", 1, ServerData),
     ("paths.rs", "write_atomic", "fsio::sync_dir", 1, ServerData),
     ("paths.rs", "write_atomic", "fsio::sync_file", 1, ServerData),
-    ("project_file.rs", "read_project_file", "LocalFolder::open", 1, Folder),
-    ("project_file.rs", "read_project_file_once", "LocalFolder::open", 1, Folder),
+    ("project_file.rs", "read_project_file", "LocalFolder::open", 1, OtherPath),
+    ("project_file.rs", "read_project_file_once", "LocalFolder::open", 1, OtherPath),
     ("rebuild/check.rs", "damaged", "File::open", 1, ServerData),
     ("rebuild/files.rs", "copies", "fs::read_dir", 1, ServerData),
     ("rebuild/files.rs", "kept_name", ".exists", 2, ServerData),
@@ -233,55 +229,29 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("rebuild/files.rs", "swap", "fs::remove_file", 1, ServerData),
     ("rebuild/files.rs", "swap", "fsio::rename_noreplace", 5, ServerData),
     ("rebuild/files.rs", "swap", "fsio::sync_dir", 1, ServerData),
-    ("rebuild/mod.rs", "foreign_genesis", "scan::scan", 1, Folder),
     ("rebuild/mod.rs", "rebuild", ".exists", 2, ServerData),
     ("rebuild/mod.rs", "rebuild", "fs::create_dir_all", 1, ServerData),
-    ("rebuild/seeds.rs", "read", ".is_file", 1, Folder),
-    ("rebuild/seeds.rs", "read", "fs::read", 1, Folder),
-    ("rebuild/seeds.rs", "read", "fs::read_dir", 1, Folder),
-    ("rebuild/seeds.rs", "read", "fs::symlink_metadata", 1, Folder),
-    ("rebuild/seeds.rs", "read", "fsio::hydrating", 1, Folder),
-    ("rebuild/seeds.rs", "read", "reserved::no_links", 1, Folder),
-    ("rebuild/seeds.rs", "read", "reserved::subdirs", 1, Folder),
     ("rebuild/store.rs", "rebuild", ".exists", 1, ServerData),
     ("rebuild/store.rs", "rebuild", "fsio::rename_noreplace", 1, ServerData),
     ("rebuild/store.rs", "rebuild_project", ".is_file", 1, ServerData),
-    ("recover/import_dir.rs", "files", ".file_type", 1, Folder),
-    ("recover/import_dir.rs", "files", ".is_dir", 1, Folder),
-    ("recover/import_dir.rs", "files", ".is_file", 1, Folder),
-    ("recover/import_dir.rs", "files", "fs::read_dir", 1, Folder),
-    ("recover/import_dir.rs", "read_capped", ".metadata", 1, Folder),
-    ("recover/import_dir.rs", "read_capped", "File::open", 1, Folder),
-    ("recover/naming.rs", "new", "scan::scan", 1, Folder),
-    ("recover/naming.rs", "of", "fs::read", 1, Folder),
-    ("reserved.rs", "dot_is_dir", ".is_dir", 1, Folder),
-    ("reserved.rs", "dot_is_dir", "fs::symlink_metadata", 1, Folder),
-    ("reserved.rs", "no_links", ".file_type", 1, Folder),
-    ("reserved.rs", "no_links", ".is_symlink", 1, Folder),
-    ("reserved.rs", "no_links", "fs::symlink_metadata", 1, Folder),
-    ("reserved.rs", "subdirs", ".file_type", 1, Folder),
-    ("reserved.rs", "subdirs", ".is_dir", 1, Folder),
-    ("reserved.rs", "subdirs", "fs::read_dir", 1, Folder),
-    ("scan/file.rs", "canonical", "fs::Metadata", 1, Folder),
-    ("scan/file.rs", "conflicted_dir", ".is_dir", 1, Folder),
-    ("scan/file.rs", "conflicted_dir", "reserved::no_links", 1, Folder),
-    ("scan/file.rs", "entry", ".is_file", 1, Folder),
-    ("scan/file.rs", "entry", "fs::Metadata", 1, Folder),
-    ("scan/file.rs", "entry", "fsio::is_placeholder", 1, Folder),
-    ("scan/file.rs", "file_identity", "fs::Metadata", 1, Folder),
-    ("scan/file.rs", "foreign_file", "fs::Metadata", 1, Folder),
-    ("scan/file.rs", "hit", "fs::Metadata", 1, Folder),
-    ("scan/file.rs", "read", "fsio::read_uncached", 1, Folder),
-    ("scan/mod.rs", "list", ".metadata", 1, Folder),
-    ("scan/mod.rs", "list", "fs::Metadata", 1, Folder),
-    ("scan/mod.rs", "list", "fs::read_dir", 1, Folder),
-    ("scan/mod.rs", "list", "reserved::no_links", 2, Folder),
-    ("scan/mod.rs", "refresh_listing", "OpenOptions::new", 1, Folder),
-    ("scan/mod.rs", "refresh_listing", "fs::remove_file", 1, Folder),
-    ("scan/mod.rs", "stat_now", "fs::Metadata", 1, Folder),
-    ("scan/mod.rs", "stat_now", "fs::metadata", 1, Folder),
-    ("scan/mod.rs", "walk", ".is_dir", 4, Folder),
-    ("scan/mod.rs", "walk", "reserved::no_links", 3, Folder),
+    ("recover/import_dir.rs", "files", ".file_type", 1, OtherPath),
+    ("recover/import_dir.rs", "files", ".is_dir", 1, OtherPath),
+    ("recover/import_dir.rs", "files", ".is_file", 1, OtherPath),
+    ("recover/import_dir.rs", "files", "fs::read_dir", 1, OtherPath),
+    ("recover/import_dir.rs", "read_capped", ".metadata", 1, OtherPath),
+    ("recover/import_dir.rs", "read_capped", "File::open", 1, OtherPath),
+    ("recover/naming.rs", "of", "fs::read", 1, OtherPath),
+    ("reserved.rs", "no_links", ".file_type", 1, LocalImpl),
+    ("reserved.rs", "no_links", ".is_symlink", 1, LocalImpl),
+    ("reserved.rs", "no_links", "fs::symlink_metadata", 1, LocalImpl),
+    ("reserved.rs", "subdirs", ".file_type", 1, LocalImpl),
+    ("reserved.rs", "subdirs", ".is_dir", 1, LocalImpl),
+    ("reserved.rs", "subdirs", "fs::read_dir", 1, LocalImpl),
+    ("scan/file.rs", "file_identity", "fs::Metadata", 1, LocalImpl),
+    ("scan/mod.rs", "refresh_listing", "OpenOptions::new", 1, LocalImpl),
+    ("scan/mod.rs", "refresh_listing", "fs::remove_file", 1, LocalImpl),
+    ("scan/mod.rs", "scan", "LocalFolder::open", 1, OtherPath),
+    ("scan/mod.rs", "scan_for", "LocalFolder::open", 1, OtherPath),
     ("server_id.rs", "create", "OpenOptions::new", 1, ServerData),
     ("server_id.rs", "create", "fs::remove_file", 1, ServerData),
     ("server_id.rs", "create", "fsio::rename_noreplace", 1, ServerData),
@@ -298,7 +268,6 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("server_id.rs", "server_identity", "fs::read", 1, ServerData),
     ("server_id.rs", "server_identity", "fs::read_to_string", 1, ServerData),
     ("server_id.rs", "server_identity", "paths::write_atomic", 2, ServerData),
-    ("status/mod.rs", "project_file_copies", "fs::read_dir", 1, Folder),
     ("storage_kind/probe.rs", "canon", "fs::canonicalize", 1, LocalImpl),
     ("storage_kind/probe.rs", "markers", ".is_dir", 1, LocalImpl),
     ("storage_kind/probe.rs", "markers", "fs::read_dir", 1, LocalImpl),
@@ -309,14 +278,6 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("storage_kind/probe.rs", "probe", "fs::read_to_string", 2, LocalImpl),
     ("storage_kind/probe.rs", "real_path", "fs::canonicalize", 1, LocalImpl),
     ("storage_kind/probe.rs", "unix_path_provider", "fs::read_to_string", 1, LocalImpl),
-    ("tick.rs", "folder_has_other_writes", ".scan_for", 1, Folder),
-    ("tick.rs", "reread_project_file", "project_file::read_project_file_once", 1, Folder),
-    ("tick.rs", "takeover", "reserved::dot_is_dir", 1, Folder),
-    ("tick.rs", "try_acquire", "reserved::dot_is_dir", 1, Folder),
-    ("verify/folder.rs", "genesis_disagree", "scan::scan", 1, Folder),
-    ("verify/folder.rs", "read", "scan::scan", 1, Folder),
-    ("verify/folder.rs", "read", "scan::stat_now", 1, Folder),
-    ("verify/mod.rs", "genesis", "project_file::read_project_file_once", 1, Folder),
 ];
 
 /// Pure helpers under `fsio::` that touch no file.
@@ -326,14 +287,11 @@ const PURE_FSIO: &[&str] = &["is_transient"];
 /// files ([`home`]).
 const WRAPPERS: &[(&str, &str)] = &[
     ("reserved", "no_links"),
-    ("reserved", "dot_is_dir"),
     ("reserved", "subdirs"),
     ("project_file", "read_project_file"),
     ("project_file", "read_project_file_once"),
-    ("project_file", "write"),
     ("paths", "write_atomic"),
     ("scan", "scan"),
-    ("scan", "stat_now"),
     ("scan", "refresh_listing"),
 ];
 
@@ -1060,7 +1018,7 @@ fn folder_and_lease_classes_are_empty_after_d55() {
         .filter(|(file, _, _, _, class)| match class {
             Folder => true,
             Lease => !file.starts_with("lease/"),
-            ServerData | LocalImpl => false,
+            ServerData | LocalImpl | OtherPath => false,
         })
         .map(|(file, f, call, n, class)| format!("{file} {f} {call} {n} {class:?}"))
         .collect();
@@ -1122,7 +1080,7 @@ use crate::fsio::{sync_dir, is_transient};
 use crate::reserved::{no_links, subdirs};
 use crate::paths;
 fn a(m: &Metadata) { lstat(p); sync_dir(d); is_transient(&e); stdfs::read(p); F::open(p); F::options(); }
-fn b() { subdirs(d); crate::reserved::dot_is_dir(p); paths::write_atomic(p, b); s.scan_for(d, k); v.map(stdfs::read); no_links(d); }
+fn b() { subdirs(d); crate::project_file::read_project_file_once(p); paths::write_atomic(p, b); s.scan_for(d, k); v.map(stdfs::read); no_links(d); LocalFolder::open(p); }
 fn c() { p.try_exists(); p.is_symlink(); p.canonicalize(); File::create_new(p); let x = std::fs::read; }
 "#;
     let code = drop_test_modules(&strip(code));
@@ -1140,9 +1098,10 @@ fn c() { p.try_exists(); p.is_symlink(); p.canonicalize(); File::create_new(p); 
             "a fs::symlink_metadata 1",
             "a fsio::sync_dir 1",
             "b .scan_for 1",
+            "b LocalFolder::open 1",
             "b fs::read 1",
             "b paths::write_atomic 1",
-            "b reserved::dot_is_dir 1",
+            "b project_file::read_project_file_once 1",
             "b reserved::no_links 1",
             "b reserved::subdirs 1",
             "c .canonicalize 1",

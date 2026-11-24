@@ -69,6 +69,9 @@ pub struct Meta {
     /// A cloud-sync placeholder whose data is not local (`fsio::is_placeholder`, or marked by
     /// the scan's test hook).
     pub placeholder: bool,
+    /// The file's identity where reading the metadata gives it for free (device and inode on
+    /// Unix); `None`: ask [`SegmentStore::identity`] when it matters.
+    pub identity: Option<(u64, u128)>,
 }
 
 /// One entry of [`SegmentStore::list`]: named even when its metadata could not be read.
@@ -239,6 +242,42 @@ pub struct Backends {
 }
 
 impl dyn SegmentStore + '_ {
+    /// The key whose [`SegmentStore::describe`] is `path`: `path` below the folder's own,
+    /// segment by segment (`describe` joins the root's path and the key's segments; the
+    /// conformance suite checks it). `None` outside the folder or for a name that is not a
+    /// key.
+    pub(crate) fn key_at(&self, path: &std::path::Path) -> Option<FolderKey> {
+        let rel = path.strip_prefix(self.describe(&FolderKey::root())).ok()?;
+        let mut key = FolderKey::root();
+        for c in rel.components() {
+            match c {
+                std::path::Component::Normal(s) => key = key.child(s.to_str()?).ok()?,
+                _ => return None,
+            }
+        }
+        Some(key)
+    }
+
+    /// `.finisher` is a real directory (not missing, not a link, not a file).
+    pub(crate) fn dot_is_dir(&self) -> bool {
+        self.stat(&FolderKey::dot())
+            .is_ok_and(|m| m.is_some_and(|m| m.what == What::Dir))
+    }
+
+    /// The real directories directly in `dir` (links are not directories), or none when `dir`
+    /// does not validate or cannot be listed (`reserved::subdirs`).
+    pub(crate) fn subdirs(&self, dir: &FolderKey) -> Vec<FolderKey> {
+        if self.validate(std::slice::from_ref(dir)).is_err() {
+            return vec![];
+        }
+        self.list_names(dir)
+            .into_iter()
+            .flat_map(|l| l.entries)
+            .filter(|e| e.what.as_ref().is_ok_and(|w| *w == What::Dir))
+            .filter_map(|e| e.key)
+            .collect()
+    }
+
     /// `StoreError::io` of `key`.
     pub(crate) fn io_err(&self, key: &FolderKey) -> impl FnOnce(io::Error) -> crate::StoreError {
         let path = self.describe(key);

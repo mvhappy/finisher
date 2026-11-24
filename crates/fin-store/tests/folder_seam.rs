@@ -14,7 +14,7 @@ use std::time::Duration;
 use fin_core::{CoreError, Rational};
 use fin_store::{CollectPolicy, OpenOptions, Store};
 use integration_support::*;
-use seam_support::Recording;
+use seam_support::{Failing, Recording};
 
 /// Every file under `dir`, by its path relative to it (`/`-separated), with its bytes.
 fn walk(dir: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -185,4 +185,191 @@ fn set_collect_refuses_when_the_lease_changes_after_staging() {
         .filter(|n| n.ends_with(".tmp"))
         .collect();
     assert!(staged.is_empty(), "{staged:?}");
+}
+
+/// A follower `b` on a folder that fails every read, listing and stat once armed: its import
+/// fails with a folder error and imports nothing; disarmed, it catches up.
+#[test]
+fn a_follower_reads_the_folder_only_through_the_trait() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/t0.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    let failing = Arc::new(Failing::local(&e.dir));
+    let mut b = Store::open_with(&e.data("b"), &e.dir, with_folder(&e, failing.clone())).unwrap();
+    let head = b.head(fin_store::MAIN);
+    assert_eq!(head, a.head(fin_store::MAIN), "b followed at open");
+    commit(&mut a, "t1", vec![asset("/m/t1.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    failing.arm(true);
+    let r = e.poll(&mut b);
+    let err = r
+        .imports
+        .iter()
+        .find_map(|i| i.error.clone())
+        .expect("the import failed");
+    // (`.finisher` does not show as a directory either: "is missing".)
+    assert_eq!(err.code, "IO_ERROR", "{err:?}");
+    assert_eq!(b.head(fin_store::MAIN), head, "nothing imported");
+    failing.arm(false);
+    e.poll(&mut b);
+    assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
+}
+
+/// `verify` reads the folder through the store's: a failing folder fails its folder checks.
+#[test]
+fn status_and_verify_read_through_the_trait() {
+    let e = env();
+    let failing = Arc::new(Failing::local(&e.dir));
+    let mut a = create(&e, "a", with_folder(&e, failing.clone())).unwrap();
+    commit(&mut a, "t0", vec![asset("/m/t0.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    assert!(a.verify().ok, "{:?}", a.verify());
+    failing.arm(true);
+    let r = a.verify();
+    assert!(!r.ok, "{r:?}");
+    let failed: Vec<_> = r
+        .checks
+        .iter()
+        .filter(|c| !c.ok)
+        .map(|c| c.name.as_str())
+        .collect();
+    assert!(failed.contains(&"segment_checksums"), "{failed:?}");
+    failing.arm(false);
+}
+
+/// The scan validates every directory it listed once more after reading: a link swapped in
+/// meanwhile (here: that last validation fails) discards the whole scan's reads, and the
+/// import reports a folder error instead of applying them.
+#[test]
+fn a_link_planted_during_a_scan_discards_its_reads() {
+    let e = env();
+    let mut a = e.create("a");
+    commit(&mut a, "t0", vec![asset("/m/t0.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    let failing = Arc::new(Failing::local(&e.dir));
+    let mut b = Store::open_with(&e.data("b"), &e.dir, with_folder(&e, failing.clone())).unwrap();
+    let head = b.head(fin_store::MAIN);
+    commit(&mut a, "t1", vec![asset("/m/t1.mov")]);
+    assert_eq!(e.flush(&mut a), 1);
+    // One scan validates each listed directory before and after listing it (two each) and
+    // then all of them at once: the last call is the final check.
+    let mut scanner = fin_store::scan::Scanner::new();
+    let before = failing.validations();
+    scanner.scan_folder(failing.as_ref()).unwrap();
+    let per_scan = failing.validations() - before;
+    failing.fail_validate_after(per_scan - 1);
+    let err = scanner.scan_folder(failing.as_ref()).unwrap_err();
+    assert!(err.to_string().contains("swapped in"), "{err}");
+    failing.fail_validate_after(-1);
+    let reads = fin_store::scan::reads();
+    failing.fail_validate_after(per_scan - 1);
+    let r = e.poll(&mut b);
+    failing.fail_validate_after(-1);
+    assert!(fin_store::scan::reads() > reads, "the files were read");
+    assert!(
+        r.imports
+            .iter()
+            .any(|i| i.error.as_ref().is_some_and(|e| e.code == "IO_ERROR")),
+        "{:?}",
+        r.imports
+    );
+    assert_eq!(b.head(fin_store::MAIN), head, "nothing read was applied");
+    e.poll(&mut b);
+    assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
+}
+
+/// What a scan costs the folder, per call (the review's lstat question, #326): one `list`
+/// (each entry's metadata, as the scan's `DirEntry::metadata` was) per directory, a read
+/// per file not cached, and on Unix no identity asked (the listing carries device and
+/// inode, as before). A cached scan reads nothing.
+#[test]
+fn a_scan_lists_each_directory_once_and_asks_no_identity_on_unix() {
+    let e = env();
+    let mut a = e.create("a");
+    for i in 0..3 {
+        let id = format!("t{i}");
+        commit(&mut a, &id, vec![asset(&format!("/m/{id}.mov"))]);
+        assert_eq!(e.flush(&mut a), 1);
+    }
+    let rec = Recording::local(&e.dir);
+    let mut scanner = fin_store::scan::Scanner::new();
+    let count = |m: &str| rec.calls().iter().filter(|c| c.0 == m).count();
+    let entries = scanner.scan_folder(&rec).unwrap();
+    let segs = entries
+        .iter()
+        .filter(|e| matches!(e, fin_store::scan::Entry::Segment { .. }))
+        .count();
+    assert_eq!(segs, 3);
+    // `.finisher`, `segments`, `segments/main`, `snapshots`, `compaction`.
+    assert_eq!(count("list"), 5, "{:?}", rec.calls());
+    assert_eq!(count("list_names"), 0);
+    assert_eq!(count("stat"), 0);
+    assert_eq!(count("read"), 3);
+    assert_eq!(count("identity"), if cfg!(unix) { 0 } else { 3 });
+    let before = rec.calls().len();
+    assert_eq!(scanner.scan_folder(&rec).unwrap(), entries);
+    let again: Vec<_> = rec.calls()[before..].iter().map(|c| c.0).collect();
+    assert!(
+        !again.contains(&"read"),
+        "a cached scan reads nothing: {again:?}"
+    );
+    assert_eq!(again.iter().filter(|m| **m == "list").count(), 5);
+}
+
+/// A measurement, run by hand (`--ignored --nocapture`): what `LocalFolder`'s listings cost
+/// against the `std::fs` calls the store made before the seam, on the folder `FIN_MEASURE_DIR`
+/// names (a NAS mount, say) or a temp dir. Each figure is the median of 9 runs.
+#[test]
+#[ignore = "a measurement"]
+fn measure_listing_costs() {
+    use fin_store::folder::{FolderKey, LocalFolder, SegmentStore};
+    use std::time::Instant;
+    let tmp = tempfile::tempdir().unwrap();
+    let root =
+        std::env::var_os("FIN_MEASURE_DIR").map_or_else(|| tmp.path().to_path_buf(), PathBuf::from);
+    let dir = root.join(".finisher").join("segments").join("main");
+    fs::create_dir_all(&dir).unwrap();
+    let n = 2000;
+    for i in 0..n {
+        fs::write(dir.join(format!("f{i:05}.fseg")), b"x").unwrap();
+    }
+    let folder = LocalFolder::open(root.clone());
+    let key = FolderKey::segments("main").unwrap();
+    let median = |f: &mut dyn FnMut() -> usize| {
+        let mut t: Vec<_> = (0..9)
+            .map(|_| {
+                let s = Instant::now();
+                assert_eq!(f(), n);
+                s.elapsed()
+            })
+            .collect();
+        t.sort();
+        t[4]
+    };
+    let raw_meta = median(&mut || {
+        fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().metadata().is_ok())
+            .count()
+    });
+    let list = median(&mut || folder.list(&key).unwrap().entries.len());
+    let raw_names = median(&mut || fs::read_dir(&dir).unwrap().count());
+    let names = median(&mut || folder.list_names(&key).unwrap().entries.len());
+    let ids = median(&mut || {
+        folder
+            .list(&key)
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|l| l.meta.as_ref().unwrap().identity.is_some() || cfg!(not(unix)))
+            .count()
+    });
+    println!(
+        "{n} files: read_dir+metadata {raw_meta:?}, list {list:?}, list with identities {ids:?}; \
+         read_dir {raw_names:?}, list_names {names:?}"
+    );
+    for i in 0..n {
+        let _ = fs::remove_file(dir.join(format!("f{i:05}.fseg")));
+    }
 }

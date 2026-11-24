@@ -1,13 +1,13 @@
-//! Wrappers around `LocalFolder` for the seam tests (`tests/folder_seam.rs`, plan Tasks 3–4):
-//! [`Recording`] logs every call it is given; [`Failing`] fails reads, listings and stats once
-//! armed. Both report the wrapped folder's root, so a store accepts them before the lease has
+//! Folders for the seam tests (`tests/folder_seam.rs`, plan Tasks 3–5): wrappers around
+//! `LocalFolder` ([`Recording`] logs every call it is given; [`Failing`] fails reads, listings
+//! and stats once armed) and [`mem_folder::MemFolder`], a second implementation. Both report the wrapped folder's root, so a store accepts them before the lease has
 //! its own seam (`OpenOptions::folder_for`).
 #![allow(dead_code)]
 
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 use fin_core::CoreError;
@@ -174,11 +174,15 @@ impl SegmentStore for Recording {
     }
 }
 
-/// A [`LocalFolder`] whose reads, listings and stats fail (`ErrorKind::Other`) once armed.
+/// A [`LocalFolder`] whose reads, listings and stats fail (`ErrorKind::Other`) once armed,
+/// and whose `validate` can be made to fail after a number of calls (a link swapped in).
 #[derive(Debug)]
 pub struct Failing {
     pub inner: LocalFolder,
     armed: AtomicBool,
+    /// `validate` calls left before it fails; negative: never fails. Counts every call.
+    validations_left: AtomicI64,
+    validations: AtomicI64,
 }
 
 impl Failing {
@@ -186,11 +190,23 @@ impl Failing {
         Failing {
             inner: LocalFolder::open(root.to_path_buf()),
             armed: AtomicBool::new(false),
+            validations_left: AtomicI64::new(-1),
+            validations: AtomicI64::new(0),
         }
     }
 
     pub fn arm(&self, on: bool) {
         self.armed.store(on, Ordering::SeqCst);
+    }
+
+    /// `validate` succeeds `n` more times, then fails until reset with a negative `n`.
+    pub fn fail_validate_after(&self, n: i64) {
+        self.validations_left.store(n, Ordering::SeqCst);
+    }
+
+    /// `validate` calls so far.
+    pub fn validations(&self) -> i64 {
+        self.validations.load(Ordering::SeqCst)
     }
 
     fn check(&self) -> io::Result<()> {
@@ -268,6 +284,14 @@ impl SegmentStore for Failing {
         self.inner.refresh_listing(dir)
     }
     fn validate(&self, dirs: &[FolderKey]) -> io::Result<()> {
+        self.validations.fetch_add(1, Ordering::SeqCst);
+        let left = self.validations_left.load(Ordering::SeqCst);
+        if left == 0 {
+            return Err(io::Error::other("a link was swapped in (test)"));
+        }
+        if left > 0 {
+            self.validations_left.fetch_sub(1, Ordering::SeqCst);
+        }
         self.inner.validate(dirs)
     }
     fn missing_file_retry(&self) -> (Duration, bool) {

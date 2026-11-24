@@ -4,42 +4,41 @@
 //! state upcasts are offered; whether one seeds is decided against
 //! the resolved chain (`import::apply`, step 3).
 
-use std::fs;
-use std::path::Path;
-
+use crate::folder::{FolderKey, ReadHow, SegmentStore, What};
 use crate::import::Seed;
 use crate::names::{SnapName, hash12};
 use crate::scan::SNAPSHOT_CAP;
 use crate::snapfile;
 
-pub(super) fn read(project_dir: &Path, project_id: &str, genesis_hash: &str) -> Vec<Seed> {
-    let root = project_dir.join(".finisher").join("snapshots");
+pub(super) fn read(folder: &dyn SegmentStore, project_id: &str, genesis_hash: &str) -> Vec<Seed> {
     let mut out = vec![];
     // Never through a link (`crate::reserved`): a linked `snapshots/` or branch directory
     // offers nothing.
-    for dir in crate::reserved::subdirs(&root) {
-        let Some(branch) = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+    for dir in folder.subdirs(&FolderKey::snapshots_root()) {
+        let Some(branch) = dir.name().map(str::to_owned) else {
             continue;
         };
-        if crate::reserved::no_links(&dir).is_err() {
+        if folder.validate(std::slice::from_ref(&dir)).is_err() {
             continue;
         }
-        let Ok(files) = fs::read_dir(&dir) else {
+        let Ok(files) = folder.list_names(&dir) else {
             continue;
         };
-        for f in files.filter_map(Result::ok) {
-            let Some(name) = f.file_name().to_str().and_then(SnapName::parse) else {
+        for f in files.entries {
+            let Some(key) = f.key else {
                 continue;
             };
-            let Ok(meta) = fs::symlink_metadata(f.path()) else {
+            let Some(name) = key.name().and_then(SnapName::parse) else {
                 continue;
             };
-            if !meta.is_file() || meta.len() > SNAPSHOT_CAP {
+            let Ok(Some(meta)) = folder.stat(&key) else {
+                continue;
+            };
+            if meta.what != What::File || meta.len > SNAPSHOT_CAP {
                 continue;
             }
             // Reading a placeholder downloads it; a first read that times out is retried.
-            let path = f.path();
-            let Ok(bytes) = crate::fsio::hydrating(&path, || fs::read(&path)) else {
+            let Ok(bytes) = folder.read(&key, ReadHow::Hydrating) else {
                 continue;
             };
             let Ok(snap) = snapfile::decode(&bytes) else {

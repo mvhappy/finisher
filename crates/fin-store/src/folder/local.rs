@@ -69,6 +69,7 @@ impl LocalFolder {
             len: meta.len(),
             modified: meta.modified().ok(),
             placeholder: fsio::is_placeholder(path, meta) || crate::scan::hooked_placeholder(path),
+            identity: free_identity(meta),
         }
     }
 
@@ -97,6 +98,21 @@ impl LocalFolder {
         v.sort_by(|a, b| a.0.cmp(&b.0));
         out.entries = v.into_iter().map(|(_, l)| l).collect();
         Ok(out)
+    }
+}
+
+/// The identity the metadata carries (Unix: device and inode, as the scan's
+/// `file_identity`); elsewhere none without opening the file.
+fn free_identity(meta: &fs::Metadata) -> Option<(u64, u128)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta.ino() != 0).then(|| (meta.dev(), u128::from(meta.ino())))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
     }
 }
 
@@ -184,9 +200,14 @@ impl SegmentStore for LocalFolder {
         }
     }
 
-    /// The scan's `file_identity` of the file's own metadata (links not followed).
+    /// The scan's `file_identity` of the file's own metadata (links not followed). On
+    /// Windows the file is opened (`identity::file_identity`), as the scan did: a missing
+    /// file has none.
     fn identity(&self, key: &FolderKey) -> io::Result<Option<(u64, u128)>> {
         let path = self.path(key);
+        #[cfg(windows)]
+        return Ok(crate::identity::file_identity(&path));
+        #[cfg(not(windows))]
         match fs::symlink_metadata(&path) {
             Ok(meta) => Ok(crate::scan::file_identity(&path, &meta)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
