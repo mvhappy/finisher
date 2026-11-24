@@ -126,6 +126,10 @@ fn ask(
     }
     let answer: Answer =
         serde_json::from_value(backend.project_call("branch.seen", payload).ok()?).ok()?;
+    // A rewind between the snapshot and this answer: what it lists is not what was shown.
+    if snap.generation.as_ref() != Some(&answer.generation) {
+        return None;
+    }
     let mut others = answer.others;
     if !answer.kept && !others.is_empty() {
         // A person is told every author's records: its own are no news to it.
@@ -142,16 +146,14 @@ fn ask(
             receipt: answer.receipt,
         })
     } else {
-        // A snapshot without a generation (an older server) writes no cursor.
-        file.filter(|_| snap.generation.is_some())
-            .map(|(sd, project_id, branch_id, _)| Ack::File {
-                sd,
-                project_id,
-                branch_id,
-                from: answer.from,
-                through: answer.through,
-                generation: answer.generation,
-            })
+        file.map(|(sd, project_id, branch_id, _)| Ack::File {
+            sd,
+            project_id,
+            branch_id,
+            from: answer.from,
+            through: answer.through,
+            generation: answer.generation,
+        })
     };
     Some((since, ack))
 }

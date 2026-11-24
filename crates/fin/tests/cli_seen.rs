@@ -229,6 +229,21 @@ fn a_rewind_replaces_the_file_cursor() {
     );
 }
 
+#[test]
+fn a_rewind_between_the_snapshot_and_the_answer_moves_nothing() {
+    // The snapshot was read at g2; `branch.seen` answers for g1: not what was shown.
+    let fake = Fake::person();
+    *fake.now.lock().unwrap() = generation("g2");
+    fake.set_cursor(json!({ "rev": 3, "generation": generation("g1") }));
+    let doc = fake.read(&["view"]);
+    assert!(doc.get("since").is_none(), "{doc}");
+    assert_eq!(fake.sent("branch.seen").len(), 1);
+    assert_eq!(
+        fake.cursor(),
+        json!({ "rev": 3, "generation": generation("g1") })
+    );
+}
+
 fn notice(rev: u64, author: &str) -> Value {
     json!({ "rev": rev, "author": author, "txId": format!("01tx{rev}"), "ids": ["c1"], "idsTotal": 1 })
 }

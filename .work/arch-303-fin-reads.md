@@ -8,13 +8,22 @@ person: the `fin-config.json` cursor `{rev, generation}`). Only when the server 
 `tx.seenRev` (#634 adds it; lands after 7a).
 
 ## Status
-- In progress: tests first (`crates/fin/tests/cli_seen.rs`).
+- 7a built: `seen.rs`, config cursor, call sites, `since` declared (`read_output_of`),
+  `fin-outputs.json` regenerated, guide topic `reading-a-timeline` v2, spec sp7 §11.2.
 
 ## Next step
-- 7a: implement `seen.rs`, config cursor, call sites, declared outputs; regen; verify.
+- Verify (cli_seen, `cargo test -p fin` with server, clippy, gates); merge
+  `home/sp4c-edit-breadth` again before the final run (re-apply the style.rs line if
+  `arch-316-presets-copied` landed).
 - 7b (own branch, after `fu-571-output-pass` lands): `look`, `listen` (both answer `rev`),
-  `log`, `fonts ls`; add them to `SEES` and drop the 7b list in `seen.rs`'s drift test.
+  `log`, `fonts ls`; move them from `LATER` (`seen_tests.rs`) into `SEES`, add them to
+  `READS` in `cli_seen.rs`, and to `read_output_of` rows.
 
 ## Blockers/questions
+- Design calls (plan silent): `since` keys renamed `fromRev`/`throughRev`/`othersTotal`
+  (`from`/`more` already have other types in fin's outputs, #571 one-type-per-key); a
+  person's own records are filtered from `since` (`auth.whoami`); `backend.rs` gained
+  `has_feature` (plan said not edited); ack goes from `output::ok` after a successful write.
 
 ## Last verification
+- `cargo test -p fin --test cli_seen`: 16 passed (before the rewind case: 15).
