@@ -201,8 +201,8 @@ fn cannot_copy(rec: &LogRec, why: &str) -> CoreError {
 
 /// A copy of `rec` that re-ran into `c`: `NEWER_FORMAT {class: "additive"}` when `rec` is a
 /// newer model's record and `c` a client-policy refusal of what this build has no spec for
-/// yet (a generator param's `INVALID_OP {reason: notYet}`, an effect kind's or param's
-/// `PARAM_UNKNOWN`). The newer writer accepted it; a copy re-runs an edit as a client's
+/// yet (`details.reason: notYet`: a generator param's `INVALID_OP`, a pack effect's or its
+/// param's `PARAM_UNKNOWN`). The newer writer accepted it; a copy re-runs an edit as a client's
 /// (`merge::rerun_mode`), so this reader would refuse what an updated one copies (#314).
 pub(crate) fn newer_refusal(rec: &LogRec, c: &crate::rebase::Conflict) -> Option<CoreError> {
     newer_policy(rec, &c.reason, c.details.as_deref())
@@ -215,24 +215,29 @@ fn newer_error(rec: &LogRec, e: CoreError) -> CoreError {
     newer_policy(rec, &e.code, Some(&e.details)).unwrap_or(e)
 }
 
-/// The mapping of [`newer_refusal`]: a refusal `code` with `details` of a copy of `rec`.
-/// `PARAM_UNKNOWN`, and a refusal with `reason: notYet` (`INVALID_OP`, `TRACK_KIND_MISMATCH`
-/// of a generator), are what an update may accept.
+/// The mapping of [`newer_refusal`]: a refusal `code` with `details` of a copy of `rec`. Only a
+/// refusal for want of a spec (`reason: notYet`: `INVALID_OP` and `TRACK_KIND_MISMATCH` of a
+/// generator, `PARAM_UNKNOWN` of a pack effect) is what an update may accept. Any other
+/// refusal, a `PARAM_UNKNOWN` for an effect or a mask the target no longer has among them, is
+/// the conflict it is at any schema.
 fn newer_policy(
     rec: &LogRec,
     code: &str,
     details: Option<&serde_json::Value>,
 ) -> Option<CoreError> {
-    if rec.record.schema_version <= SCHEMA_VERSION {
+    if rec.record.schema_version <= SCHEMA_VERSION || !not_yet(details) {
         return None;
     }
-    let not_yet =
-        details.is_some_and(|d| d.get("reason").and_then(|r| r.as_str()) == Some("notYet"));
-    match code {
-        "PARAM_UNKNOWN" => Some(cannot_copy(rec, "has no spec for what it sets")),
-        _ if not_yet => Some(cannot_copy(rec, "cannot apply it yet")),
-        _ => None,
-    }
+    let why = match code {
+        "PARAM_UNKNOWN" => "has no spec for what it sets",
+        _ => "cannot apply it yet",
+    };
+    Some(cannot_copy(rec, why))
+}
+
+/// Whether refusal `details` say the refusal is for want of a spec (`reason: notYet`).
+fn not_yet(details: Option<&serde_json::Value>) -> bool {
+    details.is_some_and(|d| d.get("reason").and_then(|r| r.as_str()) == Some("notYet"))
 }
 
 /// Who wrote the records a plan names as causes: `recs` (the records the plan read: their
@@ -414,4 +419,23 @@ pub struct Planned {
     /// One per item the record puts back with a ripple restore or move
     /// (`rebase::placement`), in op order; empty for other ops.
     pub placements: Vec<crate::rebase::placement::Placement>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// Only a refusal for want of a spec waits for an update: an item with no effect or no
+    /// mask (`PARAM_UNKNOWN` without `reason: notYet`) is a conflict at any schema.
+    #[test]
+    fn only_not_yet_refusals_wait_for_an_update() {
+        assert!(super::not_yet(Some(
+            &json!({ "reason": "notYet", "path": "params.x" })
+        )));
+        assert!(!super::not_yet(Some(
+            &json!({ "path": "mask.feather", "item": "c1", "alternatives": [] })
+        )));
+        assert!(!super::not_yet(Some(&json!({ "reason": "removed" }))));
+        assert!(!super::not_yet(None));
+    }
 }

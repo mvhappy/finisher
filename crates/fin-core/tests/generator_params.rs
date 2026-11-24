@@ -355,3 +355,25 @@ fn a_client_overwrite_carves_a_generator() {
     );
     assert_eq!(undo(&a), p);
 }
+
+/// Describing a generator's paths (`params::find`, what `fin param set` and `fin keyframe` look
+/// a path up with): its registry paths resolve; only `params.<name>` answers `INVALID_OP
+/// {reason: notYet}`, path by path, so no caller fails on the generator as a whole.
+#[test]
+fn describing_a_generator_refuses_only_its_kind_params() {
+    use fin_core::params::{ScopeOf, find};
+    let p = with_generator();
+    let scope = ScopeOf::Item {
+        item: generator(&p),
+        template: None,
+    };
+    for path in ["opacity", "transform.position", "crop.left"] {
+        find(&scope, path).unwrap_or_else(|e| panic!("{path}: {e:?}"));
+    }
+    let e = find(&scope, "params.scale").unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_OP", &json!("notYet")),
+        "{e:?}"
+    );
+}

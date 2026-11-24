@@ -1,8 +1,8 @@
 //! A merge or cherry-pick re-runs a copied edit as a client's (`merge::rerun_mode`). A newer
 //! model's record this code read in full may still hold what this build's client policy
 //! refuses because it has no spec for it yet: a generator param edit (`INVALID_OP {reason:
-//! notYet}`) or an effect of a pack's kind (`PARAM_UNKNOWN`). Copying it is then
-//! `NEWER_FORMAT {class: "additive"}` ("update needed"), not a conflict the person could
+//! notYet}`) or an effect of a pack's kind (`PARAM_UNKNOWN {reason: notYet}`). Copying it is
+//! then `NEWER_FORMAT {class: "additive"}` ("update needed"), not a conflict the person could
 //! resolve. The same record at this schema is the ordinary policy conflict.
 
 mod common;
@@ -117,4 +117,80 @@ fn a_refusal_in_the_source_frame_read_maps_the_same_way() {
         }
         assert_eq!(log.state("main"), genesis, "nothing copied");
     }
+}
+
+/// Only a refusal for want of a spec (`reason: notYet`) waits for an update. A newer record
+/// setting `mask.feather` on an item whose mask the target removed is a real conflict, which no
+/// update resolves.
+#[test]
+fn a_newer_record_hitting_a_removed_mask_is_a_conflict() {
+    let matte = fin_core::AssetAdd {
+        kind: fin_core::AssetKind::Matte,
+        ..fin_core::AssetAdd::media(
+            "$m",
+            fin_core::AssetLocation::project("m/matte.mp4"),
+            secs(10),
+            Some(fin_core::VideoInfo::coded(1920, 1080, secs(30))),
+            None,
+            "fp2:2c7f9141283c3b8002d81d9766397cd850e4237dbe4eb44c21ffb157a8cfef92",
+        )
+    };
+    let with_matte = apply(&with_clips(&[4]), vec![matte.into()]);
+    let mask: Op = fin_core::MaskSet {
+        item: "c1".into(),
+        mask: fin_core::Mask {
+            matte: with_matte.bindings["$m"].clone(),
+            feather: 0.0,
+            choke: 0.0,
+            invert: false,
+        },
+        keyframes: Default::default(),
+    }
+    .into();
+    let genesis = apply(&with_matte.project, vec![mask]).project;
+    let feather: Op = ParamSet {
+        item: "c1".into(),
+        path: "mask.feather".into(),
+        value: Some(ParamValue::Number(4.0)),
+    }
+    .into();
+    let mut log = log_with(&genesis, feather, fin_core::SCHEMA_VERSION + 1);
+    let removed = fin_core::MaskRemove { item: "c1".into() }.into();
+    log.commit("main", "tx-r", "ann", vec![removed]);
+    let head = log.state("main");
+    for e in [
+        log.merge("br", "main", "bob", "m1", false).unwrap_err(),
+        log.pick("tx-e", "main", "bob", "p1").unwrap_err(),
+    ] {
+        assert_eq!(e.code, "CONFLICT", "{e:?}");
+    }
+    assert_eq!(log.state("main"), head, "nothing copied");
+    // Skipping conflicts skips it: no update is waited for.
+    let plan = log.merge("br", "main", "bob", "m2", true).unwrap();
+    assert_eq!(plan.conflicts.len(), 1, "{:?}", plan.conflicts);
+}
+
+/// A newer record that only switches a pack effect off is the registry's `enabled` edit: it
+/// copies, not `NEWER_FORMAT`.
+#[test]
+fn a_newer_record_switching_a_pack_effect_off_copies() {
+    let added = apply_inside(&with_clips(&[4]), vec![pack_effect()]);
+    let fx = added.bindings["$fx"].clone();
+    let off: Op = ParamSet {
+        item: "c1".into(),
+        path: format!("effects.{fx}.enabled"),
+        value: Some(ParamValue::Bool(false)),
+    }
+    .into();
+    let newer = fin_core::SCHEMA_VERSION + 1;
+    let mut log = log_with(&added.project, off.clone(), newer);
+    log.merge("br", "main", "bob", "m1", false)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let effects = &log.state("main").timelines[0].tracks[0].items[0]
+        .common
+        .effects;
+    assert!(!effects[0].enabled);
+    let mut log = log_with(&added.project, off, newer);
+    log.pick("tx-e", "main", "bob", "p1")
+        .unwrap_or_else(|e| panic!("{e:?}"));
 }
