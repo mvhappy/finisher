@@ -140,6 +140,7 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::ParamSet { .. }
         | Op::EffectRemove { .. }
         | Op::StyleSet { .. }
+        | Op::StyleSetSafeArea { .. }
         | Op::StyleRemove { .. }
         | Op::FontUnpin { .. }
         | Op::FontRepin { .. }

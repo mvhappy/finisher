@@ -150,7 +150,7 @@ pub const ANALYZER_ARTIFACT_SCHEMA: Feature = Feature::Field("analyzers[].artifa
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
 /// kinds it consumes, the four fields, the five methods it serves, the model step of host API
-/// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's members. It is the one availability set: what a
+/// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
 /// here in the commit that makes it consumable or serves it.
@@ -181,6 +181,11 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Model("item.generator"),
     Feature::Model("transition.params"),
     Feature::Model("transition.kind.qualified"),
+    // Model schema 10 (arch D48, #316; additive): a caption style's copied `safeArea` and its
+    // `origin` (also on `style.add`), and the `style.setSafeArea` op.
+    Feature::Model("captionstyle.safeArea"),
+    Feature::Model("captionstyle.origin"),
+    Feature::Model("style.setSafeArea"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

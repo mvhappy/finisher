@@ -41,6 +41,9 @@ fn main() {
             println!("{}", serde_json::to_string(&probe).expect("serialisable"));
             std::process::exit(0)
         }
+        Ok(launch::Command::Network(op)) => std::process::exit(
+            launch::network(op).unwrap_or_else(|e| fail(EXIT_USAGE, "USAGE", None, &e)),
+        ),
         Err(e) => fail(EXIT_USAGE, "USAGE", None, &e),
     };
     if let Some(v) = launch::refused_env(|v| std::env::var_os(v).is_some()) {

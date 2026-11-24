@@ -73,11 +73,13 @@ fn caption_import_words_and_srt_make_blocks() {
         ],
     );
     assert_eq!(r.code, 0, "{}", r.stdout);
+    // The preset is copied into the project first (#316): `$copy`, which the captions name.
     assert_eq!(
         r.json["bindings"],
-        json!({ "$cap1": "cap3", "$cap2": "cap4" })
+        json!({ "$cap1": "cap3", "$cap2": "cap4", "$copy": "st2" })
     );
     let resolved = &r.json["resolved"];
+    assert_eq!(resolved["style"], "$copy");
     assert_eq!(resolved["items"], json!(["$cap1", "$cap2"]));
     assert_eq!(resolved["at"], "10");
     assert_eq!(resolved["words"], 3);
@@ -430,4 +432,56 @@ fn batch_caption_overflow_names_line() {
 #[test]
 fn server_tests_ran_or_explicitly_skipped() {
     support::server_tests_ran_or_explicitly_skipped();
+}
+
+/// #316 (arch D48): applying a built-in copies it into the project. `caption style` with a
+/// preset adds its copy and names it; `style add --from preset:` copies every value with the
+/// zone's area and the origin; `style set safeZone` sets the name then the area; `style set
+/// safeArea` sets a custom one, whose bounds the op judges.
+#[test]
+fn presets_and_zones_are_copied_when_applied() {
+    let doc = dry(&["caption", "style", "cap2", "preset:clean", "--clear"]);
+    assert_eq!(doc["resolved"]["style"], "$copy", "{doc}");
+    assert!(doc["bindings"]["$copy"].is_string(), "{doc}");
+    let doc = dry(&["style", "add", "--name", "Mine", "--from", "preset:bold"]);
+    let r = &doc["resolved"];
+    assert_eq!(
+        (&r["from"], &r["origin"]),
+        (&json!("preset:bold"), &json!("preset:bold"))
+    );
+    assert_eq!(r["safeArea"]["zone"], "tiktok", "{doc}");
+    assert_eq!(r["set"]["text.size"], 72.0, "{doc}");
+    let doc = dry(&["style", "set", "st1", "safeZone", "tiktok"]);
+    assert_eq!(doc["resolved"]["value"], "tiktok", "{doc}");
+    assert_eq!(doc["resolved"]["safeArea"]["zone"], "tiktok", "{doc}");
+    let doc = dry(&[
+        "style",
+        "set",
+        "st1",
+        "safeArea",
+        "1080x1920:200,100,400,100",
+    ]);
+    assert_eq!(
+        doc["resolved"]["safeArea"],
+        json!({ "width": 1080, "height": 1920, "top": 200, "bottom": 400, "left": 100,
+                "right": 100 }),
+        "{doc}"
+    );
+    let doc = dry(&["style", "set", "st1", "safeArea", "--reset"]);
+    assert_eq!(doc["resolved"]["safeArea"], Value::Null, "{doc}");
+
+    let tmp = tempfile::tempdir().unwrap();
+    refused_in(
+        tmp.path(),
+        &["style", "set", "st1", "safeArea", "1080x1920"],
+        2,
+        "USAGE",
+    );
+    let e = refused_in(
+        tmp.path(),
+        &["style", "set", "st1", "safeArea", "1080x1920:0,540,0,540"],
+        3,
+        "INVALID_RANGE",
+    );
+    assert_eq!(e["details"]["path"], "safeArea.left");
 }

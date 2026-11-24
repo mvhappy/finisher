@@ -1,5 +1,5 @@
-//! `skew.probe` (test-only, #317, arch D49, D39): the op of the synthetic model step 9 → 10
-//! that the features `test-skew-additive` and `test-skew-breaking` add, so a skew run has a
+//! `skew.probe` (test-only, #317, arch D49, D39): the op of the synthetic model step from
+//! `REAL_SCHEMA_VERSION` to one past it (10 → 11 today) that the features `test-skew-additive` and `test-skew-breaking` add, so a skew run has a
 //! server one step newer than its client. Compiled only under either feature; never in a
 //! shipped build (`scripts/check-skew-features.mjs`), and absent from the generated schema and
 //! TS types, which are generated without them.

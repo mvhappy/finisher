@@ -48,7 +48,7 @@ pub use ops::{
 };
 pub use ops::{
     CaptionMerge, CaptionSetStyle, CaptionSetText, CaptionSetWords, CaptionSplit, FontPinOp,
-    FontRepin, FontUnpin, StyleAdd, StyleRemove, StyleSet,
+    FontRepin, FontUnpin, StyleAdd, StyleRemove, StyleSet, StyleSetSafeArea,
 };
 pub use ops::{
     EffectAdd, EffectMove, EffectRemove, EffectRestore, KeyframeRemove, KeyframeRestore,

@@ -28,8 +28,9 @@ pub use asset::{
 };
 pub use asset_location::{AssetLocation, AssetRoot, MAX_LOCATION_PATH_BYTES, check_location_path};
 pub use caption::{
-    Anchor, CaptionAnimation, CaptionBlock, CaptionBox, CaptionPosition, CaptionSource,
-    CaptionStyle, Stroke, Word,
+    Anchor, BoundsError, CaptionAnimation, CaptionBlock, CaptionBox, CaptionPosition,
+    CaptionSource, CaptionStyle, MAX_SAFE_AREA_PX, MAX_SAFE_AREA_ZONE_BYTES,
+    MAX_STYLE_ORIGIN_BYTES, SafeArea, Stroke, Word, check_style_origin,
 };
 pub use fonts::{FontFormat, FontPin, FontSource, Fonts, font_key};
 pub use item::{
@@ -56,13 +57,19 @@ pub use transition_kind::{
 /// (plan 7G Task 9, Decision 11). 9: an asset's `location` (a root and a relative path) in
 /// place of its `path`, the sampled `fp2` fingerprint, `contentHash` and `asset.hash` (arch
 /// D40; a breaking step, arch D39), the `generator` item kind, and a transition's open `kind`
-/// name and `params` (arch D47, #314).
+/// name and `params` (arch D47, #314). 10: a caption style's copied `safeArea` and its
+/// `origin`, `style.add`'s `safeArea` and `origin`, and the `style.setSafeArea` op (arch D48,
+/// #316; an additive step, arch D39).
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION;
 /// Version of the serialized model and op format: under the test-only skew features (#317),
-/// one synthetic step past the real 9 (`skew.probe` and `skewProbe`, [`SkewProbe`]).
+/// one synthetic step past the real one (`skew.probe` and `skewProbe`, [`SkewProbe`]).
 #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
-pub const SCHEMA_VERSION: u32 = 10;
+pub const SCHEMA_VERSION: u32 = REAL_SCHEMA_VERSION + 1;
+
+/// The schema of the real model steps: [`SCHEMA_VERSION`] in every build but the test-only
+/// skew ones (#317), whose synthetic step goes from here. A real bump changes this one.
+pub const REAL_SCHEMA_VERSION: u32 = 10;
 
 /// The oldest model schema that reads every value this code writes (arch D39): one above the
 /// last breaking step of the upgrade tables.

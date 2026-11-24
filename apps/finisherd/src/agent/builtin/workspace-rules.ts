@@ -18,10 +18,15 @@
 //   `x.key.` opens `x.key`) or holding a `:` (a file's stream, `x.key::$DATA`; #592), is
 //   `PATH_NOT_ALLOWED` before any rule or card.
 // - **deny:** the call does not run; its tool result is `RULE_DENIED` (exit 7: do not retry),
-//   whose message is the provider requests' `denyMessage` (the rule and its layer, or the mode)
-//   and whose details name the reason, rule and layer. No host path reaches the model or the
+//   unless the deny is only for want of time (`Explained.late`: a path, a rule folder or the path
+//   worker did not answer in time; never a deny a rule matched for certain), which is the
+//   retryable `CONFLICT {reason: decisionLate}` of a decision taken again (below; #676). Its
+//   message is the provider requests' `denyMessage` (the rule and its layer, or the mode) and its
+//   details name the reason, rule and layer. No host path reaches the model or the
 //   session (spec §9.1): the result leaves out the name the rules decided on, and a card names
-//   its path relative to the workspace (`workspace-names.ts`).
+//   its path relative to the workspace (`workspace-names.ts`), so it offers `remember: session`
+//   alone (`subject.rememberScopes`; `project` and `projectLocal` are refused `workspaceCard`,
+//   owner decision 2026-11-24, #592).
 // - **ask:** a `provider` card, written as a CLI request's is (`approvals.ts` `subjectOf`, rpc
 //   `provider.request`, its `remember: false` cases), which moves the session to
 //   `waitingApproval`; the call waits on it as a `fin` call waits on a rule's card
@@ -45,7 +50,20 @@
 //     that cannot be read, is an error the call may be retried after, never a do-not-retry
 //     denial; its error leaves host paths out (`pathFree`; an `INTERNAL` one reaches the model by
 //     its code and a fixed message only).
-// - **allow:** the call runs.
+// - **Decided again** (owner decision 2026-11-24, #589 gap 3): after a card's allow the same call
+//   is decided again, right before it runs, so a deny added during the wait wins: a deny is
+//   `RULE_DENIED`; an allow, or an ask naming the same file as the card (the rules' resolved
+//   name), runs; an ask naming another file (a link moved meanwhile) is `CONFLICT {reason:
+//   targetMoved}`, whose retry opens a card naming it; a decision that failed closed because a
+//   path, a rule folder or the path worker did not answer in time (`Explained.late`; never a
+//   deny a rule or check gave on its own, which stays `RULE_DENIED`) is `CONFLICT {reason:
+//   decisionLate, late, rule?}`, naming what was late (a rule's id, never a host path), a
+//   residual: while it stays late no allowed card runs the call (spec §7.4); rules that cannot
+//   be read, a retryable error. Neither CONFLICT says do not retry.
+// - **allow:** the call runs, held to what the deciding decision resolved when it resolved one
+//   (`bind`, `ToolCall.opened`: its real path and identities as the rules spelled it,
+//   `path-identity.ts`): the tool opens it and compares (`workspace-tools.ts`), so a link or hard
+//   link put there after the decision is refused, never followed.
 //
 // `builtinExecutor` is the built-in harness's whole executor as `wiring.ts` runs it: the `fin`
 // tool's waits (`waitingOnApprovals`) around these rules around `builtinTools`. The `fin` tool
@@ -60,6 +78,7 @@ import { denyMessage } from "../provider-requests.ts";
 import { exactlyRememberable } from "../remember.ts";
 import type { ToolCall, ToolExecutor, ToolOutcome } from "../runtime-deps.ts";
 import { denied, interrupted, pause, shape, WAIT_SLICE_MS, waitingOnApprovals } from "./approval-wait.ts";
+import type { Late } from "../path-identity.ts";
 import { pathFree } from "./path-free.ts";
 import { type BuiltinToolsDeps, builtinTools } from "./tools.ts";
 import { realWorkspace, relativeName } from "./workspace-names.ts";
@@ -162,18 +181,56 @@ export function ruledWorkspaceTools(exec: ToolExecutor, d: WorkspaceRulesDeps): 
       const c = asOpened(call, d.platform ?? process.platform);
       const s = d.session(c.sessionId);
       if (s === undefined) return ruleDenied({ reason: "noSession" });
-      const decided = await Effect.runPromiseExit(d.permissions.explain(s, { tool: c.tool, input: c.input }));
+      const decided = await Effect.runPromiseExit(d.permissions.explain(s, { tool: c.tool, input: c.input, bind: true }));
       if (Exit.isFailure(decided)) return retryable(errorOf(decided), "Finisher could not read its rules: retry this call later.");
-      const x = decided.value;
-      if (x.decision === "deny") return ruleDenied(x);
+      let x = decided.value;
+      // A deny only for want of time is no rule's answer: retryable, as when decided again (#676).
+      if (x.decision === "deny") return x.late === undefined ? ruleDenied(x) : retryable(lateError(x.late), lateFix(x.late));
       if (x.decision === "ask") {
         const outcome = await asked(d, waiters, s, c, x, signal);
         if (outcome !== "allow") return outcome;
+        // Decided again on the same call, right before it runs (module docs, "Decided again").
+        const again = await decidedAgain(d, c, x);
+        if (!("decision" in again)) return again;
+        x = again;
       }
       if (signal.aborted) return interrupted();
-      return exec.run(c, signal);
+      // The file the (last) decision resolved: the tool opens exactly that one (`workspace-tools.ts`).
+      const opened = x.opened?.[0];
+      return exec.run(opened === undefined ? c : { ...c, opened }, signal);
     },
   };
+}
+
+/** What was late, in words with no host path (§9.1: a rule's id, never its folder). */
+function lateWhat(late: Late): string {
+  if (late.what === "ruleFolder") return `the folder of rule ${late.rule ?? "?"} did not resolve in time`;
+  if (late.what === "pathWorker") return "Finisher's path checks did not finish in time";
+  return "a path of this call did not resolve in time";
+}
+const lateError = (late: Late, again = false) =>
+  finError("CONFLICT", `this call was not run: ${again ? "when it was decided again after its card, " : ""}${lateWhat(late)}`, { reason: "decisionLate", late: late.what, ...(late.rule === undefined ? {} : { rule: late.rule }) });
+const lateFix = (late: Late) =>
+  `Retry this call. While ${lateWhat(late).replace(/ did not .*/, "")} stays slow or unresponsive (an offline or hung mount), Finisher refuses it, even after a person allows it: a person must fix that mount or rule first.`;
+
+/**
+ * The call decided again after its card's allow (module docs, "Decided again"): the decision it
+ * runs under, or the tool result refusing it.
+ */
+async function decidedAgain(d: WorkspaceRulesDeps, c: ToolCall, first: Explained): Promise<Explained | ToolOutcome> {
+  const s = d.session(c.sessionId);
+  if (s === undefined) return ruleDenied({ reason: "noSession" });
+  const decided = await Effect.runPromiseExit(d.permissions.explain(s, { tool: c.tool, input: c.input, bind: true }));
+  if (Exit.isFailure(decided)) return retryable(errorOf(decided), "Finisher could not read its rules: retry this call later.");
+  const x = decided.value;
+  // A path that did not answer in time: fail closed, but this is no rule's answer.
+  if (x.late !== undefined && x.decision !== "allow") return retryable(lateError(x.late, true), lateFix(x.late));
+  if (x.decision === "deny") return ruleDenied(x);
+  // Asked about another file than the card named (a link moved meanwhile): the retry's card names it.
+  if (x.decision === "ask" && x.command !== first.command) {
+    return retryable(finError("CONFLICT", "the call's path leads to another file than its card named", { reason: "targetMoved" }), "Retry this call: a person is asked about the file it reaches now.");
+  }
+  return x;
 }
 
 /** The card's subject: its name relative to the workspace (`workspace-names.ts`). */
@@ -182,8 +239,8 @@ function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<E
   // A name outside the workspace is the request's own words, never remembered.
   const command = named?.command ?? `tool:${call.tool}(${String((input as { path?: unknown } | null)?.path ?? ".")})`;
   const never = named === undefined || x.remember === false || !exactlyRememberable(x.command);
-  const subject = subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}) });
-  return named?.workspace === undefined ? subject : { ...subject, workspace: named.workspace };
+  // Named relative to the workspace: offers `session` alone (`approvals.ts` `scopesOf`, #592).
+  return subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}), ...(named?.workspace === undefined ? {} : { workspace: named.workspace }) });
 }
 
 /** A card for the call, waited on: `allow`, or the tool result it ended with. */

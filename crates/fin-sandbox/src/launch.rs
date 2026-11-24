@@ -147,12 +147,52 @@ impl LaunchRequest {
 pub enum Command {
     Launch(Args),
     Probe,
+    /// `--network <op>`: the Windows no-network WFP filter (#441; `windows::wfp`).
+    Network(NetworkOp),
+}
+
+/// What `--network` does (Windows only; every op but `status` needs an administrator).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkOp {
+    /// The one-off elevated step: the persistent filter.
+    Install,
+    Uninstall,
+    /// Whether the filter is there: `{"installed": bool}`, or the engine's refusal.
+    Status,
+    /// The filter in a dynamic session for this many seconds (the elevated probe and tests).
+    Hold(u32),
+}
+
+/// Runs `--network <op>` (the Windows no-network filter, `windows::wfp::command`): its exit
+/// code, or why it cannot run here.
+pub fn network(op: NetworkOp) -> Result<i32, String> {
+    #[cfg(windows)]
+    return Ok(crate::windows::wfp::command(op));
+    #[cfg(not(windows))]
+    {
+        let _ = op;
+        Err("--network is Windows only".into())
+    }
 }
 
 /// [`parse_args`], or `--probe` alone.
 pub fn parse_command(args: &[OsString]) -> Result<Command, String> {
     if args.len() == 1 && args[0] == "--probe" {
         return Ok(Command::Probe);
+    }
+    if args.first().is_some_and(|a| a == "--network") {
+        let op = args.get(1).and_then(|a| a.to_str());
+        let secs = args
+            .get(2)
+            .and_then(|a| a.to_str())
+            .and_then(|a| a.parse::<u32>().ok());
+        return match (op, args.len(), secs) {
+            (Some("install"), 2, _) => Ok(Command::Network(NetworkOp::Install)),
+            (Some("uninstall"), 2, _) => Ok(Command::Network(NetworkOp::Uninstall)),
+            (Some("status"), 2, _) => Ok(Command::Network(NetworkOp::Status)),
+            (Some("hold"), 3, Some(s)) if s > 0 => Ok(Command::Network(NetworkOp::Hold(s))),
+            _ => Err("--network install | uninstall | status | hold <seconds>".into()),
+        };
     }
     parse_args(args).map(Command::Launch)
 }
@@ -275,6 +315,22 @@ mod tests {
             assert!(parse_args(&s(bad)).is_err(), "{bad:?}");
         }
         assert_eq!(parse_command(&s(&["--probe"])), Ok(Command::Probe));
+        assert_eq!(
+            parse_command(&s(&["--network", "hold", "60"])),
+            Ok(Command::Network(NetworkOp::Hold(60)))
+        );
+        assert_eq!(
+            parse_command(&s(&["--network", "status"])),
+            Ok(Command::Network(NetworkOp::Status))
+        );
+        for bad in [
+            &["--network"][..],
+            &["--network", "hold"],
+            &["--network", "hold", "0"],
+            &["--network", "install", "x"],
+        ] {
+            assert!(parse_command(&s(bad)).is_err(), "{bad:?}");
+        }
         assert!(parse_command(&s(&["--probe", "--", "sh"])).is_err());
     }
 

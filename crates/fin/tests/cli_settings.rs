@@ -284,7 +284,15 @@ fn style_add_set_remove_ls() {
         "text.size=96px",
     ]);
     assert_eq!(doc["bindings"], json!({ "$style": "st2" }));
-    assert_eq!(doc["resolved"]["set"], json!({ "text.size": 96.0 }));
+    // A copy of the built-in (#316): every value, `--set` on top, the zone's area, the origin.
+    let set = &doc["resolved"]["set"];
+    assert_eq!(
+        (&set["text.size"], &set["safeZone"]),
+        (&json!(96.0), &json!("tiktok"))
+    );
+    assert_eq!(set["stroke.width"], 6.0);
+    assert_eq!(doc["resolved"]["origin"], "preset:bold");
+    assert_eq!(doc["resolved"]["safeArea"]["zone"], "tiktok");
     assert_eq!(doc["resolved"]["font"], "Inter|700|normal");
     // Offline: no pins are planned, and the echo says so.
     assert_eq!(
