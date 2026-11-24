@@ -313,3 +313,47 @@ fn keyframed_pack_effect_names_count_toward_the_cap() {
         over_cap(&run(&full, vec![rm, inv[0].clone()], mode).unwrap_err());
     }
 }
+
+/// Review A: the bounds refuse nothing history already holds. A record of the shapes written
+/// before them (a known kind's effect with a param and a keyframe, client-written)
+/// replays, and the undo of a track removal holding it puts it back; so does a pack effect at
+/// the bounds' edge (256 names), the most this branch's own applies could write.
+#[test]
+fn records_of_existing_shapes_replay_and_undo() {
+    let p = with_clips(&[4]);
+    let blur: Op = EffectAdd {
+        item: "c1".into(),
+        id: "$fx".into(),
+        kind: "blur".into(),
+        at: None,
+        params: [("radius".to_string(), ParamValue::Number(2.0))].into(),
+    }
+    .into();
+    let written = try_apply(&p, vec![blur.clone()]).unwrap();
+    let fx = written.bindings["$fx"].clone();
+    let key = pkey(&format!("effects.{fx}.radius"), 0);
+    let written = try_apply(&written.project, vec![key.clone()]).unwrap();
+    let mut wide = (0..255).map(n).collect::<Vec<_>>();
+    wide.push(("radius".into(), ParamValue::Number(1.0)));
+    for (base, ops) in [
+        (p.clone(), vec![blur]),
+        (with_clips(&[4]), vec![add_with(wide)]),
+    ] {
+        let replayed = run(&base, ops, ApplyMode::Replay).unwrap();
+        assert_eq!(undo(&replayed), base);
+        let rm: Op = fin_core::TrackRemove {
+            track: "t1".into(),
+            with_items: true,
+        }
+        .into();
+        let gone = run(&replayed.project, vec![rm], ApplyMode::Internal).unwrap();
+        assert_eq!(undo(&gone), replayed.project);
+    }
+    let rm: Op = fin_core::TrackRemove {
+        track: "t1".into(),
+        with_items: true,
+    }
+    .into();
+    let gone = run(&written.project, vec![rm], ApplyMode::Replay).unwrap();
+    assert_eq!(undo(&gone), written.project);
+}

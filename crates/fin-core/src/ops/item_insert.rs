@@ -136,6 +136,9 @@ pub(crate) fn check_body(
             (TrackKind::Caption, &[])
         }
     };
+    // Replay stops here. The track kind an item fits (`want`) is client policy, not structure:
+    // a generator on an audio or caption track replays as written, so a later schema may allow
+    // one (an audio generator) without its records failing or skipping here.
     if !bindings.policy() {
         return Ok(());
     }
