@@ -736,6 +736,20 @@ describe("the stagings (review S4)", () => {
   });
 });
 
+describe("media.matte.encode's request fields (#595)", () => {
+  test("a txId that is not plain is INVALID_REQUEST {field: txId}, before anything is read", async () => {
+    const touched: string[] = [];
+    const reach = (name: string) => () => {
+      touched.push(name);
+      return Effect.die(`${name} reached`);
+    };
+    const deps = { registry: { ensure: reach("ensure"), txGet: reach("txGet") }, engine: { submit: reach("submit") } };
+    const e = await Effect.runPromise(Effect.flip(matteEncode(deps as never, OWNER, caller(), { projectId: "p1", source: "a1", branch: "main", txId: "../tx", author: "test" }, true)));
+    expect(e).toMatchObject({ code: "INVALID_REQUEST", details: { field: "txId" }, fix: expect.stringContaining("letters, digits") });
+    expect(touched).toEqual([]);
+  });
+});
+
 describe("a restart replays the matte hooks on a fresh server (review re-check 2)", () => {
   type Registry = ProjectRegistryShape;
   /** A real project registry over `sd` (fresh in-process state), closed with its scope. */
