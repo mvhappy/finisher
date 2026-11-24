@@ -59,7 +59,7 @@
 //   `projectId`, `pinned`, a job's `project`, an opened folder's, and any `projectId`).
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type { BranchField, FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
+import type { FinError, Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
 import { indexedProjectDir, resolveWrites } from "../chain/resolve.ts";
