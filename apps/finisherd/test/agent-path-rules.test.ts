@@ -367,6 +367,17 @@ describe("AGENT-5: case, where the file system folds it", () => {
     expect(await decide([rule("keys", "deny", "tool:Read(*.key)")], "Read", { file_path: "n.txt" }, o)).toBe("allow");
   });
 
+  test("Linux: both Unicode forms of a name meet the rule (NFC, as ext4 casefold folds them; review O1)", async () => {
+    const nfc = "/data/caf\u00e9";
+    const nfd = "/data/cafe\u0301";
+    const env = virtualFs("linux", { [`${nfc}/x.txt`]: "file", [`${nfd}/y.txt`]: "file", "/p/workspace/S1/n.txt": "file" });
+    const o = { platform: env, dirOf: "/p" } as const;
+    for (const [written, file_path] of [[nfc, `${nfd}/y.txt`], [nfd, `${nfc}/x.txt`], [nfc, `${nfc}/x.txt`], [nfc.toUpperCase(), `${nfd}/y.txt`]] as const) {
+      expect(await decide([rule("cafe", "deny", `tool:Read(${written}/*)`)], "Read", { file_path }, o), `${written} ${file_path}`).toBe("deny");
+    }
+    expect(ruleFoldFor("linux")("CAFE\u0301")).toBe("caf\u00e9");
+  });
+
   test("Linux: an allow stays exact, a remembered one lifts its own spelling only; the card names the file as resolved (#589 gap 2)", async () => {
     const env = virtualFs("linux", { "/p/workspace/S1/a.txt": "file", "/p/workspace/S1/A.TXT": "file" });
     const ASK = [rule("txt", "ask", "tool:Read(*.txt)")];

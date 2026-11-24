@@ -16,7 +16,7 @@
 //   spelling, `.`/`..`/`//` collapsed) and taken both as written and with its links resolved (the
 //   configured spelling's folder never is). What follows the first `*` stays text.
 // - **Case:** both sides fold (`ruleFoldFor`): on macOS and Windows as the CLI-home guard folds
-//   them (`foldFor`: lower case; macOS also NFC), on Linux to lower case whatever the volume
+//   them (`foldFor`: lower case; macOS also NFC), on Linux to NFC lower case whatever the volume
 //   (owner, 2026-11-24, #589), so a deny or ask meets a case-insensitive mount's other spellings
 //   and only ever matches more (`*.key` meets `A.KEY`). Lower-casing is not full Unicode case
 //   folding. Allows, remembered ones included, stay exact (`RuleSet`).
