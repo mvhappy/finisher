@@ -148,7 +148,7 @@ describe("the faces of an SVG's families", () => {
     expect(await faceSources(one, with_(original))).toEqual([{ ...one[0], path }]);
     // The hash is kept now; a kept hash never skips the check.
     expect(await faceSources(one, with_({ ...original, size: original.size + 1 }))).toEqual([]);
-    // The worker refuses a record without its size or mtime (`badManifest`): so does the host.
+    // A record without its size or mtime is no manifest the worker reads: the host refuses it too.
     const { mtimeNs: _m, ...noMtime } = original;
     expect(await faceSources(one, with_(noMtime))).toEqual([]);
     const { size: _s, ...noSize } = original;

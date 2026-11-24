@@ -1,8 +1,10 @@
 //! [`open_absolute`] (#583): a file named by an absolute path, opened through [`open_for_read`]
 //! with its directory as the root and its name as the one component. Not a second open: the
-//! path is only split. A manifest's original is opened this way by the look worker
-//! (`fin-workers`' `open_original`) and checked this way by the host before it uses the file
-//! (fin-node `originalMatches`), so the two cannot judge a file differently. The directory's own
+//! path is only split ([`split_absolute`]). The look worker (`fin-workers`' `open_original`)
+//! splits a manifest's original with [`split_absolute`] and opens it with [`open_for_read`] (its
+//! manifest check sits between the two); the host checks it with [`open_absolute`] (fin-node
+//! `originalMatches`), so the two judge a file alike. Keep them in step: a check added here
+//! must be added to `open_original` too. The directory's own
 //! components may be links (the manifest is the host's); the file itself never is.
 
 use std::fs::File;

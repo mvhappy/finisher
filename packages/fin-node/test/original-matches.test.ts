@@ -70,3 +70,11 @@ test("never rejects: what the worker would refuse is false", async () => {
   }
   expect(await originalMatches(link, r)).toBe(false);
 });
+
+test("never rejects whatever a JavaScript caller passes", async () => {
+  const p = join(tmp, "face.ttf");
+  writeFileSync(p, "font bytes");
+  // Neither a missing record nor one JSON cannot spell rejects (the `.d.ts`: never rejects).
+  await expect(originalMatches(p, null as never)).resolves.toBe(false);
+  await expect(originalMatches(p, { size: 10, mtimeNs: 5n as never })).resolves.toBe(false);
+});

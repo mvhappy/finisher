@@ -1,7 +1,7 @@
 //! `originalMatches` (#583): whether the file at an absolute path is the one a manifest records
 //! (`{size, mtimeNs, fileId?}`, `Expect`'s own serde form, no device), judged by the look
-//! worker's own opener (`fin_library::open_absolute`, as `fin-workers`' `open_original` opens
-//! it). finisherd asks before it uses a font asset file for an SVG's faces, so a file the worker
+//! worker's own opener (`fin_library::open_absolute`: the same path split and opener as
+//! `fin-workers`' `open_original`). finisherd asks before it uses a font asset file for an SVG's faces, so a file the worker
 //! would refuse (on Windows a ReFS 128-bit id, more than Node's file index shows; a handle
 //! without an id, matched by size and mtime alone) is judged alike on both sides. On the libuv
 //! pool: a stuck network mount never blocks the event loop. Never rejects: any failure is `false`.

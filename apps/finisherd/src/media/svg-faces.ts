@@ -10,9 +10,10 @@
 // recorded size, mtime and file id, checked by that opener itself through fin-node
 // `originalMatches`, #583: on Windows the whole `FileIdInfo` id, a ReFS 128-bit one too) whose
 // bytes hash to it; a file failing that is passed over for the next (#130 review, 4: a corrupt
-// cache file never shadows a good asset file). A face with none is left out, as the look cannot draw it either (its family's part skip
-// there is `faceMissing`, not retryable, when none of its faces has bytes). A file's hash is kept
-// by its identity (`identOf`), so an unchanged font is read once.
+// cache file never shadows a good asset file). A face with none is left out, as the look cannot
+// draw it either (its family's part skip there is `faceMissing`, not retryable, when none of its
+// faces has bytes). A file's hash is kept by its identity (`identOf`), so an unchanged font is
+// read once.
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
@@ -111,7 +112,8 @@ async function sha256Of(path: string, recorded: Recorded | undefined): Promise<s
     h = await open(path, NO_FOLLOW);
     const st = await h.stat({ bigint: true });
     if (!st.isFile() || st.size > BigInt(MAX_FONT_FILE_BYTES)) return undefined;
-    if (recorded !== undefined && !(await originalMatches(path, recorded))) return undefined;
+    // The handle hashed is the file the opener judged: its own size and mtime are the record's too.
+    if (recorded !== undefined && (st.size !== BigInt(recorded.size ?? -1) || st.mtimeNs.toString() !== recorded.mtimeNs || !(await originalMatches(path, recorded)))) return undefined;
     const id = identOf(st);
     const known = hashes.get(id);
     if (known !== undefined) return known;

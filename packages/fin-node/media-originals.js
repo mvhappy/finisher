@@ -3,8 +3,8 @@ import { native } from "./native.js";
 
 /** Whether `path` is the file `recorded` describes, as the look worker's opener judges it; see `media-originals.d.ts`. */
 export async function originalMatches(path, recorded) {
-  const r = { size: recorded.size, mtimeNs: recorded.mtimeNs, ...(recorded.fileId == null ? {} : { fileId: recorded.fileId }) };
   try {
+    const r = { size: recorded.size, mtimeNs: recorded.mtimeNs, ...(recorded.fileId == null ? {} : { fileId: recorded.fileId }) };
     return await native.originalMatches(path, JSON.stringify(r));
   } catch {
     return false;
