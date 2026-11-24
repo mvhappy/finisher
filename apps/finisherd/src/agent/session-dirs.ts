@@ -28,7 +28,7 @@ import { sameFile } from "../file-identity.ts";
 import { sandboxSessionGitConfig } from "@finisher/fin-node";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
-import { sweepDirMarkers } from "./scope-marker.ts";
+import { type ScopeSweepDeps, sweepDirMarkers, sweepDone } from "./scope-marker.ts";
 
 export interface SessionDirs {
   /** `<server-data>/agents/<sessionId>`. */
@@ -217,17 +217,25 @@ export async function ensureHostProject(root: string, serverData: string, opts: 
 /**
  * The start's sweep (plan 7D Task 3b; no host sandbox is alive then): removes every
  * `agents/host-<ulid>/` a crash left and this server's host project folder (a link or a file at
- * its name is removed, never followed; a folder of another user is left). Never fails the start.
+ * its name is removed, never followed; a folder of another user is left). A host directory's
+ * markers are swept first; one whose sweep did not finish stays, its markers with it, for the
+ * next start (`scope-marker.ts`). Never fails the start.
  */
-export async function sweepHostSandboxes(serverData: string, opts: { readonly hostRoot?: string; readonly platform?: NodeJS.Platform } = {}): Promise<void> {
+export async function sweepHostSandboxes(serverData: string, opts: { readonly hostRoot?: string; readonly platform?: NodeJS.Platform } & ScopeSweepDeps = {}): Promise<void> {
   const platform = opts.platform ?? process.platform;
   const data = await realpath(serverData).catch(() => serverData);
   const agents = (process.platform === "win32" ? win32 : posix).join(data, "agents");
   const names = await readdir(agents).catch(() => [] as string[]);
   for (const n of names) {
     if (!HOST_ID.test(n)) continue;
-    // Its escapees first (a crash closed its scope: `scope-marker.ts`, issue #526).
-    await sweepDirMarkers(agents, n).catch(() => []);
+    // Its escapees first (a crash closed its scope: `scope-marker.ts`, issue #526), read only
+    // from a real directory (a link at its name is removed, never followed).
+    const st = await lstat((process.platform === "win32" ? win32 : posix).join(agents, n)).catch(() => undefined);
+    if (st === undefined) continue;
+    if (st.isDirectory() && !st.isSymbolicLink()) {
+      const swept = await sweepDirMarkers(agents, n, opts).catch(() => [{ outcome: "failed" as const }]);
+      if (swept.some((s) => !sweepDone(s.outcome))) continue;
+    }
     await removeHostDirs(agents, n).catch(() => 0);
   }
   const root = await realpath(opts.hostRoot ?? tmpdir()).catch(() => opts.hostRoot ?? tmpdir());

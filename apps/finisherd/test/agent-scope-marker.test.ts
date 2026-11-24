@@ -286,6 +286,39 @@ describe.runIf(RECORDS)("the sandbox records its marker", () => {
   });
 });
 
+describe("a crashed host box", () => {
+  test("whose sweep did not finish keeps its directory and markers for the next start", async () => {
+    const agents = join(tmp, "data", "agents");
+    const { id, dirs } = await ensureHostDirs(agents, {});
+    const m = marker();
+    recordMarker(dirs.dir, m);
+    const s = spy(() => "incomplete:deadline");
+    await sweepHostSandboxes(join(tmp, "data"), { hostRoot: tmp, sweep: s.sweep });
+    expect(s.asked).toEqual([m]);
+    expect(readMarkers(join(agents, id))).toEqual([m]);
+    const done = spy(() => "none");
+    await sweepHostSandboxes(join(tmp, "data"), { hostRoot: tmp, sweep: done.sweep });
+    expect(done.asked).toEqual([m]);
+    expect(existsSync(join(agents, id))).toBe(false);
+  });
+
+  test.runIf(process.platform !== "win32")("a link at a host directory's name is removed, never followed", async () => {
+    const agents = join(tmp, "data", "agents");
+    mkdirSync(agents, { recursive: true, mode: 0o700 });
+    const elsewhere = join(tmp, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    const m = marker();
+    recordMarker(elsewhere, m);
+    const id = "host-01H0000000000000000000000A";
+    symlinkSync(elsewhere, join(agents, id));
+    const s = spy(() => "none");
+    await sweepHostSandboxes(join(tmp, "data"), { hostRoot: tmp, sweep: s.sweep });
+    expect(s.asked).toEqual([]);
+    expect(existsSync(join(agents, id))).toBe(false);
+    expect(readMarkers(elsewhere)).toEqual([m]);
+  });
+});
+
 describe.runIf(SWEEPS)("crash recovery sweeps what a crashed sandbox left", () => {
   test("a marked escapee survives the crash and is swept by the next boot, before anything resumes", async () => {
     const { box, close } = await openBox();
