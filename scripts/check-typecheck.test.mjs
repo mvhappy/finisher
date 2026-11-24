@@ -58,3 +58,15 @@ test("a comment between the list items does not end the list", () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /TYPECHECK_FAILED: apps\/late/);
 });
+
+test("a package's other tsconfig.*.json is checked too, naming the config", () => {
+  const f = files();
+  f["packages/contracts/tsconfig.harness.json"] = JSON.stringify({ extends: "./tsconfig.json", include: ["harness"] });
+  f["packages/contracts/harness/h.ts"] = 'export const h: number = "not a number";\n';
+  const r = gate(fixtureRoot(f));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /TYPECHECK_FAILED: packages\/contracts\/tsconfig\.harness\.json/);
+  assert.match(r.out, /TS2322/);
+  f["packages/contracts/harness/h.ts"] = "export const h: number = 1;\n";
+  assert.equal(gate(fixtureRoot(f)).code, 0);
+});

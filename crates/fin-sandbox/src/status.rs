@@ -95,12 +95,18 @@ pub struct LauncherProbe {
 ///   the launcher (64.2 ms; the namespace path is #547). Hooks are mandatory (owner, 2026-11-23,
 ///   #425). `agent` waits for O11 (#236, #551): a confined agent process cannot run a toolchain
 ///   installed under the home (mise, nvm, `~/.cargo`).
+/// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
+///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
+///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
+///   of the macOS 26 minimum (2026-11-22, #189); a blocking hook starts within #190's p95 of
+///   100 ms under the launcher (53.0 ms once it stopped walking a million descriptors).
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
     (Profile::Plugin, Os::Windows),
     (Profile::Worker, Os::Linux),
     (Profile::Hook, Os::Linux),
+    (Profile::Hook, Os::Macos),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).
