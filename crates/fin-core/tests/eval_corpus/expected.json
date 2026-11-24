@@ -318,7 +318,7 @@
       "1/2",
       "7/2"
     ],
-    "blake3": "d20473a1618579890a87f173a009cb35eb93fabf972d0484e4bdfb75dcb43241"
+    "blake3": "c9266b764ceae970692b26b34fdeda72f2657e800db4f61115df7dc9b2ba36c4"
   },
   {
     "case": "08-audio-params-keyed",
@@ -326,7 +326,7 @@
       "5/2",
       "13/2"
     ],
-    "blake3": "786b9cbdaa52a10c45dcebf5e910b5ae46f7f9e499f6d6706ba76f5f3d41d4d5"
+    "blake3": "d13e4e34f1bd5434868c4c73132f728c10b2fb6f2a7548a91797a48793090c75"
   },
   {
     "case": "08-audio-params-keyed",
@@ -334,7 +334,7 @@
       "59/6",
       "12"
     ],
-    "blake3": "1c9f7f8a507b97dd8b6a62dc5dd02a179e8b2a1ba86a793391ee67db8a3348fd"
+    "blake3": "474abf4d164131faffa812e63f71eed1de2a78ea2780d61a1c75c84c349a962c"
   },
   {
     "case": "08-audio-params-keyed",
@@ -342,7 +342,7 @@
       "4",
       "121/30"
     ],
-    "blake3": "d849d4d397edf0f8a7099d384aa3e63227fc5a86a57c9c13eab6aee988e73499"
+    "blake3": "c5303fc3c76c837459a81ca5f05a784b300cd1a4014b9831b94dccfa40650a93"
   },
   {
     "case": "09-transition-linear",
@@ -553,7 +553,7 @@
       "1001/30000",
       "1001/125"
     ],
-    "blake3": "83392ee5919882ad16488add3c747dd0f5dbcd3314661c4481ca945dcd2d93cc"
+    "blake3": "53167d631100e19b71ed27c4d30470a07d8dad17c1beea77e445d9e7bb35b591"
   },
   {
     "case": "14-nested-two-deep",
@@ -744,7 +744,7 @@
       "1/2",
       "9/2"
     ],
-    "blake3": "7fbe03c18bf6eab706644697133384008828f74ee34ac98bfafed3ec07519cab"
+    "blake3": "26f20464b28ba2059c74ef6e08df935c1d33fcbce5c1419991a600925c9d3b5d"
   },
   {
     "case": "18-audio-fades-crossfades",
@@ -752,7 +752,7 @@
       "9/2",
       "11/2"
     ],
-    "blake3": "b8e2185af45c8eef14f0178bcbbff34db642360b6d01ce25fcd709886be7cbc1"
+    "blake3": "ccecee7a30f8651087e2f4d0b94dab40b31cfd1bf190e720d9ed0e800398beb7"
   },
   {
     "case": "18-audio-fades-crossfades",
@@ -760,7 +760,7 @@
       "29/3",
       "31/3"
     ],
-    "blake3": "a825171d7137b3131200523ed396f353f08496b8fd23c7962f576480a53d8d8a"
+    "blake3": "885e17c60eb982c0dbacd08145b3155e5970ec1bf9487a85b4ac9d071b9da25a"
   },
   {
     "case": "18-audio-fades-crossfades",
@@ -768,7 +768,7 @@
       "37/3",
       "20"
     ],
-    "blake3": "3c86d513e5583ed18b4cf96206cbf17779440d20447f5ad4f56e5e61b0e7b3c2"
+    "blake3": "e1bc06afe264d155ba3b0c039d6e8626b96407c32e4956304b0fff8b77cffdff"
   },
   {
     "case": "18-audio-fades-crossfades",
@@ -776,7 +776,7 @@
       "3",
       "103/10"
     ],
-    "blake3": "291b0c300612847ca0df85f5e4c0bb1658601211f2d637ce426a4f60e16d54b9"
+    "blake3": "403aea84855daa79ca7d83dfc7a7c1ef361f64a368ea08619b3f9b75ec981895"
   },
   {
     "case": "19-audio-mute-solo-nested",
@@ -807,7 +807,7 @@
       "3/2",
       "9/2"
     ],
-    "blake3": "7c612344ffe71968619f7c86d7d996e96251102feebaade0f0c3ae50ec04b23c"
+    "blake3": "8602370e094adad297054625e736d0647b901a4a098f6915e138b96ad994b361"
   },
   {
     "case": "19-audio-mute-solo-nested",
@@ -815,7 +815,7 @@
       "7/2",
       "13/2"
     ],
-    "blake3": "45f35e6bbdeaf428e9ab0c54abf8bc042072ee83274f7341bbbde962da30ae95"
+    "blake3": "a2dcc8abf9e16d8340db265f10e02c51acb394c42b7295679d7c8a378c45838c"
   },
   {
     "case": "19-audio-mute-solo-nested",
@@ -823,7 +823,7 @@
       "13/2",
       "7"
     ],
-    "blake3": "c4a4f4956512514e9e5813b97c39d533496e7443c8e0b888e1c5371c8e0bdcad"
+    "blake3": "4a98f8e4662a5a51248d74908fa04e9de6761b364a37c5438c54e31b29aae2b3"
   },
   {
     "case": "19-audio-mute-solo-nested",
@@ -831,7 +831,7 @@
       "9",
       "11"
     ],
-    "blake3": "84eac0db9a8c37d87a071d78a0731e2ffb245114342d12b166b6bec241c6b303"
+    "blake3": "3772bffdbd6e6aa66f68565955fca3ec8affc86e634f0f3be82b297fd8bce21b"
   },
   {
     "case": "20-mixed-reel",
@@ -887,7 +887,7 @@
       "7/2",
       "9/2"
     ],
-    "blake3": "4ede49003bdc4a27ccee9a7e9b682ba1d62b4c6c9d73702e6625c623162c087d"
+    "blake3": "8528e23239a5a6e8445ceec9b4440ada4ec9cf16fe5efe2002d07de719f08bec"
   },
   {
     "case": "20-mixed-reel",
@@ -895,7 +895,7 @@
       "15/2",
       "17/2"
     ],
-    "blake3": "24e7eca4271b4f37f4e40e286e8b5f9860af487b46be10f9cbaf696fdad86849"
+    "blake3": "a3caaf8fc9b3185c20d5ca916597af5d932d588489a08584c13faa275b896d90"
   },
   {
     "case": "20-mixed-reel",
@@ -903,7 +903,7 @@
       "12",
       "14"
     ],
-    "blake3": "77245235dcce1cfe72beda65d3479fcbf8294689b82ee0f35ccbb400199896ba"
+    "blake3": "e285e442431d41f097f6d0552812bc89fbc0c38e5816d6a404bc9eea624d1b32"
   },
   {
     "case": "21-audio-effects",
@@ -924,7 +924,7 @@
       "3/2",
       "11/2"
     ],
-    "blake3": "241fc31da34785f1e34163826ee042ae7358dd87fa46989d717c00dd2cb9b8e6"
+    "blake3": "d5e1a94c6ea626e664496c759fe4604f147df1f522e2a4975e2a0ac77effd1e2"
   },
   {
     "case": "21-audio-effects",
@@ -932,7 +932,7 @@
       "5",
       "37/4"
     ],
-    "blake3": "909da4c072e780033ac7fb2728cce187309bb8ab10599fa8eded9f4feb13f984"
+    "blake3": "597a05bff6eb58adabb1fba542b36f74628b64415d36901dda95e7fc58a18a2e"
   },
   {
     "case": "21-audio-effects",
@@ -940,7 +940,7 @@
       "7",
       "8"
     ],
-    "blake3": "0ddff016d03801601963eefec558b2921dbaed15754acec052f2b6ed7c41644f"
+    "blake3": "7dc8e8802ce414bbf5071b3e76f3a8fd20246abe15c0271943e1e19bd5c0fc4b"
   },
   {
     "case": "22-caption-animation",

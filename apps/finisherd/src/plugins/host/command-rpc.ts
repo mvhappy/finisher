@@ -20,7 +20,7 @@ import { sessionReach } from "./rights.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
-  readonly host: Pick<PluginHost, "rightsOf" | "calls">;
+  readonly host: Pick<PluginHost, "rightsOf" | "calls" | "reach">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   /** The journal's `plugin.command` (Task 15). */
   readonly onRun?: (e: CommandRunEvent) => void;

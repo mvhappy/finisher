@@ -100,15 +100,21 @@ impl Default for CaptionStyle {
 /// How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken
 /// word bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades
 /// in as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CaptionAnimation {
-    #[default]
     None,
     Pop,
     Karaoke,
     Fade,
     SlideUp,
+}
+
+impl Default for CaptionAnimation {
+    /// The frozen v1 fallback ([`crate::captions::frozen_v1::animation_default`], arch D48).
+    fn default() -> Self {
+        crate::captions::frozen_v1::animation_default()
+    }
 }
 
 /// An outline around the glyphs. A stroke equal to the default (width 0) is no stroke.
@@ -120,11 +126,9 @@ pub struct Stroke {
 }
 
 impl Default for Stroke {
+    /// The frozen v1 stroke ([`crate::captions::frozen_v1::stroke_default`], arch D48).
     fn default() -> Self {
-        Stroke {
-            color: "#000000".into(),
-            width: 0.0,
-        }
+        crate::captions::frozen_v1::stroke_default()
     }
 }
 
@@ -138,12 +142,9 @@ pub struct CaptionBox {
 }
 
 impl Default for CaptionBox {
+    /// The frozen v1 box ([`crate::captions::frozen_v1::box_default`], arch D48).
     fn default() -> Self {
-        CaptionBox {
-            color: "#00000000".into(),
-            padding: 0.0,
-            radius: 0.0,
-        }
+        crate::captions::frozen_v1::box_default()
     }
 }
 
