@@ -955,12 +955,21 @@ fn exercised_invocations_pass_their_check() {
                 continue;
             }
         };
+        if *id == "look" && run.json["error"]["code"] == "GPU_UNAVAILABLE" && !gpu_required() {
+            eprintln!("SKIPPED look: no GPU adapter here (set FIN_REQUIRE_GPU=1 to fail)");
+            continue;
+        }
         assert_eq!(run.code, 0, "{id} {args:?}: {}", run.stdout);
         if let Some(b) = run.json.get("bindings").and_then(Value::as_object) {
             bound.extend(b.clone());
         }
         last = run.json;
     }
+}
+
+/// Whether a host without a GPU fails the `look` row instead of skipping it (as `cli_render`).
+fn gpu_required() -> bool {
+    std::env::var("FIN_REQUIRE_GPU").is_ok_and(|v| v == "1")
 }
 
 /// The files the media rows add: a VP9 clip (a conformance vector) and 1 s of 48 kHz stereo
