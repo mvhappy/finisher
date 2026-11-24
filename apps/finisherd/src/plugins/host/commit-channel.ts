@@ -55,7 +55,8 @@ export interface CommitMetaExtra {
  * host's with its `via` (`plan`: the host's dry run, planned by the store); or, for the host's
  * empty transaction, nothing (`{dryRun: true}`). `meta`: the `seenGeneration` of the tx's
  * `seenRev`, from the chain's stamp (an `agent` or `mcp` principal) or the host's pin (a
- * person's command); none for a client's own `seenRev` (D50, plan Task 8 send it).
+ * person's command). A client's own `seenRev` (a person's `fin`) comes with the payload's
+ * `seenGeneration`, which the handler adds beneath these (#303 Task 8).
  */
 export function txToCommit(tx: unknown, options: object, stripVia: (tx: unknown) => unknown): { readonly dryRun: true } | { readonly tx: unknown; readonly plan: boolean; readonly meta: CommitMetaExtra } {
   const host = hostCommitOf(options);

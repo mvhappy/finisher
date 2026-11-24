@@ -1,8 +1,10 @@
 //! `backend`'s reading of a server's plan (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question
 //! 10) and the `server.hello` features that announce it.
 
-use fin_core::{CommittedTx, CoreError};
-use serde_json::Value;
+use fin_core::{CommittedTx, CoreError, Tx};
+use serde_json::{Value, json};
+
+use super::CommitOpts;
 
 /// The `server.hello` feature of a server that plans `tx.commit {dryRun: true}`
 /// (`@finisher/contracts` `TX_COMMIT_DRY_RUN_CAPABILITY`).
@@ -11,6 +13,27 @@ pub const DRY_RUN_CAPABILITY: &str = "tx.commit.dryRun";
 /// The `server.hello` feature of a server whose plan of a txId already committed answers that
 /// commit marked `deduped: true` (`@finisher/contracts` `TX_COMMIT_DEDUPED_CAPABILITY`, #617).
 pub const DEDUPED_CAPABILITY: &str = "tx.commit.dryRun.deduped";
+
+/// `tx.commit`'s payload for `tx` (a plan adds `dryRun`): the snapshot's `generation`, and
+/// `opts`' `expectRev` and `seenGeneration` when set.
+pub(super) fn commit_payload(
+    project_id: &str,
+    tx: &Tx,
+    generation: Option<&Value>,
+    opts: &CommitOpts,
+) -> Value {
+    let mut payload = json!({ "projectId": project_id, "tx": tx });
+    if let Some(g) = generation {
+        payload["generation"] = g.clone();
+    }
+    if let Some(rev) = opts.expect_rev {
+        payload["expectRev"] = json!(rev);
+    }
+    if let Some(g) = &opts.seen_generation {
+        payload["seenGeneration"] = g.clone();
+    }
+    payload
+}
 
 /// A server's answer to `tx.commit {dryRun: true}`: the commit the tx would make, or, when its
 /// txId is already committed, that commit (the store dedupes on the key).

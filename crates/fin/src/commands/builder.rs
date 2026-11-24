@@ -430,7 +430,7 @@ impl<'a> Builder<'a> {
         mut self,
         globals: &Globals,
         resolved: Value,
-        opts: CommitOpts,
+        mut opts: CommitOpts,
     ) -> Result<Value, CoreError> {
         if !self.looked {
             let inputs = self.inputs.clone();
@@ -439,6 +439,7 @@ impl<'a> Builder<'a> {
         let mut tx = self.tx(self.ops.clone());
         tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
         tx.args_hash = self.hash.clone();
+        crate::seen::write::for_write(self.backend, &self.branch, &self.base, &mut tx, &mut opts)?;
         let dry = globals.dry_run || self.backend.dry_run_only();
         // Nothing committed under the key when it was looked up: the first failure (a held op
         // error or a step that could not be planned, whichever came first) is the answer,

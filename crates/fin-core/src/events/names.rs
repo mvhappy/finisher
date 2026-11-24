@@ -361,6 +361,7 @@ pub static CLI_FLAGS: NameTable = NameTable::new(
         "root-sha256",
         "salvage",
         "scope",
+        "seen-rev",
         "session",
         "set",
         "since",

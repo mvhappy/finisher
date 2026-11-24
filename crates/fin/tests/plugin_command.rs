@@ -282,6 +282,55 @@ fn fin_runs_plugin_command() {
     assert_ne!(nowhere.code, 0, "{}", nowhere.stdout);
 }
 
+/// A person's run carries the `seenRev` of their last read (arch D41, #303 Task 8): another
+/// author's change since then refuses the run's commit, naming that author, until they read.
+#[test]
+fn person_plugin_run_sends_seen_rev() {
+    let Some(rig) = Rig::start("person_plugin_run_sends_seen_rev") else {
+        return;
+    };
+    let me = [("FIN_AUTHOR", "person")];
+    // The person's own write moves their cursor past it (`seenThrough`).
+    let added = ok(rig.fin_env(&["marker", "add", "--at", "2s", "--label", "a"], &me));
+    let marker = added["bindings"]["$marker"].as_str().unwrap().to_string();
+    // Another author recolours the marker after that, from another machine: its own write
+    // would move this machine's cursor (`fin-config.json` is per server data, not per author).
+    let config = rig.server.sd.join("fin-config.json");
+    let mine = std::fs::read(&config).unwrap();
+    let theirs = ok(rig.fin_env(
+        &["marker", "set", &marker, "color", "#ff0000"],
+        &[("FIN_AUTHOR", "other")],
+    ));
+    std::fs::write(&config, mine).unwrap();
+    // The person's run relabels it, from the head: without their read it is refused.
+    let relabel = json!({ "kind": "tx", "ops": [
+        { "op": "marker.set", "marker": marker, "path": "label", "value": "b" }
+    ] })
+    .to_string();
+    let run = [ID, "edit", "--op", "command", "--out", relabel.as_str()];
+    let refused = rig.fin_env(&run, &me);
+    assert_eq!(
+        (refused.code, error_code(&refused)),
+        (4, "CONFLICT"),
+        "{}",
+        refused.stdout
+    );
+    let e = &refused.json["error"];
+    let conflict = &e["details"]["conflicts"][0];
+    assert_eq!(conflict["reason"], "CHANGED_SINCE_SEEN", "{e}");
+    assert_eq!(conflict["details"]["since"]["author"], "other", "{e}");
+    assert_eq!(conflict["details"]["since"]["rev"], theirs["rev"], "{e}");
+    let fix = e["fix"].as_str().unwrap_or_default();
+    assert!(
+        fix.starts_with("other changed it") && fix.contains("run the command again"),
+        "{fix}"
+    );
+    // After a read the same run commits.
+    ok(rig.fin_env(&["view"], &me));
+    let done = ok(rig.fin_env(&run, &me));
+    assert_eq!(done["outcome"], "accepted", "{done}");
+}
+
 #[test]
 fn help_lists_commands_from_cache() {
     let Some(mut rig) = Rig::start("help_lists_commands_from_cache") else {
