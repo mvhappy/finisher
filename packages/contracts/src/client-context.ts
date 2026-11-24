@@ -11,7 +11,7 @@ export const CLIENT_SELECTION_MAX = 256;
 export const CLIENT_ID_MAX = 128;
 
 /** An entity id: 1–128 characters, no control, whitespace or angle-bracket characters. */
-const ClientId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(CLIENT_ID_MAX), Schema.isPattern(/^[^\s<>\p{Cc}\p{Cf}]+$/u));
+export const ClientId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(CLIENT_ID_MAX), Schema.isPattern(/^[^\s<>\p{Cc}\p{Cf}]+$/u));
 
 export const ClientSelected = Schema.Struct({
   kind: Schema.Literals(["item", "track", "asset", "marker", "transition"]),
@@ -19,7 +19,7 @@ export const ClientSelected = Schema.Struct({
 });
 
 /** A time: the model's rational, at most 64 characters (#319 review: the block stays small). */
-const ClientTime = RationalSchema.check(Schema.isMaxLength(64));
+export const ClientTime = RationalSchema.check(Schema.isMaxLength(64));
 
 /** Unknown fields are tolerated and dropped (arch D39). */
 export const ClientContext = Schema.Struct({

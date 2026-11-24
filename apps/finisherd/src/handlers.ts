@@ -82,6 +82,7 @@ import { reporterFor } from "./sandbox/status.ts";
 import { observingArchive, observingMerge } from "./reviews/conflicts.ts";
 import { principalKey } from "./reviews/workflow.ts";
 import { reviewHandlers } from "./reviews/rpc.ts";
+import { presenceHandlers } from "./presence-rpc.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 
 /** The RPC tags this server implements. */
@@ -548,6 +549,7 @@ export const HandlersLive = FinRpcs.toLayer(
       ...projectListHandlers({ guard, registry }),
       ...reviewHandlers({ guard, reviews, projects, audit, transport: connections.transport, roles: () => new Set(agentRuntime.roles.keys()), sessionOf: (p) => reach.sessionOf(p) }),
       ...deviceHandlers({ guard, pairing, access: deviceAccess, connections }),
+      ...presenceHandlers({ guard, connections, every: everyConnection, projects }), // arch D50, #321
       ...settingsHandlers({
         guard,
         serverData: admin.control.serverData ?? "",
