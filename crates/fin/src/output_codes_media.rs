@@ -21,6 +21,9 @@ pub(super) const MEDIA_VALIDATION_CODES: &[&str] = &[
     // A location naming a library or linked folder this server has no folder for (arch D40,
     // plan arch-schema9 Task 7): offline until mapped under that id, or relinked by fingerprint.
     "ASSET_ROOT_UNMAPPED",
+    // The gate before an asset leaves this machine (arch D40, plan arch-schema9 Task 11): a bundle
+    // export or a cloud upload of assets whose whole hash is not recorded yet (`details.assets`).
+    "ASSET_HASH_MISSING",
     // A look's or export's destination is not writable or lies inside `.finisher/` or
     // `assets/` (spec §17): the request names it.
     "EXPORT_DESTINATION",

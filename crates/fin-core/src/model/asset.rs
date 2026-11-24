@@ -115,6 +115,35 @@ pub fn check_content_hash(hash: &str) -> Result<(), CoreError> {
     ))
 }
 
+/// The gate before an asset leaves this machine (arch D40, plan arch-schema9 Task 11 point 3):
+/// the ids among `ids` that name an asset of `project` with no `contentHash`, each once, in the
+/// order asked. An id that names no asset is not the gate's to report. A bundle export or a
+/// cloud upload refuses a non-empty answer with [`asset_hash_missing`].
+pub fn assets_without_hash(project: &crate::model::Project, ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let missing = project
+            .assets
+            .get(id)
+            .is_some_and(|a| a.content_hash.is_none());
+        if missing && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// `ASSET_HASH_MISSING {assets}`: the assets [`assets_without_hash`] found, not hashed yet.
+pub fn asset_hash_missing(assets: Vec<String>) -> CoreError {
+    let n = assets.len();
+    CoreError::new(
+        "ASSET_HASH_MISSING",
+        format!("{n} asset(s) have no content hash yet"),
+    )
+    .with_details(json!({ "assets": assets }))
+    .with_fix("wait for hashing to finish, or run `fin asset hash <id> --wait` for each asset")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoInfo {

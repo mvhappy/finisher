@@ -13,6 +13,7 @@ fn reserved_7g_codes_exit_3() {
 fn root_codes_exit_3() {
     assert_eq!(exit_code("LIBRARY_ID_TAKEN"), 3);
     assert_eq!(exit_code("ASSET_ROOT_UNMAPPED"), 3);
+    assert_eq!(exit_code("ASSET_HASH_MISSING"), 3);
 }
 
 #[test]

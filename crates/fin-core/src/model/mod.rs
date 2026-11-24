@@ -23,8 +23,8 @@ mod transition_kind;
 
 pub use asset::{
     Asset, AssetKind, AudioInfo, DisplaySize, FontFace, FontFile, ImageInfo, LottieInfo, LutInfo,
-    MAX_IMAGE_DIMENSION, Rotation, SlotSpec, VideoInfo, check_content_hash,
-    check_fingerprint_from_client,
+    MAX_IMAGE_DIMENSION, Rotation, SlotSpec, VideoInfo, asset_hash_missing, assets_without_hash,
+    check_content_hash, check_fingerprint_from_client,
 };
 pub use asset_location::{AssetLocation, AssetRoot, MAX_LOCATION_PATH_BYTES, check_location_path};
 pub use caption::{
