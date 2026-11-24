@@ -13,7 +13,8 @@
 // - identity pairs: `a.kind !== b.kind` where either side is named so, or the line compares the
 //   same two objects' `id` as well (the shape of `samePrincipal`).
 // Whether a person is present is asked too (#242, #579): a read of a principal's `human` alone
-// (`p.human`, `by.human`, named as above) is refused as `PRINCIPAL_HUMAN <path>:<line>: <text>`,
+// (`p.human`, `by.human`, named as above, `principalOf(o).human`, `askerOf(o).human`, or
+// `const { human } = p`) is refused as `PRINCIPAL_HUMAN <path>:<line>: <text>`,
 // for a person's key from an agent's process is `human` as well; ask `personPresent` (the
 // chain's origin) instead. A copy into a field (`human: p.human`) is not a read. A rule that
 // rightly reads `human` alone (a display rule, a check behind the chain's human-only rule)
@@ -26,7 +27,8 @@
 // marker would conflict with, is in DEFERRED.
 // Limits (a line-level scan, not a type check): a comparison split across lines, a kind used as
 // an index (`COUNT[p.kind]`), a `new Set([...]).has(x.kind)` whose object is not named as a
-// principal, and folders outside ROOTS are not read; review catches those.
+// principal, `p["human"]`, a field copy that computes (`human: p.human && x`), and folders
+// outside ROOTS are not read; review catches those.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,9 +123,14 @@ function aliasRead(line, aliases) {
   });
 }
 
+const HUMAN_CALL = /\b(?:principalOf|askerOf)\([^()]*\)\??\.human\b/;
+
 /** Whether `line` reads a principal's `human` alone (not a copy into a `human:` field). */
 function humanRead(line) {
-  return [...line.matchAll(HUMAN)].some((m) => principalNamed(m[1]) && !/\bhuman\s*:\s*$/.test(line.slice(0, m.index)));
+  const code = line.replace(/\/\/.*$/, "");
+  const d = DESTRUCTURE.exec(code);
+  if (d !== null && principalNamed(d[2]) && d[1].split(",").some((part) => /^\s*human\s*(?::|=|$)/.test(part))) return true;
+  return HUMAN_CALL.test(code) || [...code.matchAll(HUMAN)].some((m) => principalNamed(m[1]) && !/\bhuman\s*:\s*$/.test(code.slice(0, m.index)));
 }
 
 /** The findings in one file's text. */

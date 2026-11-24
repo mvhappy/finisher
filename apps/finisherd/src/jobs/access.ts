@@ -50,13 +50,15 @@ export function seer(p: Principal): (job: Pick<JobView, "owner" | "project" | "l
 /**
  * Whose `job` is to `p`, for the chain's `job` resolver: `none` when unknown or not visible. A
  * job the plugin host submitted for its owner (`via`: a guard hook's, a plugin command's) is not
- * a person present's alone to cancel, pause or resume (`other`: `jobs.control` otherwise), so an
- * agent session, which holds `jobs.submit` since 7G Task 13, still cannot cancel its own guard,
- * nor can its process with the owner's key (`present`: the chain's `personPresent`, #579).
+ * a non-human owner's to cancel, pause or resume (`other`: `jobs.control`), so an agent session,
+ * which holds `jobs.submit` since 7G Task 13, still cannot cancel its own guard.
  */
-export function relationOf(p: Principal, job: JobView | undefined, present: () => boolean = () => false): "own" | "other" | "none" {
+export function relationOf(p: Principal, job: JobView | undefined): "own" | "other" | "none" {
   if (job === undefined || !canSee(p, job)) return "none";
-  return owns(p, job) && (job.via === undefined || present()) ? "own" : "other";
+  // Whose job it is, not a refusal: as `other` it needs `jobs.control`, which the console and
+  // devices hold anyway; whether guard jobs need a person present is #625's decision.
+  // person-check: ownership of a guard job (#625)
+  return owns(p, job) && (p.human || job.via === undefined) ? "own" : "other";
 }
 
 /** The answer for an unknown job, and for one the caller cannot see (the engine's too: one text). */

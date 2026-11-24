@@ -97,7 +97,7 @@ test("a deferred site passes at its own path only", () => {
 });
 
 test("flags a principal's human read alone (#579), with file and line", () => {
-  for (const line of ["if (!p.human) refuse();", "const ok = by.human && x;", "if (rights.principal.human) ok();", "return invoker?.human === true;"]) {
+  for (const line of ["if (!p.human) refuse();", "const ok = by.human && x;", "if (rights.principal.human) ok();", "return invoker?.human === true;", "if (!principalOf(options).human) refuse();", "const { human, id } = principal;"]) {
     const r = gate(fixtureRoot({ [SRC]: `const a = 1;\n${line}\n` }));
     assert.equal(r.code, 1, line);
     assert.match(r.out, /PRINCIPAL_HUMAN apps\/finisherd\/src\/x\.ts:2: /, line);
@@ -110,6 +110,8 @@ test("allows a human copy into a field, other objects, and a person-check reason
       [SRC]: [
         "const a = { human: p.human, kind: p.kind };",
         "if (row.human) ok();",
+        "if (row.ok) ok(); // p.human is asked through personPresent",
+        "const { kind, id } = principal;",
         "if (!p.human) refuse(); // person-check: a display rule",
         "// person-check: behind the chain's human-only rule",
         "if (!by.human) refuse();",

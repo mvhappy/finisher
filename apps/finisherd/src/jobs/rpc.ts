@@ -62,7 +62,7 @@ function visible(engine: JobEngine, p: Principal, id: string): Effect.Effect<Job
 /** What the chain's `job` and `jobKind` resolvers read (5C-2 Decision 4). */
 export function chainJobs(engine: JobEngine): ChainJobs {
   return {
-    relation: (p, id, present) => relationOf(p, viewOf(engine, id), present),
+    relation: (p, id) => relationOf(p, viewOf(engine, id)),
     kindScopes: (kind) => {
       const k = engine.kinds.kind(kind);
       // A kind's scopes are names of `SCOPES`; one that is not is held by no principal (fail closed).

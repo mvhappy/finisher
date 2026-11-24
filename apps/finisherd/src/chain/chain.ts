@@ -264,7 +264,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       const refused = deps.refuse?.(principal);
       if (refused !== undefined) return yield* Effect.fail(refused);
       if (credentialOf(principal) !== undefined) deps.touch?.(principal);
-      const resolved = yield* resolve(rule, payload, deps.projects, { principal, origin, jobs: deps.jobs, reviews: deps.reviews, pluginCommands: deps.pluginCommands });
+      const resolved = yield* resolve(rule, payload, deps.projects, { principal, jobs: deps.jobs, reviews: deps.reviews, pluginCommands: deps.pluginCommands });
       // A person's principal from an agent's own process is refused human-only scopes (AM-Q6).
       yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, origin);
       // The policy gate, held until the call is answered (the scope `withChain` closes).
