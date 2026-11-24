@@ -250,9 +250,12 @@ impl Session {
     }
 
     /// The measurer captions are laid out with from now on; `None` leaves them unmeasured
-    /// (`noMeasurer`). Task 5's fetched fonts arrive through [`Session::set_fonts`].
+    /// (`noMeasurer`). Task 5's fetched fonts arrive through [`Session::set_fonts`]. The pending
+    /// txs are recomputed under it ([`Session::take_events`] says what changed).
     pub fn set_measurer(&mut self, m: Option<Box<dyn TextMeasurer>>) {
         self.measurer = m;
+        let m = self.measurer.as_deref();
+        self.pending.remeasure(&self.project, self.rev, m);
     }
 
     /// Captions are measured from now on by `fin_text::Measurer` over `fonts` (the pinned files

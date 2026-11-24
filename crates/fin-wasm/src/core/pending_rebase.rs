@@ -14,8 +14,8 @@
 //!   (positions mapped, placeholders kept). It moves too past
 //!   [`crate::core::pending::PREDICTION_WINDOW`] records.
 //! - **The sent tx** is also predicted alone from the state at its `baseRev` over the records
-//!   since: exactly the store's inputs (`fin_store` `commit.rs`), so [`Pending::sent_prediction`]
-//!   equals what the store commits, modulo allocated ids. When that fails the queue is held.
+//!   since ([`crate::core::pending_exact`]); its part of what is drawn is that prediction. When
+//!   that fails the queue is held.
 //! - **Its record** at rev `h` ([`crate::core::pending_resolve`]): when the head of the concat,
 //!   predicted alone over the records before `h`, equals the record's result (modulo ids), the
 //!   rest continue from their parts of the last prediction, the record's real ids written for
@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 
 use fin_core::rebase::anchors::anchors;
 use fin_core::rebase::places::places;
-use fin_core::rebase::{Rebase, Step, rebase_apply};
+use fin_core::rebase::{Rebase, Rebased, Step, rebase_apply};
 use fin_core::record::resolve_ops;
 use fin_core::{
     Applied, ApplyEnv, ApplyMode, Conflicts, CoreError, MemIds, Op, Project, TextMeasurer, Tx,
@@ -51,27 +51,13 @@ pub(crate) struct Frame {
     pub(crate) rev: u64,
 }
 
-/// The sent tx's prediction by the server's function.
-#[derive(Debug)]
-pub(crate) struct Exact {
-    /// The state at its `baseRev`; `None` once more records than the window arrived.
-    base: Option<Project>,
-    /// The state and its bindings (its own placeholder names) at the head.
-    pub(crate) prediction: Option<(Project, BTreeMap<String, String>)>,
-}
-
-impl Exact {
-    pub(crate) fn at(base: &Project) -> Exact {
-        Exact {
-            base: Some(base.clone()),
-            prediction: None,
-        }
-    }
-}
-
 /// A failure of the concat: the error, the concat's txId and the offset of the tx it falls in
 /// (boxed: the error is large).
 pub(crate) type Failed = Box<(CoreError, String, usize)>;
+
+/// A failure of a rebase of the queue: the error, the entry it falls in, that entry's offset and
+/// the concat's txId (boxed: the error is large).
+pub(crate) type Blamed = Box<(CoreError, usize, usize, String)>;
 
 /// The client's apply in `frame`, ids after it.
 pub(crate) fn apply_in(frame: &Project, tx: &Tx, env: ApplyEnv<'_>) -> Result<Applied, CoreError> {
@@ -96,23 +82,24 @@ pub(crate) fn inverse_step(tx: &Tx, applied: &Applied) -> Result<Step, CoreError
     })
 }
 
-/// `tail` (written over `mid`) rebased over `steps` onto `onto`, with the base-frame preparation
-/// on `mid`: its ops, positions mapped and placeholders kept. An error names the op
-/// (`details.opIndex`).
+/// `tail` (written over `mid`) rebased over `steps` onto `onto` under `env`, with the base-frame
+/// preparation on `mid`: its ops (positions mapped, placeholders kept) and their result. An error
+/// names the op (`details.opIndex`).
 pub(crate) fn rebase_tail(
     mid: &Project,
     tail: &Tx,
     steps: &[Step],
     onto: &Project,
-) -> Result<Vec<Op>, CoreError> {
+    env: ApplyEnv<'_>,
+) -> Result<Rebased, CoreError> {
     let own = apply_tx_mode(mid, tail, &mut MemIds::after(mid), ApplyMode::Client)?;
     let places = places(mid, tail, ApplyMode::Client)?;
     let anchors = anchors(mid, tail, ApplyMode::Client)?;
     let r = Rebase::new(tail, &own.diff, steps)
+        .with_env(env)
         .with_places(&places)
         .with_anchors(&anchors);
     rebase_apply(onto, &r, &mut MemIds::after(onto), ApplyMode::Client)
-        .map(|r| r.tx.ops)
         .map_err(|c| Conflicts::one(c).into())
 }
 
@@ -198,26 +185,6 @@ impl Pending {
         self.records.retain(|c| c.rev > keep);
     }
 
-    /// Past the window, the sent tx is no longer predicted by the server's function.
-    pub(crate) fn check_window(&mut self) {
-        let Some(base_rev) = self
-            .entries
-            .first()
-            .and_then(|e| e.frozen.as_ref())
-            .map(|t| t.base_rev)
-        else {
-            return;
-        };
-        let n = self.records.iter().filter(|c| c.rev > base_rev).count();
-        if n > self.window
-            && let Some(x) = &mut self.exact
-        {
-            x.base = None;
-            x.prediction = None;
-            self.prune();
-        }
-    }
-
     /// Draws the queue with its last entry just proposed (over the frame at the head): its
     /// time-form keyframe ops take their key form and the whole queue is applied. On an error
     /// nothing is changed but the new entry's form.
@@ -242,44 +209,31 @@ impl Pending {
     /// forms as they are).
     fn distribute(&mut self, bindings: &BTreeMap<String, String>, ops: Option<&[Op]>) {
         let mut at = 0;
-        for e in &mut self.entries {
+        let mut parts = Vec::with_capacity(self.entries.len());
+        for e in &self.entries {
             let len = e.form.len();
-            e.current = Some(ops.map_or_else(|| e.form.clone(), |o| o[at..at + len].to_vec()));
+            parts.push(ops.map_or_else(|| e.form.clone(), |o| o[at..at + len].to_vec()));
+            at += len;
+        }
+        self.set_drawn(bindings, parts);
+    }
+
+    /// Each entry is drawn: `parts` its part of the prediction, its bindings from `bindings`
+    /// (the concat's names).
+    pub(crate) fn set_drawn(&mut self, bindings: &BTreeMap<String, String>, parts: Vec<Vec<Op>>) {
+        for (e, part) in self.entries.iter_mut().zip(parts) {
+            e.current = Some(part);
             e.bindings = Some(bindings_of(bindings, e.ord));
             if e.state == State::SentUnpredicted {
                 e.state = State::Sent;
             }
-            at += len;
         }
-    }
-
-    /// The sent tx predicted alone, as the server will rebase it.
-    pub(crate) fn predict_exact(&mut self, committed: &Project, m: Option<&dyn TextMeasurer>) {
-        let Some(tx) = self.entries.first().and_then(|e| e.frozen.clone()) else {
-            return;
-        };
-        let Some(x) = &self.exact else { return };
-        let Some(base) = &x.base else { return };
-        let mut ids = MemIds::after(committed);
-        let env = ApplyEnv::measuring(m);
-        let p = rebase_tx_env(base, committed, &tx, &self.records, &mut ids, env)
-            .ok()
-            .map(|r| (r.applied.project, r.applied.bindings));
-        if let Some(x) = &mut self.exact {
-            x.prediction = p;
-        }
-    }
-
-    /// Whether the sent tx's prediction by the server's function failed.
-    fn exact_failed(&self) -> bool {
-        self.exact
-            .as_ref()
-            .is_some_and(|x| x.base.is_some() && x.prediction.is_none())
     }
 
     /// Recomputes what is drawn at the head `committed` (`rev`): the sent tx alone, then the
-    /// whole queue; a tx whose part conflicts is removed (the sent one holds the queue instead).
-    /// Each survivor from index `rebased_from` on is reported `rebased`.
+    /// whole queue, its head drawn as the sent tx's exact prediction; a tx whose part conflicts
+    /// is removed (the sent one holds the queue instead, nothing drawn). Each survivor from index
+    /// `rebased_from` on is reported `rebased`, unless the queue is held.
     pub(crate) fn predict(
         &mut self,
         committed: &Project,
@@ -288,7 +242,7 @@ impl Pending {
         rebased_from: usize,
     ) {
         self.predict_exact(committed, m);
-        loop {
+        let held = loop {
             if self.entries.is_empty() {
                 self.speculative = None;
                 self.frame = None;
@@ -296,23 +250,32 @@ impl Pending {
                 self.exact = None;
                 return;
             }
-            let held = self.entries[0].frozen.is_some() && self.exact_failed();
-            if held {
-                self.hold();
-                break;
+            if self.entries[0].frozen.is_some() && self.exact_failed() {
+                break true;
             }
-            match self.predict_concat(committed, m) {
-                Ok(()) => break,
+            let mut out = self.predict_concat(committed, m);
+            // A moved frame: its head part may not be what the server commits (#585).
+            if self.prediction().is_some()
+                && self.moved()
+                && (out.is_err() || !self.head_is_exact())
+            {
+                out = self.draw_over_exact(m);
+            }
+            match out {
+                Ok(()) => break false,
                 Err(failed) => {
                     let (e, j, off, concat_id) = *failed;
                     if j == 0 && self.entries[0].frozen.is_some() {
-                        self.hold();
-                        break;
+                        break true;
                     }
                     let tx_id = self.entries[j].tx_id.clone();
                     self.remove(j, Some((localize(e, &concat_id, &tx_id, off), None)));
                 }
             }
+        };
+        if held {
+            self.hold();
+            return;
         }
         for e in self.entries.iter().skip(rebased_from) {
             self.events.push(Event::Rebased {
@@ -347,7 +310,7 @@ impl Pending {
         &mut self,
         committed: &Project,
         m: Option<&dyn TextMeasurer>,
-    ) -> Result<(), Box<(CoreError, usize, usize, String)>> {
+    ) -> Result<(), Blamed> {
         let n = self.entries.len();
         let (tx, offs) = self.concat(0..n, self.frame().rev);
         let env = ApplyEnv::measuring(m);
@@ -451,8 +414,9 @@ impl Pending {
             self.entries.remove(g);
             return Ok(());
         };
-        let out = inverse_step(&removed, &applied)
-            .and_then(|step| rebase_tail(&applied.project, &tail, &[step], &before));
+        let out = inverse_step(&removed, &applied).and_then(|step| {
+            rebase_tail(&applied.project, &tail, &[step], &before, none).map(|r| r.tx.ops)
+        });
         match out {
             Ok(mut ops) => {
                 for (ph, id) in &names {

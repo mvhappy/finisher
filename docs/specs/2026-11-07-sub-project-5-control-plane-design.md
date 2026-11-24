@@ -1436,7 +1436,7 @@ All over the ticketed WebSocket as a `device` principal:
 - **Approvals:** `APPROVAL_REQUIRED` outcomes (the approval cards are sub-project 7's).
 - **Errors** are codes with parameters (arch §17.1); every code above is in `@finisher/contracts` (one generated catalogue with typed details once arch D51 is built, §4.13).
 
-**Decided (owner, 2026-11-19; arch D49):** two gates come before sub-project 9, after 6F lands: a **headless run of the real client path** (connect, open, subscribe, edit, preview frame) and a **skew test** with a client one schema version behind the server (N−1, arch D39). Neither exists yet.
+**Decided (owner, 2026-11-19; arch D49):** two gates come before sub-project 9, after 6F lands: a **headless run of the real client path** (connect, open, subscribe, edit, preview frame) and a **skew test** with a client one schema version behind the server (N−1, arch D39). The skew test does not exist yet. Design (2026-11-23, #317): the client-path run is the harness spec `client-path.spec.ts`: connect, open by id, subscribe (ops and patches), three own edits and one by `fin`, state equal to a fresh snapshot, frame plans equal to the server's, a dropped socket survived. Stage 2 draws the frame.
 
 **Decided (owner, 2026-11-19; arch D50):** the server contract gains:
 - **`project.list`** and **open and create by project id.** This reopens Decision 20 (§11); a folder path stays a local-server convenience. Before #318 `project.open` and `project.create` took only `dir` and there was no `project.list`. Design: the list's source and fields, its reach filter, and where create-by-id places the folder.

@@ -36,6 +36,17 @@ pub(crate) fn owned_by(s: &str, ord: u64) -> bool {
     s.strip_prefix(&format!("$q{ord}_")).is_some()
 }
 
+/// Namespaces every placeholder of `ops` not namespaced yet as the tx with ordinal `ord`'s.
+pub(crate) fn ns_ops(ops: &mut [Op], ord: u64) {
+    for op in ops {
+        op.for_each_ref(|r| {
+            if r.starts_with('$') && prefix_len(r).is_none() {
+                *r = ns(ord, r);
+            }
+        });
+    }
+}
+
 /// `ops` with every namespaced placeholder stripped (in id slots and parameter paths).
 pub(crate) fn strip_ops(ops: &[Op]) -> Vec<Op> {
     let mut out = ops.to_vec();
@@ -104,13 +115,18 @@ pub(crate) fn own_minted(ops: &mut [Op], ord: u64, off: usize) {
 }
 
 /// An error the concat met, as the error of the tx it falls in: that tx's `txId`, its own op
-/// index (`opIndex - off`, in `details` and in each listed conflict), and its own placeholder
+/// index (`opIndex - off`, in `details` and in each object naming the concat, such as a listed
+/// conflict; an op index in any other object is another's and stays), and its own placeholder
 /// names. `concat_id` is the concat's txId.
 pub(crate) fn localize(e: CoreError, concat_id: &str, tx_id: &str, off: usize) -> CoreError {
     let Ok(mut v) = serde_json::to_value(&e) else {
         return e;
     };
-    fix_value(&mut v, concat_id, tx_id, off);
+    if let Value::Object(m) = &mut v {
+        for (k, x) in m.iter_mut() {
+            fix_value(x, concat_id, tx_id, off, k == "details");
+        }
+    }
     if let Some(msg) = v.get_mut("message")
         && let Value::String(m) = msg
     {
@@ -119,7 +135,9 @@ pub(crate) fn localize(e: CoreError, concat_id: &str, tx_id: &str, off: usize) -
     serde_json::from_value(v).unwrap_or(e)
 }
 
-fn fix_value(v: &mut Value, concat_id: &str, tx_id: &str, off: usize) {
+/// `v` localized ([`localize`]); `top`: it is the error's `details`, the concat's own when it
+/// names no tx.
+fn fix_value(v: &mut Value, concat_id: &str, tx_id: &str, off: usize, top: bool) {
     match v {
         Value::Object(m) => {
             let ours = match m.get("txId").and_then(Value::as_str) {
@@ -128,7 +146,7 @@ fn fix_value(v: &mut Value, concat_id: &str, tx_id: &str, off: usize) {
                     true
                 }
                 Some(_) => false,
-                None => true,
+                None => top,
             };
             if ours && let Some(k) = m.get("opIndex").and_then(Value::as_u64) {
                 let k = usize::try_from(k).unwrap_or(usize::MAX);
@@ -136,13 +154,13 @@ fn fix_value(v: &mut Value, concat_id: &str, tx_id: &str, off: usize) {
             }
             for (_, x) in m.iter_mut() {
                 if !x.is_number() {
-                    fix_value(x, concat_id, tx_id, off);
+                    fix_value(x, concat_id, tx_id, off, false);
                 }
             }
         }
         Value::Array(a) => a
             .iter_mut()
-            .for_each(|x| fix_value(x, concat_id, tx_id, off)),
+            .for_each(|x| fix_value(x, concat_id, tx_id, off, false)),
         Value::String(s) => *s = strip_all(s),
         _ => {}
     }
@@ -245,6 +263,32 @@ mod tests {
         );
         assert_eq!(rename_str("c4", &r), "c4_t");
         assert_eq!(rename_str("c44", &r), "c44");
+    }
+
+    /// Only the concat's own op indexes are its tx's: the error's `details` and each object
+    /// naming the concat, not a nested object of another kind (a record's op, a conflict's own
+    /// details) nor another tx's (#586).
+    #[test]
+    fn localize_moves_only_the_concats_op_indexes() {
+        let details = serde_json::json!({
+            "opIndex": 5,
+            "nested": {"opIndex": 4},
+            "conflicts": [
+                {"txId": "p1", "opIndex": 5, "details": {"sides": [{"opIndex": 2}]}},
+                {"txId": "f1", "opIndex": 1},
+            ],
+        });
+        let e = CoreError::new("CONFLICT", "op 5 of p1 conflicts").with_details(details);
+        let got = localize(e, "p1", "p3", 3).details;
+        let want = serde_json::json!({
+            "opIndex": 2,
+            "nested": {"opIndex": 4},
+            "conflicts": [
+                {"txId": "p3", "opIndex": 2, "details": {"sides": [{"opIndex": 2}]}},
+                {"txId": "f1", "opIndex": 1},
+            ],
+        });
+        assert_eq!(got, want);
     }
 
     #[test]
