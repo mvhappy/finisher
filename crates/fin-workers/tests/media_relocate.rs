@@ -4,22 +4,28 @@
 //! its inputs to a second root laid out as `--replay` binds them (`<jobdir>/inputs/<scheme>/
 //! <hex(id)>`, design point 9), deletes the first root and runs the copy.
 //!
-//! Ignored until Task 6 un-ignores it (written in Task 1, before batch B). The `in/` writers
-//! below use batch B's types: the manifest names inputs, `in/inputs.json` lists them and the
-//! first root's `in/inputs.local.json` binds them (and is left, stale, in the moved `in/`).
+//! Written in Task 1 (ignored until batch B landed). The `in/` writers below use batch B's types:
+//! the manifest names inputs, `in/inputs.json` lists them and the first root's
+//! `in/inputs.local.json` binds them (and is left, stale, in the moved `in/`).
 //!
-//! What today's API cannot show: a render reads no proxy and no `pcm48` entry (an export reads
+//! What the kinds cannot show yet: a render reads no proxy and no `pcm48` entry (an export reads
 //! originals only: `LayerReads::Originals`, `mix_sources::Mode::Render`), and `--replay` runs only
 //! looks and renders; and an export draws no caption yet (`LAYER_UNAVAILABLE {reason: notYet}`),
 //! so no render measures a font. So the relocated look carries the font file and the proxy hit,
 //! the relocated render (no caption) the original and a listed font file it does not need, and the
 //! `pcm48` hit is a relocated `media.listen` run over the envelope with the binding the second
-//! root's materialiser would write. Task 6 adds the render's font and cache hits as their kinds
-//! gain them.
+//! root's materialiser would write. The render case gains a font and cache hits when exports
+//! draw captions and read caches.
 //!
 //! The look and render cases skip without a GPU adapter (`gpu_or_skip`; `FIN_REQUIRE_GPU=1`
-//! fails instead), so Task 6 un-ignores them only on a lane that requires a GPU, or they pass
-//! there untested.
+//! fails instead): CI's Ubuntu (lavapipe) and Windows (WARP) rows set it, so they run there in
+//! `cargo test --release`; macOS runners without Metal skip them.
+//!
+//! An export's bytes are not compared: SVT-AV1 encodes with one thread per logical processor
+//! (`render_encode::export_config`), and its one-pass VBR output then differs run to run on one
+//! machine (media spec §13.2: byte-identical with one thread only). The render case compares what
+//! is deterministic (the plan, render and mix digests, the frame and sample counts) and holds the
+//! moved export to T5 through the worker's own decode check.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -430,7 +436,7 @@ fn assert_same_look(jobdir: &Path, answer: &Value, want: &LookResult, bytes: &[V
     assert_eq!(
         skipped,
         &json!([]),
-        "the moved look skipped layers (today: the manifest names the first root's paths): {answer}"
+        "the moved look skipped layers (an input not read from the moved directory): {answer}"
     );
     let got: LookResult = serde_json::from_value(answer["result"].clone()).unwrap();
     assert_eq!(got.frames, want.frames);
@@ -445,7 +451,6 @@ fn assert_same_look(jobdir: &Path, answer: &Value, want: &LookResult, bytes: &[V
 }
 
 #[test]
-#[ignore = "#327: passes after batch B"]
 fn a_relocated_look_reads_its_font_and_proxy_from_the_moved_inputs() {
     if !gpu_or_skip("a_relocated_look_reads_its_font_and_proxy_from_the_moved_inputs") {
         return;
@@ -474,7 +479,6 @@ fn a_relocated_look_reads_its_font_and_proxy_from_the_moved_inputs() {
 }
 
 #[test]
-#[ignore = "#327: passes after batch B"]
 fn a_relocated_render_reads_its_original_from_the_moved_inputs() {
     if !gpu_or_skip("a_relocated_render_reads_its_original_from_the_moved_inputs") {
         return;
@@ -497,19 +501,27 @@ fn a_relocated_render_reads_its_original_from_the_moved_inputs() {
     assert_eq!(
         code,
         Some(0),
-        "the moved render failed (today: the manifest names the first root's paths): {answer}"
+        "the moved render failed (an input not read from the moved directory): {answer}"
     );
     let got: RenderResult = serde_json::from_value(answer["result"].clone()).unwrap();
+    // The same plan, the same NV12 planes into the encoder and the same mixed samples: the moved
+    // run read the same original and drew the same export (module docs: not the same bytes).
     assert_eq!(got.report.digests, want.report.digests);
     assert_eq!(got.report.frames, want.report.frames);
     assert_eq!(
-        std::fs::read(moved.job.join("out/export.mp4")).unwrap(),
-        std::fs::read(job.out().join("export.mp4")).unwrap()
+        (got.report.verify.frames, got.report.verify.samples),
+        (want.report.verify.frames, want.report.verify.samples)
     );
+    // T5 (media spec §13.2): the moved export, decoded, against the frames it was sent.
+    for q in [got.report.verify.first, got.report.verify.last] {
+        assert!(q.psnr.is_none_or(|p| p >= 38.0), "{q:?}");
+        assert!(q.ssim >= 0.97, "{q:?}");
+    }
+    let file = std::fs::read(moved.job.join("out/export.mp4")).unwrap();
+    assert_eq!(blake3::hash(&file).to_hex().as_str(), got.report.blake3);
 }
 
 #[test]
-#[ignore = "#327: passes after batch B"]
 fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
     // A stereo 1 kHz tone on `t2` over `[0, 3)`, its `pcm48` entry made by `media.pcm`.
     let first_root = tempfile::tempdir().unwrap();
@@ -663,7 +675,7 @@ fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
     assert_eq!(
         (got.stats.sources_from_cache, got.stats.sources_decoded),
         (1, 0),
-        "the moved listen did not read the moved entry (today: the manifest names the first root's): {:?}",
+        "the moved listen did not read the moved entry: {:?}",
         got.notes
     );
     assert_eq!(got.mix, want.mix);
@@ -672,7 +684,6 @@ fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
 
 #[cfg(unix)]
 #[test]
-#[ignore = "#327: passes after batch B"]
 fn a_link_planted_in_the_moved_inputs_is_refused() {
     if !gpu_or_skip("a_link_planted_in_the_moved_inputs_is_refused") {
         return;
@@ -692,13 +703,11 @@ fn a_link_planted_in_the_moved_inputs_is_refused() {
         .collect();
     assert!(
         !reasons.is_empty() && reasons.iter().all(|r| r == "link"),
-        "the planted link is refused as a link (today: the manifest's first-root path is refused \
-         as outside the replay): {answer}"
+        "the planted link is refused as a link: {answer}"
     );
 }
 
 #[test]
-#[ignore = "#327: passes after batch B"]
 fn a_missing_moved_input_is_originals_missing() {
     if !gpu_or_skip("a_missing_moved_input_is_originals_missing") {
         return;
@@ -720,12 +729,11 @@ fn a_missing_moved_input_is_originals_missing() {
     assert_eq!(
         e["details"]["assets"],
         json!([{ "asset": id, "reason": "missing" }]),
-        "today: the manifest's first-root path is refused as outside the replay: {answer}"
+        "the missing input is reported missing where the moved directory binds it: {answer}"
     );
 }
 
 #[test]
-#[ignore = "#327: passes after batch B"]
 fn a_stale_local_binding_of_the_first_root_is_not_read() {
     if !gpu_or_skip("a_stale_local_binding_of_the_first_root_is_not_read") {
         return;
@@ -762,7 +770,6 @@ fn a_stale_local_binding_of_the_first_root_is_not_read() {
 }
 
 #[test]
-#[ignore = "#327: passes after batch B"]
 fn the_moved_directory_names_no_path_of_the_first_root() {
     let root = Root::new(true);
     let proxy_root = tempfile::tempdir().unwrap();
@@ -797,8 +804,7 @@ fn the_moved_directory_names_no_path_of_the_first_root() {
         .collect();
     assert!(
         named.is_empty(),
-        "these moved files name a path of the first root (today: the manifest's originals, font \
-         file and proxy directory, and the snapshot's stored asset paths): {named:?}"
+        "these moved files name a path of the first root: {named:?}"
     );
 }
 
