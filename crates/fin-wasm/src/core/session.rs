@@ -15,6 +15,11 @@
 //! - **Client-side fixes.** A replay failure keeps fin-core's code and details, but its fix is
 //!   the client's (re-snapshot), not the server's (restore a backup).
 //! - **The snapshot's `generation`** is kept as read, for the subscription that follows it.
+//! - **One model step behind** (arch D39, #317). A snapshot or item newer than this build whose
+//!   floor it meets is read, not refused ([`fin_core::upgrade::read_snapshot`],
+//!   [`crate::core::tolerant`]): what this build does not know is skipped, and from the first
+//!   value that left anything out the copy is *partial*, following but read-only
+//!   ([`Session::writable`]). A floor above this build is `NEWER_FORMAT` `class: "breaking"`.
 //! - **Plans are `fin look`'s plans:** [`fin_core::eval::eval_frame`] and
 //!   [`fin_core::eval::eval_audio`], hashed by [`plan_hash`] exactly as the look and render
 //!   pipelines and the 4C corpus hash them. Without a measurer captions are unmeasured
@@ -23,11 +28,13 @@
 use std::collections::BTreeMap;
 
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
-use fin_core::{CommittedTx, CoreError, Project, Rational, TextMeasurer, upcast_snapshot};
+use fin_core::upgrade::read_snapshot;
+use fin_core::{CommittedTx, CoreError, Project, Rational, SCHEMA_VERSION, TextMeasurer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::pending::{Event, Pending, Proposed, Row, SendForm, SentPrediction};
+use crate::core::tolerant;
 
 /// What the client read the branch at (`snapshot.get`'s `generation`): the database's
 /// incarnation and the branch's rewind count, passed back to `ops.subscribe`.
@@ -45,6 +52,15 @@ pub struct Session {
     generation: Option<Generation>,
     measurer: Option<Box<dyn TextMeasurer>>,
     pending: Pending,
+    partial: Option<PartialMark>,
+}
+
+/// Where the copy became partial: the rev of the first value that left anything out, and that
+/// value's schema version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PartialMark {
+    since_rev: u64,
+    schema_version: u32,
 }
 
 impl std::fmt::Debug for Session {
@@ -55,6 +71,7 @@ impl std::fmt::Debug for Session {
             .field("generation", &self.generation)
             .field("measured", &self.measurer.is_some())
             .field("pending", &self.pending.rows().len())
+            .field("partial", &self.partial)
             .finish()
     }
 }
@@ -94,10 +111,10 @@ fn invalid(what: &str, e: impl std::fmt::Display) -> CoreError {
 }
 
 impl Session {
-    /// The session of `snapshot.get`'s answer: `project_json` (its `project`, read through the
-    /// snapshot upcaster as the store reads its own), `rev`, and `generation_json` when the
-    /// answer had one. Errors: `INVALID_FORMAT` (either document, or `rev` above [`MAX_REV`]), and
-    /// the upcaster's own.
+    /// The session of `snapshot.get`'s answer: `project_json` (its `project`, read as the store
+    /// reads its own: upcast, or one step newer read leniently, [`read_snapshot`]), `rev`, and
+    /// `generation_json` when the answer had one. Errors: `INVALID_FORMAT` (either document, or
+    /// `rev` above [`MAX_REV`]), and the reader's own (`NEWER_FORMAT` past this build's reach).
     pub fn from_snapshot(
         project_json: &str,
         rev: u64,
@@ -106,7 +123,15 @@ impl Session {
         let rev = safe_rev(rev)?;
         let value: Value =
             serde_json::from_str(project_json).map_err(|e| invalid("snapshot", e))?;
-        let project = upcast_snapshot(value)?;
+        let version = value
+            .get("schemaVersion")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        let (project, dropped) = read_snapshot(value)?;
+        let partial = dropped.then(|| PartialMark {
+            since_rev: rev,
+            schema_version: version.unwrap_or(SCHEMA_VERSION),
+        });
         let generation = generation_json
             .map(|g| serde_json::from_str(g).map_err(|e| invalid("generation", e)))
             .transpose()?;
@@ -116,6 +141,7 @@ impl Session {
             generation,
             measurer: None,
             pending: Pending::default(),
+            partial,
         })
     }
 
@@ -124,32 +150,85 @@ impl Session {
     /// Errors, each leaving the session as it was: `INVALID_FORMAT` (including a rev above
     /// [`MAX_REV`], checked first); `REV_GAP {have, got}` when the item is not at `rev + 1`
     /// (re-snapshot); `REPLAY_FAILED` from [`fin_core::apply_committed`], with its code and
-    /// details and the client's fix (re-snapshot). A record of a pending tx resolves it; every
-    /// record recomputes the pending ones ([`Session::take_events`] says what happened).
+    /// details and the client's fix (re-snapshot); `NEWER_FORMAT` for an item one step newer
+    /// whose floor is above this build (an item whose floor it meets is read tolerantly and may
+    /// make the copy partial, module docs). A record of a pending tx resolves it; every record
+    /// recomputes the pending ones ([`Session::take_events`] says what happened).
     pub fn apply(&mut self, committed_tx_json: &str) -> Result<u64, CoreError> {
-        let c: CommittedTx =
+        let value: Value =
             serde_json::from_str(committed_tx_json).map_err(|e| invalid("committed tx", e))?;
-        let got = safe_rev(c.rev)?;
+        if let Some(version) = tolerant::newer(&value)? {
+            return self.apply_newer(value, version);
+        }
+        let c: CommittedTx =
+            serde_json::from_value(value).map_err(|e| invalid("committed tx", e))?;
+        self.next_rev(c.rev)?;
+        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
+            .map_err(|e| e.with_fix(REPLAY_FIX))?;
+        Ok(self.advance(&c, applied.project))
+    }
+
+    /// `rev` if it is the one after the session's, else `INVALID_FORMAT` or `REV_GAP`.
+    fn next_rev(&self, rev: u64) -> Result<u64, CoreError> {
+        let got = safe_rev(rev)?;
         if Some(got) != self.rev.checked_add(1) {
             return Err(rev_gap(self.rev, got));
         }
-        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
-            .map_err(|e| e.with_fix(REPLAY_FIX))?;
-        let before = std::mem::replace(&mut self.project, applied.project);
+        Ok(got)
+    }
+
+    /// An item one step newer whose floor this build meets ([`tolerant::read`]), replayed with
+    /// [`fin_core::apply_committed_tolerant`]; the copy is partial from it when anything was
+    /// left out.
+    fn apply_newer(&mut self, value: Value, version: u32) -> Result<u64, CoreError> {
+        let read = tolerant::read(value, version)?;
+        let rev = self.next_rev(read.committed.rev)?;
+        let c = &read.committed;
+        let (applied, skipped) =
+            fin_core::apply_committed_tolerant(&self.project, &c.tx, &c.bindings, &read.dropped)
+                .map_err(|e| e.with_fix(REPLAY_FIX))?;
+        if self.partial.is_none() && (read.unread || !read.dropped.is_empty() || !skipped.is_empty())
+        {
+            self.partial = Some(PartialMark {
+                since_rev: rev,
+                schema_version: read.version,
+            });
+        }
+        Ok(self.advance(c, applied.project))
+    }
+
+    /// Takes `project` as the state at `c.rev` and recomputes the pending txs over it.
+    fn advance(&mut self, c: &CommittedTx, project: Project) -> u64 {
+        let before = std::mem::replace(&mut self.project, project);
         self.rev = c.rev;
         let m = self.measurer.as_deref();
         self.pending
-            .committed(&c, &before, &self.project, self.rev, m);
-        Ok(self.rev)
+            .committed(c, &before, &self.project, self.rev, m);
+        self.rev
     }
 
-    /// Whether this copy may propose edits.
-    ///
-    /// STUB (gates-plan Task 6, `2026-11-23-arch-client-gates.md`): always allows until that
-    /// task lands; on a partial branch it will be `NEWER_FORMAT {class: "additive"}`.
-    #[allow(clippy::unnecessary_wraps)]
+    /// Whether this copy may write (gates plan Task 6, arch D39): yes unless it is partial,
+    /// then `NEWER_FORMAT {kind: "branch", class: "additive", sinceRev, schemaVersion,
+    /// supported}`: it skipped something a newer Finisher wrote at `sinceRev` and its checks
+    /// know nothing of it. Owner decision (2026-11-23, #298): a copy that understood every
+    /// record in full writes at its own version. `commitGuarded` (`@finisher/preview`) and
+    /// [`Session::propose`] ask it before anything is sent.
     pub fn writable(&self) -> Result<(), CoreError> {
-        Ok(())
+        let Some(m) = self.partial else {
+            return Ok(());
+        };
+        Err(CoreError::new(
+            "NEWER_FORMAT",
+            format!(
+                "this copy of the branch skipped what Finisher model {} wrote at rev {}: it can follow but not edit",
+                m.schema_version, m.since_rev
+            ),
+        )
+        .with_details(json!({
+            "kind": "branch", "class": "additive", "sinceRev": m.since_rev,
+            "schemaVersion": m.schema_version, "supported": SCHEMA_VERSION,
+        }))
+        .with_fix("update Finisher to edit this project"))
     }
 
     /// Applies a client transaction (`{txId, author, branch, schemaVersion, ops}`) over the

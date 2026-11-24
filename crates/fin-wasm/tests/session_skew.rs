@@ -1,0 +1,168 @@
+//! The client's copy of a branch one model step behind its server (#317, arch D39, D49): the
+//! session reads what it can of a newer snapshot or record whose floor it meets, keeps
+//! following, and is read-only (`Session::writable`) once it left anything out. A value whose
+//! floor is above it is `NEWER_FORMAT` `class: "breaking"`, never damage.
+//!
+//! Synthetic future values, as fin-core's own tolerant tests make them: `schemaVersion` one past
+//! this build's, the floor (`minSchemaVersion` on an item, `minModelSchemaVersion` on a
+//! snapshot) this build's.
+#![cfg(not(target_arch = "wasm32"))]
+
+mod pending_support;
+
+use fin_core::{CoreError, MarkerAdd, Op, SCHEMA_VERSION};
+use fin_core::upgrade::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY};
+use fin_wasm::core::session::Session;
+use pending_support::{GENERATION, Server, proposal, secs, server};
+use serde_json::{Value, json};
+
+const NEXT: u32 = SCHEMA_VERSION + 1;
+
+fn timeline(s: &Server) -> String {
+    s.head().timelines[0].id.clone()
+}
+
+fn marker(s: &Server, placeholder: &str, at: i64) -> Op {
+    MarkerAdd {
+        id: placeholder.into(),
+        timeline: timeline(s),
+        at: secs(at),
+        duration: None,
+        label: format!("m{at}"),
+        color: None,
+    }
+    .into()
+}
+
+/// The head's snapshot as `snapshot.get` would carry it at the next version: `floor`, when
+/// given, is stamped beside it.
+fn next_snapshot(s: &Server, floor: Option<u32>) -> Value {
+    let mut p = serde_json::to_value(s.head()).unwrap();
+    p["schemaVersion"] = json!(NEXT);
+    if let Some(f) = floor {
+        p[SNAPSHOT_FLOOR_KEY] = json!(f);
+    }
+    p
+}
+
+fn open(s: &Server, project: &Value) -> Result<Session, CoreError> {
+    Session::from_snapshot(&project.to_string(), s.rev(), Some(GENERATION))
+}
+
+/// The server commits `ops`; its item as a newer writer would serve it: `tx.schemaVersion` the
+/// next version, the floor beside it when given, and `extra` ops (unknown to this build)
+/// appended to the intent.
+fn next_item(s: &mut Server, tx_id: &str, ops: Vec<Op>, floor: Option<u32>, extra: &[Value]) -> String {
+    let c = s.foreign(tx_id, ops);
+    let mut v = serde_json::to_value(&c).unwrap();
+    v["tx"]["schemaVersion"] = json!(NEXT);
+    if let Some(f) = floor {
+        v[RECORD_FLOOR_KEY] = json!(f);
+    }
+    for op in extra {
+        v["tx"]["ops"].as_array_mut().unwrap().push(op.clone());
+    }
+    v.to_string()
+}
+
+fn probe() -> Value {
+    json!({"op": "skew.probe", "value": "seen"})
+}
+
+fn assert_newer(e: &CoreError, class: &str) {
+    assert_eq!(e.code, "NEWER_FORMAT", "{e:?}");
+    let d = &e.details;
+    assert_eq!(d["class"], class, "{e:?}");
+    assert_eq!(d["schemaVersion"], NEXT, "{e:?}");
+    assert_eq!(d["supported"], SCHEMA_VERSION, "{e:?}");
+}
+
+#[test]
+fn breaking_snapshot_is_newer_format_naming_both() {
+    let s = server();
+    let e = open(&s, &next_snapshot(&s, None)).unwrap_err();
+    assert_newer(&e, "breaking");
+}
+
+#[test]
+fn additive_snapshot_with_nothing_unknown_is_writable() {
+    let s = server();
+    let sess = open(&s, &next_snapshot(&s, Some(SCHEMA_VERSION))).unwrap();
+    assert_eq!(sess.rev(), s.rev());
+    sess.writable().unwrap();
+}
+
+#[test]
+fn additive_snapshot_with_an_unknown_member_is_read_only() {
+    let s = server();
+    let mut p = next_snapshot(&s, Some(SCHEMA_VERSION));
+    p["skewProbe"] = json!("new in the next model");
+    let sess = open(&s, &p).unwrap();
+    let e = sess.writable().unwrap_err();
+    assert_newer(&e, "additive");
+    assert_eq!(e.details["sinceRev"], s.rev());
+}
+
+#[test]
+fn additive_record_of_known_ops_applies_in_full_and_stays_writable() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], Some(SCHEMA_VERSION), &[]);
+    assert_eq!(sess.apply(&item).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
+    sess.writable().unwrap();
+}
+
+#[test]
+fn additive_record_with_an_unknown_op_applies_the_rest_and_is_read_only() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], Some(SCHEMA_VERSION), &[probe()]);
+    let at = s.rev();
+    assert_eq!(sess.apply(&item).unwrap(), at);
+    // The known op applied: the server's state (which never saw the probe) is the session's.
+    assert_eq!(sess.project(), &s.head());
+    let e = sess.writable().unwrap_err();
+    assert_newer(&e, "additive");
+    assert_eq!(e.details["sinceRev"], at);
+    // Proposing is refused the same way, and queues nothing.
+    let refused = sess.propose(&proposal("p1", &[serde_json::to_value(marker(&s, "$q", 2)).unwrap()])).unwrap_err();
+    assert_eq!(refused.code, "NEWER_FORMAT");
+    assert!(sess.pending().is_empty());
+    // It keeps following: a later record (at this build's version) applies, still read-only.
+    let op = marker(&s, "$n", 3);
+    let later = s.foreign("n2", vec![op]);
+    assert_eq!(sess.apply(&serde_json::to_string(&later).unwrap()).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
+    assert_eq!(sess.writable().unwrap_err().details["sinceRev"], at);
+}
+
+#[test]
+fn additive_record_with_an_unknown_member_is_read_only() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let c = s.foreign("n1", vec![op]);
+    let mut v = serde_json::to_value(&c).unwrap();
+    v["tx"]["schemaVersion"] = json!(NEXT);
+    v[RECORD_FLOOR_KEY] = json!(SCHEMA_VERSION);
+    v["tx"]["ops"][0]["skewProbe"] = json!(true);
+    sess.apply(&v.to_string()).unwrap();
+    assert_eq!(sess.project(), &s.head());
+    assert_newer(&sess.writable().unwrap_err(), "additive");
+}
+
+#[test]
+fn breaking_record_is_newer_format_and_changes_nothing() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let before = sess.project().clone();
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], None, &[]);
+    let e = sess.apply(&item).unwrap_err();
+    assert_newer(&e, "breaking");
+    assert_eq!(sess.rev(), s.rev() - 1);
+    assert_eq!(sess.project(), &before);
+}
