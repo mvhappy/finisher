@@ -41,10 +41,13 @@ import type { ConfiguredHook } from "./config.ts";
 
 /** Every hook credential's label starts with it (`sweep` finds leftovers by it). */
 export const HOOK_LABEL_PREFIX = "hook ";
-/** The maker recorded on a hook credential (the mint's audit row; `createdBy` `local:hooks`). */
-const MINTER: Principal = { ...LOCAL, id: "hooks" };
+/**
+ * The maker recorded on a hook credential (the mint's audit row; `createdBy` `local:hooks`): the
+ * server, not a person, so it carries no subject (arch D53).
+ */
+export const HOOK_MINTER: Principal = Object.freeze({ kind: LOCAL.kind, id: "hooks", scopes: LOCAL.scopes, projects: LOCAL.projects, branches: LOCAL.branches, human: LOCAL.human });
 /** A hook credential's `createdBy`: the start sweep and the recursion guard know it by it. */
-export const HOOK_CREDENTIAL_MAKER = `${MINTER.kind}:${MINTER.id}`;
+export const HOOK_CREDENTIAL_MAKER = `${HOOK_MINTER.kind}:${HOOK_MINTER.id}`;
 /** Idle expiry of a hook credential (renewed by every run and every call it makes). */
 export const HOOK_CREDENTIAL_IDLE_S = 15 * 60;
 /** Absolute expiry of a hook credential: the next run after it mints a new one. */
@@ -135,7 +138,7 @@ export class HookCredentials implements HookCredentialPort {
     }
     mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
     const label = `${HOOK_LABEL_PREFIX}${h.layer}:${h.id}`.slice(0, CREDENTIAL_LABEL_MAX);
-    const { credential, file } = this.#d.credentials.mintWithId(MINTER, ulid(), {
+    const { credential, file } = this.#d.credentials.mintWithId(HOOK_MINTER, ulid(), {
       kind: "agent",
       label,
       scopes: HOOK_SCOPES,
