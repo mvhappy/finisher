@@ -179,10 +179,21 @@ fn fades_are_shapes() {
             ),
         ]
     );
-    // A range starting inside the fade gives its progress there.
+    // A range starting inside the fade keeps the whole fade's piece (audit RENDER-9); the
+    // piece over the range gives its progress there.
     let c = only(&p, "1", "4");
+    assert_eq!(c.from, secs(1));
     assert_eq!(
-        c.gain[0].shapes,
+        c.gain[0],
+        constant(
+            secs(0),
+            secs(2),
+            0.0,
+            vec![shape(ShapeKind::FadeIn, Curve::Linear, [0.0, 1.0])]
+        )
+    );
+    assert_eq!(
+        c.gain[0].within(secs(1), secs(2)).shapes,
         [shape(ShapeKind::FadeIn, Curve::Linear, [0.5, 1.0])]
     );
     // Fades longer than the item overlap and multiply.
@@ -236,14 +247,16 @@ fn crossfade_shapes_with_curve() {
         [shape(ShapeKind::CrossIn, Curve::EqualPower, [0.0, 1.0])]
     );
     assert!(b.gain[1].shapes.is_empty());
-    // Inside the window both sound, each with its side's progress.
+    // Inside the window both sound, each with its side's whole piece over the window; over
+    // the range, each side's progress there.
     let mid = plan(&p, "4", "9/2").items;
     assert_eq!(mid.len(), 2);
-    assert_eq!(mid[0].gain[0].shapes[0].p, [0.5, 0.75]);
-    assert_eq!(
-        (mid[1].gain[0].shapes[0].kind, mid[1].gain[0].shapes[0].p),
-        (ShapeKind::CrossIn, [0.5, 0.75])
-    );
+    assert_eq!(mid[0].gain, a.gain[1..2]);
+    assert_eq!(mid[1].gain, b.gain[0..1]);
+    let (h, q) = (r("4"), r("9/2"));
+    assert_eq!(mid[0].gain[0].within(h, q).shapes[0].p, [0.5, 0.75]);
+    let side = &mid[1].gain[0].within(h, q).shapes[0];
+    assert_eq!((side.kind, side.p), (ShapeKind::CrossIn, [0.5, 0.75]));
 }
 
 /// A crossfade longer than a trimmed item is clamped to it (as frames are).
@@ -327,18 +340,26 @@ fn range_clipping() {
         (c.from, c.to, c.source_from, c.speed),
         (secs(3), secs(5), secs(12), secs(2))
     );
-    // The bézier span [2, 6) is cut: its end values stay, `u` says which part plays.
+    // The bézier span [2, 6) is not cut by the range (audit RENDER-9): the plan keeps the
+    // whole piece, and its piece over the range says which part plays.
+    let whole = GainSegment {
+        from: secs(2),
+        to: secs(6),
+        db: [-20.0, 0.0],
+        interp: ease,
+        u: [0.0, 1.0],
+        shapes: vec![],
+        add: vec![],
+    };
+    assert_eq!(c.gain, std::slice::from_ref(&whole));
     assert_eq!(
-        c.gain,
-        [GainSegment {
+        whole.within(secs(3), secs(5)),
+        GainSegment {
             from: secs(3),
             to: secs(5),
-            db: [-20.0, 0.0],
-            interp: ease,
             u: [0.25, 0.75],
-            shapes: vec![],
-            add: vec![],
-        }]
+            ..whole.clone()
+        }
     );
     // Outside every item, or at its exclusive end, nothing plays.
     assert!(plan(&p, "0", "2").items.is_empty());
@@ -453,10 +474,19 @@ proptest! {
     #[test]
     fn no_nan(p in arb_project(), from in -30..300i64, len in 1..300i64) {
         let plan = eval_audio(&p, "tl1", Rational::new(from, 30).unwrap(), Rational::new(from + len, 30).unwrap()).unwrap();
+        let full = eval_audio(&p, "tl1", secs(-2), secs(20)).unwrap();
         for item in &plan.items {
             prop_assert!(item.from < item.to);
-            // Segments tile the item's span in order.
-            let mut at = item.from;
+            // The segments are the full plan's pieces that meet the item's span (audit
+            // RENDER-9): they tile a span covering it, in order.
+            let whole = full.items.iter().find(|i| i.item == item.item).unwrap();
+            let meets = |a: Rational, b: Rational| a < item.to && item.from < b;
+            let gain: Vec<_> = whole.gain.iter().filter(|s| meets(s.from, s.to)).cloned().collect();
+            let pan: Vec<_> = whole.pan.iter().filter(|s| meets(s.from, s.to)).cloned().collect();
+            prop_assert_eq!(&item.gain, &gain);
+            prop_assert_eq!(&item.pan, &pan);
+            prop_assert!(item.gain[0].from <= item.from && item.pan[0].from <= item.from);
+            let mut at = item.gain[0].from;
             for s in &item.gain {
                 prop_assert_eq!(s.from, at);
                 prop_assert!(s.from < s.to);
@@ -467,14 +497,14 @@ proptest! {
                     prop_assert!(sh.p[0] <= sh.p[1] && (0.0..=1.0).contains(&sh.p[0]) && (0.0..=1.0).contains(&sh.p[1]));
                 }
             }
-            prop_assert_eq!(at, item.to);
-            let mut at = item.from;
+            prop_assert!(at >= item.to);
+            let mut at = item.pan[0].from;
             for s in &item.pan {
                 prop_assert_eq!(s.from, at);
                 at = s.to;
                 prop_assert!(s.pan.iter().chain(&s.u).all(|x| x.is_finite()));
             }
-            prop_assert_eq!(at, item.to);
+            prop_assert!(at >= item.to);
         }
     }
 }

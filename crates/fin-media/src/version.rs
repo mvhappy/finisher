@@ -28,4 +28,9 @@ pub const RENDER_VERSION: u32 = 4;
 /// Music lose their 2,112 priming and padding samples), and AAC in CAF decodes through the OS
 /// codec trimmed by its `pakt`: their `pcm48`, `pcm16m` and `wave` entries moved. No A0 hash
 /// moved.
-pub const AUDIO_VERSION: u32 = 5;
+///
+/// 6: a range that cuts an item's fade, crossfade side or keyframed gain or pan mixes it as the
+/// full mix does (readiness audit RENDER-9): the plan keeps the whole evaluation's pieces, so
+/// each is measured from its uncut samples. Full mixes keep their bytes; the A0 range plan
+/// `09-ntsc` (from 1001/30000 s, inside a fade-in) moved.
+pub const AUDIO_VERSION: u32 = 6;

@@ -262,6 +262,7 @@ Rules, all implemented once in **`fin-shm`**, which the `media` family of `fin-w
 
 **As built (8B).** `JobRights {principal, class, scopes, projects, branch?, libraries, grants}` (generated) is computed once at submit as invoker ∩ grants (`project:read` needs `project.read`; `project:write` needs `project.write` and covers only `tx.commit` of the returned transaction; `media:read` gives `library.read`; `jobs:submit` is for the plugin's own kinds) and narrowed against the live invoker on every call. An `agent` principal reaches only its session's subtree (7A-2's `BranchReach.inSubtree`) and fails closed without a session root. No human-only scope is ever granted to a plugin (property test). A plugin family's job must carry `via` and valid rights whose principal is its owner.
 - **Decided (owner, 2026-11-18; Gitea #21):** a plan session's rights reach its base branch read-only, so plugin `PreCommand` guards receive its calls and read-only `plugin.command.run` works in plan mode; writes stay impossible.
+- **Built (2026-11-24, #532):** `plugin.command.run` checks an agent invoker's branch against its rights (`checkBranch`, the check the plugin's own host reads make: an edit session's subtree, a plan session's base) before the snapshot is read or the job is submitted. A branch outside it is `BRANCH_NOT_ALLOWED {tag: plugin.command.run}`, and no `plugin.command` job runs, so the plugin never learns that branch's head.
 
 ### 3.8 Commands, names and `Tx.via`
 
