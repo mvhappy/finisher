@@ -22,6 +22,7 @@ import { Effect } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
 import { committedOf } from "../history.ts";
 import type { PresenceHub, PresenceTimers } from "../presence.ts";
+import { SESSION_TX_RPCS } from "./reach.ts";
 
 /** Timeline resolutions per session at most this often. */
 const RESOLVE_GAP_MS = 500;
@@ -189,13 +190,20 @@ export class AgentPresence {
   }
 }
 
+/**
+ * The RPCs whose answer is the session's own write: its records (`SESSION_TX_RPCS`) and the other
+ * branch writes a session makes. A read that answers records too (`tx.get`, `fin log <txId>`) is
+ * never one.
+ */
+const PRESENCE_WRITE_RPCS: ReadonlySet<string> = new Set([...SESSION_TX_RPCS, "history.drop", "history.checkpoint", "branch.create", "branch.set"]);
+
 /** The chain's after stage for presence, after `hooks`' own: an agent session's write sets its focus. */
 export function withAgentPresence(hooks: ChainHooks, presence: AgentPresence): ChainHooks {
   const first = hooks.after;
   const after: ChainHooks["after"] = (tag, principal, payload, result, headers, projects) =>
     Effect.andThen(first === undefined ? Effect.void : first(tag, principal, payload, result, headers, projects), () =>
       Effect.sync(() => {
-        if (!isAgentSession(principal) || (payload as { dryRun?: unknown } | null)?.dryRun === true) return;
+        if (!PRESENCE_WRITE_RPCS.has(tag) || !isAgentSession(principal) || (payload as { dryRun?: unknown } | null)?.dryRun === true) return;
         presence.committed(principal.id, result);
       }),
     );

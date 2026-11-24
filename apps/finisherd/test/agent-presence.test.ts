@@ -229,6 +229,16 @@ describe("agent presence", () => {
     expect(states(w.take())).toEqual([]);
   });
 
+  test("read_of_a_record_sets_nothing", async () => {
+    // `tx.get` (`fin log <txId>`, an echo lookup) answers a CommittedTx too: a read, not a write.
+    const w = watcher();
+    await started();
+    w.take();
+    timers.advance(1000);
+    await commit(agent("s1"), record(4, "main", [item("c9")]), "tx.get");
+    expect(states(w.take())).toEqual([]);
+  });
+
   test("commit_outside_a_run_sets_nothing", async () => {
     const w = watcher();
     await commit(agent("s1"), record(4, "br1", [item("c1")]));
