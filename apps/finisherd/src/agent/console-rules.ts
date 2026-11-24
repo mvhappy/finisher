@@ -6,7 +6,8 @@
 // characters to trust a project's files (what its rules allow, its agents may do; what its
 // hooks run, runs on their events). `agent rules localize <dir|id>` (#672) lists the host-path
 // rules this server wrote into the shared file and moves them to the project's local layer, the
-// project id's first 8 characters typed back; `--dry-run` only lists, and needs no terminal.
+// project id's first 8 characters typed back, and this server's other remembered allows there to
+// `finisher.remembered.json` (#678); `--dry-run` only lists, and needs no terminal.
 import type { ListedHook, ListedRule, ListedSavedPrompt } from "@finisher/contracts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
@@ -59,7 +60,7 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   const project = one(ctx.args, "project");
   const session = one(ctx.args, "session");
   const payload = { ...(project === undefined ? {} : { projectId: await projectArg(project) }), ...(session === undefined ? {} : { sessionId: session }) };
-  const r = await withConnection(ctx, (c) => call<{ rules: ListedRule[]; projectRules?: string }>(c, "agent.rules.list", payload));
+  const r = await withConnection(ctx, (c) => call<{ rules: ListedRule[]; projectRules?: string; rememberedSkipped?: Array<{ id?: string; reason: string }> }>(c, "agent.rules.list", payload));
   if (has(ctx.args, "json")) {
     ctx.output.out(JSON.stringify(r));
     return 0;
@@ -67,6 +68,8 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   if (r.projectRules !== undefined) ctx.output.out(`project rules (finisher.rules.json): ${r.projectRules}`);
   if (r.rules.length === 0) ctx.output.out("No command rules: every command is allowed within the credential's scopes.");
   for (const rule of r.rules) ctx.output.out(ruleLine(rule));
+  // What of finisher.remembered.json is skipped (#678): an entry, or the whole file.
+  for (const k of r.rememberedSkipped ?? []) ctx.output.out(`skipped in finisher.remembered.json: ${k.id === undefined ? "the whole file" : safe(k.id)} (${k.reason})`);
   return 0;
 }
 
@@ -120,7 +123,7 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   return 0;
 }
 
-type Localized = { moved: ListedRule[]; foreign: ListedRule[]; rulesHash: string };
+type Localized = { moved: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; rulesHash: string };
 const rules = (n: number) => `${n} rule${n === 1 ? "" : "s"}`;
 
 /** `finisherd agent rules localize <dir|id> [--dry-run] [--json]` (module docs). */
@@ -132,8 +135,11 @@ async function localize(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   const json = has(ctx.args, "json");
   const show = (r: Localized, done: boolean) => {
     if (json) return ctx.output.out(JSON.stringify(r));
-    ctx.output.out(r.moved.length === 0 ? "Nothing to move: no host-path rule of finisher.rules.json was remembered on this server." : `${done ? "Moved" : "Would move"} ${rules(r.moved.length)} to project ${projectId}'s local layer:`);
+    if (r.moved.length + r.relocated.length === 0) ctx.output.out("Nothing to move: no rule of finisher.rules.json was remembered on this server.");
+    if (r.moved.length > 0) ctx.output.out(`${done ? "Moved" : "Would move"} ${rules(r.moved.length)} to project ${projectId}'s local layer:`);
     for (const m of r.moved) ctx.output.out(`  ${ruleLine(m)}`);
+    if (r.relocated.length > 0) ctx.output.out(`${done ? "Moved" : "Would move"} ${rules(r.relocated.length)} to finisher.remembered.json:`);
+    for (const m of r.relocated) ctx.output.out(`  ${ruleLine(m)}`);
     if (r.foreign.length > 0) ctx.output.out(`${rules(r.foreign.length)} not this server's stay in the file (remove them by hand if no one needs them):`);
     for (const f of r.foreign) ctx.output.out(`  ${ruleLine(f)}`);
   };
@@ -144,12 +150,16 @@ async function localize(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   requireTty(ctx.prompt, "agent rules localize");
   const r = await withConnection(ctx, async (c) => {
     const plan = await call<Localized>(c, "agent.rules.localize", { projectId, dryRun: true });
-    if (plan.moved.length === 0) return plan;
-    for (const m of plan.moved) ctx.prompt.show(ruleLine(m));
+    if (plan.moved.length + plan.relocated.length === 0) return plan;
+    for (const m of [...plan.moved, ...plan.relocated]) ctx.prompt.show(ruleLine(m));
+    const where = [
+      ...(plan.moved.length === 0 ? [] : [`${rules(plan.moved.length)} naming host paths into its local layer on this server`]),
+      ...(plan.relocated.length === 0 ? [] : [`${rules(plan.relocated.length)} into finisher.remembered.json, which applies with any trust of the project`]),
+    ].join(" and ");
     return confirmed<Localized>(
       c,
       ctx.prompt,
-      `This moves the ${rules(plan.moved.length)} above out of project ${projectId}'s finisher.rules.json into its local layer on this server (they keep lifting as before); the file is rewritten once, and a trust of it as it is moves to the new file.`,
+      `This moves the rules above out of project ${projectId}'s finisher.rules.json: ${where} (they keep lifting as before); the file is rewritten once, and a trust of it as it is moves to the new file.`,
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "agent.rules.localize",
       { projectId },

@@ -19,21 +19,20 @@
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
 // - `projectLocal`: the `local` layer, for the session's project;
-// - `project`: the SHARED `finisher.rules.json` beside `finisher.project.json` (it travels with
-//   the project), written by the server as the person's answer: the file read, the rule
-//   appended (its other content kept), then a temporary file renamed over it (atomic replace,
-//   the file's mode kept). A `finisher.rules.json` that is not a regular file (a symlink, a
-//   folder, a FIFO) is refused (`INVALID_REQUEST {reason: notRegular}`), never followed. A project trusted with the file's previous hash is trusted with the new one
-//   (`project_trust.rulesHash` refreshed, audited `agent.project.trust`); otherwise the rule is
-//   written and does not apply until a person trusts the project (`notice`), while the
-//   answer's own one-time grant still does. A file that is not a rules file is not touched
-//   (`INVALID_REQUEST`).
+// - `project`: the project's remembered rules, `finisher.remembered.json` beside
+//   `finisher.rules.json` (it travels with the project; owner decision 2026-11-24, #678, amending
+//   the 2026-11-08 shared rules file), written by the server as the person's answer: the file read,
+//   the rule appended (its other content kept; a new file is `{"version": 1, "rules": [...]}`),
+//   then a temporary file renamed over it (atomic replace, the file's mode kept; `rules-file.ts`).
+//   `finisher.rules.json` is never touched, so its hash, and every server's trust of it, stays
+//   put. A file at that name that is not a regular file (a symlink, a folder, a FIFO) is refused
+//   (`INVALID_REQUEST {reason: notRegular}`), never followed; one that is not rules, or of another
+//   version, is not touched (`INVALID_REQUEST`). The rule applies once the project has a trust row
+//   on this server (`trust.ts`), whatever the rules file's state; with none it is written and does
+//   not apply (`notice`), while the answer's own one-time grant still does.
 // - **Undo.** An answer refused after the write takes out only its own rule (by id): the file is
 //   read again, so a rule another answer wrote meanwhile stays; with nothing in between the
-//   previous bytes are put back. The trust ends covering what it covered before and nothing a
-//   person did not review: back to the previous row when it still names this write's hash;
-//   moved to the file without the rule when it names the file as it is now (another answer's
-//   refresh, or a person's trust, covered all of it); else left alone.
+//   previous bytes are put back (or the file removed). No trust changes, either way.
 //
 // - **Proof.** Each `allow` written here is also recorded in `agent_remembered` (`RuleStore`: a
 //   local rule in the same transaction as its row; a project rule just before the file is
@@ -41,20 +40,24 @@
 //   without it). That record, not the `approval:<id>` source, is what lets a remembered `allow`
 //   lift a matching `ask` of its own project (owner decision 2026-11-08, `rules.ts`): from the
 //   local, project, user and role layers, never a `deny`, never a managed `ask`. A remembered
-//   `deny` has no record: a rule like any other, and edited into an allow it lifts nothing.
+//   `deny` has no record: a rule like any other, and edited into an allow it lifts nothing. So an
+//   allow written into `finisher.remembered.json` by anything but this server's `remember` (a
+//   person, an agent, another machine) lifts nothing here; its denies apply (`trust.ts`).
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { type Approval, type ApprovalDecision, type ListedRule, type Principal, type RememberScope, RuleCommand, type Session } from "@finisher/contracts";
-import { Schema } from "effect";
+import type { Approval, ApprovalDecision, ListedRule, Principal, RememberScope, Session } from "@finisher/contracts";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals.ts";
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
-import type { ProjectTrust, RuleStore } from "./rule-store.ts";
-import { encodeRules as encode, fileFull, isObject, NEW_MODE, notRules, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse } from "./rules-file.ts";
-import { hashOf, NO_FILE, RULES_FILE, RULES_FILE_MAX } from "./trust.ts";
+import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
+import type { RuleStore } from "./rule-store.ts";
+import { encodeRules as encode, fileFull, isObject, NEW_MODE, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, withRemembered } from "./rules-file.ts";
+import { RULES_FILE_MAX } from "./trust.ts";
+
+export { exactlyRememberable };
 
 export interface RememberDeps {
   readonly ruleStore: RuleStore;
@@ -65,31 +68,11 @@ export interface RememberDeps {
   readonly clock: Clock;
 }
 
-/** Errors name the answer's `remember` and offer `projectLocal` instead (`rules-file.ts`). */
-const USE: RulesFileUse = { field: "remember", instead: ", or remember with projectLocal" };
+/** Errors name the remembered file and the answer's `remember`, and offer `projectLocal` instead (`rules-file.ts`). */
+const USE: RulesFileUse = { field: "remember", instead: ", or remember with projectLocal", file: REMEMBERED_FILE };
 const readFile = (path: string) => readRulesFile(path, USE);
 
-/** The file's JSON with `rule` appended to its `rules` (module docs). */
-function appended(bytes: Buffer | undefined, rule: Record<string, unknown>): Record<string, unknown> {
-  if (bytes === undefined) return { rules: [rule] };
-  const j = parsed(bytes);
-  if (j === undefined) throw notRules(USE);
-  return { ...j, rules: [...j.rules, rule] };
-}
-
-const NOTICE_UNTRUSTED = "The rule is written to finisher.rules.json and does not apply until a person trusts the project (finisherd project trust); this answer's one-time grant still applies.";
-
-/**
- * Whether `command` can be remembered as an exact rule (module docs): it holds no `*` (a rule
- * would read it as a glob and match more), is not a bare tool name (`tool:Read` would cover
- * every call of the tool, Batch M review) and fits `RuleCommand` (at most 200 characters of
- * `[A-Za-z0-9_.:@/*() -]`). Cards whose command fails it offer no remember (`provider-requests.ts`).
- */
-export function exactlyRememberable(command: string): boolean {
-  return command.length <= RULE_COMMAND_MAX && !command.includes("*") && !/^tool:[^(]*$/.test(command) && Schema.is(RuleCommand)(command);
-}
-/** `RuleCommand`'s length cap, checked first so a long input is never pattern-matched. */
-const RULE_COMMAND_MAX = 200;
+const NOTICE_UNTRUSTED = `The rule is written to ${REMEMBERED_FILE} and does not apply until a person trusts the project (finisherd project trust); this answer's one-time grant still applies.`;
 
 /**
  * The command a card remembers: its subject's, or for a built-in workspace card named relative
@@ -144,34 +127,29 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
 
   const dir = d.dirOf(s.projectId);
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not on this server", { projectId: s.projectId }, "open the project, or remember with projectLocal");
-  const path = join(dir, RULES_FILE);
+  const path = join(dir, REMEMBERED_FILE);
   const found = readFile(path);
   const before = found?.bytes;
-  const mode = found?.mode ?? NEW_MODE;
   const id = ulid(now);
-  const next = encode(appended(before, { id, effect: decision, command }));
+  const next = withRemembered(before, [{ id, effect: decision, command }], USE);
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
   if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command, approvalId: a.id, createdAt: now });
   try {
-    replaceFile(path, next, mode);
+    replaceFile(path, next, found?.mode ?? NEW_MODE);
   } catch (e) {
     d.ruleStore.forget(s.projectId, id);
     throw e;
   }
-  const trust = d.ruleStore.trustOf(s.projectId);
-  const previous = before === undefined ? NO_FILE : hashOf(before);
-  const wrote = hashOf(next);
-  const refreshed = trust !== undefined && trust.rulesHash === previous;
-  if (refreshed) d.ruleStore.trust(s.projectId, wrote, who, now);
+  // It applies with any trust row of the project on this server (`trust.ts`, #678).
+  const applies = d.ruleStore.trustOf(s.projectId) !== undefined;
   audit("agent.rule.add", { ruleId: id, layer: "project", value: decision, projectId: s.projectId, from: a.id });
-  if (refreshed) audit("agent.project.trust", { projectId: s.projectId, rulesHash: wrote });
-  const listed: ListedRule = { id, effect: decision, command, layer: "project", source: RULES_FILE, createdBy: who, createdAt: now, applies: refreshed };
+  const listed: ListedRule = { id, effect: decision, command, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
   return {
     rule: listed,
-    ...(refreshed ? {} : { notice: NOTICE_UNTRUSTED }),
+    ...(applies ? {} : { notice: NOTICE_UNTRUSTED }),
     // An answer refused after the write takes its own rule back out (module docs).
-    undo: () => undoWrite(d, { projectId: s.projectId, path, id, before, next, wrote, prior: refreshed ? trust : undefined }),
+    undo: () => undoWrite(d, { projectId: s.projectId, path, id, before, next }),
   };
 }
 
@@ -184,12 +162,9 @@ interface Written {
   /** The file before the write (`undefined`: none), and the write. */
   readonly before: Buffer | undefined;
   readonly next: Buffer;
-  readonly wrote: string;
-  /** The trust row the write refreshed (`undefined`: it did not). */
-  readonly prior: ProjectTrust | undefined;
 }
 
-/** Takes the rule of `w` back out of the file, and the trust with it (module docs). Best effort. */
+/** Takes the rule of `w` back out of the file (module docs). Best effort. */
 function undoWrite(d: RememberDeps, w: Written): void {
   d.ruleStore.forget(w.projectId, w.id);
   let now: { bytes: Buffer; mode: number } | undefined;
@@ -204,13 +179,7 @@ function undoWrite(d: RememberDeps, w: Written): void {
   const rules = j.rules.filter((r) => !(isObject(r) && r.id === w.id));
   if (rules.length === j.rules.length) return;
   // Nothing in between: the previous bytes exactly (or no file). Else the file as it is, less the rule.
-  const untouched = now.bytes.equals(w.next);
-  const after = untouched ? w.before : encode({ ...j, rules });
+  const after = now.bytes.equals(w.next) ? w.before : encode({ ...j, rules });
   if (after === undefined) rmSync(w.path, { force: true });
   else replaceFile(w.path, after, now.mode);
-  const afterHash = after === undefined ? NO_FILE : hashOf(after);
-  const trust = d.ruleStore.trustOf(w.projectId);
-  if (trust === undefined) return;
-  if (trust.rulesHash === w.wrote && w.prior !== undefined) d.ruleStore.trust(w.projectId, w.prior.rulesHash, w.prior.by, w.prior.trustedAt);
-  else if (trust.rulesHash === hashOf(now.bytes)) d.ruleStore.trust(w.projectId, afterHash, trust.by, trust.trustedAt);
 }

@@ -1,28 +1,33 @@
-// Writing a project's shared `finisher.rules.json` (`remember.ts`, `localize.ts`): the file read
-// as it is, never through a link or a FIFO (`INVALID_REQUEST {reason: notRegular}`), at most
-// `RULES_FILE_MAX` bytes; its JSON changed and written back whole to a temporary file beside it,
-// renamed over it (atomic replace, the file's mode kept). Errors name the caller's `field` and
-// say what else it could do (`instead`).
+// Writing a project's shared `finisher.rules.json` (`localize.ts`) and its remembered rules,
+// `finisher.remembered.json` (`remember.ts`, `localize.ts`; #678): the file read as it is, never
+// through a link or a FIFO (`INVALID_REQUEST {reason: notRegular}`), at most `RULES_FILE_MAX`
+// bytes; its JSON changed and written back whole to a temporary file beside it, renamed over it
+// (atomic replace, the file's mode kept). Errors name the file, the caller's `field` and say what
+// else it could do (`instead`).
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
+import { REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import { RULES_FILE, RULES_FILE_MAX } from "./trust.ts";
 
 /** Who writes, for its errors: the request field, and a fix's alternative (`, or remember with projectLocal`). */
 export interface RulesFileUse {
   readonly field: string;
   readonly instead: string;
+  /** The file written (default `finisher.rules.json`). */
+  readonly file?: string;
 }
 
 export const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
-const unreadable = (u: RulesFileUse) => finError("INVALID_REQUEST", `${RULES_FILE} cannot be read`, { field: u.field, reason: "unreadable" }, `fix or remove ${RULES_FILE}${u.instead}`);
-const notRegular = (u: RulesFileUse) => finError("INVALID_REQUEST", `${RULES_FILE} is not a regular file (a symlink, a folder or a FIFO)`, { field: u.field, reason: "notRegular" }, `replace ${RULES_FILE} with a plain file${u.instead}`);
+const name = (u: RulesFileUse) => u.file ?? RULES_FILE;
+const unreadable = (u: RulesFileUse) => finError("INVALID_REQUEST", `${name(u)} cannot be read`, { field: u.field, reason: "unreadable" }, `fix or remove ${name(u)}${u.instead}`);
+const notRegular = (u: RulesFileUse) => finError("INVALID_REQUEST", `${name(u)} is not a regular file (a symlink, a folder or a FIFO)`, { field: u.field, reason: "notRegular" }, `replace ${name(u)} with a plain file${u.instead}`);
 /** `INVALID_REQUEST {reason: fileFull}`: the file is (or would be) past `RULES_FILE_MAX`. */
 export const fileFull = (u: RulesFileUse, would = false) =>
-  finError("INVALID_REQUEST", `${RULES_FILE} ${would ? "would pass" : "is larger than"} ${RULES_FILE_MAX} bytes`, { field: u.field, reason: "fileFull" }, `remove rules from the file${u.instead}`);
+  finError("INVALID_REQUEST", `${name(u)} ${would ? "would pass" : "is larger than"} ${RULES_FILE_MAX} bytes`, { field: u.field, reason: "fileFull" }, `remove rules from the file${u.instead}`);
 /** `INVALID_REQUEST {reason: invalidRules}`: the file is not `{"rules": [...]}`. */
-export const notRules = (u: RulesFileUse) => finError("INVALID_REQUEST", `${RULES_FILE} is not a rules file`, { field: u.field, reason: "invalidRules" }, `fix ${RULES_FILE}${u.instead}`);
+export const notRules = (u: RulesFileUse) => finError("INVALID_REQUEST", `${name(u)} is not a rules file`, { field: u.field, reason: "invalidRules" }, `fix ${name(u)}${u.instead}`);
 
 /** Never follow a link, never block on a FIFO (both 0 where the platform has none). */
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -84,3 +89,18 @@ export function replaceFile(path: string, bytes: Buffer, mode: number): void {
 
 /** A new file's mode. */
 export const NEW_MODE = 0o644;
+
+/**
+ * `finisher.remembered.json`'s bytes with `entries` appended (`remembered-file.ts`): a new file is
+ * `{"version": 1, "rules": [...]}`; one that is not rules, or of another version (a newer server's:
+ * `INVALID_REQUEST {reason: unknownVersion}`), is never overwritten.
+ */
+export function withRemembered(bytes: Buffer | undefined, entries: readonly Record<string, unknown>[], u: RulesFileUse): Buffer {
+  if (bytes === undefined) return encodeRules({ version: REMEMBERED_VERSION, rules: [...entries] });
+  const j = parsedRules(bytes);
+  if (j === undefined) throw notRules(u);
+  if (j.version !== REMEMBERED_VERSION) {
+    throw finError("INVALID_REQUEST", `${REMEMBERED_FILE} is not version ${REMEMBERED_VERSION} (a newer server wrote it?)`, { field: u.field, reason: "unknownVersion" }, `remember on a newer server, or fix ${REMEMBERED_FILE}${u.instead}`);
+  }
+  return encodeRules({ ...j, rules: [...j.rules, ...entries] });
+}

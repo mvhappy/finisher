@@ -153,7 +153,7 @@ These change something (each needs an interactive terminal and your confirmation
               [--mode plan|draft|auto] [--preset <p>] [--bytes-over <n>] [--minutes-over <n>]
   agent rules rm <id>                      a local rule (the other layers live in their files)
   agent rules localize <dir|id> [--dry-run] [--json]
-                                           move this server's host-path rules out of finisher.rules.json
+                                           move this server's remembered rules out of finisher.rules.json
   project trust <dir|id>                   its finisher.rules.json applies, until the file changes
   provider key set openrouter [--project <dir|id>] [--label <name>]
                                            asks for the key without showing it (never an argument)

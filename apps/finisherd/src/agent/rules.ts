@@ -34,7 +34,8 @@
 //   remembered rules it no longer holds). A rule's `source` (`approval:<id>`) is display only: files never set
 //   it (the reader fills it), `agent.rules.add` writes its own, and a file rule reusing a
 //   remembered id or claiming a source matches no record of its layer and project. A project
-//   file's remembered rule lifts only while the file is trusted, as all its rules apply.
+//   file's remembered rule lifts only while the file is trusted, as all its rules apply; one of
+//   `finisher.remembered.json` while the project has a trust row on this server (#678, `trust.ts`).
 // - **`where`** conditions hold only on values the server resolved at stage 5; all present must
 //   hold. Active now: `branch` (a reference resolved per project, against the branches the call
 //   writes, acts on, forks from or reads, or the one its RPC defaults to when the call omits it:
@@ -69,7 +70,7 @@ import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.
 import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
-import { managedRules, type ProjectRules, projectRules, userRules } from "./trust.ts";
+import { managedRules, NO_PROJECT_RULES, projectLayer, type ProjectRules, projectRules, userRules } from "./trust.ts";
 /** The long-render rule's minutes (7G Task 13), re-exported for the handlers' policy list. */
 export { renderMinutes } from "./render-minutes.ts";
 
@@ -360,7 +361,7 @@ export class LayeredRules implements RuleSource {
   }
 
   project(projectId: string | undefined): ProjectRules {
-    if (projectId === undefined) return { status: "none", rules: [], ignored: [] };
+    if (projectId === undefined) return NO_PROJECT_RULES;
     return projectRules(this.#d.dirOf(projectId), this.#d.store.trustOf(projectId));
   }
 
@@ -380,7 +381,7 @@ export class LayeredRules implements RuleSource {
       if (r.projectId !== undefined && this.#d.store.proves(r, undefined)) remembered.set(r, { projectId: r.projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) });
     }
     for (const [id, p] of projects) {
-      for (const r of p.rules) {
+      for (const r of projectLayer(p)) {
         projectOf.set(r, id);
         if (this.#d.store.proves(r, id)) remembered.set(r, { projectId: id });
       }
@@ -390,7 +391,7 @@ export class LayeredRules implements RuleSource {
       rules: [
         ...managedRules(this.#d.serverData),
         ...local.values(),
-        ...[...projects.values()].flatMap((p) => p.rules),
+        ...[...projects.values()].flatMap(projectLayer),
         ...userRules(this.#d.serverData),
         ...role,
       ],

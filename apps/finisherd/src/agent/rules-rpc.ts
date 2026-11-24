@@ -9,7 +9,8 @@
 // session) and `agent.project.trust` (the project and the `rulesHash`, `promptsHash` and
 // `hooksHash` trusted); never the command text. A project file's host-path rule is listed with
 // `hostPath: own|foreign`, and `agent.rules.localize` moves the own ones to the `local` layer
-// (`localize.ts`, #672).
+// (`localize.ts`, #672). A project's `finisher.remembered.json` (#678) is listed with the project
+// layer (`applies: false` without a trust row), and its skipped entries as `rememberedSkipped`.
 import type { FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
@@ -110,10 +111,14 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           return hostPath === undefined ? l : { ...l, hostPath };
         };
         return {
-          rules: [...layered.rules.map((r) => flagged(r, listed(r, true, layered.lifts?.remembered.has(r) === true))), ...(file?.ignored ?? []).map((r) => flagged(r, listed(r, false)))],
+          rules: [
+            ...layered.rules.map((r) => flagged(r, listed(r, true, layered.lifts?.remembered.has(r) === true))),
+            ...[...(file?.ignored ?? []), ...(file?.remembered.applies === false ? file.remembered.rules : [])].map((r) => flagged(r, listed(r, false))),
+          ],
           ...(file === undefined ? {} : { projectRules: file.status }),
           ...(file?.rulesHash === undefined ? {} : { rulesHash: file.rulesHash }),
           ...(file?.reason === undefined ? {} : { projectRulesReason: file.reason }),
+          ...(file === undefined || file.remembered.skipped.length === 0 ? {} : { rememberedSkipped: file.remembered.skipped }),
         };
       })),
     "agent.rules.add": (

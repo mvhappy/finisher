@@ -393,7 +393,7 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
       decision === "deny"
         ? `This denies approval ${id} (${found.kind}) of session ${found.sessionId}.`
         : `This allows approval ${id} (${found.kind}) of session ${found.sessionId}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
-    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String((found.subject as { command?: unknown } | null)?.command ?? found.kind))} ${remember === "session" ? "for this session" : remember === "project" ? "in the project's shared finisher.rules.json" : "for this project, on this server only"}.`;
+    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String((found.subject as { command?: unknown } | null)?.command ?? found.kind))} ${remember === "session" ? "for this session" : remember === "project" ? "in the project's shared finisher.remembered.json" : "for this project, on this server only"}.`;
     return confirmed<{ approval: Approval; rule?: { id: string; layer: string }; notice?: string }>(c, ctx.prompt, `${what}${remembered}`, proceed, "agent.approval.answer", {
       id,
       decision,
@@ -405,7 +405,7 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
   else {
     ctx.output.out(`Approval ${approval.id}: ${approval.status}${approval.decision === undefined ? "" : ` (${approval.decision})`}.`);
     if (rule !== undefined) {
-      const how = rule.layer === "project" ? "edit the project's finisher.rules.json" : `\`finisherd agent rules rm ${rule.id}\``;
+      const how = rule.layer === "project" ? "edit the project's finisher.remembered.json" : `\`finisherd agent rules rm ${rule.id}\``;
       ctx.output.out(`Rule ${rule.id} added (${rule.layer} layer); to remove it, ${how}.`);
     }
     if (notice !== undefined) ctx.output.out(safe(notice));

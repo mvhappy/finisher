@@ -26,12 +26,26 @@
 //   between is refused (`INVALID_REQUEST {field: expectedHash, reason: changed}`). Trusting a
 //   file that does not read as rules is refused, so a trusted file reads (unless a later
 //   server's schema refuses one of its rules: it then denies, as an unreadable layer).
+// - **Remembered rules** (owner decision 2026-11-24, #678): `finisher.remembered.json` beside it
+//   (`remembered-file.ts`), what a `remember` at `project` scope writes, is read as more rules of
+//   the `project` layer (source the file's name), and is not part of the trusted hash: it applies
+//   whenever the project has a trust row on this server, whatever the rules file's state, and not
+//   at all without one. Only exact entries are taken (`exactlyRememberable`, no `where`, effect
+//   `allow` or `deny`): anything that can write the folder can deny named commands with it, never
+//   `**`. Every other entry, and a file of another `version`, one that is not rules, a link or
+//   unreadable, is skipped and listed (`skipped`), never a deny of everything; a file of another
+//   version is a newer server's, and an older server never reads the file at all. Its allows lift
+//   only with this server's record (`RuleStore.proves`), as every remembered allow; trusting keeps
+//   the records of remembered rules either file holds (a remember before #678 wrote the rules
+//   file), dropping the rest only when the remembered file reads whole.
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
 import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readCached } from "./file-cache.ts";
+import { exactlyRememberable, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 
 export { hashOf, RACY_MS };
@@ -61,6 +75,20 @@ export type ProjectRulesStatus = "none" | "trusted" | "untrusted" | "changed";
 /** Why a project's file does not apply as trusted: gone since it was trusted, unreadable, or not rules. */
 export type ProjectRulesReason = "deleted" | "unreadable" | "invalidRules";
 
+/** Why an entry of `finisher.remembered.json` (with `id`), or the whole file (without), is skipped. */
+export type RememberedSkip = "unreadable" | "notRules" | "unknownVersion" | "invalid" | "notExact";
+
+/** `finisher.remembered.json` as read (module docs). */
+export interface RememberedRules {
+  /** Whether its rules apply: the project has a trust row on this server. */
+  readonly applies: boolean;
+  /** Its exact rules (`project` layer, source the file's name). */
+  readonly rules: readonly Rule[];
+  readonly skipped: readonly { readonly id?: string; readonly reason: RememberedSkip }[];
+}
+
+const NO_REMEMBERED: RememberedRules = { applies: false, rules: [], skipped: [] };
+
 export interface ProjectRules {
   readonly status: ProjectRulesStatus;
   /** The rules that apply (none unless `trusted`). */
@@ -70,7 +98,15 @@ export interface ProjectRules {
   /** The file's hash now (`none`: no file), what a person trusts; absent when it cannot be read. */
   readonly rulesHash?: string;
   readonly reason?: ProjectRulesReason;
+  /** `finisher.remembered.json` (#678). */
+  readonly remembered: RememberedRules;
 }
+
+/** A project's rules that apply: its trusted file's, and its remembered ones while they apply. */
+export const projectLayer = (p: ProjectRules): readonly Rule[] => (p.remembered.applies && p.remembered.rules.length > 0 ? [...p.rules, ...p.remembered.rules] : p.rules);
+
+/** No project (or no folder): no rules. */
+export const NO_PROJECT_RULES: ProjectRules = { status: "none", rules: [], ignored: [], remembered: NO_REMEMBERED };
 
 /** The deny-everything rule standing for a layer that cannot be read. */
 export function unreadable(layer: RuleLayer, source: string): Rule {
@@ -128,9 +164,51 @@ function readProject(dir: string): Read {
   });
 }
 
-/** A project's file rules and whether they apply, against its trust record. */
+type Remembered = Pick<RememberedRules, "rules" | "skipped">;
+const decodeEntry = Schema.decodeUnknownOption(FileRule);
+const fileSkipped = (reason: RememberedSkip): Remembered => ({ rules: [], skipped: [{ reason }] });
+
+/** The remembered file's entries: the exact ones as rules, the rest skipped (module docs). */
+function parseRemembered(j: unknown): Remembered {
+  if (!isObject(j) || !Array.isArray(j.rules)) return fileSkipped("notRules");
+  if (j.version !== REMEMBERED_VERSION) return fileSkipped("unknownVersion");
+  const rules: Rule[] = [];
+  const skipped: Array<{ id?: string; reason: RememberedSkip }> = [];
+  const seen = new Set<string>();
+  j.rules.forEach((entry, i) => {
+    const id = isObject(entry) && typeof entry.id === "string" ? entry.id.slice(0, 128) : `#${i}`;
+    const d = decodeEntry(entry);
+    if (d._tag === "None" || seen.has(d.value.id)) return void skipped.push({ id, reason: "invalid" });
+    const r = d.value;
+    if (r.effect === "ask" || r.where !== undefined || !exactlyRememberable(r.command)) return void skipped.push({ id, reason: "notExact" });
+    seen.add(r.id);
+    rules.push({ id: r.id, effect: r.effect, command: r.command, layer: "project", source: REMEMBERED_FILE, createdAt: 0 });
+  });
+  return { rules, skipped };
+}
+
+/** `finisher.remembered.json` of `dir`, never through a link (module docs). */
+function readRemembered(dir: string): Remembered {
+  const path = join(dir, REMEMBERED_FILE);
+  try {
+    if (!lstatSync(path).isFile()) return fileSkipped("unreadable");
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? { rules: [], skipped: [] } : fileSkipped("unreadable");
+  }
+  const read = readCached(path, `remembered\0${path}`, parseRemembered);
+  if ("absent" in read) return { rules: [], skipped: [] };
+  if ("error" in read) return fileSkipped("unreadable");
+  return read.value ?? fileSkipped("notRules");
+}
+
+/** A project's file rules and whether they apply, against its trust record; its remembered rules with them. */
 export function projectRules(dir: string | undefined, trust: ProjectTrust | undefined): ProjectRules {
-  if (dir === undefined) return { status: "none", rules: [], ignored: [] };
+  if (dir === undefined) return NO_PROJECT_RULES;
+  return { ...mainRules(dir, trust), remembered: { applies: trust !== undefined, ...readRemembered(dir) } };
+}
+
+function mainRules(dir: string, trust: ProjectTrust | undefined): Omit<ProjectRules, "remembered"> {
   const read = readProject(dir);
   if ("absent" in read) {
     // A trusted file since deleted is a change (its rules no longer apply), not "no file".
@@ -142,6 +220,16 @@ export function projectRules(dir: string | undefined, trust: ProjectTrust | unde
   const reason = read.rules === undefined ? { reason: "invalidRules" as const } : {};
   if (status === "trusted") return { status, rules: read.rules ?? [unreadable("project", RULES_FILE)], ignored: [], rulesHash: read.hash, ...reason };
   return { status, rules: [], ignored: read.rules ?? [], rulesHash: read.hash, ...reason };
+}
+
+/**
+ * Drops the records of remembered rules neither file holds as written (`RuleStore.keepRemembered`),
+ * only when the remembered file reads whole: one this server cannot read (a newer version) keeps them.
+ */
+function keepRemembered(store: RuleStore, projectId: string, dir: string, main: readonly Rule[]): void {
+  const sibling = readRemembered(dir);
+  if (sibling.skipped.some((s) => s.id === undefined)) return;
+  store.keepRemembered(projectId, [...main, ...sibling.rules]);
 }
 
 /**
@@ -158,13 +246,13 @@ export function trustProject(store: RuleStore, projectId: string, dir: string, e
     throw finError("INVALID_REQUEST", `${RULES_FILE} changed since it was shown`, { projectId, field: "expectedHash", reason: "changed", rulesHash: hash }, "list the project's rules again and trust what they show now");
   }
   if ("absent" in read) {
-    store.keepRemembered(projectId, []);
+    keepRemembered(store, projectId, dir, []);
     return { trust: store.trust(projectId, NO_FILE, by, at), rules: 0 };
   }
   if (read.rules === undefined) {
     throw finError("INVALID_REQUEST", `${RULES_FILE} is not a rules file: ${read.invalid ?? ""}`, { projectId, reason: "invalidRules" }, `a rules file is {"rules": [{"id", "effect", "command", "where"?}...]}`);
   }
-  // A remembered rule the trusted file no longer holds as written loses its record (`RuleStore`).
-  store.keepRemembered(projectId, read.rules);
+  // A remembered rule neither file holds as written any more loses its record (`RuleStore`).
+  keepRemembered(store, projectId, dir, read.rules);
   return { trust: store.trust(projectId, hash, by, at), rules: read.rules.length };
 }
