@@ -4,6 +4,7 @@ import * as m_device from "../rpc/device.ts";
 import * as m_media from "../rpc/media.ts";
 import * as m_models from "../rpc/models.ts";
 import * as m_review from "../rpc/review.ts";
+import * as m_workspace from "../rpc/workspace.ts";
 
 /** Every feature module's RPCs, spread into `FinRpcs` (`rpc.ts`). */
 export const FEATURE_RPCS = [
@@ -11,6 +12,7 @@ export const FEATURE_RPCS = [
   ...m_media.RPCS,
   ...m_models.RPCS,
   ...m_review.RPCS,
+  ...m_workspace.RPCS,
 ] as const;
 
 /** Their rules, spread into `RPC_SCOPES` (`scopes.ts`). */
@@ -19,6 +21,7 @@ export const FEATURE_RULES = {
   ...m_media.RULES,
   ...m_models.RULES,
   ...m_review.RULES,
+  ...m_workspace.RULES,
 };
 
 /** The tags of their streams, spread into `STREAM_RPCS` (`diagnostics.ts`). */
@@ -27,4 +30,5 @@ export const FEATURE_STREAMS: ReadonlyArray<string> = [
   ...m_media.STREAMS,
   ...m_models.STREAMS,
   ...m_review.STREAMS,
+  ...m_workspace.STREAMS,
 ];

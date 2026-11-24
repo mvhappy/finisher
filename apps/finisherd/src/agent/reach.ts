@@ -380,6 +380,8 @@ export interface AgentHookDeps {
   readonly clock?: () => number;
   /** CLI shells' inferred attribution (7D Task 12); without it a commit with no call is `none`. */
   readonly attribution?: { match(sessionId: string, argsHash: string | undefined, txIds: ReadonlyArray<string>): Matched };
+  /** 7G Task 11 review 7: a `workspace.gc` whose list the server does not keep, refused after the scope checks and before any rule asks (`ChainHooks.validate`). */
+  readonly gcList?: (tag: FinRpcTag, payload: unknown) => FinError | undefined;
 }
 
 /** The chain's hooks for agent sessions (`chain/hooks.ts`). */
@@ -400,6 +402,7 @@ export function agentChainHooks(deps: AgentHookDeps): ChainHooks {
             return refused === undefined ? Effect.void : Effect.fail(refused);
           });
     },
+    ...(deps.gcList === undefined ? {} : { validate: deps.gcList }),
     authorOf: (principal) => {
       const s = deps.reach.sessionOf(principal);
       return s === undefined ? undefined : sessionAuthor(s);

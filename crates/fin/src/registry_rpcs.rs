@@ -389,6 +389,9 @@ pub const ROWS: &[Row] = &[
     row!("note", rpc!("agent.note"), NONE),
     // 7G Task 8: the bundled skill topics.
     row!("guide", rpc!("agent.guide"), &["topic"]),
+    // 7G Task 11: the workspace; a gc's card names its list.
+    row!("workspace.ls", rpc!("workspace.list"), P),
+    row!("workspace.gc", rpc!("workspace.gc"), &["projectId", "list"]),
     row!("help", rpc!(), NONE),
     row!("whoami", rpc!(), NONE),
     row!("schema", rpc!(), NONE),

@@ -1,0 +1,76 @@
+// `workspace.list` and `workspace.gc` (plan 7G Task 11): the handlers (`list.ts`, `gc.ts`) and
+// their wiring over the project registry and the agent store. The chain has checked the project's
+// reach and scopes (`workspace.gc`'s `project.write` an escalation, after a `plan` session's
+// `MODE_FORBIDS`), and the command rules (`default.workspace-gc` asks an agent session) before
+// either runs.
+import type { BranchView } from "@finisher/core-types";
+import type { FinError, Principal, WorkspaceGcSuccess, WorkspaceListPayload, WorkspaceListSuccess } from "@finisher/contracts";
+import { Effect } from "effect";
+import type { Audit } from "../../control/audit.ts";
+import { finError } from "../../errors.ts";
+import type { ProjectRegistryShape } from "../../projects.ts";
+import type { AgentStore } from "../store.ts";
+import { type GcDeps, GcLists, type GcRequest, workspaceGc } from "./gc.ts";
+import { committedPaths, headPaths, type HistorySource } from "./history.ts";
+import { workspaceList } from "./list.ts";
+
+type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
+
+export interface WorkspaceWiring {
+  readonly registry: Pick<ProjectRegistryShape, "rootOf" | "branches" | "snapshot" | "on" | "dirOf" | "indexedDirOf">;
+  readonly store: AgentStore;
+  readonly now: () => number;
+  readonly audit?: Pick<Audit, "append">;
+  readonly transport?: string;
+}
+
+/** The deps of `workspace.list|gc` on a server. */
+export function workspaceDeps(w: WorkspaceWiring): GcDeps {
+  const { registry, store } = w;
+  const src: HistorySource = {
+    branches: (projectId) => Effect.map(registry.branches(projectId, true), (r): ReadonlyArray<BranchView> => r.branches),
+    snapshot: (projectId, branch) => registry.snapshot(projectId, branch) as Effect.Effect<{ readonly project: unknown }, FinError>,
+    opsSince: (projectId, branch, rev) => registry.on<ReadonlyArray<{ readonly tx?: { readonly ops?: unknown } }>>(projectId, (e) => e.opsSince(branch, rev)),
+  };
+  const dirOf = (projectId: string) => registry.dirOf(projectId) ?? registry.indexedDirOf(projectId);
+  const unknown = (projectId: string) => finError("PROJECT_NOT_FOUND", "the project's folder is not known here", { projectId }, "open the project, then run it again");
+  return {
+    rootOf: (projectId) => Effect.runPromise(registry.rootOf(projectId)),
+    session: (id) => store.get(id),
+    defaultBranchOf: (id) => {
+      try {
+        return store.state(id).defaultBranch;
+      } catch {
+        return undefined;
+      }
+    },
+    placements: store.placements,
+    lock: store.placements.lock,
+    headPaths: (projectId, branches) => {
+      const dir = dirOf(projectId);
+      return dir === undefined ? Effect.succeed(new Set<string>()) : headPaths(src, projectId, dir, branches);
+    },
+    committedPaths: (projectId) => {
+      const dir = dirOf(projectId);
+      return dir === undefined ? Effect.fail(unknown(projectId)) : committedPaths(src, projectId, dir);
+    },
+    now: w.now,
+    lists: new GcLists(),
+    audited: (p, e) =>
+      w.audit?.append({
+        kind: "workspace.gc",
+        principal: { kind: p.kind, id: p.id },
+        outcome: "ok",
+        details: { projectId: e.projectId, count: e.count, bytes: e.bytes, skipped: e.skipped, ...(w.transport === undefined ? {} : { transport: w.transport }) },
+      }),
+  };
+}
+
+export function workspaceHandlers(deps: { readonly guard: Guard; readonly principalOf: (options: object) => Principal; readonly workspace: GcDeps }) {
+  const { guard, principalOf, workspace } = deps;
+  return {
+    "workspace.list": (req: typeof WorkspaceListPayload.Type, options: object): Effect.Effect<WorkspaceListSuccess, FinError> =>
+      guard("workspace.list", workspaceList(workspace, principalOf(options), req)),
+    "workspace.gc": (req: GcRequest, options: object): Effect.Effect<WorkspaceGcSuccess, FinError> => guard("workspace.gc", workspaceGc(workspace, principalOf(options), req)),
+  };
+}

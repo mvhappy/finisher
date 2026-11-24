@@ -153,6 +153,7 @@ fn make(
         DecodeThreads::default(),
         WORKER_MAX_PIXELS,
     )?;
+    reader.set_cancel(warm.sources.cancel());
     let decoder = reader.backend().0;
     let decoder_class = backend(decoder)
         .map(|b| b.class)
@@ -507,5 +508,25 @@ impl Frames for Source<'_, '_> {
 
     fn output(&mut self) -> Result<File, CoreError> {
         fin_shm::create_output(&self.path).map_err(|e| inputs::relative(self.dir, e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #555: a decode a cancel cut short fails the job (`proxy`, `thumbs`, `frames`: their
+    /// decodes reach `Fail` through this), never the item it was making.
+    #[test]
+    fn a_cancelled_decode_is_the_jobs_failure_not_the_items() {
+        let e = CoreError::new("JOB_CANCELLED", "the decoder's wait was cancelled");
+        let Fail::Job(e) = Fail::from(e) else {
+            panic!("an item failure")
+        };
+        assert_eq!(e.code, "JOB_CANCELLED");
+        assert!(matches!(
+            Fail::from(CoreError::new("DECODE_FAILED", "x")),
+            Fail::Item(_)
+        ));
     }
 }

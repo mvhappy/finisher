@@ -33,6 +33,7 @@ pub mod read;
 pub mod svg;
 mod table;
 mod text;
+pub mod tree;
 mod wav;
 
 use fin_container::{Demuxer, Limits};
