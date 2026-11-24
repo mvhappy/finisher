@@ -116,7 +116,8 @@ export function installedLine(p: InstalledRow): string {
 /**
  * A search hit as lines: the hit, then why this host would refuse it, indented: its host API
  * (`incompatible`, the `PLUGIN_HOST_API` details, #428), then its platform (`platformExcluded`,
- * the `PLUGIN_PLATFORM` details, #481). The range is named as a need only when nothing is
+ * the `PLUGIN_PLATFORM` details, #481), then its Node range (`nodeExcluded`, the
+ * `PLUGIN_NODE_VERSION` details, #535). The host API range is named as a need only when nothing is
  * missing: with `missing` it may admit this host.
  */
 export function listingLines(l: Listing): string[] {
@@ -133,6 +134,8 @@ export function listingLines(l: Listing): string[] {
   }
   const p = l.platformExcluded;
   if (p != null) out.push(`  not installable here: runs on ${p.platforms.map(safe).join(", ")} (this host ${safe(p.platform)})`);
+  const n = l.nodeExcluded;
+  if (n != null) out.push(`  not installable here: needs Node ${safe(n.range)} (this host ${safe(n.node)})`);
   return out;
 }
 
