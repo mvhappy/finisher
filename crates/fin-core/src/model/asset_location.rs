@@ -106,10 +106,11 @@ impl AssetLocation {
 /// The relative path grammar: 1 to [`MAX_LOCATION_PATH_BYTES`] bytes of UTF-8, `/`-separated,
 /// no empty, `.` or `..` component, no leading `/`, no `\`, NUL or other control character,
 /// and no drive prefix (`C:`). A path any server can hold, Windows' too: no `:` in a component
-/// (an NTFS stream), no component ending in `.` or a space, and no reserved device name
-/// ([`is_reserved_name`]). A violation is `INVALID_OP {field: "location.path", reason}`, the
-/// first in this order; finisherd's `locationPathProblem` is its twin, and both read the vectors
-/// in `asset_location_vectors.json`.
+/// (an NTFS stream), none of `< > " | ? *` ([`WINDOWS_CHARS`]), no component ending in `.` or a
+/// space, and no reserved device name ([`is_reserved_name`]). A violation is
+/// `INVALID_OP {field: "location.path", reason}`, the first in this order; finisherd's
+/// `locationPathProblem` is its twin, and both read the vectors in
+/// `asset_location_vectors.json`.
 pub fn check_location_path(path: &str) -> Result<(), CoreError> {
     let reason = if path.is_empty() {
         "empty"
@@ -129,6 +130,8 @@ pub fn check_location_path(path: &str) -> Result<(), CoreError> {
         "dotComponent"
     } else if path.contains(':') {
         "colon"
+    } else if path.contains(WINDOWS_CHARS) {
+        "windowsChar"
     } else if path
         .split('/')
         .any(|c| c.ends_with('.') || c.ends_with(' '))
@@ -142,13 +145,21 @@ pub fn check_location_path(path: &str) -> Result<(), CoreError> {
     Err(invalid("location.path", reason))
 }
 
+/// The characters Windows refuses in a name, besides `:`, `\`, `/` and controls (owner decision,
+/// 2026-11-24): a path any server can hold.
+const WINDOWS_CHARS: [char; 6] = ['<', '>', '"', '|', '?', '*'];
+
 /// A Windows device name, in any ASCII case, with or without an extension: `CON`, `PRN`, `AUX`,
-/// `NUL`, `COM0`–`COM9` and `LPT0`–`LPT9`, the last two also with a superscript `¹`, `²` or `³`.
+/// `NUL`, `CONIN$`, `CONOUT$`, `COM0`–`COM9` and `LPT0`–`LPT9`, the last two also with a
+/// superscript `¹`, `²` or `³`.
 /// The name is the component up to its first `.`, without trailing spaces (`NUL .txt`).
 fn is_reserved_name(component: &str) -> bool {
     let stem = component.split('.').next().unwrap_or(component);
     let name = stem.trim_end_matches(' ').to_ascii_uppercase();
-    if matches!(name.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+    if matches!(
+        name.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
         return true;
     }
     let Some(rest) = name
@@ -185,9 +196,10 @@ fn invalid(field: &str, reason: &str) -> CoreError {
     .with_fix(match reason {
         "legacyRoot" => "probe the file again and send the location it answers",
         "notUlid" => "name a library or linked folder by the id the server gave it",
-        "colon" | "trailingDotOrSpace" | "reservedName" => {
-            "rename the file or folder: a name may not hold `:`, end in `.` or a space, or be a \
-                 Windows device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9)"
+        "colon" | "windowsChar" | "trailingDotOrSpace" | "reservedName" => {
+            "rename the file or folder: a name may not hold `:`, `<`, `>`, `\"`, `|`, `?` or `*`, \
+                 end in `.` or a space, or be a Windows device name (CON, PRN, AUX, NUL, CONIN$, \
+                 CONOUT$, COM0-9, LPT0-9)"
         }
         _ => {
             "give a path relative to the root, its components joined by `/`, without `.`, \

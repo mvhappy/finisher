@@ -55,7 +55,7 @@ fn the_grammar_refuses_each_violation() {
         ));
     }
     // The reasons of the Windows names (owner review of batch 2): each is in the table.
-    for reason in ["colon", "trailingDotOrSpace", "reservedName"] {
+    for reason in ["colon", "windowsChar", "trailingDotOrSpace", "reservedName"] {
         assert!(table.iter().any(|(_, r)| r == reason), "{reason}");
     }
     for (path, reason) in &table {

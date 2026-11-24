@@ -16,7 +16,7 @@ describe("the location path grammar's shared vectors", () => {
   });
 
   test("every_refused_path_names_fin_cores_reason", () => {
-    for (const reason of ["colon", "trailingDotOrSpace", "reservedName"]) expect(table.refuse.some((r) => r.reason === reason), reason).toBe(true);
+    for (const reason of ["colon", "windowsChar", "trailingDotOrSpace", "reservedName"]) expect(table.refuse.some((r) => r.reason === reason), reason).toBe(true);
     for (const { path, reason } of table.refuse) expect(locationPathProblem(path), JSON.stringify(path)).toBe(reason);
   });
 });

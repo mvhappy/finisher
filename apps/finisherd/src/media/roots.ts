@@ -106,15 +106,25 @@ export function locationPath(roots: Roots, loc: unknown): string | undefined {
   return dir === undefined ? undefined : join(dir, l.path);
 }
 
+/** A library or linked-folder id as `fin-core` accepts it: a lower-case ULID (`is_lower_ulid`). */
+export const isLowerUlid = (id: unknown): boolean => typeof id === "string" && /^[0-7][0-9a-hjkmnp-tv-z]{25}$/.test(id);
+
 /**
- * `INVALID_OP {asset?, field: "location.path", reason}` when `loc` is a location (not `legacy`)
- * whose path the grammar refuses: a bad record, never an unmapped root (`fin-core`'s check).
+ * `INVALID_OP {asset?, field, reason}` when `loc` is a location (not `legacy`) that `fin-core`'s
+ * structural check refuses (`AssetLocation::check`): a library or folder id that is not a
+ * lower-case ULID (`location.root.id`, `notUlid`), or a path the grammar refuses
+ * (`location.path`). A bad record, never an unmapped root.
  */
 export function locationGrammarError(loc: unknown, asset?: string): FinError | undefined {
   const l = asLocation(loc);
-  const reason = l === undefined || l.root.kind === "legacy" ? undefined : locationPathProblem(l.path);
+  if (l === undefined || l.root.kind === "legacy") return undefined;
+  const at = asset === undefined ? {} : { asset };
+  if ((l.root.kind === "library" || l.root.kind === "folder") && !isLowerUlid((l.root as { id?: unknown }).id)) {
+    return finError("INVALID_OP", "invalid asset location: location.root.id (notUlid)", { ...at, field: "location.root.id", reason: "notUlid" }, "name a library or linked folder by the id the server gave it");
+  }
+  const reason = locationPathProblem(l.path);
   if (reason === undefined) return undefined;
-  return finError("INVALID_OP", `invalid asset location: location.path (${reason})`, { ...(asset === undefined ? {} : { asset }), field: "location.path", reason }, "add the file again: its probe names a location the grammar accepts");
+  return finError("INVALID_OP", `invalid asset location: location.path (${reason})`, { ...at, field: "location.path", reason }, "add the file again: its probe names a location the grammar accepts");
 }
 
 /** The file of an asset's model JSON `a` under `roots` (its `location`), `undefined` when it leads nowhere or `roots` is unknown. */
@@ -170,15 +180,16 @@ export function locationPathProblem(path: string): string | undefined {
   if (parts.some((c) => c === "")) return "emptyComponent";
   if (parts.some((c) => c === "." || c === "..")) return "dotComponent";
   if (path.includes(":")) return "colon";
+  if (/[<>"|?*]/.test(path)) return "windowsChar";
   if (parts.some((c) => c.endsWith(".") || c.endsWith(" "))) return "trailingDotOrSpace";
   if (parts.some(isReservedName)) return "reservedName";
   return undefined;
 }
 
-/** `fin-core`'s `is_reserved_name`: a Windows device name in any ASCII case, before its first `.` and any trailing spaces. */
+/** `fin-core`'s `is_reserved_name`: a Windows device name (`CONIN$` and `CONOUT$` too) in any ASCII case, before its first `.` and any trailing spaces. */
 function isReservedName(component: string): boolean {
   const name = (component.split(".")[0] ?? "").replace(/ +$/, "").replace(/[a-z]/g, (c) => c.toUpperCase());
-  return /^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])$/.test(name);
+  return /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])$/.test(name);
 }
 
 const WIN = process.platform === "win32";
@@ -259,7 +270,7 @@ export function chooseRoot(file: string, s: RootSources, mint: () => string = ul
   const name = basename(file);
   const problem = locationPathProblem(name);
   if (problem !== undefined) {
-    throw finError("INVALID_REQUEST", `path: the file's name cannot be stored (${problem})`, { field: "path", reason: problem }, "Rename the file: no control character, backslash, `:` or unpaired surrogate, no `.` or space at the end, and no Windows device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9).");
+    throw finError("INVALID_REQUEST", `path: the file's name cannot be stored (${problem})`, { field: "path", reason: problem }, "Rename the file: no control character, backslash, unpaired surrogate or any of `:`, `<`, `>`, `\"`, `|`, `?` and `*`, no `.` or space at the end, and no Windows device name (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM0-9, LPT0-9).");
   }
   const pending = { id: mint(), root: dirname(file) };
   return { kind: "folder", id: pending.id, path: name, pending };

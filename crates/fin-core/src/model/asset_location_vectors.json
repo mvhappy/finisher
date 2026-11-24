@@ -20,7 +20,14 @@
     "com1x.log",
     "COM⁴",
     "LPT\u2075.txt",
-    "a/ b"
+    "a/ b",
+    "price $5.mov",
+    "CONIN",
+    "CONOUT.txt",
+    "CONIN$x.txt",
+    "xCONOUT$",
+    "CON$",
+    "a/[1] {2} #3 %4 &5 '6'.mov"
   ],
   "refuse": [
     { "path": "", "reason": "empty" },
@@ -55,6 +62,16 @@
     { "path": "a/b.mov::$DATA", "reason": "colon" },
     { "path": ":", "reason": "colon" },
     { "path": "ab/x:/CON", "reason": "colon" },
+    { "path": "a<b", "reason": "windowsChar" },
+    { "path": "a>b.mov", "reason": "windowsChar" },
+    { "path": "say \"hi\".mov", "reason": "windowsChar" },
+    { "path": "a|b", "reason": "windowsChar" },
+    { "path": "what?.mov", "reason": "windowsChar" },
+    { "path": "*.mov", "reason": "windowsChar" },
+    { "path": "a/b*c/d.mov", "reason": "windowsChar" },
+    { "path": "a?.", "reason": "windowsChar" },
+    { "path": "CON?", "reason": "windowsChar" },
+    { "path": "a?:b", "reason": "colon" },
     { "path": "...", "reason": "trailingDotOrSpace" },
     { "path": "x..", "reason": "trailingDotOrSpace" },
     { "path": "a./b", "reason": "trailingDotOrSpace" },
@@ -78,6 +95,11 @@
     { "path": "COM¹", "reason": "reservedName" },
     { "path": "lpt²", "reason": "reservedName" },
     { "path": "LPT³.txt", "reason": "reservedName" },
-    { "path": "com\u00b9.wav", "reason": "reservedName" }
+    { "path": "com\u00b9.wav", "reason": "reservedName" },
+    { "path": "CONIN$", "reason": "reservedName" },
+    { "path": "conin$.txt", "reason": "reservedName" },
+    { "path": "CONOUT$", "reason": "reservedName" },
+    { "path": "a/Conout$.log", "reason": "reservedName" },
+    { "path": "CONIN$ .txt", "reason": "reservedName" }
   ]
 }
