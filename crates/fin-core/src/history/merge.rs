@@ -351,7 +351,6 @@ pub fn plan_merge_limited(
         .map(|&(i, _)| source[i].record.tx_id.as_str())
         .chain(left.iter().map(|&i| source[i].record.tx_id.as_str()))
         .collect();
-    let mut frames = super::SourceFrames::default();
     for &i in &cands.picks {
         let src = &source[i];
         let r = &src.record;
@@ -372,8 +371,11 @@ pub fn plan_merge_limited(
         let tx = super::copied_intent(log, src, &r.tx_id)?;
         let mode = rerun_mode(r, roots.root_kind[i]);
         let absorbs = super::absorbs::of_ops(log, src)?;
-        let prev = i.checked_sub(1).map(|j| &source[j]);
-        let reads = frames.reads(log, src, prev, &tx, mode)?;
+        // Each frame as the log builds it (`LogView::state_at`), never carried across the
+        // candidates: a carried frame would not restart at a snapshot the log restarts at,
+        // so it would depend on which candidates the merge includes (arch D39). The log
+        // walks forward in seq order, so a run of candidates is replayed once.
+        let reads = super::source_frame(log, src, &tx, mode)?;
         let rebase = PreparedRebase {
             tx: &tx,
             own: &src.diff,

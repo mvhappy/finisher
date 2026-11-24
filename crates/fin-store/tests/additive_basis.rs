@@ -422,3 +422,74 @@ fn a_quarantined_newer_record_is_recovered_as_a_copy_is() {
     assert_eq!(details["class"], "additive");
     assert_eq!(details["schemaVersion"], S + 1);
 }
+
+/// `b` following `main`: 1 (`a`'s), a `branch` record at 2 making `br1` at 1, a newer record
+/// adding track `t9` at the bottom at 3, one of this version adding `m4` at 4, a readable
+/// newer DB snapshot at 4 that lacks `t9`, and an understood newer `track.move` of `t1` to
+/// index 1 at 5 (it applies with `t9` and without).
+fn snapshot_lacking_t9(e: &Env) -> Store {
+    let (_a, mut b, seg1, tip) = started(e);
+    let made = branch_record(2, &tip, "br1", 1, &tip);
+    let mut add: Value = serde_json::from_slice(&newer_with(
+        MAIN,
+        3,
+        &hash(&made),
+        vec![
+            json!({ "op": "track.add", "id": "$t", "timeline": "tl1", "kind": "video",
+                     "index": 0 }),
+        ],
+        vec![json!({ "op": "track.remove", "track": "t9" })],
+    ))
+    .unwrap();
+    add["resolved"][0]["id"] = json!("t9");
+    add["bindings"] = json!({ "$t": "t9" });
+    let add = serde_json::to_vec(&add).unwrap();
+    let plain = record(4, &hash(&add), false, false);
+    let mv = newer_with(
+        MAIN,
+        5,
+        &hash(&plain),
+        vec![json!({ "op": "track.move", "track": "t1", "index": 1 })],
+        vec![json!({ "op": "track.move", "track": "t1", "index": 0 })],
+    );
+    plant(e, &b, &seg1, 2, &[made, add, plain, mv]);
+    imported(&mut b);
+    let mut at4 = b.project_at(MAIN, 4).unwrap();
+    assert_eq!(tracks(&at4), ["t9", "t1", "t2"]);
+    at4.timelines[0].tracks.retain(|t| t.id != "t9");
+    plant_db_snapshot(&b, 4, &at4, |_| {});
+    b
+}
+
+fn tracks(p: &fin_core::Project) -> Vec<String> {
+    p.timelines[0].tracks.iter().map(|t| t.id.clone()).collect()
+}
+
+/// Blocker N2: a merge reads each candidate's source frame as `state_at` builds it, restarting
+/// at a readable snapshot it passes, so the frame does not depend on which candidates are
+/// included. The move at 5 reads its frame from the snapshot at 4 (no `t9`: `t1` goes above
+/// `t2`) whether or not the add at 3 is merged with it.
+#[test]
+fn merge_frames_restart_at_a_snapshot_they_pass() {
+    let merged = |include: &[&str]| {
+        let e = env();
+        let mut b = snapshot_lacking_t9(&e);
+        let include = include.iter().map(|s| s.to_string()).collect();
+        b.merge(MergeReq {
+            tx_id: "mg".into(),
+            author: "test".into(),
+            from: MAIN.into(),
+            into: "br1".into(),
+            skip_conflicting: false,
+            include: Some(include),
+            source_up_to: None,
+            dry_run: false,
+            args_hash: None,
+            source_generation: None,
+        })
+        .unwrap();
+        tracks(&b.snapshot("br1").unwrap().1)
+    };
+    assert_eq!(merged(&["fmain5"]), ["t2", "t1"]);
+    assert_eq!(merged(&["fmain3", "fmain4", "fmain5"]), ["t9", "t2", "t1"]);
+}

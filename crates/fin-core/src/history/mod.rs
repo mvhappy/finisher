@@ -209,7 +209,7 @@ pub(crate) fn newer_refusal(rec: &LogRec, c: &crate::rebase::Conflict) -> Option
 }
 
 /// [`newer_refusal`] of an error raised before the re-run: reading the source frame
-/// ([`source_frame`], [`SourceFrames::reads`]) re-runs the record there in the copy's mode.
+/// ([`source_frame`]) re-runs the record there in the copy's mode.
 /// Any other error is returned as it is.
 fn newer_error(rec: &LogRec, e: CoreError) -> CoreError {
     newer_policy(rec, &e.code, Some(&e.details)).unwrap_or(e)
@@ -294,10 +294,12 @@ impl<'a, I: IntoIterator<Item = &'a Tx> + Clone> Authors<'a, I> {
     }
 }
 
-/// The env a planner re-runs with at the head: the log's measurer.
 /// What a copy's planner reads in the source's frame right before `rec`: the places of its
 /// index ops (`rebase::places`) and the anchors of its positions (`rebase::anchors`); none
-/// (and no frame read) when no op names either.
+/// (and no frame read) when no op names either. The frame is the log's
+/// ([`LogView::state_at`]), as a judgement of the record reads it: a store's walks forward
+/// through a merge's candidates, restarting at a snapshot it passes, so the frame does not
+/// depend on which records were read before it.
 pub(crate) fn source_frame(
     log: &dyn LogView,
     rec: &LogRec,
@@ -313,64 +315,6 @@ pub(crate) fn source_frame(
     }
     let frame = log.state_at(&rec.branch, rec.seq.saturating_sub(1))?;
     FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))
-}
-
-/// [`source_frame`] along one source branch, record after record (a merge's candidates): the
-/// frame right before a record is the previous record's frame with that record replayed, so a
-/// merge reads a frame from the log once per run of consecutive records, not once per
-/// candidate (each `state_at` replays from the nearest snapshot).
-#[derive(Default)]
-pub(crate) struct SourceFrames {
-    /// The last frame read: the state right before record `seq` of `branch`.
-    last: Option<(String, u64, crate::model::Project)>,
-}
-
-impl SourceFrames {
-    /// [`source_frame`] of `rec`, whose predecessor on its branch is `prev` (when the caller
-    /// knows it).
-    pub(crate) fn reads(
-        &mut self,
-        log: &dyn LogView,
-        rec: &LogRec,
-        prev: Option<&LogRec>,
-        tx: &crate::tx::Tx,
-        mode: crate::apply::ApplyMode,
-    ) -> Result<FrameReads, CoreError> {
-        let needed = crate::rebase::places::any(&tx.ops) || crate::rebase::anchors::any(&tx.ops);
-        let follows = |p: &LogRec| p.branch == rec.branch && p.seq + 1 == rec.seq;
-        // The frame carried from the previous record, when it is that record's own; a record
-        // that does not replay (it would fail the log's own read too) falls back to the log.
-        // A newer record is replayed as the log replays it, tolerantly (arch D39): the strict
-        // replay refuses it, and each such frame read from the log would replay a prefix.
-        let carried = match (self.last.take(), prev) {
-            (Some((b, s, f)), Some(p)) if follows(p) && b == p.branch && s == p.seq => {
-                let r = &p.record;
-                if r.schema_version > crate::model::SCHEMA_VERSION {
-                    crate::replay::apply_committed_tolerant(&f, &r.intent, &r.bindings, &[])
-                        .ok()
-                        .map(|(a, _)| a.project)
-                } else {
-                    crate::replay::apply_committed(&f, &r.intent, &r.bindings)
-                        .ok()
-                        .map(|a| a.project)
-                }
-            }
-            _ => None,
-        };
-        // A record that reads nothing still carries the frame along (one replay), so the run
-        // goes on through it.
-        if !needed {
-            self.last = carried.map(|f| (rec.branch.clone(), rec.seq, f));
-            return Ok(FrameReads::default());
-        }
-        let frame = match carried {
-            Some(f) => f,
-            None => log.state_at(&rec.branch, rec.seq.saturating_sub(1))?,
-        };
-        let reads = FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))?;
-        self.last = Some((rec.branch.clone(), rec.seq, frame));
-        Ok(reads)
-    }
 }
 
 /// The places and anchors of a tx's ops, read in their own frame ([`source_frame`]).
@@ -394,6 +338,7 @@ impl FrameReads {
     }
 }
 
+/// The env a planner re-runs with at the head: the log's measurer.
 pub(crate) fn env_of(log: &dyn LogView) -> ApplyEnv<'_> {
     ApplyEnv::measuring(log.measurer())
 }
