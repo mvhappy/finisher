@@ -7,9 +7,11 @@
 //!   nested item) is soloed, only soloed ones sound. Mute and solo apply per timeline: a nested
 //!   timeline's own flags decide among its tracks.
 //! - Clip items sound over their extent with transitions (`[cut − d/2, cut + d/2)` extends A
-//!   and starts B early); other kinds on audio tracks are silent in 4C. A nested item under a
-//!   transition of a kind this build does not draw (a pack's, arch D47) sounds to the cut, as
-//!   its picture cuts there: that side has no crossfade (its fades apply as at a plain cut).
+//!   and starts B early); other kinds on audio tracks are silent in 4C. Under a transition of a
+//!   kind this build does not draw (a pack's, arch D47; one on an audio track comes only from
+//!   replay or an internal apply) a clip or a nested item sounds to the cut, its window's
+//!   midpoint, as a picture cuts there: that side has no crossfade (its fades apply as at a
+//!   plain cut).
 //! - Gain is the track gain plus the item's `audio.gain` (keyframed in dB; only number
 //!   keyframes count), times the item's shapes: `fadeIn` over the item's first `fadeIn`,
 //!   `fadeOut` over its last `fadeOut`, and a crossfade's `crossOut`/`crossIn` over its window
@@ -48,6 +50,7 @@ use crate::eval::audio_effects::{AudioEffectPlan, effects_of};
 use crate::eval::audio_nested::Outer;
 use crate::eval::audio_preroll::{PreRoll, pre_roll};
 use crate::eval::frame::{nested_cycle, nested_too_large};
+use crate::eval::range::RangeTransition;
 use crate::eval::segments::{NumberCurve, breakpoints};
 use crate::eval::source::clip_time;
 use crate::eval::transition::{TrackIndex, Window, extent};
@@ -178,15 +181,23 @@ pub fn eval_audio(
     Ok(sounded(project, timeline, from, to)?.0)
 }
 
-/// [`eval_audio`], with the assets the params of the audio-track transitions it sounds name
-/// (arch D47): each such transition whose window meets the range on a track that sounds
-/// (`eval::range`'s inputs; the mixer reads no transition param yet).
+/// What [`sounded`] finds beside the plan: of each audio-track transition whose window meets
+/// the range on a track that sounds (`eval::range`'s inputs; the mixer reads no transition
+/// param yet), the assets its params name and, for a kind this build does not mix (a pack's,
+/// arch D47), the transition itself, once, in the order met.
+#[derive(Default)]
+pub(crate) struct Sounded {
+    pub assets: BTreeSet<String>,
+    pub transitions: Vec<RangeTransition>,
+}
+
+/// [`eval_audio`], with what its audio-track transitions bring ([`Sounded`]).
 pub(crate) fn sounded(
     project: &Project,
     timeline: &str,
     from: Rational,
     to: Rational,
-) -> Result<(AudioPlan, BTreeSet<String>), CoreError> {
+) -> Result<(AudioPlan, Sounded), CoreError> {
     if from >= to {
         return Err(
             CoreError::new("INVALID_RANGE", "the audio range must end after it starts")
@@ -199,7 +210,7 @@ pub(crate) fn sounded(
         project,
         stack: Vec::new(),
         nested: 0,
-        assets: BTreeSet::new(),
+        found: Sounded::default(),
     };
     let items = mix.items(tl, from, to, None)?;
     let plan = AudioPlan {
@@ -209,7 +220,7 @@ pub(crate) fn sounded(
         items,
     };
     check_audio(&plan)?;
-    Ok((plan, mix.assets))
+    Ok((plan, mix.found))
 }
 
 /// One evaluation's walk through nested timelines.
@@ -219,8 +230,8 @@ struct Mix<'a> {
     stack: Vec<&'a str>,
     /// Nested items sounded so far ([`MAX_NESTED_LAYERS`]).
     nested: usize,
-    /// The assets sounding audio-track transitions' params name ([`sounded`]).
-    assets: BTreeSet<String>,
+    /// What the sounding audio-track transitions bring ([`Sounded`]).
+    found: Sounded,
 }
 
 fn is_nested(item: &Item) -> bool {
@@ -257,15 +268,14 @@ impl<'a> Mix<'a> {
                     let start = floor.map_or(from, |f| from.max(f));
                     let meets = |w: &&Window| w.start < to && start < w.end;
                     for w in [into, out].into_iter().flatten().filter(meets) {
-                        let named = w.params.values().filter_map(ParamValue::asset);
-                        self.assets.extend(named.map(str::to_string));
+                        self.found_window(track, w);
                     }
                 }
+                // Under a transition this build does not mix (a pack's) the sound cuts at the
+                // window's midpoint, as the picture does: no window, no crossfade side.
+                let mixed = |w: &&Window| w.kind.builtin().is_some();
+                let (into, out) = (into.filter(mixed), out.filter(mixed));
                 if is_nested(item) {
-                    // Under a transition this build does not draw (a pack's) the picture cuts,
-                    // so the nested audio cuts too: no window, no crossfade side.
-                    let drawn = |w: &&Window| w.kind.builtin().is_some();
-                    let (into, out) = (into.filter(drawn), out.filter(drawn));
                     let span = Span { from, to, floor };
                     self.nested(track, item, into, out, span, &mut items)?;
                 } else if track.kind == TrackKind::Audio
@@ -277,6 +287,25 @@ impl<'a> Mix<'a> {
         }
         self.stack.pop();
         Ok(items)
+    }
+
+    /// Audio-track transition window `w` of `track`, meeting the range: the assets its params
+    /// name, and the transition itself once when this build does not mix its kind.
+    fn found_window(&mut self, track: &Track, w: &Window) {
+        let named = w.params.values().filter_map(ParamValue::asset);
+        self.found.assets.extend(named.map(str::to_string));
+        let listed = self.found.transitions.iter().any(|t| t.id == w.id);
+        if w.kind.builtin().is_some() || listed {
+            return;
+        }
+        self.found.transitions.push(RangeTransition {
+            id: w.id.clone(),
+            kind: w.kind.clone(),
+            between: [
+                track.items[w.out].id.clone(),
+                track.items[w.into].id.clone(),
+            ],
+        });
     }
 
     /// The audio of nested item `item` (on `track`) over its extent within `[span.from,

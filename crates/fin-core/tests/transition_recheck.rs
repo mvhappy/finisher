@@ -67,7 +67,9 @@ fn client_transition_policy_is_not_yet_and_comes_first() {
             run(p, vec![op.clone()], mode).unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
         }
     }
-    // A built-in on the wrong track stays refused by policy, internal applies included.
+    // A built-in on the wrong track stays refused by policy, internal applies included: its
+    // track-kind fit is the model's contract, changed only by a schema step (scope rule,
+    // sub-project 4 spec, Task 3/5 design note), unlike a pack kind's.
     let e = run(
         &audio,
         vec![set_on("t2", "dissolve", json!({}))],

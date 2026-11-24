@@ -473,6 +473,69 @@ fn references_include_audio_transition_param_assets() {
     assert!(refs(&soloed, secs(0), secs(20)).assets.is_empty());
 }
 
+/// Arch D47 re-check: a transition of a kind this build does not mix on an audio track (only
+/// replay or an internal apply puts one there) is listed in `transitions` while its window
+/// meets the range, by the audio evaluator's range, mute and solo rules, through nested
+/// timelines, once however often it is met.
+#[test]
+fn references_list_audio_track_pack_transitions() {
+    let mut p = project_with(Vec::new());
+    media(&mut p, "a4");
+    let clips = vec![
+        Item::clip("c1", "a4", secs(0), secs(5), secs(10)),
+        Item::clip("c2", "a4", secs(10), secs(5), secs(10)),
+    ];
+    let mut au = track("au1", TrackKind::Audio, clips);
+    let mut t = crossfade("tr1", "c1", "c2", secs(2), fin_core::Curve::Linear);
+    t.kind = fin_core::TransitionKindName::parse("@acme/fx:Whoosh").unwrap();
+    au.transitions = vec![t];
+    p.timelines = vec![timeline("tl1", vec![au])];
+    let listed = serde_json::json!([
+        { "id": "tr1", "kind": "@acme/fx:Whoosh", "between": ["c1", "c2"] }
+    ]);
+    for (from, to) in [
+        (secs(0), secs(20)),
+        (r("19/2"), secs(10)),
+        (secs(9), r("21/2")),
+    ] {
+        let t = refs(&p, from, to).transitions;
+        assert_eq!(serde_json::to_value(t).unwrap(), listed, "{from} to {to}");
+    }
+    assert!(refs(&p, secs(0), secs(9)).transitions.is_empty());
+    assert!(refs(&p, secs(11), secs(20)).transitions.is_empty());
+    // A built-in on the same cut is mixed: not listed.
+    let mut builtin = p.clone();
+    builtin.timelines[0].tracks[0].transitions[0].kind = fin_core::TransitionKind::Crossfade.into();
+    assert!(refs(&builtin, secs(0), secs(20)).transitions.is_empty());
+    // A muted track, or one another track's solo silences, does not sound.
+    let mut muted = p.clone();
+    muted.timelines[0].tracks[0].mute = true;
+    assert!(refs(&muted, secs(0), secs(20)).transitions.is_empty());
+    let mut soloed = p.clone();
+    let mut other = track("au2", TrackKind::Audio, Vec::new());
+    other.solo = true;
+    soloed.timelines[0].tracks.push(other);
+    assert!(refs(&soloed, secs(0), secs(20)).transitions.is_empty());
+    // Through nested timelines: `tl2` holds the cut and is shown twice; listed once.
+    let mut inner = p.timelines[0].clone();
+    inner.id = "tl2".into();
+    let outer = timeline(
+        "tl1",
+        vec![track(
+            "w1",
+            TrackKind::Video,
+            vec![
+                nested("n1", "tl2", secs(0), secs(0), secs(20)),
+                nested("n2", "tl2", secs(20), secs(0), secs(20)),
+            ],
+        )],
+    );
+    let nested_p = project_with(vec![outer, inner]);
+    let t = refs(&nested_p, secs(0), secs(40)).transitions;
+    assert_eq!(serde_json::to_value(t).unwrap(), listed);
+    assert!(refs(&nested_p, secs(0), secs(9)).transitions.is_empty());
+}
+
 #[test]
 fn references_collect_mask_matte() {
     let mut p = project_with(Vec::new());

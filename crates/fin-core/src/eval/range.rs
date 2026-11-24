@@ -26,9 +26,10 @@
 //!
 //! `items` lists each item once, in the order met (drawn first, then sounded), with the
 //! assets it reaches itself (a nested item's are its own effects', not its timeline's).
-//! `transitions` lists each drawn track's transition of a kind this build does not draw (a
-//! pack's, arch D47) whose window meets the range, so an export preflight refuses it before
-//! the worker would skip its sides.
+//! `transitions` lists each transition of a kind this build does not draw or mix (a pack's,
+//! arch D47) whose window meets the range, once: a drawn track's, then a sounding audio
+//! track's (the audio evaluator's range, mute and solo rules, through nested timelines), so an
+//! export preflight refuses it before the worker would skip or cut its sides.
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -67,9 +68,9 @@ pub struct RangeRefs {
     /// The caption blocks in the range that do not measure, in the order met.
     pub unmeasured: Vec<UnmeasuredCaption>,
     pub items: Vec<RangeItem>,
-    /// The transitions of a kind this build does not draw (a pack's, arch D47, until 8H) whose
-    /// window meets the range, through nested timelines, in the order met; built-ins are left
-    /// out. Omitted when empty, so a range without one keeps its bytes.
+    /// The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
+    /// 8H) whose window meets the range on a drawn or a sounding track, through nested
+    /// timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a range without one keeps its bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transitions: Vec<RangeTransition>,
 }
@@ -127,9 +128,14 @@ pub fn references(
         refs: RangeRefs::default(),
     };
     w.walk(tl, from, to)?;
-    let (plan, transition_assets) = sounded(p, timeline, from, to)?;
+    let (plan, found) = sounded(p, timeline, from, to)?;
     w.sounded(&plan);
-    w.refs.assets.extend(transition_assets);
+    w.refs.assets.extend(found.assets);
+    for t in found.transitions {
+        if !w.refs.transitions.iter().any(|x| x.id == t.id) {
+            w.refs.transitions.push(t);
+        }
+    }
     Ok(w.refs)
 }
 

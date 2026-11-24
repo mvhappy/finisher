@@ -11,7 +11,7 @@
 //! On the wire the kind is its string, so every transition written before schema 9 keeps its
 //! bytes. Parameters are policy-only until 8H pins the pack whose `ParamSpec`s validate them:
 //! structurally a transition holds at most [`MAX_TRANSITION_PARAMS_STRUCTURAL`] with names of
-//! 1 to 64 bytes without `.` or control characters and finite floats (`transition.set` and the
+//! 1 to 64 bytes without `.`, `#` or control characters and finite floats (`transition.set` and the
 //! track check, every mode); a client's `transition.set` takes none on a built-in and at most
 //! [`MAX_TRANSITION_PARAMS`], and is refused `INVALID_OP {reason: "notYet"}` for any kind but
 //! a built-in. A built-in with parameters (a later release's, or an internal apply's) draws

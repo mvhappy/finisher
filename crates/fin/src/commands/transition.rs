@@ -101,19 +101,23 @@ fn plan_set(b: &mut Builder<'_>, a: &SetArgs, suffix: &str) -> Result<Value, Cor
     let inc = b.id(&a.between[1]);
     let (tl, track, _) = addr::item(&b.work, &out)?;
     // No `--kind`: the cut's transition keeps its kind (a pack's is then the op's `notYet`, not
-    // silently a dissolve); a new one takes the track's built-in.
+    // silently a dissolve); a new one takes the track's built-in. With no `--set` either it
+    // keeps its params too, so a built-in holding some is the op's `notYet` (as a linked
+    // partner `keeps` it), never silently stripped.
     let existing = track
         .transitions
         .iter()
-        .find(|t| t.between[0] == out && t.between[1] == inc)
-        .map(|t| t.kind.clone());
+        .find(|t| t.between[0] == out && t.between[1] == inc);
     let kind = match (&a.kind, existing) {
         (Some(k), _) => k.clone(),
-        (None, Some(k)) => k,
+        (None, Some(t)) => t.kind.clone(),
         (None, None) if track.kind == TrackKind::Audio => TransitionKind::Crossfade.into(),
         (None, None) => TransitionKind::Dissolve.into(),
     };
-    let params = parse_params(&a.set)?;
+    let params = match existing {
+        Some(t) if a.kind.is_none() && a.set.is_empty() => t.params.clone(),
+        _ => parse_params(&a.set)?,
+    };
     let curve_arg = a.curve.unwrap_or(CurveArg::Linear);
     let curve = match curve_arg {
         CurveArg::Linear => Curve::Linear,
@@ -174,7 +178,10 @@ fn plan_set(b: &mut Builder<'_>, a: &SetArgs, suffix: &str) -> Result<Value, Cor
 }
 
 /// `--set p=v` of a transition: no spec types them until 8H pins packs, so a value reads as
-/// JSON (a number, `true`/`false`, `[x,y]`, `{"asset":id}`) and as text otherwise.
+/// JSON (a number, `true`/`false`, `[x,y]`, `{"asset":id}`) and as text otherwise. A value
+/// that looks numeric (a sign, a digit or `.digit` first, or `nan`/`inf`) reads as a number
+/// (`.5`, `+2` too), and one that is no finite number (`1e999`, `NaN`, `4k`) is a usage error,
+/// not text: a typo never stores a string where a number was meant (`"4k"`, quoted, is text).
 fn parse_params(sets: &[String]) -> Result<BTreeMap<String, ParamValue>, CoreError> {
     let mut out = BTreeMap::new();
     for entry in sets {
@@ -185,11 +192,38 @@ fn parse_params(sets: &[String]) -> Result<BTreeMap<String, ParamValue>, CoreErr
                 "write each parameter as --set <name>=<value>, e.g. --set angle=45",
             ));
         };
-        let v = serde_json::from_str::<ParamValue>(value)
-            .unwrap_or_else(|_| ParamValue::Text(value.to_string()));
+        let number = || value.trim().parse::<f64>().ok().filter(|x| x.is_finite());
+        let v = match serde_json::from_str::<ParamValue>(value) {
+            Ok(v) => v,
+            Err(_) if looks_numeric(value) => {
+                let Some(x) = number() else {
+                    return Err(crate::output::usage(
+                        format!("--set {name}={value}: {value:?} is not a finite number"),
+                        json!({ "set": entry }),
+                        "write a finite number (e.g. 45 or 0.5), or quote text as JSON (\"4k\")",
+                    ));
+                };
+                ParamValue::Number(x)
+            }
+            Err(_) => ParamValue::Text(value.to_string()),
+        };
         out.insert(name.to_string(), v);
     }
     Ok(out)
+}
+
+/// Whether `value` reads as an attempt at a number: an optional sign, then a digit or a `.`
+/// and a digit, or `nan`/`inf`/`infinity` in any case.
+fn looks_numeric(value: &str) -> bool {
+    let v = value.trim();
+    let v = v.strip_prefix(['+', '-']).unwrap_or(v);
+    let mut c = v.chars();
+    let digit_first = match c.next() {
+        Some(d) if d.is_ascii_digit() => true,
+        Some('.') => c.next().is_some_and(|d| d.is_ascii_digit()),
+        _ => false,
+    };
+    digit_first || ["nan", "inf", "infinity"].contains(&v.to_ascii_lowercase().as_str())
 }
 
 #[cfg(test)]
@@ -235,5 +269,38 @@ mod tests {
             json!({ "angle": 45.0, "at": [0.5, 0.25], "label": "hello", "soft": true })
         );
         assert_eq!(parse_params(&["angle".into()]).unwrap_err().code, "USAGE");
+    }
+
+    /// Re-check: numeric-looking input that is no finite number is a usage error, never
+    /// stored as text; other text, and quoted text, still is.
+    #[test]
+    fn set_values_that_look_numeric_must_be_finite() {
+        for bad in [
+            "1e999",
+            "-1e999",
+            "NaN",
+            "nan",
+            "inf",
+            "-Infinity",
+            "4k",
+            ".5x",
+            "1.2.3",
+        ] {
+            let e = parse_params(&[format!("angle={bad}")]).unwrap_err();
+            assert_eq!(e.code, "USAGE", "{bad}: {e:?}");
+        }
+        let p = parse_params(&[
+            "a=-0.5".into(),
+            "b=.5".into(),
+            "f=+2".into(),
+            "c=\"4k\"".into(),
+            "d=north".into(),
+            "e=1e3".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            json!(p),
+            json!({ "a": -0.5, "b": 0.5, "c": "4k", "d": "north", "e": 1000.0, "f": 2.0 })
+        );
     }
 }

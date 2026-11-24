@@ -1087,3 +1087,40 @@ fn transition_set_keeps_a_linked_pack_or_params_transition() {
         );
     }
 }
+
+/// Re-check: `transition set` on a cut whose built-in holds params, with neither `--kind` nor
+/// `--set`, carries them over, so the op refuses them for a client (`notYet`), as a linked
+/// partner `keeps` them, instead of silently stripping them.
+#[test]
+fn transition_set_without_kind_or_set_keeps_the_cuts_params() {
+    let mut snap = snapshot();
+    let project = fin_core::upcast_snapshot(snap["project"].clone()).unwrap();
+    snap["project"] = serde_json::to_value(project).unwrap();
+    snap["project"]["timelines"][0]["tracks"][1]["transitions"][0]["params"] = json!({ "x": 1.0 });
+    let args = [
+        "transition",
+        "set",
+        "--between",
+        "c3",
+        "c4",
+        "--dur",
+        "2s",
+        "--no-linked",
+    ];
+    let r = offline(&snap, &args);
+    assert_eq!(r.code, 3, "{}", r.stdout);
+    assert_eq!(r.json["error"]["code"], "INVALID_OP", "{}", r.stdout);
+    assert_eq!(
+        r.json["error"]["details"]["reason"], "notYet",
+        "{}",
+        r.stdout
+    );
+    // Without params the cut's crossfade updates as before.
+    let mut plain = snap.clone();
+    plain["project"]["timelines"][0]["tracks"][1]["transitions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("params");
+    let r = offline(&plain, &args);
+    assert_eq!(r.code, 0, "{}", r.stdout);
+}

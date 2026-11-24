@@ -209,6 +209,9 @@ fn policy(
     check_handles(project, track, b, half, false)
 }
 
+/// A built-in's track-kind fit is the model's contract, not D47's extension point: it binds
+/// internal applies too, and only a schema step changes it (scope rule, sub-project 4 spec,
+/// Task 3/5 design note). A pack kind's track is client policy alone (`reason: notYet`).
 fn check_kind(track: &Track, kind: &TransitionKindName) -> Result<(), CoreError> {
     let fits = match track.kind {
         TrackKind::Video => kind.builtin() != Some(TransitionKind::Crossfade),
@@ -242,7 +245,7 @@ fn not_yet(kind: &TransitionKindName) -> CoreError {
 }
 
 /// The structural rule of a transition's parameters, in every mode: at most
-/// [`MAX_TRANSITION_PARAMS_STRUCTURAL`], each name 1 to 64 bytes with no `.` or control
+/// [`MAX_TRANSITION_PARAMS_STRUCTURAL`], each name 1 to 64 bytes with no `.`, `#` or control
 /// character, finite floats (`INVALID_OP`/`INVALID_RANGE`, [`kind_params`]). Built-in kinds
 /// and the client cap are policy ([`client_params`]).
 pub(crate) fn params_error(params: &BTreeMap<String, ParamValue>) -> Option<CoreError> {

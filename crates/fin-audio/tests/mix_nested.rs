@@ -236,3 +236,55 @@ fn nested_crossfade_level_is_continuous() {
     }
     assert!(out.l == out.r);
 }
+
+/// Arch D47 re-check: a transition of a kind this build does not mix on an audio track (only
+/// replay or an internal apply puts one there) renders as a cut at its window's midpoint: the
+/// outgoing source to the cut, the incoming one from it, never both. A crossfade on the same
+/// cut mixes the two around it.
+#[test]
+fn a_pack_transition_on_an_audio_track_renders_a_cut() {
+    let clip = |id: &str, asset: &str, start: &str| {
+        json!({"id": id, "kind": "clip", "asset": asset, "start": start, "duration": "4",
+            "sourceIn": "10"})
+    };
+    let asset = |id: &str| {
+        json!({"id": id, "kind": "media", "path": format!("{id}.bin"),
+            "fingerprint": format!("fp-{id}"), "duration": "600",
+            "audio": {"sampleRate": 48000, "channels": 2}})
+    };
+    let mut project = upcast_snapshot(json!({"id": "p1", "name": "cut", "schemaVersion": 6,
+    "rate": "30", "assets": {"a": asset("a"), "b": asset("b")},
+    "timelines": [{"id": "tl1", "name": "tl1", "rate": "30",
+        "resolution": {"width": 1920, "height": 1080},
+        "tracks": [{"id": "t1", "kind": "audio", "name": "A1",
+            "items": [clip("c1", "a", "0"), clip("c2", "b", "4")],
+            "transitions": [{"id": "tr1", "between": ["c1", "c2"], "kind": "crossfade",
+                "duration": "2", "curve": "linear"}]}]}]}))
+    .unwrap();
+    let out = |p: &fin_core::Project| {
+        let plan = eval_audio(p, "tl1", s(0), s(8)).unwrap();
+        let mut src: BTreeMap<String, Box<dyn PcmSource>> = BTreeMap::new();
+        src.insert("a".into(), Box::new(Const(SourceLayout::Stereo, 1.0)));
+        src.insert("b".into(), Box::new(Const(SourceLayout::Stereo, 0.5)));
+        let mut m = Mixer::new(&plan, src).unwrap();
+        let mut out = Stereo::default();
+        for _ in 0..8 * 48 {
+            let mut b = Stereo::silence(1_000);
+            m.render(&mut b).unwrap();
+            out.l.extend_from_slice(&b.l);
+            out.r.extend_from_slice(&b.r);
+        }
+        out
+    };
+    let cut = 4 * 48_000;
+    let mixed = out(&project);
+    assert!((mixed.l[cut - 1] - 1.0).abs() > 0.1 && (mixed.l[cut] - 0.5).abs() > 0.1);
+    project.timelines[0].tracks[0].transitions[0].kind =
+        fin_core::TransitionKindName::parse("@acme/fx:whoosh").unwrap();
+    let cuts = out(&project);
+    for (n, &v) in cuts.l.iter().enumerate() {
+        let want = if n < cut { 1.0 } else { 0.5 };
+        assert!((v - want).abs() <= 1e-6, "sample {n}: {v} vs {want}");
+    }
+    assert!(cuts.l == cuts.r);
+}
