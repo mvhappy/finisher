@@ -11,8 +11,14 @@
 //! committed, so the target's history and undo stay as they were; values that differ still
 //! conflict. Its inverse stands in later candidates' steps mirrored by the target record
 //! that made the same edit, when there is one ([`same_edits`]), so a later edit of the same
-//! asset is judged against neither.
+//! asset is judged against neither. An undo, redo or revert of such a record would undo or
+//! redo the target's own edit: it is excluded as `UNDOES_TARGET_RECORDS`, as one tied to a
+//! target record is ([`held_before`]).
 
+use std::collections::HashSet;
+
+use super::LogRec;
+use super::merge::unit_record_in;
 use crate::model::Project;
 use crate::ops::Op;
 use crate::ops::util::asset_file;
@@ -66,4 +72,28 @@ pub(super) fn same_edits(inv: &[Step], target: &[Step]) -> Vec<Option<usize>> {
                 .find(|&q| !paired[q] && !target[q].invert && target[q].ops == s.ops)
         })
         .collect()
+}
+
+/// The records of `before` (a source path, oldest first) a merge leaves out as present at
+/// `head` (not `present` by origin root, their file edit [`held_by`]), and each undo, redo or
+/// revert whose unit holds one of these, which it excludes: what a merge's loop collects by
+/// the time it reaches the record after `before`.
+pub(super) fn held_before<'a>(
+    head: &Project,
+    before: &'a [LogRec],
+    present: &[bool],
+) -> HashSet<&'a str> {
+    let mut held = HashSet::new();
+    for (j, rec) in before.iter().enumerate() {
+        let r = &rec.record;
+        if present[j] || !(r.kind.is_content() || r.kind == crate::record::RecordKind::Merge) {
+            continue;
+        }
+        if unit_record_in(&before[..j], r, |t| held.contains(t)).is_some()
+            || held_by(head, &r.intent.ops)
+        {
+            held.insert(r.tx_id.as_str());
+        }
+    }
+    held
 }

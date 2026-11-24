@@ -29,7 +29,7 @@ use crate::tx::{Applied, Diff, Tx};
 pub enum ApplyMode {
     Client,
     /// [`ApplyMode::Client`] for an edit stored at model schema 8 or earlier that a merge or
-    /// pick re-runs (`history::merge::rerun_mode`): the client's policy, except that its asset
+    /// pick re-runs (`history::rerun::rerun_mode`): the client's policy, except that its asset
     /// ops may name a schema-8 file (a `legacy` location, an `fp1:` fingerprint), as replay
     /// accepts it. Refusing those is a rule on new input, which such a record is not.
     ClientSchema8,

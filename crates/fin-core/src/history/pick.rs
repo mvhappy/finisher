@@ -20,10 +20,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
-use super::merge::{
-    Binders, Paths, common_point, on_skipped, path_after, rerun_mode, unit_record_in,
-};
+use super::merge::{Binders, Paths, common_point, on_skipped, path_after, unit_record_in};
 use super::origin::{Roots, holds, root};
+use super::rerun::rerun_mode;
 use super::undo::{intent, try_rebase_over};
 use super::{LogRec, LogView, Outcome, Planned};
 use crate::error::CoreError;
@@ -97,6 +96,14 @@ pub fn plan_cherry_pick(
         let c = Conflict::new(origin, 0, reasons::UNDOES_TARGET_RECORDS, None);
         return Err(Conflicts::one(c).into());
     }
+    let (head_seq, head) = log.head(into)?;
+    // An undo, redo or revert of a record a merge leaves out as present (`same_file`) would
+    // undo or redo the target's own edit of the same values, as a merge excludes it.
+    let held = super::same_file::held_before(&head, &source[..i], &roots.present);
+    if unit_record_in(&source[..i], &rec.record, |t| held.contains(t)).is_some() {
+        let c = Conflict::new(origin, 0, reasons::UNDOES_TARGET_RECORDS, None);
+        return Err(Conflicts::one(c).into());
+    }
     // An undo, redo or revert whose unit the target does not hold would apply an inverse of
     // what the target never had (plan 4B Task 20).
     if let Some(dep) = unit_record_in(&source[..i], &rec.record, |t| {
@@ -108,7 +115,6 @@ pub fn plan_cherry_pick(
         let c = Conflict::new(origin, 0, reasons::DEPENDS_ON_SKIPPED, Some(dep));
         return Err(Conflicts::one(c).into());
     }
-    let (head_seq, head) = log.head(into)?;
     // The target's assets hold its file edit already (`same_file`): present, nothing copied.
     // An earlier source record whose edit they hold stands for the target's same edit.
     if super::same_file::held_by(&head, &rec.record.intent.ops) {

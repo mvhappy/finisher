@@ -91,7 +91,7 @@ pub(super) fn holds(l: &Lineage, branch: &str, seq: u64) -> bool {
 ///   another such record (an undo of a redo of an undo of a merge from the target):
 ///   re-running it would undo the target's own edits (`UNDOES_TARGET_RECORDS`);
 /// - `root_kind[j]`: the kind of `j`'s root record when the log holds it (`j`'s own kind
-///   when it copies nothing): the replay mode of its copy (`merge::rerun_mode`);
+///   when it copies nothing): the replay mode of its copy (`rerun::rerun_mode`);
 /// - `root_schema8[j]`: whether that root record was stored at model schema 8 or earlier
 ///   ([`crate::Record::upcast_from`]): a copy of it may name a schema-8 file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

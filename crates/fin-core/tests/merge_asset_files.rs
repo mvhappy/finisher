@@ -371,3 +371,127 @@ fn the_review_lists_the_same_conversion_as_already_present() {
         ]
     );
 }
+
+/// A recovery of a quarantined schema-8 row stores a `cherryPick` at 9 whose origin the log
+/// does not hold; its `legacy` file came from a schema-8 record (a client edit is never a copy),
+/// so a merge of it re-runs it as schema 8's.
+#[test]
+fn a_recovered_schema_8_asset_add_merges() {
+    let genesis = project();
+    let mut scratch = MemLog::new(genesis.clone());
+    let link = Link::CherryPick {
+        origin: "tx-gone".into(),
+        from: "main".into(),
+        origin_hash: None,
+        recovers: Some("aa".repeat(32)),
+    };
+    let rec = scratch.append_link("main", "tx-r", "ann", link, vec![legacy_add()]);
+    let mut log = MemLog::new(genesis);
+    log.fork("br", "main", 0);
+    log.import("br", rec.record);
+    let plan = log.merge("br", "main", "bob", "m1", false).unwrap();
+    assert_eq!(plan.merged, ["tx-r"]);
+    assert_eq!(
+        the_asset(&log.state("main")).location.root,
+        AssetRoot::Legacy
+    );
+}
+
+/// `(txId, reason)` of each excluded record of `plan`.
+fn excluded(plan: &fin_core::history::MergePlan) -> Vec<(&str, &str)> {
+    plan.excluded
+        .iter()
+        .map(|c| (c.tx_id.as_str(), c.reason.as_str()))
+        .collect()
+}
+
+/// The same hash on both branches, the source's undone on `br`.
+fn hash_undone_on_source() -> MemLog {
+    let genesis = with_clips(&[4]);
+    let a = the_asset(&genesis);
+    let mut log = MemLog::new(genesis);
+    log.fork("br", "main", 0);
+    log.commit("main", "h-main", "system:media", vec![hash(&a, 'b')]);
+    log.commit("br", "h-br", "system:media", vec![hash(&a, 'b')]);
+    log.undo("br", "system:media", "u-br").unwrap();
+    log
+}
+
+/// B2 review: the source undoes its own hash, which the target holds from its own record.
+/// The undo would clear the target's hash: excluded as `UNDOES_TARGET_RECORDS`, as a merge and
+/// a pick both answer, and the target keeps its own edit.
+#[test]
+fn a_source_undo_of_a_present_hash_is_excluded() {
+    for skip in [false, true] {
+        let mut log = hash_undone_on_source();
+        let plan = log.merge("br", "main", "bob", "m1", skip).unwrap();
+        assert!(
+            plan.merged.is_empty() && plan.conflicts.is_empty(),
+            "{plan:?}"
+        );
+        assert_eq!(plan.present, ["h-br"]);
+        assert_eq!(excluded(&plan), [("u-br", "UNDOES_TARGET_RECORDS")]);
+        assert_eq!(
+            the_asset(&log.state("main")).content_hash,
+            Some(blake3('b'))
+        );
+    }
+    let mut log = hash_undone_on_source();
+    let e = log.pick("u-br", "main", "bob", "p1").unwrap_err();
+    assert_eq!(conflicts(&e)[0].1, "UNDOES_TARGET_RECORDS");
+}
+
+/// The same relink by bob on `main` and ann on `br`, ann's undone on `br`.
+fn relink_undone_on_source() -> MemLog {
+    let genesis = with_clips(&[4]);
+    let base = the_asset(&genesis);
+    let mut log = MemLog::new(genesis);
+    log.fork("br", "main", 0);
+    let relink = update(&base, AssetLocation::project("media/new.mov"), &fp('7'));
+    log.commit("main", "r-main", "bob", vec![relink.clone()]);
+    log.commit("br", "r-br", "ann", vec![relink]);
+    log.undo("br", "ann", "u-br").unwrap();
+    log
+}
+
+/// B2 review: two people relink an asset to the same file on both branches, and ann undoes
+/// hers on `br`. bob's own relink on `main` stays; the undo (and a redo of it) are excluded.
+#[test]
+fn a_source_undo_of_the_same_relink_leaves_the_targets_own() {
+    let mut log = relink_undone_on_source();
+    let plan = log.merge("br", "main", "carol", "m1", false).unwrap();
+    assert_eq!(excluded(&plan), [("u-br", "UNDOES_TARGET_RECORDS")]);
+    assert!(plan.merged.is_empty(), "{plan:?}");
+    let main = the_asset(&log.state("main")).location;
+    assert_eq!(main, AssetLocation::project("media/new.mov"));
+    // A redo of that undo stands with it: excluded too, by a merge and a pick.
+    let mut log = relink_undone_on_source();
+    log.redo("br", "ann", "rd-br").unwrap();
+    let plan = log.merge("br", "main", "carol", "m1", false).unwrap();
+    assert_eq!(
+        excluded(&plan),
+        [
+            ("u-br", "UNDOES_TARGET_RECORDS"),
+            ("rd-br", "UNDOES_TARGET_RECORDS")
+        ]
+    );
+    let mut log = relink_undone_on_source();
+    log.redo("br", "ann", "rd-br").unwrap();
+    let e = log.pick("rd-br", "main", "carol", "p1").unwrap_err();
+    assert_eq!(conflicts(&e)[0].1, "UNDOES_TARGET_RECORDS");
+}
+
+/// A record read back from schema 8 equals the same record built in memory: how it was read
+/// (`Record::upcast_from`) is not part of what it is.
+#[test]
+fn a_records_equality_ignores_how_it_was_read() {
+    let mut scratch = MemLog::new(project());
+    let rec = scratch.append_link("main", "tx-e", "ann", Link::Edit, vec![legacy_add()]);
+    let read = stored_at_8(&rec.record);
+    assert_eq!(read.upcast_from, Some(8));
+    let mut built = read.clone();
+    built.upcast_from = None;
+    assert_eq!(read, built);
+    built.author = "bob".into();
+    assert_ne!(read, built);
+}

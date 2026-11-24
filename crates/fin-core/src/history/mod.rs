@@ -28,6 +28,7 @@ pub mod merge;
 pub mod merged;
 pub mod origin;
 pub mod pick;
+mod rerun;
 pub mod review;
 mod same_file;
 pub mod stack_key;
@@ -204,7 +205,7 @@ fn cannot_copy(rec: &LogRec, why: &str) -> CoreError {
 /// newer model's record and `c` a client-policy refusal of what this build has no spec for
 /// yet (`details.reason: notYet`: a generator param's `INVALID_OP`, a pack effect's or its
 /// param's `PARAM_UNKNOWN`). The newer writer accepted it; a copy re-runs an edit as a client's
-/// (`merge::rerun_mode`), so this reader would refuse what an updated one copies (#314).
+/// (`rerun::rerun_mode`), so this reader would refuse what an updated one copies (#314).
 pub(crate) fn newer_refusal(rec: &LogRec, c: &crate::rebase::Conflict) -> Option<CoreError> {
     newer_policy(rec, &c.reason, c.details.as_deref())
 }

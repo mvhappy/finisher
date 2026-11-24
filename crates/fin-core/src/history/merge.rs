@@ -17,7 +17,7 @@
 //!   no copy (skipped, excluded) stays an unmirrored inverse: what depends on it conflicts.
 //! - **Copies** keep the source's entity ids: the re-run binds the source record's bindings
 //!   ([`BoundIds`]), in `Client` mode for client ops, `Internal` for inverses and their
-//!   copies at any hop, by origin root ([`rerun_mode`]). A `DUPLICATE_ID` there is
+//!   copies at any hop, by origin root ([`super::rerun::rerun_mode`]). A `DUPLICATE_ID` there is
 //!   `ALREADY_PRESENT` when both paths have the id from the same origin root, or neither binds
 //!   it (a literal id older than C: a restore of the same entity), else `ID_COLLISION`
 //!   ([`Binders`]; Decisions 18, 33). The copy is a `merge` record `<mergeId>-<n>` with
@@ -43,7 +43,6 @@ use super::limits::MergeLimits;
 use super::origin::Roots;
 use super::review::ReviewEntry;
 use super::{Lineage, LogRec, LogView, Planned};
-use crate::apply::ApplyMode;
 use crate::error::CoreError;
 use crate::rebase::{
     Conflict, Conflicts, Mirrored, Prepared, PreparedRebase, Step, committed_footprints, reasons,
@@ -372,9 +371,20 @@ pub fn plan_merge_limited(
         .map(|&(i, _)| source[i].record.tx_id.as_str())
         .chain(left.iter().map(|&i| source[i].record.tx_id.as_str()))
         .collect();
+    // Records left out as present (`same_file`), and the undos, redos and reverts tied to them.
+    let mut held: HashSet<&str> = HashSet::new();
     for &i in &cands.picks {
         let src = &source[i];
         let r = &src.record;
+        // An undo, redo or revert of a record left out as present would undo or redo the
+        // target's own edit of the same values: excluded, as one of a target record is.
+        if unit_record_in(&source[..i], r, |t| held.contains(t)).is_some() {
+            let c = Conflict::new(&r.tx_id, 0, reasons::UNDOES_TARGET_RECORDS, None);
+            plan.excluded.push(c);
+            held.insert(&r.tx_id);
+            skipped.insert(&r.tx_id);
+            continue;
+        }
         // An undo, redo or revert of a unit this merge does not copy would apply an inverse
         // the target never had the original of (a clip the target deleted comes back).
         if let Some(dep) = unit_record_in(&source[..i], r, |t| skipped.contains(t)) {
@@ -391,12 +401,13 @@ pub fn plan_merge_limited(
         if super::same_file::held_by(&head, &r.intent.ops) {
             paths.adopt(i);
             plan.present.push(r.tx_id.clone());
+            held.insert(&r.tx_id);
             continue;
         }
         let steps = paths.steps(i, &copies);
         let same_origin = binders.same_origin(&src.committed()?)?;
         let tx = super::copied_intent(log, src, &r.tx_id)?;
-        let mode = rerun_mode(r, roots.root_kind[i], roots.root_schema8[i]);
+        let mode = super::rerun::rerun_mode(r, roots.root_kind[i], roots.root_schema8[i]);
         let absorbs = super::absorbs::of_ops(log, src)?;
         // Each frame as the log builds it (`LogView::state_at`), never carried across the
         // candidates: a carried frame would not restart at a snapshot the log restarts at,
@@ -517,27 +528,6 @@ pub(super) fn on_skipped(c: Conflict, skipped: &HashSet<&str>) -> Conflict {
             c.against_tx,
         ),
         _ => c,
-    }
-}
-
-/// The mode a copy of `r` re-runs in, by `root`, the kind of its origin root when the log
-/// holds the root ([`Roots::root_kind`]): `Client` for an edit (full client policy);
-/// `Internal` for an undo, redo or revert, or a copy of one however many times copied
-/// (inverses may remove and restore, name the ids they bring back, and carry inverse-only
-/// fields). A copy whose root the log does not hold is `Client` unless one of its ops is
-/// internal. `Client` is `ClientSchema8` when `r` or its root (`root_schema8`, a copy of one is
-/// stamped 9) was stored at model schema 8 or earlier: its asset ops may name the schema-8
-/// file the upcast left (`legacy`, `fp1:`), which only new input may not.
-pub(super) fn rerun_mode(r: &Record, root: Option<RecordKind>, root_schema8: bool) -> ApplyMode {
-    let client = match root.unwrap_or(r.kind) {
-        RecordKind::Edit => true,
-        RecordKind::CherryPick | RecordKind::Merge => !r.intent.ops.iter().any(|o| o.is_internal()),
-        _ => false,
-    };
-    match client {
-        true if root_schema8 || r.upcast_from.is_some() => ApplyMode::ClientSchema8,
-        true => ApplyMode::Client,
-        false => ApplyMode::Internal,
     }
 }
 

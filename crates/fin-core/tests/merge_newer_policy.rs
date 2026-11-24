@@ -1,4 +1,4 @@
-//! A merge or cherry-pick re-runs a copied edit as a client's (`merge::rerun_mode`). A newer
+//! A merge or cherry-pick re-runs a copied edit as a client's (`rerun::rerun_mode`). A newer
 //! model's record this code read in full may still hold what this build's client policy
 //! refuses because it has no spec for it yet: a generator param edit (`INVALID_OP {reason:
 //! notYet}`) or an effect of a pack's kind (`PARAM_UNKNOWN {reason: notYet}`). Copying it is
