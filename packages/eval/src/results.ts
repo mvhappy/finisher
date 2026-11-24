@@ -11,7 +11,10 @@
 //   hold text (a prompt, model output, a tool's input) is refused here even if a bug added it.
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { RUN_ID, STORED_VARIANT, TASK_ID } from "./eval-tag.ts";
 import type { RunRecord, Score } from "./generated/eval-types.ts";
+
+export { TASK_ID } from "./eval-tag.ts";
 
 export interface ResultEntry {
   readonly key: string;
@@ -39,12 +42,8 @@ export class ResultError extends Error {
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-const VARIANT = /^[A-Za-z0-9][A-Za-z0-9_.:+=/-]{0,159}$/;
 /** A skip reason is a short plain phrase the runner wrote, never text from a session. */
 const REASON = /^[A-Za-z0-9][A-Za-z0-9 _.:,;+=/-]{0,159}$/;
-const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-/** A task id (`evals/tasks/<id>/`): lower-case words joined by dashes. */
-export const TASK_ID = /^[a-z0-9-]{1,64}$/;
 /** A stop reason or a `fin` error code: `endTurn`, `modelCallCap`, `CAPTION_OVERFLOW`; never a sentence. */
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -126,7 +125,7 @@ export function checkEntry(value: unknown): asserts value is ResultEntry {
   const e = onlyFields("result", value, "entry") as unknown as ResultEntry;
   if (typeof e.cli !== "string" || !NAME.test(e.cli)) throw invalid(`cli ${JSON.stringify(e.cli)} is not a plain name`);
   if (typeof e.task !== "string" || !TASK_ID.test(e.task)) throw invalid(`task ${JSON.stringify(e.task)} is not a task id`);
-  if (typeof e.variant !== "string" || !VARIANT.test(e.variant)) throw invalid("variant is not a plain variant name");
+  if (typeof e.variant !== "string" || !STORED_VARIANT.test(e.variant)) throw invalid("variant is not a plain variant name");
   if (!Number.isInteger(e.attempt) || e.attempt < 1) throw invalid(`attempt ${e.attempt} is not a positive integer`);
   if (e.key !== resultKey(e.cli, e.task, e.attempt)) throw invalid(`key ${e.key} is not ${resultKey(e.cli, e.task, e.attempt)}`);
   checkScore(e.score);
