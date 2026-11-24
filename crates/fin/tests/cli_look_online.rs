@@ -126,7 +126,10 @@ fn look_renders_times_and_reports_what_it_skipped() {
 
     // `--no-wait`: the job at once.
     let job = run(&["look", "--at", "0", "--size", "12x12", "--no-wait"]);
-    assert_eq!(job["job"]["kind"], "media.look", "{job}");
+    // `job` is the job's id (#571 item 4); `fin job show` has its view.
+    assert_eq!(job["kind"], "queued", "{job}");
+    let shown = run(&["job", "show", job["job"].as_str().expect("a job id")]);
+    assert_eq!(shown["kind"], "media.look", "{shown}");
     assert_eq!(job["at"], json!(["0"]));
     assert!(job.get("frames").is_none());
 }

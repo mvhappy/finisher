@@ -95,7 +95,7 @@ fn fonts_ls_pinned_works_offline() {
     assert_eq!(
         r.json["pins"],
         json!([{ "key": "TestSans|400|normal", "source": { "type": "asset", "asset": "a3" },
-                 "fallback": 0, "styles": ["st1"], "captions": ["cap1", "cap2"] }])
+                 "fallback": 0, "styles": ["st1"], "captions": ["cap1", "cap2"], "state": null }])
     );
     for args in [
         &["fonts", "ls"][..],

@@ -15,7 +15,7 @@ fn gpu_required() -> bool {
 }
 
 fn job_id(doc: &Value) -> String {
-    doc["job"]["id"]
+    doc["job"]
         .as_str()
         .unwrap_or_else(|| panic!("no job id: {doc}"))
         .to_string()

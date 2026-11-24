@@ -290,11 +290,12 @@ fn render_no_wait_prints_job() {
         dir,
         &["render", "--template", "av1-web", "--no-wait"],
     ));
-    let id = doc["job"]["id"]
+    let id = doc["job"]
         .as_str()
         .unwrap_or_else(|| panic!("{doc}"))
         .to_string();
-    assert_eq!(doc["job"]["kind"], "media.render", "{doc}");
+    // `job` is the job's id (#571 item 4).
+    assert_eq!(doc["kind"], "queued", "{doc}");
     assert!(
         doc["next"]
             .as_str()
@@ -492,7 +493,7 @@ fn render_without_jobs_read_prints_job() {
         cmd.env(k, v);
     }
     let doc = ok_any(cmd);
-    let id = doc["job"]["id"]
+    let id = doc["job"]
         .as_str()
         .unwrap_or_else(|| panic!("{doc}"))
         .to_string();

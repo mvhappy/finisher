@@ -40,7 +40,7 @@ pub enum WriteOutput<R> {
 /// A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the
 /// id the commit minted.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, bound(deserialize = "R: Deserialize<'de>"))]
 pub struct Committed<R> {
     pub rev: u64,
     pub tx_id: String,
@@ -53,7 +53,7 @@ pub struct Committed<R> {
 
 /// A planned write (`--dry-run`, or offline): the ids a commit would mint.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, bound(deserialize = "R: Deserialize<'de>"))]
 pub struct Planned<R> {
     pub dry_run: bool,
     pub tx_id: String,
@@ -107,7 +107,7 @@ pub type ApplyOutput = StepsOutput<ApplyEdit>;
 /// A `batch` line's result: its number, its command's current name and its part;
 /// `deprecated` when the line named the command by a live alias.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "C: Deserialize<'de>, R: Deserialize<'de>"))]
 #[schemars(rename = "Line_{C}")]
 pub struct Line<C, R> {
     pub line: usize,
@@ -121,7 +121,7 @@ pub struct Line<C, R> {
 
 /// An `apply` edit's result: [`Line`] numbered by the edit's `index`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "C: Deserialize<'de>, R: Deserialize<'de>"))]
 #[schemars(rename = "Edit_{C}")]
 pub struct Edit<C, R> {
     pub index: usize,
