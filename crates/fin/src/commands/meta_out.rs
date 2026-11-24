@@ -4,9 +4,8 @@
 //!
 //! `fin schema` and `fin schema param` stay untyped (`tests/data/untyped-outputs.txt`):
 //! `fin schema <alias>` answers JSON Schema's own `deprecated: true` at the top level, which
-//! the output envelope reads as arch D54's `deprecated` notice (`{command, use}`) and refuses;
-//! and `fin schema param` runs as `schema` (the parser names it so), so a declaration under
-//! `schema.param` would never be checked.
+//! the output envelope reads as arch D54's `deprecated` notice (`{command, use}`) and refuses.
+//! `fin schema param` is checked under its own row, `schema.param` (#571).
 
 use std::collections::BTreeMap;
 

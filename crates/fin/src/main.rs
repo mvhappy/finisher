@@ -281,8 +281,12 @@ pub(crate) fn clap_usage(err: &clap::Error) -> CoreError {
     output::usage(message, details, fix)
 }
 
-/// The parsed command line and the registry name of its command.
-fn parse_named(args: Vec<OsString>) -> Result<(Cli, Option<String>), CoreError> {
+/// The parsed command line, the registry name of its command as clap's subcommand chain gives
+/// it (what the flag guard and `FIN_CALL` key on: `fin schema param` is `schema`), and the
+/// registry row it runs (what the output check names it by: `schema.param`, #571).
+type Named = (Cli, Option<String>, Option<String>);
+
+fn parse_named(args: Vec<OsString>) -> Result<Named, CoreError> {
     let mut cmd = configure(Cli::command());
     let matches = cmd
         .try_get_matches_from_mut(&args)
@@ -290,15 +294,16 @@ fn parse_named(args: Vec<OsString>) -> Result<(Cli, Option<String>), CoreError> 
     diag::note_matches(&cmd, &matches);
     let cli = Cli::from_arg_matches(&matches).map_err(|e| clap_usage(&e))?;
     let name = agent_env::command_name(&matches);
+    let row = diag::command_row(&cmd, &matches);
     // Under an agent credential, file arguments are confined before anything opens them (14c).
     agent_paths::check_project(cli.globals.project.as_deref())?;
     agent_paths::check_matches(&matches, name.as_deref(), cli.globals.project.as_deref())?;
-    Ok((cli, name))
+    Ok((cli, name, row))
 }
 
 #[cfg(test)]
 fn parse(args: Vec<OsString>) -> Result<Cli, CoreError> {
-    parse_named(args).map(|(cli, _)| cli)
+    parse_named(args).map(|(cli, ..)| cli)
 }
 
 fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
@@ -320,11 +325,11 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     if let Some(help) = help_for(&args) {
         return help;
     }
-    let (mut cli, name) = parse_named(args)?;
+    let (mut cli, name, row) = parse_named(args)?;
     // `--dry-run` and `--idem-key` only where the command honours them (D3, CLI-1).
     flag_guard::check(&cli.globals, name.as_deref())?;
-    // What the command declares it answers, checked in tests (arch D54).
-    output::begin(name.as_deref())?;
+    // What the command's own row declares it answers, checked in tests (arch D54).
+    output::begin(row.as_deref())?;
     agent_env::apply(&mut cli.globals, name.as_deref())?;
     follow::set(&cli.globals);
     let g = &cli.globals;
