@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import { toFinError } from "../errors.ts";
 import type { Environment } from "./descriptor.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 
@@ -24,3 +25,6 @@ export function envHandlers({ guard, env }: { readonly guard: Guard; readonly en
     "env.rotateIdentity": (_: unknown, options: object) => run("env.rotateIdentity", () => env.rotateIdentity("owner", byOf(options))),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => envHandlers({ guard: ctx.guard, env: ctx.environment });

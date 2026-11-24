@@ -5,6 +5,7 @@ import type { BudgetSpec, Harness, Mode, SessionStatus, Weights } from "@finishe
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
 import type { Carve } from "./carve.ts";
+import { withScopes } from "./remember-scopes.ts";
 import type { SessionEffect, SessionState } from "./session.ts";
 
 /** Node payloads up to this many bytes of JSON are inline; larger ones are blobs (Decision 1). */
@@ -272,7 +273,8 @@ export function toApproval(r: ApprovalRow): Approval {
     sessionId: r.sessionId,
     kind: r.kind as Approval["kind"],
     status: r.status as Approval["status"],
-    subject: JSON.parse(r.subject) as unknown,
+    // Filled in where a stored card has none (`remember-scopes.ts`, review O3).
+    subject: withScopes(r.kind, JSON.parse(r.subject)),
     argsHash: r.argsHash,
     requestedAt: r.requestedAt,
     expiresAt: r.expiresAt,

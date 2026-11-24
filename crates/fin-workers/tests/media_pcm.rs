@@ -407,21 +407,28 @@ fn library_file_through_the_catalogue() {
             input: InputName::library("l1").unwrap(),
             root: None,
             rel: serde_json::to_value(rel(&["sound.wav"])).unwrap(),
-            expect: serde_json::to_value(expect_of(&s.path)).unwrap(),
+            expect: Some(serde_json::to_value(expect_of(&s.path)).unwrap()),
             hydrate: false,
         }),
         ..params("fp", PcmRecipe::Pcm16m, PcmLayout::Mono)
     };
+    // The worker's params name the file without the catalogue's facts: it reads the binding's.
     let job = Job::new();
-    bind_library(&job, p.file.as_ref().unwrap(), root);
-    let r = outcome(&run(&job, &p), "fp").unwrap();
+    let worker = PcmParams {
+        file: Some(bind_library(&job, p.file.as_ref().unwrap(), root)),
+        ..p.clone()
+    };
+    let r = outcome(&run(&job, &worker), "fp").unwrap();
     assert_eq!(r.frames, 16_000);
     // A file that is not what the catalogue says is FILE_CHANGED (the stage rescans it).
     let mut q = p.clone();
-    q.file.as_mut().unwrap().expect["size"] = json!(1);
+    q.file.as_mut().unwrap().expect.as_mut().unwrap()["size"] = json!(1);
     let job = Job::new();
     bind_library(&job, q.file.as_ref().unwrap(), root);
-    assert_eq!(outcome(&run(&job, &q), "fp").unwrap_err(), "FILE_CHANGED");
+    assert_eq!(
+        outcome(&run(&job, &worker), "fp").unwrap_err(),
+        "FILE_CHANGED"
+    );
 }
 
 #[test]
