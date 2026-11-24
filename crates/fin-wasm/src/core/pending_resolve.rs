@@ -6,9 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use fin_core::rebase::steps_from;
+use fin_core::rebase::{Step, steps_from};
 use fin_core::{
-    ApplyEnv, CommittedTx, MemIds, Project, TextMeasurer, apply_committed, rebase_tx_env,
+    Applied, ApplyEnv, CommittedTx, CoreError, MemIds, Project, TextMeasurer, apply_committed,
+    rebase_tx_env,
 };
 
 use crate::core::pending::Pending;
@@ -40,53 +41,67 @@ fn same_modulo_ids(
 }
 
 impl Pending {
+    /// The head applied in the frame (its entities named by `named`, the concat's names, when
+    /// given: its record's ids or its exact prediction's), and the steps from there past it:
+    /// `[its form inverted, unmirrored; the records since the frame; extra]`, where a step of its
+    /// own txId holding the inverse's ops (the same edit, redone) mirrors the inverse.
+    pub(crate) fn past_head(
+        &self,
+        named: Option<&BTreeMap<String, String>>,
+        extra: Option<Step>,
+    ) -> Result<(Applied, Vec<Step>), CoreError> {
+        let head = &self.entries[0];
+        let frame = self.frame();
+        let stx = head.tx(frame.rev, head.form.clone());
+        let a = match named {
+            Some(nb) => apply_committed(&frame.project, &stx, nb)
+                .or_else(|_| apply_in(&frame.project, &stx, ApplyEnv::default()))?,
+            None => apply_in(&frame.project, &stx, ApplyEnv::default())?,
+        };
+        let newer: Vec<&CommittedTx> = self.records.iter().filter(|c| c.rev > frame.rev).collect();
+        let mut steps = vec![inverse_step(&stx, &a)?];
+        let mut rest = steps_from(&newer)?;
+        for s in &mut rest {
+            s.mirror_of = s.mirror_of.map(|j| j + 1);
+        }
+        rest.extend(extra);
+        for mut s in rest {
+            if named.is_some() && s.tx_id == stx.tx_id && s.ops == steps[0].ops {
+                s.mirror_of = Some(0);
+            }
+            steps.push(s);
+        }
+        Ok((a, steps))
+    }
+
     /// Takes the head (the sent tx) out of the queue and rebases the rest onto `onto` (`rev`)
-    /// over `[its form inverted; the records since the frame]`; the frame moves to `onto`.
-    /// `real`: its record's bindings when it was committed (its entities keep their real ids),
-    /// `None` when it was refused.
+    /// over [`Pending::past_head`]; the frame moves to `onto`. `real`: its record's bindings
+    /// when it was committed (its entities keep their real ids), `None` when it was refused. A
+    /// head that does not apply in the frame (it never drew) is only taken out: the rest stay
+    /// over the frame, the records since it to be rebased over.
     pub(crate) fn replace_head(
         &mut self,
         onto: &Project,
         rev: u64,
         real: Option<&BTreeMap<String, String>>,
     ) {
+        let ord = self.entries[0].ord;
+        let named: Option<BTreeMap<String, String>> =
+            real.map(|b| b.iter().map(|(k, v)| (ns(ord, k), v.clone())).collect());
         loop {
             let n = self.entries.len();
-            let head = &self.entries[0];
-            let frame = self.frame();
-            let stx = head.tx(frame.rev, head.form.clone());
-            let applied = match real {
-                Some(b) => {
-                    let nb = b
-                        .iter()
-                        .map(|(k, v)| (ns(head.ord, k), v.clone()))
-                        .collect();
-                    apply_committed(&frame.project, &stx, &nb)
-                        .or_else(|_| apply_in(&frame.project, &stx, ApplyEnv::default()))
-                }
-                None => apply_in(&frame.project, &stx, ApplyEnv::default()),
+            let Ok((a, steps)) = self.past_head(named.as_ref(), None) else {
+                self.entries.remove(0);
+                self.exact = None;
+                self.prune();
+                return;
             };
             let result = if n == 1 {
                 Ok(Vec::new())
             } else {
-                let (tail, offs) = self.concat(1..n, frame.rev);
-                let newer: Vec<&CommittedTx> =
-                    self.records.iter().filter(|c| c.rev > frame.rev).collect();
-                let steps = applied.and_then(|a| {
-                    let inv = inverse_step(&stx, &a)?;
-                    let mut steps = vec![inv];
-                    for mut s in steps_from(&newer)? {
-                        s.mirror_of = s.mirror_of.map(|j| j + 1);
-                        // Its own record exactly redoes what the inverse undid: a mirror.
-                        if real.is_some() && s.tx_id == stx.tx_id && s.ops == steps[0].ops {
-                            s.mirror_of = Some(0);
-                        }
-                        steps.push(s);
-                    }
-                    Ok((a, steps))
-                });
-                steps
-                    .and_then(|(a, steps)| rebase_tail(&a.project, &tail, &steps, onto))
+                let (tail, offs) = self.concat(1..n, self.frame().rev);
+                rebase_tail(&a.project, &tail, &steps, onto, ApplyEnv::default())
+                    .map(|r| r.tx.ops)
                     .map_err(|e| {
                         let (t, off) = self.blame(1..n, &offs, op_index(&e));
                         (t, off, e, tail.tx_id.clone())

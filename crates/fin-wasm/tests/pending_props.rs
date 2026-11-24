@@ -6,12 +6,14 @@
 //!   state is the store head's.
 //! - `predicts`: for every sent transaction the store commits, the prediction just before its
 //!   record equals the record's result (modulo allocated ids); the client and the server measure
-//!   alike here, so a prediction never fails where the store commits.
+//!   alike here, so a prediction never fails where the store commits. And once caught up,
+//!   the queue drawn (`speculative()`) is the state the store ends with when every pending
+//!   transaction then commits in order (#585).
 #![cfg(not(target_arch = "wasm32"))]
 
 mod pending_support;
 
-use fin_core::Project;
+use fin_core::{InsertMode, Project};
 use fin_wasm::core::session::Session;
 use pending_support::*;
 use proptest::prelude::*;
@@ -30,7 +32,7 @@ fn config(default: u32) -> proptest::test_runner::Config {
 }
 
 /// One edit: an insert at `at` (`dur` long), or a trim (by `by`), split or delete of the
-/// `pick`-th item there is.
+/// `pick`-th item there is; kinds 4–7 are their overwrite or lift forms and a move to `at`.
 #[derive(Debug, Clone)]
 struct Edit {
     kind: u8,
@@ -44,14 +46,16 @@ struct Edit {
 enum Act {
     Propose(Edit),
     Foreign(Edit),
-    Send,
+    /// Sends the head; `true`: the server receives it at once, else at the next `Deliver`.
+    Send(bool),
+    Deliver,
     CatchUp(u64),
     Withdraw(usize),
 }
 
 fn edit() -> impl Strategy<Value = Edit> {
     (
-        0u8..4,
+        0u8..8,
         0i64..16,
         1i64..4,
         0usize..8,
@@ -70,7 +74,8 @@ fn act() -> impl Strategy<Value = Act> {
     prop_oneof![
         4 => edit().prop_map(Act::Propose),
         3 => edit().prop_map(Act::Foreign),
-        2 => Just(Act::Send),
+        2 => any::<bool>().prop_map(Act::Send),
+        1 => Just(Act::Deliver),
         2 => (1u64..4).prop_map(Act::CatchUp),
         1 => (0usize..4).prop_map(Act::Withdraw),
     ]
@@ -88,10 +93,25 @@ fn items(p: &Project) -> Vec<(String, i64)> {
 fn edit_op(e: &Edit, asset: &str, name: Value, len: i64) -> Option<Value> {
     let mut v = match e.kind {
         0 => return Some(op(clip(asset, "$n", e.at, e.dur))),
+        4 => {
+            let o = clip_on(asset, "$n", "t1", e.at, e.dur, InsertMode::Overwrite);
+            return Some(op(o));
+        }
         _ if name.is_null() => return None,
         1 => op(trim("x", e.by)),
+        5 => {
+            let mut t = op(trim("x", e.by));
+            t["mode"] = "overwrite".into();
+            t
+        }
         2 if len > 1 => op(split("x", 1, "$r")),
         2 => return None,
+        6 => {
+            let mut d = op(delete("x"));
+            d["mode"] = "lift".into();
+            d
+        }
+        7 => op(move_to("x", "t1", e.at, InsertMode::Overwrite)),
         _ => op(delete("x")),
     };
     v["item"] = name;
@@ -141,16 +161,31 @@ fn foreign(s: &mut Server, e: &Edit, n: usize) {
     }
 }
 
-/// Sends the head of the queue when nothing is in flight; a refusal comes back as `reject`.
-fn send_head(sess: &mut Session, s: &mut Server) {
-    let Some(head) = sess.pending().first().cloned() else {
+/// The sent tx the server has not received yet.
+type Flight = Option<(String, fin_core::Tx)>;
+
+/// Sends the head of the queue when nothing is in flight; with `now` the server receives it at
+/// once.
+fn send_head(sess: &mut Session, s: &mut Server, flight: &mut Flight, now: bool) {
+    let in_flight = sess.pending().iter().any(|r| r.state != pending_queued());
+    let Some(head) = sess.pending().first().cloned().filter(|_| !in_flight) else {
         return;
     };
     let Ok(form) = sess.mark_sent(&head.tx_id) else {
         return;
     };
-    if let Err(e) = s.store.commit(form.tx).map_err(core) {
-        sess.reject(&head.tx_id, e).unwrap();
+    *flight = Some((head.tx_id, form.tx));
+    if now {
+        deliver(sess, s, flight);
+    }
+}
+
+/// The server commits the sent tx in flight; a refusal comes back as `reject`.
+fn deliver(sess: &mut Session, s: &mut Server, flight: &mut Flight) {
+    if let Some((tx_id, tx)) = flight.take()
+        && let Err(e) = s.store.commit(tx).map_err(core)
+    {
+        sess.reject(&tx_id, e).unwrap();
     }
 }
 
@@ -181,16 +216,13 @@ fn catch_up_some(sess: &mut Session, s: &Server, n: u64, strict: bool) {
 fn run(acts: &[Act], strict: bool) {
     let mut s = server();
     let mut sess = session(&s);
+    let mut flight: Flight = None;
     for (n, a) in acts.iter().enumerate() {
         match a {
             Act::Propose(e) => propose(&mut sess, &s, e, n),
             Act::Foreign(e) => foreign(&mut s, e, n),
-            Act::Send => {
-                let in_flight = sess.pending().iter().any(|r| r.state != pending_queued());
-                if !in_flight {
-                    send_head(&mut sess, &mut s);
-                }
-            }
+            Act::Send(now) => send_head(&mut sess, &mut s, &mut flight, *now),
+            Act::Deliver => deliver(&mut sess, &mut s, &mut flight),
             Act::CatchUp(k) => catch_up_some(&mut sess, &s, *k, strict),
             Act::Withdraw(i) => {
                 if let Some(r) = sess.pending().get(*i).cloned() {
@@ -199,16 +231,29 @@ fn run(acts: &[Act], strict: bool) {
             }
         }
         sess.take_events();
+        // The sent tx predicted by the server's function holds nothing back (#585).
+        if strict && sess.sent_prediction().is_some() {
+            assert!(
+                drawn(&sess).is_some(),
+                "predicted, yet held: {:?}",
+                sess.pending()
+            );
+        }
     }
-    // Answer everything: catch up, send what is next, until nothing is pending.
+    // Answer everything: catch up, send what is next, until nothing is pending. With `strict`,
+    // what was drawn once caught up is what the store ends with.
+    catch_up_some(&mut sess, &s, u64::MAX / 2, strict);
+    let expect = drawn(&sess).filter(|_| strict);
+    deliver(&mut sess, &mut s, &mut flight);
     for _ in 0..200 {
         catch_up_some(&mut sess, &s, u64::MAX / 2, strict);
         if sess.pending().is_empty() {
             break;
         }
-        send_head(&mut sess, &mut s);
+        send_head(&mut sess, &mut s, &mut flight, true);
     }
     assert_converged(&sess, &s);
+    assert_drawn_committed(expect, &mut sess, &s);
 }
 
 fn pending_queued() -> fin_wasm::core::pending::State {
