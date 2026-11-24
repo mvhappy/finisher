@@ -640,3 +640,49 @@ fn a_set_to_the_same_value_is_still_met() {
         (0, reasons::SAME_PARAM.into(), Some("b1".into()))
     );
 }
+
+/// Bob pins `Test Sans` to font asset `a1`; alice, who did not see the pin, updates `a1`,
+/// which moves every pin of it with the file (`follows`): she would rewrite bob's new pin.
+#[test]
+fn followed_entity_created_since_is_a_conflict() {
+    let p = apply(&project(), vec![font_asset("$f")]).project;
+    let mut log = Log::new(p);
+    log.commit("bob", "b1", vec![pin(TEST_SANS, asset_pin("a1"), None)]);
+    let (op, _, rec) = one(log.judge(0, 1, vec![font_update()]));
+    assert_eq!((op, rec.as_deref()), (0, Some("b1")));
+}
+
+/// c1, c2 and c5 are linked (`g`); alice takes c1 out alone (an internal `item.remove`), bob
+/// unlinks the rest, and alice's undo puts c1 back into the group bob dissolved.
+#[test]
+fn put_back_of_a_linked_item_reads_its_group() {
+    use common::moves::{link, linked, unlink};
+    let p = apply(
+        &linked(10),
+        vec![
+            unlink("lk1"),
+            insert("$e", "t3", secs(0), "a1", secs(0), secs(4)),
+            link(&["c1", "c2", "$e"], "$g"),
+        ],
+    )
+    .project;
+    let g = p.timelines[0].tracks[0].items[0]
+        .common
+        .link
+        .clone()
+        .unwrap();
+    let mut log = Log::new(p);
+    let remove: Op = fin_core::ItemRemove {
+        id: "c1".into(),
+        mode: fin_core::DeleteMode::Lift,
+    }
+    .into();
+    log.commit("alice", "a1", vec![remove]);
+    log.commit("bob", "b1", vec![unlink(&g)]);
+    let undo = log.inverses[0].clone();
+    let (op, reason, rec) = one(log.judge(1, 2, undo));
+    assert_eq!(
+        (op, reason.as_str(), rec.as_deref()),
+        (0, reasons::REMOVED, Some("b1"))
+    );
+}

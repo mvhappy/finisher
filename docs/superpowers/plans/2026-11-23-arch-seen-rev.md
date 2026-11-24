@@ -262,8 +262,16 @@ own: the written item's value holds what moves them. Before the base everything 
 after it the entities only (positions are the engine's and `remap_conflict`'s: a raced append
 is refused there, decided). Same-author records are never compared; positions follow their
 shifts, and an append before the base exempts a position at or past its end. `seen_end.rs`
-and the walk, anchor and offset rules are deleted. Property `a_passed_write_commutes_with_the_window`
-checks that a passed write commutes with the window's other-author records before the base.
+and the walk, anchor and offset rules are deleted. A followed entity is hit unless it was
+removed (one made since is a conflict); a put-back reads the link groups its items come back
+into; a linked move reads every member's leg (its landing and, overwriting, its span, in the
+op's frame). Properties `a_passed_write_commutes_with_the_window` and
+`a_put_back_hides_no_earlier_record` check that a passed write commutes with the window's
+other-author records before the base (alice's runs that left the state as they found it are
+transparent); each escape (an append on the appended track only, a ripple of ours, a list
+reindexed by an absolute index, default names, a record of bob's that depended on what ours
+removes) is counted, and `the_oracle_catches_dropped_entity_hits` checks the oracle fails with
+the judge's entity hits dropped (`rebase::canary_drop_entity_hits`). Masks are not generated.
 
 ## Task 3: `Store::commit` refuses a write whose footprint changed since `seenRev` (#303)
 

@@ -527,3 +527,38 @@ fn overwrite_span_is_read_in_the_op_frame() {
     let (op, reason, _) = one(log.judge(0, 1, vec![moved]));
     assert_eq!((op, reason.as_str()), (0, reasons::MOVED_SINCE_SEEN));
 }
+
+/// c1 [0,4) on t1 is linked with c2 [0,4) on t2; t2 held a clip at [10,15), which bob lifted.
+/// Alice overwrite-moves c1 to 10: c2 goes to [10,14) on t2, over what bob took away.
+#[test]
+fn linked_overwrite_move_reads_every_member() {
+    let on_t2: Op = fin_core::ItemInsert {
+        id: "$z".into(),
+        track: "t2".into(),
+        at: secs(10),
+        duration: secs(5),
+        mode: InsertMode::Overwrite,
+        body: fin_core::ItemBody::Clip {
+            asset: "a2".into(),
+            source_in: secs(0),
+            speed: secs(1),
+        },
+    }
+    .into();
+    let p = apply(&common::moves::linked(20), vec![on_t2]).project;
+    let z = p.timelines[0].tracks[1].items.last().unwrap().id.clone();
+    let mut log = Log::new(p);
+    log.commit("bob", "b1", vec![lift(&z)]);
+    let moved: Op = ItemMove {
+        item: "c1".into(),
+        track: "t1".into(),
+        at: secs(10),
+        mode: InsertMode::Overwrite,
+    }
+    .into();
+    let (op, reason, rec) = one(log.judge(0, 1, vec![moved]));
+    assert_eq!(
+        (op, reason.as_str(), rec.as_deref()),
+        (0, reasons::MOVED_SINCE_SEEN, Some("b1"))
+    );
+}

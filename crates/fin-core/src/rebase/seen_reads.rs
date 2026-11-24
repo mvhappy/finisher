@@ -13,7 +13,7 @@
 //!   value while it exists, never its removal.
 //! - **Addresses**: a position `(track, p)` reads the item covering `p` (and where in it), the
 //!   items starting and ending at `p`, the track's end when `p` is at or past it, and the items
-//!   an overwrite from it covers ([`at`], [`span`]); an op that places reads where its own
+//!   an overwrite from it covers ([`at`], `seen_legs`); an op that places reads where its own
 //!   shifts start too (a linked move's other members). A list slot reads the list's members
 //!   ([`list`]). A trim, slide or caption merge reads the neighbours of the items it writes
 //!   ([`around`]), which its edit meets; a style made from another reads that one's value.
@@ -31,8 +31,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::model::{Item, Project, Timeline, Track};
+use crate::ops::Op;
 use crate::ops::util::{find_item, tracks};
-use crate::ops::{DeleteMode, InsertMode, Op};
 use crate::time::Rational;
 
 /// How an op reads an entity it names.
@@ -454,27 +454,6 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rat
                 .map(|(i, e)| (i.id.clone(), i.start, e))
                 .collect()
         }),
-    }
-}
-
-/// The length an op's position covers without moving what lies there: an overwrite insert's
-/// or move's (the moved item's length in `frame`, the op's own frame, where `bound` names the
-/// placeholders our earlier ops bound), a lift restore's. `None` for a ripple (what lies there
-/// moves on) and for an op with no position.
-pub(super) fn span(
-    op: &Op,
-    frame: &Project,
-    bound: &std::collections::BTreeMap<String, String>,
-) -> Option<Rational> {
-    match op {
-        Op::ItemInsert(i) => (i.mode == InsertMode::Overwrite).then_some(i.duration),
-        Op::ItemMove(m) if m.mode == InsertMode::Overwrite => {
-            let id = bound.get(&m.item).unwrap_or(&m.item);
-            let (at, i) = find_item(frame, id)?;
-            Some(at.get(frame).items[i].duration)
-        }
-        Op::ItemRestore(r) => (r.mode == DeleteMode::Lift).then_some(r.item.duration),
-        _ => None,
     }
 }
 

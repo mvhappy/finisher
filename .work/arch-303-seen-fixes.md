@@ -27,6 +27,6 @@ The seen-rev judgment (#303 Task 2) as a state judgment: `rebase::Judge`
 - None.
 
 ## Last verification
-- `cargo test -p fin-core` (1198 passed, 1 ignored), clippy `--all-targets -D warnings`,
-  `cargo fmt --check`, `node scripts/check-file-size.mjs`: green; seen props at 50000 cases
-  (commutation: 10935 checked, 7125 refused): green.
+- `cargo test -p fin-core` (1203 passed, 1 ignored), clippy `--all-targets -D warnings`,
+  `cargo fmt --check`, `node scripts/check-file-size.mjs`: green; seen props at 50000 cases:
+  green (commutation 11989 checked, put-back 11534 checked; escapes under 0.3%).
