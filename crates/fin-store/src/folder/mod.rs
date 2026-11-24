@@ -88,16 +88,17 @@ pub struct Listed {
     pub meta: io::Result<Meta>,
 }
 
-/// One entry of [`SegmentStore::list_names`]: its name and type, its metadata not read (most
-/// filesystems give the type with the name).
+/// One entry of [`SegmentStore::list_names`]: its name and, when asked for, its type; its
+/// metadata not read.
 #[derive(Debug)]
 pub struct Named {
     /// As [`Listed::key`].
     pub key: Option<FolderKey>,
     /// As [`Listed::name`].
     pub name: String,
-    /// What the name is (a link: [`What::Other`]); `Err` when the type could not be read.
-    pub what: io::Result<What>,
+    /// What the name is (a link: [`What::Other`]), when the listing was asked for types; `Err`
+    /// when the type could not be read.
+    pub what: Option<io::Result<What>>,
 }
 
 /// What [`SegmentStore::list`] (entries [`Listed`]) or [`SegmentStore::list_names`] (entries
@@ -191,8 +192,10 @@ pub trait SegmentStore: Send + Sync + fmt::Debug {
     /// caller keeps its own policy for both, as for each entry's outcome.
     fn list(&self, dir: &FolderKey) -> io::Result<Listing>;
 
-    /// [`Self::list`] without reading each entry's metadata: names and types only.
-    fn list_names(&self, dir: &FolderKey) -> io::Result<Listing<Named>>;
+    /// [`Self::list`] without reading each entry's metadata: names, and their types when
+    /// `types` (free where the listing carries them; a filesystem whose listing does not
+    /// needs an lstat per entry, so callers that need names only pass `false`).
+    fn list_names(&self, dir: &FolderKey, types: bool) -> io::Result<Listing<Named>>;
 
     /// Whether `dir` is a directory, a link followed (`Path::is_dir`): for the folder itself
     /// and `.finisher`, which may be reached through a link. Any error is `false`.
@@ -270,10 +273,14 @@ impl dyn SegmentStore + '_ {
         if self.validate(std::slice::from_ref(dir)).is_err() {
             return vec![];
         }
-        self.list_names(dir)
+        self.list_names(dir, true)
             .into_iter()
             .flat_map(|l| l.entries)
-            .filter(|e| e.what.as_ref().is_ok_and(|w| *w == What::Dir))
+            .filter(|e| {
+                e.what
+                    .as_ref()
+                    .is_some_and(|w| w.as_ref().is_ok_and(|w| *w == What::Dir))
+            })
             .filter_map(|e| e.key)
             .collect()
     }

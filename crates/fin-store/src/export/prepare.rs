@@ -216,7 +216,7 @@ pub(super) fn adoptable(
     let first = rows[0].seq;
     let last = rows[rows.len() - 1].seq;
     let mut candidates: Vec<SegmentName> = folder
-        .list_names(dir)
+        .list_names(dir, false)
         .ok()?
         .entries
         .into_iter()

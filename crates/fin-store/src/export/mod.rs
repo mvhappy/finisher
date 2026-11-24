@@ -109,8 +109,12 @@ fn temp_dirs(folder: &dyn SegmentStore) -> Vec<FolderKey> {
         if folder.validate(std::slice::from_ref(&sub)).is_err() {
             continue;
         }
-        for d in folder.list_names(&sub).into_iter().flat_map(|l| l.entries) {
-            if d.what.is_ok_and(|w| w == What::Dir)
+        for d in folder
+            .list_names(&sub, true)
+            .into_iter()
+            .flat_map(|l| l.entries)
+        {
+            if d.what.is_some_and(|w| w.is_ok_and(|w| w == What::Dir))
                 && let Some(key) = d.key
             {
                 dirs.push(key);

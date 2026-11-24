@@ -213,7 +213,7 @@ impl TempSweep {
     ) {
         let mut present = HashMap::new();
         for dir in dirs {
-            let Ok(listed) = folder.list_names(dir) else {
+            let Ok(listed) = folder.list_names(dir, false) else {
                 continue;
             };
             for e in listed.entries {

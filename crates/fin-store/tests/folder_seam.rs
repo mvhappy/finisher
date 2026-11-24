@@ -93,6 +93,7 @@ fn writes_reach_the_folder_only_through_the_trait() {
     a.set_collect(CollectPolicy::Never).unwrap();
     let after = walk(&e.dir);
 
+    let last = rec.written();
     let written: Vec<String> = rec
         .calls()
         .into_iter()
@@ -110,6 +111,10 @@ fn writes_reach_the_folder_only_through_the_trait() {
             continue;
         }
         assert!(written.contains(key), "{key} written around the folder");
+        // Nothing rewrote it around the folder afterwards.
+        if let Some(bytes) = last.get(key) {
+            assert_eq!(&after[key], bytes, "{key} rewritten around the folder");
+        }
         checked += 1;
     }
     for key in mid
@@ -188,8 +193,9 @@ fn set_collect_refuses_when_the_lease_changes_after_staging() {
     assert!(staged.is_empty(), "{staged:?}");
 }
 
-/// A follower `b` on a folder that fails every read, listing and stat once armed: its import
-/// fails with a folder error and imports nothing; disarmed, it catches up.
+/// A follower `b` on a folder that fails every read, listing and stat once armed (`is_dir`
+/// still answers, so the import gets to its scan): its import fails with the folder's own
+/// error and imports nothing; disarmed, it catches up.
 #[test]
 fn a_follower_reads_the_folder_only_through_the_trait() {
     let e = env();
@@ -202,24 +208,27 @@ fn a_follower_reads_the_folder_only_through_the_trait() {
     assert_eq!(head, a.head(fin_store::MAIN), "b followed at open");
     commit(&mut a, "t1", vec![asset("/m/t1.mov")]);
     assert_eq!(e.flush(&mut a), 1);
-    failing.arm(true);
+    failing.arm_reads(true);
     let r = e.poll(&mut b);
     let err = r
         .imports
         .iter()
         .find_map(|i| i.error.clone())
         .expect("the import failed");
-    // (`.finisher` does not show as a directory either: "is missing".)
     assert_eq!(err.code, "IO_ERROR", "{err:?}");
+    assert!(
+        err.message.contains("failing (test)"),
+        "the scan's own error: {err:?}"
+    );
     assert_eq!(b.head(fin_store::MAIN), head, "nothing imported");
-    failing.arm(false);
+    failing.arm_reads(false);
     e.poll(&mut b);
     assert_eq!(b.head(fin_store::MAIN), a.head(fin_store::MAIN));
 }
 
 /// `verify` reads the folder through the store's: a failing folder fails its folder checks.
 #[test]
-fn status_and_verify_read_through_the_trait() {
+fn verify_reads_through_the_trait() {
     let e = env();
     let failing = Arc::new(Failing::local(&e.dir));
     let mut a = create(&e, "a", with_folder(&e, failing.clone())).unwrap();
@@ -354,6 +363,18 @@ fn two_stores_share_a_project_through_memory() {
         a.ops_since(fin_store::MAIN, 0).unwrap()
     );
     assert!(b.verify().ok, "{:?}", b.verify());
+    // Status sees a conflict copy of the project file, which exists only in memory.
+    let copy =
+        fin_store::folder::FolderKey::parse("finisher.project (conflicted copy).json").unwrap();
+    use fin_store::folder::SegmentStore;
+    mem.put_once(&copy, b"{}").unwrap();
+    e.poll(&mut b);
+    let codes: Vec<_> = b.status().warnings.into_iter().map(|w| w.code).collect();
+    assert!(
+        codes.contains(&"PROJECT_FILE_CONFLICT".to_owned()),
+        "{codes:?}"
+    );
+    mem.remove(&copy).unwrap();
     let files = mem.files();
     assert!(
         files.contains_key("finisher.project.json"),
@@ -407,7 +428,7 @@ fn measure_listing_costs() {
     });
     let list = median(&mut || folder.list(&key).unwrap().entries.len());
     let raw_names = median(&mut || fs::read_dir(&dir).unwrap().count());
-    let names = median(&mut || folder.list_names(&key).unwrap().entries.len());
+    let names = median(&mut || folder.list_names(&key, false).unwrap().entries.len());
     let ids = median(&mut || {
         folder
             .list(&key)
@@ -419,7 +440,7 @@ fn measure_listing_costs() {
     });
     println!(
         "{n} files: read_dir+metadata {raw_meta:?}, list {list:?}, list with identities {ids:?}; \
-         read_dir {raw_names:?}, list_names {names:?}"
+         read_dir {raw_names:?}, list_names (names only) {names:?}"
     );
     for i in 0..n {
         let _ = fs::remove_file(dir.join(format!("f{i:05}.fseg")));

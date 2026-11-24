@@ -21,7 +21,7 @@ pub(super) fn read(folder: &dyn SegmentStore, project_id: &str, genesis_hash: &s
         if folder.validate(std::slice::from_ref(&dir)).is_err() {
             continue;
         }
-        let Ok(files) = folder.list_names(&dir) else {
+        let Ok(files) = folder.list_names(&dir, false) else {
             continue;
         };
         for f in files.entries {

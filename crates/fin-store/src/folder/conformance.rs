@@ -254,7 +254,7 @@ fn list_of_a_missing_dir_is_not_found(s: &dyn SegmentStore) {
     for dir in [seg("main"), FolderKey::devices()] {
         let e = s.list(&dir).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::NotFound, "{dir}: {e}");
-        let e = s.list_names(&dir).unwrap_err();
+        let e = s.list_names(&dir, false).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::NotFound, "{dir}: {e}");
     }
 }
@@ -263,19 +263,21 @@ fn list_of_a_missing_dir_is_not_found(s: &dyn SegmentStore) {
 fn list_of_a_file_is_an_error(s: &dyn SegmentStore) {
     let key = put(s, &FolderKey::compaction(), "m.json", b"{}");
     assert!(s.list(&key).is_err());
-    assert!(s.list_names(&key).is_err());
+    assert!(s.list_names(&key, true).is_err());
 }
 
 fn list_names_gives_names_and_types(s: &dyn SegmentStore) {
     let root = FolderKey::segments_root();
     put(s, &seg("main"), "b.fseg", b"bb");
     s.put_once(&child(&root, "loose.fseg"), b"loose").unwrap();
-    let got = s.list_names(&root).unwrap();
+    let bare = s.list_names(&root, false).unwrap();
+    assert!(bare.entries.iter().all(|n| n.what.is_none()), "{bare:?}");
+    let got = s.list_names(&root, true).unwrap();
     assert!(got.cut_short.is_none(), "{got:?}");
     let rows: Vec<(Option<FolderKey>, String, What)> = got
         .entries
         .into_iter()
-        .map(|n| (n.key, n.name, n.what.unwrap()))
+        .map(|n| (n.key, n.name, n.what.unwrap().unwrap()))
         .collect();
     assert_eq!(
         rows,
@@ -459,7 +461,20 @@ fn validate_plain_dirs_is_ok(s: &dyn SegmentStore) {
     s.validate(&dirs).unwrap();
 }
 
+/// `describe` joins the root's path and the key's segments: the store maps a scan entry's
+/// path back to its key (`key_at`).
 fn describe_names_the_key(s: &dyn SegmentStore) {
+    for key in [
+        child(&seg("main"), "a.fseg"),
+        FolderKey::project_file(),
+        FolderKey::dot(),
+    ] {
+        assert_eq!(s.key_at(&s.describe(&key)), Some(key.clone()), "{key}");
+    }
+    assert_eq!(
+        s.key_at(&s.describe(&FolderKey::root())),
+        Some(FolderKey::root())
+    );
     let key = child(&seg("main"), "a.fseg");
     assert!(
         s.describe(&key).ends_with("a.fseg"),

@@ -1,6 +1,6 @@
 //! Folders for the seam tests (`tests/folder_seam.rs`, plan Tasks 3–5): wrappers around
-//! `LocalFolder` ([`Recording`] logs every call it is given; [`Failing`] fails reads, listings
-//! and stats once armed) and [`mem_folder::MemFolder`], a second implementation. Both report the wrapped folder's root, so a store accepts them before the lease has
+//! `LocalFolder` ([`Recording`] logs every call it is given; [`Failing`] fails reads,
+//! listings and stats once armed) and [`mem_folder::MemFolder`], a second implementation. Both report the wrapped folder's root, so a store accepts them before the lease has
 //! its own seam (`OpenOptions::folder_for`).
 #![allow(dead_code)]
 
@@ -29,6 +29,8 @@ pub type Hook = Box<dyn FnMut() + Send>;
 pub struct Recording {
     pub inner: LocalFolder,
     log: Mutex<Vec<Call>>,
+    /// The bytes last written to each key through `put_once` or `publish_replacing`.
+    written: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
     before_publish: Mutex<Option<HookCell>>,
 }
 
@@ -46,8 +48,21 @@ impl Recording {
         Recording {
             inner: LocalFolder::open(root.to_path_buf()),
             log: Mutex::new(Vec::new()),
+            written: Mutex::default(),
             before_publish: Mutex::new(None),
         }
+    }
+
+    /// The bytes last written to each key through the trait.
+    pub fn written(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
+        self.written.lock().unwrap().clone()
+    }
+
+    fn wrote(&self, key: &FolderKey, bytes: &[u8]) {
+        self.written
+            .lock()
+            .unwrap()
+            .insert(key.as_str().to_owned(), bytes.to_vec());
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -88,7 +103,11 @@ impl SegmentStore for Recording {
     }
     fn put_once(&self, key: &FolderKey, bytes: &[u8]) -> io::Result<()> {
         self.note("put_once", key);
-        self.inner.put_once(key, bytes)
+        let r = self.inner.put_once(key, bytes);
+        if r.is_ok() {
+            self.wrote(key, bytes);
+        }
+        r
     }
     fn publish_replacing(
         &self,
@@ -104,7 +123,11 @@ impl SegmentStore for Recording {
             }
             before_publish()
         };
-        self.inner.publish_replacing(key, bytes, &mut check)
+        let r = self.inner.publish_replacing(key, bytes, &mut check);
+        if r.is_ok() {
+            self.wrote(key, bytes);
+        }
+        r
     }
     fn read(&self, key: &FolderKey, how: ReadHow) -> io::Result<Vec<u8>> {
         self.note("read", key);
@@ -126,9 +149,9 @@ impl SegmentStore for Recording {
         self.note("list", dir);
         self.inner.list(dir)
     }
-    fn list_names(&self, dir: &FolderKey) -> io::Result<Listing<Named>> {
+    fn list_names(&self, dir: &FolderKey, types: bool) -> io::Result<Listing<Named>> {
         self.note("list_names", dir);
-        self.inner.list_names(dir)
+        self.inner.list_names(dir, types)
     }
     fn is_dir(&self, dir: &FolderKey) -> bool {
         self.note("is_dir", dir);
@@ -182,6 +205,8 @@ impl SegmentStore for Recording {
 pub struct Failing {
     pub inner: LocalFolder,
     armed: AtomicBool,
+    /// Armed for reads, listings and stats only: `is_dir` still answers.
+    reads_only: AtomicBool,
     /// `validate` calls left before it fails; negative: never fails. Counts every call.
     validations_left: AtomicI64,
     validations: AtomicI64,
@@ -192,6 +217,7 @@ impl Failing {
         Failing {
             inner: LocalFolder::open(root.to_path_buf()),
             armed: AtomicBool::new(false),
+            reads_only: AtomicBool::new(false),
             validations_left: AtomicI64::new(-1),
             validations: AtomicI64::new(0),
         }
@@ -199,6 +225,14 @@ impl Failing {
 
     pub fn arm(&self, on: bool) {
         self.armed.store(on, Ordering::SeqCst);
+        self.reads_only.store(false, Ordering::SeqCst);
+    }
+
+    /// Arms reads, listings and stats; `is_dir` keeps answering, so a caller gets past its
+    /// "is the folder there" check to the reads themselves.
+    pub fn arm_reads(&self, on: bool) {
+        self.armed.store(on, Ordering::SeqCst);
+        self.reads_only.store(on, Ordering::SeqCst);
     }
 
     /// `validate` succeeds `n` more times, then fails until reset with a negative `n`.
@@ -260,12 +294,12 @@ impl SegmentStore for Failing {
         self.check()?;
         self.inner.list(dir)
     }
-    fn list_names(&self, dir: &FolderKey) -> io::Result<Listing<Named>> {
+    fn list_names(&self, dir: &FolderKey, types: bool) -> io::Result<Listing<Named>> {
         self.check()?;
-        self.inner.list_names(dir)
+        self.inner.list_names(dir, types)
     }
     fn is_dir(&self, dir: &FolderKey) -> bool {
-        self.check().is_ok() && self.inner.is_dir(dir)
+        (self.reads_only.load(Ordering::SeqCst) || self.check().is_ok()) && self.inner.is_dir(dir)
     }
     fn remove(&self, key: &FolderKey) -> io::Result<()> {
         self.inner.remove(key)

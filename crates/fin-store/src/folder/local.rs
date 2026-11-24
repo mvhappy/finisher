@@ -227,12 +227,12 @@ impl SegmentStore for LocalFolder {
         })
     }
 
-    /// `read_dir` and each entry's `DirEntry::file_type`.
-    fn list_names(&self, dir: &FolderKey) -> io::Result<Listing<Named>> {
+    /// `read_dir`, and each entry's `DirEntry::file_type` when `types`.
+    fn list_names(&self, dir: &FolderKey, types: bool) -> io::Result<Listing<Named>> {
         self.entries(dir, |e, key, name| Named {
             key,
             name,
-            what: e.file_type().map(what),
+            what: types.then(|| e.file_type().map(what)),
         })
     }
 

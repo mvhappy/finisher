@@ -219,7 +219,7 @@ pub(crate) struct Follow {
 /// listed; a name that is not a key is not one).
 pub(crate) fn project_file_copies(folder: &dyn crate::folder::SegmentStore) -> Vec<String> {
     folder
-        .list_names(&crate::folder::FolderKey::root())
+        .list_names(&crate::folder::FolderKey::root(), false)
         .map(|l| {
             let mut v: Vec<String> = l
                 .entries

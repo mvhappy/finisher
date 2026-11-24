@@ -104,7 +104,7 @@ pub(crate) fn list_strict(folder: &dyn SegmentStore) -> Result<Listing, StoreErr
 /// in name order; an iterator failure (met after every entry it lists) is checked after them.
 fn list_in(folder: &dyn SegmentStore, strict: bool) -> Result<(Listing, bool), StoreError> {
     let d = FolderKey::devices();
-    let listing = match folder.list_names(&d) {
+    let listing = match folder.list_names(&d, false) {
         Ok(l) => l,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let empty = Listing {

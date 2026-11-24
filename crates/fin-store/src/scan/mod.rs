@@ -257,7 +257,9 @@ impl Scanner {
                     file::entry(&mut w, folder, &it, Place::Loose);
                     continue;
                 }
-                let name = it.path.file_name().and_then(|n| n.to_str());
+                // A name that is not a key (not UTF-8: its listed name is lossy) is neither a
+                // branch nor a copy of one.
+                let name = it.key.as_ref().and_then(FolderKey::name);
                 let Some((branch, dir)) = name.filter(|b| valid_branch(b)).zip(it.key.clone())
                 else {
                     // A sync client's copy of a branch directory (`main (conflicted copy)`)

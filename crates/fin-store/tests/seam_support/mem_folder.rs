@@ -195,7 +195,7 @@ impl SegmentStore for MemFolder {
             cut_short: None,
         })
     }
-    fn list_names(&self, dir: &FolderKey) -> io::Result<Listing<Named>> {
+    fn list_names(&self, dir: &FolderKey, types: bool) -> io::Result<Listing<Named>> {
         Ok(Listing {
             entries: self
                 .children(dir)?
@@ -203,7 +203,7 @@ impl SegmentStore for MemFolder {
                 .map(|(k, n)| Named {
                     name: k.name().unwrap_or_default().to_owned(),
                     key: Some(k),
-                    what: Ok(Self::meta(&n).what),
+                    what: types.then(|| Ok(Self::meta(&n).what)),
                 })
                 .collect(),
             cut_short: None,

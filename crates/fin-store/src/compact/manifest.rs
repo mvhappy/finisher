@@ -131,7 +131,7 @@ pub(super) fn read(folder: &dyn SegmentStore, key: &FolderKey) -> Read {
 pub(super) fn list(folder: &dyn SegmentStore) -> io::Result<Vec<ManifestName>> {
     let dir = FolderKey::compaction();
     folder.validate(std::slice::from_ref(&dir))?;
-    let listed = match folder.list_names(&dir) {
+    let listed = match folder.list_names(&dir, false) {
         Ok(l) => l,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(e),
