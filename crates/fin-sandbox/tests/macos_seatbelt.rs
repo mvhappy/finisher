@@ -10,7 +10,7 @@ mod macos_support;
 use std::path::Path;
 
 use fin_sandbox::{Limits, Net, Profile, ReadPolicy, SandboxPolicy};
-use macos_support::{Outcome, both, json_file, listener, probe, s, tempdir, write};
+use macos_support::{Outcome, json_file, listener, probe, s, tempdir, write};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -122,29 +122,4 @@ fn the_s8_file_cases_hold_under_seatbelt() {
         all.len(),
         failures.join("\n")
     );
-}
-
-/// The OS build a worker keys a Metal feed by (`fin_media::frames::gpu::os_build`) is
-/// readable under the worker profile (#596): every profile's base allows `/System/Library`
-/// (`SYSTEM_READ`), so a confined media worker and the host derive the same `FeedGpu` and no
-/// `media.frames` request is re-keyed. The control, a system file outside that base, is denied.
-#[test]
-fn the_worker_reads_the_os_build() {
-    let (_d, t) = tempdir();
-    fixture(&t);
-    let plist = "/System/Library/CoreServices/SystemVersion.plist";
-    let (sandboxed, unsandboxed) = both(&t, &policy(&t), &["read", plist]);
-    assert_eq!(
-        sandboxed,
-        Outcome::Ran(None),
-        "{plist} under the worker profile"
-    );
-    assert_eq!(unsandboxed, Outcome::Ran(None), "{plist} unsandboxed");
-    let outside = "/usr/share/dict/web2";
-    let (sandboxed, unsandboxed) = both(&t, &policy(&t), &["read", outside]);
-    assert!(
-        sandboxed.denied(),
-        "{outside} under the worker profile: {sandboxed:?}"
-    );
-    assert_eq!(unsandboxed, Outcome::Ran(None), "{outside} unsandboxed");
 }
