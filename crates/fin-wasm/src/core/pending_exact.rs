@@ -17,12 +17,13 @@
 //!   frame of a held queue, which cannot move, the txs held behind the sent one are dropped
 //!   (`PENDING_FULL {what: "records"}`), so the records kept stay bounded (#586).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use fin_core::rebase::Step;
 use fin_core::record::resolve_ops;
 use fin_core::{
-    Applied, ApplyEnv, CoreError, MemIds, Op, Project, TextMeasurer, Tx, rebase_tx_env,
+    Applied, ApplyEnv, CoreError, IdAlloc, IdKind, MemIds, Op, Project, TextMeasurer, Tx,
+    rebase_tx_env,
 };
 
 use crate::core::pending::{Pending, State, full};
@@ -71,7 +72,17 @@ impl Pending {
         };
         let Some(x) = &self.exact else { return };
         let Some(base) = &x.base else { return };
-        let mut ids = MemIds::after(committed);
+        // Past every id the frame and the base hold too: a record that deleted the newest entity
+        // would otherwise hand its id out again, and replaying the head in the older frame (where
+        // it still exists) would then bind another id than the one the tail was rewritten to.
+        let mut taken: HashSet<String> = base.entity_ids().into_iter().map(str::to_owned).collect();
+        if let Some(f) = &self.frame {
+            taken.extend(f.project.entity_ids().into_iter().map(str::to_owned));
+        }
+        let mut ids = Fresh {
+            ids: MemIds::after(committed),
+            taken,
+        };
         let env = ApplyEnv::measuring(m);
         let p = rebase_tx_env(base, committed, &tx, &self.records, &mut ids, env)
             .ok()
@@ -114,6 +125,8 @@ impl Pending {
         }
         let since = self.records.iter().filter(|c| c.rev > self.frame().rev);
         let n = since.count();
+        // Moving the frame without rebasing the head's form is safe only because it leaves the
+        // head alone, held (`lapsed`), and `propose` is refused while it is `sentUnpredicted`.
         if held && n > self.window {
             let because = Some(self.entries[0].tx_id.clone());
             for t in (1..self.entries.len()).rev() {
@@ -201,5 +214,37 @@ impl Pending {
         self.set_drawn(&bindings, parts);
         self.speculative = Some(project);
         Ok(())
+    }
+}
+
+/// Ids past `committed` that none of `taken` holds (the store never reuses an id).
+pub(crate) struct Fresh {
+    pub(crate) ids: MemIds,
+    pub(crate) taken: HashSet<String>,
+}
+
+impl IdAlloc for Fresh {
+    fn next(&mut self, kind: IdKind) -> String {
+        loop {
+            let id = self.ids.next(kind);
+            if !self.taken.contains(&id) {
+                return id;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_skips_ids_an_older_frame_still_holds() {
+        let mut ids = Fresh {
+            ids: MemIds::new(),
+            taken: ["c1", "c2"].map(String::from).into(),
+        };
+        assert_eq!(ids.next(IdKind::Clip), "c3");
+        assert_eq!(ids.next(IdKind::Clip), "c4");
     }
 }
