@@ -297,33 +297,100 @@ describe("ProjectRegistry", () => {
     expect(failed.code).toBe("IO_ERROR");
   });
 
-  // #626: the root recorded is the folder the engine opened. A copy of the project (same id,
-  // another folder) swapped in after the engine opened the original, before the root is taken,
-  // fails the open (nothing registered, no root); the next open trusts the folder there now.
-  test("a project folder replaced while it opens fails the open and records no root", async () => {
-    const dir = join(tmp, "p");
+  // #626: the root recorded is the folder the engine opened. A folder replaced (or removed)
+  // after the engine opened it, before the root is taken, fails the open once the engine has
+  // closed: nothing registered, no root. A retry at once, the original back at the path, opens
+  // writable. (The lease is per folder, `.finisher/lease.json`, reached by path: the failed
+  // engine's release finds another folder's record there and leaves its own as held, which this
+  // server retakes at once and another server only once stale, as for any folder moved while open.)
+  const swapOnce = (at: string, swap: () => void) => {
+    let armed = true;
+    return async (d: string) => {
+      if (d !== at || !armed) return;
+      armed = false;
+      swap();
+    };
+  };
+  const closedProject = async (dir: string) => {
     const engine = await Engine.create(join(tmp, "sd"), dir, "Demo", "30");
-    const projectId = engine.projectId;
     await engine.close();
-    const copy = join(tmp, "copy");
-    cpSync(dir, copy, { recursive: true });
-    const copyIno = statSync(copy, { bigint: true }).ino;
-    let swaps = 0;
+    return engine.projectId;
+  };
+  const ino = (dir: string) => statSync(dir, { bigint: true }).ino;
+
+  test("a project folder replaced while it opens fails the open and records no root; a retry opens writable", async () => {
+    const [dir, copy, original] = [join(tmp, "p"), join(tmp, "copy"), join(tmp, "original")];
+    const projectId = await closedProject(dir);
+    cpSync(dir, copy, { recursive: true }); // The same project id in another folder.
+    const originalIno = ino(dir);
     const r = await registry({
-      openedForTest: async (d) => {
-        if (d !== dir || swaps++ > 0) return;
-        renameSync(dir, join(tmp, "original"));
+      openedForTest: swapOnce(dir, () => {
+        renameSync(dir, original);
         renameSync(copy, dir);
-      },
+      }),
     });
     const failed = await failure(r.open(dir));
     expect(failed).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(r.isOpen(projectId)).toBe(false);
     expect(r.engineOf(projectId)).toBeUndefined();
-    // Opened again, the folder at the path now (the copy) is the root, as the engine opened it.
+    renameSync(dir, copy);
+    renameSync(original, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
-    const root = await run(r.rootOf(projectId));
-    expect(root).toMatchObject({ real: realpathSync(dir), ino: copyIno });
+    expect(await run(r.rootOf(projectId))).toMatchObject({ real: realpathSync(dir), ino: originalIno });
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+  });
+
+  test("a project folder removed while it opens fails the open; put back, it opens writable", async () => {
+    const [dir, away] = [join(tmp, "p"), join(tmp, "away")];
+    const projectId = await closedProject(dir);
+    const r = await registry({ openedForTest: swapOnce(dir, () => renameSync(dir, away)) });
+    expect(await failure(r.open(dir))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
+    expect(r.isOpen(projectId)).toBe(false);
+    renameSync(away, dir);
+    expect((await run(r.open(dir))).projectId).toBe(projectId);
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+  });
+
+  test("create trusts a folder it made as it is after; an existing folder replaced during create fails it", async () => {
+    const r0 = await registry();
+    const made = join(tmp, "made");
+    const { projectId } = await run(r0.create(made, "Made", "30"));
+    expect(await run(r0.rootOf(projectId))).toMatchObject({ real: realpathSync(made), ino: ino(made) });
+    await Effect.runPromise(Scope.close(scope!, Exit.void));
+    scope = undefined;
+    const dir = join(tmp, "existing");
+    mkdirSync(dir);
+    const r = await registry({
+      openedForTest: swapOnce(dir, () => {
+        renameSync(dir, join(tmp, "created"));
+        mkdirSync(dir);
+      }),
+    });
+    expect(await failure(r.create(dir, "Demo", "30"))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, reason: "changed" } });
+    expect(r.knownDirs()).not.toContain(dir);
+  });
+
+  test("a moved project whose new folder is replaced while it reopens is left closed there, its streams ended", async () => {
+    const [from, to, aside] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "aside")];
+    const r = await registry({
+      openedForTest: swapOnce(to, () => {
+        renameSync(to, aside);
+        mkdirSync(to);
+      }),
+    });
+    const { projectId } = await run(r.create(from, "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+    const ops = Effect.runFork(Effect.flip(r.subscribe(projectId, "main", 1).pipe(Stream.runDrain)));
+    await new Promise((res) => setTimeout(res, 20));
+    renameSync(from, to);
+    expect(await failure(r.open(to))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir: to, projectId, reason: "changed" } });
+    expect(await Effect.runPromise(Fiber.join(ops))).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "closed" } });
+    expect(r.engineOf(projectId)).toBeUndefined();
+    expect([r.isOpen(projectId), r.dirOf(projectId)]).toEqual([true, to]);
+    rmSync(to, { recursive: true });
+    renameSync(aside, to);
+    expect((await run(r.open(to))).projectId).toBe(projectId);
+    await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
   });
 
   test("an engine that finishes opening after shutdown started is closed, not registered", async () => {

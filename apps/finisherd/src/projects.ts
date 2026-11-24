@@ -371,7 +371,7 @@ export function makeProjectRegistry(
             const { engine, root } = await openTrusted(dir, () => Engine.open(serverData, dir, { relocate, ...(expected === undefined ? {} : { expectId: expected }) }), false, openedForTest);
             // And again before `register`: a project other than the one checked is never taken on.
             if (expected !== undefined && engine.projectId !== expected) {
-              void engine.close().catch(() => undefined);
+              await engine.close().catch(() => undefined); // Closed before a retry opens the project again (#626).
               throw changed(dir, expected);
             }
             return register({ engine, root }, dir);

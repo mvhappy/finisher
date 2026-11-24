@@ -6,10 +6,11 @@
 //
 // The engine opens the folder by path and exposes no handle of it, so the root is the folder's
 // identity taken before the engine opens it and again after (#626): a folder replaced in between
-// (or gone) fails the open, its engine closed, so no root is recorded that the engine did not
-// open. A folder swapped out and back within the open (A, B, A) passes: the root is still the
-// folder at the path at both ends. A create may make the folder: one that did not exist before
-// is trusted as it is after.
+// (or gone) fails the open once its engine has closed (a retry opens after it, not beside it),
+// and no root is recorded that the engine did not open. Not covered: a folder swapped
+// out and back within the open (A, B, A) passes with A's root while the engine may hold B's
+// files (a note still goes to A, the folder at the path at both looks). A create may make the
+// folder: one that did not exist before is trusted as it is after.
 import { lstat, realpath } from "node:fs/promises";
 import { finError } from "./errors.ts";
 import { type FileIdentity, sameFile } from "./file-identity.ts";
@@ -63,9 +64,9 @@ export async function openTrusted<E extends Opened>(
     const after = await trustRoot(dir);
     if (after !== undefined && (same(before, after) || (made && before === undefined))) return { engine, root: after };
   } catch (e) {
-    void engine.close().catch(() => undefined);
+    await engine.close().catch(() => undefined);
     throw e;
   }
-  void engine.close().catch(() => undefined);
+  await engine.close().catch(() => undefined);
   throw replacedWhileOpening(dir, engine.projectId);
 }
