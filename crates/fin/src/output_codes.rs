@@ -456,6 +456,8 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "LIBRARY_ROOT_UNREADABLE",
     "CATALOG_TOO_NEW",
     "CATALOG_UNAVAILABLE",
+    // The WASM core's pending-op queue is full (arch D50, #321).
+    "PENDING_FULL",
     "CATALOG_NOT_OPEN",
     "ROOT_UNMOUNTED",
     "ROOT_VOLUME_CHANGED",
