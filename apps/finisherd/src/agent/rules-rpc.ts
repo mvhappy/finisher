@@ -164,9 +164,10 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         // A project remembered rule (#678 review): this server's by its record, any by its project.
         const project = projectId ?? ruleStore.projectOfRecord(id);
         if (project === undefined || !inReach(p, project)) return { removed: false };
-        if (!removeRemembered({ dirOf: deps.dirOf, ruleStore }, project, id)) return { removed: false };
-        audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project });
-        return { removed: true };
+        // A rules-file record's id is refused with its hint (`inRulesFile`); an unreadable file forgets the record alone.
+        const r = removeRemembered({ dirOf: deps.dirOf, ruleStore }, project, id);
+        if (r.removed || r.forgotten === true) audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project });
+        return r;
       })),
     "agent.rules.localize": (
       { projectId, dryRun, expectedHash, expectedRememberedHash }: { projectId: string; dryRun?: boolean; expectedHash?: string; expectedRememberedHash?: string },

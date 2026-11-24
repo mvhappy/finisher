@@ -149,7 +149,8 @@ export const AgentRulesAddSuccess = Schema.Struct({ rule: ListedRule });
  * `projectId`; taken out of the file with its record (`removed: false` when there is none).
  */
 export const AgentRulesRemovePayload = Schema.Struct({ id: Schema.String, projectId: Schema.optionalKey(Schema.String), challenge: ChallengeField });
-export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
+/** `forgotten`: the remembered file could not be read whole, so it was left alone and only this server's record of the rule forgotten (#678 review). */
+export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean, forgotten: Schema.optionalKey(Schema.Literal(true)) });
 
 /**
  * `agent.rules.localize` (`finisherd agent rules localize <dir|id> [--dry-run]`; #672): moves the

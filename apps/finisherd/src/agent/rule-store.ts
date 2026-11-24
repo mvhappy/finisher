@@ -99,7 +99,7 @@ const SQL = {
   provesProject: "SELECT 1 AS ok FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS NULL AND file = ?",
   provenBy: "SELECT approvalId FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS NULL AND file = 'rules'",
   projectRecords: "SELECT ruleId, effect, command FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND file = ?",
-  projectOfRecord: "SELECT projectId FROM agent_remembered WHERE layer = 'project' AND ruleId = ? AND file = 'remembered' ORDER BY projectId LIMIT 1",
+  projectOfRecord: "SELECT projectId FROM agent_remembered WHERE layer = 'project' AND ruleId = ? ORDER BY file = 'remembered' DESC, projectId LIMIT 1",
   fileOfRecord: "SELECT file FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ?",
   relocate: "UPDATE agent_remembered SET file = 'remembered' WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND file = 'rules'",
   get: `SELECT ${COLUMNS} FROM agent_rules WHERE id = ?`,
@@ -199,7 +199,7 @@ export class RuleStore {
     this.#s.relocate.run(projectId, ruleId);
   }
 
-  /** The project whose `finisher.remembered.json` a recorded remembered rule `ruleId` is in (`agent.rules.remove`, #678 review). */
+  /** The project of a recorded project rule `ruleId`, its remembered file's first (`agent.rules.remove`, #678 review). */
   projectOfRecord(ruleId: string): string | undefined {
     return (this.#s.projectOfRecord.get(ruleId) as { projectId: string } | undefined)?.projectId;
   }

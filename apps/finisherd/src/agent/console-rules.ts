@@ -125,10 +125,11 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   const projectId = project === undefined ? undefined : await projectArg(project);
   requireTty(ctx.prompt, "agent rules rm");
   const what = projectId === undefined ? `rule ${id} (a local rule, or this server's remembered rule)` : `rule ${id} of project ${projectId}`;
-  const { removed } = await withConnection(ctx, (c) =>
-    confirmed<{ removed: boolean }>(c, ctx.prompt, `This removes ${what}.`, typeName("rule id's first 8 characters", id.slice(0, 8)), "agent.rules.remove", { id, ...(projectId === undefined ? {} : { projectId }) }),
+  const { removed, forgotten } = await withConnection(ctx, (c) =>
+    confirmed<{ removed: boolean; forgotten?: boolean }>(c, ctx.prompt, `This removes ${what}.`, typeName("rule id's first 8 characters", id.slice(0, 8)), "agent.rules.remove", { id, ...(projectId === undefined ? {} : { projectId }) }),
   );
-  ctx.output.out(removed ? `Removed rule ${id}.` : `No such rule ${id}: nothing changed (a rule of finisher.remembered.json needs --project; other files are edited by hand).`);
+  if (forgotten === true) ctx.output.out(`Rule ${id} lifts nothing on this server any more; finisher.remembered.json cannot be read whole here and was left as it is (fix it to take the line out).`);
+  else ctx.output.out(removed ? `Removed rule ${id}.` : `No such rule ${id}: nothing changed (a rule of finisher.remembered.json needs --project; other files are edited by hand).`);
   return 0;
 }
 
