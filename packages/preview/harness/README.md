@@ -31,3 +31,9 @@ Stage 2 (a drawn frame) comes with 6F Task 16.
 - Run it: `pnpm --filter @finisher/preview harness client-path` (Chromium and both Electron
   shells; add `--project chromium` for one). With a `--` before the filter, pnpm hands it to
   Playwright after its own `--` and every spec runs.
+- Folders: the run's project root goes under `FIN_PREVIEW_TARGET` (else the OS temp dir); the
+  server data gets a short temp folder of its own, as its socket (`run/fin.sock`) must fit
+  `sun_path` (103 bytes on macOS). A `TMPDIR` too deep even for that fails with a hint.
+- Hosts (#593): macOS runs the Chromium and Electron rows; the open-codecs Electron row skips
+  off Linux until 6F Tasks 24–25. The checkout needs its submodules
+  (`git submodule update --init --depth 1`) for the release `fin`.

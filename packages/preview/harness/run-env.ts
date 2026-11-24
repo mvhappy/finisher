@@ -1,6 +1,7 @@
 // The run's folders and the `fin` the client-path run calls (#317), kept apart from the Playwright
 // fixtures so the unit tests can check them without a browser.
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 type Env = Record<string, string | undefined>;
@@ -11,17 +12,28 @@ export interface RunRoot {
   readonly projectRoot: string;
 }
 
+/** The longest Unix socket path in bytes, as finisherd's `maxSocketPathBytes` (`transport.ts`). */
+const maxSocketPathBytes = (platform: NodeJS.Platform): number => (platform === "linux" ? 107 : 103);
+
 /**
- * A fresh folder under `base` holding the server data and the server's only project root. The
- * paths are canonical (`realpath`), as the server canonicalises a project's folder
- * (`project-place.ts`): a temp dir behind a link (macOS `/var` → `/private/var`, a Windows 8.3
- * short TEMP) would otherwise never compare equal to what the server reports.
+ * A fresh folder under `base` holding the server's only project root, and a server data folder
+ * of its own under `shortBase` (the OS temp dir): the server's socket is
+ * `<server data>/run/fin.sock`, which must fit `sun_path`, and a deep `FIN_PREVIEW_TARGET` would
+ * not (#593: macOS allows 103 bytes). The paths are canonical (`realpath`), as the server
+ * canonicalises a project's folder (`project-place.ts`): a temp dir behind a link (macOS `/var`
+ * → `/private/var`, a Windows 8.3 short TEMP) would otherwise never compare equal to what the
+ * server reports. The caller removes `root` and `serverData`.
  */
-export function makeRunRoot(base: string): RunRoot {
+export function makeRunRoot(base: string, shortBase = tmpdir(), platform = process.platform): RunRoot {
+  const serverData = realpathSync(mkdtempSync(join(shortBase, "fin-sd-")));
+  const socket = join(serverData, "run", "fin.sock");
+  if (platform !== "win32" && Buffer.byteLength(socket) > maxSocketPathBytes(platform)) {
+    rmSync(serverData, { recursive: true, force: true });
+    throw new Error(`the server's socket ${socket} is ${Buffer.byteLength(socket)} bytes; this OS allows ${maxSocketPathBytes(platform)}: set TMPDIR to a shorter folder`);
+  }
+  chmodSync(serverData, 0o700);
   const root = realpathSync(mkdtempSync(join(base, "fin-harness-")));
-  const serverData = join(root, "server-data");
   const projectRoot = join(root, "projects");
-  mkdirSync(serverData, { mode: 0o700 });
   mkdirSync(projectRoot);
   return { root, serverData, projectRoot };
 }

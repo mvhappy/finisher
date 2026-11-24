@@ -27,7 +27,7 @@ const dist = resolve(here, "../dist");
 export interface RunningHarness {
   readonly origin: string;
   readonly serverData: string;
-  /** The server's only project root (`server.projectRoots`): beside `serverData`, removed with it. */
+  /** The server's only project root (`server.projectRoots`), in the run's folder; `serverData` is a short temp folder of its own (#593). Both go on stop. */
   readonly projectRoot: string;
   /** A one-time WebSocket ticket (`auth.ticket`) for the server of this run. */
   ticket(): Promise<string>;
@@ -63,7 +63,7 @@ async function startHarness(): Promise<Started> {
   try {
     return await launchServer(root, serverData, projectRoot);
   } catch (e) {
-    rmSync(root, { recursive: true, force: true });
+    for (const d of [root, serverData]) rmSync(d, { recursive: true, force: true });
     throw e;
   }
 }
@@ -136,7 +136,7 @@ async function launchServer(root: string, serverData: string, projectRoot: strin
       const killer = setTimeout(() => child.kill("SIGKILL"), 10_000);
       await exited;
       clearTimeout(killer);
-      rmSync(root, { recursive: true, force: true });
+      for (const d of [root, serverData]) rmSync(d, { recursive: true, force: true });
     },
   };
 }
