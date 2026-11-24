@@ -343,22 +343,27 @@ fn clock(age_days: u32) -> Arc<FixedClock> {
 /// to `{rootSha256, rootFile}` of its `1.root.json`.
 #[napi(catch_unwind)]
 pub fn build_registry_for_test(dir: String, keys_dir: String, spec_json: String) -> Result<String> {
-    let spec: Spec = serde_json::from_str(&spec_json).map_err(|e| fail("the spec", e))?;
+    // A fixture: built without syncs (#556).
+    fin_registry::without_sync(|| build(&dir, &keys_dir, &spec_json))
+}
+
+fn build(dir: &str, keys_dir: &str, spec_json: &str) -> Result<String> {
+    let spec: Spec = serde_json::from_str(spec_json).map_err(|e| fail("the spec", e))?;
     let root_key = SigningKey::generate();
     let mut b = RepoBuilder::init_with(
-        Path::new(&dir),
-        Path::new(&keys_dir),
+        Path::new(dir),
+        Path::new(keys_dir),
         std::slice::from_ref(&root_key),
         1,
         spec.max_stale_days,
         clock(spec.age_days),
     )
     .map_err(|e| fail("the registry", e))?;
-    apply(&mut b, Path::new(&keys_dir), &spec)?;
+    apply(&mut b, Path::new(keys_dir), &spec)?;
     let root = b.first_root_bytes().map_err(|e| fail("the root", e))?;
     encode(&json!({
         "rootSha256": sha256_hex(&root),
-        "rootFile": Path::new(&dir).join("metadata/1.root.json").to_string_lossy(),
+        "rootFile": Path::new(dir).join("metadata/1.root.json").to_string_lossy(),
     }))
 }
 
@@ -371,10 +376,13 @@ pub fn publish_to_registry_for_test(
     spec_json: String,
 ) -> Result<()> {
     let spec: Spec = serde_json::from_str(&spec_json).map_err(|e| fail("the spec", e))?;
-    let mut b = RepoBuilder::open(Path::new(&dir), Path::new(&keys_dir))
-        .map_err(|e| fail("the registry", e))?
-        .with_clock(clock(spec.age_days));
-    apply(&mut b, Path::new(&keys_dir), &spec)
+    // A fixture: published without syncs (#556).
+    fin_registry::without_sync(|| {
+        let mut b = RepoBuilder::open(Path::new(&dir), Path::new(&keys_dir))
+            .map_err(|e| fail("the registry", e))?
+            .with_clock(clock(spec.age_days));
+        apply(&mut b, Path::new(&keys_dir), &spec)
+    })
 }
 
 /// The tree hash of the files under `dir` (`fin_registry::package::tree_hash`), the function

@@ -11,7 +11,7 @@
 //    `<project>/.finisher/tmp/place/<random>` while hashed, then synced (fin-probe's `stage`);
 // 3. the staged copy is probed, sanitised and checked (never the workspace file again);
 // 4. it is made read-only and placed (`assetPlace`: a hard link, else a no-replace rename, else a
-//    copy, fin-store's write-once chain), the staging file gone either way;
+//    check-then-rename; Windows: `MoveFileExW` without replace; fin-store's write-once chain), the staging file gone either way;
 // 5. the placement is recorded (`asset_placements`) and the answer carries `placed`, its path
 //    relative to the project folder (`assets/…`, the path the asset records).
 //

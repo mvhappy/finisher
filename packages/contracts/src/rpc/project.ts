@@ -32,6 +32,7 @@ export const RPCS = [
    * project's tag), nothing kept, claimed or published, the write guard still checked, the
    * template gate not run; it needs only `project.read`. Errors are the commit's. A plan of a txId
    * already committed answers that commit with `deduped: true` (`tx.commit.dryRun.deduped`, #617).
+   * A committed tx with `seenRev` answers `seenThrough` too (#634; none for a plan or a retry).
    */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,

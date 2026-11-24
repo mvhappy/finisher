@@ -20,6 +20,7 @@ import { rpcHandlers as m_media$rpc } from "../media/rpc.ts";
 import { rpcHandlers as m_net$settings_rpc } from "../net/settings-rpc.ts";
 import { rpcHandlers as m_plugins$host$command_rpc } from "../plugins/host/command-rpc.ts";
 import { rpcHandlers as m_plugins$rpc } from "../plugins/rpc.ts";
+import { rpcHandlers as m_presence_rpc } from "../presence-rpc.ts";
 import { rpcHandlers as m_project_list_rpc } from "../project-list-rpc.ts";
 import { rpcHandlers as m_reviews$rpc } from "../reviews/rpc.ts";
 import { rpcHandlers as m_server_rpc } from "../server-rpc.ts";
@@ -46,6 +47,7 @@ export const HANDLER_MODULES = [
   ["net/settings-rpc.ts", m_net$settings_rpc],
   ["plugins/host/command-rpc.ts", m_plugins$host$command_rpc],
   ["plugins/rpc.ts", m_plugins$rpc],
+  ["presence-rpc.ts", m_presence_rpc],
   ["project-list-rpc.ts", m_project_list_rpc],
   ["reviews/rpc.ts", m_reviews$rpc],
   ["server-rpc.ts", m_server_rpc],

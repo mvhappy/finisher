@@ -19,7 +19,7 @@ import type { FakeScript } from "../src/agent/fake.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { CONSOLE } from "../src/principal.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 const FAKE = join(import.meta.dirname, "fixtures", "hooks", "fake-hook.mjs");
 const DIRECT = () => ({ ...sandboxStatus(), hook: { kind: "disabled" as const, reason: "profileNotReady" as const } });
@@ -119,9 +119,9 @@ async function started(b: Booted, running = true) {
 const branches = async (c: NdjsonClient, projectId: string) => ok<{ branches: Array<{ id: string; name?: string; head: number }> }>(await c.call("branch.list", { projectId, all: true })).branches;
 const head = async (c: NdjsonClient, projectId: string, branch: string) => (await branches(c, projectId)).find((b) => b.id === branch || b.name === branch)!.head;
 /** A clip on `on`, as `c`. */
-const edit = (c: NdjsonClient, projectId: string, on: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: on });
+const edit = (c: NdjsonClient, projectId: string, on: string, at = 0) => commitAtHead(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: on });
 /** `fin item trim`'s transaction (blocked before the store sees it). */
-const trim = (c: NdjsonClient, projectId: string, on: string) => commit(c, projectId, { ...tx(id(), 1, [{ op: "clip.trim", clip: "c1", sourceIn: "0", duration: "1" }]), branch: on });
+const trim = (c: NdjsonClient, projectId: string, on: string) => commitAtHead(c, projectId, { ...tx(id(), 1, [{ op: "clip.trim", clip: "c1", sourceIn: "0", duration: "1" }]), branch: on });
 const checkpoint = (c: NdjsonClient, projectId: string, branch: string, more: Record<string, unknown> = {}) => c.call("history.checkpoint", { projectId, branch, name: "c1", txId: id(), author: "x", ...more });
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 

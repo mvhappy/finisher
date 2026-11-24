@@ -19,7 +19,7 @@
 // (`/proc/self/fd`), so a parent swapped in after the walk is refused too (elsewhere, and for
 // `mkdir`, `list` and `remove`, the walk alone). Only regular files open; under `pkg`, `data`
 // and `tmp` the path's lexical containment is the rule and links are followed. Every open is
-// non-blocking: a FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
+// non-blocking: a directory, FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
 // else `PLUGIN_COMMAND_FAILED`), never waited on.
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
@@ -323,8 +323,10 @@ export class JobFiles {
       }
       fd = openSync(full, flags | NONBLOCK | (strict(handle) ? NOFOLLOW : 0), 0o600);
     } catch (e) {
-      // A FIFO with no reader opened for writing, a socket, a device with no driver.
-      if ((e as { code?: unknown }).code === "ENXIO") throw notRegular();
+      // A FIFO with no reader opened for writing, a socket, a device with no driver; a
+      // directory opened with `O_CREAT` (`write`, `readWrite`; libuv says `EISDIR` on Windows too).
+      const code = (e as { code?: unknown }).code;
+      if (code === "ENXIO" || code === "EISDIR") throw notRegular();
       throw fsError(e, w, mode === "read" ? "read" : "written");
     }
     try {

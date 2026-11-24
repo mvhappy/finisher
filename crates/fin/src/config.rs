@@ -1,6 +1,7 @@
 //! `<server-data>/fin-config.json`: the per-project default branch (`--branch` falls back to
 //! it) and the try branches `fin try` made, per project
-//! (`tries: {<projectId>: {<branchId>: <parentId>}}`). Written temp-then-rename, 0600 on unix. A file this fin cannot read is an error, never a silent
+//! (`tries: {<projectId>: {<branchId>: <parentId>}}`), and a person's read cursors (arch D41,
+//! `seen: {<projectId>: {<branchId>: {rev, generation}}}`, `crate::seen`). Written temp-then-rename, 0600 on unix. A file this fin cannot read is an error, never a silent
 //! `main`: writes would otherwise land on the wrong branch.
 
 use std::path::Path;
@@ -36,7 +37,9 @@ fn load(sd: &Path) -> Result<Value, CoreError> {
 /// The file's shape (review #25: a section or an entry of the wrong type is a broken file, not
 /// an absent one): an object whose `defaultBranch`, when present, maps project ids to branch
 /// references (non-empty strings) and whose `tries`, when present, maps project ids to
-/// `{<branchId>: <parentId>}` objects of non-empty strings. Other keys are left alone.
+/// `{<branchId>: <parentId>}` objects of non-empty strings, and whose `seen`, when present, maps
+/// project ids to `{<branchId>: {rev, generation}}` (a non-negative integer and an object).
+/// Other keys are left alone.
 fn check(doc: &Value) -> Result<(), String> {
     let root = doc.as_object().ok_or("not a JSON object")?;
     let strings = |at: &str, v: &Value| -> Result<(), String> {
@@ -59,7 +62,74 @@ fn check(doc: &Value) -> Result<(), String> {
             strings(&format!("tries.{project}"), v)?;
         }
     }
+    if let Some(s) = root.get("seen") {
+        let map = s.as_object().ok_or("seen is not an object")?;
+        for (project, v) in map {
+            let branches = v
+                .as_object()
+                .ok_or(format!("seen.{project} is not an object"))?;
+            for (branch, c) in branches {
+                if SeenCursor::of(c).is_none() {
+                    return Err(format!(
+                        "seen.{project}.{branch} is not a read cursor ({{rev, generation}})"
+                    ));
+                }
+            }
+        }
+    }
     Ok(())
+}
+
+/// A person's read cursor on one branch (arch D41, #303): the rev its reads have told it about,
+/// and the history generation that rev belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeenCursor {
+    pub rev: u64,
+    pub generation: Value,
+}
+
+impl SeenCursor {
+    fn of(v: &Value) -> Option<SeenCursor> {
+        let generation = v.get("generation").filter(|g| g.is_object())?.clone();
+        Some(SeenCursor {
+            rev: v.get("rev")?.as_u64()?,
+            generation,
+        })
+    }
+}
+
+/// The read cursor kept for `branch_id` of `project_id`.
+pub fn seen_cursor(
+    sd: &Path,
+    project_id: &str,
+    branch_id: &str,
+) -> Result<Option<SeenCursor>, CoreError> {
+    Ok(SeenCursor::of(&load(sd)?["seen"][project_id][branch_id]))
+}
+
+/// Replaces the read cursor of `branch_id` with what `f` makes of it (`None`: left as it is),
+/// in one locked update; whether it was replaced.
+pub fn update_seen(
+    sd: &Path,
+    project_id: &str,
+    branch_id: &str,
+    f: impl FnOnce(Option<SeenCursor>) -> Option<SeenCursor>,
+) -> Result<bool, CoreError> {
+    update(sd, |doc| {
+        let Some(c) = f(SeenCursor::of(&doc["seen"][project_id][branch_id])) else {
+            return false;
+        };
+        let projects = section(doc, "seen");
+        let entry = projects.entry(project_id).or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        let cursor = json!({ "rev": c.rev, "generation": c.generation });
+        entry
+            .as_object_mut()
+            .map(|m| m.insert(branch_id.to_string(), cursor));
+        true
+    })
 }
 
 fn save(sd: &Path, doc: &Value) -> Result<(), CoreError> {
@@ -384,6 +454,11 @@ mod tests {
             r#"{"tries":[]}"#,
             r#"{"tries":{"p":"br1"}}"#,
             r#"{"tries":{"p":{"br1":null}}}"#,
+            r#"{"seen":[]}"#,
+            r#"{"seen":{"p":7}}"#,
+            r#"{"seen":{"p":{"main":7}}}"#,
+            r#"{"seen":{"p":{"main":{"rev":-1,"generation":{}}}}}"#,
+            r#"{"seen":{"p":{"main":{"rev":7}}}}"#,
         ] {
             std::fs::write(dir.path().join(FILE), bad).unwrap();
             assert!(default_branch(dir.path(), "p").is_err(), "{bad}");
@@ -396,6 +471,26 @@ mod tests {
             assert!(start_try(dir.path(), "p", "br1", "main").is_err(), "{bad}");
             assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap(), bad);
         }
+    }
+
+    #[test]
+    fn seen_cursors_roundtrip_per_project_and_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let sd = dir.path();
+        let g = json!({ "incarnation": "g1", "n": 0 });
+        let at = |rev| SeenCursor {
+            rev,
+            generation: g.clone(),
+        };
+        assert_eq!(seen_cursor(sd, "p", "main").unwrap(), None);
+        assert!(update_seen(sd, "p", "main", |c| c.is_none().then(|| at(7))).unwrap());
+        assert!(update_seen(sd, "q", "br2", |_| Some(at(3))).unwrap());
+        assert!(!update_seen(sd, "p", "main", |_| None).unwrap());
+        assert_eq!(seen_cursor(sd, "p", "main").unwrap(), Some(at(7)));
+        assert_eq!(seen_cursor(sd, "q", "br2").unwrap(), Some(at(3)));
+        assert_eq!(seen_cursor(sd, "p", "br2").unwrap(), None);
+        set_default_branch(sd, "p", Some("br2")).unwrap();
+        assert_eq!(seen_cursor(sd, "p", "main").unwrap(), Some(at(7)));
     }
 
     #[test]

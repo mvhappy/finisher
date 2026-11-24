@@ -7,7 +7,7 @@ use crate::commands::{
     cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
 };
 use crate::registry::{Command, one_of, schema_of};
-use crate::registry_output::{Output, lines_of, output_of};
+use crate::registry_output::{Output, lines_of, output_of, read_output_of, read_output_with_rev};
 
 const fn cmd(
     name: &'static str,
@@ -180,7 +180,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<style::RemoveArgs>("style.remove"),
     ),
     Command {
-        output: output_of::<s::StyleLsOutput>(),
+        output: read_output_of::<s::StyleLsOutput>(),
         ..cmd(
             "style.ls",
             "style",
@@ -191,7 +191,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         )
     },
     Command {
-        output: output_of::<eval::out::EvalFrameOutput>(),
+        output: read_output_with_rev::<eval::out::EvalFrameOutput>(),
         ..cmd(
             "eval.frame",
             "eval",
@@ -202,7 +202,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         )
     },
     Command {
-        output: output_of::<eval::out::EvalAudioOutput>(),
+        output: read_output_with_rev::<eval::out::EvalAudioOutput>(),
         ..cmd(
             "eval.audio",
             "eval",
