@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { ClientContext, FinError, Node } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { CLIENT_CONTEXT_NOTE, clientContextBlock } from "../src/agent/client-context.ts";
+import { CLIENT_CONTEXT_NOTE, clientContextBlock, returnedSaid } from "../src/agent/client-context.ts";
 import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
 import { LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -342,5 +342,23 @@ describe("delivery to the provider and the node", () => {
     expect(JSON.stringify(agentEntries(dir, "events"))).not.toContain("c1zz");
     const turn = agentEntries(dir, "agent-traces").find((e) => e.kind === "agent.turn")!;
     expect(JSON.stringify(content(dir, turn.payload.messagesDelta))).toContain("c1zz");
+  });
+});
+
+describe("returnedSaid", () => {
+  test("a steer whose node cannot be read keeps its entry; the others are restored", async () => {
+    const ctx: ClientContext = { selection: [{ kind: "item", id: "c1" }] };
+    const notice = {
+      sessionId: "s1",
+      kind: "notice" as const,
+      payload: { steerReturned: { steers: [{ nodeId: "bad", text: "a + block" }, { nodeId: "good", text: "b + block" }] } },
+    };
+    const out = await returnedSaid(notice, async (_s, id) => {
+      if (id === "bad") throw new Error("blob unreadable");
+      return { kind: "userMessage", payload: { text: "b", trigger: "steer", clientContext: ctx } };
+    });
+    const steers = (out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers;
+    expect(steers[0]).toEqual({ nodeId: "bad", text: "a + block" });
+    expect(steers[1]).toEqual({ nodeId: "good", text: "b", clientContext: ctx });
   });
 });

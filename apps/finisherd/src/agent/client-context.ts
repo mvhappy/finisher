@@ -73,7 +73,9 @@ export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode)
   if (!Array.isArray(steers)) return n;
   const back = await Promise.all(
     steers.map(async (x: { nodeId?: unknown }) => {
-      const node = typeof x?.nodeId === "string" ? await stored(n.sessionId, x.nodeId) : undefined;
+      // A lookup that fails (an unreadable blob) keeps the adapter's entry: one steer never
+      // costs the notice the others.
+      const node = typeof x?.nodeId === "string" ? await stored(n.sessionId, x.nodeId).catch(() => undefined) : undefined;
       const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
       if (m?.trigger !== "steer" || m.clientContext === undefined || typeof m.text !== "string") return x;
       return { ...x, ...saidPayload(said(m.text, m.clientContext)) };
