@@ -22,14 +22,15 @@ pub struct RootIdentity {
     pub ino: BigInt,
 }
 
-fn folder_id(expect: Option<RootIdentity>) -> Result<Option<FolderId>> {
+/// A bad identity (`Err`): rejected by the task's `compute`, so the promise rejects rather than
+/// the call throwing.
+type Expect = std::result::Result<Option<FolderId>, ()>;
+
+fn folder_id(expect: Option<RootIdentity>) -> Expect {
     let Some(id) = expect else { return Ok(None) };
     let word = |b: &BigInt| match b.get_u64() {
         (false, v, true) => Ok(v),
-        _ => Err(reject(CoreError::new(
-            "INVALID_REQUEST",
-            "a root identity is two unsigned 64-bit integers",
-        ))),
+        _ => Err(()),
     };
     Ok(Some(FolderId {
         dev: word(&id.dev)?,
@@ -37,11 +38,20 @@ fn folder_id(expect: Option<RootIdentity>) -> Result<Option<FolderId>> {
     }))
 }
 
+fn checked(expect: Expect) -> Result<Option<FolderId>> {
+    expect.map_err(|()| {
+        reject(CoreError::new(
+            "INVALID_REQUEST",
+            "a root identity is two unsigned 64-bit integers",
+        ))
+    })
+}
+
 pub struct CreateBeneathTask {
     root: PathBuf,
     path: PathBuf,
     bytes: Vec<u8>,
-    expect: Option<FolderId>,
+    expect: Expect,
 }
 
 impl Task for CreateBeneathTask {
@@ -49,7 +59,8 @@ impl Task for CreateBeneathTask {
     type JsValue = ();
 
     fn compute(&mut self) -> Result<()> {
-        let (root, path, bytes, expect) = (&self.root, &self.path, &self.bytes, self.expect);
+        let (root, path, bytes) = (&self.root, &self.path, &self.bytes);
+        let expect = checked(self.expect)?;
         guarded(
             || fin_probe::create::create_beneath(root, path, bytes, expect).map_err(reject),
             || {},
@@ -71,19 +82,19 @@ pub fn create_beneath(
     path: String,
     bytes: Buffer,
     expect: Option<RootIdentity>,
-) -> Result<AsyncTask<CreateBeneathTask>> {
-    Ok(AsyncTask::new(CreateBeneathTask {
+) -> AsyncTask<CreateBeneathTask> {
+    AsyncTask::new(CreateBeneathTask {
         root: root.into(),
         path: path.into(),
         bytes: bytes.to_vec(),
-        expect: folder_id(expect)?,
-    }))
+        expect: folder_id(expect),
+    })
 }
 
 pub struct MkdirBeneathTask {
     root: PathBuf,
     path: PathBuf,
-    expect: Option<FolderId>,
+    expect: Expect,
 }
 
 impl Task for MkdirBeneathTask {
@@ -91,7 +102,8 @@ impl Task for MkdirBeneathTask {
     type JsValue = ();
 
     fn compute(&mut self) -> Result<()> {
-        let (root, path, expect) = (&self.root, &self.path, self.expect);
+        let (root, path) = (&self.root, &self.path);
+        let expect = checked(self.expect)?;
         guarded(
             || fin_probe::create::mkdir_beneath(root, path, expect).map_err(reject),
             || {},
@@ -111,10 +123,10 @@ pub fn mkdir_beneath(
     root: String,
     path: String,
     expect: Option<RootIdentity>,
-) -> Result<AsyncTask<MkdirBeneathTask>> {
-    Ok(AsyncTask::new(MkdirBeneathTask {
+) -> AsyncTask<MkdirBeneathTask> {
+    AsyncTask::new(MkdirBeneathTask {
         root: root.into(),
         path: path.into(),
-        expect: folder_id(expect)?,
-    }))
+        expect: folder_id(expect),
+    })
 }

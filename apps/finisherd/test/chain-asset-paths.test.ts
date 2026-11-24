@@ -150,6 +150,22 @@ describe("an asset path outside a principal's roots (6E Task 24)", () => {
     expect(h.seen).toEqual([]);
   });
 
+  // #620 review: inside a root by name means after `..` is resolved, not a string prefix; a
+  // drive-relative Windows path is no project path. Neither is a link's doing.
+  test("agent_path_out_by_dotdot_or_drive_is_no_link", async () => {
+    branch = "br5";
+    const h = harness(agent());
+    // `C:foo` is drive-relative on Windows only (elsewhere a file name in the project, accepted).
+    const drive = process.platform === "win32" ? ["C:foo", "C:../x"] : [];
+    for (const sent of [`${dirA}/../home/.ssh/id_rsa`, `${dirA}/keys/../../home/.ssh/id_rsa`, ...drive]) {
+      const e = failure(await h.call("tx.commit", commit(add(sent))));
+      expect(e?.code, sent).toBe("PATH_NOT_ALLOWED");
+      expect((e?.details as { reason?: string }).reason, sent).not.toBe("linkOutside");
+      expect(e?.message, sent).not.toContain("a link on the way");
+    }
+    expect(h.seen).toEqual([]);
+  });
+
   // `asset.update` (7G Task 9) is in `PATH_OPS` ahead of the op, so whichever lands second
   // needs no change here; the handlers are stubs, so the op need not exist yet.
   test("agent_commit_asset_update_outside_roots_refused", async () => {

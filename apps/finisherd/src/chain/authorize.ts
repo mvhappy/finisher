@@ -19,7 +19,7 @@
 //      (5C-2 review M2: `SCOPE_DENIED {reason: reach}`).
 // Reach to a path outside a principal's roots is granted by one catalogued library row (5D).
 // A device's roots are the server's allowed roots (5B Decision 32, `rootsOf`).
-import { isAbsolute } from "node:path";
+import { isAbsolute, normalize } from "node:path";
 import {
   baseScopes,
   escalatedScopes,
@@ -156,11 +156,13 @@ export function authorize(
 
 /**
  * Whether `shown`, the path as sent, is inside one of `roots` by name while `p`, where it leads,
- * is not (#620): a link on the way leads outside. A relative path is the project's (no `..`).
+ * is not (#620): a link on the way leads outside. A path with a `..` segment, or a Windows
+ * drive-relative one (`C:foo`), is never inside by name; another relative path is the project's.
  */
 function linkedOut(shown: string, p: string, roots: ReadonlyArray<string>): boolean {
-  if (shown === p) return false;
-  return isAbsolute(shown) ? roots.some((r) => inside(shown, r)) : !shown.split(/[\\/]/).includes("..");
+  if (shown === p || shown.split(/[\\/]/).includes("..")) return false;
+  if (isAbsolute(shown)) return roots.some((r) => inside(normalize(shown), r));
+  return !/^[A-Za-z]:/.test(shown);
 }
 
 /**
