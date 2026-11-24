@@ -11,7 +11,7 @@ import { isAgentSession } from "@finisher/contracts";
 import { Effect, Queue, Stream } from "effect";
 import { chainOf } from "./chain/chain.ts";
 import type { ConnectionRegistry, Connections } from "./connections.ts";
-import { type HandlerCtx, handlersOf } from "./handler-ctx.ts";
+import type { HandlerCtx } from "./handler-ctx.ts";
 import { PresenceHub } from "./presence.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
@@ -94,4 +94,4 @@ export function presenceHandlers({
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) =>
-  handlersOf(presenceHandlers({ guard: ctx.guard, connections: ctx.connections, every: ctx.everyConnection, projects: ctx.registry }));
+  presenceHandlers({ guard: ctx.guard, connections: ctx.connections, every: ctx.everyConnection, projects: ctx.registry });

@@ -147,6 +147,8 @@
   "plugin.remove": "UNAUTHENTICATED:unproved",
   "plugin.search": "UNAUTHENTICATED:unproved",
   "plugin.suggest": "UNAUTHENTICATED:unproved",
+  "presence.subscribe": "UNAUTHENTICATED:unproved",
+  "presence.update": "UNAUTHENTICATED:unproved",
   "project.acknowledgeRewind": "UNAUTHENTICATED:unproved",
   "project.acknowledgeSalvage": "UNAUTHENTICATED:unproved",
   "project.close": "UNAUTHENTICATED:unproved",

@@ -227,7 +227,8 @@ describe("nothing stored", () => {
     // The hub and its handlers touch no file, store, audit or journal.
     for (const f of ["../src/presence.ts", "../src/presence-rpc.ts"]) {
       const src = readFileSync(new URL(f, import.meta.url), "utf8");
-      const imports = [...src.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]);
+      // Type-only imports load nothing at run time.
+      const imports = [...src.matchAll(/^import (?!type ).* from "([^"]+)";$/gm)].map((m) => m[1]);
       for (const i of imports) expect(i, f).toMatch(/^(node:crypto|@finisher\/contracts|effect|\.\/chain\/chain\.ts|\.\/connections\.ts|\.\/presence\.ts)$/);
     }
     await s.stop();
