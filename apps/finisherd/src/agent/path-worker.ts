@@ -5,11 +5,16 @@
 // - **One job at a time**, in order, on a monotonic clock, under two bounds (#576). Its **run**
 //   (`GUARD_DEADLINE_MS`) counts from when it is sent to the worker, so a burst of parallel checks
 //   (Claude Code runs Read/Glob/Grep side by side) is not denied for its wait behind healthy ones.
-//   Its **wait in the queue** (`QUEUE_MS`) counts from the later of when it was asked and when the
-//   worker became ready; while it waits for a worker to load (the first or a replacement) the start
-//   bound (`START_MS`) holds instead. A job past either bound is denied, and a reply that arrives
-//   past the run's is refused, whatever the timer has done. `permissions.ts` prewarms the worker
-//   when it is built and `sandbox.ts` when a session with a CLI home opens (`prewarm`).
+//   Its **wait in the queue** (`QUEUE_MS`) counts from when it was asked, fixed: a replacement
+//   worker never restarts it, so a slow but alive home (each job cut at its run bound, its worker
+//   replaced) cannot stretch a burst's tail (#576 review). Only on a cold start (no worker has been
+//   ready yet) does the start bound (`START_MS`) hold while the job waits for the load, and its
+//   queue bound then counts from the later of its ask and the ready. A job past either bound is
+//   denied, and a reply that arrives past the run's is refused, whatever the timer has done.
+//   `permissions.ts` prewarms the worker when it is built and `sandbox.ts` when a session with a
+//   CLI home opens (`prewarm`).
+// - **The queue holds at most `QUEUE_MAX` jobs**: a job asked when it is full is denied at once. A
+//   job whose caller gives up (its `signal`: a decision interrupted with its turn) leaves the queue.
 // - **Fail closed at either bound**: the job is answered `DENIED` (the guard's `unresolvable`, the
 //   write outside). One that was running marks its worker stuck: it is told to `terminate()` (not
 //   awaited: a thread in a syscall that never returns cannot stop) and a fresh one loads at once.
@@ -24,7 +29,8 @@
 //   which then ends the process by `SIGKILL` instead of hanging.
 // - **A cold start can wait** up to `START_MS` (10 s) for a decision: the price of answering one
 //   that arrives while the worker loads rather than denying it; the prewarms make it rare. A burst
-//   can wait up to `QUEUE_MS` (10 s) behind the jobs ahead: the price of answering it, not denying.
+//   can wait up to `QUEUE_MS` (10 s) behind the jobs ahead, then run up to `GUARD_DEADLINE_MS`:
+//   the price of answering it, not denying.
 // - **What crosses** (`path-job.ts`): the request's paths only, never its content; each thread gets
 //   an empty environment (`env: {}`): the job reads none.
 // - **In-process**: a job on a test's virtual file system (a `PathEnv` object, which cannot be
@@ -49,6 +55,8 @@ export const GUARD_DEADLINE_MS = 1000;
  * at `STUCK_MAX` stuck workers every waiting job is denied at once.
  */
 export const QUEUE_MS = 10_000;
+/** The most jobs waiting in the queue; one more is denied at once (the observe hooks queue's figure, spec agent §9). */
+export const QUEUE_MAX = 256;
 /** How long a worker may take to load (ms); a job waiting for the load is bounded by it instead of its deadline. */
 export const START_MS = 10_000;
 /** The stuck workers (past their deadline, not yet exited) at which every job is denied at once. */
@@ -64,6 +72,8 @@ export interface PathWorkerOptions {
   readonly deadlineMs?: number;
   /** How long a job may wait in the queue (`QUEUE_MS`). */
   readonly queueMs?: number;
+  /** The most jobs waiting in the queue (`QUEUE_MAX`). */
+  readonly queueMax?: number;
   /** How long a worker may take to load before it counts as stuck (`START_MS`). */
   readonly startMs?: number;
   readonly stuckMax?: number;
@@ -101,6 +111,7 @@ export class PathWorker {
   readonly #workerData: unknown;
   readonly #deadlineMs: number;
   readonly #queueMs: number;
+  readonly #queueMax: number;
   readonly #startMs: number;
   readonly #stuckMax: number;
   readonly #now: () => number;
@@ -110,12 +121,15 @@ export class PathWorker {
   readonly #stuck = new Set<Worker>();
   #next = 1;
   #reported = false;
+  /** A worker has been ready: no later load extends a queued job's bound (module docs). */
+  #warm = false;
 
   constructor(o: PathWorkerOptions = {}) {
     this.#entry = o.entry ?? ENTRY;
     this.#workerData = o.workerData;
     this.#deadlineMs = o.deadlineMs ?? GUARD_DEADLINE_MS;
     this.#queueMs = o.queueMs ?? QUEUE_MS;
+    this.#queueMax = o.queueMax ?? QUEUE_MAX;
     this.#startMs = o.startMs ?? START_MS;
     this.#stuckMax = o.stuckMax ?? STUCK_MAX;
     this.#now = o.now ?? (() => performance.now());
@@ -136,16 +150,29 @@ export class PathWorker {
     }
   }
 
-  /** Answers `job`: in the worker, or in-process on a test's `PathEnv` (module docs). Never rejects. */
-  run(job: PathJob, platform?: NodeJS.Platform | PathEnv): Promise<PathAnswer> {
+  /**
+   * Answers `job`: in the worker, or in-process on a test's `PathEnv` (module docs). Never rejects.
+   * Denied at once when the queue is full; a `signal` aborted while it waits takes it out (denied).
+   */
+  run(job: PathJob, platform?: NodeJS.Platform | PathEnv, signal?: AbortSignal): Promise<PathAnswer> {
     if (typeof platform === "object") return Promise.resolve(runPathJob(job, platform));
+    if (signal?.aborted === true || this.#queue.length >= this.#queueMax) return Promise.resolve(DENIED);
     return new Promise((resolve) => {
       const asked = this.#now();
       const a: Asked = { job, resolve, asked, deadline: asked + this.#queueMs, loading: false, done: false };
       this.#arm(a);
       this.#queue.push(a);
+      signal?.addEventListener("abort", () => this.#withdraw(a), { once: true });
       this.#pump();
     });
+  }
+
+  /** `a`'s caller gave up: still waiting, it leaves the queue (denied); sent, it runs out. */
+  #withdraw(a: Asked): void {
+    const i = this.#queue.indexOf(a);
+    if (i < 0) return;
+    this.#queue.splice(i, 1);
+    this.#answer(a, DENIED);
   }
 
   /** (Re)starts `a`'s timer at its deadline. */
@@ -154,7 +181,7 @@ export class PathWorker {
     a.timer = setTimeout(() => this.#late(a), Math.max(0, a.deadline - this.#now()));
   }
 
-  /** The queued jobs wait for `t` to load: the start bound holds for them (module docs). */
+  /** The queued jobs wait for `t` to load: on a cold start the start bound holds for them; else their queue bound stands (module docs). */
   #loading(t: Thread): void {
     // A job already past its own deadline is denied, never revived by a replacement's start.
     const now = this.#now();
@@ -162,6 +189,7 @@ export class PathWorker {
       this.#queue.splice(this.#queue.indexOf(a), 1);
       this.#answer(a, DENIED);
     }
+    if (this.#warm) return;
     for (const a of this.#queue) {
       if (a.loading) continue;
       a.loading = true;
@@ -170,7 +198,7 @@ export class PathWorker {
     }
   }
 
-  /** `t` is ready: each job that waited for it gets its queue bound, from the later of its ask and now. */
+  /** The first worker is ready: each job that waited for it gets its queue bound, from the later of its ask and now. */
   #loaded(): void {
     const now = this.#now();
     for (const a of this.#queue) {
@@ -224,6 +252,7 @@ export class PathWorker {
         if (this.#now() > t.spawned + this.#startMs) return this.#abandon(t, false);
         t.ready = true;
         clearTimeout(startTimer);
+        this.#warm = true;
         settle(true);
         this.#loaded();
         return this.#pump();
