@@ -188,58 +188,6 @@ export * from "./media.ts";
 
 /** The RPCs still defined here, until each feature moves to `rpc/<feature>.ts` (#230 Task 4). */
 export const INLINE_RPCS = [
-  Rpc.make("project.create", { payload: ProjectCreatePayload, success: ProjectRefSuccess, error: FinError }),
-  Rpc.make("project.open", { payload: ProjectOpenPayload, success: ProjectRefSuccess, error: FinError }),
-  Rpc.make("project.list", { payload: ProjectListPayload, success: ProjectListSuccess, error: FinError }),
-  /** Review #11: closes the engine now (flushed, lease released); `false` when it was not open. The next call reopens it. */
-  Rpc.make("project.close", { payload: ProjectIdPayload, success: Schema.Struct({ closed: Schema.Boolean }), error: FinError }),
-  Rpc.make("asset.probe", {
-    payload: AssetProbePayload,
-    success: AssetProbeSuccess,
-    error: FinError,
-  }),
-  /**
-   * 6D Decision 27: an `asset.add` of kind `lottieTemplate` commits only with a passing
-   * `media.templateCheck` verdict of the staged bytes' BLAKE3 (6D Decision 29: the gate probes the
-   * op's file; kept from `asset.probe`, else checked now in a throwaway worker while the call
-   * waits, every template of the commit within one `serverWaitMs.svgCheck`, which `fin` holds such
-   * a commit for, plus its slack): a failed check is `TEMPLATE_INVALID {asset,
-   * fingerprint, reason: crashed|hung|memory|loadFailed|slots|renderFailed}` (exit 3), one that
-   * cannot run `TEMPLATE_UNCHECKED {asset, fingerprint, reason}` (exit 5, retryable), a file that is
-   * not the template the op names `ASSET_CHANGED`; nothing commits. Records arriving by sync or
-   * import are not gated. `dryRun: true` (spec 4 §4.9.7 question 10; `server.hello` announces
-   * `tx.commit.dryRun`): the `CommittedTx` the commit would make (its minted bindings under the
-   * project's tag), nothing kept, claimed or published, the write guard still checked, the
-   * template gate not run; it needs only `project.read`. Errors are the commit's. A plan of a txId
-   * already committed answers that commit with `deduped: true` (`tx.commit.dryRun.deduped`, #617).
-   */
-  Rpc.make("tx.commit", {
-    payload: TxCommitPayload,
-    success: TxCommitSuccess,
-    error: FinError,
-  }),
-  Rpc.make("snapshot.get", {
-    payload: SnapshotGetPayload,
-    success: SnapshotGetSuccess,
-    error: FinError,
-  }),
-  Rpc.make("ops.subscribe", {
-    payload: OpsSubscribePayload,
-    success: CommittedTxSchema,
-    error: FinError,
-    stream: true,
-  }),
-  /** Arch D50 (#320): `ops.subscribe`'s stream as entity-level patches (changed values), for a client that does not replay ops. */
-  Rpc.make("patches.subscribe", { payload: OpsSubscribePayload, success: PatchRecordSchema, error: FinError, stream: true }),
-  Rpc.make("project.status", { payload: ProjectIdPayload, success: ProjectStatusSchema, error: FinError }),
-  Rpc.make("project.takeover", { payload: ProjectTakeoverPayload, success: ProjectStatusSchema, error: FinError }),
-  /** fin-store's `VerifyReport`: `{ ok, checks: [{ name, ok, details }] }`. */
-  Rpc.make("project.verify", { payload: ProjectIdPayload, success: VerifyReportSchema, error: FinError }),
-  Rpc.make("project.rebuild", { payload: ProjectIdPayload, success: RebuildReportSchema, error: FinError }),
-  /** fin-store's `CompactReport` (a forced run). */
-  Rpc.make("project.compact", { payload: ProjectIdPayload, success: CompactReportSchema, error: FinError }),
-  /** fin-store's `RecoverReport`: the groups found, the branches made, every record written. A long call. */
-  Rpc.make("project.recover", { payload: ProjectRecoverPayload, success: RecoverReportSuccess, error: FinError }),
   /** Plan 4B Task 18: branches and history. Every committed record reaches its branch's subscribers. */
   Rpc.make("branch.create", { payload: BranchCreatePayload, success: BranchCreateSuccess, error: FinError }),
   Rpc.make("branch.list", { payload: BranchListPayload, success: BranchListSuccess, error: FinError }),
@@ -252,26 +200,6 @@ export const INLINE_RPCS = [
   Rpc.make("history.revert", { payload: HistoryRevertPayload, success: HistoryResultSuccess, error: FinError }),
   Rpc.make("history.log", { payload: HistoryLogPayload, success: HistoryLogSuccess, error: FinError }),
   ...BRANCH_SEEN_RPCS, // arch D41: read cursors (`branch-seen.ts`)
-  Rpc.make("project.acknowledgeRewind", {
-    payload: ProjectAcknowledgeRewindPayload,
-    success: AcknowledgeSuccess,
-    error: FinError,
-  }),
-  Rpc.make("project.acknowledgeSalvage", {
-    payload: ProjectAcknowledgeSalvagePayload,
-    success: AcknowledgeSuccess,
-    error: FinError,
-  }),
-  /** Plan 4A Decision 4: status and history events on their own stream, not `ops.subscribe`. */
-  Rpc.make("project.events", { payload: ProjectIdPayload, success: ProjectEventSchema, error: FinError, stream: true }),
-  Rpc.make("tx.get", { payload: TxGetPayload, success: TxGetSuccess, error: FinError }),
-  /** Plan 4C Task 22: evaluation and fonts. Edits keep going through `tx.commit`. */
-  Rpc.make("eval.frame", { payload: EvalFramePayload, success: FramePlanSchema, error: FinError }),
-  Rpc.make("eval.audio", { payload: EvalAudioPayload, success: AudioPlanSchema, error: FinError }),
-  Rpc.make("fonts.catalog", { payload: Schema.Struct({}), success: FontCatalogSchema, error: FinError }),
-  Rpc.make("fonts.status", { payload: Schema.Struct({}), success: FontStatusSchema, error: FinError }),
-  Rpc.make("fonts.fetch", { payload: FontsFetchPayload, success: FontStatusSchema, error: FinError }),
-  Rpc.make("fonts.plan", { payload: FontsPlanPayload, success: FontsPlanSchema, error: FinError }),
   // 5C-2: the job engine (spec §6.7). Others' jobs and jobs out of reach are `JOB_NOT_FOUND`.
   Rpc.make("jobs.submit", { payload: JobsSubmitPayload, success: JobViewSchema, error: FinError }),
   Rpc.make("jobs.get", { payload: JobIdPayload, success: JobViewSchema, error: FinError }),

@@ -9,7 +9,7 @@ const FIXTURE = new URL("./rpc-pin.json", import.meta.url);
 const PREFIXES = ["project", "snapshot", "tx", "ops", "patches", "asset", "fonts", "eval"];
 
 const show = (v: unknown): unknown =>
-  typeof v === "function" ? `fn:${v.toString()}` : Array.isArray(v) ? v.map(show) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, show(x)])) : v;
+  typeof v === "function" ? `fn:${v.toString()}`.replace(/__vite_ssr_import_\d+__/g, "__vite_ssr_import__") : Array.isArray(v) ? v.map(show) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, show(x)])) : v;
 
 const snapshot = (tags: ReadonlyArray<string>) => {
   const sorted = [...tags].sort();
@@ -26,7 +26,8 @@ const pin = (): ReturnType<typeof snapshot> => {
     const tags = INLINE_RPCS.map((r) => r._tag as string).filter((t) => PREFIXES.includes(t.split(".")[0]!));
     writeFileSync(FIXTURE, `${JSON.stringify(snapshot(tags), null, 2)}\n`);
   }
-  return JSON.parse(readFileSync(FIXTURE, "utf8")) as ReturnType<typeof snapshot>;
+  // Vite numbers a module's imports by position: the alias, not the code, differs after a move.
+  return JSON.parse(readFileSync(FIXTURE, "utf8").replace(/__vite_ssr_import_\d+__/g, "__vite_ssr_import__")) as ReturnType<typeof snapshot>;
 };
 
 test("moved_tags_rules_and_streams_pin", () => {

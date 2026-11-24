@@ -58,30 +58,6 @@ const REVIEW: ReadonlyArray<ResolverName> = ["review"];
  * and the writers with `WRITE_RPCS`.
  */
 export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
-  "project.create": { scopes: ["project.create"], resolve: ["createDir"], allProjects: (p) => p.dir === undefined }, // #318: no folder named, so any project's
-  "project.list": { scopes: ["project.read"] }, // arch D50 (#318): the handler filters by reach
-  // Attaching to a project already open here only reads it; loading one may take its lease.
-  "project.open": {
-    scopes: ["project.read"],
-    resolve: ["openDir"],
-    escalate: (p, facts) => [...(facts.attached === true ? [] : (["project.write"] as const)), ...(p.relocate === true ? (["project.confirm"] as const) : [])],
-  },
-  // Protocol 2: the probe is for `projectId`; an agent or MCP principal probes only inside its folder.
-  "asset.probe": { branchDefault: "main", scopes: ["project.write"], resolve: ["project", "branch", "probePath"] },
-  // txPaths: its `PATH_OPS` files reached as a probe's path (audit CTRL-9, 6E Task 24). A dry run
-  // (spec 4 §4.9.7 question 10) reads only, but stays a write for the policy stage and the guard.
-  "tx.commit": { scopes: ["project.read"], resolve: [...BRANCH, "txPaths"], writes: ["tx.branch"], escalate: (p) => (isDryRunCommit(p) ? [] : ["project.write"]) },
-  "snapshot.get": { scopes: ["project.read"], resolve: BRANCH },
-  "ops.subscribe": { scopes: ["project.read"], resolve: BRANCH }, "patches.subscribe": { scopes: ["project.read"], resolve: BRANCH }, // #320: the same reads as patches
-  "project.status": { scopes: ["project.read"], resolve: PROJECT },
-  // Ends every client's streams of the project (they reconnect, which reopens it).
-  "project.close": { scopes: ["project.admin"], resolve: PROJECT },
-  "project.takeover": { scopes: ["project.admin"], resolve: PROJECT, escalate: (p) => (p.confirm ? ["project.confirm"] : []) },
-  "project.verify": { scopes: ["project.read"], resolve: PROJECT },
-  "project.rebuild": { scopes: ["project.admin"], resolve: PROJECT },
-  "project.compact": { scopes: ["project.admin"], resolve: PROJECT },
-  // Recovery makes new branches and may re-apply a `branchSet` to a live one: the guard limits it.
-  "project.recover": { scopes: ["project.admin"], resolve: ["project", "importDir"], writes: [], author: "author" },
   // A new branch is the writer's own; its parent is only read.
   "branch.create": { scopes: ["project.write"], resolve: BRANCH, writes: [], author: "author" },
   "branch.list": { scopes: ["project.read"], resolve: PROJECT },
@@ -92,19 +68,8 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "history.merge": { scopes: ["project.write"], resolve: BRANCH, writes: ["into"] },
   "history.cherryPick": { scopes: ["project.write"], resolve: BRANCH, writes: ["into"] },
   "history.revert": { scopes: ["project.write"], resolve: BRANCH, writes: ["branch"] },
-  // Clears a branch's rewind warning: a branch-limited principal only on its own branches.
-  "project.acknowledgeRewind": { scopes: ["project.write"], resolve: BRANCH, targets: ["branch"] },
-  "project.acknowledgeSalvage": { scopes: ["project.write"], resolve: PROJECT },
-  "project.events": { scopes: ["project.read"], resolve: PROJECT },
-  "tx.get": { scopes: ["project.read"], resolve: PROJECT },
   "history.log": { scopes: ["project.read"], resolve: BRANCH },
   "branch.seen": { scopes: ["project.read"], resolve: BRANCH }, "branch.seen.ack": { scopes: ["project.read"], resolve: BRANCH }, // arch D41 (#303)
-  "eval.frame": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
-  "eval.audio": { branchDefault: "main", scopes: ["project.read"], resolve: BRANCH },
-  "fonts.catalog": { scopes: ["server.read"] },
-  "fonts.status": { scopes: ["server.read"] },
-  "fonts.fetch": { scopes: ["fonts.fetch"], resolve: PROJECT },
-  "fonts.plan": { scopes: ["project.read"], resolve: BRANCH },
   // The job engine (5C-2, spec §6.7). None writes through the store's guard (no `writes`); none of
   // the job scopes is human-only, but a kind's own scopes join `jobs.submit` and may be (then the
   // confirmation applies by default). Ownership and reach are the handler's (`jobs/access.ts`).
