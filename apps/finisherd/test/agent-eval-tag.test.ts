@@ -171,6 +171,8 @@ describe("the eval tag", () => {
       { ...TAG, runId: "r".repeat(65) },
       { ...TAG, variant: "v".repeat(257) },
       { ...TAG, variant: "local:a\tb" },
+      // DEL, a C1 control, a zero-width space, a bidi override and an isolate.
+      ...["\u007f", "\u0085", "\u200b", "\u202e", "\u2066"].map((c) => ({ ...TAG, variant: `local:a${c}b` })),
       { runId: TAG.runId, taskId: TAG.taskId },
     ]) {
       expect(code(await start(owner, projectId, { prompt: BRIEF, eval: bad })), JSON.stringify(bad)).toBe("INVALID_REQUEST");
@@ -230,6 +232,25 @@ describe("eval sessions never feed training (Decision 12)", () => {
     await until(() => phase("events", child.id), "the child's agent.session");
     expect(phase("events", root.session.id)?.payload).toMatchObject({ trigger: "eval" });
     expect(phase("events", child.id)?.payload).toMatchObject({ trigger: "subagent", parent: root.session.id });
+    const traced = JSON.stringify(agentEntries(sd, "agent-traces"));
+    for (const id of [root.session.id, child.id]) expect(traced).not.toContain(id);
+  });
+  test("eval_child_inherits_tag: a child of an eval root whose stored tag is corrupt is an eval session too, untagged; nothing reaches agent-traces", async () => {
+    const { owner, projectId } = await setUp({ scripts: [WORKING], privacy: { diagnostics: "on", training: "on" } });
+    const root = await running(owner, projectId, { eval: TAG });
+    const db = new DatabaseSync(join(server.serverData, "control.db"));
+    db.prepare("UPDATE sessions SET eval = ? WHERE id = ?").run("{not json", root.session.id);
+    db.close();
+    expect(store().get(root.session.id)).toMatchObject({ trigger: "eval" });
+    expect(store().get(root.session.id)!.eval).toBeUndefined();
+    const child = ok<{ session: Session }>(await start(root.client, projectId, { role: "fixer", prompt: "a child's brief" })).session;
+    expect(store().get(child.id)).toMatchObject({ parent: root.session.id, trigger: "eval" });
+    expect(store().get(child.id)!.eval).toBeUndefined();
+    const plain = await running(owner, projectId);
+    const sd = server.serverData;
+    const phase = (sub: "events" | "agent-traces", sessionId: string) => agentEntries(sd, sub).find((e) => e.kind === "agent.session" && e.payload.sessionId === sessionId);
+    await until(() => phase("agent-traces", plain.session.id), "the plain session's trace entry");
+    await until(() => phase("events", child.id), "the child's agent.session");
     const traced = JSON.stringify(agentEntries(sd, "agent-traces"));
     for (const id of [root.session.id, child.id]) expect(traced).not.toContain(id);
   });

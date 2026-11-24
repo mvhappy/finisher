@@ -57,14 +57,14 @@ export type BudgetState = typeof BudgetState.Type;
 
 /**
  * An eval session's tag (plan 7H Decision 12; `console`/`local` set it): three bounded tokens
- * without whitespace or control characters, not identifiers only. `runId` and `taskId` are
+ * without whitespace, control (C0, DEL, C1), zero-width or bidi characters, not identifiers only. `runId` and `taskId` are
  * `packages/eval`'s ids; `variant` is `<harness>:<model>[+fin=<hash>]`, whose model is any id
  * the planner takes (a local model's: up to 200 characters, not only ASCII), so ≤ 256.
  */
 export const EvalTag = Schema.Struct({
   runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)),
   taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)),
-  variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][^\s\u0000-\u001f]{0,255}$/)),
+  variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][^\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]{0,255}$/)),
 });
 export type EvalTag = typeof EvalTag.Type;
 
