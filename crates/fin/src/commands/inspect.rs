@@ -157,7 +157,7 @@ pub fn tracks(backend: &dyn Backend, g: &Globals, a: &TrackLsArgs) -> Result<Val
     let read = snapshot(backend, g)?;
     let p = &read.1.project;
     let mut rows = Vec::new();
-    for tl in timelines(&p, g)? {
+    for tl in timelines(p, g)? {
         for (index, t) in tl.tracks.iter().enumerate() {
             let kind = match t.kind {
                 TrackKind::Video => "video",
@@ -166,7 +166,7 @@ pub fn tracks(backend: &dyn Backend, g: &Globals, a: &TrackLsArgs) -> Result<Val
             };
             rows.push(json!({
                 "id": t.id, "name": t.name, "kind": kind, "timeline": tl.id, "index": index,
-                "items": t.items.len(), "end": addr::track_end(&p, &t.id)?,
+                "items": t.items.len(), "end": addr::track_end(p, &t.id)?,
                 "mute": t.mute, "solo": t.solo, "lock": t.lock, "gain": t.gain,
             }));
         }
@@ -242,7 +242,7 @@ pub fn bins(backend: &dyn Backend, g: &Globals, a: &BinLsArgs) -> Result<Value, 
         names.reverse();
         names.join("/")
     };
-    let rows: Vec<Value> = tree_order(&p)
+    let rows: Vec<Value> = tree_order(p)
         .into_iter()
         .map(|(id, depth)| {
             let b = &p.bins[&id];
@@ -263,9 +263,9 @@ pub fn bins(backend: &dyn Backend, g: &Globals, a: &BinLsArgs) -> Result<Value, 
 pub fn effects(backend: &dyn Backend, g: &Globals, a: &EffectLsArgs) -> Result<Value, CoreError> {
     let read = snapshot(backend, g)?;
     let p = &read.1.project;
-    let only = a.item.as_deref().map(|i| addr::item(&p, i)).transpose()?;
+    let only = a.item.as_deref().map(|i| addr::item(p, i)).transpose()?;
     let mut rows = Vec::new();
-    for tl in timelines(&p, g)? {
+    for tl in timelines(p, g)? {
         for t in &tl.tracks {
             for it in &t.items {
                 if only.is_some_and(|(_, _, o)| o.id != it.id) {
