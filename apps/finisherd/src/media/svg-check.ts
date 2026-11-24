@@ -291,7 +291,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       const named = faces.map((f) => ({ sha256: f.sha256, face: f.face }));
       const params = { fingerprint, blake3, ...(named.length === 0 ? {} : { faces: named }) };
       const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params, maxAttempts: 1 });
-      const end = yield* waitEnd(engine, job.id, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(key) });
+      const end = yield* waitEnd(engine, job, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(key) });
       if ("job" in end) return end.job;
       backOff(fingerprint, faces.length === 0 ? undefined : faces);
       return yield* Effect.fail(unchecked(fingerprint, end.stalled === "cancelled" ? "cancelled" : "timeout"));

@@ -438,7 +438,7 @@ describe("verdicts by faces", () => {
     };
     // Looks' checks run one at a time (#568): a queue as wide as the looks stands for the other
     // holder of the font's bytes (a paused job's detached hold, #569, or a probe's check).
-    const wide: LookCheckQueue = { offer: (task) => task(), detach: () => false, size: 0, detached: 0 };
+    const wide: LookCheckQueue = { offer: (task) => task(), detach: () => false, holds: () => false, size: 0, detached: 0 };
     const checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => engine, looks: wide });
     await checks.ensure(fp1, p1);
     await checks.ensure(fp2, p2);

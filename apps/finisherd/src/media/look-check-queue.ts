@@ -20,8 +20,10 @@ export interface LookCheckQueue {
    * runs. A task's failure is its own: the next one runs all the same.
    */
   offer<A>(task: () => Promise<A>): Promise<A> | undefined;
-  /** Runs `hold` now, outside the FIFO, counted until it settles; `false` (nothing runs) past `detachedMax`. */
-  detach(hold: () => Promise<unknown>): boolean;
+  /** Runs `hold` of job `job` now, outside the FIFO, counted until it settles; `false` (nothing runs) past `detachedMax`. */
+  detach(job: string, hold: () => Promise<unknown>): boolean;
+  /** Whether a detached hold of job `job` is running (a look joining that job stops at once). */
+  holds(job: string): boolean;
   /** Tasks waiting or running. */
   readonly size: number;
   /** Detached holds running. */
@@ -31,6 +33,8 @@ export interface LookCheckQueue {
 export function makeLookCheckQueue(max: number = LOOK_CHECKS_QUEUED, detachedMax: number = LOOK_DETACHED_HOLDS): LookCheckQueue {
   let tail: Promise<unknown> = Promise.resolve();
   let size = 0;
+  /** Detached holds running, per job. */
+  const held = new Map<string, number>();
   let detached = 0;
   return {
     offer: <A>(task: () => Promise<A>): Promise<A> | undefined => {
@@ -42,17 +46,22 @@ export function makeLookCheckQueue(max: number = LOOK_CHECKS_QUEUED, detachedMax
       tail = p.catch(() => undefined);
       return p;
     },
-    detach: (hold) => {
+    detach: (job, hold) => {
       if (detached >= detachedMax) return false;
       detached += 1;
+      held.set(job, (held.get(job) ?? 0) + 1);
       void Promise.resolve()
         .then(hold)
         .catch(() => undefined)
         .finally(() => {
           detached -= 1;
+          const left = (held.get(job) ?? 1) - 1;
+          if (left > 0) held.set(job, left);
+          else held.delete(job);
         });
       return true;
     },
+    holds: (job) => held.has(job),
     get size() {
       return size;
     },

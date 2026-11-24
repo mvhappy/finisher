@@ -1,7 +1,10 @@
 // A fake job engine for the media checks' look tests (#568, #569): each submit is a job the test
 // ends by hand (`pass`, `fail`), joined by an equal submit while it is live (the kinds' dedupe by
-// BLAKE3 and faces), and a job's state is the test's (`queued` until `run`, `pause`, `resume`);
-// `get` and `cancel` as the engine's (a cancel ends a queued or paused job `cancelled`).
+// BLAKE3 and faces), and a job's state is the test's (`queued`, `running`, `paused`, set by hand);
+// `pausedAll` is the engine's `pause {all}` (jobs stay `queued`). `get`, `cancel` and `failQueued`
+// as the engine's (`jobs/control.ts`): a cancel ends a queued or paused job `cancelled` and kills a
+// running one; `failQueued` fails a queued or paused job and leaves a started or ended one alone.
+// `staleGet`: `get` answers `queued` whatever the job's state (a dispatch just after the read).
 import type { JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../../src/errors.ts";
@@ -19,7 +22,8 @@ export interface FakeJob {
 /** `staged`: whether a job's input is still held (else a pass ends it `JOB_INPUT_INVALID`, as the kinds' prepare). */
 export function fakeCheckEngine(staged: (p: Params) => boolean = () => true) {
   const jobs: FakeJob[] = [];
-  const calls = { submit: 0, wait: 0, get: 0, cancel: 0 };
+  const calls = { submit: 0, wait: 0, get: 0, cancel: 0, failQueued: 0 };
+  const flags = { staleGet: false };
   const live = (j: FakeJob) => j.state === "queued" || j.state === "running" || j.state === "paused";
   const key = (p: Params) => JSON.stringify([p.blake3, p.faces ?? null]);
   const engine = {
@@ -27,7 +31,7 @@ export function fakeCheckEngine(staged: (p: Params) => boolean = () => true) {
       Effect.sync(() => {
         calls.submit += 1;
         const joined = jobs.find((j) => live(j) && key(j.params) === key(spec.params));
-        if (joined !== undefined) return { id: joined.id } as JobView;
+        if (joined !== undefined) return { id: joined.id, state: joined.state } as JobView;
         let resolve!: (v: JobView) => void;
         const done = new Promise<JobView>((r) => (resolve = r));
         const job: FakeJob = {
@@ -42,7 +46,7 @@ export function fakeCheckEngine(staged: (p: Params) => boolean = () => true) {
           },
         };
         jobs.push(job);
-        return { id: job.id } as JobView;
+        return { id: job.id, state: job.state } as JobView;
       }),
     wait: (ids: readonly string[], opts: { timeoutMs: number }) => {
       calls.wait += 1;
@@ -56,21 +60,33 @@ export function fakeCheckEngine(staged: (p: Params) => boolean = () => true) {
       Effect.sync(() => {
         calls.get += 1;
         const job = jobs.find((j) => j.id === id) as FakeJob;
-        return { id, state: job.state } as JobView;
+        return { id, state: flags.staleGet ? "queued" : job.state } as JobView;
       }),
     cancel: (id: string) =>
       Effect.sync(() => {
         calls.cancel += 1;
         const job = jobs.find((j) => j.id === id) as FakeJob;
-        if (job.state === "queued" || job.state === "paused") job.end({ id, state: "cancelled", error: { code: "JOB_CANCELLED", message: "cancelled", details: {} } } as unknown as JobView);
+        job.end({ id, state: "cancelled", error: { code: "JOB_CANCELLED", message: "cancelled", details: {} } } as unknown as JobView);
         return { id, state: job.state } as JobView;
       }),
+    failQueued: (id: string, error: { code: string; message: string; details?: unknown }) =>
+      Effect.sync(() => {
+        calls.failQueued += 1;
+        const job = jobs.find((j) => j.id === id) as FakeJob;
+        if (job.state === "queued" || job.state === "paused") job.end({ id, state: "failed", error: { code: error.code, message: error.message, details: error.details ?? {} } } as unknown as JobView);
+        return { id, state: job.state } as JobView;
+      }),
+    pausedAll: false,
   };
   const fail = (job: FakeJob, code: string) => job.end({ id: job.id, state: "failed", error: { code, message: code, details: {} } } as unknown as JobView);
   /** Ends `job` with `result`, or `JOB_INPUT_INVALID` when its input is no longer held. */
   const pass = (job: FakeJob, result: object) =>
     staged(job.params) ? job.end({ id: job.id, state: "succeeded", result } as unknown as JobView) : fail(job, "JOB_INPUT_INVALID");
-  return { engine: engine as unknown as CheckEngine, jobs, calls, pass, fail };
+  /** The engine's `pause {all}` / `resume {all}`. */
+  const pauseAll = (on: boolean) => {
+    engine.pausedAll = on;
+  };
+  return { engine: engine as unknown as CheckEngine, jobs, calls, flags, pass, fail, pauseAll };
 }
 
 /** A pass of an SVG check's params (64 × 32, no fonts; the faces asked for). */

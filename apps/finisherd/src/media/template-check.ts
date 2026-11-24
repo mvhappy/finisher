@@ -303,7 +303,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       hold(blake3, stage);
       const params = { ...(asset === undefined ? {} : { asset }), fingerprint, blake3 };
       const job = yield* engine.submit(owner, { kind: MEDIA_TEMPLATE_CHECK, params, maxAttempts: 1 });
-      const end = yield* waitEnd(engine, job.id, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(blake3) });
+      const end = yield* waitEnd(engine, job, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(blake3) });
       if ("job" in end) return end.job;
       return yield* Effect.fail(templateUnchecked(fingerprint, end.stalled === "cancelled" ? "cancelled" : "timeout", undefined, asset));
     }).pipe(

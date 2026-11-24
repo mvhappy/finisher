@@ -1,9 +1,11 @@
 // #569: a look's check job the engine never dispatches. Measured from the look's own submit, past
 // the looks' back-off: a job still queued that no direct waiter (`asset.probe`, the commit gate,
-// `media.svgVerdict`) holds is cancelled, its fingerprint backed off and the next look run; a job a
-// user paused is never cancelled, but the look stops waiting (backed off, its queue slot freed)
+// `media.svgVerdict`) holds is failed (`failQueued`, which leaves a job that just started alone),
+// its fingerprint backed off and the next look run; a job a user paused, or one queued under a
+// `pause {all}`, is never failed, but the look stops waiting (backed off, its queue slot freed)
 // while a detached waiter keeps its stage held until the job ends (bounded: past the bound it is
-// cancelled); a running job is left to the kind's own time limit. For both checks.
+// failed); a later look joining such a job stops at once, holding nothing more; a running job is
+// left to the kind's own time limit. For both checks.
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +26,8 @@ beforeAll(() => {
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 let n = 0;
-const BACKOFF_MS = 150;
+/** Long enough that a test sets a job's state (polling for its submit) before the backstop reads it, on a loaded machine. */
+const BACKOFF_MS = 500;
 
 /** One kind's checks over a fake engine, as the tests drive them. */
 interface Kind {
@@ -123,9 +126,9 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
     const stuck = s.ensure(fa, a);
     const next = s.ensure(fb, b);
     await until(() => s.fake.jobs.length > 0);
-    // Never dispatched: the look ends at the back-off, its job cancelled and its stage let go.
+    // Never dispatched: the look ends at the back-off, its job failed and its stage let go.
     await stuck;
-    expect([s.fake.calls.cancel, s.fake.jobs[0]?.state]).toEqual([1, "cancelled"]);
+    expect([s.fake.calls.failQueued, s.fake.calls.cancel, s.fake.jobs[0]?.state]).toEqual([1, 0, "failed"]);
     expect(s.staged(await stagedBlake3(a))).toBeUndefined();
     await until(() => s.fake.jobs.length > 1);
     s.pass(s.fake.jobs[1] as FakeJob);
@@ -148,11 +151,11 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
     expect(s.fake.jobs).toHaveLength(1);
     // Past the back-off the look asks for the job, sees the probe and leaves it alone.
     await until(() => s.fake.calls.get > 0);
-    expect(s.fake.calls.cancel).toBe(0);
+    expect(s.fake.calls.failQueued).toBe(0);
     s.pass(s.fake.jobs[0] as FakeJob);
     expect(await probed).toMatchObject({ blake3: await stagedBlake3(path) });
     await look;
-    expect(s.fake.calls.cancel).toBe(0);
+    expect(s.fake.calls.failQueued).toBe(0);
   }, 30_000);
 
   test("a paused job is not cancelled: the look moves on, its stage held until the job ends", async () => {
@@ -165,7 +168,7 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
     const job = s.fake.jobs[0] as FakeJob;
     job.state = "paused";
     await paused;
-    expect(s.fake.calls.cancel).toBe(0);
+    expect(s.fake.calls.failQueued).toBe(0);
     // The queue slot is free: the next look runs; the paused job's stage is still held.
     await until(() => s.fake.jobs.length > 1);
     expect(s.staged(await stagedBlake3(a))).toBeDefined();
@@ -191,15 +194,90 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
     const job = s.fake.jobs[0] as FakeJob;
     job.state = "running";
     await sleep(BACKOFF_MS * 3);
-    expect([s.fake.calls.cancel, ended]).toEqual([0, false]);
+    expect([s.fake.calls.failQueued, s.fake.calls.cancel, ended]).toEqual([0, 0, false]);
     expect(s.fake.calls.get).toBeGreaterThan(0);
     s.pass(job);
     await look;
     expect(job.state).toBe("succeeded");
   }, 30_000);
+
+  test("a job that starts between the look's read and its failQueued is left running", async () => {
+    const s = kind.make({ waitMs: 50 });
+    const path = kind.file("raced");
+    const fp = await fingerprintOf(path);
+    const look = s.ensure(fp, path);
+    await until(() => s.fake.jobs.length > 0);
+    const job = s.fake.jobs[0] as FakeJob;
+    // The engine dispatched it after the look's `get` read it queued.
+    job.state = "running";
+    s.fake.flags.staleGet = true;
+    await until(() => s.fake.calls.failQueued > 0);
+    expect(job.state).toBe("running");
+    s.pass(job);
+    await look;
+    expect(job.state).toBe("succeeded");
+    expect(s.stageFiles()).toBe(0);
+  }, 30_000);
+
+  test("a job queued under a pause of every job is not failed: held like a paused one", async () => {
+    const looks = makeLookCheckQueue();
+    const s = kind.make({ waitMs: 50, looks });
+    const path = kind.file("paused-all");
+    const fp = await fingerprintOf(path);
+    const look = s.ensure(fp, path);
+    await until(() => s.fake.jobs.length > 0);
+    s.fake.pauseAll(true);
+    await look;
+    const job = s.fake.jobs[0] as FakeJob;
+    expect([s.fake.calls.failQueued, job.state, looks.detached, s.stageFiles()]).toEqual([0, "queued", 1, 1]);
+    expect(await s.backedOff(fp, path)).toBe(true);
+    // `resume {all}`: it runs with its input, then the hold lets go.
+    s.fake.pauseAll(false);
+    s.pass(job);
+    expect(job.state).toBe("succeeded");
+    await until(() => looks.detached === 0 && s.stageFiles() === 0);
+  }, 30_000);
+
+  test("a later look joining a held paused job stops at once: no second hold, the job never failed", async () => {
+    const looks = makeLookCheckQueue();
+    const s = kind.make({ waitMs: 50, looks });
+    const path = kind.file("rejoined");
+    const fp = await fingerprintOf(path);
+    const first = s.ensure(fp, path);
+    await until(() => s.fake.jobs.length > 0);
+    const job = s.fake.jobs[0] as FakeJob;
+    job.state = "paused";
+    await first;
+    expect(looks.detached).toBe(1);
+    // Cycles of the back-off: each later look joins the paused job and stops without waiting.
+    for (let i = 0; i < 3; i += 1) {
+      await sleep(BACKOFF_MS + 20);
+      const [submits, gets] = [s.fake.calls.submit, s.fake.calls.get];
+      await s.ensure(fp, path);
+      // Joined, and ended with no backstop asked (a look waiting on it would wait until one).
+      expect([s.fake.calls.submit, s.fake.calls.get]).toEqual([submits + 1, gets]);
+      expect([looks.detached, s.stageFiles(), s.fake.calls.failQueued, s.fake.jobs.length]).toEqual([1, 1, 0, 1]);
+    }
+    job.state = "running";
+    s.pass(job);
+    expect(job.state).toBe("succeeded");
+    await until(() => looks.detached === 0 && s.stageFiles() === 0);
+  }, 30_000);
+
+  test("a look submitting under a pause of every job stops at once and holds nothing", async () => {
+    const looks = makeLookCheckQueue();
+    const s = kind.make({ waitMs: 50, looks });
+    const path = kind.file("submitted-paused");
+    const fp = await fingerprintOf(path);
+    s.fake.pauseAll(true);
+    await s.ensure(fp, path);
+    // Submitted, never waited on, nothing held.
+    expect([s.fake.calls.submit, s.fake.calls.wait, s.fake.calls.get, s.fake.calls.failQueued, looks.detached, s.stageFiles()]).toEqual([1, 0, 0, 0, 0, 0]);
+    expect(await s.backedOff(fp, path)).toBe(true);
+  }, 30_000);
 });
 
-test("past the detached holds' bound a paused job is cancelled", async () => {
+test("past the detached holds' bound a paused job is failed", async () => {
   const looks = makeLookCheckQueue(64, 1);
   const s = svgKind.make({ waitMs: 50, looks });
   const [a, b] = [svgKind.file("held"), svgKind.file("over")];
@@ -213,7 +291,7 @@ test("past the detached holds' bound a paused job is cancelled", async () => {
   await until(() => s.fake.jobs.length > 1);
   (s.fake.jobs[1] as FakeJob).state = "paused";
   await second;
-  expect([s.fake.calls.cancel, s.fake.jobs[1]?.state, s.fake.jobs[0]?.state]).toEqual([1, "cancelled", "paused"]);
+  expect([s.fake.calls.failQueued, s.fake.jobs[1]?.state, s.fake.jobs[0]?.state]).toEqual([1, "failed", "paused"]);
   expect(s.staged(await stagedBlake3(b))).toBeUndefined();
   // The first job ends: its hold is let go.
   (s.fake.jobs[0] as FakeJob).end({ id: "j1", state: "cancelled" } as unknown as JobView);
