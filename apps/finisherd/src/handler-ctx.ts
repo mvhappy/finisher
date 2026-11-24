@@ -4,8 +4,9 @@
 // `rpcHandlers(ctx: HandlerCtx)` and picks what it needs; the generated index lists the modules
 // (`generated/handlers-index.ts`) and `assembleHandlers` merges their tables, refusing a tag two
 // modules answer, so `FinRpcs.toLayer` sees one table with every tag.
-import { type FinError, isAgentSession } from "@finisher/contracts";
+import { type FinError, FinRpcs, isAgentSession } from "@finisher/contracts";
 import { Effect, Option } from "effect";
+import type { RpcGroup } from "effect/rpc";
 import { HandshakeTag } from "./auth/handshake.ts";
 import { TicketsTag } from "./auth/tickets.ts";
 import { CredentialsTag } from "./auth/credentials.ts";
@@ -203,3 +204,29 @@ export const makeHandlerCtx = Effect.gen(function* () {
 
 export type HandlerCtx = Effect.Success<typeof makeHandlerCtx>;
 
+/** Every `FinRpcs` handler, by tag. */
+export type FinHandlers = RpcGroup.HandlersFrom<RpcGroup.Rpcs<typeof FinRpcs>>;
+
+/** A part of the handler table, typed per tag as `FinRpcs.of` types the whole. */
+export const handlersOf = <const H extends Partial<FinHandlers>>(handlers: H): H => handlers;
+
+type UnionToIntersection<U> = (U extends unknown ? (u: U) => void : never) extends (i: infer I) => void ? I : never;
+type HandlerModule = readonly [path: string, rpcHandlers: (ctx: HandlerCtx) => object];
+
+/**
+ * The handler modules' tables as one, each built over `ctx`. A tag two modules answer is refused
+ * (naming the tag and both modules), never resolved by spread order.
+ */
+export function assembleHandlers<const M extends ReadonlyArray<HandlerModule>>(modules: M, ctx: HandlerCtx): UnionToIntersection<ReturnType<M[number][1]>> {
+  const owner = new Map<string, string>();
+  const all: Record<string, unknown> = {};
+  for (const [path, rpcHandlers] of modules) {
+    for (const [tag, handler] of Object.entries(rpcHandlers(ctx))) {
+      const first = owner.get(tag);
+      if (first !== undefined) throw new Error(`${tag} is answered by two handler modules: ${first} and ${path}`);
+      owner.set(tag, path);
+      all[tag] = handler;
+    }
+  }
+  return all as never;
+}

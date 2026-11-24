@@ -13,6 +13,7 @@ import type { AgentStore } from "../store.ts";
 import { type GcDeps, GcLists, type GcRequest, workspaceGc } from "./gc.ts";
 import { committedPaths, headPaths, type HistorySource } from "./history.ts";
 import { workspaceList } from "./list.ts";
+import type { HandlerCtx } from "../../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -74,3 +75,6 @@ export function workspaceHandlers(deps: { readonly guard: Guard; readonly princi
     "workspace.gc": (req: GcRequest, options: object): Effect.Effect<WorkspaceGcSuccess, FinError> => guard("workspace.gc", workspaceGc(workspace, principalOf(options), req)),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => workspaceHandlers({ guard: ctx.guard, principalOf: ctx.principalOf, workspace: ctx.workspace }) // 7G Task 11;

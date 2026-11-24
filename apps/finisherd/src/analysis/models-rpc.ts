@@ -7,6 +7,7 @@ import type { ModelInfo } from "@finisher/core-types";
 import { Cause, Effect, Queue, Stream } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import type { ModelManager } from "./models.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -45,3 +46,6 @@ export function modelHandlers({ manager, guard }: ModelRpcDeps) {
     "models.rm": ({ models }: { models: ReadonlyArray<string> }, _options: object) => guard("models.rm", manager.remove(models)),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => ctx.models; // looked up in `makeHandlerCtx` (`analysis/wiring.ts` `modelRpcsLive`)
