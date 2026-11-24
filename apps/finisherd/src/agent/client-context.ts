@@ -75,7 +75,11 @@ export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode)
   const back = await Promise.all(
     // Anything that fails for one steer (an unreadable blob, a stored context of the wrong
     // shape) keeps the adapter's entry: one steer never costs the notice the others.
-    steers.map((x: { nodeId?: unknown }) => restore(x, n.sessionId, stored).catch(() => x)),
+    // An entry that is not an object (a malformed adapter notice) is not a steer: it is dropped
+    // here, before the hook-context pass and the store see the notice.
+    steers
+      .filter((x): x is { nodeId?: unknown } => typeof x === "object" && x !== null)
+      .map((x) => restore(x, n.sessionId, stored).catch(() => x)),
   );
   const { steerReturned } = p as { steerReturned: Record<string, unknown> };
   return { ...n, payload: { ...(p as object), steerReturned: { ...steerReturned, steers: back } } };
