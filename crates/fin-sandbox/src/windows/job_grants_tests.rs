@@ -140,7 +140,13 @@ fn a_helper_is_not_mapped_on_windows() {
     let e = plan::worker(&i, "media").unwrap_err();
     assert_eq!(e, plan::HELPER_NOT_MAPPED);
     let e = worker_in(&i, "media", &r.join("w.exe"), &Empty).unwrap_err();
-    assert!(e.contains("not mapped on Windows"), "{e}");
+    // `worker_in` builds the host's profile first, which refuses a helper on macOS (#632).
+    let os = if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Windows"
+    };
+    assert!(e.contains(&format!("not mapped on {os}")), "{e}");
 }
 
 #[test]
