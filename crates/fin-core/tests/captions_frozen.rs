@@ -150,6 +150,8 @@ fn add(from: Option<&str>, set: &[(&str, ParamValue)]) -> Op {
             .iter()
             .map(|(k, v)| ((*k).to_string(), v.clone()))
             .collect::<BTreeMap<_, _>>(),
+        safe_area: None,
+        origin: None,
     }
     .into()
 }
@@ -476,18 +478,6 @@ fn frozen_tables_hash() {
     assert_eq!(frozen_v1::box_default().padding, frozen_v1::NO_BOX_PADDING);
 }
 
-/// **Temporary, removed by Task 4** (plan `2026-11-23-arch-vocabularies.md`): the shipped
-/// catalogue equals the frozen tables. Until Task 4 makes builders copy a built-in's values into
-/// the project, a catalogue-only change breaks builders: `caption import` would split a
-/// preset's words by catalogue values that the stored name, rendering frozen, refuses. Kept
-/// apart from the hash gate (`frozen_tables_hash`), which stays.
-#[test]
-fn catalogue_equals_frozen_until_task_4() {
-    assert_eq!(presets(), frozen_v1::presets());
-    assert_eq!(safe_zones(), frozen_v1::zones());
-    assert_eq!(default_style(), frozen_v1::default_style());
-}
-
 /// A catalogue-only retune is what the frozen tables allow: it moves neither them nor what a
 /// stored name renders or replays to (`preset_reference_resolves_frozen`,
 /// `zone_name_resolves_frozen`, `style_add_from_preset_replays_frozen`,
@@ -514,11 +504,12 @@ fn bold_split(f: impl FnOnce(&mut CaptionStyle)) -> Catalogue {
     }
 }
 
-/// Import is a builder: it splits by the catalogue's `maxChars`, `maxLines` and `gap`, while the
-/// name it stores renders from the frozen table.
+/// Import is a builder (Task 4): it copies the catalogue's preset into a project style and
+/// splits by that copy's `maxChars`, `maxLines` and `gap`, so what it splits by is what the
+/// captions render with, under any catalogue.
 #[test]
-fn caption_import_splits_by_the_catalogue() {
-    // Frozen bold (24 chars, 2 lines, gap 1/2 s): one block. A 1/5 s pause before `cc`.
+fn caption_import_splits_by_the_copy_it_makes() {
+    // Bold (24 chars, 2 lines, gap 1/2 s): one block. A 1/5 s pause before `cc`.
     let words: Vec<Word> = [
         ("aa", "0", "1/2"),
         ("bb", "1/2", "1"),
@@ -534,7 +525,8 @@ fn caption_import_splits_by_the_catalogue() {
     .collect();
     let p = caption_project("preset:bold", None);
     let import = || caption_import(&p, "t1", common::secs(10), &words, "preset:bold").unwrap();
-    assert_eq!(import().ops.len(), 1);
+    // The copy, then one block.
+    assert_eq!(import().ops.len(), 2);
     let cases: [(&str, Catalogue, usize); 4] = [
         ("gap", bold_split(|s| s.gap = common::r("1/5")), 2),
         ("maxChars", bold_split(|s| s.max_chars = 2), 2),
@@ -549,26 +541,60 @@ fn caption_import_splits_by_the_catalogue() {
             1,
         ),
     ];
-    let frozen = rendered(&p).0;
     for (what, catalogue, n) in cases {
-        let (ops, after) = with_catalogue(catalogue, || {
+        let (ops, after, want) = with_catalogue(catalogue, || {
             let ops = import().ops;
             let after = replay(&p, ops.clone());
-            let styles: Vec<CaptionStyle> = after.timelines[0].tracks[0]
-                .items
-                .iter()
-                .map(|i| match &i.body {
-                    ItemBody::Caption { block } => resolve_style(&after, block).unwrap(),
-                    _ => unreachable!(),
-                })
-                .collect();
-            (ops, styles)
+            let want = fin_core::captions::presets::preset("preset:bold")
+                .unwrap()
+                .clone();
+            (ops, after, want)
         });
-        assert_eq!(ops.len(), n, "{what}");
-        // The stored name still renders the frozen preset.
-        assert_eq!(after.len(), n + 1, "{what}");
-        assert!(after.iter().all(|s| *s == frozen), "{what}");
+        assert_eq!(ops.len(), n + 1, "{what}");
+        // The imported captions render the copy: the catalogue's values at import time, also
+        // after the catalogue is back to the built-in one.
+        let items = &after.timelines[0].tracks[0].items;
+        assert_eq!(items.len(), n + 1, "{what}");
+        for it in &items[1..] {
+            let ItemBody::Caption { block } = &it.body else {
+                unreachable!()
+            };
+            let s = resolve_style(&after, block).unwrap();
+            assert_eq!(
+                (s.max_chars, s.max_lines, s.gap),
+                (want.max_chars, want.max_lines, want.gap),
+                "{what}"
+            );
+        }
     }
+}
+
+/// Task 4: a copy made by a builder holds every value it renders with, so replaying its
+/// `style.add` and rendering the caption that names it are the same under a changed
+/// catalogue (its preset and its zone retuned).
+#[test]
+fn pinned_copy_replays_under_a_changed_catalogue() {
+    let p = caption_project("preset:bold", None);
+    let add: Op = fin_core::compose::copy_of("preset:bold")
+        .unwrap()
+        .add("$st", "Bold", BTreeMap::new())
+        .into();
+    let restyle: Op = fin_core::CaptionSetStyle {
+        item: "cap1".into(),
+        style: "$st".into(),
+        overrides: None,
+    }
+    .into();
+    let ops = vec![add, restyle];
+    let before = replay(&p, ops.clone());
+    let after = with_catalogue(retuned(), || replay(&p, ops.clone()));
+    assert_eq!(after, before);
+    let drawn = rendered(&before);
+    assert_eq!(with_catalogue(retuned(), || rendered(&after)), drawn);
+    // It draws as the frozen preset did: the copy has the same values and the zone's area
+    // gives the named zone's box.
+    let frozen = rendered(&caption_project("preset:bold", None));
+    assert_eq!((drawn.1, drawn.2), (frozen.1, frozen.2));
 }
 
 /// Every animation kind on `preset:bold` (its highlight colours karaoke) at five item-local

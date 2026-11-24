@@ -774,6 +774,8 @@ pub fn realise(p: &Project, what: u8, k: usize, k2: usize, n: i64, tag: usize) -
             name: format!("Style {tag}"),
             from: None,
             set: Default::default(),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         36 => fin_core::StyleSet {
@@ -878,6 +880,8 @@ pub fn setup(e: &is::Env) -> Store {
                 name: "Base".into(),
                 from: None,
                 set: Default::default(),
+                safe_area: None,
+                origin: None,
             }
             .into(),
             fin_core::EffectAdd {

@@ -523,6 +523,8 @@ export function opFiles(ops: unknown): OpFile[] {
 /** `f` as an absolute path under `roots` (`undefined`: it leads nowhere, or the project's roots are not known). */
 export function opFilePath(f: OpFile, roots: Roots | undefined): string | undefined {
   if ("path" in f && f.path === "") return undefined;
+  // A Windows drive-relative path (`C:foo`) leads nowhere, as a legacy location's (#619).
+  if ("path" in f && process.platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(f.path)) return undefined;
   if (roots === undefined) return "path" in f && isAbsolute(f.path) ? f.path : undefined;
   return "path" in f ? (isAbsolute(f.path) ? f.path : join(roots.project, f.path)) : locationPath(roots, f.location);
 }

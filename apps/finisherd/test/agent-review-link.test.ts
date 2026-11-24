@@ -459,7 +459,7 @@ describe("branchReady is reachable only from review.request and a session's end"
     expect(sites(/\.sessionEnded\(/)).toEqual(["agent/runtime.ts", "agent/wiring.ts"]);
     // The runtime's notice and the `auto` merge trigger (7B Task 12, wired by `startAgentReviews`).
     expect(sites(/\.onBranchReady\(/)).toEqual(["agent/runtime.ts", "agent/wiring.ts"]);
-    expect(sites(/withReviewLink\(/)).toEqual(["agent/review-link.ts", "handlers.ts"]);
+    expect(sites(/withReviewLink\(/)).toEqual(["agent/review-link.ts", "handler-ctx.ts"]);
   });
 });
 

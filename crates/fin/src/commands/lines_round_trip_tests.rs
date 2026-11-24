@@ -349,3 +349,73 @@ fn batch_bindings_for_every_create() {
         assert!(binds.contains(c), "no example line binds a {c}: {binds:?}");
     }
 }
+
+/// A batch of shell lines planned in one builder (`fin batch` numbers them from 1), and the
+/// ops it sends.
+fn batch_ops(backend: &Recording, lines: &[&[&str]]) -> Vec<fin_core::Op> {
+    backend.sent.borrow_mut().clear();
+    let globals = Globals::default();
+    let mut b = Builder::new(backend, &globals).unwrap();
+    for (i, words) in lines.iter().enumerate() {
+        let step = shell_write(words).unwrap();
+        crate::commands::plan(&mut b, &step, Some(i + 1))
+            .unwrap_or_else(|e| panic!("{words:?}: {e:?}"));
+    }
+    let _ = b.finish(&globals, Value::Null);
+    let sent = backend.sent.borrow();
+    sent.first().expect("a transaction was sent").ops.clone()
+}
+
+/// The style each `caption.setStyle` of `ops` names.
+fn restyled(ops: &[fin_core::Op]) -> Vec<String> {
+    ops.iter()
+        .filter_map(|op| match op {
+            fin_core::Op::CaptionSetStyle(s) => Some(s.style.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #316 review: a preset's copy made by an earlier line of the batch is named by its
+/// placeholder, never by the working id the builder's `MemIds` guessed (it must not reach a
+/// record). Two `caption style` lines with one preset, and an import then a `caption style`.
+#[test]
+fn a_batch_names_an_earlier_lines_preset_copy_by_its_placeholder() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("words.json");
+    let words = r#"[{"text":"one","start":"0","end":"1"},{"text":"two","start":"3","end":"4"}]"#;
+    std::fs::write(&file, words).unwrap();
+    let w = file.display().to_string();
+    let import = |style: &'static str| -> Vec<&str> {
+        vec![
+            "caption", "import", "--track", "t7", "--words", &w, "--style", style,
+        ]
+    };
+    let backend = Recording::blank();
+    let clean = import("preset:clean");
+    let ops = batch_ops(
+        &backend,
+        &[
+            &clean,
+            &["caption", "style", "$cap1_1", "preset:bold"],
+            &["caption", "style", "$cap2_1", "preset:bold"],
+        ],
+    );
+    assert_eq!(restyled(&ops), ["$copy2", "$copy2"], "{ops:#?}");
+    let adds = ops.iter().filter(|op| op.name() == "style.add").count();
+    assert_eq!(adds, 2, "one copy of each preset");
+
+    let bold = import("preset:bold");
+    let ops = batch_ops(
+        &backend,
+        &[&bold, &["caption", "style", "$cap1_1", "preset:bold"]],
+    );
+    assert_eq!(restyled(&ops), ["$copy1"], "{ops:#?}");
+    for op in &ops {
+        if let fin_core::Op::ItemInsert(i) = op
+            && let fin_core::ItemBody::Caption { block } = &i.body
+        {
+            assert_eq!(block.style, "$copy1");
+        }
+    }
+}

@@ -194,4 +194,5 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "tx.get",
     "workspace.gc",
     "workspace.list",
+    "workspace.watch",
 ];

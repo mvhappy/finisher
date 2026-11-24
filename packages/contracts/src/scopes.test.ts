@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { defaultScopes, type Principal, PrincipalKind, PrincipalSchema } from "./auth.ts";
 import { Schema } from "effect";
 import { RPCS as DEVICE_RPCS } from "./rpc/device.ts";
-import { STREAM_RPCS } from "./diagnostics.ts";
+import { STREAM_RPCS } from "./stream-rpcs.ts";
 import { RPCS as REVIEW_RPCS } from "./rpc/review.ts";
 import { FinRpcs } from "./rpc.ts";
 import { RULE_WHO } from "./principal-is.ts";
@@ -422,7 +422,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(18);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(19);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */

@@ -55,13 +55,18 @@ export interface LibraryFileParam {
   readonly input?: string;
   readonly root?: string | null;
   readonly rel: unknown;
-  readonly expect: unknown;
+  /** Required at submit (`validateJobParams`); host only, as `root` and `hydrate`. */
+  readonly expect?: unknown;
   readonly hydrate?: boolean;
 }
 
-/** A library file param as the worker gets it: no root (host-only, #327). */
-export function withoutRoot<F extends LibraryFileParam>(file: F): Omit<F, "root"> {
-  const { root: _root, ...rest } = file;
+/**
+ * A library file param as the worker gets it: its library and `rel`, never the catalogue's
+ * facts. `root`, `expect` and `hydrate` are host-only (#327, #654): the materialiser binds them
+ * (`in/inputs.local.json`) and the worker reads the binding's (`fin-workers` `media/bound.rs`).
+ */
+export function workerLibraryFile<F extends LibraryFileParam>(file: F): Omit<F, "root" | "expect" | "hydrate"> {
+  const { root: _root, expect: _expect, hydrate: _hydrate, ...rest } = file;
   return rest;
 }
 
@@ -221,6 +226,11 @@ export const INPUT_FILES: ReadonlyArray<MappedFile> = [
   { name: "in/inputs.json", mode: "read" },
   { name: "in/inputs.local.json", mode: "read" },
 ];
+
+/** `MaterialiseRequest.roots` of a project's `Roots` (`undefined`: none known). */
+export function rootsJsonOf(roots: Roots | undefined): string | undefined {
+  return roots === undefined ? undefined : JSON.stringify(roots);
+}
 
 /** `ctx.materialise(request)`, or `JOB_FAILED` where the engine offers none. */
 export function bindInputs(ctx: { readonly materialise?: (r: MaterialiseRequest) => Effect.Effect<Materialised, FinError> }, request: MaterialiseRequest): Effect.Effect<Materialised, FinError> {

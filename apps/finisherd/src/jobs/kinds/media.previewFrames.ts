@@ -28,7 +28,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
-import { bindInputs, INPUT_FILES } from "../materialiser.ts";
+import { bindInputs, INPUT_FILES, rootsJsonOf } from "../materialiser.ts";
 
 export const MEDIA_PREVIEW_FRAMES = "media.previewFrames";
 
@@ -99,10 +99,11 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         const done = yield* deps.projects.prepareMediaJob(projectId, p.branch, p.timeline, p.at.map(String), inDir, join(deps.serverData, "fonts"), undefined);
         const cache = deps.cache();
         if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachProxies(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
-        const rootsJson = deps.projects.rootsOf?.(projectId);
+        // Under the roots the prepare resolved under (#654); a registry without them: its current ones.
+        const roots = done.roots ?? rootsJsonOf(deps.projects.rootsOf?.(projectId));
         yield* bindInputs(ctx, {
           projectId,
-          ...(rootsJson === undefined ? {} : { roots: JSON.stringify(rootsJson) }),
+          ...(roots === undefined ? {} : { roots }),
           legacy: done.legacy ?? {},
           fontCache: join(deps.serverData, "fonts"),
           ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }),
