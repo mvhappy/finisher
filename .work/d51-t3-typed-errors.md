@@ -18,4 +18,4 @@ Typed `FinError` details by code, writers checked in tests (`finish()`, server s
 ## Last verification
 - 2026-11-24 after merging sp4c-edit-breadth at a06fd4ac6: everything below re-run and green; gates 54 of 55 (check-typecheck: exports-pin `Extra`, base failure #696).
 - cargo test -p fin-errors ok; cargo test -p fin --test catalogue_details ok; clippy -p fin-errors -p fin --all-targets --features fin-store/test-hooks -D warnings ok.
-- node --test check-error-ledger + generate-errors: 15 passed. contracts test: 154 passed. tsc finisherd, contracts, preview: clean.
+- node --test check-error-ledger + generate-errors: 15 passed. contracts test: 170 passed. tsc finisherd, contracts, preview: clean.
