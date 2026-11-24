@@ -132,7 +132,7 @@ export const HandlersLive = FinRpcs.toLayer(
     // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
     const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
     const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
-    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
+    const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id), indexedDirOf: (id) => registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
     const admin: AdminDeps = {
       control: yield* ServerControlTag,
       audit,
@@ -553,7 +553,7 @@ export const HandlersLive = FinRpcs.toLayer(
       ...libraryHandlers({ service: library, engine: jobEngine, guard }),
       // The job engine (5C-2): ownership and reach per job in `jobs/rpc.ts`.
       ...jobHandlers({ engine: jobEngine, guard }),
-      ...agentHandlers({ guard, store: agents.store, reach, agents: agentRuntime, principalOf, protect: { gate: reviews.gate, protectedBranches: reviews.chain.protectedBranches }, projects: { branches: projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }, now: agents.clock.now }),
+      ...agentHandlers({ guard, store: agents.store, reach, agents: agentRuntime, principalOf, protect: { gate: reviews.gate, protectedBranches: reviews.chain.protectedBranches }, projects: { branches: projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(Effect.orElseSucceed(registry.rootOf(id), () => undefined)) }, now: agents.clock.now }),
       ...rulesHandlers({ guard, store: agents.store, rules: agentRuntime.rules, ruleStore: agentRuntime.ruleStore, audit, clock: agents.clock, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), principalOf }),
       ...hooksHandlers({ guard, hooks: agentRuntime.hooks, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id) }),
       ...savedPromptHandlers({ guard, runtime: agentRuntime.runtime, principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) }),

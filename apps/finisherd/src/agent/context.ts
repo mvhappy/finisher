@@ -17,6 +17,7 @@ import { type AgentContextPayload, type AgentContextSuccess, CONTEXT_NEWEST, CON
 import type { BranchView } from "@finisher/core-types";
 import { Effect } from "effect";
 import { attempt, finError } from "../errors.ts";
+import type { TrustedRoot } from "../project-root.ts";
 import type { Reading } from "./budget.ts";
 import { heldBudgetCard } from "./budget-card.ts";
 import type { BudgetKind } from "./ledger.ts";
@@ -28,6 +29,8 @@ export interface ContextProjects {
   readonly snapshot: (projectId: string, branch: string) => Effect.Effect<{ readonly rev: number; readonly project: unknown }, FinError>;
   /** The project's folder (`fin note` writes the session's workspace in it). */
   readonly dirOf: (projectId: string) => string | undefined;
+  /** The project's folder as the registry opened it (`fin note`'s root, #396), opened on demand. */
+  readonly rootOf: (projectId: string) => Promise<TrustedRoot | undefined>;
 }
 
 export interface ContextDeps {

@@ -13,7 +13,8 @@
 //   training is on (only a person turns it on) and the project records: the same entries with
 //   their content fields (`messagesDelta`, `output`, `system`, `tools`, `bodyBlake3`; `args`;
 //   `output`; `subject`), large ones as blobs (`journal-content.ts`). Diagnostics entries never
-//   carry content.
+//   carry content. An eval session (`trigger: eval`, a child of one too: it inherits the tag)
+//   records nothing there at all (plan 7H Decision 12).
 // - **Provenance in the trace store too** (Task 10 review B1): it holds every `agent.session`
 //   phase and every turn (a stream turn, or one whose blobs were refused, without content), and
 //   its calls, results and approvals carry the session's `provenance`. Content is never there
@@ -165,7 +166,8 @@ export class AgentJournal implements RuntimeJournal {
     const d = this.#d.diagnostics;
     if (d.enabled && d.recordsProject(s.projectId)) this.#guard(`a ${kind} entry`, () => d.record(kind, kvOf(kind), ctx, JSON.stringify(meta), SOURCE));
     const t = this.#d.traces;
-    if (!t.training || !t.recordsProject(s.projectId)) return false;
+    // An eval session, and its children (which carry its tag), never feed training (7H Decision 12).
+    if (!t.training || s.trigger === "eval" || !t.recordsProject(s.projectId)) return false;
     const c = opts.content?.();
     const entry = { ...meta, ...(opts.stamp === true ? { provenance: this.#provenance(s) } : {}), ...c };
     t.record(kind, kvOf(kind), ctx, JSON.stringify(entry), SOURCE);

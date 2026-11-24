@@ -667,3 +667,23 @@ Tests added: sorted/deduped `platforms`; parity search vs plan for a package sig
 - Review (Fable, fresh context): no blockers; taken: a test of the commit's own delete (pins the sync after it; fails with the sync moved above `contains`), the folder sync's failure fails the commit before the row; recorded: an outside reader makes a fresh commit fail busy.
 
 **Decided (design review, 2026-11-23)** (Fable): new option (e), replacing the open points: the commit makes the index durable before it places files (`Index::sync()`, `PRAGMA wal_checkpoint(FULL)`, a busy or failed result `CACHE_IO {reason: index}`, nothing staged), called right after the `contains` block and before staging; the open is unchanged. WAL recovery keeps a prefix of the transactions since its last sync, so at the sync the durable index has no row for the ref, and a power loss leaves either no row (adoption verifies the pair) or the row of the commit that placed these files. Covers gc, `live` and the commit's own "files went" deletes without touching them. Cost: one checkpoint per fresh commit; recommit, get/find and open pay nothing. (a) rejected: O(entries) meta reads at every open, inexact without `created_at`; (b) an fsync per get; (c) subsumed; (d) recommits only. Not healed: a row resurrected before this change or an index restored from a backup (regenerable, evictable). Test: a test fault `Faults::before_place` (after the sync, before the first rename) copies `index.db` alone aside; `a_lost_delete_cannot_stand_over_a_recommit`: commit A (X, [p1]), drop; reopen, gc(Some(0)); commit A (Y, [p2]) with the fault copying index.db; drop; restore the copy, remove -wal/-shm; open: adopted 1, dropped 0; get(A) has Y's digest/bytes; get(A, p1) None; projects empty; recommit X answers existed with Y's entry. Spec: Fable's wording (plugins §8.1, after #510). Follow-up: the media cache index uses the same pragma (crates/fin-node/src/media/cache/index.rs:106): check its gc/recommit order. Escalate: no.
+
+---
+
+## Task 23: `where.branch` reads `review.request`'s branches and a submitted job's (#533, #534)
+
+**Branch.** `plug-533-534-where-branches`, from integration (#501 follow-ups).
+
+**Problem.** `resolveFor` reads a call's `from`, `branch`, `writes`/`targets` and (#501) `branchDefault`. `review.request` names its branches as `source` and `into` (`into ?? "main"`), and `jobs.submit` inside `params` (a kind's own default): a `where {branch: …}` rule held neither.
+
+**Decided (as built).**
+1. `RpcRule.branchFields?: [{field, default?: "main"}]` (`scopes.ts`): read for `where.branch` only, never added to `writes`/`targets`, so the policy stage's branch limits and `branch.protected` are unchanged (asking for review into `main` is not writing it). Only `review.request` declares it: `[{field: "source"}, {field: "into", default: "main"}]`; `scopes.test.ts` holds a default exactly on the optional fields.
+2. `KindSpec.branchFields` (fields of `params`), required at `registerKind` for every `rpc` kind, project or not (`[]`: none; review 2026-11-24). The `jobKind` resolver adds the kind's as `RuleFacts.kindBranchFields` (`ChainJobs.kindBranchFields`); the chain passes `Resolved.facts` to the policy stage as `PolicyInput.facts`; `resolveFor` reads them from `params` on `jobs.submit`, the default only when the job names its `project`.
+3. A named field resolves in the rule's project, as `from`/`branch` do; a default in the payload's own project, as #501's. Nothing resolves without a deciding rule (#342).
+4. No shipped kind is both `rpc` and `requiresProject` (no media kind is `rpc`), so none declares fields; the test kinds declare `[]`.
+
+**Steps.**
+- [x] **23.1 Failing tests**: `agent-rules.test.ts` (`branch_fields_are_read`, `kind_branch_fields_are_read`), `chain.test.ts` (`review_request_into_main_is_not_limited`), `jobs/kinds.test.ts`, `scopes.test.ts`.
+- [x] **23.2 Implement**: `scopes.ts`, `agent/rules.ts`, `chain/{policy,chain,resolve}.ts`, `jobs/{kinds,rpc}.ts`, `jobs/kinds/test.ts`.
+- [x] **23.3 Specs**: spec 7 §7.2 "Design (2026-11-24, #533, #534)".
+- [ ] **23.4 Verify** (targeted): the tests above, contracts tests, typecheck, file-size/registry/generated-types checks.
