@@ -77,6 +77,11 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
   const stopCode = (id: string, opts?: Parameters<PluginHostHooks["stop"]>[1]) => (deps.host === undefined ? Effect.void : deps.host.stop(id, opts));
+  /**
+   * When the start sweep could not delete the plans a previous process stored (#580): such a
+   * plan is refused at approval instead, so a failed sweep keeps its rule without blocking start.
+   */
+  let unsweptBefore: number | undefined;
 
   /**
    * Revokes the versions of registry `id` a signed `disable` advisory names (any principal's
@@ -118,6 +123,9 @@ export function makeLifecycle(deps: LifecycleDeps) {
         tables.deletePlan(row.id);
         yield* Effect.ignore(attempt(() => native.discardPlan(row.id)));
         return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} expired`, { reason: "expired", expiresAt: row.expiresAt }, "Make a new plan."));
+      }
+      if (unsweptBefore !== undefined && row.createdAt < unsweptBefore) {
+        return yield* Effect.fail(finError("PLAN_EXPIRED", `plan ${row.id} was made before the server started`, { reason: "beforeStart" }, "Make a new plan."));
       }
       // The row's `human` is whether a person was present at the plan (`Asker.present`, #242).
       if (!row.human || !by.present) {
@@ -424,18 +432,23 @@ export function makeLifecycle(deps: LifecycleDeps) {
      * Deletes expired plans' rows and fin-registry's expired staging; returns how many. At start
      * (`atStart`) every plan goes with its staged files: one a previous process stored may have
      * been recorded as a person's under an older build's rule (#242 review); a plan lives ten
-     * minutes, so a restart only asks for a new one.
+     * minutes, so a restart only asks for a new one. When the database refuses that delete,
+     * the sweep fails and those plans are refused at approval instead (#580).
      */
     sweep: ({ atStart = false }: { readonly atStart?: boolean } = {}): Effect.Effect<number, FinError> =>
       Effect.gen(function* () {
         let n = 0;
         if (atStart) {
-          for (const id of tables.deleteAllPlans()) {
+          // A failure of the database is an error, not a defect: start goes on (`registries.ts`
+          // logs it) and plans stored before now are refused at approval (#580).
+          const ids = yield* Effect.try({ try: () => tables.deleteAllPlans(), catch: toFinError }).pipe(Effect.tapError(() => Effect.sync(() => (unsweptBefore = clock()))));
+          for (const id of ids) {
             yield* Effect.ignore(attempt(() => native.discardPlan(id)));
             n++;
           }
         }
-        return n + (yield* attempt(() => native.sweep())) + tables.deleteExpiredPlans(clock());
+        n += yield* attempt(() => native.sweep());
+        return n + (yield* Effect.try({ try: () => tables.deleteExpiredPlans(clock()), catch: toFinError }));
       }),
   };
 }

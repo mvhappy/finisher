@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { type FinError, type Principal, requiredScopes, SCOPES, type Scope } from "@finisher/contracts";
 import { Registry, testHooks } from "@finisher/fin-node";
 import { Effect, Exit, Layer } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { checkScopes } from "../src/chain/authorize.ts";
 import { withChain } from "../src/chain/chain.ts";
 import { Connections } from "../src/connections.ts";
@@ -550,6 +550,39 @@ describe("a person present", () => {
     expect((await run(s2.life.install({ planId: mine.planId, digest: mine.digest }, CONSOLE))).plugin).toMatchObject({ id: "@acme/pack" });
   });
 
+  test("a start sweep the database refuses does not block start; the plans it left are refused at approval (#580)", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    const old = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    now += 1;
+    const fonts = { setExtraCatalogs: () => Effect.succeed([]) } as unknown as FontsShape;
+    const bundledRoot = join(tmp, "no-bundled");
+    mkdirSync(bundledRoot);
+    const refuse = vi.spyOn(PluginTables.prototype, "deleteAllPlans").mockImplementation(() => {
+      throw new Error("SQLITE_BUSY: database is locked");
+    });
+    try {
+      const started = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const p = yield* PluginsTag;
+            return p.lifecycle;
+          }).pipe(Effect.provide(layerPlugins(serverData, { clock: () => now, bundledRoot }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(ControlStoreTag, control), Layer.succeed(AuditTag, s.audit), Layer.succeed(Fonts, fonts)))))),
+        ),
+      );
+      expect(refuse).toHaveBeenCalled();
+      // The row stays (the delete failed), but no approval uses it.
+      expect(s.tables.plan(old.planId)).toBeDefined();
+      const e = await failure(started.install({ planId: old.planId, digest: old.digest }, CONSOLE));
+      expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLAN_EXPIRED", "beforeStart"]);
+      // A person's plan made after the start applies.
+      now += 1;
+      const mine = (await run(started.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+      expect((await run(started.install({ planId: mine.planId, digest: mine.digest }, CONSOLE))).plugin).toMatchObject({ id: "@acme/pack" });
+    } finally {
+      refuse.mockRestore();
+    }
+  });
+
   test("registry reads and the error scrubber never ask where the peer comes from", async () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     let asked = 0;
@@ -573,11 +606,14 @@ describe("a person present", () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     await install(s, "@acme/pack", { autoUpdate: true });
     publish(s.reg, { packages: ["@acme/pack@1.1.0"] });
-    // A console whose peer cannot be cleared refreshes, but updates nothing by itself.
-    const uncleared = await consoleRefresh(s, 600);
-    expect(uncleared.code).toBe(0);
-    expect(uncleared.out).toEqual(["team: refreshed, 1 plugins"]);
-    expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.0.0");
+    // A console whose peer cannot be cleared, or a known agent session's process, refreshes,
+    // but updates nothing by itself (#580).
+    for (const pid of [600, 400]) {
+      const refreshed = await consoleRefresh(s, pid);
+      expect(refreshed.code, String(pid)).toBe(0);
+      expect(refreshed.out, String(pid)).toEqual(["team: refreshed, 1 plugins"]);
+      expect(s.tables.installedOne("@acme/pack")?.version, String(pid)).toBe("1.0.0");
+    }
     // A console cleared as a person's own process does.
     const cleared = await consoleRefresh(s, 500);
     expect(cleared.out).toContain("Updated @acme/pack 1.0.0 → 1.1.0 automatically (it widens nothing).");
@@ -598,6 +634,23 @@ describe("a person present", () => {
       expect(await codeOf(s.life.plan(req, { ...CONSOLE, present: false })), name).toBe("HUMAN_ONLY");
     }
     expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.1.0");
+  });
+
+  /**
+   * Defence in depth (#580): through the chain, `plugin.install` from an agent's process is
+   * refused by the human-only rule before the lifecycle runs, so its own `approver` check is
+   * reached only by a caller that skips the chain; it is tested here directly for that reason.
+   */
+  test("an approval from an agent's process: the chain refuses it, and the lifecycle again", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    for (const [name, pid] of ORIGINS) {
+      expect((await failure(chainedAt(s, pid)("plugin.install", { planId: plan.planId, digest: plan.digest })))?.details, name).toMatchObject({ reason: "agentProcess" });
+      const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, { ...CONSOLE, present: false }));
+      expect([e?.code, (e?.details as { reason?: string }).reason], name).toEqual(["HUMAN_ONLY", "approver"]);
+    }
+    expect(s.tables.installed()).toEqual([]);
+    expect(s.tables.plan(plan.planId)).toMatchObject({ human: true, unusable: false });
   });
 
   test("a plan it makes is not a person's plan and apply refuses it", async () => {
