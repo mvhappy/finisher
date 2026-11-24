@@ -62,3 +62,24 @@ fn a_refresh_results_ok_is_a_const_in_its_schema() {
         "{schema}"
     );
 }
+
+fn commands(args: Value) -> Value {
+    json!({
+        "digest": "d", "source": "server",
+        "commands": [{
+            "name": "plugin:@acme/x/go", "plugin": "@acme/x@1.0.0", "command": "go",
+            "usage": "fin @acme/x go", "title": "go.title", "writes": false, "timeoutS": 30,
+            "args": args,
+        }],
+    })
+}
+
+#[test]
+fn a_plugin_commands_args_is_an_object() {
+    let schema = json!({ "type": "object", "additionalProperties": false, "properties": {} });
+    assert_eq!(check("plugin.commands", &commands(schema)), Ok(()));
+    for not_an_object in [json!(null), json!(true), json!(3), json!("s"), json!([])] {
+        let doc = commands(not_an_object.clone());
+        assert!(check("plugin.commands", &doc).is_err(), "{not_an_object}");
+    }
+}

@@ -330,7 +330,26 @@ pub struct CommandEntry {
     pub title: String,
     pub writes: bool,
     pub timeout_s: u16,
-    pub args: SchemaSubset,
+    pub args: ArgsSchema,
+}
+
+/// A plugin command's argument schema: fin-plugin-api's [`SchemaSubset`] (its schema, `type:
+/// object`), but refusing a value that is not a JSON object, as that schema says (#571).
+/// fin-plugin-api's own type takes any value so its validator can report it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ArgsSchema(pub serde_json::Map<String, Value>);
+
+impl JsonSchema for ArgsSchema {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        SchemaSubset::schema_name()
+    }
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        SchemaSubset::schema_id()
+    }
+    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        SchemaSubset::json_schema(g)
+    }
 }
 
 /// `fin registry ls`: the added registries and the ones that could not be opened
