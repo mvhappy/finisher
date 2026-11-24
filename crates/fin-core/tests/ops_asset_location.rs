@@ -344,3 +344,35 @@ fn asset_hash_on_the_wire() {
     );
     assert!(Op::NAMES.contains(&"asset.hash"));
 }
+
+/// Task 15 (test 15.1, the model's half): a `legacy` asset (schema 8's path and `fp1`, as the
+/// upcast leaves it) is converted by a client-mode `asset.update` to a root, its `fp2` and its
+/// hash; the update's inverse, applied internally (the undo), restores the `legacy` location,
+/// the `fp1` fingerprint and no hash.
+#[test]
+fn converting_a_legacy_asset_and_its_undo() {
+    let fp1 = format!("fp1:{}", "1".repeat(64));
+    let legacy = add(AssetLocation::legacy("/Volumes/Shoot/A001.wav"), &fp1);
+    let p = apply_internal(
+        &project(),
+        &tx(vec![legacy.into()]),
+        &mut MemIds::after(&project()),
+    )
+    .unwrap()
+    .project;
+    assert_eq!(p.assets["a1"].location.root, AssetRoot::Legacy);
+    let to = update(
+        AssetLocation::folder(DIR, "A001.wav"),
+        &fp('2'),
+        Some(blake3('d')),
+    );
+    let a = run(&p, vec![to.into()], ApplyMode::Client).unwrap();
+    let asset = &a.project.assets["a1"];
+    assert_eq!(asset.location, AssetLocation::folder(DIR, "A001.wav"));
+    assert_eq!(
+        (asset.fingerprint.as_str(), asset.content_hash.as_ref()),
+        (fp('2').as_str(), Some(&blake3('d')))
+    );
+    let back = undo(&a);
+    assert_eq!(back.assets["a1"], p.assets["a1"]);
+}
