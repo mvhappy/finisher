@@ -11,8 +11,11 @@
 // - **Priority:** `background`, `qos: background`, one `cpu` slot, a read budget of its own
 //   (`readBps`, the library's when the root is one): the lowest work of the media pool.
 // - **Settled** in `onSucceeded` (at least once, idempotent): the host's `settle` commits the
-//   hash as the system author (`media/hash-fill.ts`); an item that failed settles nothing.
-// - One job per asset and fingerprint at a time: `hash-fill.ts` keeps the jobs in flight.
+//   hash as the system author on each branch that asked (`media/hash-fill.ts`); an item that
+//   failed settles nothing. The job's result is `{hash, settled}`: each branch's outcome, a
+//   refusal to record included (logged by the host), which `asset.hash {wait}` answers.
+// - One job per project, asset and fingerprint at a time, whichever branches ask:
+//   `hash-fill.ts` keeps the jobs in flight.
 import type { FinError } from "@finisher/contracts";
 import type { LibraryHashParams } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -40,8 +43,12 @@ export interface MediaHashHost {
 }
 
 export interface MediaHashKindDeps {
-  /** Commits (or records) the hash `hash` of the file `host` names. Never fails the job: a refusal is logged. */
-  readonly settle: (host: MediaHashHost, hash: string) => Effect.Effect<unknown, FinError>;
+  /**
+   * Commits (or records) the hash `hash` of the file `host` names, read by job `job`, on each
+   * branch that asked: each branch's outcome. Never fails the job (the hash was read): a
+   * refusal is in its branch's outcome.
+   */
+  readonly settle: (host: MediaHashHost, hash: string, job: string) => Effect.Effect<Readonly<Record<string, unknown>>>;
 }
 
 /** The one line of `in/files.ndjson`: the file at `rel` with the size and mtime the host read. */
@@ -101,8 +108,8 @@ export function mediaHashKind(deps: MediaHashKindDeps): KindSpec<LibraryHashPara
         const o = ctx.items.get("1");
         const hash = o !== undefined && "value" in o && typeof o.value === "string" && HASH.test(o.value) ? o.value : undefined;
         if (hash === undefined) return;
-        yield* Effect.ignore(deps.settle(ctx.host, hash));
-        return { hash };
+        const settled = yield* deps.settle(ctx.host, hash, ctx.job.id);
+        return { hash, settled };
       }),
   };
 }

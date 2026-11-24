@@ -23,12 +23,21 @@ afterEach(async () => {
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 async function rig() {
-  const settled: Array<{ host: MediaHashHost; hash: string }> = [];
+  const settled: Array<{ host: MediaHashHost; hash: string; job: string }> = [];
   const t = await testEngine({
     register: (kinds) => {
       // The `library` family (its kinds need catalogs this test never touches).
       registerLibraryKinds(kinds, { catalogs: { indexer: {}, reader: {} } as never, jobsRoot: "/nonexistent", library: () => undefined, online: () => Effect.succeed(true) });
-      kinds.registerKind(mediaHashKind({ settle: (host, hash) => Effect.sync(() => void settled.push({ host, hash })) }));
+      kinds.registerKind(
+        mediaHashKind({
+          settle: (host, hash, job) =>
+            Effect.sync(() => {
+              settled.push({ host, hash, job });
+              // A branch whose record could not be written: its outcome rides the job's result.
+              return { [host.branch]: { contentHash: hash }, other: { error: { code: "CONFLICT", message: "m", details: {} } } };
+            }),
+        }),
+      );
     },
   });
   engines.push(t);
@@ -54,6 +63,9 @@ describe("media.hash", () => {
     expect(settled).toHaveLength(1);
     expect(settled[0]!.hash).toBe(`blake3:${blake3Hex(readFileSync(file))}`);
     expect(settled[0]!.host.asset).toBe("a1");
+    expect(settled[0]!.job).toBe(v.id);
+    // Each branch's outcome is the job's result, a refusal to record included (review B2).
+    expect(v.result).toEqual({ hash: settled[0]!.hash, settled: { main: { contentHash: settled[0]!.hash }, other: { error: { code: "CONFLICT", message: "m", details: {} } } } });
   }, 90_000);
 
   test("a file whose stat moved after the host read it is not hashed", async () => {

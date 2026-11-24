@@ -47,7 +47,8 @@ import { JobEngineTag } from "./jobs/layer.ts";
 import { chainJobs, jobHandlers } from "./jobs/rpc.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag, mediaUrl } from "./media/cap-tokens.ts";
-import { previewHandlers } from "./media/preview-rpc.ts"; import { assetFileHandlers } from "./media/asset-file-rpc.ts";
+import { previewHandlers } from "./media/preview-rpc.ts";
+import { assetFileHandlers } from "./media/asset-file-rpc.ts";
 import { mediaCapabilities } from "./media/caps.ts";
 import { listen as mediaListen } from "./media/listen.ts";
 import { cacheProxyOf, render as mediaRender } from "./media/render.ts";
@@ -57,7 +58,6 @@ import { probeDeep } from "./media/probe-deep.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { reprobe } from "./media/reprobe.ts";
 import { matteEncode } from "./media/matte.ts";
-import { mediaFolderMap } from "./media/linked-folders.ts";
 import { testHooks } from "@finisher/fin-node";
 import { requireAbsolute, requireAbsoluteOpt } from "./paths.ts";
 import { dropPayload, metaJson } from "./history.ts";
@@ -493,8 +493,10 @@ export const HandlersLive = FinRpcs.toLayer(
       // 6B-1 Task 14: a proxy of a project asset, and the state of its tiers.
       "media.proxy": (req, options) => guard("media.proxy", proxiesOf((p) => p.request(ownerOf(options), req))),
       "media.proxy.status": (req, options) => guard("media.proxy.status", proxiesOf((p) => p.status(ownerOf(options), req))),
-      // 6B-1 Task 15 thumbnails; 6F's preview frames, SVG verdicts and font URLs (`media/preview-rpc.ts`); arch D40's `asset.hash` and `asset.relink` (`media/asset-file-rpc.ts`).
-      ...previewHandlers({ guard, media: mediaProxy, registry, svgChecks, ownerOf, principalOf }), ...assetFileHandlers({ guard, media: mediaProxy, registry }),
+      // 6B-1 Task 15 thumbnails; 6F's preview frames, SVG verdicts and font URLs (`media/preview-rpc.ts`).
+      ...previewHandlers({ guard, media: mediaProxy, registry, svgChecks, ownerOf, principalOf }),
+      // Arch D40: `asset.hash`, `asset.relink` and `media.folder.map` (`media/asset-file-rpc.ts`).
+      ...assetFileHandlers({ guard, media: mediaProxy, registry, ownerOf }),
       // 6C Task 18: an asset's pcm48 or pcm16m feed.
       "media.pcm": (req, options) =>
         guard("media.pcm", mediaProxy?.pcm === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "PCM feeds are not served here", { feature: "mediaPcm" })) : mediaProxy.pcm.request(ownerOf(options), req)),
@@ -516,8 +518,6 @@ export const HandlersLive = FinRpcs.toLayer(
           "asset.reprobe",
           withMeta(options, (m) => reprobe({ ...mediaDeps, registry, capabilities: capabilitiesOf, projects }, chainOf(options)?.principal, ownerOf(options), m, req)),
         ),
-      // Arch D40: the owner maps a linked folder's id to a folder here (the chain checked `library.admin`, the challenge and a device's roots).
-      "media.folder.map": (req, options) => guard("media.folder.map", mediaProxy?.folders === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "linked folders are not served here", { feature: "linkedFolders" })) : mediaFolderMap(mediaProxy.folders, req, ownerOf(options))),
       "fonts.catalog": () => guard("fonts.catalog", fonts.catalog()),
       "fonts.status": () => guard("fonts.status", fonts.status()),
       // `pinned` needs the project open (its pins are the engine's): opened on demand.

@@ -34,7 +34,8 @@
 // (`rootsChanged`: `Engine.setRoots`), and the vetted-originals record given them to choose roots.
 // Arch-schema9 Tasks 11 and 15: at open, a writable project's `legacy` assets are converted
 // (`legacy-relink.ts`), then every asset without a hash (and each whose file's stat moved) is
-// hashed in the background (`hash-fill.ts`); a commit's added assets are hashed too.
+// hashed in the background (`hash-fill.ts`); so is each asset a commit adds or changes and
+// leaves without a hash (an add, an `asset.update`, a relink: review N4).
 import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -228,9 +229,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         if (pcm === undefined) early.add(id);
         else pcmUses.add(id, committed.tx.branch, items);
       }
+      const changed = committed.diff.changes.filter((c) => c.kind === "asset" && c.change !== "removed").map((c) => c.id);
+      if (changed.length > 0) void hashFill?.used(id, committed.tx.branch, changed, true);
       const added = committed.diff.changes.filter((c) => c.kind === "asset" && c.change === "added").map((c) => c.id);
       if (added.length === 0) return;
-      void hashFill?.used(id, committed.tx.branch, added);
       if (proxies === undefined) early.add(id);
       else proxyUses.add(id, committed.tx.branch, added);
     },
@@ -242,7 +244,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     renderHooks: new RenderHooks(),
     exportsSwept,
     rootDirs,
-    hashKindDeps: { settle: (host, hash) => (hashFill === undefined ? Effect.void : hashFill.settle(host, hash)) },
+    hashKindDeps: { settle: (host, hash, job) => (hashFill === undefined ? Effect.succeed({}) : hashFill.settle(host, hash, job)) },
     start(engine, library, projects) {
       libraryDirs = () => library.registry.list();
       registry = projects;

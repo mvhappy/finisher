@@ -6,15 +6,20 @@ import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "@finisher/core-types";
-import type { JobView } from "@finisher/contracts";
+import { type FinError, type JobView, type Principal } from "@finisher/contracts";
 import { blake3Hex, Engine, probe, testHooks } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { toFinError } from "../src/errors.ts";
+import { finError, toFinError } from "../src/errors.ts";
 import { type MediaHashHost, fileLine, mediaHashKind } from "../src/jobs/kinds/media.hash.ts";
 import { sampledFingerprintOf } from "../src/media/asset-url.ts";
 import { HASH_AUTHOR, HashFill } from "../src/media/hash-fill.ts";
-import { MemoryHashMarks } from "../src/media/hash-marks.ts";
+import { HashMarks, MemoryHashMarks } from "../src/media/hash-marks.ts";
+import { openControlStore } from "../src/control/db.ts";
+import { MODE_SCOPES } from "../src/agent/credentials.ts";
+import type { ChainProjects } from "../src/chain/resolve.ts";
+import { assetFileHandlers } from "../src/media/asset-file-rpc.ts";
+import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
 
 let work: string;
 const engines: Engine[] = [];
@@ -59,53 +64,74 @@ async function setup() {
   const engine = await Engine.create(serverData, dir, "P", "25");
   engines.push(engine);
   const submitted: Array<{ readonly kind: string; readonly params: unknown; readonly host: MediaHashHost }> = [];
+  /** The project's status, and a commit refusal to answer instead of committing. */
+  const state: { readOnly: boolean; refuse?: FinError | undefined } = { readOnly: false };
+  const logged: string[] = [];
   const registry = {
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
-    commit: (_: string, t: unknown) => Effect.tryPromise({ try: async () => JSON.parse(await engine.commit(JSON.stringify(t))), catch: toFinError }),
+    commit: (_: string, t: unknown, _g?: unknown, meta?: unknown) =>
+      state.refuse !== undefined
+        ? Effect.fail(state.refuse)
+        : Effect.tryPromise({ try: async () => JSON.parse(await engine.commit(JSON.stringify(t), undefined, meta === undefined ? undefined : JSON.stringify(meta))), catch: toFinError }),
     dirOf: () => dir,
     rootsOf: () => ({ project: dir, libraries: {}, folders: {} }),
+    status: () => Effect.succeed(state.readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
   } as never;
+  const views = new Map<string, JobView>();
   const fill = new HashFill({
     registry,
     marks: new MemoryHashMarks(),
     volumeOf: async () => ({}) as never,
+    log: (m) => logged.push(m),
     engine: {
       submit: (_owner, spec) => {
         submitted.push(spec as never);
         return Effect.succeed({ id: `j${submitted.length}` } as JobView);
       },
+      // The job runs when it is waited for, unless a test ran it already.
+      wait: (ids) =>
+        Effect.promise(async () => {
+          for (const id of ids) if (!views.has(id)) await runJob(Number(id.slice(1)) - 1);
+          return ids.map((id) => views.get(id)!);
+        }),
     },
   });
-  const kind = mediaHashKind({ settle: (h, x) => fill.settle(h, x) });
+  const kind = mediaHashKind({ settle: (h, x, job) => fill.settle(h, x, job) });
   /** Runs submitted job `n` as the worker would: the file its host names, hashed whole, refused when its stat moved. */
-  const runJob = async (n: number): Promise<void> => {
+  const runJob = async (n: number): Promise<JobView> => {
     const { host } = submitted[n]!;
+    const id = `j${n + 1}`;
     const path = join(dir, ...host.rel);
     const st = (await open(path, "r").then(async (fh) => [await fh.stat({ bigint: true }), await fh.close()][0])) as { size: bigint; mtimeNs: bigint };
     const items = new Map<string, { value?: unknown; error?: unknown }>();
-    if (Number(st.size) === host.file.size && String(st.mtimeNs) === host.file.mtimeNs) items.set("1", { value: hashOf(path) });
-    else items.set("1", { error: { code: "FILE_CHANGED" } });
-    await Effect.runPromise(kind.onSucceeded!({ host, items, job: { id: `j${n + 1}` } } as never) as Effect.Effect<unknown, never>);
-    fill.jobDone({ id: `j${n + 1}`, kind: "media.hash" });
+    const changed = !(Number(st.size) === host.file.size && String(st.mtimeNs) === host.file.mtimeNs);
+    items.set("1", changed ? { error: { code: "FILE_CHANGED" } } : { value: hashOf(path) });
+    const result = await Effect.runPromise(kind.onSucceeded!({ host, items, job: { id } } as never) as Effect.Effect<unknown, never>);
+    const view = { id, kind: "media.hash", state: "succeeded", ...(result === undefined ? {} : { result }), ...(changed ? { itemErrors: [{ item: "1", error: { code: "FILE_CHANGED", message: "the file changed", details: {} } }] } : {}) } as unknown as JobView;
+    views.set(id, view);
+    fill.jobDone({ id, kind: "media.hash" });
+    return view;
   };
   let txN = 0;
-  const add = async (op: Record<string, unknown>): Promise<string> => {
-    const rev = JSON.parse(await engine.snapshot("main")).rev as number;
-    const tx = { txId: `t-add-${++txN}`, author: "test", branch: "main", baseRev: rev, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.add", id: "$a", ...op }] };
+  const add = async (op: Record<string, unknown>, branch = "main"): Promise<string> => {
+    const rev = JSON.parse(await engine.snapshot(branch)).rev as number;
+    const tx = { txId: `t-add-${++txN}`, author: "test", branch, baseRev: rev, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.add", id: "$a", ...op }] };
     return (JSON.parse(await engine.commit(JSON.stringify(tx))) as { bindings: Record<string, string> }).bindings["$a"]!;
   };
-  const asset = async (id: string) => (JSON.parse(await engine.snapshot("main")).project.assets as Record<string, Record<string, unknown>>)[id]!;
-  const records = async (since: number) => JSON.parse(await engine.opsSince("main", since)) as Array<{ tx: { author: string; ops: Array<Record<string, unknown>> } }>;
-  const rev = async () => JSON.parse(await engine.snapshot("main")).rev as number;
+  const asset = async (id: string, branch = "main") => (JSON.parse(await engine.snapshot(branch)).project.assets as Record<string, Record<string, unknown>>)[id]!;
+  const records = async (since: number, branch = "main") => JSON.parse(await engine.opsSince(branch, since)) as Array<{ tx: { author: string; ops: Array<Record<string, unknown>> } }>;
+  const rev = async (branch = "main") => JSON.parse(await engine.snapshot(branch)).rev as number;
+  const branch = async (name: string): Promise<string> =>
+    (JSON.parse(await engine.branchCreate(JSON.stringify({ txId: `b-${name}`, author: "test", name, from: "main" }))) as { branch: { id: string } }).branch.id;
   /** A generated file of `size` bytes in the project folder, added as an image asset without a hash (as a file over 256 MiB is). */
-  const addLarge = async (name: string, size: number, hashed = false) => {
+  const addLarge = async (name: string, size: number, hashed = false, fingerprint?: string) => {
     mkdirSync(dir, { recursive: true });
     const path = join(dir, name);
     writeFileSync(path, bytes(size, size));
-    const id = await add({ kind: "image", location: { root: { kind: "project" }, path: name }, fingerprint: await fp2Of(path), ...(hashed ? { contentHash: hashOf(path) } : {}), image: { width: 16, height: 16 } });
+    const id = await add({ kind: "image", location: { root: { kind: "project" }, path: name }, fingerprint: fingerprint ?? (await fp2Of(path)), ...(hashed ? { contentHash: hashOf(path) } : {}), image: { width: 16, height: 16 } });
     return { path, id };
   };
-  return { engine, dir, fill, submitted, runJob, add, asset, records, rev, addLarge };
+  return { engine, dir, fill, submitted, runJob, add, asset, records, rev, branch, addLarge, state, logged, views };
 }
 
 describe("hash fill (Task 11)", () => {
@@ -219,5 +245,161 @@ describe("a changed stat with an equal fp2 (Task 11 point 2, Task 13 test 13.3)"
     // Marked at the new fingerprint: the next open reads nothing.
     await fill.used("p", "main");
     expect(submitted).toHaveLength(2);
+  }, 60_000);
+});
+
+describe("review of Tasks 11 and 15", () => {
+  test("hashNow with wait answers the recorded hash once its job ends (B2)", async () => {
+    const { fill, submitted, asset, addLarge } = await setup();
+    const { path, id } = await addLarge("big.bin", 2 * MiB);
+    expect(await Effect.runPromise(fill.hashNow("p", "main", id, { wait: true }))).toEqual({ asset: id, contentHash: hashOf(path), job: "j1" });
+    expect((await asset(id)).contentHash).toBe(hashOf(path));
+    expect(submitted).toHaveLength(1);
+    // Asked again: the record answers.
+    expect(await Effect.runPromise(fill.hashNow("p", "main", id, { wait: true }))).toEqual({ asset: id, contentHash: hashOf(path), unchanged: true });
+    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id, { wait: true, timeoutMs: 0 })))).resolves.toMatchObject({ code: "INVALID_REQUEST" });
+  }, 60_000);
+
+  test("a hash that could not be recorded is logged and fails the waiting call (B2)", async () => {
+    const { fill, asset, addLarge, state, logged } = await setup();
+    const { id } = await addLarge("big.bin", MiB);
+    state.refuse = finError("STORE_BUSY", "the store is busy", {});
+    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id, { wait: true })))).resolves.toMatchObject({ code: "STORE_BUSY" });
+    expect(logged.join("\n")).toMatch(/hash of asset .* was not recorded on main: STORE_BUSY/);
+    expect((await asset(id)).contentHash).toBeUndefined();
+    // A file that changed under the job: the job's item error.
+    state.refuse = undefined;
+    const b = await addLarge("b.bin", MiB);
+    const r = await Effect.runPromise(fill.hashNow("p", "main", b.id));
+    expect(r).toMatchObject({ job: expect.any(String) });
+    utimesSync(b.path, new Date(), new Date(Date.now() + 60_000));
+    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", b.id, { wait: true })))).resolves.toMatchObject({ code: "FILE_CHANGED" });
+  }, 60_000);
+
+  test("re-exporting over a blake3: asset commits nothing (B3)", async () => {
+    const { fill, submitted, runJob, asset, rev, addLarge } = await setup();
+    // An asset whose fingerprint is its file's full hash (a sampled collision found earlier).
+    const h = `blake3:${blake3Hex(bytes(MiB, MiB))}`;
+    const { path, id } = await addLarge("clip.bin", MiB, true, h);
+    expect(await asset(id)).toMatchObject({ fingerprint: h, contentHash: h });
+    const r0 = await rev();
+    // First seen: no mark, taken as unchanged and marked.
+    await fill.used("p", "main");
+    expect(submitted).toHaveLength(0);
+    // Re-exported in place: other bytes, the same size, a new mtime. Read again, it is another
+    // file: nothing is committed (6E's refresh owns it), not an update to the new hash.
+    writeFileSync(path, bytes(MiB, 99));
+    utimesSync(path, new Date(), new Date(Date.now() + 30_000));
+    await fill.used("p", "main");
+    expect(submitted).toHaveLength(1);
+    await runJob(0);
+    expect(await rev()).toBe(r0);
+    expect(await asset(id)).toMatchObject({ fingerprint: h, contentHash: h });
+    // Known now at this stat: the next open reads nothing and commits nothing.
+    await fill.used("p", "main");
+    expect(submitted).toHaveLength(1);
+    expect(await rev()).toBe(r0);
+    // Without a recorded hash, asked to wait: the file is not the one the record names.
+    const h2 = `blake3:${blake3Hex(bytes(MiB + 1, MiB + 1))}`;
+    const other = await addLarge("other.bin", MiB + 1, false, h2);
+    writeFileSync(other.path, bytes(MiB + 1, 7));
+    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", other.id, { wait: true })))).resolves.toMatchObject({ code: "ASSET_CHANGED" });
+    expect((await asset(other.id)).contentHash).toBeUndefined();
+  }, 60_000);
+
+  test("a read-only project is neither hashed nor asked to hash (N2)", async () => {
+    const { fill, submitted, addLarge, state } = await setup();
+    const { id } = await addLarge("big.bin", MiB);
+    state.readOnly = true;
+    await fill.used("p", "main");
+    expect(submitted).toHaveLength(0);
+    await expect(Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id)))).resolves.toMatchObject({ code: "PROJECT_READ_ONLY" });
+  }, 60_000);
+
+  test("a commit that leaves an asset without a hash starts one; a hashed one is not read (N4)", async () => {
+    const { fill, submitted, addLarge } = await setup();
+    const bare = await addLarge("bare.bin", MiB);
+    const hashed = await addLarge("hashed.bin", MiB, true);
+    await fill.used("p", "main", [hashed.id], true);
+    expect(submitted).toHaveLength(0);
+    await fill.used("p", "main", [bare.id, hashed.id], true);
+    expect(submitted.map((j) => j.host.asset)).toEqual([bare.id]);
+  }, 60_000);
+
+  test("one read per file: branches that ask share the job, and later ones its result (B1)", async () => {
+    const { fill, submitted, runJob, asset, rev, branch, addLarge } = await setup();
+    const { path, id } = await addLarge("big.bin", 2 * MiB);
+    const feature = await branch("feature");
+    const other = await branch("other");
+    await fill.used("p", "main");
+    await fill.used("p", feature);
+    expect(submitted).toHaveLength(1);
+    const r = { feature: await rev(feature), other: await rev(other) };
+    const view = await runJob(0);
+    // Each branch that asked got its commit; the result names each.
+    expect((await asset(id)).contentHash).toBe(hashOf(path));
+    expect((await asset(id, feature)).contentHash).toBe(hashOf(path));
+    expect(await rev(feature)).toBe(r.feature + 1);
+    expect(Object.keys((view.result as { settled: object }).settled).sort()).toEqual([feature, "main"].sort());
+    // A branch that asks after the job ended: the file is known at its stat, nothing is read.
+    await fill.used("p", other);
+    expect(submitted).toHaveLength(1);
+    expect((await asset(id, other)).contentHash).toBe(hashOf(path));
+    expect(await rev(other)).toBe(r.other + 1);
+  }, 60_000);
+});
+
+describe("marks per fingerprint (N3)", () => {
+  test("two branches naming different files for one asset keep a mark each", async () => {
+    const sd = mkdtempSync(join(work, "control-"));
+    const control = openControlStore(sd, { serverId: "sid", checkpoint: false });
+    try {
+      for (const marks of [new HashMarks(control.db), new MemoryHashMarks()]) {
+        const at = { size: 1, mtimeNs: "1", dev: "1", ino: "1" };
+        marks.put("p", "a1", { ...at, fingerprint: "fp2:a", contentHash: "blake3:a" });
+        marks.put("p", "a1", { ...at, ino: "2", fingerprint: "fp2:b", contentHash: "blake3:b" });
+        expect(marks.get("p", "a1", "fp2:a")).toEqual({ ...at, fingerprint: "fp2:a", contentHash: "blake3:a" });
+        expect(marks.get("p", "a1", "fp2:b")).toEqual({ ...at, ino: "2", fingerprint: "fp2:b", contentHash: "blake3:b" });
+        marks.put("p", "a1", { ...at, fingerprint: "fp2:a", contentHash: "blake3:c" });
+        expect(marks.get("p", "a1", "fp2:a")?.contentHash).toBe("blake3:c");
+        expect(marks.get("p", "a1", "fp2:b")?.contentHash).toBe("blake3:b");
+        marks.drop("p", "a1");
+        expect(marks.get("p", "a1", "fp2:a")).toBeUndefined();
+        expect(marks.get("p", "a1", "fp2:b")).toBeUndefined();
+      }
+    } finally {
+      await control.close();
+    }
+  });
+});
+
+describe("asset.hash through the chain (B2, N1)", () => {
+  const A = "01aaaaaaaaaaaaaaaaaaaaaaaa";
+  const AGENT = "01agent000000000000000000a";
+
+  test("an agent session's principal gets the hash with wait; another branch than its own is refused", async () => {
+    const { engine, fill, addLarge } = await setup();
+    const { path, id } = await addLarge("big.bin", MiB);
+    const mine = (JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b-mine", author: `agent:${AGENT}`, name: "mine", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const ids: Record<string, string> = { main: "main", mine, [mine]: mine };
+    const resolveBranch = (_p: string, ref: string) => (ids[ref] === undefined ? Effect.fail(finError("BRANCH_NOT_FOUND", ref, {})) : Effect.succeed(ids[ref]!));
+    const projects: ChainProjects = {
+      isOpen: () => true,
+      dirOf: () => "/p",
+      resolveBranch,
+      branches: () => Effect.succeed([{ id: "main", createdBy: "user" }, { id: mine, createdBy: `agent:${AGENT}` }]),
+    };
+    // A `draft` session's scopes: no `jobs.control`, so the server's own job is not one it may
+    // wait for with `jobs.wait`; the call waits for it instead.
+    const scopes = MODE_SCOPES.draft;
+    expect(scopes).not.toContain("jobs.control");
+    const agent: Principal = { kind: "agent", id: AGENT, scopes, projects: [A], branches: ["own"], human: false };
+    const handlers = assetFileHandlers({ guard: (_t, e) => e, media: { hashFill: fill }, registry: { ensure: () => Effect.void, resolveBranch }, ownerOf: () => ({ kind: "agent", id: AGENT }) });
+    const h = chainHarness({ 1: agent }, { projects }, () => ({ "asset.hash": handlers["asset.hash"] }));
+    const exit = await h.call(1, "asset.hash", { projectId: A, branch: "mine", asset: id, wait: true });
+    expect(errorOf(exit)).toBeUndefined();
+    expect(Exit.isSuccess(exit) && exit.value).toEqual({ asset: id, contentHash: hashOf(path), job: "j1" });
+    // `targets: ["branch"]` (N1): the agent's branch limit applies to the branch it names.
+    expect(codeOf(await h.call(1, "asset.hash", { projectId: A, branch: "main", asset: id, wait: true }))).toBe("BRANCH_NOT_ALLOWED");
   }, 60_000);
 });

@@ -9,8 +9,9 @@
 //! round trip) and ask the server to place a workspace file into `assets/` (`asset.probe
 //! {place}`: the asset records the placed copy); a file the user owns is linked where it lies.
 //! Arch D40 (plan arch-schema9): `hash` has the server hash an asset's file whole now (Task 11:
-//! its `media.hash` job commits `asset.hash`; `--wait` waits for it), `relink` has it convert a
-//! `legacy` asset (schema 8's path) to a root (Task 15: one `asset.update`).
+//! its `media.hash` job commits `asset.hash`; `--wait` has the server wait for the hash to be
+//! recorded, so no access to its job is needed), `relink` has it convert a `legacy` asset
+//! (schema 8's path) to a root (Task 15: one `asset.update`).
 
 use clap::{Args, Subcommand};
 use fin_core::{AssetMove, CoreError, Op};
@@ -211,14 +212,15 @@ pub fn reprobe(backend: &dyn Backend, g: &Globals, a: &ReprobeArgs) -> Result<Va
 pub struct HashArgs {
     #[arg(value_name = "aN")]
     pub asset: String,
-    /// Wait for the hash to be recorded (at most 600 s; `fin wait <job>` waits longer).
+    /// Wait for the hash to be recorded (at most fin's wait; run it again to wait longer).
     #[arg(long)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wait: bool,
 }
 
-/// `fin asset hash`: `{asset, job}` (the job hashing it; with `--wait`, once it succeeded, plus
-/// `jobs`), or `{asset, contentHash, unchanged: true}` when the record already holds the hash.
+/// `fin asset hash`: `{asset, job}` (the job hashing it), or `{asset, contentHash, unchanged:
+/// true}` when the record already holds the hash; with `--wait`, `{asset, contentHash, job?}` once
+/// the server recorded it (the server waits: its job is its own, review B2), or why it did not.
 pub fn hash(backend: &dyn Backend, g: &Globals, a: &HashArgs) -> Result<Value, CoreError> {
     if backend.dry_run_only() {
         return Err(
@@ -227,20 +229,19 @@ pub fn hash(backend: &dyn Backend, g: &Globals, a: &HashArgs) -> Result<Value, C
         );
     }
     let branch = target_branch(backend, g)?;
-    let mut doc =
-        backend.project_call("asset.hash", json!({ "branch": branch, "asset": a.asset }))?;
-    if let (true, Some(job)) = (a.wait, doc["job"].as_str().map(str::to_string)) {
-        let waited = super::job::wait(
-            backend,
-            &super::job::WaitArgs {
-                ids: vec![job],
-                any: false,
-                timeout: Some("600".into()),
-            },
-        )?;
-        doc["jobs"] = waited["jobs"].clone();
+    let req = json!({ "branch": branch, "asset": a.asset });
+    if !a.wait {
+        return backend.project_call("asset.hash", req);
     }
-    Ok(doc)
+    super::bounded::waiting(backend, "asset.hash", req).map_err(|mut e| {
+        if e.code == "WAIT_TIMEOUT" {
+            e.fix = Some(format!(
+                "the hash keeps being read: fin asset hash {} --wait again waits for the same job",
+                crate::follow::quote(&a.asset)
+            ));
+        }
+        e
+    })
 }
 
 /// Convert a `legacy` asset (a schema-8 project's path) to a root the server chooses, as the

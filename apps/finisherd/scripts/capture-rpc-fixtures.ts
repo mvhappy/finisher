@@ -312,6 +312,26 @@ try {
     ok(await c.call("diagnostics.purge", { selector: { before: 0 }, challenge: code }));
   });
 
+  // Arch D40 review S2: `fin asset hash` of an asset with no hash answers the job reading its
+  // file. A real file in the project folder, added as probed with its hash left out (as a file
+  // over 256 MiB is added); the commit starts the job, which the call joins. Not replayed by
+  // `rpc_contract.rs` (its project holds no such file): `client_tests.rs` decodes it.
+  {
+    const png = join(dir, "media", "still.png");
+    mkdirSync(join(dir, "media"), { recursive: true });
+    writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+    const c = await connectProved(server);
+    const p = ok<{ location: unknown; fingerprint: string; image: unknown }>(await c.call("asset.probe", { projectId, path: png }));
+    const head = ok<{ rev: number }>(await c.call("snapshot.get", { projectId, branch: "main" })).rev;
+    const add = { op: "asset.add", id: "$h", kind: "image", location: p.location, fingerprint: p.fingerprint, image: p.image };
+    const added = ok<{ bindings: Record<string, string> }>(await c.call("tx.commit", { projectId, tx: tx("fx-h0", head, [add]), generation: await generationOf(c, projectId) }));
+    await c.close();
+    await scenario("asset-hash-job", async (c) => {
+      const v = ok<{ job?: string }>(await c.call("asset.hash", { projectId, branch: "main", asset: added.bindings.$h }));
+      if (typeof v.job !== "string") throw new Error(`asset-hash-job: expected a job, got ${JSON.stringify(v)}`);
+    });
+  }
+
   // Last: it changes the database's incarnation.
   await unary("project-rebuild", "project.rebuild", {});
 } finally {

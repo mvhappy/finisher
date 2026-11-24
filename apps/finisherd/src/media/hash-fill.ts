@@ -2,26 +2,34 @@
 //
 // - **Fill.** `asset.probe` hashes a file of at most 256 MiB itself (`contentHash` in the add).
 //   Every other project asset without a `contentHash` (a larger file, one added without a server
-//   probe) gets one `media.hash` job (`jobs/kinds/media.hash.ts`: background priority, a read
-//   budget of its own), started when a commit adds the asset and when the project is opened.
-//   Before the job the file's sampled fingerprint is checked against the record: a file that
-//   is not the one the record names is left alone (6E's refresh owns changed files). The job's
-//   hash is committed as `asset.hash` by the system author `system:media`; an `ASSET_CHANGED`
-//   (the record moved on meanwhile) commits nothing.
-// - **Point 2: a changed stat with an equal `fp2`.** Each hash read or confirmed leaves a mark
-//   (`hash-marks.ts`: the record's fingerprint and hash, the file's size, mtime and identity).
-//   At open, a hashed asset whose file's stat moved while its sampled fingerprint did not is
-//   hashed again: the same hash means untouched (the mark moves); another hash means the file
-//   changed where the samples do not look, and the refresh commits `asset.update` whose
-//   `fingerprint` and `contentHash` are both that `blake3:` value (Task 13 point 2: every cache
-//   key moves with the fingerprint), the asset's location and probe fields as they were. A
-//   hashed asset with no mark is taken as unchanged and marked (the residual the spec records).
+//   probe, one an `asset.update` or a relink left without one) gets a `media.hash` job
+//   (`jobs/kinds/media.hash.ts`: background priority, a read budget of its own), started when a
+//   commit leaves the asset without a hash and when the project is opened. Before the job the
+//   file's sampled fingerprint is checked against the record: a file that is not the one the
+//   record names is left alone (6E's refresh owns changed files). The job's hash is committed as
+//   `asset.hash` by the system author `system:media`; a record that moved on meanwhile gets
+//   nothing. A read-only project (`OLD_LAYOUT`, any `readOnly` status) is never hashed.
+// - **One read per file** (review B1): one job per project, asset and record fingerprint, whichever
+//   branches ask; each branch that asked while it ran gets its own commit when it ends (they
+//   merge clean: fin-core skips a copied `asset.hash` whose result the target has). A file this
+//   server already read whole (its mark, below, at the file's stat now) is not read again: its
+//   hash is committed at once.
+// - **Point 2: a changed stat with an equal `fp2`.** Each whole read leaves a mark (`hash-marks.ts`,
+//   per project, asset and record fingerprint: the file's hash, size, mtime and identity). At
+//   open, a hashed asset whose file's stat moved while its sampled fingerprint did not is hashed
+//   again: the same hash means untouched (the mark moves); another hash means the file changed
+//   where the samples do not look, and the refresh commits `asset.update` whose `fingerprint`
+//   and `contentHash` are both that `blake3:` value (Task 13 point 2: every cache key moves with
+//   the fingerprint), the asset's location and probe fields as they were. A hashed asset with no
+//   mark is taken as unchanged and marked (the residual the spec records).
+// - **A `blake3:` fingerprint** names the bytes themselves (review B3): a file whose hash is
+//   another is another file, and nothing is committed (6E's refresh owns it).
 // - **`hashNow`** (`asset.hash` RPC, `fin asset hash <id> [--wait]`): the same, for one asset,
-//   now; it answers the job to wait on, or the hash already recorded.
+//   now; it answers the job, or with `wait` the hash once recorded (or why it was not), waited
+//   for here, so the caller needs no access to the server's job (review B2).
 // - `legacy` assets (schema 8's path) are not hashed: `legacy-relink.ts` converts them first.
-import { stat } from "node:fs/promises";
-import { open } from "node:fs/promises";
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import { open, stat } from "node:fs/promises";
+import { type FinError, type FinErrorData, JOB_WAIT_DEFAULT_MS, JOB_WAIT_MAX_MS, type JobOwner, type JobView } from "@finisher/contracts";
 import type { LibraryHashParams, VolumeIdentity } from "@finisher/core-types";
 import { Effect } from "effect";
 import { ulid } from "../control/ulid.ts";
@@ -40,6 +48,12 @@ export const HASH_OWNER: JobOwner = { kind: "system", id: "media" };
 /** A file's read budget when no library gives one: 64 MiB/s. */
 export const HASH_READ_BPS = 64 * 1024 * 1024;
 
+/** A system commit's meta: committed only while the branch head is `rev` (else `CONFLICT {reason: headMoved}`). */
+export const ON_HEAD = (rev: number) => ({ actor: { kind: "unknown" }, expectRev: rev });
+
+/** The store's refusal of an `expectRev` that is no longer the head. */
+export const headMoved = (e: FinError): boolean => e.code === "CONFLICT" && (e.details as { reason?: unknown } | null | undefined)?.reason === "headMoved";
+
 /** A library root's job fields (the library registry's row). */
 export interface HashLibrary {
   readonly root: string;
@@ -49,9 +63,9 @@ export interface HashLibrary {
 }
 
 export interface HashFillDeps {
-  readonly registry: Pick<ProjectRegistryShape, "snapshot" | "commit" | "dirOf"> & { readonly rootsOf?: ((projectId: string) => Roots | undefined) | undefined };
-  /** Submits the job (the engine's `submit`); absent: nothing is hashed in the background. */
-  readonly engine?: Pick<JobEngine, "submit">;
+  readonly registry: Pick<ProjectRegistryShape, "snapshot" | "commit" | "dirOf" | "status"> & { readonly rootsOf?: ((projectId: string) => Roots | undefined) | undefined };
+  /** Submits and waits for the job (the engine's); absent: nothing is hashed in the background. */
+  readonly engine?: Pick<JobEngine, "submit" | "wait">;
   readonly marks?: HashMarkStore;
   /** A library root by id. */
   readonly library?: (id: string) => HashLibrary | undefined;
@@ -63,7 +77,20 @@ export interface HashFillDeps {
 /** What `hashNow` answers. */
 export type HashNowAnswer =
   | { readonly asset: string; readonly contentHash: string; readonly unchanged: true }
-  | { readonly asset: string; readonly job: string };
+  | { readonly asset: string; readonly job: string }
+  | { readonly asset: string; readonly contentHash: string; readonly job?: string };
+
+/** `hashNow`'s options: `wait` for the hash to be recorded, at most `timeoutMs`. */
+export interface HashNowOptions {
+  readonly wait?: boolean | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+/** One branch's outcome of a read hash (the job's result's `settled`). */
+export type Settled =
+  | { readonly contentHash: string; readonly rev?: number; readonly txId?: string }
+  | { readonly skipped: "changed" | "moved" | "readOnly" }
+  | { readonly error: FinErrorData };
 
 interface AssetJson {
   readonly kind?: string;
@@ -77,6 +104,15 @@ interface Snap {
   readonly rev: number;
   readonly project: { readonly schemaVersion?: number; readonly assets?: Record<string, AssetJson> };
 }
+
+/** A job in flight for one project, asset and fingerprint: its id once submitted, and every branch that asked. */
+interface InFlight {
+  readonly started: Promise<FillResult>;
+  readonly branches: Set<string>;
+  id?: string;
+}
+
+type FillResult = "changed" | "noEngine" | "missing" | { readonly job: string };
 
 /** A file's stat, `undefined` when it is not a regular file now. */
 async function statOf(path: string): Promise<FileStat | undefined> {
@@ -102,6 +138,10 @@ async function sampledMatch(path: string, fingerprint: string, s: FileStat): Pro
   }
 }
 
+const dataOf = (e: FinError): FinErrorData => ({ code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) });
+const errorOf = (d: FinErrorData): FinError => finError(d.code, d.message, d.details, d.fix);
+const keyOf = (projectId: string, asset: string, fingerprint: string): string => JSON.stringify([projectId, asset, fingerprint]);
+
 /** The fields of an asset the refresh's `asset.update` carries over unchanged (its probe's). */
 const PROBE_FIELDS = ["duration", "video", "audio", "image", "lottie", "font", "lut"] as const;
 
@@ -109,8 +149,8 @@ export class HashFill {
   readonly #deps: HashFillDeps;
   readonly #marks: HashMarkStore;
   readonly #log: (message: string) => void;
-  /** Jobs in flight, by project, asset and fingerprint. */
-  readonly #inflight = new Map<string, string>();
+  /** Jobs in flight, by project, asset and fingerprint (`keyOf`). */
+  readonly #inflight = new Map<string, InFlight>();
 
   constructor(deps: HashFillDeps) {
     this.#deps = deps;
@@ -121,21 +161,24 @@ export class HashFill {
   /** A job ended (the engine's `onDone`): its asset may be asked for again. */
   jobDone(job: Pick<JobView, "id" | "kind">): void {
     if (job.kind !== MEDIA_HASH) return;
-    for (const [k, id] of this.#inflight) if (id === job.id) this.#inflight.delete(k);
+    for (const [k, f] of this.#inflight) if (f.id === job.id) this.#inflight.delete(k);
   }
 
   /**
-   * The project was opened, or a commit added `assets` (all of the branch's when absent): each
-   * asset without a hash gets a job, and each hashed one whose file's stat moved is re-read
-   * (module docs). Never fails: a refusal is logged.
+   * The project was opened (`assets` absent: every asset of the branch), or a commit left
+   * `assets` changed (`missingOnly`: only those without a hash are looked at): each asset without
+   * a hash gets one, and each hashed one whose file's stat moved is re-read (module docs). Never
+   * fails: a refusal is logged.
    */
-  async used(projectId: string, branch: string, assets?: ReadonlyArray<string>): Promise<void> {
+  async used(projectId: string, branch: string, assets?: ReadonlyArray<string>, missingOnly = false): Promise<void> {
     try {
+      if (await this.#readOnly(projectId)) return;
       const snap = await this.#snapshot(projectId, branch);
       const all = snap.project.assets ?? {};
       for (const id of assets ?? Object.keys(all)) {
         const a = Object.hasOwn(all, id) ? all[id] : undefined;
-        if (a !== undefined) await this.#consider(projectId, branch, id, a).catch((e: unknown) => this.#log(`media: asset ${id} was not hashed: ${String((e as Error)?.message ?? e)}`));
+        if (a === undefined || (missingOnly && a.contentHash !== undefined)) continue;
+        await this.#consider(projectId, branch, id, a).catch((e: unknown) => this.#log(`media: asset ${id} was not hashed: ${String((e as Error)?.message ?? e)}`));
       }
     } catch (e) {
       this.#log(`media: the hash fill of a project did not run: ${e instanceof Error ? e.message : String(e)}`);
@@ -143,16 +186,27 @@ export class HashFill {
   }
 
   /**
-   * `asset.hash`: hash asset `asset` of `branch` now. Answers its recorded hash (`unchanged`),
-   * or the job that will commit one. `ASSET_NOT_FOUND`; `INVALID_REQUEST {reason: "legacy"}`
-   * for a schema-8 location (relink it first); `ORIGINALS_MISSING` when its file is not here;
-   * `ASSET_CHANGED` when the file is not the one the record names; `SERVER_UNAVAILABLE` without
-   * a job engine.
+   * `asset.hash`: hash asset `asset` of `branch` now. Answers its recorded hash (`unchanged`), the
+   * job that will commit one, or with `wait` the hash once recorded (`HashNowOptions`).
+   * `ASSET_NOT_FOUND`; `PROJECT_READ_ONLY`; `INVALID_REQUEST {reason: "legacy"}` for a schema-8
+   * location (relink it first); `ORIGINALS_MISSING` when its file is not here; `ASSET_CHANGED`
+   * when the file is not the one the record names; `SERVER_UNAVAILABLE` without a job engine;
+   * waiting, `WAIT_TIMEOUT {jobs, timeoutMs}` (the job runs on), the job's error, or the error
+   * that kept the hash from being recorded.
    */
-  hashNow(projectId: string, branch: string, asset: string): Effect.Effect<HashNowAnswer, FinError> {
+  hashNow(projectId: string, branch: string, asset: string, opts: HashNowOptions = {}): Effect.Effect<HashNowAnswer, FinError> {
     const self = this;
+    const attempt = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: toFinError });
     return Effect.gen(function* () {
-      const snap = yield* Effect.tryPromise({ try: () => self.#snapshot(projectId, branch), catch: toFinError });
+      const timeoutMs = opts.timeoutMs ?? JOB_WAIT_DEFAULT_MS;
+      if (!(Number.isInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= JOB_WAIT_MAX_MS)) {
+        return yield* Effect.fail(finError("INVALID_REQUEST", `timeoutMs is 1 to ${JOB_WAIT_MAX_MS}, not ${timeoutMs}`, { field: "timeoutMs", max: JOB_WAIT_MAX_MS }));
+      }
+      const status = yield* self.#deps.registry.status(projectId);
+      if (status.readOnly != null) {
+        return yield* Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { projectId, reason: status.readOnly.reason }, status.readOnly.fix));
+      }
+      const snap = yield* attempt(() => self.#snapshot(projectId, branch));
       const all = snap.project.assets ?? {};
       const a = Object.hasOwn(all, asset) ? all[asset] : undefined;
       if (a === undefined) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset"));
@@ -163,95 +217,171 @@ export class HashFill {
       }
       const path = assetPath(a, rootsOfProject(self.#deps.registry, projectId));
       if (path === undefined) return yield* Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is offline`, { asset, reason: "unmapped", root: loc?.root ?? null }, "map its folder on this server, or relink the asset"));
-      const r = yield* Effect.tryPromise({ try: () => self.#fill(projectId, branch, asset, a, path), catch: toFinError });
-      if (r === "missing") return yield* Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is not on this machine`, { asset, reason: "missing" }, "put the file back, or relink the asset"));
-      if (r === "changed") {
-        return yield* Effect.fail(finError("ASSET_CHANGED", `the file of asset ${asset} changed since it was added`, { asset, reason: "fingerprint" }, "relink the asset to its file, or add the new file as an asset (fin asset add)"));
-      }
-      if (r === "noEngine") return yield* Effect.fail(finError("SERVER_UNAVAILABLE", "this server runs no media jobs", {}, "start finisherd with its job engine"));
-      return { asset, job: r.job } as const;
+      const missing = finError("ORIGINALS_MISSING", `the original of asset ${asset} is not on this machine`, { asset, reason: "missing" }, "put the file back, or relink the asset");
+      const file = yield* attempt(() => statOf(path));
+      if (file === undefined) return yield* Effect.fail(missing);
+      // Already read whole at this stat (another branch's job): recorded now, nothing is read.
+      const known = self.#known(projectId, asset, a.fingerprint ?? "", file);
+      if (known !== undefined) return yield* answerOf(asset, yield* attempt(() => self.#record(projectId, branch, asset, a.fingerprint ?? "", known, file)));
+      const r = yield* attempt(() => self.#fill(projectId, branch, asset, a, path, file));
+      if (r === "missing") return yield* Effect.fail(missing);
+      if (r === "changed") return yield* Effect.fail(changedError(asset));
+      if (r === "noEngine" || self.#deps.engine === undefined) return yield* Effect.fail(finError("SERVER_UNAVAILABLE", "this server runs no media jobs", {}, "start finisherd with its job engine"));
+      if (opts.wait !== true) return { asset, job: r.job } as const;
+      const [view] = yield* self.#deps.engine.wait([r.job], { timeoutMs });
+      return yield* self.#waited(projectId, branch, asset, view!);
     });
+  }
+
+  /** The answer of a waited job for `branch` (its result's `settled`, else the record as it is now). */
+  #waited(projectId: string, branch: string, asset: string, view: JobView): Effect.Effect<HashNowAnswer, FinError> {
+    if (view.state !== "succeeded") return Effect.fail(errorOf(view.error ?? { code: "JOB_FAILED", message: `the hash job ended ${view.state}`, details: { job: view.id, state: view.state } }));
+    const settled = (view.result as { settled?: Record<string, Settled> } | undefined)?.settled;
+    const mine = settled !== undefined && Object.hasOwn(settled, branch) ? settled[branch] : undefined;
+    if (mine !== undefined) return Effect.map(answerOf(asset, mine), (a) => ({ ...a, job: view.id }));
+    const item = view.itemErrors?.[0]?.error;
+    if (item !== undefined) return Effect.fail(errorOf(item));
+    // Settled before this branch asked (a restart's re-run): the record says.
+    return Effect.flatMap(
+      Effect.tryPromise({ try: () => this.#snapshot(projectId, branch), catch: toFinError }),
+      (snap) => {
+        const h = snap.project.assets?.[asset]?.contentHash;
+        return h === undefined ? Effect.fail(finError("ASSET_HASH_MISSING", `the hash of asset ${asset} was not recorded`, { assets: [asset] }, `run fin asset hash ${asset} --wait again`)) : Effect.succeed({ asset, contentHash: h, job: view.id });
+      },
+    );
   }
 
   /**
    * A `media.hash` job's hash of the file `host` names (its kind's `onSucceeded`, at least
-   * once): committed as `asset.hash`, or for a re-read that found another hash, as
-   * `asset.update` to the `blake3:` fingerprint; a record that moved on gets nothing.
+   * once): marked, then committed on each branch that asked (`#record`). Never fails: each
+   * branch's refusal is logged and is its outcome.
    */
-  settle(host: MediaHashHost, hash: string): Effect.Effect<unknown, FinError> {
-    return Effect.tapError(Effect.tryPromise({ try: () => this.#settle(host, hash), catch: toFinError }), (e) =>
-      Effect.sync(() => this.#log(`media: the hash of asset ${host.asset} was not recorded: ${e.code} ${e.message}`)),
-    );
+  settle(host: MediaHashHost, hash: string, job: string): Effect.Effect<Readonly<Record<string, Settled>>> {
+    return Effect.promise(async () => {
+      const { projectId, asset, fingerprint } = host;
+      const f = this.#inflight.get(keyOf(projectId, asset, fingerprint));
+      const branches = new Set([host.branch, ...(f?.id === job ? f.branches : [])]);
+      this.#marks.put(projectId, asset, { ...host.file, fingerprint, contentHash: hash });
+      const out: Record<string, Settled> = {};
+      for (const b of branches) {
+        out[b] = await this.#record(projectId, b, asset, fingerprint, hash, host.file).catch((e: unknown) => {
+          const err = toFinError(e);
+          this.#log(`media: the hash of asset ${asset} was not recorded on ${b}: ${err.code} ${err.message}`);
+          return { error: dataOf(err) };
+        });
+      }
+      return out;
+    });
   }
 
-  async #settle(host: MediaHashHost, hash: string): Promise<unknown> {
-    const { projectId, branch, asset } = host;
+  /**
+   * Records `hash`, the whole hash of the file the record's `fingerprint` names (stat `file`),
+   * on `branch`: `asset.hash` for a record without one; for a sampled fingerprint whose recorded
+   * hash is another, `asset.update` to the `blake3:` fingerprint (module docs); nothing for a
+   * `blake3:` fingerprint the bytes no longer have, a record that moved on, or a read-only project.
+   */
+  async #record(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat): Promise<Settled> {
+    // On the head it was decided at: a head that moved meanwhile is read again.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.#recordOnce(projectId, branch, asset, fingerprint, hash, file);
+      } catch (e) {
+        if (attempt >= 2 || !headMoved(toFinError(e))) throw e;
+      }
+    }
+  }
+
+  async #recordOnce(projectId: string, branch: string, asset: string, fingerprint: string, hash: string, file: FileStat): Promise<Settled> {
+    if (await this.#readOnly(projectId)) return { skipped: "readOnly" };
     const snap = await this.#snapshot(projectId, branch);
     const a = snap.project.assets?.[asset];
-    if (a === undefined || a.fingerprint !== host.fingerprint) return { asset, unchanged: true };
-    const mark = (fingerprint: string): void => this.#marks.put(projectId, asset, { ...host.file, fingerprint, contentHash: hash });
-    if (a.contentHash === hash) {
-      mark(host.fingerprint);
-      return { asset, unchanged: true };
-    }
-    // A re-read (point 2) or a `blake3:` fingerprint the bytes no longer have: the content changed
-    // where the samples do not look; the fingerprint becomes the full hash (Task 13 point 2).
-    const changed = host.prior !== undefined || (a.fingerprint?.startsWith("blake3:") === true && a.fingerprint !== hash);
-    if (!changed && a.contentHash === undefined) {
-      const op = { op: "asset.hash", id: asset, fingerprint: host.fingerprint, contentHash: hash };
-      const c = await this.#commit(projectId, branch, snap, op);
-      mark(host.fingerprint);
-      return c;
-    }
+    if (a === undefined || a.fingerprint !== fingerprint) return { skipped: "moved" };
+    if (a.contentHash === hash) return { contentHash: hash };
+    if (fingerprint.startsWith("blake3:") && fingerprint !== hash) return { skipped: "changed" };
+    if (a.contentHash === undefined) return { contentHash: hash, ...(await this.#commit(projectId, branch, snap, { op: "asset.hash", id: asset, fingerprint, contentHash: hash })) };
     const op: Record<string, unknown> = { op: "asset.update", id: asset, kind: a.kind, location: a.location, fingerprint: hash, contentHash: hash };
     for (const f of PROBE_FIELDS) if (a[f] !== undefined) op[f] = a[f];
     const c = await this.#commit(projectId, branch, snap, op);
-    mark(hash);
-    return c;
+    this.#marks.put(projectId, asset, { ...file, fingerprint: hash, contentHash: hash });
+    return { contentHash: hash, ...c };
   }
 
-  async #commit(projectId: string, branch: string, snap: Snap, op: unknown): Promise<unknown> {
+  async #commit(projectId: string, branch: string, snap: Snap, op: unknown): Promise<{ rev: number; txId: string }> {
     const tx = { txId: ulid(), author: HASH_AUTHOR, branch, baseRev: snap.rev, schemaVersion: snap.project.schemaVersion, ops: [op] };
-    return Effect.runPromise(this.#deps.registry.commit(projectId, tx));
+    const c = (await Effect.runPromise(this.#deps.registry.commit(projectId, tx, undefined, ON_HEAD(snap.rev)))) as { rev: number; tx: { txId: string } };
+    return { rev: c.rev, txId: c.tx.txId };
   }
 
   async #snapshot(projectId: string, branch: string): Promise<Snap> {
     return (await Effect.runPromise(this.#deps.registry.snapshot(projectId, branch))) as unknown as Snap;
   }
 
-  /** One asset at open or after its add (module docs). */
+  async #readOnly(projectId: string): Promise<boolean> {
+    return (await Effect.runPromise(this.#deps.registry.status(projectId))).readOnly != null;
+  }
+
+  /** The hash this server read of the file `fingerprint` names, when its stat is still `file`'s. */
+  #known(projectId: string, asset: string, fingerprint: string, file: FileStat): string | undefined {
+    const m = this.#marks.get(projectId, asset, fingerprint);
+    return m !== undefined && sameStat(m, file) ? m.contentHash : undefined;
+  }
+
+  /** One asset at open or after a commit (module docs). */
   async #consider(projectId: string, branch: string, id: string, a: AssetJson): Promise<void> {
     const loc = asLocation(a.location);
     if (loc === undefined || loc.root.kind === "legacy" || typeof a.fingerprint !== "string" || a.fingerprint.startsWith("fp1:")) return;
     const path = assetPath(a, rootsOfProject(this.#deps.registry, projectId));
     if (path === undefined) return;
-    if (a.contentHash === undefined) {
-      await this.#fill(projectId, branch, id, a, path);
-      return;
-    }
     const now = await statOf(path);
     if (now === undefined) return;
-    const m = this.#marks.get(projectId, id);
-    const current = m !== undefined && m.fingerprint === a.fingerprint && m.contentHash === a.contentHash;
-    if (current && sameStat(m, now)) return;
-    // Not compared yet: taken as unchanged when its samples match (the stated residual).
-    if (!current) {
+    const known = this.#known(projectId, id, a.fingerprint, now);
+    if (known !== undefined) {
+      if (known === a.contentHash) return;
+      // Read whole at this stat already (another branch's job, or this one's before a restart).
+      const s = await this.#record(projectId, branch, id, a.fingerprint, known, now);
+      if ("error" in s) this.#log(`media: the hash of asset ${id} was not recorded on ${branch}: ${s.error.code} ${s.error.message}`);
+      return;
+    }
+    if (a.contentHash === undefined) {
+      await this.#fill(projectId, branch, id, a, path, now);
+      return;
+    }
+    if (this.#marks.get(projectId, id, a.fingerprint) === undefined) {
+      // Not compared yet: taken as unchanged when its samples match (the stated residual).
       if ((await sampledMatch(path, a.fingerprint, now)) !== false) this.#marks.put(projectId, id, { ...now, fingerprint: a.fingerprint, contentHash: a.contentHash });
       return;
     }
-    await this.#fill(projectId, branch, id, a, path, a.contentHash);
+    await this.#fill(projectId, branch, id, a, path, now, a.contentHash);
   }
 
-  /** Submits the job for `a`'s file at `path` (`prior`: a re-read), unless its samples say it is another file. */
-  async #fill(projectId: string, branch: string, id: string, a: AssetJson, path: string, prior?: string): Promise<"missing" | "changed" | "noEngine" | { job: string }> {
+  /**
+   * The job for `a`'s file at `path` (stat `file`; `prior`: a re-read), unless its samples say it
+   * is another file: one per project, asset and fingerprint, joined by every branch that asks
+   * while it is in flight.
+   */
+  async #fill(projectId: string, branch: string, id: string, a: AssetJson, path: string, file: FileStat, prior?: string): Promise<FillResult> {
+    const fingerprint = a.fingerprint ?? "";
+    const key = keyOf(projectId, id, fingerprint);
+    const running = this.#inflight.get(key);
+    if (running !== undefined) {
+      running.branches.add(branch);
+      return running.started;
+    }
+    const f: InFlight = { started: this.#submit(projectId, branch, id, a, path, file, prior), branches: new Set([branch]) };
+    this.#inflight.set(key, f);
+    const r = await f.started.catch((e: unknown) => {
+      this.#inflight.delete(key);
+      throw e;
+    });
+    if (typeof r === "string") this.#inflight.delete(key);
+    else f.id = r.job;
+    return r;
+  }
+
+  async #submit(projectId: string, branch: string, id: string, a: AssetJson, path: string, file: FileStat, prior: string | undefined): Promise<FillResult> {
     const engine = this.#deps.engine;
     const fingerprint = a.fingerprint ?? "";
-    const key = JSON.stringify([projectId, branch, id, fingerprint]);
-    const running = this.#inflight.get(key);
-    if (running !== undefined) return { job: running };
-    // The stat first: the worker refuses a file whose size or mtime moved after the sample check.
-    const file = await statOf(path);
-    if (file === undefined) return "missing";
+    // The stat was read first: the worker refuses a file whose size or mtime moved after the sample check.
     if ((await sampledMatch(path, fingerprint, file)) === false) return "changed";
     if (engine === undefined) return "noEngine";
     const loc = asLocation(a.location)!;
@@ -259,7 +389,6 @@ export class HashFill {
     if (params === undefined) return "missing";
     const host: MediaHashHost = { projectId, branch, asset: id, fingerprint, ...(prior === undefined ? {} : { prior }), rel: loc.path.split("/"), file };
     const job = await Effect.runPromise(engine.submit(HASH_OWNER, { kind: MEDIA_HASH, params, project: projectId, priority: "background", host }));
-    this.#inflight.set(key, job.id);
     return { job: job.id };
   }
 
@@ -277,5 +406,22 @@ export class HashFill {
     if (root === undefined || this.#deps.volumeOf === undefined) return undefined;
     const volume = await this.#deps.volumeOf(root);
     return { library: projectId, root, hydrate: false, readBps: HASH_READ_BPS, volume, items: ["1"] };
+  }
+}
+
+const changedError = (asset: string): FinError =>
+  finError("ASSET_CHANGED", `the file of asset ${asset} changed since it was added`, { asset, reason: "fingerprint" }, "relink the asset to its file, or add the new file as an asset (fin asset add)");
+
+/** What `asset.hash` answers for a branch's outcome. */
+function answerOf(asset: string, s: Settled): Effect.Effect<{ readonly asset: string; readonly contentHash: string }, FinError> {
+  if ("contentHash" in s) return Effect.succeed({ asset, contentHash: s.contentHash });
+  if ("error" in s) return Effect.fail(errorOf(s.error));
+  switch (s.skipped) {
+    case "changed":
+      return Effect.fail(changedError(asset));
+    case "readOnly":
+      return Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { asset }, "open a writable copy of the project"));
+    case "moved":
+      return Effect.fail(finError("ASSET_CHANGED", `asset ${asset} was changed while its file was read`, { asset, reason: "record" }, `run fin asset hash ${asset} again`));
   }
 }
