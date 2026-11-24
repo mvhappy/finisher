@@ -15,7 +15,8 @@
 //   forever: the file's fingerprint moved (`fail`, `ASSET_CHANGED`), or no worker could check it, it
 //   hung or was interrupted (`SVG_UNCHECKED {reason, retryable, retryAfterMs}`); after that window a
 //   poll starts a check again. A server with no media checks at all fails the same way. A check
-//   whose answer is of other bytes (the file changed while it was staged) is `ASSET_CHANGED` too.
+//   whose pass is of other bytes (the file changed while it was staged) is `ASSET_CHANGED` too;
+//   one whose failure is (a failure names no bytes) is no answer: these bytes' check starts.
 // `blake3` is always the current bytes': the client draws only bytes whose BLAKE3 is a pass's.
 // **Faces** (#275): the verdict answered is the one for the faces the client converts with, and
 // the client's raster (fin-wasm's `rasterSvg`) converts with none, so it is the faceless verdict
