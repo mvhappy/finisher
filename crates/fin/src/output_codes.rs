@@ -472,4 +472,6 @@ pub(super) const UNAVAILABLE_CODES: &[&str] = &[
     "TOKEN_RATE_LIMITED",
     // A branch policy change waits for the project's writes in flight (5E Decision 18): try again.
     "POLICY_BUSY",
+    // The WASM core's pending-op queue is full (arch D50, #321).
+    "PENDING_FULL",
 ];
