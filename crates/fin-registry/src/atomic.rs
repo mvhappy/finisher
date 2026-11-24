@@ -2,12 +2,42 @@
 //! `fsync` of the directory (Unix). `tough`'s own datastore writes are neither (8A Task 1,
 //! gap 1), so nothing trusted is written through it.
 
+use std::cell::Cell;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Set by [`without_sync`] on this thread only: writes stay atomic, but nothing is synced.
+    static NO_SYNC: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `f` with this thread's registry writes not synced (#556): for test fixtures that build
+/// and publish a registry to test against, which need no crash safety and whose syncs
+/// (`F_FULLFSYNC` on macOS) were most of their cost, and slower still on a loaded disk. Other
+/// threads, a server under test among them, keep syncing.
+#[cfg(feature = "test-hooks")]
+pub fn without_sync<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NO_SYNC.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(NO_SYNC.with(|c| c.replace(true)));
+    f()
+}
+
+/// `f.sync_all()`, unless [`without_sync`] is running on this thread.
+pub(crate) fn sync_file(f: &fs::File) -> std::io::Result<()> {
+    if NO_SYNC.with(Cell::get) {
+        return Ok(());
+    }
+    f.sync_all()
+}
 
 /// A name for a temp file or directory next to `path`, unique within this process.
 pub(crate) fn temp_sibling(path: &Path) -> PathBuf {
@@ -45,7 +75,7 @@ fn write_with(
     let r = (|| {
         let mut f = create(&tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        sync_file(&f)?;
         drop(f);
         fs::rename(&tmp, path)?;
         sync_dir(path.parent().unwrap_or(Path::new(".")))
@@ -61,7 +91,7 @@ fn write_with(
 pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
-        fs::File::open(dir)?.sync_all()?;
+        sync_file(&fs::File::open(dir)?)?;
     }
     #[cfg(not(unix))]
     {
@@ -150,5 +180,26 @@ mod windows_tests {
         assert_eq!(listing(tmp.path()), ["current"]);
         super::write(&p, b"2").unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"2");
+    }
+}
+
+#[cfg(all(test, feature = "test-hooks"))]
+mod no_sync_tests {
+    use super::{NO_SYNC, without_sync};
+
+    #[test]
+    fn without_sync_is_this_threads_and_restored() {
+        let off = |()| NO_SYNC.with(std::cell::Cell::get);
+        assert!(!off(()));
+        without_sync(|| {
+            assert!(off(()));
+            // Another thread keeps syncing.
+            assert!(!std::thread::spawn(|| NO_SYNC.with(std::cell::Cell::get)).join().unwrap());
+            without_sync(|| assert!(off(())));
+            assert!(off(()), "a nested call restores what it found");
+        });
+        assert!(!off(()));
+        let _ = std::panic::catch_unwind(|| without_sync(|| panic!("restored on unwind")));
+        assert!(!off(()));
     }
 }
