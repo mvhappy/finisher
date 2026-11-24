@@ -110,6 +110,8 @@ export function repeatCommands(runId: string, amb: readonly Ambiguous[], clis: r
 }
 
 const cell = (s: string): string => s.replace(/\|/g, "\\|");
+/** Text shown literally in markdown: its markdown characters escaped (a variant may hold `[1m]`, #621). */
+const md = (s: string): string => s.replace(/[\\`*_[\]<>|~#!(){}]/g, "\\$&");
 const count = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n));
 function wall(ms: number): string {
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
@@ -137,7 +139,7 @@ export function renderReport(input: ReportInput): string {
   const clis = [...new Set(results.map((e) => e.cli))];
   const lines: string[] = [`# Eval report ${runId}`, ""];
   if (against) lines.push(`Against: ${against.runId}`);
-  lines.push(`Variants: ${clis.map((c) => `${c} = ${[...new Set(results.filter((e) => e.cli === c).map((e) => e.variant))].join(", ")}`).join(" · ")}`, "");
+  lines.push(`Variants: ${clis.map((c) => `${c} = ${[...new Set(results.filter((e) => e.cli === c).map((e) => md(e.variant)))].join(", ")}`).join(" · ")}`, "");
 
   lines.push("## Totals", "");
   for (const cli of clis) {

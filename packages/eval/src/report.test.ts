@@ -152,6 +152,11 @@ describe("ambiguous results", () => {
     expect(repeatCommands("r", [], clis)).toEqual([]);
   });
 
+  it("a variant renders literally: markdown in it is escaped (#621)", () => {
+    const md = renderReport({ runId: "r", results: [{ ...resultOf({ cli: "claude", task: "t" }), variant: "claudeCode:sonnet[1m]*x*_y_" }], catches: CATCHES });
+    expect(md).toContain("Variants: claude = claudeCode:sonnet\\[1m\\]\\*x\\*\\_y\\_\n");
+  });
+
   it("an all-clear report has no ambiguous command", () => {
     const md = renderReport({ runId: "r", results: [resultOf({ cli: "claude", task: "t" })], catches: CATCHES });
     expect(md).toContain("## Ambiguous\n\nNone.");

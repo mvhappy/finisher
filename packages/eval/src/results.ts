@@ -11,7 +11,7 @@
 //   hold text (a prompt, model output, a tool's input) is refused here even if a bug added it.
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { RUN_ID, STORED_VARIANT, TASK_ID } from "./eval-tag.ts";
+import { RUN_ID, TASK_ID, VARIANT } from "./eval-tag.ts";
 import type { RunRecord, Score } from "./generated/eval-types.ts";
 
 export { TASK_ID } from "./eval-tag.ts";
@@ -125,7 +125,8 @@ export function checkEntry(value: unknown): asserts value is ResultEntry {
   const e = onlyFields("result", value, "entry") as unknown as ResultEntry;
   if (typeof e.cli !== "string" || !NAME.test(e.cli)) throw invalid(`cli ${JSON.stringify(e.cli)} is not a plain name`);
   if (typeof e.task !== "string" || !TASK_ID.test(e.task)) throw invalid(`task ${JSON.stringify(e.task)} is not a task id`);
-  if (typeof e.variant !== "string" || !STORED_VARIANT.test(e.variant)) throw invalid("variant is not a plain variant name");
+  // The eval tag's variant (#621); the value is not echoed: it may be what a model name smuggled in.
+  if (typeof e.variant !== "string" || !VARIANT.test(e.variant)) throw invalid("variant is not an eval tag variant");
   if (!Number.isInteger(e.attempt) || e.attempt < 1) throw invalid(`attempt ${e.attempt} is not a positive integer`);
   if (e.key !== resultKey(e.cli, e.task, e.attempt)) throw invalid(`key ${e.key} is not ${resultKey(e.cli, e.task, e.attempt)}`);
   checkScore(e.score);
