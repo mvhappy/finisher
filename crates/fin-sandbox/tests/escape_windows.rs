@@ -4,7 +4,8 @@
 //! 2026-11-18 (Q-W: Codex and Claude Code run `direct` on Windows, outside Finisher's
 //! AppContainer).
 //!
-//! - **plugin:** no network at all, loopback included; server data unreadable; Credential
+//! - **plugin:** no network at all, loopback included (with the no-network WFP filter, #441: an
+//!   open and a closed host port answer alike; `FIN_REQUIRE_WFP=1` requires it); server data unreadable; Credential
 //!   Manager denied; the S8 paths (junctions, alternate data streams, 8.3 names, `\\?\` and
 //!   `\\.\`, `..`, admin shares) refused against its granted folders.
 //! - **worker:** a second process refused by the job's active-process limit; the S8 paths
