@@ -169,6 +169,9 @@ impl Cache {
             .iter()
             .map(|f| (f.name.as_str(), f.bytes))
             .chain([(META_FILE, META_CAP)]);
+        // The index durable before the directory is placed, so no deleted row can come back over
+        // it (#548); first, while a failure (busy) still leaves the job's output where it is.
+        self.index.sync()?;
         for (name, cap) in caps {
             fin_shm::commit_output(&src.join(name), &staging.join(name), cap)?;
         }
@@ -197,8 +200,6 @@ impl Cache {
             }
             remove_any(&dest).map_err(|e| io("cannot replace a damaged entry", e))?;
         }
-        // Durable before the directory is placed: no deleted row can come back over it (#548).
-        self.index.sync()?;
         #[cfg(any(test, feature = "test-hooks"))]
         if let Some(to) = &self.faults.copy_index_before_place {
             std::fs::copy(self.root.join("index.db"), to).map_err(|e| io("test hook", e))?;
