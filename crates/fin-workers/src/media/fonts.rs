@@ -12,7 +12,8 @@
 //! **Kept bytes** (#130 re-review, R3; #584): a face's bytes, once read, are given again while a
 //! no-follow stat of their file stamps as the handle they were read through did (size, mtime,
 //! file identity and, on Unix, ctime: a rewrite in place that keeps the size and puts the mtime
-//! back still moves the ctime), at most [`KEPT_BYTES`] of them, the least recently given out
+//! back still moves the ctime; on Windows, with no ctime, such a rewrite is not seen, and the
+//! bytes given out still hash to the pinned SHA-256), at most [`KEPT_BYTES`] of them, the least recently given out
 //! first. A job's new sources start from nothing kept, under the one lock that swaps them, so
 //! bytes read from the last job's sources are never kept for the next.
 

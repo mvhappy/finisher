@@ -440,8 +440,10 @@ pub(super) fn picture<'a>(
                 blake3: key.to_string(),
                 size,
                 faces: faces.loaded().to_vec(),
+                // What it was drawn with, not the sources a moment before (#584 review): a face
+                // gone, replaced or unreadable between the two makes a faceless raster.
+                here: faces.loaded().len() == named.len(),
                 named,
-                here,
                 families,
                 rgba,
             }
