@@ -24,7 +24,10 @@
 // looks, backs nothing off, and when it runs it holds its stage and font files until its job has
 // ended, past any wait (`look-check-wait.ts`). Past `LOOK_CHECKS_QUEUED` waiting a look starts
 // nothing (`notStarted`). `asset.probe` and `media.svgVerdict` (an `ensure` given a BLAKE3) never
-// wait behind looks.
+// wait behind looks. The backstop (#569, `look-check-wait.ts`): a look's job still queued
+// `SVG_HUNG_BACKOFF_MS` past its submit is cancelled unless a direct check waits on it, one a user
+// paused is left paused with its stage and fonts held apart until it ends; either way the look
+// moves on and backs the fingerprint (and faces) off.
 //
 // A job's end becomes a verdict, kept or not, as `svg-check-verdict.ts` (`verdictOf`) maps it.
 //
@@ -56,7 +59,7 @@ import { MEDIA_SVG_CHECK, MEDIA_SVG_CHECK_VERSION, SVG_CHECK_MAX_BYTES } from ".
 import { makeVerdictStore } from "./verdict-store.ts";
 import { asError, memoryPolicy, type SvgVerdict, unchecked, verdictOf } from "./svg-check-verdict.ts";
 import { LOOK_CHECKS_QUEUED, type LookCheckQueue, makeLookCheckQueue } from "./look-check-queue.ts";
-import { type CheckEngine, type LookWait, once, waitEnd } from "./look-check-wait.ts";
+import { type CheckEngine, type LookWait, makeWaiters, once, waitEnd } from "./look-check-wait.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { type FaceSource, facesFor, facesKey, facesRefused, faceSources, sortedFaces } from "./svg-faces.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
@@ -81,7 +84,7 @@ export interface SvgCheckDeps {
   readonly engine?: () => CheckEngine | undefined;
   readonly owner?: JobOwner;
   readonly log?: (message: string) => void;
-  /** Tests shorten the looks' back-off (`SVG_HUNG_BACKOFF_MS`) and the store's bound (`SVG_VERDICTS_KEPT`). */
+  /** Tests shorten the looks' back-off (`SVG_HUNG_BACKOFF_MS`, also the backstop's: #569) and the store's bound (`SVG_VERDICTS_KEPT`). */
   readonly hungBackoffMs?: number;
   readonly keep?: number;
   /** A look's staging probe (fin-node's `probe(path, stage)`; tests watch it). */
@@ -183,6 +186,8 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
   const stagedBy = new Map<string, Set<string>>();
   /** Each font's files (by SHA-256), held while a check naming it waits: any of them is its input. */
   const fontsBy = new Map<string, Map<string, number>>();
+  /** Direct checks' waits per verdict key (the job's dedupe): a look's backstop never cancels a job they wait on. */
+  const direct = makeWaiters();
   const ensuring = new Map<string, Promise<EnsureOutcome>>();
   /** Looks' back-off after a hang, a sampler's kill or an interruption, by key: until when (oldest first). */
   const backoffUntil = new Map<string, number>();
@@ -268,13 +273,17 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
    * One job's end, waited for while `stage` (and the font files of `faces`) is held for it. A face
    * whose bytes another file is held for too, at the start or the end, goes into `shared`: the
    * job's prepare may have copied that file (`font` gives the first held), so a refusal of it
-   * names no one file (#584 review). `look`: until the job ends (`look-check-wait.ts`).
+   * names no one file (#584 review). `look`: until the job ends or the backstop stops the look
+   * (`look-check-wait.ts`): then backed off, `SVG_UNCHECKED {cancelled|timeout}`, and a paused
+   * job's stage and fonts held apart until it ends. A direct wait is counted from before its submit.
    */
   const run = (engine: CheckEngine, fingerprint: string, blake3: string, stage: string, deadline: Deadline, faces: ReadonlyArray<FaceSource>, shared: Set<string>, look?: LookWait): Effect.Effect<JobView, FinError> => {
     const release = once(() => {
       letGo(blake3, stage);
       holdFonts(faces, -1);
     });
+    const key = keyOf(blake3, faces);
+    const waited = look === undefined ? direct.add(key) : undefined;
     return Effect.gen(function* () {
       hold(blake3, stage);
       holdFonts(faces, 1);
@@ -282,16 +291,19 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
       const named = faces.map((f) => ({ sha256: f.sha256, face: f.face }));
       const params = { fingerprint, blake3, ...(named.length === 0 ? {} : { faces: named }) };
       const job = yield* engine.submit(owner, { kind: MEDIA_SVG_CHECK, params, maxAttempts: 1 });
-      const end = yield* waitEnd(engine, job.id, waitLeft(deadline), look === undefined ? undefined : { look, release });
-      return end.job;
+      const end = yield* waitEnd(engine, job.id, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(key) });
+      if ("job" in end) return end.job;
+      backOff(fingerprint, faces.length === 0 ? undefined : faces);
+      return yield* Effect.fail(unchecked(fingerprint, end.stalled === "cancelled" ? "cancelled" : "timeout"));
     }).pipe(
       Effect.catch((e: FinError) =>
-        Effect.fail(unchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details })),
+        e.code === "SVG_UNCHECKED" ? Effect.fail(e) : Effect.fail(unchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details })),
       ),
       Effect.ensuring(
         Effect.sync(() => {
+          waited?.();
           noteShared(faces, shared);
-          release();
+          if (look?.detached !== true) release();
         }),
       ),
     );
@@ -384,7 +396,10 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     if (backedOff(fingerprint, named)) return Promise.resolve({ kind: "backedOff" });
     const stage = join(stageDir, `${randomUUID()}.svg`);
     /** A look's check (not `media.svgVerdict`'s): from the looks' queue, waiting until its job ends. */
-    const look: LookWait | undefined = blake3 === undefined ? { sliceMs: deps.waitMs ?? SVG_CHECK_WAIT_MS } : undefined;
+    const look: LookWait | undefined =
+      blake3 === undefined
+        ? { queue: looks, sliceMs: deps.waitMs ?? SVG_CHECK_WAIT_MS, backoffMs: hungBackoffMs, cleanup: () => rm(stage, { force: true }).catch(() => undefined), detached: false }
+        : undefined;
     /** A look's faced check of this file when it is not the pass's bytes `pass`: backed off (this file, those bytes only), never checked. */
     const drift = (pass: string) => `${fingerprint}\0${path}\0${pass}`;
     const changed = (pass: string): EnsureOutcome => (backOff(drift(pass), named), { kind: "changed" });
@@ -454,7 +469,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
         return { kind: "unchecked", error: unchecked(fingerprint, "failed") };
       } finally {
         ensuring.delete(at);
-        await rm(stage, { force: true }).catch(() => undefined);
+        if (look?.detached !== true) await rm(stage, { force: true }).catch(() => undefined);
       }
     };
     // Past the looks' cap: nothing staged, nothing backed off; a later look asks again.

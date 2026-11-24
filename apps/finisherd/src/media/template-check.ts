@@ -42,7 +42,10 @@
 // `{noVerdict}` meanwhile with no back-off; when it runs, a pass or a kept verdict of its bytes
 // found by then (the gate's, a twin's) starts no job, and a job it submits keeps its slot and
 // its staged input until the job has ended, past any wait (a queued job has no bound of its
-// own). Past `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off.
+// own). Past `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off. A look's
+// job still queued `TEMPLATE_LOOK_BACKOFF_MS` past its submit is cancelled unless a probe or the
+// gate waits on it, and one a user paused is left paused, its stage held apart until it ends; the
+// look moves on and backs the fingerprint off either way (the backstop, #569, `look-check-wait.ts`).
 // `asset.probe` and the commit gate call `check` directly, never behind looks, and stop waiting
 // at their deadline. A look that found no pass to list (a kept refusal, a file that is not the
 // one the project names, a check that kept no pass such as a hang; never a job whose input went
@@ -62,7 +65,7 @@ import { finError, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_MEMORY, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
 import { LOOK_CHECKS_QUEUED, type LookCheckQueue, makeLookCheckQueue } from "./look-check-queue.ts";
-import { type CheckEngine, type LookEnd, type LookWait, once, waitEnd } from "./look-check-wait.ts";
+import { type CheckEngine, type LookWait, makeWaiters, once, waitEnd } from "./look-check-wait.ts";
 import { memoryPolicy } from "./svg-check-verdict.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
 import { readBinding } from "../jobs/materialiser.ts";
@@ -169,7 +172,7 @@ export interface TemplateCheckDeps {
   readonly log?: (message: string) => void;
   /** Tests shorten the store's bound (`TEMPLATE_VERDICTS_KEPT`). */
   readonly keep?: number;
-  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`). */
+  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`, also the backstop's: #569). */
   readonly waitMs?: number;
   readonly backoffMs?: number;
   /** Tests watch a look's reads of an original: its in-place hash (`stagedBlake3`) and its staging probe (`probe`). */
@@ -226,6 +229,8 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const looks = deps.looks ?? makeLookCheckQueue(deps.queueMax ?? LOOK_CHECKS_QUEUED);
   /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
+  /** Probes' and the gate's waits per BLAKE3 (the job's dedupe): a look's backstop never cancels a job they wait on. */
+  const direct = makeWaiters();
   let versions: ReturnType<typeof mediaVersions> | undefined;
   let bound: CheckEngine | undefined;
   let policy: string | undefined;
@@ -278,7 +283,11 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     if (s?.size === 0) stagedBy.delete(blake3);
   };
 
-  /** One job's end, waited for while `stage` is held for it (`look`: until it ends, `look-check-wait.ts`). */
+  /**
+   * One job's end, waited for while `stage` is held for it (`look`: until it ends or the backstop
+   * stops the look, `look-check-wait.ts`: then `TEMPLATE_UNCHECKED {cancelled|timeout}`). A direct
+   * wait is counted from before its submit, so a look's backstop sees a probe joining its job.
+   */
   const run = (
     engine: CheckEngine,
     fingerprint: string,
@@ -289,17 +298,27 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     look: LookWait | undefined,
   ): Effect.Effect<JobView, FinError> => {
     const release = once(() => letGo(blake3, stage));
+    const waited = look === undefined ? direct.add(blake3) : undefined;
     return Effect.gen(function* () {
       hold(blake3, stage);
       const params = { ...(asset === undefined ? {} : { asset }), fingerprint, blake3 };
       const job = yield* engine.submit(owner, { kind: MEDIA_TEMPLATE_CHECK, params, maxAttempts: 1 });
-      const end: LookEnd = yield* waitEnd(engine, job.id, waitLeft(deadline), look === undefined ? undefined : { look, release });
-      return end.job;
+      const end = yield* waitEnd(engine, job.id, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(blake3) });
+      if ("job" in end) return end.job;
+      return yield* Effect.fail(templateUnchecked(fingerprint, end.stalled === "cancelled" ? "cancelled" : "timeout", undefined, asset));
     }).pipe(
       Effect.catch((e: FinError) =>
-        Effect.fail(templateUnchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details }, asset)),
+        e.code === "TEMPLATE_UNCHECKED"
+          ? Effect.fail(e)
+          : Effect.fail(templateUnchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details }, asset)),
       ),
-      Effect.ensuring(Effect.sync(release)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          waited?.();
+          // A paused job's stage is held apart until it ends (`look-check-wait.ts`).
+          if (look?.detached !== true) release();
+        }),
+      ),
     );
   };
 
@@ -357,7 +376,13 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   /** One look-started check, run from the looks' queue: a pass or kept verdict found by now starts nothing. */
   const ensureNow = async (fingerprint: string, path: string): Promise<void> => {
     const stage = join(stageDir, `${randomUUID()}.lottie`);
-    const look: LookWait = { sliceMs: deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS };
+    const look: LookWait = {
+      queue: looks,
+      sliceMs: deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS,
+      backoffMs: deps.backoffMs ?? TEMPLATE_LOOK_BACKOFF_MS,
+      cleanup: () => rm(stage, { force: true }).catch(() => undefined),
+      detached: false,
+    };
     try {
       if ((await passing(fingerprint)) !== undefined) return;
       // Bytes with a kept verdict start nothing: a pass is pointed to, a refusal stays out.
@@ -396,7 +421,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     } catch (e) {
       deps.log?.(`template check: ${fingerprint} was not checked: ${toFinError(e).message}`);
     } finally {
-      await rm(stage, { force: true }).catch(() => undefined);
+      if (!look.detached) await rm(stage, { force: true }).catch(() => undefined);
     }
   };
   const ensure = (fingerprint: string, path: string): Promise<void> => {
