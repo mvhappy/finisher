@@ -14,7 +14,3 @@ publish = false
 
 [dependencies]
 log = "0.4"
-
-[lints.rust.unexpected_cfgs]
-level = "warn"
-priority = 0

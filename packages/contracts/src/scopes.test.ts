@@ -428,3 +428,15 @@ test("a principal decodes with and without a subject; encoded without one it has
   expect(encode(decode({ ...base, subject: "owner" }))).toEqual({ ...base, subject: "owner" });
   expect(() => decode({ ...base, subject: "Owner" })).toThrow();
 });
+
+test("a subject is refused on a principal that is no person's, kept on a person's (arch D53)", () => {
+  const decode = Schema.decodeUnknownSync(PrincipalSchema);
+  const encode = Schema.encodeSync(PrincipalSchema);
+  const of = (kind: string, subject?: string) => ({ kind, id: kind, scopes: [], projects: "*", branches: "*", human: false, ...(subject === undefined ? {} : { subject }) });
+  for (const kind of ["local", "console", "device"]) expect(encode(decode(of(kind, "owner")))).toEqual(of(kind, "owner"));
+  for (const kind of ["anonymous", "agent", "mcp", "plugin"]) {
+    expect(decode(of(kind))).toEqual(of(kind));
+    expect(() => decode(of(kind, "owner"))).toThrow(/subject/);
+    expect(() => encode(of(kind, "owner") as Principal)).toThrow(/subject/);
+  }
+});

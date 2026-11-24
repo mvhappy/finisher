@@ -32,7 +32,7 @@
 // - **Archives** (5E residual): a branch the runtime archives (one made for a session that failed
 //   to record) supersedes that branch's `mergeConflict` items (`archived`), as `branch.set` does.
 import type { FinError, FinRpcTag, Principal, Session } from "@finisher/contracts";
-import { REVIEW_OPEN_STATES } from "@finisher/contracts";
+import { isAgentSession, REVIEW_OPEN_STATES } from "@finisher/contracts";
 import type { BranchView, ReviewPlan } from "@finisher/core-types";
 import { Effect, Option } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
@@ -158,7 +158,7 @@ export class ReviewLink {
    */
   requested(principal: Principal, result: unknown, reach: Pick<BranchReach, "inSubtree">): Effect.Effect<void> {
     const item = (result as { item?: { id?: unknown; projectId?: unknown; source?: unknown; kind?: unknown } } | null)?.item;
-    const s = principal.kind === "agent" ? this.#d.store.get(principal.id) : undefined;
+    const s = isAgentSession(principal) ? this.#d.store.get(principal.id) : undefined;
     if (s?.rootBranch === undefined || item?.kind !== "branchReview" || typeof item.id !== "string" || typeof item.source !== "string") return Effect.void;
     if (item.projectId !== s.projectId) return Effect.void;
     const { id: reviewId, source } = { id: item.id, source: item.source };

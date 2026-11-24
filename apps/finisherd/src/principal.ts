@@ -1,6 +1,6 @@
 // The principals this server binds in 5A (spec §3.2). `agent` and `mcp` come from credentials
 // (Task 9); `device` (5B) and `plugin` (8) are reserved.
-import { defaultScopes, type Principal } from "@finisher/contracts";
+import { defaultScopes, OWNER_SUBJECT, type Principal } from "@finisher/contracts";
 import type { AgentOrigin } from "./connections.ts";
 
 export type { Principal } from "@finisher/contracts";
@@ -15,7 +15,7 @@ export const ANONYMOUS: Principal = Object.freeze({
   human: false,
 });
 
-/** `fin` and scripts the user runs: proved with `local.key`. */
+/** `fin` and scripts the user runs: proved with `local.key`. The owner's (arch D53), as is the console. */
 export const LOCAL: Principal = Object.freeze({
   kind: "local",
   id: "local",
@@ -23,6 +23,7 @@ export const LOCAL: Principal = Object.freeze({
   projects: "*",
   branches: "*",
   human: false,
+  subject: OWNER_SUBJECT,
 });
 
 /** A person at the server (`finisherd <command>`): proved with `console.key`. */
@@ -33,11 +34,8 @@ export const CONSOLE: Principal = Object.freeze({
   projects: "*",
   branches: "*",
   human: true,
+  subject: OWNER_SUBJECT,
 });
-
-export function isProved(p: Principal): boolean {
-  return p.kind !== "anonymous";
-}
 
 /**
  * Whether a person is present (arch D53, #242): a person's principal whose connection's peer

@@ -245,7 +245,7 @@ export const AgentSessionStartPayload = Schema.Struct({
   title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(AGENT_TITLE_MAX))),
   prompt: Schema.optionalKey(Text),
   attachments: Schema.optionalKey(Attachments),
-  /** The editor's state (#319): accepted and validated; delivered to the provider once 7G's runtime takes it. */
+  /** The editor's state (#319): the provider gets it as a `<client-context>` block after the prompt's text; the node stores it apart. */
   context: Schema.optionalKey(ClientContext),
   budget: Schema.optionalKey(BudgetSpec),
   coWriter: Schema.optionalKey(Schema.Boolean),
@@ -271,7 +271,7 @@ export const AgentSessionPromptPayload = Schema.Struct({
   sessionId: Id,
   text: Text,
   attachments: Schema.optionalKey(Attachments),
-  /** The editor's state (#319): accepted and validated; delivered to the provider once 7G's runtime takes it. */
+  /** The editor's state (#319): the provider gets it as a `<client-context>` block after the prompt's text; the node stores it apart. */
   context: Schema.optionalKey(ClientContext),
 });
 export const AgentSessionPromptSuccess = Schema.Struct({ run: Run });

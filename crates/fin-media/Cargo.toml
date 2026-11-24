@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+# `captions::presets::with_catalogue`: a catalogue without a zone the compiled-in templates name.
+fin-core = { path = "../fin-core", features = ["test-work"] }
 fin-media = { path = ".", features = ["testing"] }
 # No `fork`/`timeout`, as in fin-core (the wasm32-wasip1 runs).
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }

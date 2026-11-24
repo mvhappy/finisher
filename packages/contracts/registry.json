@@ -29,7 +29,8 @@
       "group": "project",
       "id": "project.open",
       "identity": [
-        "dir"
+        "dir",
+        "projectId"
       ],
       "mutates": true,
       "name": "project.open",
@@ -39,6 +40,22 @@
         }
       ],
       "toolName": "project_open",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "project",
+      "id": "project.list",
+      "identity": [],
+      "mutates": false,
+      "name": "project.list",
+      "rpcs": [
+        {
+          "method": "project.list"
+        }
+      ],
+      "toolName": "project_list",
       "write": false
     },
     {

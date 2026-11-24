@@ -26,7 +26,7 @@
 // - `SessionNotes` reads the notes of a session for `agent.context` (the count and the newest).
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { type AgentNotePayload, type AgentNoteSuccess, NOTE_MAX_BYTES, type Node, type Principal } from "@finisher/contracts";
+import { type AgentNotePayload, type AgentNoteSuccess, isAgentSession, NOTE_MAX_BYTES, type Node, type Principal } from "@finisher/contracts";
 import { createBeneath, mkdirBeneath } from "@finisher/fin-node";
 import type { StatementSync } from "node:sqlite";
 import type { ControlStore } from "../control/db.ts";
@@ -100,7 +100,7 @@ async function writeFile(base: string, dir: string, rel: string, from: number, t
 /** `agent.note` for `p`. */
 export function agentNote(deps: NoteDeps, p: Principal, req: AgentNotePayload) {
   return attempt(async (): Promise<AgentNoteSuccess> => {
-    const s = p.kind === "agent" ? deps.store.get(p.id) : undefined;
+    const s = isAgentSession(p) ? deps.store.get(p.id) : undefined;
     if (s === undefined) throw noSession();
     if (s.projectId !== req.projectId) throw finError("PROJECT_NOT_FOUND", "no such project", { projectId: req.projectId }, "note in your own project: run fin note without --project");
     const bytes = Buffer.byteLength(req.text, "utf8");

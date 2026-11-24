@@ -18,7 +18,7 @@
 //   branch and tries, which `fin` reads and writes in place of `fin-config.json`.
 // - The owner's settings (`agent.key.*`, `agent.local.*`, `training.closedTargets.*`) are
 //   `admin.ts`'s; no answer holds a key.
-import type { AgentWarning, FinError, Principal, Session } from "@finisher/contracts";
+import { type AgentWarning, type ClientContext, type FinError, isAgentSession, isConsole, isLocalCli, type Principal, type Session } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import { protectedOutcome } from "../chain/protected.ts";
@@ -67,7 +67,7 @@ export interface AgentRpcDeps {
 /** The session the calling credential is (its id); `SESSION_NOT_FOUND` for any other. */
 function selfOf(store: AgentStore, options: object): Effect.Effect<Session, FinError> {
   const p = chainOf(options)?.principal;
-  const s = p?.kind === "agent" ? store.get(p.id) : undefined;
+  const s = p != null && isAgentSession(p) ? store.get(p.id) : undefined;
   return s === undefined
     ? Effect.fail(finError("SESSION_NOT_FOUND", "this credential is not an agent session's", {}, "Run this from inside an agent session."))
     : Effect.succeed(s);
@@ -89,11 +89,10 @@ const promised = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: 
 
 /**
  * Plan 7H Decision 12: only a person at the server (`console`, `local`) tags a session `eval`;
- * an `agent` (before a spawn) or a `device` is refused. A kind check until arch D53's predicates.
+ * an `agent` (before a spawn) or a `device` is refused.
  */
-export const EVAL_TAGGERS: ReadonlySet<Principal["kind"]> = new Set(["console", "local"]);
 export function evalTagRefusal(p: Principal): FinError | undefined {
-  if (EVAL_TAGGERS.has(p.kind)) return undefined;
+  if (isConsole(p) || isLocalCli(p)) return undefined;
   return finError("SCOPE_DENIED", "only a person at the server tags an eval session", { tag: "agent.session.start", scopes: [], principal: p.kind, reason: "evalTag" }, "start it from the console without eval");
 }
 
@@ -130,7 +129,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
         const p = by(options);
         const refused = req.eval === undefined ? undefined : evalTagRefusal(p);
         if (refused !== undefined) return Effect.fail(refused);
-        const parent = p.kind === "agent" ? store.get(p.id) : undefined;
+        const parent = isAgentSession(p) ? store.get(p.id) : undefined;
         if (parent === undefined) {
           // A co-writer is a running session's child (arch D42): a person has no branch to share.
           if (req.coWriter === true) return Effect.fail(finError("INVALID_REQUEST", "only a running session adds a co-writer of its own branch", { field: "coWriter", reason: "noParent" }, "start it without coWriter"));
@@ -144,14 +143,14 @@ export function agentHandlers(deps: AgentRpcDeps) {
       })),
     "agent.session.wait": ({ ids, any, timeoutMs }: { ids: ReadonlyArray<string>; any?: boolean; timeoutMs: number }, options: Options) =>
       guard("agent.session.wait", Effect.map(runtime.waitChildren(by(options), ids, any === true, timeoutMs), (children) => ({ children }))),
-    "agent.session.prompt": ({ sessionId, text, attachments }: { sessionId: string; text: string; attachments?: ReadonlyArray<unknown> }, options: Options) =>
-      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments), (run) => ({ run }))),
-    "agent.session.steer": ({ sessionId, text }: { sessionId: string; text: string }, options: Options) =>
-      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p)),
+    "agent.session.prompt": ({ sessionId, text, attachments, context }: { sessionId: string; text: string; attachments?: ReadonlyArray<unknown>; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments, context), (run) => ({ run }))),
+    "agent.session.steer": ({ sessionId, text, context }: { sessionId: string; text: string; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p, context)),
     "agent.session.interrupt": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.interrupt", options, sessionId, (s, p) => Effect.map(runtime.interrupt(s.id, p), (session) => ({ session }))),
-    "agent.session.resume": ({ sessionId, prompt, resendReturned }: { sessionId: string; prompt?: string; resendReturned?: boolean }, options: Options) =>
-      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true)),
+    "agent.session.resume": ({ sessionId, prompt, resendReturned, context }: { sessionId: string; prompt?: string; resendReturned?: boolean; context?: ClientContext }, options: Options) =>
+      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true, context)),
     "agent.session.end": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.end", options, sessionId, (s, p) => Effect.map(runtime.end(s.id, p), (session) => ({ session }))),
     // 7B Decision 23: the guard is the session's reach (its subtree less its live children's) with the caller's credential.
@@ -179,7 +178,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
         const p = by(options);
         const projects = projectsFilter(p);
         // A session sees its own children only (7B Task 6: `fin agent ls`).
-        const own = p.kind === "agent" && store.get(p.id) !== undefined ? { parent: p.id } : {};
+        const own = isAgentSession(p) && store.get(p.id) !== undefined ? { parent: p.id } : {};
         return store.list({ ...q, ...(projects === undefined ? {} : { projects }), ...own });
       })),
     "agent.session.get": ({ sessionId }: { sessionId: string }, options: Options) =>
@@ -258,7 +257,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
     "agent.guide": ({ topic }: { readonly projectId: string; readonly topic?: string }, options: Options) =>
       guard("agent.guide", Effect.suspend(() => {
         const p = by(options);
-        const s = p.kind === "agent" ? store.get(p.id) : undefined;
+        const s = isAgentSession(p) ? store.get(p.id) : undefined;
         return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get("editor")), topic);
       })),
     // The owner's settings (`admin.ts`).

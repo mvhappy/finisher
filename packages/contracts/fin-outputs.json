@@ -1,5 +1,720 @@
 {
   "outputs": {
+    "agent.interrupt": {
+      "$defs": {
+        "Mode": {
+          "description": "A session's mode (`Mode` of `agent-events.ts`).",
+          "enum": [
+            "plan",
+            "draft",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "SessionStatus": {
+          "description": "A session's status (`SessionStatus` of `agent-events.ts`).",
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "waitingApproval",
+            "interrupted",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent stop|interrupt`, and each entry of `fin agent ls`: a session as `fin agent`\nshows it (`Session`'s `id`, `role`, `mode`, `status`, and `statusReason`, `rootBranch`,\n`parent` and `title` as `reason`, `branch`, `parent` and `title` when present).",
+      "properties": {
+        "branch": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        },
+        "parent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SessionStatus"
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "role",
+        "mode",
+        "status"
+      ],
+      "title": "agent.interrupt",
+      "type": "object"
+    },
+    "agent.ls": {
+      "$defs": {
+        "Mode": {
+          "description": "A session's mode (`Mode` of `agent-events.ts`).",
+          "enum": [
+            "plan",
+            "draft",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "SessionBrief": {
+          "description": "`fin agent stop|interrupt`, and each entry of `fin agent ls`: a session as `fin agent`\nshows it (`Session`'s `id`, `role`, `mode`, `status`, and `statusReason`, `rootBranch`,\n`parent` and `title` as `reason`, `branch`, `parent` and `title` when present).",
+          "properties": {
+            "branch": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "$ref": "#/$defs/Mode"
+            },
+            "parent": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "role": {
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/SessionStatus"
+            },
+            "title": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "session",
+            "role",
+            "mode",
+            "status"
+          ],
+          "type": "object"
+        },
+        "SessionStatus": {
+          "description": "A session's status (`SessionStatus` of `agent-events.ts`).",
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "waitingApproval",
+            "interrupted",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent ls`: the caller's children (a person's: every session of the project).",
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/SessionBrief"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "children"
+      ],
+      "title": "agent.ls",
+      "type": "object"
+    },
+    "agent.resume": {
+      "$defs": {
+        "Mode": {
+          "description": "A session's mode (`Mode` of `agent-events.ts`).",
+          "enum": [
+            "plan",
+            "draft",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "SessionStatus": {
+          "description": "A session's status (`SessionStatus` of `agent-events.ts`).",
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "waitingApproval",
+            "interrupted",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent resume`: the session after the resume ([`SessionBrief`]'s fields) and the run it\nstarted, with text or the returned steers.",
+      "properties": {
+        "branch": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        },
+        "parent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "run": {
+          "default": null,
+          "description": "The started run's id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SessionStatus"
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "role",
+        "mode",
+        "status"
+      ],
+      "title": "agent.resume",
+      "type": "object"
+    },
+    "agent.rollback": {
+      "$defs": {
+        "Conversation": {
+          "description": "What a rollback did to the conversation: `rolledBack`, or `kept` by a provider without the\ncapability.",
+          "enum": [
+            "rolledBack",
+            "kept"
+          ],
+          "type": "string"
+        },
+        "Mode": {
+          "description": "A session's mode (`Mode` of `agent-events.ts`).",
+          "enum": [
+            "plan",
+            "draft",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "SessionStatus": {
+          "description": "A session's status (`SessionStatus` of `agent-events.ts`).",
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "waitingApproval",
+            "interrupted",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent rollback`: the child after the rollback ([`SessionBrief`]'s fields) and\n`AgentSessionRollbackSuccess`'s report.",
+      "properties": {
+        "archived": {
+          "default": null,
+          "description": "Branches with later-run transactions left as they were.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "branch": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branches": {
+          "description": "The branches written.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "conversation": {
+          "$ref": "#/$defs/Conversation"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        },
+        "parent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "restored": {
+          "default": null,
+          "description": "The session's later undo records redone.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SessionStatus"
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undone": {
+          "description": "The units taken back, newest first per branch.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "warning": {
+          "default": null,
+          "description": "What failed after the undos landed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "role",
+        "mode",
+        "status",
+        "undone",
+        "branches",
+        "conversation"
+      ],
+      "title": "agent.rollback",
+      "type": "object"
+    },
+    "agent.send": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent send`: whether the text was queued for the running turn\n(`AgentSessionSteerSuccess`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "queued": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "queued"
+      ],
+      "title": "agent.send",
+      "type": "object"
+    },
+    "agent.spawn": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent spawn`: the child at once, and its root branch (the caller's own with\n`--co-writer`; absent in `plan`).",
+      "properties": {
+        "branch": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "title": "agent.spawn",
+      "type": "object"
+    },
+    "agent.stop": {
+      "$defs": {
+        "Mode": {
+          "description": "A session's mode (`Mode` of `agent-events.ts`).",
+          "enum": [
+            "plan",
+            "draft",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "SessionStatus": {
+          "description": "A session's status (`SessionStatus` of `agent-events.ts`).",
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "waitingApproval",
+            "interrupted",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent stop|interrupt`, and each entry of `fin agent ls`: a session as `fin agent`\nshows it (`Session`'s `id`, `role`, `mode`, `status`, and `statusReason`, `rootBranch`,\n`parent` and `title` as `reason`, `branch`, `parent` and `title` when present).",
+      "properties": {
+        "branch": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode"
+        },
+        "parent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SessionStatus"
+        },
+        "title": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "role",
+        "mode",
+        "status"
+      ],
+      "title": "agent.stop",
+      "type": "object"
+    },
+    "agent.wait": {
+      "$defs": {
+        "ChildResult": {
+          "description": "A child's status, root branch and summary (`ChildResult`).",
+          "properties": {
+            "branch": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "child": {
+              "type": "string"
+            },
+            "reason": {
+              "default": null,
+              "description": "Why it ended or was interrupted (`briefDone`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/SessionStatus"
+            },
+            "summary": {
+              "default": null,
+              "description": "The final assistant message of its last run.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "child",
+            "status"
+          ],
+          "type": "object"
+        },
+        "SessionStatus": {
+          "description": "A session's status (`SessionStatus` of `agent-events.ts`).",
+          "enum": [
+            "starting",
+            "idle",
+            "running",
+            "waitingApproval",
+            "interrupted",
+            "ended"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin agent wait`: what became of each child waited on (`AgentSessionWaitSuccess`).",
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/ChildResult"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "children"
+      ],
+      "title": "agent.wait",
+      "type": "object"
+    },
     "apply": {
       "$defs": {
         "ApplyEdit": {
@@ -4570,6 +5285,293 @@
       ],
       "description": "`batch`'s or `apply`'s answer: the commit, or with `--dry-run` the plan, of all its steps.",
       "title": "apply"
+    },
+    "approval.ls": {
+      "$defs": {
+        "Approval": {
+          "description": "An `ask` waiting for a person, or answered (`Approval`). Times are ms since the Unix epoch.",
+          "properties": {
+            "answeredAt": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "argsHash": {
+              "type": "string"
+            },
+            "by": {
+              "default": null,
+              "description": "The principal that answered (`kind:id`), or `policy`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "consumedAt": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "decision": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "expiresAt": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ApprovalKind"
+            },
+            "requestedAt": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/ApprovalStatus"
+            },
+            "subject": {
+              "description": "What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its\nresolved arguments, or the budget kind and amount."
+            }
+          },
+          "required": [
+            "id",
+            "sessionId",
+            "kind",
+            "status",
+            "subject",
+            "argsHash",
+            "requestedAt",
+            "expiresAt"
+          ],
+          "type": "object"
+        },
+        "ApprovalDecision": {
+          "description": "A person's answer (`ApprovalDecision`).",
+          "enum": [
+            "allow",
+            "deny"
+          ],
+          "type": "string"
+        },
+        "ApprovalKind": {
+          "description": "What an approval is about (`ApprovalKind`).",
+          "enum": [
+            "rule",
+            "budget",
+            "provider",
+            "plugin"
+          ],
+          "type": "string"
+        },
+        "ApprovalStatus": {
+          "description": "`open` until answered; `expired` when its time ran out (`ApprovalStatus`).",
+          "enum": [
+            "open",
+            "answered",
+            "expired"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin approval ls`: newest first (`AgentApprovalListSuccess`).",
+      "properties": {
+        "approvals": {
+          "items": {
+            "$ref": "#/$defs/Approval"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "approvals"
+      ],
+      "title": "approval.ls",
+      "type": "object"
+    },
+    "approval.wait": {
+      "$defs": {
+        "Approval": {
+          "description": "An `ask` waiting for a person, or answered (`Approval`). Times are ms since the Unix epoch.",
+          "properties": {
+            "answeredAt": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "argsHash": {
+              "type": "string"
+            },
+            "by": {
+              "default": null,
+              "description": "The principal that answered (`kind:id`), or `policy`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "consumedAt": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "decision": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "expiresAt": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ApprovalKind"
+            },
+            "requestedAt": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/ApprovalStatus"
+            },
+            "subject": {
+              "description": "What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its\nresolved arguments, or the budget kind and amount."
+            }
+          },
+          "required": [
+            "id",
+            "sessionId",
+            "kind",
+            "status",
+            "subject",
+            "argsHash",
+            "requestedAt",
+            "expiresAt"
+          ],
+          "type": "object"
+        },
+        "ApprovalDecision": {
+          "description": "A person's answer (`ApprovalDecision`).",
+          "enum": [
+            "allow",
+            "deny"
+          ],
+          "type": "string"
+        },
+        "ApprovalKind": {
+          "description": "What an approval is about (`ApprovalKind`).",
+          "enum": [
+            "rule",
+            "budget",
+            "provider",
+            "plugin"
+          ],
+          "type": "string"
+        },
+        "ApprovalStatus": {
+          "description": "`open` until answered; `expired` when its time ran out (`ApprovalStatus`).",
+          "enum": [
+            "open",
+            "answered",
+            "expired"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin approval wait`: the allowed approval (`AgentApprovalWaitSuccess`).",
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/Approval"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "approval"
+      ],
+      "title": "approval.wait",
+      "type": "object"
     },
     "asset.add": {
       "$defs": {
@@ -16951,8 +17953,197 @@
       "description": "One write command's answer: the commit, or with `--dry-run` the plan.",
       "title": "graphic.insert"
     },
+    "guide": {
+      "$defs": {
+        "GuideList": {
+          "description": "The topics, each `{slug, title, summary}`.",
+          "properties": {
+            "serverVersion": {
+              "type": "string"
+            },
+            "topics": {
+              "items": {
+                "$ref": "#/$defs/GuideTopicEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "serverVersion",
+            "topics"
+          ],
+          "type": "object"
+        },
+        "GuideTopic": {
+          "description": "A topic's text and its version (a positive integer).",
+          "properties": {
+            "slug": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "slug",
+            "title",
+            "version",
+            "text"
+          ],
+          "type": "object"
+        },
+        "GuideTopicEntry": {
+          "properties": {
+            "slug": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug",
+            "title",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "GuideTopicOutput": {
+          "description": "One topic.",
+          "properties": {
+            "serverVersion": {
+              "type": "string"
+            },
+            "topic": {
+              "$ref": "#/$defs/GuideTopic"
+            }
+          },
+          "required": [
+            "serverVersion",
+            "topic"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GuideList",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/GuideTopicOutput",
+          "properties": {
+            "deprecated": {
+              "description": "Present when the command ran through a live alias (arch D54).",
+              "properties": {
+                "command": {
+                  "description": "The alias the command was run as.",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "The command's current name.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "use"
+              ],
+              "type": "object"
+            }
+          }
+        }
+      ],
+      "description": "`fin guide [<topic>]`: the caller's topics, or one topic's text; both carry `serverVersion`\n(`AgentGuideSuccess`).",
+      "title": "guide"
+    },
     "help": {
       "$defs": {
+        "CommandEntry": {
+          "description": "One plugin command as `fin` shows it: fin-plugin-api's `PluginCommandInfo` and the usage\nline `fin <id> <command> --<arg> <v>…`.",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/SchemaSubset"
+            },
+            "command": {
+              "type": "string"
+            },
+            "name": {
+              "description": "The registry name, `plugin:<id>/<command>`.",
+              "type": "string"
+            },
+            "plugin": {
+              "description": "`<id>@<version>` of the enabled plugin that serves it.",
+              "type": "string"
+            },
+            "timeoutS": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "title": {
+              "description": "A message key in the plugin's `en` catalogue.",
+              "type": "string"
+            },
+            "usage": {
+              "type": "string"
+            },
+            "writes": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "plugin",
+            "command",
+            "usage",
+            "title",
+            "writes",
+            "timeoutS",
+            "args"
+          ],
+          "type": "object"
+        },
+        "CommandsSource": {
+          "description": "Where the list came from: the server, or the cache when it is unreachable.",
+          "enum": [
+            "server",
+            "cache"
+          ],
+          "type": "string"
+        },
         "HelpEntry": {
           "description": "A command's usage line, summary, whether it writes and mutates, its input schema and the\narguments that name a client-side file (`argKinds`, `path`).",
           "properties": {
@@ -17081,11 +18272,12 @@
           "type": "object"
         },
         "PluginHelp": {
-          "description": "`fin help @<pub>/<name>`: the plugin's commands as `fin plugin commands <id>` lists them\n(`source`: `server`, or `cache` offline).",
+          "description": "`fin help @<pub>/<name>`: the plugin's commands as `fin plugin commands <id>` lists them\n(the same answer, with `plugin` always named).",
           "properties": {
             "commands": {
-              "description": "`fin plugin commands`' entries (typed with that command, #325 Task 4d).",
-              "items": true,
+              "items": {
+                "$ref": "#/$defs/CommandEntry"
+              },
               "type": "array"
             },
             "digest": {
@@ -17095,7 +18287,7 @@
               "type": "string"
             },
             "source": {
-              "type": "string"
+              "$ref": "#/$defs/CommandsSource"
             }
           },
           "required": [
@@ -17104,6 +18296,11 @@
             "commands",
             "plugin"
           ],
+          "type": "object"
+        },
+        "SchemaSubset": {
+          "additionalProperties": true,
+          "description": "A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).",
           "type": "object"
         }
       },
@@ -28372,6 +29569,42 @@
       "title": "merge",
       "type": "object"
     },
+    "note": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin note`: the note node's id and its file, relative to the project folder\n(`AgentNoteSuccess`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "file": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "file"
+      ],
+      "title": "note",
+      "type": "object"
+    },
     "param.set": {
       "$defs": {
         "Committed": {
@@ -28544,6 +29777,1620 @@
       ],
       "description": "One write command's answer: the commit, or with `--dry-run` the plan.",
       "title": "param.set"
+    },
+    "plugin.commands": {
+      "$defs": {
+        "CommandEntry": {
+          "description": "One plugin command as `fin` shows it: fin-plugin-api's `PluginCommandInfo` and the usage\nline `fin <id> <command> --<arg> <v>…`.",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/SchemaSubset"
+            },
+            "command": {
+              "type": "string"
+            },
+            "name": {
+              "description": "The registry name, `plugin:<id>/<command>`.",
+              "type": "string"
+            },
+            "plugin": {
+              "description": "`<id>@<version>` of the enabled plugin that serves it.",
+              "type": "string"
+            },
+            "timeoutS": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "title": {
+              "description": "A message key in the plugin's `en` catalogue.",
+              "type": "string"
+            },
+            "usage": {
+              "type": "string"
+            },
+            "writes": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "plugin",
+            "command",
+            "usage",
+            "title",
+            "writes",
+            "timeoutS",
+            "args"
+          ],
+          "type": "object"
+        },
+        "CommandsSource": {
+          "description": "Where the list came from: the server, or the cache when it is unreachable.",
+          "enum": [
+            "server",
+            "cache"
+          ],
+          "type": "string"
+        },
+        "SchemaSubset": {
+          "additionalProperties": true,
+          "description": "A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).",
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin commands [<id>]`: the plugin commands this principal can run, from the server or\n(offline) the cached list; `plugin` when one plugin's were asked for. `fin help\n@<pub>/<name>` answers the same entries (`meta_out::PluginHelp`).",
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/CommandEntry"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "plugin": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/CommandsSource"
+        }
+      },
+      "required": [
+        "digest",
+        "source",
+        "commands"
+      ],
+      "title": "plugin.commands",
+      "type": "object"
+    },
+    "plugin.disable": {
+      "$defs": {
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin enable|disable`, a person's only: the row after the change\n(`PluginStateSuccess`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "plugin": {
+          "$ref": "#/$defs/InstalledRow"
+        }
+      },
+      "required": [
+        "plugin"
+      ],
+      "title": "plugin.disable",
+      "type": "object"
+    },
+    "plugin.enable": {
+      "$defs": {
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin enable|disable`, a person's only: the row after the change\n(`PluginStateSuccess`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "plugin": {
+          "$ref": "#/$defs/InstalledRow"
+        }
+      },
+      "required": [
+        "plugin"
+      ],
+      "title": "plugin.enable",
+      "type": "object"
+    },
+    "plugin.info": {
+      "$defs": {
+        "AdvisoryAction": {
+          "description": "What an advisory does (fin-registry's `AdvisoryAction`): `warn` shows it, `disable` revokes\nthe versions on refresh.",
+          "enum": [
+            "warn",
+            "disable"
+          ],
+          "type": "string"
+        },
+        "FeatureId": {
+          "description": "A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from\nany string so a manifest's `requires` reports a bad entry at its index\n(`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and\n`is_valid` check the grammar.",
+          "type": "string"
+        },
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "Platform": {
+          "description": "The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.",
+          "enum": [
+            "darwin-arm64",
+            "darwin-x64",
+            "linux-x64",
+            "linux-arm64",
+            "win32-x64",
+            "win32-arm64"
+          ],
+          "type": "string"
+        },
+        "PluginInfo": {
+          "description": "Everything one registry signs about a plugin (fin-registry's `PluginInfo`).",
+          "properties": {
+            "advisories": {
+              "description": "In-scope advisories that apply to at least one listed version.",
+              "items": {
+                "$ref": "#/$defs/SignedAdvisory"
+              },
+              "type": "array"
+            },
+            "id": {
+              "type": "string"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "versions": {
+              "description": "Every version, yanked ones included, oldest first.",
+              "items": {
+                "$ref": "#/$defs/VersionInfo"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "registryId",
+            "id",
+            "versions",
+            "advisories"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        },
+        "Severity": {
+          "description": "An advisory's severity (fin-registry's `Severity`).",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "type": "string"
+        },
+        "SignedAdvisory": {
+          "description": "An advisory with the role that signed it (fin-registry's `SignedAdvisory`, its `Advisory`\nflattened).",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/AdvisoryAction"
+            },
+            "id": {
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "severity": {
+              "$ref": "#/$defs/Severity"
+            },
+            "signedBy": {
+              "description": "`targets` for registry-wide advisories, else the publisher.",
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "url": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "versions": {
+              "description": "A semver range of affected versions.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "signedBy",
+            "id",
+            "plugin",
+            "versions",
+            "severity",
+            "action",
+            "summary"
+          ],
+          "type": "object"
+        },
+        "VersionInfo": {
+          "description": "One signed version of a plugin (fin-registry's `VersionInfo`).",
+          "properties": {
+            "bytesUnpacked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hostApi": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "length": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "license": {
+              "type": "string"
+            },
+            "manifestSha256": {
+              "type": "string"
+            },
+            "permissionsDigest": {
+              "type": "string"
+            },
+            "platforms": {
+              "items": {
+                "$ref": "#/$defs/Platform"
+              },
+              "type": "array"
+            },
+            "requires": {
+              "default": null,
+              "description": "The signed `requires`, absent for a legacy package.",
+              "items": {
+                "$ref": "#/$defs/FeatureId"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "target": {
+              "description": "The target name, its signed length and SHA-256.",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "yanked": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "version",
+            "yanked",
+            "kind",
+            "hostApi",
+            "platforms",
+            "license",
+            "permissionsDigest",
+            "manifestSha256",
+            "bytesUnpacked",
+            "target",
+            "length",
+            "sha256"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin info`: what each registry signs about the plugin, and its installed row\n(`PluginInfoResult`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "type": "string"
+        },
+        "installed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InstalledRow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "registries": {
+          "items": {
+            "$ref": "#/$defs/PluginInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "registries"
+      ],
+      "title": "plugin.info",
+      "type": "object"
+    },
+    "plugin.install": {
+      "$defs": {
+        "InstallAction": {
+          "description": "What an install did (`PluginInstallSuccess.action`).",
+          "enum": [
+            "install",
+            "update",
+            "downgrade"
+          ],
+          "type": "string"
+        },
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin install|update`, a person's only: what was done and the row\n(`PluginInstallSuccess`).",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/InstallAction"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "plugin": {
+          "$ref": "#/$defs/InstalledRow"
+        }
+      },
+      "required": [
+        "action",
+        "plugin"
+      ],
+      "title": "plugin.install",
+      "type": "object"
+    },
+    "plugin.ls": {
+      "$defs": {
+        "Bundled": {
+          "description": "The plugins that come with the app and how far their integrity is trusted.",
+          "properties": {
+            "integrity": {
+              "$ref": "#/$defs/Integrity"
+            },
+            "plugins": {
+              "items": {
+                "$ref": "#/$defs/BundledPlugin"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "integrity",
+            "plugins"
+          ],
+          "type": "object"
+        },
+        "BundledPlugin": {
+          "description": "A bundled plugin: whether its files match the hashes built into the app (else `code:\nPLUGIN_BUNDLED_MISMATCH`).",
+          "properties": {
+            "code": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "ok"
+          ],
+          "type": "object"
+        },
+        "InstalledProblem": {
+          "description": "An installed plugin whose contributions are not in use, and why.",
+          "properties": {
+            "code": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/ProblemReason"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "Integrity": {
+          "description": "`hashesOnly` until the app's code signature is verified (`signed`).",
+          "enum": [
+            "hashesOnly",
+            "signed"
+          ],
+          "type": "string"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        },
+        "ProblemReason": {
+          "description": "Why an installed plugin's contributions are left out.",
+          "enum": [
+            "storeMissing",
+            "contentInvalid",
+            "fontCatalogRejected"
+          ],
+          "type": "string"
+        },
+        "StaleWarning": {
+          "description": "`REGISTRY_STALE`: `plugin`'s registry `registry` is `days` past its metadata's expiry.",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "days": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fix": {
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "registry": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "plugin",
+            "days",
+            "fix"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin ls`: `plugin.list`'s answer (`PluginListSuccess`), and a `REGISTRY_STALE`\nwarning for each installed plugin whose registry's metadata is past its expiry.",
+      "properties": {
+        "bundled": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bundled"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/InstalledRow"
+          },
+          "type": "array"
+        },
+        "problems": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/InstalledProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "warnings": {
+          "default": null,
+          "description": "`fin`'s, present when some plugin is stale.",
+          "items": {
+            "$ref": "#/$defs/StaleWarning"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "plugins"
+      ],
+      "title": "plugin.ls",
+      "type": "object"
+    },
+    "plugin.rm": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin rm` and `fin registry rm`, a person's only (`PluginRemoveSuccess`; `registry.remove`\nanswers the same).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "title": "plugin.rm",
+      "type": "object"
+    },
+    "plugin.search": {
+      "$defs": {
+        "Incompatible": {
+          "description": "Why this host would refuse a package: exactly `PLUGIN_HOST_API`'s details.",
+          "properties": {
+            "host": {
+              "description": "This host's API version.",
+              "type": "string"
+            },
+            "missing": {
+              "description": "The required feature ids this host lacks, sorted; omitted when none.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "range": {
+              "description": "The package's `hostApi` range.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "range",
+            "host"
+          ],
+          "type": "object"
+        },
+        "Listing": {
+          "description": "A plugin in search results: its newest version that is not yanked (fin-registry's\n`Listing`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "incompatible": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Incompatible"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details)."
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "latest": {
+              "type": "string"
+            },
+            "license": {
+              "type": "string"
+            },
+            "platformExcluded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlatformExcluded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details)."
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "versions": {
+              "description": "Versions offered to new installs (not yanked), oldest first.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "registryId",
+            "id",
+            "latest",
+            "versions",
+            "kind",
+            "license"
+          ],
+          "type": "object"
+        },
+        "Platform": {
+          "description": "The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.",
+          "enum": [
+            "darwin-arm64",
+            "darwin-x64",
+            "linux-x64",
+            "linux-arm64",
+            "win32-x64",
+            "win32-arm64"
+          ],
+          "type": "string"
+        },
+        "PlatformExcluded": {
+          "description": "Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.",
+          "properties": {
+            "platform": {
+              "$ref": "#/$defs/Platform",
+              "description": "This host's platform."
+            },
+            "platforms": {
+              "description": "The package's platforms, sorted by spelling, once each.",
+              "items": {
+                "$ref": "#/$defs/Platform"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "platforms",
+            "platform"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin search`: the newest listing of each plugin the added registries list\n(`plugin.search`'s `Listing[]`, wrapped).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/Listing"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "plugins"
+      ],
+      "title": "plugin.search",
+      "type": "object"
+    },
+    "plugin.suggest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin suggest`: the recorded suggestion (`PluginSuggestSuccess`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "suggestionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "suggestionId"
+      ],
+      "title": "plugin.suggest",
+      "type": "object"
+    },
+    "plugin.update": {
+      "$defs": {
+        "InstallAction": {
+          "description": "What an install did (`PluginInstallSuccess.action`).",
+          "enum": [
+            "install",
+            "update",
+            "downgrade"
+          ],
+          "type": "string"
+        },
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin install|update`, a person's only: what was done and the row\n(`PluginInstallSuccess`).",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/InstallAction"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "plugin": {
+          "$ref": "#/$defs/InstalledRow"
+        }
+      },
+      "required": [
+        "action",
+        "plugin"
+      ],
+      "title": "plugin.update",
+      "type": "object"
     },
     "plugin:<id>/<command>": {
       "description": "the plugin's own result, under the plugin's contract",
@@ -28743,9 +31590,101 @@
       "description": "`fin project create`: the project made, or (`--dry-run`) the one it would make.",
       "title": "project.create"
     },
+    "project.list": {
+      "$defs": {
+        "ListEntry": {
+          "description": "One project the server knows.",
+          "properties": {
+            "available": {
+              "description": "Its folder still holds it (an open one always does).",
+              "type": "boolean"
+            },
+            "dir": {
+              "description": "The server's folder for it (a local-server convenience; a server may leave it out).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lastOpenedAt": {
+              "description": "When it was last opened, in ms since the epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "From its `finisher.project.json`, else the last one recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "description": "Open on this server now.",
+              "type": "boolean"
+            },
+            "projectId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "open",
+            "available",
+            "lastOpenedAt"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin project list`'s answer: the server's `project.list` (arch D50, #341).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "projects": {
+          "description": "Newest first; only the projects the caller reaches.",
+          "items": {
+            "$ref": "#/$defs/ListEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "title": "project.list",
+      "type": "object"
+    },
     "project.open": {
       "$defs": {
         "OpenResolved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenedDir"
+            },
+            {
+              "$ref": "#/$defs/OpenedId"
+            }
+          ],
+          "description": "The folder opened, or (`--id`) the project id the server opened (#341)."
+        },
+        "OpenedDir": {
           "properties": {
             "dir": {
               "type": "string"
@@ -28753,6 +31692,17 @@
           },
           "required": [
             "dir"
+          ],
+          "type": "object"
+        },
+        "OpenedId": {
+          "properties": {
+            "projectId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
           ],
           "type": "object"
         },
@@ -29309,6 +32259,1139 @@
         "redone"
       ],
       "title": "redo",
+      "type": "object"
+    },
+    "registry.add": {
+      "$defs": {
+        "LastRefresh": {
+          "description": "A registry's last refresh by this server (`RegistryEntry.lastRefresh`).",
+          "properties": {
+            "at": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "by": {
+              "type": "string"
+            },
+            "byHuman": {
+              "type": "boolean"
+            },
+            "code": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "at",
+            "by",
+            "byHuman",
+            "ok"
+          ],
+          "type": "object"
+        },
+        "TrustedVersions": {
+          "description": "The versions of the trusted metadata roles (fin-registry's `TrustedVersions`).",
+          "properties": {
+            "root": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "targets": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timestamp": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "root"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin registry status` (and `registry add`, a person's only): one registry (`RegistryEntry`:\nfin-registry's `RegistryStatus` and what the server's database knows of it). `path` is\nshown to people only.",
+      "properties": {
+        "addedAt": {
+          "description": "Milliseconds since the Unix epoch (0 when unknown).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "addedBy": {
+          "type": "string"
+        },
+        "advisories": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "freshness": {
+          "description": "`relaxed` or `strict`.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`local`: a folder.",
+          "type": "string"
+        },
+        "lastRefresh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastRefresh"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The last refresh this server made of it, whoever asked."
+        },
+        "lastRefreshAt": {
+          "default": null,
+          "description": "Seconds since the epoch of the last successful refresh.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxStaleDays": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugins": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rootSha256": {
+          "type": "string"
+        },
+        "staleDays": {
+          "default": null,
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "trusted": {
+          "$ref": "#/$defs/TrustedVersions"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "rootSha256",
+        "freshness",
+        "trusted",
+        "plugins",
+        "advisories",
+        "maxStaleDays",
+        "addedBy",
+        "addedAt"
+      ],
+      "title": "registry.add",
+      "type": "object"
+    },
+    "registry.forget": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin registry forget`, a person's only (`registry.forget`'s answer).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "forgotten": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "forgotten"
+      ],
+      "title": "registry.forget",
+      "type": "object"
+    },
+    "registry.ls": {
+      "$defs": {
+        "LastRefresh": {
+          "description": "A registry's last refresh by this server (`RegistryEntry.lastRefresh`).",
+          "properties": {
+            "at": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "by": {
+              "type": "string"
+            },
+            "byHuman": {
+              "type": "boolean"
+            },
+            "code": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "at",
+            "by",
+            "byHuman",
+            "ok"
+          ],
+          "type": "object"
+        },
+        "RegistryEntry": {
+          "description": "`fin registry status` (and `registry add`, a person's only): one registry (`RegistryEntry`:\nfin-registry's `RegistryStatus` and what the server's database knows of it). `path` is\nshown to people only.",
+          "properties": {
+            "addedAt": {
+              "description": "Milliseconds since the Unix epoch (0 when unknown).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "addedBy": {
+              "type": "string"
+            },
+            "advisories": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "freshness": {
+              "description": "`relaxed` or `strict`.",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "`local`: a folder.",
+              "type": "string"
+            },
+            "lastRefresh": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LastRefresh"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The last refresh this server made of it, whoever asked."
+            },
+            "lastRefreshAt": {
+              "default": null,
+              "description": "Seconds since the epoch of the last successful refresh.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxStaleDays": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "plugins": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rootSha256": {
+              "type": "string"
+            },
+            "staleDays": {
+              "default": null,
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "trusted": {
+              "$ref": "#/$defs/TrustedVersions"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "rootSha256",
+            "freshness",
+            "trusted",
+            "plugins",
+            "advisories",
+            "maxStaleDays",
+            "addedBy",
+            "addedAt"
+          ],
+          "type": "object"
+        },
+        "RegistryProblem": {
+          "description": "A registry that could not be opened (fin-registry's `RegistryProblem`; the message\nscrubbed of paths for anyone but a person).",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "TrustedVersions": {
+          "description": "The versions of the trusted metadata roles (fin-registry's `TrustedVersions`).",
+          "properties": {
+            "root": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "targets": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timestamp": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "root"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin registry ls`: the added registries and the ones that could not be opened\n(`RegistryListResult`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/RegistryProblem"
+          },
+          "type": "array"
+        },
+        "registries": {
+          "items": {
+            "$ref": "#/$defs/RegistryEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "registries",
+        "problems"
+      ],
+      "title": "registry.ls",
+      "type": "object"
+    },
+    "registry.refresh": {
+      "$defs": {
+        "LastRefresh": {
+          "description": "A registry's last refresh by this server (`RegistryEntry.lastRefresh`).",
+          "properties": {
+            "at": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "by": {
+              "type": "string"
+            },
+            "byHuman": {
+              "type": "boolean"
+            },
+            "code": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "at",
+            "by",
+            "byHuman",
+            "ok"
+          ],
+          "type": "object"
+        },
+        "RefreshApplied": {
+          "description": "What the refreshes changed in the installed plugins (`RefreshApplied`).",
+          "properties": {
+            "revoked": {
+              "description": "Versions a signed `disable` advisory revoked.",
+              "items": {
+                "$ref": "#/$defs/Revoked"
+              },
+              "type": "array"
+            },
+            "updated": {
+              "description": "Content packs updated automatically (a person's refresh only).",
+              "items": {
+                "$ref": "#/$defs/Updated"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "revoked",
+            "updated"
+          ],
+          "type": "object"
+        },
+        "RefreshError": {
+          "description": "Why a refresh failed: an error's `{code, message, details, fix?}`.",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "default": null,
+              "description": "The error's details (`FinError.details`, `unknown`: each code's own)."
+            },
+            "fix": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "RefreshFailed": {
+          "description": "A refresh that failed (`ok: false`), the error scrubbed of paths for anyone but a person.",
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/RefreshError"
+            },
+            "id": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "ok",
+            "error"
+          ],
+          "type": "object"
+        },
+        "RefreshOk": {
+          "description": "A refresh that verified (`ok: true`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "report": {
+              "$ref": "#/$defs/RefreshReport"
+            },
+            "status": {
+              "$ref": "#/$defs/RegistryEntry"
+            }
+          },
+          "required": [
+            "id",
+            "ok",
+            "status",
+            "report"
+          ],
+          "type": "object"
+        },
+        "RefreshReport": {
+          "description": "What a refresh found (fin-registry's `RefreshReport`).",
+          "properties": {
+            "changed": {
+              "description": "Whether the trusted set changed.",
+              "type": "boolean"
+            },
+            "rootVersion": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rootsAdded": {
+              "description": "Roots newly trusted by this refresh.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshotVersion": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "staleDays": {
+              "default": null,
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "targetsVersion": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestampVersion": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "warnings": {
+              "items": {
+                "$ref": "#/$defs/RefreshWarning"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "rootVersion",
+            "timestampVersion",
+            "snapshotVersion",
+            "targetsVersion",
+            "rootsAdded",
+            "changed",
+            "warnings"
+          ],
+          "type": "object"
+        },
+        "RefreshResult": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RefreshOk"
+            },
+            {
+              "$ref": "#/$defs/RefreshFailed"
+            }
+          ],
+          "description": "One registry's refresh: its status now and what the refresh found, or why it failed."
+        },
+        "RefreshWarning": {
+          "description": "A refresh warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`\n(fin-registry's `Warning`).",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": {
+              "additionalProperties": true,
+              "description": "`Warning.details` is a map of any values: each code's own.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "code",
+            "details"
+          ],
+          "type": "object"
+        },
+        "RegistryEntry": {
+          "description": "`fin registry status` (and `registry add`, a person's only): one registry (`RegistryEntry`:\nfin-registry's `RegistryStatus` and what the server's database knows of it). `path` is\nshown to people only.",
+          "properties": {
+            "addedAt": {
+              "description": "Milliseconds since the Unix epoch (0 when unknown).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "addedBy": {
+              "type": "string"
+            },
+            "advisories": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "freshness": {
+              "description": "`relaxed` or `strict`.",
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "description": "`local`: a folder.",
+              "type": "string"
+            },
+            "lastRefresh": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LastRefresh"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The last refresh this server made of it, whoever asked."
+            },
+            "lastRefreshAt": {
+              "default": null,
+              "description": "Seconds since the epoch of the last successful refresh.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxStaleDays": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "plugins": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rootSha256": {
+              "type": "string"
+            },
+            "staleDays": {
+              "default": null,
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "trusted": {
+              "$ref": "#/$defs/TrustedVersions"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "rootSha256",
+            "freshness",
+            "trusted",
+            "plugins",
+            "advisories",
+            "maxStaleDays",
+            "addedBy",
+            "addedAt"
+          ],
+          "type": "object"
+        },
+        "Revoked": {
+          "properties": {
+            "advisory": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "advisory"
+          ],
+          "type": "object"
+        },
+        "TrustedVersions": {
+          "description": "The versions of the trusted metadata roles (fin-registry's `TrustedVersions`).",
+          "properties": {
+            "root": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "targets": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timestamp": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "root"
+          ],
+          "type": "object"
+        },
+        "Updated": {
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin registry refresh`: each registry's refresh and what it changed in the installed\nplugins (`RegistryRefreshResult`).",
+      "properties": {
+        "applied": {
+          "$ref": "#/$defs/RefreshApplied"
+        },
+        "byHuman": {
+          "description": "A person asked: only then may anything install from what was found.",
+          "type": "boolean"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/RefreshResult"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "byHuman",
+        "results",
+        "applied"
+      ],
+      "title": "registry.refresh",
+      "type": "object"
+    },
+    "registry.rm": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin rm` and `fin registry rm`, a person's only (`PluginRemoveSuccess`; `registry.remove`\nanswers the same).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "title": "registry.rm",
+      "type": "object"
+    },
+    "registry.status": {
+      "$defs": {
+        "LastRefresh": {
+          "description": "A registry's last refresh by this server (`RegistryEntry.lastRefresh`).",
+          "properties": {
+            "at": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "by": {
+              "type": "string"
+            },
+            "byHuman": {
+              "type": "boolean"
+            },
+            "code": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "at",
+            "by",
+            "byHuman",
+            "ok"
+          ],
+          "type": "object"
+        },
+        "TrustedVersions": {
+          "description": "The versions of the trusted metadata roles (fin-registry's `TrustedVersions`).",
+          "properties": {
+            "root": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "targets": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "timestamp": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "root"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin registry status` (and `registry add`, a person's only): one registry (`RegistryEntry`:\nfin-registry's `RegistryStatus` and what the server's database knows of it). `path` is\nshown to people only.",
+      "properties": {
+        "addedAt": {
+          "description": "Milliseconds since the Unix epoch (0 when unknown).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "addedBy": {
+          "type": "string"
+        },
+        "advisories": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "freshness": {
+          "description": "`relaxed` or `strict`.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`local`: a folder.",
+          "type": "string"
+        },
+        "lastRefresh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastRefresh"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The last refresh this server made of it, whoever asked."
+        },
+        "lastRefreshAt": {
+          "default": null,
+          "description": "Seconds since the epoch of the last successful refresh.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxStaleDays": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugins": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rootSha256": {
+          "type": "string"
+        },
+        "staleDays": {
+          "default": null,
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "trusted": {
+          "$ref": "#/$defs/TrustedVersions"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "rootSha256",
+        "freshness",
+        "trusted",
+        "plugins",
+        "advisories",
+        "maxStaleDays",
+        "addedBy",
+        "addedAt"
+      ],
+      "title": "registry.status",
       "type": "object"
     },
     "render": {
@@ -37251,6 +41334,13 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "subject": {
+              "description": "The person this principal is (arch D53): `owner` on `local`, `console` and a device;\nabsent on every other kind.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [

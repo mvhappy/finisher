@@ -310,6 +310,14 @@ export class AgentStore {
     return (this.#s.nodes!.all(sessionId, fromSeq, n) as unknown as NodeRow[]).map(toNode);
   }
 
+  /** The session's node `id`: its kind and payload (inline or from its blob), or undefined. */
+  async stored(sessionId: string, id: string): Promise<{ kind: Node["kind"]; payload: unknown } | undefined> {
+    const row = this.#s.nodeById!.get(id) as unknown as NodeRow | undefined;
+    if (row === undefined || row.sessionId !== sessionId) return undefined;
+    const node = toNode(row);
+    return { kind: node.kind, payload: await this.payload(node) };
+  }
+
   /** A node's payload, inline or read from its blob. */
   async payload(node: Node): Promise<unknown> {
     if (node.blobRef === undefined) return node.payload;
