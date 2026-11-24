@@ -447,6 +447,11 @@ export const RPC_SCOPES: { readonly [T in FinRpcTag]: RuleOf<T> } = {
   "library.scan": { scopes: ["library.scan", "jobs.submit"] },
   "library.watch": { scopes: ["library.read"] },
   ...AGENT_RPC_SCOPES,
+  // 7G Task 11: the workspace's files, and its gc. `workspace.gc` needs `project.write` as an
+  // escalation, so a `plan` session's gc is the mode's refusal (`MODE_FORBIDS`, `job-policy.ts`),
+  // not a missing scope.
+  "workspace.list": { scopes: ["project.read"], resolve: PROJECT },
+  "workspace.gc": { scopes: ["project.read"], resolve: PROJECT, escalate: () => ["project.write"] },
   "training.closedTargets.get": { scopes: ["server.read"] },
   "training.closedTargets.set": { scopes: ["settings.admin"] },
   // 5B (plan Decision 1, spec §5.9): pairing, devices and the environment are the owner's

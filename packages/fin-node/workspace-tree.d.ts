@@ -1,0 +1,38 @@
+import type { RootIdentity } from "./beneath.js";
+
+/** A file's identity as listed: what must still hold for `workspaceRemove` to remove it. */
+export interface TreeIdentity {
+  /** Relative to the root, `/`-separated. */
+  readonly path: string;
+  /** Decimal: the device (on Windows the volume serial number) and the file id. */
+  readonly dev: string;
+  readonly ino: string;
+  readonly size: number;
+  /** Nanoseconds since the Unix epoch, decimal. */
+  readonly mtimeNs: string;
+}
+
+export interface TreeFile extends TreeIdentity {
+  /** 64 lower-case hex digits, for the sizes asked for. */
+  readonly blake3?: string;
+}
+
+/**
+ * The regular files under `dir` (relative to `root`, a canonical folder; `""` is the root), in
+ * name order, depth first, at most 32 folders deep: no symlink, junction or other reparse point
+ * is listed or entered. At most `max` files (`truncated` past it); a file whose size is in
+ * `hashSizes` carries its BLAKE3 (read beneath the root without following a link). A `dir` that
+ * is not there lists nothing; one reached through a link is `PATH_NOT_ALLOWED {reason: symlink}`.
+ * With `expect` (#620), the root's open handle must be that folder (`PATH_NOT_ALLOWED {reason:
+ * projectReplaced}`). The listing is advisory: `workspaceRemove` checks again.
+ */
+export declare function workspaceScan(root: string, dir: string, hashSizes: readonly number[], max: number, expect?: RootIdentity): Promise<{ files: TreeFile[]; truncated: boolean }>;
+
+/**
+ * Removes each of `files` relative to its parent folder's open handle, reached from `root`'s one
+ * folder at a time without following a link, and only while the name is still a regular file
+ * with the identity listed: `removed`, else `changed` (gone, replaced, changed, or a folder on
+ * the way became a link: nothing is followed) or `busy` (Windows: another process holds it open
+ * without sharing deletion), in order. `expect` as `workspaceScan`'s (nothing is removed then).
+ */
+export declare function workspaceRemove(root: string, files: readonly TreeIdentity[], expect?: RootIdentity): Promise<Array<"removed" | "changed" | "busy">>;

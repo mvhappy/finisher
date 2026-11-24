@@ -21,7 +21,7 @@ import {
 } from "./generated/schemas.ts";
 import { DEVICE_RPCS } from "./device-rpcs.ts";
 import { REVIEW_RPCS } from "./review-rpcs.ts";
-import { AssetProbePayload, AssetProbeSuccess } from "./workspace.ts";
+import { AssetProbePayload, AssetProbeSuccess, WorkspaceGcPayload, WorkspaceGcSuccess, WorkspaceListPayload, WorkspaceListSuccess } from "./workspace.ts";
 import {
   AudioPlanSchema,
   EvalAudioPayload,
@@ -569,6 +569,8 @@ export const FinRpcs = RpcGroup.make(
   Rpc.make("agent.context", { payload: AgentContextPayload, success: AgentContextSuccess, error: FinError }), // 7G Task 6
   Rpc.make("agent.note", { payload: AgentNotePayload, success: AgentNoteSuccess, error: FinError }), // 7G Task 7
   Rpc.make("agent.guide", { payload: AgentGuidePayload, success: AgentGuideSuccess, error: FinError }), // 7G Task 8
+  Rpc.make("workspace.list", { payload: WorkspaceListPayload, success: WorkspaceListSuccess, error: FinError }), // 7G Task 11
+  Rpc.make("workspace.gc", { payload: WorkspaceGcPayload, success: WorkspaceGcSuccess, error: FinError }), // 7G Task 11
   // Command rules and project trust (7B Task 2); saved prompts (Task 10).
   Rpc.make("agent.rules.list", { payload: AgentRulesListPayload, success: AgentRulesListSuccess, error: FinError }),
   Rpc.make("agent.rules.add", { payload: AgentRulesAddPayload, success: AgentRulesAddSuccess, error: FinError }),

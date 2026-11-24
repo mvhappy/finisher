@@ -141,6 +141,8 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   "agent.note": { projectId: P, text: "sample" },
   "agent.self.try": { action: "record", branch: "try-1" },
   "agent.guide": { projectId: P },
+  "workspace.list": { projectId: P },
+  "workspace.gc": { projectId: P, dryRun: true },
   "agent.rules.list": {},
   "agent.rules.add": { effect: "deny", command: "render" },
   "agent.rules.remove": { id: "01eeeeeeeeeeeeeeeeeeeeeeee" },

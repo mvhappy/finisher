@@ -18,7 +18,7 @@ use super::names::NameTable;
 /// `media.pcm`, `media.waveform` and `media.listen`, 6D's `media.matte.encode`, 6E's `media.render`
 /// and `media.templates`, 6F's `media.previewFrames`, `media.svgVerdict` and `fonts.url`,
 /// `agent.hooks.list` (7F Task 2), 8C's model manager `models.list|fetch|watch|rm`,
-/// `agent.context` (7G Task 6), `agent.note` (7G Task 7), `media.folder.map`, `asset.hash` and `asset.relink` (arch D40).
+/// `agent.context` (7G Task 6), `agent.note` (7G Task 7), `workspace.list` and `workspace.gc` (7G Task 11), `media.folder.map`, `asset.hash` and `asset.relink` (arch D40).
 pub static RPC_METHODS: NameTable = NameTable::new(
     "RPC_METHODS",
     &[
@@ -209,6 +209,8 @@ pub static RPC_METHODS: NameTable = NameTable::new(
         "training.closedTargets.set",
         "tx.commit",
         "tx.get",
+        "workspace.gc",
+        "workspace.list",
         "other",
     ],
 );

@@ -1,0 +1,210 @@
+//! `tree.rs`: the listing and the handle-relative removal of plan 7G Task 11.
+
+use super::*;
+
+fn root() -> (tempfile::TempDir, PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let r = dunce::canonicalize(t.path()).unwrap();
+    (t, r)
+}
+
+fn write(root: &Path, rel: &str, bytes: &[u8]) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, bytes).unwrap();
+}
+
+fn scan(root: &Path, dir: &str) -> Scan {
+    scan_beneath(root, None, Path::new(dir), &BTreeSet::new(), 100).unwrap()
+}
+
+fn paths(s: &Scan) -> Vec<&str> {
+    s.files.iter().map(|f| f.id.path.as_str()).collect()
+}
+
+#[test]
+fn scan_lists_regular_files_with_their_identity() {
+    let (_t, r) = root();
+    write(&r, "ws/s1/a.png", b"aaaa");
+    write(&r, "ws/s1/deep/b.txt", b"bb");
+    write(&r, "ws/shared/c", b"c");
+    let s = scan(&r, "ws");
+    assert_eq!(
+        paths(&s),
+        ["ws/s1/a.png", "ws/s1/deep/b.txt", "ws/shared/c"]
+    );
+    assert!(!s.truncated);
+    let a = &s.files[0];
+    assert_eq!(a.id.size, 4);
+    assert!(a.blake3.is_none(), "only the sizes asked for are hashed");
+    let m = std::fs::metadata(r.join("ws/s1/a.png")).unwrap();
+    assert_eq!(a.id.mtime_ns, mtime_ns(&m).unwrap().to_string());
+    // Hashing the sizes asked for, and a cap.
+    let sized = scan_beneath(&r, None, Path::new("ws"), &BTreeSet::from([2]), 2).unwrap();
+    assert!(sized.truncated);
+    assert_eq!(sized.files.len(), 2);
+    assert_eq!(
+        sized.files[1].blake3.as_deref(),
+        Some(blake3::hash(b"bb").to_hex().as_str())
+    );
+    // A folder that is not there lists nothing; `..` is refused.
+    assert_eq!(scan(&r, "none"), Scan::default());
+    let up = scan_beneath(&r, None, Path::new("ws/.."), &BTreeSet::new(), 9);
+    assert_eq!(up.unwrap_err().code, "PATH_NOT_ALLOWED");
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_neither_lists_nor_enters_a_link() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    write(&outside, "secret/x", b"x");
+    write(&r, "ws/s1/own", b"o");
+    symlink(outside.join("secret"), r.join("ws/s1/dir")).unwrap();
+    symlink(outside.join("secret/x"), r.join("ws/s1/file")).unwrap();
+    assert_eq!(paths(&scan(&r, "ws")), ["ws/s1/own"]);
+    // The listed folder itself a link: refused, not followed.
+    symlink(outside.join("secret"), r.join("linked")).unwrap();
+    let got = scan_beneath(&r, None, Path::new("linked"), &BTreeSet::new(), 9);
+    assert_eq!(got.unwrap_err().details["reason"], "symlink");
+}
+
+#[test]
+fn remove_takes_only_what_still_has_its_identity() {
+    let (_t, r) = root();
+    write(&r, "ws/s1/a", b"a");
+    write(&r, "ws/s1/b", b"b");
+    write(&r, "ws/s1/c", b"c");
+    let listed = scan(&r, "ws");
+    // `b` rewritten with another size since; `c` gone; `a` as listed.
+    write(&r, "ws/s1/b", b"bigger");
+    std::fs::remove_file(r.join("ws/s1/c")).unwrap();
+    let ids: Vec<Identity> = listed.files.iter().map(|f| f.id.clone()).collect();
+    let got = remove_beneath(&r, None, &ids).unwrap();
+    assert_eq!(got, [Removed::Removed, Removed::Changed, Removed::Changed]);
+    assert!(!r.join("ws/s1/a").exists());
+    assert_eq!(std::fs::read(r.join("ws/s1/b")).unwrap(), b"bigger");
+    // A path that is not plain, or an identity that does not parse, is never removed.
+    write(&r, "ws/s1/d", b"d");
+    let d = scan(&r, "ws").files[1].id.clone();
+    let bad = [
+        Identity {
+            path: "ws/s1/../s1/d".into(),
+            ..d.clone()
+        },
+        Identity {
+            dev: "x".into(),
+            ..d.clone()
+        },
+    ];
+    assert_eq!(
+        remove_beneath(&r, None, &bad).unwrap(),
+        [Removed::Changed, Removed::Changed]
+    );
+    assert!(r.join("ws/s1/d").exists());
+}
+
+/// A file replaced by another with the same size (a new inode) is not the listed one.
+#[test]
+fn remove_skips_a_replaced_file() {
+    let (_t, r) = root();
+    write(&r, "ws/s1/a", b"a");
+    let id = scan(&r, "ws").files[0].id.clone();
+    std::fs::rename(r.join("ws/s1/a"), r.join("ws/s1/kept")).unwrap();
+    write(&r, "ws/s1/a", b"z");
+    assert_eq!(remove_beneath(&r, None, &[id]).unwrap(), [Removed::Changed]);
+    assert!(r.join("ws/s1/a").exists() && r.join("ws/s1/kept").exists());
+}
+
+/// Plan 7G Review Focus 3 (`gc_directory_swap_deletes_nothing_outside`, native half): a listed
+/// folder moved outside the project and replaced by a link to it. The files there keep their
+/// identity, so a deletion by path would remove them through the link; reached one folder handle
+/// at a time from the root, the link is refused and nothing outside is touched.
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_link_deletes_nothing_outside() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    write(&r, "ws/s1/a", b"a");
+    write(&r, "ws/s1/sub/b", b"b");
+    let ids: Vec<Identity> = scan(&r, "ws").files.into_iter().map(|f| f.id).collect();
+    std::fs::rename(r.join("ws/s1"), outside.join("s1")).unwrap();
+    symlink(outside.join("s1"), r.join("ws/s1")).unwrap();
+    let got = remove_beneath(&r, None, &ids).unwrap();
+    assert_eq!(got, [Removed::Changed, Removed::Changed]);
+    assert!(outside.join("s1/a").exists() && outside.join("s1/sub/b").exists());
+    // `ws` itself swapped: the same.
+    std::fs::remove_file(r.join("ws/s1")).unwrap();
+    std::fs::rename(r.join("ws"), outside.join("ws")).unwrap();
+    std::fs::rename(outside.join("s1"), outside.join("ws/s1")).unwrap();
+    symlink(outside.join("ws"), r.join("ws")).unwrap();
+    assert_eq!(
+        remove_beneath(&r, None, &ids).unwrap(),
+        [Removed::Changed, Removed::Changed]
+    );
+    assert!(outside.join("ws/s1/a").exists());
+}
+
+/// A file replaced by a link to itself (same target identity) is a link at the name: not removed.
+#[cfg(unix)]
+#[test]
+fn a_link_at_the_name_is_not_removed() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    write(&r, "ws/a", b"a");
+    let id = scan(&r, "ws").files[0].id.clone();
+    std::fs::rename(r.join("ws/a"), outside.join("a")).unwrap();
+    symlink(outside.join("a"), r.join("ws/a")).unwrap();
+    assert_eq!(remove_beneath(&r, None, &[id]).unwrap(), [Removed::Changed]);
+    assert!(outside.join("a").exists());
+}
+
+/// The root replaced since its identity was taken: nothing is removed.
+#[test]
+fn a_replaced_root_removes_nothing() {
+    let (_t, base) = root();
+    let r = base.join("p");
+    write(&r, "ws/a", b"a");
+    let id = crate::create::folder_id(&open::open_root(&r).unwrap()).unwrap();
+    let listed = scan(&r, "ws").files[0].id.clone();
+    std::fs::rename(&r, base.join("moved")).unwrap();
+    std::fs::create_dir_all(r.join("ws")).unwrap();
+    std::fs::hard_link(base.join("moved/ws/a"), r.join("ws/a")).unwrap();
+    let got = remove_beneath(&r, Some(id), &[listed]);
+    assert_eq!(got.unwrap_err().details["reason"], "projectReplaced");
+    assert!(r.join("ws/a").exists());
+}
+
+/// Plan 7G Task 11's Windows test `gc_reparse_point_not_followed`: a listed folder replaced by
+/// a junction to a folder outside (with the same files, hard-linked, so their identity holds):
+/// nothing there is removed. Compile-checked on Linux (`--target x86_64-pc-windows-gnu`); run on
+/// Windows by plan 7G Task 17.
+#[cfg(windows)]
+#[test]
+fn gc_reparse_point_not_followed() {
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    write(&r, "ws/s1/a", b"a");
+    let ids: Vec<Identity> = scan(&r, "ws").files.into_iter().map(|f| f.id).collect();
+    std::fs::rename(r.join("ws").join("s1"), outside.join("s1")).unwrap();
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(r.join("ws").join("s1"))
+        .arg(outside.join("s1"))
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    assert!(
+        scan(&r, "ws").files.is_empty(),
+        "a junction is neither listed nor entered"
+    );
+    assert_eq!(remove_beneath(&r, None, &ids).unwrap(), [Removed::Changed]);
+    assert!(outside.join("s1").join("a").exists());
+}

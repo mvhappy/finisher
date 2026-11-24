@@ -11,6 +11,7 @@ import { agent } from "./commands/agent.ts";
 import { audit } from "./commands/audit.ts";
 import { auth } from "./commands/auth.ts";
 import { cache } from "./commands/cache.ts";
+import { workspace } from "./commands/workspace.ts";
 import type { CommandContext } from "./commands/context.ts";
 import { devices, revoke } from "./commands/devices.ts";
 import { diagnostics } from "./commands/diagnostics.ts";
@@ -43,6 +44,7 @@ const COMMANDS: Record<string, (ctx: CommandContext) => Promise<number>> = {
   provider,
   training,
   cache,
+  workspace,
   models,
   review,
   mcp,
@@ -131,6 +133,8 @@ Agent sessions (sub-project 7):
   provider signin|signout claudeCode       prints the CLI's own sign-in commands to run here; runs nothing
   training closed-targets [--json]         the counsel gate on closed-model training targets
   cache status [--json]                    the media cache: its size against the cap, by recipe
+  workspace ls --project <dir|id> [--session <id>] [--json]
+                                           a project's agent workspace: its files, and which the edit uses
   models ls [--json]                       the models enabled plugins name: size, licence, attribution, state
   models fetch <model>...                  fetch models now (also with analysis.models.autoFetch off)
   review policy show --project <dir|id> [--json]
@@ -154,6 +158,9 @@ These change something (each needs an interactive terminal and your confirmation
   provider account confirm claudeCode      new Claude Code sessions run on the account it is signed in to now
   training closed-targets pendingCounsel|cleared|excluded
   cache gc [--to <GiB>]                    evict unpinned media cache entries down to the cap or lower
+  workspace gc --project <dir|id> [--session <id>] [--older <days>]
+                                           delete what no edit needs: ended sessions' drafts, old looks,
+                                           copies no commit ever named (shows the list first)
   models rm <model>...                     delete models' files (refused while a stage or a job uses one)
   review policy set --project <dir|id> [--protect <branch>]... [--unprotect <branch>]...
               [--require-review on|off] [--auto-merge on|off]

@@ -63,6 +63,7 @@ type Request =
   | { op: "expireAll" }
   | { op: "listener" }
   | { op: "interrupt"; sessionId: string; by?: string }
+  | { op: "end"; sessionId: string }
   | { op: "waitNode"; sessionId: string; kind: string }
   | { op: "seed"; sessionId: string; approvals: number; children: number; tries: number; notes?: number };
 
@@ -108,6 +109,11 @@ async function handle(r: Request): Promise<unknown> {
       const agent = { kind: "agent", id: r.by ?? "", scopes: ["agent.run"], projects: "*", branches: "*", human: false } as const;
       const s = await Effect.runPromise(agents!.runtime.interrupt(r.sessionId, r.by === undefined ? person : agent));
       return { statusReason: s.statusReason };
+    }
+    case "end": {
+      const person = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true } as const;
+      const s = await Effect.runPromise(agents!.runtime.end(r.sessionId, person));
+      return { status: s.status };
     }
     case "waitNode": {
       for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 20))) {
