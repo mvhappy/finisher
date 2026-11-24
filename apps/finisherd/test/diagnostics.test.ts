@@ -471,7 +471,7 @@ describe("diagnostics RPCs", () => {
     // The upload view reads closed files only: the active one is not in it.
     expect(ok<ExportPage>(await c.call("diagnostics.export", { asUpload: "diagnostics" })).lines).toEqual([]);
 
-    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ project: projectId, collect: "never" });
+    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ projectId, collect: "never" });
     expect(ok<DiagnosticsReport>(await c.call("diagnostics.status", {})).projects[projectId]).toBe("never");
     expect(await exported(c, { project: projectId })).toHaveLength(0);
     const project = JSON.parse(readFileSync(join(tmp, "P", "finisher.project.json"), "utf8"));

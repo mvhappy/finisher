@@ -72,7 +72,7 @@ export const DiagnosticsProjectPayload = Schema.Struct({
   challenge: ChallengeField,
 });
 export const DiagnosticsProjectSuccess = Schema.Struct({
-  project: Schema.String,
+  projectId: Schema.String,
   collect: Schema.Literals(["default", "never"]),
 });
 

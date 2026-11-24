@@ -84,7 +84,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &EvalCmd) -> Result<Va
         }
     }
     let plan = backend.project_call(tag, payload)?;
-    Ok(json!({ "timeline": tl.id, "plan": plan }))
+    // The plan names its timeline (`plan.timeline`, #571 item 25).
+    Ok(json!({ "plan": plan }))
 }
 
 #[cfg(test)]

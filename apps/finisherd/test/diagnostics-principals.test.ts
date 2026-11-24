@@ -280,7 +280,7 @@ describe("human-only diagnostics", () => {
     }
     expect(errorCode(await c.call("diagnostics.export", { content: true }))).toBe("HUMAN_ONLY");
     // Setting `never` stays open to writers; clearing it is a person's.
-    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ project: projectId, collect: "never" });
+    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ projectId, collect: "never" });
     expect(errorCode(await c.call("diagnostics.project", { projectId, collect: "default" }))).toBe("HUMAN_ONLY");
     expect(JSON.parse(readFileSync(join(tmp, "P", "finisher.project.json"), "utf8")).collect).toBe("never");
     const person = await client("console");

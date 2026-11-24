@@ -173,7 +173,9 @@ fn diagnostics_show() {
     assert_eq!(r["consent"]["diagnostics"], "on");
     assert_eq!(r["consent"]["basis"], "default");
     assert_eq!(r["consent"]["training"], "undecided");
-    assert_eq!(r["env"], r["consent"]["env"]);
+    // The consent's `env` is not repeated at the top (#571 item 25).
+    assert!(r.get("env").is_none(), "{r}");
+    assert!(r["consent"]["env"].is_array(), "{r}");
     assert_eq!(r["state"], "on");
     assert!(r["kinds"]["cli.command"].as_u64().unwrap() >= 2, "{r}");
     assert!(r["kinds"]["session.start"].as_u64().unwrap() >= 1, "{r}");
@@ -652,7 +654,7 @@ fn diagnostics_project_never_then_default() {
         !commands(e, "marker.add").is_empty()
     });
     let never = ok(fin(sd, &dir, &["diagnostics", "project", "never"]));
-    assert_eq!(never, json!({ "project": id, "collect": "never" }));
+    assert_eq!(never, json!({ "projectId": id, "collect": "never" }));
     let file: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("finisher.project.json")).unwrap())
             .unwrap();
@@ -676,7 +678,7 @@ fn diagnostics_project_never_then_default() {
         "diagnostics.project",
         json!({ "projectId": id, "collect": "default" }),
     );
-    assert_eq!(back, json!({ "project": id, "collect": "default" }));
+    assert_eq!(back, json!({ "projectId": id, "collect": "default" }));
     marker_edit(&dir, sd, "c");
     wait(sd, root, &["--project", &id], |e| {
         !commands(e, "marker.add").is_empty()

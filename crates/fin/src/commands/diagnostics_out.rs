@@ -39,8 +39,6 @@ pub struct DiagnosticsShowOutput {
     pub newest: Option<u64>,
     pub kinds: BTreeMap<String, u64>,
     pub projects: BTreeMap<String, ProjectPolicy>,
-    /// `consent.env`, repeated.
-    pub env: Purposes,
 }
 
 /// The journal's state in an answer (`fin-journal`'s `JournalState` but `suspended`).
@@ -120,8 +118,9 @@ pub struct PurgeReport {
 /// `fin diagnostics project`: the project and its flag now.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct DiagnosticsProjectOutput {
-    pub project: String,
+    pub project_id: String,
     pub collect: CollectPolicy,
 }
 

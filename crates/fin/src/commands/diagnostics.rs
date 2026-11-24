@@ -172,9 +172,6 @@ fn show(backend: &dyn Backend, _: &ShowArgs) -> Result<Value, CoreError> {
     if report["state"] == "suspended" {
         return Err(suspended(&report));
     }
-    if let Some(env) = report.pointer("/consent/env").cloned() {
-        report["env"] = env;
-    }
     Ok(report)
 }
 

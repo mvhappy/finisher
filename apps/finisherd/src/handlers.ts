@@ -521,7 +521,7 @@ export const HandlersLive = FinRpcs.toLayer(
         guard(
           "diagnostics.project",
           // Through the registry's `on` (NODE-5): counted as a call, retried on a reopened engine, evicting a dead one.
-          withCredential(options, (meta) => registry.on<{ project: string; collect: "default" | "never" }>(projectId, (engine) => engine.setCollect(collect, metaJson(meta)))),
+          withCredential(options, (meta) => registry.on<{ projectId: string; collect: "default" | "never" }>(projectId, (engine) => engine.setCollect(collect, metaJson(meta)))),
         ),
       "diagnostics.consent": ({ purpose, value }, options) =>
         guard(
