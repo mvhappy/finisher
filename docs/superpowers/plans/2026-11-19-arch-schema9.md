@@ -422,8 +422,12 @@ the DB together.
    8 is **not** added to `CLIENT_TX_IDENTITY_FROM`: a schema-8 `asset.add` no longer decodes.
    `CLIENT_OP_STEPS` gains `ClientOpStep {from: 8, run: client_ops_v8::run}`
    (`upgrade/client_ops_v8.rs`, frozen):
-   - every op but `asset.add` and `asset.update` passes unchanged, so a plugin's ops stamped
-     2 to 8 keep applying;
+   - every op but `asset.add`, `asset.update` and `asset.hash` passes unchanged, so a
+     plugin's ops stamped 2 to 8 keep applying;
+   - *Built (review of Task 8, S1):* an `asset.hash`, new in 9, is refused
+     `SCHEMA_VERSION {expected: 9, actual, opIndex, op, reason: "newInSchema9"}`, fix "send the
+     transaction at schema 9"; every refusal of the step names the tx's own stamp in `actual`
+     (`upcast_client_ops`), not the step's 8;
    - (a) *Recommended:* an `asset.add` or `asset.update` is refused by the step:
      `SCHEMA_VERSION {expected: 9, actual: 8, opIndex, op, reason: "assetLocation"}`, fix
      "probe the file again and send the schema-9 shape". A pure step cannot make a root or an
