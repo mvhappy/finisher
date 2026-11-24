@@ -1,14 +1,14 @@
 // The provider-neutral `toolCall` node (arch D51, #322): what `neutralOf` derives per harness, its
 // caps, the read upcast of v1 rows (`readToolCall`), the D54 handoff, the one hydration path a
 // resume reads through, and `agent.watch` giving v2 for stored and live nodes.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Node, Session, ToolCallPayload, WatchItem } from "@finisher/contracts";
 import type { Registry } from "@finisher/contracts/registry";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { FinIndex } from "../src/agent/builtin/fin-tool.ts";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { FinIndex, finIndex } from "../src/agent/builtin/fin-tool.ts";
 import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
 import { LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
 import { TOOL_KINDS as BUILTIN_KINDS } from "../src/agent/builtin/tools.ts";
@@ -17,7 +17,7 @@ import { TOOL_KINDS as CODEX_KINDS } from "../src/agent/codex/map.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { KNOWN_TOOLS } from "../src/agent/roles.ts";
 import { AgentStore } from "../src/agent/store.ts";
-import { clientItem, contextOf, neutralOf, readToolCall, ToolCallSource } from "../src/agent/tool-call.ts";
+import { clientItem, contextOf, INDEX_CHECK_MS, INDEX_LOAD_MS, INDEX_RETRY_MS, neutralOf, readToolCall, ToolCallSource } from "../src/agent/tool-call.ts";
 import { allNodes } from "../src/agent/wiring.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { AGENT_MIGRATIONS } from "../src/control/migrations/agent/index.ts";
@@ -182,6 +182,123 @@ describe("ToolCallSource: fin's index never holds a call (#322 review)", () => {
     await none.ready();
     none.warm();
     expect(none.context("builtin")).not.toHaveProperty("index");
+  });
+});
+
+describe("ToolCallSource: a replaced fin is read again (#612)", () => {
+  const OLD = new FinIndex([{ name: "undo", id: "undo", write: true, paths: [], flags: [] }], []);
+  const redo = (source: ToolCallSource) => source.neutral("builtin", "fin", { argv: ["redo"] }).commands[0];
+
+  test("once loaded, the index is re-checked every INDEX_CHECK_MS, in the background, and a new one is used", async () => {
+    let now = 1_000_000;
+    let loads = 0;
+    let current: FinIndex = OLD;
+    const source = new ToolCallSource(async () => (loads++, current), undefined, () => now);
+    source.warm();
+    await source.ready();
+    expect(redo(source)).not.toHaveProperty("args"); // the old fin has no `redo`
+    current = INDEX; // `fin` was replaced: `finIndex` answers the new binary's index
+    now += INDEX_CHECK_MS - 1;
+    redo(source);
+    expect(loads).toBe(1);
+    now += 2;
+    expect(redo(source)).not.toHaveProperty("args"); // this call is not held for the re-check
+    expect(loads).toBe(2);
+    await source.ready();
+    expect(redo(source)).toMatchObject({ args: { args: [], flags: {} } });
+  });
+
+  test("a re-check that hangs or fails keeps the index it had", async () => {
+    let now = 1_000_000;
+    let next: () => Promise<FinIndex | undefined> = async () => INDEX;
+    const source = new ToolCallSource(() => next(), undefined, () => now);
+    source.warm();
+    await source.ready();
+    next = () => Promise.reject(new Error("fin is being replaced"));
+    now += INDEX_CHECK_MS;
+    source.warm();
+    await source.ready();
+    expect(redo(source)).toMatchObject({ args: {} });
+    next = async () => undefined;
+    now += INDEX_CHECK_MS;
+    source.warm();
+    await source.ready();
+    expect(redo(source)).toMatchObject({ args: {} });
+    next = () => new Promise<never>(() => {});
+    now += INDEX_CHECK_MS;
+    expect(redo(source)).toMatchObject({ args: {} });
+  });
+
+  test("a failed re-check backs off INDEX_RETRY_MS, keeping the index", async () => {
+    let now = 1_000_000;
+    let loads = 0;
+    let next: () => Promise<FinIndex | undefined> = async () => OLD;
+    const source = new ToolCallSource(() => (loads++, next()), undefined, () => now);
+    source.warm();
+    await source.ready();
+    next = () => Promise.reject(new Error("broken fin"));
+    now += INDEX_CHECK_MS;
+    source.warm();
+    await source.ready();
+    expect(loads).toBe(2);
+    now += INDEX_RETRY_MS - 1;
+    source.warm();
+    expect(loads).toBe(2); // not re-spawned every INDEX_CHECK_MS while it stays broken
+    next = async () => INDEX;
+    now += 1;
+    source.warm();
+    await source.ready();
+    expect(loads).toBe(3);
+    expect(redo(source)).toMatchObject({ args: {} });
+  });
+
+  test("a load that hangs is given up after INDEX_LOAD_MS, so re-checks resume", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let now = 1_000_000;
+      let next: () => Promise<FinIndex | undefined> = async () => OLD;
+      const source = new ToolCallSource(() => next(), undefined, () => now);
+      source.warm();
+      await source.ready();
+      next = () => new Promise<never>(() => {});
+      now += INDEX_CHECK_MS;
+      source.warm();
+      await vi.advanceTimersByTimeAsync(INDEX_LOAD_MS);
+      await source.ready();
+      next = async () => INDEX;
+      now += INDEX_RETRY_MS;
+      source.warm();
+      await source.ready();
+      expect(redo(source)).toMatchObject({ args: {} });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("with the real finIndex: replacing the fin binary changes the next parse", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fin-index-"));
+    try {
+      const fin = join(dir, "fin");
+      const write = (commands: unknown[]) => {
+        writeFileSync(fin, `#!/bin/sh\necho '${JSON.stringify({ commands, globals: [] })}'\n`, { mode: 0o755 });
+      };
+      write([{ name: "undo", id: "undo", write: true, paths: [], flags: [] }]);
+      let now = 1_000_000;
+      const source = new ToolCallSource(() => finIndex(fin), fin, () => now);
+      source.warm();
+      await source.ready();
+      expect(redo(source)).not.toHaveProperty("args");
+      write([
+        { name: "undo", id: "undo", write: true, paths: [], flags: [] },
+        { name: "redo", id: "redo", write: true, paths: [], flags: [{ long: "--project", values: 1 }] },
+      ]);
+      now += INDEX_CHECK_MS;
+      source.warm();
+      await source.ready();
+      expect(redo(source)).toMatchObject({ args: { args: [], flags: {} } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
