@@ -19,7 +19,7 @@
 // (`/proc/self/fd`), so a parent swapped in after the walk is refused too (elsewhere, and for
 // `mkdir`, `list` and `remove`, the walk alone). Only regular files open; under `pkg`, `data`
 // and `tmp` the path's lexical containment is the rule and links are followed. Every open is
-// non-blocking: a FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
+// non-blocking: a directory, FIFO, socket or device is `notRegular` (`PLUGIN_PROTOCOL` under `in`/`out`,
 // else `PLUGIN_COMMAND_FAILED`), never waited on.
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
