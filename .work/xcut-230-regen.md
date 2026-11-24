@@ -12,4 +12,4 @@ Blockers/questions:
 - Coordinator: `.gitattributes` has no `merge=union` for the two ledgers yet (plan Task 1 lists them; outside this fix's files).
 - Coordinator: REGEN_LOCK_CHANGED also applies without `--merge` (a plain `pnpm regen` whose cargo would rewrite a stale Cargo.lock fails and puts it back).
 
-Last verification (2026-11-24): regen.test.mjs 54/54 (new lock, check-mode, rebase/cherry-pick tests failed on the previous code; the drift-negative and last-row-signal tests already passed); gates.mjs: see commit.
+Last verification (2026-11-24): regen.test.mjs 54/54 (new lock, check-mode, rebase/cherry-pick tests failed on the previous code; the drift-negative and last-row-signal tests already passed); gates.mjs 53/53; `--merge` replay of 351797dc (sources from the real merge) leaves index and tree equal to it.
