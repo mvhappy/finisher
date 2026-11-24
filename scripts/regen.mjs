@@ -22,12 +22,15 @@
 // symlink is refused before anything is written (REGEN_SYMLINK). A broken file whose index copy
 // (stage 0) carries conflict markers is refused (REGEN_MARKERS_STAGED: someone staged them).
 // Every generated file that was unmerged or bootstrapped must be written by one of its rows in
-// either pass, or end with other bytes than its bootstrap (REGEN_NOT_REGENERATED: a declared output
-// its generator does not write, so the bootstrap would stand as the resolution; a generator that
-// skips a write that changes nothing writes it in the first pass). Any failure, or
-// SIGHUP/SIGINT/SIGTERM (REGEN_INTERRUPTED), puts every generated file back as it was before the
-// run (conflicts stay conflicts) and the lock.
-// Without `--merge`, a tree with any unmerged path is refused (REGEN_USE_MERGE).
+// either pass, or end with other bytes than its bootstrap, or be confirmed by a declaring row's
+// `check` mode (exit 0: no drift; a write-if-changed emitter whose correct result equals the
+// bootstrap writes nothing); else REGEN_NOT_REGENERATED (a declared output its generator does not
+// write, so the bootstrap would stand as the resolution). Any failure, or SIGHUP/SIGINT/SIGTERM
+// (REGEN_INTERRUPTED, checked again before staging and before success), puts every generated file
+// back as it was before the run, and with `--merge` their index entries too (conflicts stay
+// conflicts), and the lock.
+// Without `--merge`, a tree with any unmerged path is refused (REGEN_USE_MERGE). A rebase,
+// cherry-pick or revert in progress (no MERGE_HEAD) is refused in both modes (REGEN_NOT_A_MERGE).
 //
 // `--merge`: inside a conflicted merge (no MERGE_HEAD: REGEN_NO_MERGE). Refuses
 // (REGEN_SOURCES_UNMERGED) while any path outside the generated set is unmerged, since stage 2
@@ -43,8 +46,9 @@
 // `--generators <file.mjs>` replaces ROWS and LOCK by that module's `rows` and `lock` (the tests' stubs).
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { Fail, git, has, runCommand, spawnCapture, trapSignals } from "./regen/common.mjs";
+import { checkInterrupted, Fail, git, has, runCommand, spawnCapture, trapSignals } from "./regen/common.mjs";
 import { integrationStage, LOCK_FILE, lockGuard, lockStage } from "./regen/lock.mjs";
 
 export { lockPackages } from "./regen/lock.mjs";
@@ -52,9 +56,10 @@ export { lockPackages } from "./regen/lock.mjs";
 const GEN_REGISTRIES = "scripts/gen-registries.mjs";
 
 /** The regeneration order. `run` is spawned at the root ("node" is this Node); `outputs` are the
- * files a row writes; `list` prints an emitter stage's declared files and their empty forms; `code`
- * (default: `input`) are the files and directories (`/`-terminated) the row runs, refused while
- * unmerged before any `list` runs. */
+ * files a row writes; `list` prints an emitter stage's declared files and their empty forms; `check`
+ * (optional) is the row's check mode, exit 0 when its files on disk are current; `code` (default:
+ * `input`) are the files and directories (`/`-terminated) the row runs, refused while unmerged
+ * before any `list` runs. */
 export const ROWS = [
   {
     stage: 1,
@@ -62,6 +67,7 @@ export const ROWS = [
     input: GEN_REGISTRIES,
     run: ["node", GEN_REGISTRIES, "--stage", "index", "--write"],
     list: ["node", GEN_REGISTRIES, "--list", "--stage", "index"],
+    check: ["node", GEN_REGISTRIES, "--stage", "index"],
     code: [GEN_REGISTRIES, "scripts/registries/"],
   },
   {
@@ -117,6 +123,7 @@ export const ROWS = [
     input: GEN_REGISTRIES,
     run: ["node", GEN_REGISTRIES, "--stage", "mirror", "--write"],
     list: ["node", GEN_REGISTRIES, "--list", "--stage", "mirror"],
+    check: ["node", GEN_REGISTRIES, "--stage", "mirror"],
     code: [GEN_REGISTRIES, "scripts/registries/"],
   },
 ];
@@ -321,6 +328,59 @@ function stage(root, paths) {
   console.log(`regen: staged ${add.length} generated file(s)`);
 }
 
+/** The index entries of `paths` (`git ls-files -s` lines, unmerged stages included). */
+function indexEntries(root, paths) {
+  const r = git(root, "ls-files", "-s", "-z", "--", ...paths);
+  if (!r.ok) throw new Fail(`REGEN_GIT_FAILED: git ls-files -s\n${r.err}`);
+  return { paths, entries: r.out.toString("utf8").split("\0").filter(Boolean) };
+}
+
+/** Puts the index entries back: each path is removed (a mode-0 entry), then its old entries return. */
+function restoreIndex(root, { paths, entries }) {
+  const zero = paths.map((p) => `0 ${"0".repeat(40)} 0\t${p}`);
+  const input = [...zero, ...entries].map((l) => `${l}\0`).join("");
+  const r = spawnSync("git", ["update-index", "-z", "--index-info"], { cwd: root, input });
+  if (r.status !== 0) console.log(`REGEN_GIT_FAILED: git update-index --index-info (the index is not restored)\n${r.stderr}`);
+}
+
+/** The operation in progress that is not a merge (rebase, cherry-pick, revert), or null. */
+function notAMerge(root) {
+  if (has(root, "MERGE_HEAD")) return null;
+  const gitPath = (p) => {
+    const r = git(root, "rev-parse", "--git-path", p);
+    return r.ok && existsSync(resolve(root, r.out.toString("utf8").trim()));
+  };
+  if (has(root, "REBASE_HEAD") || gitPath("rebase-merge") || gitPath("rebase-apply")) return "rebase";
+  if (has(root, "CHERRY_PICK_HEAD")) return "cherry-pick";
+  if (has(root, "REVERT_HEAD")) return "revert";
+  return null;
+}
+
+/** The required files no row wrote that a declaring row's check mode confirms (exit 0: no drift). */
+async function confirmedByCheck(root, set, paths, guard) {
+  const verdicts = new Map();
+  const ok = new Set();
+  for (const p of paths) {
+    for (const row of set.get(p).rows) {
+      if (!row.check) continue;
+      if (!verdicts.has(row)) {
+        console.log(`regen: check ${row.name} (its output equals the bootstrap)`);
+        const r = await runCommand(root, row.check);
+        guard.check();
+        verdicts.set(row, r.status === 0);
+      }
+      if (verdicts.get(row)) ok.add(p);
+    }
+  }
+  return ok;
+}
+
+/** Lets a signal that arrived while synchronous work ran reach its handler, then checks it. */
+async function interruptPoint() {
+  await new Promise((done) => setImmediate(done));
+  checkInterrupted();
+}
+
 /** The checks that run before anything is written. */
 function refuse(root, opts, allRows, set, unmerged) {
   refuseSymlinks(root, [...set.keys(), ...(opts.lock ? [LOCK_FILE] : [])]);
@@ -351,6 +411,8 @@ export async function main(argv) {
   for (const row of allRows) if (!present(root, row)) console.log(`regen: skip ${row.name} (no ${row.input})`);
   const rows = byStage(allRows.filter((row) => present(root, row)));
   const unmerged = new Set(unmergedPaths(root));
+  const op = notAMerge(root);
+  if (op && (opts.merge || unmerged.size)) throw new Fail(`REGEN_NOT_A_MERGE ${op}: resolve generated files by hand or redo it as a merge`);
   if (!opts.merge && unmerged.size) {
     throw new Fail(`REGEN_USE_MERGE: a merge is in progress (${[...unmerged].join(", ")}); run \`pnpm regen --merge\` (it refuses until the sources are resolved)`);
   }
@@ -364,6 +426,7 @@ export async function main(argv) {
   const before = snapshot(root, set.keys());
   const untrap = trapSignals();
   let guard = null;
+  let index = null;
   try {
     const resolved = opts.lock ? await lockStage(root, lock, unmerged, seed) : null;
     guard = lockGuard(root, resolved);
@@ -380,15 +443,24 @@ export async function main(argv) {
     const required = new Set([...plan.map(([p]) => p), ...[...unmerged].filter((p) => set.has(p))]);
     const boot = new Map(plan.map(([p, text]) => [p, Buffer.from(text)]));
     const wrote = (p) => [...set.get(p).rows].some((row) => writers.some((w) => w.get(p)?.has(row)));
-    const stale = [...required].filter((p) => !wrote(p) && sameBytes(final.get(p), boot.get(p) ?? before.get(p))).sort();
+    const unwritten = [...required].filter((p) => !wrote(p) && sameBytes(final.get(p), boot.get(p) ?? before.get(p)));
+    const confirmed = await confirmedByCheck(root, set, unwritten, guard);
+    const stale = unwritten.filter((p) => !confirmed.has(p)).sort();
     if (stale.length) {
       throw new Fail(stale.map((p) => `REGEN_NOT_REGENERATED ${p}`).join("\n") + "\nno row that declares these wrote them, so the bootstrap would stand as the resolution; fix the row's outputs or its generator");
     }
     guard.check();
-    if (opts.merge) stage(root, [...set.keys(), ...(resolved ? [LOCK_FILE] : [])]);
+    await interruptPoint();
+    if (opts.merge) {
+      const paths = [...set.keys(), ...(resolved ? [LOCK_FILE] : [])];
+      index = indexEntries(root, paths);
+      stage(root, paths);
+      await interruptPoint();
+    }
   } catch (e) {
     guard?.restore();
     restore(root, before);
+    if (index) restoreIndex(root, index);
     throw e;
   } finally {
     untrap();

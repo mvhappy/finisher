@@ -9,12 +9,13 @@
 // The re-resolved lock is checked after the resolver and after every later row:
 //  - lock_adds_no_version: every `(name, version, source)` is in one parent's lock
 //    (REGEN_LOCK_NEW_VERSION);
-//  - no downgrade: for every `(name, source)` a parent changed from the merge base (`:1:`), the
-//    result holds no version that either parent moved away from (in the base, not in that parent),
-//    even when the other parent still holds it (a second user of another version on one side must
-//    not keep the other side's upgraded one back); when both parents moved it differently, its
-//    newest version is at least the higher of theirs (REGEN_LOCK_DOWNGRADE). A genuine need for
-//    the old version is resolved by hand. A package the result no longer holds at all is a removal.
+//  - no downgrade, per semver-compatible line (`semverLine`: the major, `0.minor` or `0.0.patch`) of
+//    every `(name, source)`: for each line ours or theirs holds, the result's newest version in it
+//    is at least the newest each parent holds in it; a line the result drops must be a removal
+//    (in the merge base `:1:` and missing from one parent), never a line both parents hold or one
+//    parent added (REGEN_LOCK_DOWNGRADE). A newer line therefore never hides a lower result on
+//    another, and a version one parent dropped while the other kept it may stay (a removal on one
+//    side). A genuine need for an older version is resolved by hand.
 // Any failure puts the conflicted lock back, still unmerged, for hand resolution.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,38 +64,45 @@ export function compareVersions(a, b) {
 
 const newest = (versions) => [...versions].sort(compareVersions).at(-1);
 
-/** `name source` -> the set of versions locked. */
-function versionsByPackage(pkgs) {
+/** A version's semver-compatible line: the major from 1.0.0, `0.minor` for 0.x, `0.0.patch` for 0.0.x. */
+export function semverLine(v) {
+  const [major = 0, minor = 0, patch = 0] = v.split("+")[0].split("-")[0].split(".").map(Number);
+  return major ? `${major}` : minor ? `0.${minor}` : `0.0.${patch}`;
+}
+
+/** `name source` -> line -> the set of versions locked. */
+function linesByPackage(pkgs) {
   const m = new Map();
   for (const p of pkgs.values()) {
     const k = `${p.name} ${p.source}`;
-    if (!m.has(k)) m.set(k, new Set());
-    m.get(k).add(p.version);
+    if (!m.has(k)) m.set(k, new Map());
+    const lines = m.get(k);
+    const line = semverLine(p.version);
+    if (!lines.has(line)) lines.set(line, new Set());
+    lines.get(line).add(p.version);
   }
   return m;
 }
 
-const sameSet = (a, b) => a.size === b.size && [...a].every((v) => b.has(v));
-
 /** The REGEN_LOCK_DOWNGRADE lines for `result` against the merge base and both parents. */
 export function downgrades(result, { base, ours, theirs }) {
-  const [B, O, T, R] = [base, ours, theirs, result].map(versionsByPackage);
-  const none = new Set();
+  const [B, O, T, R] = [base, ours, theirs, result].map(linesByPackage);
+  const none = new Map();
   const bad = [];
   for (const k of new Set([...O.keys(), ...T.keys()])) {
-    const r = R.get(k);
-    if (!r) continue;
-    const [b, o, t] = [B.get(k) ?? none, O.get(k) ?? none, T.get(k) ?? none];
-    const moved = [o, t].filter((p) => !sameSet(p, b));
-    if (!moved.length) continue;
+    const [b, o, t, r] = [B, O, T, R].map((m) => m.get(k) ?? none);
     const name = k.split(" ")[0];
-    for (const [who, p] of [["ours", o], ["theirs", t]]) {
-      for (const v of b) if (!p.has(v) && r.has(v)) bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${v} (${who} moved it to ${[...p].join(", ") || "nothing"})`);
+    for (const line of new Set([...o.keys(), ...t.keys()])) {
+      const held = [o.get(line), t.get(line)].filter(Boolean).map(newest);
+      const want = newest(held);
+      if (r.has(line)) {
+        const top = newest(r.get(line));
+        if (compareVersions(top, want) < 0) bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${top} (a parent locks ${want})`);
+      } else if (held.length === 2 || !b.has(line)) {
+        // Gone from the result: only a parent's removal (the line was in the base) may drop it.
+        bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${want} (${held.length === 2 ? "both parents lock" : "a parent added"} the ${line} line; the result drops it)`);
+      }
     }
-    if (moved.length === 1 || sameSet(o, t)) continue;
-    const want = newest([newest(o), newest(t)].filter(Boolean));
-    const top = newest(r);
-    if (want && compareVersions(top, want) < 0) bad.push(`REGEN_LOCK_DOWNGRADE ${name} ${top} (a parent locks ${want})`);
   }
   return [...new Set(bad)];
 }
