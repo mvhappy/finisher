@@ -102,6 +102,10 @@ pub struct Principal {
     pub projects: AllOrList,
     pub branches: AllOrList,
     pub human: bool,
+    /// The person this principal is (arch D53): `owner` on `local`, `console` and a device;
+    /// absent on every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
 }
 
 /// `"*"` (every one) or a list of ids.
