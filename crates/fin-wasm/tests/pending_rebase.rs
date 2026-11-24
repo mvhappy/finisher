@@ -665,3 +665,34 @@ fn held_queue_drops_successors_past_the_window() {
     catch_up(&mut sess, &s);
     assert_converged(&sess, &s);
 }
+
+/// #573: a new measurer recomputes the queue: a caption accepted unmeasured that overflows
+/// under the measurer is dropped, and a sent one held by the old measurer is drawn again.
+#[test]
+fn new_measurer_recomputes_the_queue() {
+    let mut s = server();
+    with_captions(&mut s);
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let long = caption(
+        &s,
+        "$k",
+        0,
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+    );
+    sess.propose(&proposal("p1", &[op(long)])).unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1"], "{ev}");
+    assert_eq!(ev[0]["error"]["code"], "CAPTION_OVERFLOW", "{ev}");
+    assert_eq!(states(&sess), json!([["p2", "queued"]]));
+
+    // Held under the measurer, drawn again without it.
+    let (_s, mut sess, _) = held();
+    sess.set_measurer(None);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    assert!(sess.sent_prediction().is_some());
+}
