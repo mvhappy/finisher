@@ -1,0 +1,254 @@
+{
+  "tags": [
+    "asset.probe",
+    "eval.audio",
+    "eval.frame",
+    "fonts.catalog",
+    "fonts.fetch",
+    "fonts.plan",
+    "fonts.status",
+    "ops.subscribe",
+    "patches.subscribe",
+    "project.acknowledgeRewind",
+    "project.acknowledgeSalvage",
+    "project.close",
+    "project.compact",
+    "project.create",
+    "project.events",
+    "project.list",
+    "project.open",
+    "project.rebuild",
+    "project.recover",
+    "project.status",
+    "project.takeover",
+    "project.verify",
+    "snapshot.get",
+    "tx.commit",
+    "tx.get"
+  ],
+  "rules": {
+    "asset.probe": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch",
+        "probePath"
+      ],
+      "scopes": [
+        "project.write"
+      ]
+    },
+    "eval.audio": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "eval.frame": {
+      "branchDefault": "main",
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "fonts.catalog": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "fonts.fetch": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "fonts.fetch"
+      ]
+    },
+    "fonts.plan": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "fonts.status": {
+      "scopes": [
+        "server.read"
+      ]
+    },
+    "ops.subscribe": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "patches.subscribe": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "project.acknowledgeRewind": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.write"
+      ],
+      "targets": [
+        "branch"
+      ]
+    },
+    "project.acknowledgeSalvage": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.write"
+      ]
+    },
+    "project.close": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.admin"
+      ]
+    },
+    "project.compact": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.admin"
+      ]
+    },
+    "project.create": {
+      "allProjects": "fn:(p) => p.dir === undefined",
+      "resolve": [
+        "createDir"
+      ],
+      "scopes": [
+        "project.create"
+      ]
+    },
+    "project.events": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "project.list": {
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "project.open": {
+      "escalate": "fn:(p, facts) => [...facts.attached === true ? [] : [\"project.write\"], ...p.relocate === true ? [\"project.confirm\"] : []]",
+      "resolve": [
+        "openDir"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "project.rebuild": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.admin"
+      ]
+    },
+    "project.recover": {
+      "author": "author",
+      "resolve": [
+        "project",
+        "importDir"
+      ],
+      "scopes": [
+        "project.admin"
+      ],
+      "writes": []
+    },
+    "project.status": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "project.takeover": {
+      "escalate": "fn:(p) => p.confirm ? [\"project.confirm\"] : []",
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.admin"
+      ]
+    },
+    "project.verify": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "snapshot.get": {
+      "resolve": [
+        "project",
+        "branch"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    },
+    "tx.commit": {
+      "escalate": "fn:(p) => (0,__vite_ssr_import_2__.isDryRunCommit)(p) ? [] : [\"project.write\"]",
+      "resolve": [
+        "project",
+        "branch",
+        "txPaths"
+      ],
+      "scopes": [
+        "project.read"
+      ],
+      "writes": [
+        "tx.branch"
+      ]
+    },
+    "tx.get": {
+      "resolve": [
+        "project"
+      ],
+      "scopes": [
+        "project.read"
+      ]
+    }
+  },
+  "streams": [
+    "ops.subscribe",
+    "patches.subscribe",
+    "project.events"
+  ]
+}
