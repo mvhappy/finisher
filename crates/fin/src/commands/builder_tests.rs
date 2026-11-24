@@ -14,7 +14,7 @@ use fin_core::{
 };
 
 use super::*;
-use crate::backend::{FontPlan, Probed, Snapshot};
+use crate::backend::{FontPlan, Probed, ServerPlan, Snapshot};
 
 /// A project with a caption track `t3`; commits succeed at rev 2. Records the commits sent and
 /// how often `fonts.plan` was asked.

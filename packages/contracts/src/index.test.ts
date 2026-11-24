@@ -1,7 +1,8 @@
 import { Effect, Schema } from "effect";
+import type { CommittedTx } from "@finisher/core-types";
 import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
-import { FinError, FinRpcs, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DRY_RUN_CAPABILITY } from "./index.ts";
+import { FinError, FinRpcs, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TxCommitSuccess } from "./index.ts";
 
 test("protocol version is 2 (5A: the handshake, tickets, asset.probe {projectId})", () => {
   expect(PROTOCOL_VERSION).toBe(2);
@@ -20,6 +21,12 @@ test("generation_is_required, probe_requires_project_id (protocol 2)", () => {
   expect(decode("tx.commit", { projectId: "p", tx: {}, generation, dryRun: "yes" })).toBe("Failure");
   expect(TX_COMMIT_DRY_RUN_CAPABILITY).toBe("tx.commit.dryRun");
   expect(SERVER_FEATURES).toContain(TX_COMMIT_DRY_RUN_CAPABILITY);
+  // #617: a plan's answer is marked `deduped: true` when its txId already committed.
+  expect(TX_COMMIT_DEDUPED_CAPABILITY).toBe("tx.commit.dryRun.deduped");
+  expect(SERVER_FEATURES).toContain(TX_COMMIT_DEDUPED_CAPABILITY);
+  // The answer's type is the generated `CommitAnswer` (`deduped` optional): passed through, as `CommittedTx` is.
+  const marked: typeof TxCommitSuccess.Type = { ...({} as CommittedTx), deduped: true };
+  expect(Schema.decodeUnknownExit(FinRpcs.requests.get("tx.commit")!.successSchema as Schema.Codec<unknown>)(marked)._tag).toBe("Success");
   expect(decode("ops.subscribe", { projectId: "p", branch: "main", fromRev: 0 })).toBe("Failure");
   expect(decode("ops.subscribe", { projectId: "p", branch: "main", fromRev: 0, generation })).toBe("Success");
   expect(decode("asset.probe", { path: "/m/a.mov" })).toBe("Failure");

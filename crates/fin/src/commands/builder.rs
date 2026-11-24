@@ -249,8 +249,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A keyed run's failure after planning (`fonts.plan`, the server's dry-run plan): the
-    /// commit its key made meanwhile, which is then the answer (#386), else `e`.
+    /// A keyed run's failure after planning (`fonts.plan`): the commit its key made meanwhile,
+    /// which is then the answer (#386), else `e`.
     fn answer_or(&mut self, e: CoreError) -> Result<CommittedTx, CoreError> {
         match self.look_again()? {
             true => Ok(self.replay.take().expect("adopted")),
@@ -454,8 +454,8 @@ impl<'a> Builder<'a> {
         // A retry (`--idem-key`) whose key committed (spec §3.11: also for a `--dry-run`, which
         // then answers that commit, without `dryRun`): that commit, with the pins it was
         // planned with, is the answer, as [`Builder::look_up`] found it, a failure of
-        // `fonts.plan` or the dry run's plan finds it ([`Builder::answer_or`]), or the server's
-        // plan answers it (#601).
+        // `fonts.plan` finds it ([`Builder::answer_or`]), or the dry run's plan finds or
+        // answers it ([`Builder::dry_answer`], #601, #617).
         let mut earlier = self.replay.take();
         let mut fonts = None;
         if earlier.is_none() {
@@ -473,11 +473,11 @@ impl<'a> Builder<'a> {
             let planned = with_fonts(resolved.clone(), &fonts);
             // The commit that landed meanwhile holds its own pins: this attempt's are not what
             // it planned, so they are not echoed (as for a replay, `fonts` is unset).
+            // `dry_answer` looked the key up on a planning failure already (#617).
             earlier = Some(
-                match self.dry_answer(&tx, pins, planned, fonts.clone(), &opts) {
-                    Ok(Some(doc)) => return Ok(doc),
-                    Ok(None) => self.replay.take().expect("adopted"),
-                    Err(e) => self.answer_or(e)?,
+                match self.dry_answer(&tx, pins, planned, fonts.clone(), &opts)? {
+                    Some(doc) => return Ok(doc),
+                    None => self.replay.take().expect("adopted"),
                 },
             );
             fonts = None;

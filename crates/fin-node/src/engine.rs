@@ -284,7 +284,9 @@ impl Engine {
     /// the same arguments, resolves to the `CommittedTx` JSON the commit would make (under the
     /// namespace the device's claim would take), with nothing kept, claimed or published, and
     /// no read-only or lease check; the write guard still applies. Its `log.commit` entry says
-    /// `dryRun`. A separate method, so a dropped flag can never turn a plan into a commit.
+    /// `dryRun`. A txId already committed answers that commit with `deduped: true`
+    /// (`CommitAnswer`, #617). A separate method, so a dropped flag can never turn a plan into
+    /// a commit.
     #[napi(catch_unwind)]
     pub fn plan_commit(
         &self,
