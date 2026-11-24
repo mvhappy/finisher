@@ -168,7 +168,7 @@ async function readProviders(root: string, harnesses: readonly Harness[], fin: s
       // thrown value that is not an Error becomes one, with both: #587).
       if (failed === undefined) throw cleanup;
       const too = `\n(the preflight server's cleanup failed too: ${cleanup instanceof Error ? cleanup.message : String(cleanup)})`;
-      if (!(failed.e instanceof Error)) throw new Error(String(failed.e) + too);
+      if (!(failed.e instanceof Error)) throw new Error(String(failed.e) + too, { cause: failed.e });
       failed.e.message += too;
     } finally {
       rmSync(dir, { recursive: true, force: true });

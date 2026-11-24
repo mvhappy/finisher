@@ -41,4 +41,10 @@ describe("listSessions", () => {
     expect(await listSessions(server, "p1")).toEqual([]);
     expect(calls.payloads).toHaveLength(1);
   });
+
+  it("stops when a server repeats a cursor instead of paging forever", async () => {
+    calls.pages = { "": { sessions: [{ id: "s2" }], next: "s2" }, s2: { sessions: [{ id: "s1" }], next: "s2" } };
+    expect(await listSessions(server, "p1")).toEqual([{ id: "s2" }, { id: "s1" }]);
+    expect(calls.payloads).toHaveLength(2);
+  });
 });

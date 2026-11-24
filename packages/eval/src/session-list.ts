@@ -13,10 +13,14 @@ export interface ListedSession {
 export async function listSessions(server: EvalServer, projectId: string): Promise<ListedSession[]> {
   const all: ListedSession[] = [];
   let cursor: string | undefined;
+  const seen = new Set<string>();
   do {
     const page: { sessions: ListedSession[]; next?: string } = await consoleCall(server, "agent.session.list", { projectId, limit: 200, ...(cursor === undefined ? {} : { cursor }) }, false);
     all.push(...page.sessions);
     cursor = page.next;
+    // A server that repeats a cursor would page forever: stop at the first repeat.
+    if (cursor !== undefined && seen.has(cursor)) break;
+    if (cursor !== undefined) seen.add(cursor);
   } while (cursor !== undefined);
   return all;
 }
