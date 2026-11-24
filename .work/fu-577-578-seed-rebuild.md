@@ -17,4 +17,6 @@ serving a differing seed's state until the next open), both #384 follow-ups.
 **Blockers/questions**
 - #578: owner decision pending (refuse writes before the swap?).
 
-**Last verification:** see the #577 commit message.
+**Last verification:** `cargo test -p fin-store --no-fail-fast` 1118 passed, 1 known host
+failure (`scan::non_utf8_names_are_foreign`); `cargo test -p fin-node` 319 passed; clippy
+`-D warnings` on fin-store clean; `node scripts/gates.mjs` all 55 passed.
