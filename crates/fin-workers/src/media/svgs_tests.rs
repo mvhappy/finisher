@@ -228,7 +228,12 @@ fn a_raster_is_faced_only_when_its_faces_loaded() {
     let junk = b"these bytes are not a font".to_vec();
     let sha = fin_fonts::sha256_hex(&junk);
     std::fs::write(fx.dir.path().join("fonts").join(&sha), &junk).unwrap();
-    let pin = fx.project.fonts.pins.get_mut("TestSans|400|normal").unwrap();
+    let pin = fx
+        .project
+        .fonts
+        .pins
+        .get_mut("TestSans|400|normal")
+        .unwrap();
     (pin.sha256, pin.size) = (sha.clone(), junk.len() as u64);
     fx.svg_checks.checks[0].faces[0] = SvgFace {
         sha256: sha,
@@ -238,7 +243,10 @@ fn a_raster_is_faced_only_when_its_faces_loaded() {
     let (white, _) = drawn(&mut warm, &fx.ctx(), &l);
     assert_eq!(white, 0, "no face loads, the text draws nothing");
     assert_eq!(warm.rasters.len(), 1);
-    assert!(!warm.rasters[0].here, "drawn with no face: not a faced raster");
+    assert!(
+        !warm.rasters[0].here,
+        "drawn with no face: not a faced raster"
+    );
 }
 
 /// A check face the job's snapshot no longer pins (here `TestHan`'s, the text's `TestSans` still
