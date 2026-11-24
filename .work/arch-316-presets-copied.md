@@ -13,11 +13,13 @@ copied into the project when applied; schema 10, the first additive step.
 - Review fixes, then land into `sp4c-edit-breadth`; close #316 citing the merge commit.
 
 ## Blockers/questions
-- Skew pin set to the branch base; re-pin to integration's last schema-9 commit at landing.
-- fin server tests not run here (no fin-node build); run them before landing.
+- Skew pin: integration's last schema-9 commit at review time (a3b73ec65); re-pin if
+  integration moves before landing (FIN_SKEW_PIN_MAINLINE judges it only on integration).
+- fin server tests not run here (no fin-node release build); run them before landing.
 
-## Last verification
-- cargo test -p fin-core: 1440 passed, 1 ignored; -p fin (FIN_SKIP_SERVER_TESTS=1): 745.
-- clippy -D warnings clean for fin-core, fin-plugin-api, fin-plugin-sdk; fin clean but
-  for the pre-existing fin-store warning (#649).
-- gates: 53 of 54; the failure is fin-workers tests (untouched, pre-existing).
+## Last verification (after the #316 review fixes, integration merged at a3b73ec65)
+- cargo test: fin-core 1441/0/1; fin 748 (server tests skipped); fin-store 1105, 1 known
+  host failure (scan::non_utf8_names_are_foreign); fin-wasm 97; fin-plugin-api 147;
+  fin-plugin-sdk 43/0/1; fin-node 319/0/1.
+- clippy -D warnings: fin-core, fin-store, fin-node, fin-wasm, fin-plugin-* clean; fin
+  --no-deps fails only on output.rs dead constants from integration's #323 merge.
