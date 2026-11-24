@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { SnapshotGetResult } from "../src/session/rpc.ts";
 import { PreviewSession, type SessionEvent } from "../src/session/snapshot.ts";
 import { FakeRpc, fakeFactory, finErr, gen } from "./support/fake-rpc.ts";
 
@@ -122,7 +123,8 @@ describe("PreviewSession", () => {
 
   it("a_snapshot_without_a_generation_is_refused", async () => {
     const rpc = new FakeRpc();
-    rpc.snapshots = [{ project: "A", rev: 1 }];
+    // A malformed answer off the wire, which the types rule out.
+    rpc.snapshots = [{ project: "A", rev: 1 } as unknown as SnapshotGetResult];
     const { session } = open(rpc);
     await expect(session.ready).rejects.toMatchObject({ code: "INVALID_FORMAT" });
   });
