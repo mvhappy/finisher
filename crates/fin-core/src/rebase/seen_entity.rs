@@ -79,12 +79,18 @@ fn put_back_met(c: &CommittedTx, fs: &[Footprint], names: &[String]) -> Vec<Chan
 
 // ---- the state judgment's labels (`seen_judge`) ----
 
-/// The changes of record `c` that removed an entity of `ids`.
-pub(super) fn removed_changes(c: &CommittedTx, ids: &[String]) -> Vec<Change> {
+/// The changes of record `c` that removed an entity of `ids`: its own removal, one of what is
+/// nested in it, or of what it was in (an effect goes with its item: `chain`, the containers
+/// read). A link group dissolved by an unlink is a removal of the group.
+pub(super) fn removed_changes(c: &CommittedTx, ids: &[String], chain: &[String]) -> Vec<Change> {
     c.diff
         .changes
         .iter()
-        .filter(|ch| ch.change == ChangeKind::Removed && ids.contains(&ch.id))
+        .filter(|ch| {
+            ch.change == ChangeKind::Removed
+                && (chain.contains(&ch.id)
+                    || ids.iter().any(|x| within(x, &ch.id) || within(&ch.id, x)))
+        })
         .cloned()
         .collect()
 }
@@ -171,7 +177,7 @@ pub(super) fn failed_hits(
         .cloned()
         .collect();
     if !gone.is_empty() {
-        out.push(hit(reasons::REMOVED, removed_changes(c, &gone)));
+        out.push(hit(reasons::REMOVED, removed_changes(c, &gone, &[])));
     }
     let tagged: Vec<(usize, &Footprint)> = theirs.iter().map(|f| (0, f)).collect();
     if let Some((reason, _)) = entity_conflict_in(fp, created, &tagged)
@@ -189,6 +195,7 @@ pub(super) fn failed_hits(
             .map(|(x, _)| x)
             .chain(&fp.removes)
             .chain(&fp.overwrites)
+            .chain(&fp.creates)
             .collect(),
     );
     if theirs.iter().any(|f| writes.iter().any(|x| meets(x, f))) {

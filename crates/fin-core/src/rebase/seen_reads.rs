@@ -15,9 +15,13 @@
 //!   items starting and ending at `p`, the track's end when `p` is at or past it, and the items
 //!   an overwrite from it covers ([`at`], [`span`]); an op that places reads where its own
 //!   shifts start too (a linked move's other members). A list slot reads the list's members
-//!   ([`list`]); a time-form keyframe op reads the key at its time ([`key_at`], what
-//!   `canonicalize_mode` resolves it to). A trim, slide or caption merge reads the neighbours
-//!   of the items it writes ([`around`]), which its edit meets.
+//!   ([`list`]). A trim, slide or caption merge reads the neighbours of the items it writes
+//!   ([`around`]), which its edit meets; a style made from another reads that one's value.
+//! - **Item-relative values** (a time-form key's time, a split's offset, a caption's words, a
+//!   mask's keys) count from an item the op writes, so no address of their own is read: the
+//!   written entity's value holds what moves or re-resolves them (the item's content offset,
+//!   start and keys; for an effect's key, the effect's keys and its item's own fields), in
+//!   every frame.
 //!
 //! Which addresses an op names is [`kinds`], an exhaustive `match` on [`Op`]: a new op says
 //! what it reads before it compiles. The readers are the ops' own (`Op::positions_mut`,
@@ -27,7 +31,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::model::{Item, Project, Timeline, Track};
-use crate::ops::util::{find_item, keys::is_time_form, tracks};
+use crate::ops::util::{find_item, tracks};
 use crate::ops::{DeleteMode, InsertMode, Op};
 use crate::time::Rational;
 
@@ -51,24 +55,27 @@ pub(super) struct Kinds {
     pub positions: bool,
     /// A place in an ordered list (`rebase::places`).
     pub slot: bool,
-    /// A keyframe named by its time (a client time form).
-    pub keys: bool,
     /// The neighbours of the items it writes (an edge it moves meets theirs).
     pub neighbours: bool,
+    /// It copies what it uses (a style made from another): their values, not existence only.
+    pub copies: bool,
 }
 
 const NONE: Kinds = Kinds {
     positions: false,
     slot: false,
-    keys: false,
     neighbours: false,
+    copies: false,
 };
 const POSITIONS: Kinds = Kinds {
     positions: true,
     ..NONE
 };
 const SLOT: Kinds = Kinds { slot: true, ..NONE };
-const KEYS: Kinds = Kinds { keys: true, ..NONE };
+const COPIES: Kinds = Kinds {
+    copies: true,
+    ..NONE
+};
 const NEIGHBOURS: Kinds = Kinds {
     neighbours: true,
     ..NONE
@@ -90,10 +97,12 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::EffectMove { .. }
         | Op::EffectRestore { .. }
         | Op::FontPin { .. } => SLOT,
-        Op::KeyframeSet { .. } | Op::KeyframeRemove { .. } => KEYS,
-        // Item-relative values (a split's offset, a key's time, a caption's words, a mask's
-        // keys) count from an item the op writes: the item's value holds what moves them.
-        Op::ItemSplit { .. }
+        // Item-relative values (a key's time, time-form or not, a split's offset, a caption's
+        // words, a mask's keys) count from an item the op writes: its value holds what moves
+        // or re-resolves them.
+        Op::KeyframeSet { .. }
+        | Op::KeyframeRemove { .. }
+        | Op::ItemSplit { .. }
         | Op::KeyframeRestore { .. }
         | Op::CaptionSetWords { .. }
         | Op::MaskSet { .. } => NONE,
@@ -103,6 +112,7 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::ClipTrim { .. }
         | Op::ItemSlide { .. }
         | Op::CaptionMerge { .. } => NEIGHBOURS,
+        Op::StyleAdd { .. } => COPIES,
         Op::AssetAdd { .. }
         | Op::ItemDelete { .. }
         | Op::ItemSlip { .. }
@@ -128,7 +138,6 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::ItemRemove { .. }
         | Op::ParamSet { .. }
         | Op::EffectRemove { .. }
-        | Op::StyleAdd { .. }
         | Op::StyleSet { .. }
         | Op::StyleRemove { .. }
         | Op::FontUnpin { .. }
@@ -139,31 +148,6 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         | Op::MaskRemove { .. }
         | Op::ClipDelete { .. } => NONE,
     }
-}
-
-/// A time-form keyframe op's key, as sent: its item, path and item-relative time.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct KeyAt {
-    pub item: String,
-    pub path: String,
-    pub at: Rational,
-}
-
-/// The time-form key `op` names, if it is one (and names nothing our tx made).
-pub(super) fn time_key(op: &Op) -> Option<KeyAt> {
-    if !is_time_form(op) {
-        return None;
-    }
-    let (item, path, at) = match op {
-        Op::KeyframeSet(k) => (&k.item, &k.path, k.at?),
-        Op::KeyframeRemove(k) => (&k.item, &k.path, k.at?),
-        _ => return None,
-    };
-    (!item.contains('$') && !path.contains('$')).then(|| KeyAt {
-        item: item.clone(),
-        path: path.clone(),
-        at,
-    })
 }
 
 /// What one op reads in a state ([`Reads::of`]); the judge plans what to read once.
@@ -177,8 +161,6 @@ pub(super) struct Plan {
     pub spans: Vec<Option<Rational>>,
     /// The list a slot is in.
     pub slot: Option<String>,
-    /// Time-form keys, their time in the frame of the state read next.
-    pub keys: Vec<KeyAt>,
     /// Items whose neighbours it reads.
     pub neighbours: Vec<String>,
 }
@@ -211,7 +193,6 @@ pub(super) struct Reads {
     pub entities: Vec<Option<Entity>>,
     pub positions: Vec<At>,
     pub slot: Option<Option<Vec<String>>>,
-    pub keys: Vec<Option<Option<String>>>,
     pub neighbours: Vec<Option<Around>>,
 }
 
@@ -242,7 +223,6 @@ impl Reads {
                 .as_ref()
                 .filter(|_| addresses)
                 .map(|l| list(project, l)),
-            keys: plan.keys.iter().map(|k| key_at(project, k)).collect(),
             neighbours: plan.neighbours.iter().map(|i| around(project, i)).collect(),
         }
     }
@@ -478,32 +458,24 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rat
 }
 
 /// The length an op's position covers without moving what lies there: an overwrite insert's
-/// or move's, a lift restore's. `None` for a ripple (what lies there moves on) and for an op
-/// with no position.
-pub(super) fn span(op: &Op, frame: &Project) -> Option<Rational> {
+/// or move's (the moved item's length in `frame`, the op's own frame, where `bound` names the
+/// placeholders our earlier ops bound), a lift restore's. `None` for a ripple (what lies there
+/// moves on) and for an op with no position.
+pub(super) fn span(
+    op: &Op,
+    frame: &Project,
+    bound: &std::collections::BTreeMap<String, String>,
+) -> Option<Rational> {
     match op {
         Op::ItemInsert(i) => (i.mode == InsertMode::Overwrite).then_some(i.duration),
         Op::ItemMove(m) if m.mode == InsertMode::Overwrite => {
-            let (at, i) = find_item(frame, &m.item)?;
+            let id = bound.get(&m.item).unwrap_or(&m.item);
+            let (at, i) = find_item(frame, id)?;
             Some(at.get(frame).items[i].duration)
         }
         Op::ItemRestore(r) => (r.mode == DeleteMode::Lift).then_some(r.item.duration),
         _ => None,
     }
-}
-
-/// The key a time-form op names in `project`: `None` when its item is gone, else the key at
-/// exactly its time, if any.
-pub(super) fn key_at(project: &Project, k: &KeyAt) -> Option<Option<String>> {
-    let (at, i) = find_item(project, &k.item)?;
-    let it = &at.get(project).items[i];
-    Some(
-        it.common
-            .keyframes
-            .get(&k.path)
-            .and_then(|l| l.iter().find(|x| x.at == k.at))
-            .map(|x| x.id.clone()),
-    )
 }
 
 /// The end of `track` before a record when the record only appended to it (`before` → `after`):

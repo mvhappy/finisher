@@ -4,42 +4,50 @@
 //! record). For a record of another author, each op of ours is hit when what it reads
 //! ([`Reads`]) differs between those two states, and the hit is the record's:
 //! - an entity it writes or uses that existed before and not after → `REMOVED`;
-//! - another entity difference → `SAME_EDGE`/`SAME_PARAM` when the rebase's rules
+//! - another entity difference, or an entity it writes that the record's diff names (changed
+//!   even where its value came back) → `SAME_EDGE`/`SAME_PARAM` when the rebase's rules
 //!   (`entity_conflict_in`, `overwrite_conflict`) name one (they label, never pass), else
 //!   `CHANGED_SINCE_SEEN`;
-//! - a position or time-form key → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on
-//!   the position's track; `since.changes`: its item changes there); the neighbours of an item
+//! - a position → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on the position's
+//!   track; `since.changes`: its item changes there); the neighbours of an item
 //!   a trim, slide or merge writes → `CHANGED_SINCE_SEEN`; a list slot → `SAME_PARAM`, as the
 //!   engine's slot rule.
 //!
 //! Before the base, `(w, baseRev]`, everything is compared; after it, `(baseRev, head]`, the
-//! entities and the time-form keys only: positions there are the engine's and
-//! [`super::remap_conflict`]'s.
+//! entities only: positions there are the engine's and [`super::remap_conflict`]'s. So an
+//! append raced by another author's append after the base, which the engine carries past it,
+//! is refused by the identity rule (decided, plan Task 3): it costs a re-read and a retry.
+//! Before the base an append after an append passes (plan Task 2 point 3).
 //!
 //! A record of our own author is never compared: our positions are mapped back through its
-//! shifts, and the entities it created leave the comparison. A record that only appended to a
-//! track ([`append`]) leaves a position at or past the new end unhit, and the position follows
-//! to the old end.
+//! shifts. An entity it put back is still compared below it, where it existed (an undo of a
+//! removal hides no earlier change); where it did not, it reads absent both before and after.
+//! A record that only appended to a track ([`super::seen_pos::exempt`]) leaves a position at
+//! or past the new end unhit, and the position follows to the old end.
+//!
+//! The judge checks its window: the state after the last record before the base must be
+//! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
+//! window not stepped through whole.
 
 use std::collections::BTreeSet;
 
-use crate::apply::{ApplyMode, apply_tx_mode, canonicalize_mode};
+use crate::apply::{Applier, ApplyEnv, ApplyMode, apply_tx_mode, canonicalize_mode};
 use crate::error::CoreError;
 use crate::ids::MemIds;
 use crate::model::{Project, SCHEMA_VERSION};
-use crate::ops::Op;
+use crate::ops::{InsertMode, Op};
 use crate::record::invalid_format;
 use crate::time::Rational;
-use crate::tx::{ChangeKind, CommittedTx, Diff, Tx};
+use crate::tx::{CommittedTx, Diff, Shift, Tx};
 
 use super::conflict::{Conflict, Conflicts, reasons};
 use super::engine::own_frame;
 use super::footprint::{Footprint, committed_footprints, footprint};
-use super::map::{Assoc, Unmapped};
+use super::map::{Assoc, StepMap, Unmapped};
 use super::seen::{Hit, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
 use super::seen_pos::{back, exempt, follow, geometry, slot_changes};
-use super::seen_reads::{Plan, Reads, Role, kinds, span, time_key};
+use super::seen_reads::{Plan, Reads, Role, kinds, span};
 
 /// The seen-rev judgment of one write over its window (module docs).
 pub struct Judge<'a> {
@@ -51,8 +59,8 @@ pub struct Judge<'a> {
     plans: Vec<Plan>,
     /// Per op, its footprint and what our earlier ops created (the labels' inputs).
     labels: Vec<(Footprint, BTreeSet<String>)>,
-    /// Entities a record of our own author created: out of the comparison.
-    gone: BTreeSet<String>,
+    /// The project at the base: the rewind must meet it.
+    base: &'a Project,
     hits: Vec<Hit>,
     /// The record the next step names is below this one.
     next: usize,
@@ -74,6 +82,7 @@ impl<'a> Judge<'a> {
             Vec::new()
         };
         let n = ops.len();
+        let spans = spans(window.base, tx, mode)?;
         let mut created = BTreeSet::new();
         let (mut plans, mut labels) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for (k, (op, d)) in ops.iter().zip(&own).enumerate() {
@@ -81,7 +90,7 @@ impl<'a> Judge<'a> {
             let mut sent = tx.ops[k].clone();
             let kind = kinds(&sent);
             let mut plan = Plan {
-                entities: entities(&fp, &created),
+                entities: entities(&fp, &created, kind.copies),
                 slot: slots
                     .get(k)
                     .and_then(Option::as_ref)
@@ -90,15 +99,20 @@ impl<'a> Judge<'a> {
                 ..Plan::default()
             };
             if kind.positions {
-                // The positions it names, then where its own shifts start: a linked move
-                // places its group's other members on their tracks too.
-                let span = span(&tx.ops[k], window.base);
-                let named: Vec<(String, Rational, Option<Rational>)> = sent
+                // The positions it names, then where its own shifts start (a linked move
+                // places its group's other members on their tracks too), each read back
+                // through the op's own earlier shifts to its input frame.
+                let span = spans.get(k).copied().flatten();
+                let mut named: Vec<(String, Rational, Option<Rational>)> = sent
                     .positions_mut()
                     .into_iter()
                     .map(|(t, p)| (t, *p, span))
-                    .chain(d.shifts.iter().map(|s| (s.track.clone(), s.from, None)))
                     .collect();
+                for (i, s) in d.shifts.iter().enumerate() {
+                    let mut p = s.from;
+                    unshift(&d.shifts[..i], &s.track, &mut p)?;
+                    named.push((s.track.clone(), p, None));
+                }
                 for (t, p, len) in named {
                     // A track our own transaction made: nobody else's record is on it.
                     if t.contains('$') || plan.positions.iter().any(|(u, q)| *u == t && *q == p) {
@@ -114,17 +128,6 @@ impl<'a> Judge<'a> {
                         Err(Unmapped::Overflow) => return Err(super::engine::overflow()),
                     }
                 }
-            }
-            if kind.keys
-                && let Some(mut key) = time_key(&sent)
-            {
-                // Read back through the content offsets of our earlier ops on its item.
-                for ch in own[..k].iter().flat_map(|d| &d.changes) {
-                    if let (true, Some(by)) = (ch.id == key.item, ch.by) {
-                        key.at = key.at.checked_sub(by)?;
-                    }
-                }
-                plan.keys.push(key);
             }
             if kind.neighbours {
                 plan.neighbours = plan
@@ -147,7 +150,7 @@ impl<'a> Judge<'a> {
             records,
             plans,
             labels,
-            gone: BTreeSet::new(),
+            base: window.base,
             hits: Vec::new(),
         })
     }
@@ -162,25 +165,27 @@ impl<'a> Judge<'a> {
             ));
         }
         self.next = rec;
+        // The base is the state after the last record before it (before the first record
+        // when the window holds none before it).
+        let at_base = match self.before {
+            0 => (rec == 0).then_some(before),
+            b => (rec + 1 == b).then_some(after),
+        };
+        if at_base.is_some_and(|p| p != self.base) {
+            return Err(invalid_format(
+                "seen window",
+                "the rewound state at the base is not the window's base",
+            ));
+        }
         let c = self.records[rec];
         let addresses = rec < self.before;
         if c.tx.author == self.author {
-            self.gone.extend(
-                c.diff
-                    .changes
-                    .iter()
-                    .filter(|ch| ch.change == ChangeKind::Added)
-                    .map(|ch| ch.id.clone()),
-            );
             if addresses {
                 for plan in &mut self.plans {
                     for (t, p) in &mut plan.positions {
                         follow(c, t, p, before, after)?;
                     }
                 }
-            }
-            for plan in &mut self.plans {
-                back_keys(c, plan)?;
             }
             return Ok(());
         }
@@ -200,7 +205,13 @@ impl<'a> Judge<'a> {
                 Reads::of(plan, before, addresses),
                 Reads::of(plan, after, addresses),
             );
-            if b != a {
+            // An entity ours writes that the record's diff names: changed, even where its value
+            // came back (a move of its group that left it where it was; a set to its value).
+            let named = plan.entities.iter().any(|(id, role)| {
+                matches!(role, Role::Writes | Role::Whole)
+                    && c.diff.changes.iter().any(|ch| ch.id == *id)
+            });
+            if b != a || named {
                 let fs = match &mut theirs {
                     Some(fs) => fs,
                     None => theirs.insert(committed_footprints(c)?),
@@ -215,7 +226,6 @@ impl<'a> Judge<'a> {
                     None => back(c, t, p)?,
                 }
             }
-            back_keys(c, plan)?;
         }
         Ok(())
     }
@@ -255,7 +265,12 @@ impl<'a> Judge<'a> {
         // The containers of what changed: a change of theirs may be what moved it.
         let mut chain: Vec<String> = Vec::new();
         for (((id, role), eb), ea) in plan.entities.iter().zip(&b.entities).zip(&a.entities) {
-            if self.gone.contains(id) || eb == ea {
+            let named = matches!(role, Role::Writes | Role::Whole)
+                && c.diff.changes.iter().any(|ch| ch.id == *id);
+            if eb == ea {
+                if named {
+                    changed.push(id.clone());
+                }
                 continue;
             }
             match (role, eb.is_some(), ea.is_some()) {
@@ -276,7 +291,7 @@ impl<'a> Judge<'a> {
         if !removed.is_empty() {
             out.push(hit(
                 reasons::REMOVED,
-                removed_changes(c, &removed),
+                removed_changes(c, &removed, &chain),
                 Vec::new(),
             ));
         }
@@ -313,17 +328,24 @@ impl<'a> Judge<'a> {
                 Vec::new(),
             ));
         }
-        let keys = plan.keys.iter().zip(b.keys.iter().zip(&a.keys));
-        if let Some((key, _)) = keys.into_iter().find(|(_, (x, y))| x != y) {
-            let changes = super::seen_entity::met(c, std::slice::from_ref(&key.item));
-            out.push(hit(reasons::MOVED_SINCE_SEEN, changes, Vec::new()));
-        }
         out
     }
 
     /// The conflicts found, one per op hit: `None` when nothing of another author met it.
-    pub fn finish(self) -> Option<Conflicts> {
-        judged(&self.tx_id, &self.records, self.plans.len(), self.hits)
+    /// `INVALID_FORMAT` when a record of the window was never stepped.
+    pub fn finish(self) -> Result<Option<Conflicts>, CoreError> {
+        if self.next != 0 {
+            return Err(invalid_format(
+                "seen window",
+                format!("records below {} were never stepped", self.next),
+            ));
+        }
+        Ok(judged(
+            &self.tx_id,
+            &self.records,
+            self.plans.len(),
+            self.hits,
+        ))
     }
 
     /// The judgment of op `op` of `tx`, one that could not be applied (the store's fresh apply
@@ -360,7 +382,9 @@ impl<'a> Judge<'a> {
 
 /// The entities footprint `fp` names, each with how it is read; none our transaction made
 /// (`created`, or a placeholder).
-fn entities(fp: &Footprint, created: &BTreeSet<String>) -> Vec<(String, Role)> {
+/// `copies`: what it uses is read by its value.
+fn entities(fp: &Footprint, created: &BTreeSet<String>, copies: bool) -> Vec<(String, Role)> {
+    let used = if copies { Role::Writes } else { Role::Uses };
     let follows = |x: &String| fp.follows.contains(x);
     let all = fp
         .overwrites
@@ -377,7 +401,7 @@ fn entities(fp: &Footprint, created: &BTreeSet<String>) -> Vec<(String, Role)> {
         .chain(fp.removes.iter().map(|x| (x, Role::Writes)))
         // One it makes under a literal id (a pin's key, a put-back): nobody else's may be there.
         .chain(fp.creates.iter().map(|x| (x, Role::Writes)))
-        .chain(fp.uses.iter().map(|x| (x, Role::Uses)));
+        .chain(fp.uses.iter().map(|x| (x, used)));
     let mut out: Vec<(String, Role)> = Vec::new();
     for (x, role) in all {
         if x.contains('$') || created.contains(x) {
@@ -391,16 +415,43 @@ fn entities(fp: &Footprint, created: &BTreeSet<String>) -> Vec<(String, Role)> {
     out
 }
 
-/// Time-form keys read back through record `c`'s content offsets on their items.
-fn back_keys(c: &CommittedTx, plan: &mut Plan) -> Result<(), CoreError> {
-    for key in &mut plan.keys {
-        for ch in c.diff.changes.iter().filter(|ch| ch.id == key.item) {
-            if let Some(by) = ch.by {
-                key.at = key.at.checked_sub(by)?;
-            }
-        }
+/// Position `p` on `track`, recorded after `earlier` (an op's own earlier shifts), read back
+/// before them.
+fn unshift(earlier: &[Shift], track: &str, p: &mut Rational) -> Result<(), CoreError> {
+    for s in earlier.iter().rev().filter(|s| s.track == track) {
+        let inverse = Shift {
+            track: s.track.clone(),
+            from: s.from.checked_add(s.by)?,
+            by: s.by.checked_neg()?,
+            op: s.op,
+        };
+        *p = StepMap::from_shifts(vec![inverse])
+            .map(track, *p, Assoc::After)?
+            .pos;
     }
     Ok(())
+}
+
+/// Per op of `tx`, the span its position covers ([`span`]), read in its own frame: `base`
+/// with our earlier ops applied in `mode` (replayed only when an overwrite move needs it).
+fn spans(base: &Project, tx: &Tx, mode: ApplyMode) -> Result<Vec<Option<Rational>>, CoreError> {
+    let none = Default::default();
+    let replay = tx
+        .ops
+        .iter()
+        .any(|o| matches!(o, Op::ItemMove(m) if m.mode == InsertMode::Overwrite));
+    if !replay {
+        return Ok(tx.ops.iter().map(|o| span(o, base, &none)).collect());
+    }
+    let mut run = Applier::new(base, tx.schema_version, mode, ApplyEnv::default())?;
+    run.reserve(&tx.ops);
+    let ids = &mut MemIds::after(base);
+    let mut out = Vec::with_capacity(tx.ops.len());
+    for (k, op) in tx.ops.iter().enumerate() {
+        out.push(span(op, run.project(), run.bound()));
+        run.op(k, op, ids)?;
+    }
+    Ok(out)
 }
 
 /// The window's states from `head` down: each record's inverse (`inverses[i]`, as its apply
@@ -451,5 +502,5 @@ pub fn judge_rewinding(
 ) -> Result<Option<Conflicts>, CoreError> {
     let mut judge = Judge::new(tx, own, window)?;
     rewind(&tx.tx_id, head, inverses, |i, b, a| judge.step(i, b, a))?;
-    Ok(judge.finish())
+    judge.finish()
 }

@@ -425,10 +425,9 @@ fn split_or_lift_of_the_container_then_an_effect_edit() {
         );
         let mut log = Log::new(p.clone());
         log.commit("bob", "b1", vec![lift("c1")]);
-        assert_eq!(
-            one(log.judge(0, 0, vec![op])),
-            (0, reasons::REMOVED.into(), Some("b1".into()))
-        );
+        // The effect went with its item: `since` names the item's removal.
+        let got = named(log.judge(0, 0, vec![op]), reasons::REMOVED, "b1");
+        assert_eq!(got, [("c1".into(), ChangeKind::Removed)]);
     }
 }
 
@@ -450,4 +449,81 @@ fn mixed_appends_in_one_record_pass() {
     let mut log = Log::new(with_clips(&[10]));
     log.commit("bob", "b1", vec![ins("$y", 10, 5), overwrite("$z", 15, 5)]);
     assert_eq!(log.judge(0, 1, vec![ins("$x", 20, 5)]), None);
+}
+
+// ---- review of the state judgment (#303 Task 2) ----
+
+/// Decided (plan Task 3, review fix 1): after the base the identity rule holds. Bob appends
+/// after alice's base; the engine carries her stale append past his, so `remap_conflict`
+/// refuses it (a re-read and a retry), though the judgment itself passes it.
+#[test]
+fn append_raced_after_the_base_is_refused_by_the_identity_rule() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![ins("$y", 10, 5)]);
+    let ops = vec![ins("$x", 10, 5)];
+    assert_eq!(log.judge(0, 0, ops.clone()), None);
+    let t = mine("alice", "tx-mine", 0, ops);
+    let (base, head) = (&log.states[0], log.head());
+    let sent = fin_core::canonicalize(base, &t).unwrap();
+    let rb = rebase_tx(base, head, &t, &log.records, &mut MemIds::after(head)).unwrap();
+    let all = remap_conflict(&t.tx_id, &sent.ops, &rb.tx.ops, &log.records).unwrap();
+    let c = all.first();
+    assert_eq!(
+        (c.op_index, c.reason.as_str(), c.against_tx.as_deref()),
+        (0, reasons::MOVED_SINCE_SEEN, Some("b1"))
+    );
+}
+
+/// c1 [0,3) c2 [3,13); bob appends [13,18); alice ripple-moves c1 to 18, the end she reads.
+/// Her move's own shifts start where its close left them: read in her op's input frame they
+/// are the end bob appended past, which passes.
+#[test]
+fn ripple_move_to_the_end_after_an_append_passes() {
+    let mut log = Log::new(with_clips(&[3, 10]));
+    log.commit("bob", "b1", vec![ins("$y", 13, 5)]);
+    let moved: Op = ItemMove {
+        item: "c1".into(),
+        track: "t1".into(),
+        at: secs(18),
+        mode: InsertMode::Ripple,
+    }
+    .into();
+    assert_eq!(log.judge(0, 1, vec![moved]), None);
+}
+
+/// t3 holds a clip at [10,20); bob overwrites [5,8) on it. Alice shortens c1 to 4 s, then
+/// overwrite-moves it to t3 at 0: in its own frame the move covers [0,4), and bob's clip is
+/// not under it (read at the base, with c1's 10 s, it would be).
+#[test]
+fn overwrite_span_is_read_in_the_op_frame() {
+    let on_t3 = |id: &str, at: i64, len: i64| -> Op {
+        fin_core::ItemInsert {
+            id: id.into(),
+            track: "t3".into(),
+            at: secs(at),
+            duration: secs(len),
+            mode: InsertMode::Overwrite,
+            body: fin_core::ItemBody::Clip {
+                asset: "a1".into(),
+                source_in: secs(0),
+                speed: secs(1),
+            },
+        }
+        .into()
+    };
+    let p = apply(&with_v2(with_clips(&[10])), vec![on_t3("$z", 10, 10)]).project;
+    let mut log = Log::new(p);
+    log.commit("bob", "b1", vec![on_t3("$y", 5, 3)]);
+    let moved: Op = ItemMove {
+        item: "c1".into(),
+        track: "t3".into(),
+        at: secs(0),
+        mode: InsertMode::Overwrite,
+    }
+    .into();
+    let ops = vec![trim("c1", Edge::End, secs(-6)), moved.clone()];
+    assert_eq!(log.judge(0, 1, ops), None);
+    // Unshortened, the move covers bob's clip.
+    let (op, reason, _) = one(log.judge(0, 1, vec![moved]));
+    assert_eq!((op, reason.as_str()), (0, reasons::MOVED_SINCE_SEEN));
 }

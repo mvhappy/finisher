@@ -4,17 +4,17 @@
 //! the write's own author is never judged: it only moves the frame.
 //!
 //! The judgment compares states, not diffs: each op's reads (`seen_reads`: the entities it
-//! writes or uses, its positions, list slot and time-form keys) before and after each record
+//! writes or uses, its positions and list slot) before and after each record
 //! of another author; a difference is that record's hit.
 //! - **Before the base `(w, baseRev]`** everything is compared: the ops are the ones sent, so
 //!   what is judged is what their author could not have seen.
-//! - **After the base `(baseRev, head]`** the entities and time-form keys only. The engine
+//! - **After the base `(baseRev, head]`** the entities only. The engine
 //!   rebases the write as any stale commit, and the store commits it only when the rebased ops
 //!   are the ones sent ([`remap_conflict`], whoever wrote the records between).
 //!
 //! One conflict per op that meets the window: `REMOVED` wins, then `SAME_EDGE`/`SAME_PARAM`,
 //! then `CHANGED_SINCE_SEEN`/`MOVED_SINCE_SEEN`; within one tier the earliest record is named
-//! (a position, then an entity, before a slot or key finding of the same record). Each
+//! (a position, then an entity, before a neighbour or slot finding of the same record). Each
 //! conflict's `details.since` is a [`Since`] holding the entries that caused it; the store adds
 //! the error's `details.seen` ([`SeenWindow`]). An op that could not be applied is judged by
 //! what it names ([`super::Judge::failed_op`]).

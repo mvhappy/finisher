@@ -136,7 +136,7 @@ fn rewind_and_judge_a_full_window() {
         r
     })
     .unwrap();
-    let found = judge.finish();
+    let found = judge.finish().unwrap();
     let total = start.elapsed();
     // What the rewind's applies spend on copying the project alone (`apply.rs`'s clone).
     let c = Instant::now();

@@ -45,8 +45,10 @@ impl Log {
     /// Commits `ops` by `author` at the head; panics when they do not apply.
     pub fn commit(&mut self, author: &str, tx_id: &str, ops: Vec<Op>) {
         let rev = self.records.len() as u64 + 1;
-        let t = mine(author, tx_id, rev - 1, ops);
         let p = self.states.last().unwrap();
+        // Stored canonical, as a store does: time-form keys in their key form.
+        let t = mine(author, tx_id, rev - 1, ops);
+        let t = fin_core::canonicalize(p, &t).unwrap_or(t);
         let a = apply_tx_mode(p, &t, &mut self.ids, mode_of(&t))
             .unwrap_or_else(|e| panic!("{tx_id}: {e}"));
         self.records.push(CommittedTx {
@@ -101,7 +103,7 @@ impl Log {
             );
             judge.step(i, before, after)
         })?;
-        Ok(judge.finish().map(|c| c.into_vec()))
+        Ok(judge.finish()?.map(|c| c.into_vec()))
     }
 }
 

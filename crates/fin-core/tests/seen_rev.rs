@@ -545,3 +545,98 @@ fn failed_op_is_judged_by_what_it_names() {
     // Seen the removal: nothing to judge.
     assert_eq!(Judge::failed_op(&t, 1, &log.window(1, 1)).unwrap(), None);
 }
+
+// ---- review of the state judgment (#303 Task 2) ----
+
+/// Bob sets c1's opacity; alice lifts c1 and undoes it (her undo puts back c1 as bob left
+/// it). Her opacity, from a cursor before bob's, overwrites his: the put-back hides nothing.
+#[test]
+fn own_put_back_does_not_hide_an_earlier_change() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![opacity("c1", 0.3)]);
+    log.commit("alice", "a1", vec![lift("c1")]);
+    let undo = log.inverses[1].clone();
+    log.commit("alice", "a2", undo);
+    assert_eq!(
+        one(log.judge(0, 3, vec![opacity("c1", 0.8)])),
+        (0, reasons::SAME_PARAM.into(), Some("b1".into()))
+    );
+}
+
+/// A failed op that creates under a literal id (a pin of a key) meets the record of another
+/// author that pinned that key.
+#[test]
+fn failed_op_creating_a_literal_id_another_author_made() {
+    let mut log = Log::new(with_clips(&[10]));
+    let theirs = pin(TEST_SANS, catalog_pin("Test Sans", 400, &sha('e')), None);
+    log.commit("bob", "b1", vec![theirs]);
+    let ours = pin(TEST_SANS, catalog_pin("Test Sans", 400, &sha('f')), None);
+    let t = mine("alice", "tx-mine", 1, vec![ours]);
+    let all = Judge::failed_op(&t, 0, &log.window(0, 1))
+        .unwrap()
+        .expect("a conflict")
+        .into_vec();
+    assert_eq!(
+        (all[0].reason.as_str(), all[0].against_tx.as_deref()),
+        (reasons::CHANGED_SINCE_SEEN, Some("b1"))
+    );
+}
+
+/// The judge refuses a window it was not stepped through whole, and a rewind whose state at
+/// the base is not the window's base.
+#[test]
+fn judge_checks_the_window_it_was_stepped_through() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![opacity("c1", 0.3)]);
+    let t = mine("alice", "tx-mine", 1, vec![opacity("c1", 0.8)]);
+    let own = fin_core::apply_tx(log.head(), &t, &mut MemIds::after(log.head()))
+        .unwrap()
+        .diff;
+    let w = log.window(0, 1);
+    let judge = Judge::new(&t, &own, &w).unwrap();
+    assert!(judge.finish().is_err(), "record 1 never stepped");
+    let mut judge = Judge::new(&t, &own, &w).unwrap();
+    let wrong = &log.states[0];
+    assert!(judge.step(0, wrong, wrong).is_err(), "the base is the head");
+}
+
+/// Alice makes a style from `st1`, as she read it; bob had changed `st1` since: her copy
+/// would take his value unseen.
+#[test]
+fn style_made_from_one_changed_since() {
+    let style = |id: &str, from: Option<&str>| -> Op {
+        fin_core::StyleAdd {
+            id: id.into(),
+            name: id.trim_start_matches('$').into(),
+            from: from.map(str::to_string),
+            set: Default::default(),
+        }
+        .into()
+    };
+    let p = apply(&with_clips(&[10]), vec![style("$a", None)]).project;
+    let mut log = Log::new(p);
+    let set: Op = fin_core::StyleSet {
+        style: "st1".into(),
+        path: "text.size".into(),
+        value: Some(fin_core::ParamValue::Number(30.0)),
+    }
+    .into();
+    log.commit("bob", "b1", vec![set]);
+    assert_eq!(
+        one(log.judge(0, 1, vec![style("$b", Some("st1"))])),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some("b1".into()))
+    );
+}
+
+/// Bob sets c1's opacity to the value it had: the state is the same, but his record names
+/// c1, which alice's write changes too.
+#[test]
+fn a_set_to_the_same_value_is_still_met() {
+    let mut log = Log::new(with_clips(&[10]));
+    log.commit("bob", "b1", vec![opacity("c1", 1.0)]);
+    assert_eq!(log.states[0], log.states[1]);
+    assert_eq!(
+        one(log.judge(0, 1, vec![opacity("c1", 0.5)])),
+        (0, reasons::SAME_PARAM.into(), Some("b1".into()))
+    );
+}
