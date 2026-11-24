@@ -302,9 +302,10 @@ mod tests {
         track.transitions.push(fin_core::Transition {
             id: "tr2".into(),
             between: ["c10".into(), "c3".into()],
-            kind: fin_core::TransitionKind::Dissolve,
+            kind: fin_core::TransitionKind::Dissolve.into(),
             duration: r(1),
             curve: fin_core::Curve::Linear,
+            params: Default::default(),
         });
         let restore: Op = fin_core::TrackRestore {
             track,
