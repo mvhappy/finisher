@@ -249,15 +249,17 @@ impl Inputs {
     }
 
     /// The library file input `name`: the library's root, the `Expect` (wire form) of the file
-    /// the job names below it and whether the library hydrates. `Err`: why it is not here.
-    pub fn library(&self, name: &InputName) -> Result<(&Path, &Value, bool), &'static str> {
+    /// the job names below it and whether the library hydrates. `Err`: why it is not here, the
+    /// binding's reason (`unmapped`: the library has no folder on this machine, #674), else
+    /// `notFound`; `unboundInput` for a name bound to nothing or to another kind.
+    pub fn library(&self, name: &InputName) -> Result<(&Path, &Value, bool), &str> {
         match self.place(name) {
             Some(Place::Library {
                 root,
                 expect,
                 hydrate,
             }) => Ok((root, expect, *hydrate)),
-            Some(Place::Absent(_)) => Err("notFound"),
+            Some(Place::Absent(why)) => Err(why.as_deref().unwrap_or("notFound")),
             _ => Err("unboundInput"),
         }
     }

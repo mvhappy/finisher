@@ -17,6 +17,28 @@ use super::inputs::{self, MANIFEST_CAP};
 use super::open_cache::absent;
 use super::proxy::{Fail, item};
 
+/// What to do about a library with no folder on this machine.
+const UNMAPPED_FIX: &str =
+    "map the library's folder on this machine; the file is tried again once it is there";
+
+/// Why library `library`'s file is not here, as `FILE_NOT_FOUND` says it: the message and the
+/// details (`{library, reason, fix?}`). The reason is the binding's (`notFound` when it gave
+/// none); `unmapped`, the host has no folder for the library (#674), carries the way back in
+/// `fix`, which finisherd lifts to the error's, and the stage pump fails such an item rather
+/// than rescan it.
+fn library_absent(library: &str, why: &str) -> (String, serde_json::Value) {
+    match why {
+        "unmapped" => (
+            format!("library {library} has no folder on this machine"),
+            json!({ "library": library, "reason": "unmapped", "fix": UNMAPPED_FIX }),
+        ),
+        why => (
+            format!("library {library}'s file is not on this machine"),
+            json!({ "library": library, "reason": why }),
+        ),
+    }
+}
+
 /// A library file (the `proxy540` and `pcm16m` stages) through `fin-library`'s opener: the root,
 /// the `Expect` and whether to hydrate are the binding's (`f.input`), the chain the params'.
 pub(super) fn open_library(
@@ -37,12 +59,9 @@ pub(super) fn open_library(
     let (root, expect, hydrate) = match bound.library(&f.input) {
         Ok(place) => place,
         Err("unboundInput") => return Err(Fail::Job(super::bound::unbound(&f.input))),
-        Err(_) => {
-            return Err(item(
-                "FILE_NOT_FOUND",
-                format!("library {}'s file is not on this machine", f.library),
-                json!({ "library": f.library }),
-            ));
+        Err(why) => {
+            let (message, details) = library_absent(&f.library, why);
+            return Err(item("FILE_NOT_FOUND", message, details));
         }
     };
     let expect: Expect = serde_json::from_value(expect.clone()).map_err(|_| {

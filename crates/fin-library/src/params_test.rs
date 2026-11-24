@@ -43,6 +43,9 @@ pub struct TestStageParams {
     /// Fingerprint → the code its item fails with.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fail_items: BTreeMap<String, String>,
+    /// The details of every `fail_items` error (none: `{}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_details: Option<serde_json::Value>,
     /// Fingerprints whose item aborts the process once begun (the engine isolates them).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub crash_on: Vec<String>,
