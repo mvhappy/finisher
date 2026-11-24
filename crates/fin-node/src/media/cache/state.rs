@@ -36,6 +36,9 @@ pub struct Faults {
     /// What a commit's free-space check before the move reads instead of the volume. The
     /// check after a failed move always reads the volume.
     pub free_bytes: Option<u64>,
+    /// A commit copies `index.db` (the main file alone) here just before it renames the entry
+    /// into place: the state a power loss there can leave (#548).
+    pub copy_index_before_place: Option<PathBuf>,
 }
 
 pub struct Cache {
