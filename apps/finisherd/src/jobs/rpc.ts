@@ -28,6 +28,7 @@ import { ANONYMOUS, personPresent } from "../principal.ts";
 import { canSee, jobNotFound, listQuery, ownerOf, relationOf } from "./access.ts";
 import type { JobEngine } from "./api.ts";
 import { watchJobs } from "./watch.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -243,3 +244,6 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
     "jobs.workers": () => guard("jobs.workers", Effect.sync(() => engine.workers())),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => jobHandlers({ engine: ctx.jobEngine, guard: ctx.guard });
