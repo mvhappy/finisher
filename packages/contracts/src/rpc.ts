@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { BRANCH_SEEN_RPCS } from "./branch-seen.ts";
 import { FEATURE_RPCS } from "./generated/rpc-index.ts";
 import {
   AgentApprovalAnswerPayload,
@@ -82,24 +81,6 @@ import {
 } from "./job-rpcs.ts";
 import { JobViewSchema } from "./jobs.ts";
 import {
-  BranchCreatePayload,
-  BranchCreateSuccess,
-  BranchListPayload,
-  BranchListSuccess,
-  BranchSetPayload,
-  HistoryCheckpointPayload,
-  HistoryCherryPickPayload,
-  HistoryLogPayload,
-  HistoryLogSuccess,
-  HistoryMergePayload,
-  HistoryRedoPayload,
-  HistoryResultSuccess,
-  HistoryRevertPayload,
-  HistoryUndoPayload,
-  MergeReportSuccess,
-  RecordSuccess,
-} from "./history.ts";
-import {
   PluginInfoPayload,
   PluginInfoSuccess,
   PluginListPayload,
@@ -179,18 +160,6 @@ export * from "./media.ts";
 
 /** The RPCs still defined here, until each feature moves to `rpc/<feature>.ts` (#230 Task 4). */
 export const INLINE_RPCS = [
-  /** Plan 4B Task 18: branches and history. Every committed record reaches its branch's subscribers. */
-  Rpc.make("branch.create", { payload: BranchCreatePayload, success: BranchCreateSuccess, error: FinError }),
-  Rpc.make("branch.list", { payload: BranchListPayload, success: BranchListSuccess, error: FinError }),
-  Rpc.make("branch.set", { payload: BranchSetPayload, success: RecordSuccess, error: FinError }),
-  Rpc.make("history.undo", { payload: HistoryUndoPayload, success: HistoryResultSuccess, error: FinError }),
-  Rpc.make("history.redo", { payload: HistoryRedoPayload, success: HistoryResultSuccess, error: FinError }),
-  Rpc.make("history.checkpoint", { payload: HistoryCheckpointPayload, success: RecordSuccess, error: FinError }),
-  Rpc.make("history.merge", { payload: HistoryMergePayload, success: MergeReportSuccess, error: FinError }),
-  Rpc.make("history.cherryPick", { payload: HistoryCherryPickPayload, success: HistoryResultSuccess, error: FinError }),
-  Rpc.make("history.revert", { payload: HistoryRevertPayload, success: HistoryResultSuccess, error: FinError }),
-  Rpc.make("history.log", { payload: HistoryLogPayload, success: HistoryLogSuccess, error: FinError }),
-  ...BRANCH_SEEN_RPCS, // arch D41: read cursors (`branch-seen.ts`)
   // 5C-2: the job engine (spec §6.7). Others' jobs and jobs out of reach are `JOB_NOT_FOUND`.
   Rpc.make("jobs.submit", { payload: JobsSubmitPayload, success: JobViewSchema, error: FinError }),
   Rpc.make("jobs.get", { payload: JobIdPayload, success: JobViewSchema, error: FinError }),
