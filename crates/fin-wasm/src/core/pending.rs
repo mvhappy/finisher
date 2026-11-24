@@ -432,10 +432,10 @@ impl Pending {
 
     /// Recomputes the queue under a new measurer `m` (#573): what it accepts or refuses may
     /// change (a caption that overflows now is dropped; a sent tx held under the old one may be
-    /// predicted again).
+    /// predicted again). Only a tx whose drawn part or bindings changed is `rebased` (#599).
     pub fn remeasure(&mut self, committed: &Project, rev: u64, m: Option<&dyn TextMeasurer>) {
         if !self.entries.is_empty() {
-            self.predict(committed, rev, m, 0);
+            self.predict_changed(committed, rev, m);
         }
     }
 

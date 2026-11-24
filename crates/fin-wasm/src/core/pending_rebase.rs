@@ -16,8 +16,9 @@
 //! - **The sent tx** is also predicted alone from the state at its `baseRev` over the records
 //!   since ([`crate::core::pending_exact`]); its part of what is drawn is that prediction. When
 //!   that fails the queue is held.
-//! - **Its record** at rev `h` ([`crate::core::pending_resolve`]): when the head of the concat,
-//!   predicted alone over the records before `h`, equals the record's result (modulo ids), the
+//! - **Its record** at rev `h` ([`crate::core::pending_resolve`]): when the head as drawn (its
+//!   exact prediction when drawn so, else the head of the concat predicted alone over the records
+//!   before `h`) equals the record's result (modulo ids), the
 //!   rest continue from their parts of the last prediction, the record's real ids written for
 //!   the placeholders they name, over the frame at `h`. Otherwise (a difference only the server
 //!   makes, or a held queue) they are rebased as when it is refused, with its record among the
@@ -291,6 +292,34 @@ impl Pending {
             if since > self.window {
                 self.move_frame(committed, rev);
             }
+        }
+    }
+
+    /// [`Pending::predict`] from the first entry, but `rebased` only for an entry whose drawn
+    /// part or bindings changed: the committed state under the queue did not.
+    pub(crate) fn predict_changed(
+        &mut self,
+        committed: &Project,
+        rev: u64,
+        m: Option<&dyn TextMeasurer>,
+    ) {
+        type Was = (Option<Vec<Op>>, Option<BTreeMap<String, String>>);
+        let was: BTreeMap<String, Was> = self
+            .entries
+            .iter()
+            .map(|e| (e.tx_id.clone(), (e.current.clone(), e.bindings.clone())))
+            .collect();
+        let from = self.events.len();
+        self.predict(committed, rev, m, 0);
+        let new = self.events.split_off(from);
+        for ev in new {
+            if let Event::Rebased { tx_id } = &ev
+                && let Some(e) = self.find(tx_id).map(|i| &self.entries[i])
+                && was.get(tx_id) == Some(&(e.current.clone(), e.bindings.clone()))
+            {
+                continue;
+            }
+            self.events.push(ev);
         }
     }
 

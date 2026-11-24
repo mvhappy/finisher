@@ -211,15 +211,24 @@ impl Pending {
         }
     }
 
-    /// Whether the head of the concat, predicted alone from the frame over the records before
-    /// `c`, is `c`'s result (`committed`) modulo ids.
-    fn head_predicts(
+    /// Whether the head as drawn is `c`'s result (`committed`) modulo ids: its exact prediction
+    /// when it is drawn as that (#599; the rest were written past it), else the head of the
+    /// concat predicted alone from the frame over the records before `c`.
+    pub(crate) fn head_predicts(
         &self,
         c: &CommittedTx,
         before: &Project,
         committed: &Project,
         m: Option<&dyn TextMeasurer>,
     ) -> bool {
+        let ord = self.entries[0].ord;
+        if let Some(x) = self.prediction()
+            && self.head_is_exact()
+        {
+            let b = &x.applied.bindings;
+            let spec = b.iter().map(|(k, v)| (ns(ord, k), v.clone())).collect();
+            return same_modulo_ids(&x.applied.project, &spec, ord, committed, &c.bindings);
+        }
         let (tx, _) = self.concat(0..1, self.frame().rev);
         let env = ApplyEnv::measuring(m);
         let frame = &self.frame().project;
@@ -236,14 +245,6 @@ impl Pending {
         } else {
             apply_in(frame, &tx, env)
         };
-        applied.is_ok_and(|a| {
-            same_modulo_ids(
-                &a.project,
-                &a.bindings,
-                self.entries[0].ord,
-                committed,
-                &c.bindings,
-            )
-        })
+        applied.is_ok_and(|a| same_modulo_ids(&a.project, &a.bindings, ord, committed, &c.bindings))
     }
 }

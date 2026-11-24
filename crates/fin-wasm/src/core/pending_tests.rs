@@ -1,6 +1,8 @@
 //! Unit tests of the pending queue's internals (#321, #586): states the public API cannot reach.
 
-use fin_core::{AssetAdd, CoreError, InsertMode, ItemBody, ItemInsert, Op, Project, Rational, Tx};
+use fin_core::{
+    AssetAdd, CommittedTx, CoreError, InsertMode, ItemBody, ItemInsert, Op, Project, Rational, Tx,
+};
 use fin_store::{MAIN, Store};
 use serde_json::json;
 
@@ -8,6 +10,12 @@ use crate::core::pending::{Event, Pending, State};
 
 /// A project with asset `a1` (its id returned) on a fresh store, at its head rev.
 fn project() -> (Project, u64, String, tempfile::TempDir) {
+    let (_, p, rev, a1, tmp) = store();
+    (p, rev, a1, tmp)
+}
+
+/// [`project`] with its store.
+fn store() -> (Store, Project, u64, String, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
     let mut store = Store::create(
         &tmp.path().join("data"),
@@ -38,7 +46,8 @@ fn project() -> (Project, u64, String, tempfile::TempDir) {
         })
         .unwrap();
     let (rev, p) = store.snapshot(MAIN).unwrap();
-    (p, rev, c.bindings["$a"].clone(), tmp)
+    let a1 = c.bindings["$a"].clone();
+    (store, p, rev, a1, tmp)
 }
 
 fn proposal(tx_id: &str, asset: &str, at: i64) -> String {
@@ -84,6 +93,136 @@ fn head_not_applying_in_its_frame_is_taken_out_alone() {
         })
         .collect();
     assert_eq!(dropped, ["p1"]);
+    let rows: Vec<(String, State)> = q.rows().into_iter().map(|r| (r.tx_id, r.state)).collect();
+    assert_eq!(rows, [("p2".to_string(), State::Queued)]);
+    assert!(q.bindings("p2").is_some(), "p2 is drawn");
+}
+
+/// A store with asset `a1` and clips `c1` [0, 4), `c2` [4, 8), `c3` [8, 12) on `t1`, and the
+/// committed state the session holds.
+struct Server {
+    _tmp: tempfile::TempDir,
+    store: Store,
+    p: Project,
+    rev: u64,
+    a1: String,
+    clips: Vec<String>,
+}
+
+fn clip(asset: &str, id: &str, at: i64, dur: i64) -> Op {
+    ItemInsert {
+        id: id.into(),
+        track: "t1".into(),
+        at: Rational::from_int(at),
+        duration: Rational::from_int(dur),
+        mode: InsertMode::Ripple,
+        body: ItemBody::Clip {
+            asset: asset.into(),
+            source_in: Rational::from_int(0),
+            speed: Rational::from_int(1),
+        },
+    }
+    .into()
+}
+
+fn overwrite_trim(item: &str, by: i64) -> Op {
+    serde_json::from_value(json!({"op": "item.trim", "item": item, "edge": "end",
+        "delta": by.to_string(), "mode": "overwrite"}))
+    .unwrap()
+}
+
+fn tx_json(tx_id: &str, ops: &[Op]) -> String {
+    json!({"txId": tx_id, "author": "test", "branch": MAIN,
+        "schemaVersion": fin_core::SCHEMA_VERSION, "ops": ops})
+    .to_string()
+}
+
+impl Server {
+    fn new() -> Server {
+        let (store, p, rev, a1, tmp) = store();
+        let mut s = Server {
+            _tmp: tmp,
+            store,
+            p,
+            rev,
+            a1,
+            clips: Vec::new(),
+        };
+        let a1 = s.a1.clone();
+        let ops = [
+            clip(&a1, "$c", 0, 4),
+            clip(&a1, "$d", 4, 4),
+            clip(&a1, "$e", 8, 4),
+        ];
+        let c = s.commit("other", "x02", ops.to_vec());
+        s.clips = ["$c", "$d", "$e"].map(|k| c.bindings[k].clone()).to_vec();
+        s.p = s.store.snapshot(MAIN).unwrap().1;
+        s.rev = c.rev;
+        s
+    }
+
+    fn commit(&mut self, author: &str, tx_id: &str, ops: Vec<Op>) -> CommittedTx {
+        self.store
+            .commit(Tx {
+                tx_id: tx_id.into(),
+                author: author.into(),
+                branch: MAIN.into(),
+                base_rev: self.store.head(MAIN),
+                schema_version: fin_core::SCHEMA_VERSION,
+                args_hash: None,
+                via: None,
+                ops,
+            })
+            .unwrap()
+    }
+
+    /// Applies `c` as the session does; returns the state before it.
+    fn apply(&mut self, q: &mut Pending, c: &CommittedTx) -> Project {
+        let a = fin_core::apply_committed(&self.p, &c.tx, &c.bindings).unwrap();
+        let before = std::mem::replace(&mut self.p, a.project);
+        self.rev = c.rev;
+        q.committed(c, &before, &self.p, self.rev, None);
+        before
+    }
+}
+
+/// #599 (4b): once the head is drawn as its exact prediction past a moved frame (its part of
+/// the concat conflicts there, #585), its own record is checked against that prediction: it
+/// predicted the record, so the rest continue from their drawn parts (no `replace_head`).
+#[test]
+fn own_record_checked_against_the_exact_prediction() {
+    let mut s = Server::new();
+    let (c2, c3) = (s.clips[1].clone(), s.clips[2].clone());
+    let c = s.commit("other", "x03", vec![overwrite_trim(&c2, 1)]);
+    s.apply(&mut Pending::default(), &c);
+    let mut q = Pending::default();
+    let moved: Op = serde_json::from_value(
+        json!({"op": "item.move", "item": c2, "track": "t1", "at": "7", "mode": "overwrite"}),
+    )
+    .unwrap();
+    q.propose(&tx_json("p1", &[moved]), &s.p, s.rev, None)
+        .unwrap();
+    let form = q.mark_sent("p1", &s.p, s.rev, None, None).unwrap();
+    let c = s.commit("other", "f1", vec![overwrite_trim(&c2, -1)]);
+    s.apply(&mut q, &c);
+    let a1 = s.a1.clone();
+    q.propose(&tx_json("p2", &[clip(&a1, "$d", 20, 1)]), &s.p, s.rev, None)
+        .unwrap();
+    let del: Op =
+        serde_json::from_value(json!({"op": "item.delete", "item": c3, "mode": "ripple"})).unwrap();
+    let c = s.commit("other", "f2", vec![del]);
+    s.apply(&mut q, &c);
+    assert!(q.prediction().is_some() && q.head_is_exact(), "drawn exact");
+    let record = s.store.commit(form.tx).unwrap();
+    let a = fin_core::apply_committed(&s.p, &record.tx, &record.bindings).unwrap();
+    assert!(q.head_predicts(&record, &s.p, &a.project, None));
+    q.take_events();
+    s.apply(&mut q, &record);
+    let ev = q.take_events();
+    assert!(
+        !ev.iter().any(|e| matches!(e, Event::Dropped { .. })),
+        "{ev:?}"
+    );
     let rows: Vec<(String, State)> = q.rows().into_iter().map(|r| (r.tx_id, r.state)).collect();
     assert_eq!(rows, [("p2".to_string(), State::Queued)]);
     assert!(q.bindings("p2").is_some(), "p2 is drawn");
