@@ -75,6 +75,9 @@ export const AUDIT_KINDS = [
   "agent.rule.add",
   "agent.rule.remove",
   "agent.project.trust",
+  // A workspace gc that deleted (7G Task 11, Decision 13): its project, how many files and bytes
+  // went and how many were skipped; never a path.
+  "workspace.gc",
 ] as const;
 
 export const AuditKindSchema = Schema.Literals(AUDIT_KINDS);
@@ -305,6 +308,9 @@ const HOOK_FIELDS = {
   after: Schema.optional(Schema.Literal(true)),
 };
 
+/** `workspace.gc {projectId, count, bytes, skipped}` (7G Task 11): counts only, never a path. */
+const WORKSPACE_FIELDS = { bytes: Schema.optional(Schema.Int), skipped: Schema.optional(Schema.Int) };
+
 const REVIEW_KINDS_AUDITED: ReadonlyArray<AuditKind> = ["history.drop", "review.merge", "review.policy"];
 const PAIRING: ReadonlyArray<AuditKind> = ["pair.offer", "pair.redeem", "pair.approve", "pair.reject", "pair.expire"];
 /** Kinds whose details may name a device or credential. */
@@ -331,9 +337,10 @@ const SandboxDetails = Schema.Struct({ ...COMMON, ...SANDBOX });
 const HookDetails = Schema.Struct({ ...COMMON_BUT_REASON, ...HOOK_FIELDS });
 const LibraryDetails = Schema.Struct({ ...COMMON, ...LIBRARY });
 const ReviewDetails = Schema.Struct({ ...COMMON, ...REVIEW_FIELDS });
+const WorkspaceDetails = Schema.Struct({ ...COMMON, ...WORKSPACE_FIELDS });
 const NamedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES });
 const AddressedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES, ...ADDRESS });
-type DetailsSchema = typeof PlainDetails | typeof LibraryDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
+type DetailsSchema = typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
 
 /** Kinds whose details may name a plugin, a registry and a version. */
 export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry.")));
@@ -342,6 +349,7 @@ export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUD
 export const AUDIT_RULE_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["agent.rule.add", "agent.rule.remove", "agent.project.trust"]);
 
 function detailsSchema(kind: AuditKind): DetailsSchema {
+  if (kind === "workspace.gc") return WorkspaceDetails;
   if (kind === "sandbox.violation") return SandboxDetails;
   if (kind === "hook.block") return HookDetails;
   if (kind === "auth.denied") return DenialDetails;
@@ -359,6 +367,7 @@ export const AUDIT_DETAILS: { readonly [K in AuditKind]: DetailsSchema } = Objec
 ) as { readonly [K in AuditKind]: DetailsSchema };
 
 const DECODE = {
+  workspace: Schema.decodeUnknownExit(WorkspaceDetails),
   sandbox: Schema.decodeUnknownExit(SandboxDetails),
   hook: Schema.decodeUnknownExit(HookDetails),
   rule: Schema.decodeUnknownExit(RuleDetails),
@@ -373,7 +382,9 @@ const DECODE = {
 
 /** True when `details` fits `kind`'s schema exactly (no other field). */
 export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
-  const decode = kind === "sandbox.violation"
+  const decode = kind === "workspace.gc"
+    ? DECODE.workspace
+    : kind === "sandbox.violation"
     ? DECODE.sandbox
     : kind === "hook.block"
     ? DECODE.hook

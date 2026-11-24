@@ -226,6 +226,10 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
                 return Err(job_error(e));
             }
         };
+        // A cancel that cut a layer's decode short is the job's, before any entry is written (#555).
+        if rendered.skipped.iter().any(|s| s.code == "JOB_CANCELLED") {
+            return Err(JobError::cancelled());
+        }
         if params.layers.is_some() {
             unpremultiply(&mut rendered.rgba8);
         }

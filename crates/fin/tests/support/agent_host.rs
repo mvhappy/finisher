@@ -145,6 +145,16 @@ impl AgentHost {
         self.request(json!({ "op": "revoke", "sessionId": s.id }));
     }
 
+    /// Ends the session as its owner (7G Task 11: an ended session's workspace is gc's).
+    pub fn end(&self, s: &Session) {
+        self.request(json!({ "op": "end", "sessionId": s.id }));
+    }
+
+    /// Answers an approval card as the owner.
+    pub fn answer(&self, id: &str, decision: &str) {
+        self.request(json!({ "op": "answer", "id": id, "decision": decision }));
+    }
+
     pub fn txs(&self, s: &Session) -> Vec<Value> {
         self.request(json!({ "op": "txs", "sessionId": s.id }))["txs"]
             .as_array()

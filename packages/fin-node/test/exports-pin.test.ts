@@ -122,6 +122,8 @@ const EXPORT_NAMES = [
   "validateManifest",
   "validatePrivacy",
   "workersBinaryPath",
+  "workspaceRemove",
+  "workspaceScan",
 ] as const;
 
 /**
@@ -259,6 +261,8 @@ export const VALUE_EXPORTS = [
   finNode.validateManifest,
   finNode.validatePrivacy,
   finNode.workersBinaryPath,
+  finNode.workspaceRemove,
+  finNode.workspaceScan,
 ];
 
 /** Every type-only export: a name the barrel drops is a compile error here. */
@@ -308,8 +312,11 @@ export type TypeOnlyExports = [
   finNode.RenderFactsOptions,
   finNode.RootIdentity,
   finNode.SandboxMechanism,
+  finNode.ScanOptions,
   finNode.SandboxStatus,
   finNode.TickPoint,
+  finNode.TreeFile,
+  finNode.TreeIdentity,
   finNode.VaultBackend,
 ];
 

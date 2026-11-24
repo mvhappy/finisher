@@ -177,6 +177,13 @@ pub(crate) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {
     folder_in(dir, name)
 }
 
+/// The name `name` in the folder `dir` holds, opened as itself (never through a reparse point)
+/// with `DELETE` access, for `tree::remove_beneath` (7G Task 11).
+#[cfg(windows)]
+pub(crate) fn open_for_delete(dir: &File, name: &OsStr) -> io::Result<File> {
+    sys::open_for_delete(dir, name)
+}
+
 /// The no-`openat2` walk, for the create side's tests.
 #[cfg(all(test, unix))]
 pub(crate) fn walk_for_test(dir: &File, rel: &Path) -> Result<File, Refused> {
@@ -396,7 +403,7 @@ mod sys {
         HANDLE, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        DELETE, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
         FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
         FILE_SHARE_WRITE, FILE_TRAVERSE, GetFinalPathNameByHandleW, SYNCHRONIZE, VOLUME_NAME_DOS,
@@ -538,6 +545,13 @@ mod sys {
             return Err(Refused::Outside("symlink"));
         }
         Ok(opened)
+    }
+
+    /// `FILE_OPEN` of a non-folder with `DELETE` access (a holder that does not share deletion
+    /// makes it `ERROR_SHARING_VIOLATION`).
+    pub(super) fn open_for_delete(dir: &File, name: &OsStr) -> io::Result<File> {
+        let access = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        nt_create(dir, name, access, FILE_OPEN, FILE_NON_DIRECTORY_FILE)
     }
 
     pub(super) fn mkdir_in(dir: &File, name: &OsStr) -> Result<(), Refused> {

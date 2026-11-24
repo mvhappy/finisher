@@ -157,6 +157,8 @@ agent resume 01s go on
 agent interrupt 01s
 apply -
 asset update a1 v2.mp4
+workspace ls --all
+workspace gc --older 7d
 context
 budget
 note tighten-the-intro

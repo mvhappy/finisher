@@ -23,7 +23,7 @@
 // workspaceAsset}`, exit 7): no asset may point at a file gc may delete.
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, realpath, rm } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ASSETS_DIR, type AssetProbeAnswer, type FinError, type Probe, WORKSPACE_DIR } from "@finisher/contracts";
 import { assetPlace, assetStage } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -39,7 +39,7 @@ import type { Placements } from "./placements.ts";
 export const STAGING_DIR = ".finisher/tmp/place";
 
 export interface PlaceDeps {
-  readonly placements: Pick<Placements, "record" | "committed">;
+  readonly placements: Pick<Placements, "record" | "committed"> & { readonly get?: Placements["get"] };
   /** Fails with `PROJECT_NOT_FOUND` unless the project is known, reopening it when it is not open (the registry's). */
   readonly ensure: (projectId: string) => Effect.Effect<void, FinError>;
   /** The folder of the project while it is open here (the registry's). */
@@ -166,7 +166,9 @@ async function classify(dir: string, paths: readonly string[]): Promise<{ worksp
   for (const p of paths) {
     if ((await workspaceTarget(dir, p)) !== undefined) return { workspace: p, placed: [] };
     const abs = resolve(dir, p);
-    const real = await realOr(abs);
+    // A file that is gone (gc deleted it) has no real path: its folder's, and its name (re-review 1).
+    const parent = await realOr(dirname(abs));
+    const real = (await realOr(abs)) ?? (parent === undefined ? undefined : join(parent, basename(abs)));
     for (const candidate of real === undefined || real === abs ? [abs] : [abs, real]) {
       const form = assetForms.find((f) => inside(candidate, f) && candidate !== f);
       if (form !== undefined) placed.add(`${ASSETS_DIR}/${relative(form, candidate).split(sep).join("/")}`);
@@ -174,6 +176,23 @@ async function classify(dir: string, paths: readonly string[]): Promise<{ worksp
   }
   return { placed: [...placed] };
 }
+
+/** What a placed copy is named (`assetPlace`): `<stem>-<blake3:16>[.<ext>]`. */
+export const PLACED_NAME = /^[A-Za-z0-9._-]{1,64}-([0-9a-f]{16})(?:\.[A-Za-z0-9]{1,16})?$/;
+
+/** The first of `paths` that is a placed copy (a row names it, or its name is a copy's) with nothing at it now: a file, a link (a person's own, re-review 2) or anything else present is never refused. */
+async function missingCopy(deps: Pick<PlaceDeps, "placements">, projectId: string, dir: string, paths: readonly string[]): Promise<string | undefined> {
+  for (const p of paths) {
+    const copy = deps.placements.get?.(projectId, p) !== undefined || PLACED_NAME.test(p.slice(ASSETS_DIR.length + 1));
+    if (!copy) continue;
+    if ((await lstat(join(dir, p)).catch(() => undefined)) === undefined) return p;
+  }
+  return undefined;
+}
+
+/** `ASSET_NOT_FOUND {reason: placementGone}`: a commit naming a placed copy `workspace gc` deleted. */
+const placementGone = (path: string): FinError =>
+  finError("ASSET_NOT_FOUND", `${path} is no longer in assets/ (workspace gc deleted a copy no commit had named)`, { path, reason: "placementGone" }, "fin asset add <the workspace file> again (it is placed anew), then commit");
 
 const unknownFolder = (projectId: string): FinError =>
   finError("PROJECT_NOT_FOUND", `the folder of project ${projectId} is not known here`, { projectId }, "open the project by its folder, then commit again");
@@ -214,7 +233,12 @@ export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unkn
     const paths = files.flatMap((f) => opFilePath(f, projectRoots(dir)) ?? []);
     return Effect.flatMap(Effect.promise(() => classify(dir, paths)), ({ workspace, placed }) => {
       if (workspace !== undefined) return Effect.fail(workspaceAsset(workspace));
-      if (placed.length === 0 || plan) return commit;
+      if (placed.length === 0) return commit;
+      // Under the lock, a placed copy gc deleted (gc first, then this commit) is refused before
+      // anything is sent: no asset may land on a file that is gone (7G Task 11 review 1); a plan
+      // answers the same, and marks nothing (re-review 6).
+      const gone = Effect.flatMap(Effect.promise(() => missingCopy(deps, projectId, dir, placed)), (p) => (p === undefined ? Effect.void : Effect.fail(placementGone(p))));
+      if (plan) return Effect.andThen(gone, commit);
       const mark = Effect.sync(() => {
         try {
           deps.placements.committed(projectId, placed, deps.now());
@@ -222,7 +246,7 @@ export function placingCommit<A, R>(deps: PlaceDeps, projectId: string, tx: unkn
           log(`workspace: a placement's committedAt was not set: ${e instanceof Error ? e.message : String(e)}`);
         }
       });
-      return deps.lock.with(projectId, Effect.tap(commit, () => mark));
+      return deps.lock.with(projectId, Effect.andThen(gone, Effect.tap(commit, () => mark)));
     });
   });
 }

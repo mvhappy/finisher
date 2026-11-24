@@ -333,3 +333,37 @@ fn plan_mismatch_refused() {
     p.send(&HostMsg::Start(start));
     assert_eq!(result(&p.drive(no_calls)).frames.len(), 1);
 }
+
+/// A cancel that cuts the last frame's decode short (#555; a fake `d3d11va` AV1 session that
+/// never answers, as `media_look_cancel.rs`) is the job's `JOB_CANCELLED`: no `Ok` whose frame
+/// misses a layer, and no entry written for it (the host commits every key of an `Ok`).
+#[test]
+fn a_cancel_cutting_a_frame_is_the_jobs_error_and_writes_no_entry() {
+    if !gpu_or_skip("a_cancel_cutting_a_frame_is_the_jobs_error_and_writes_no_entry") {
+        return;
+    }
+    let fx = Fixture::new();
+    let mut env = worker_env();
+    env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
+    let mut p = spawn_with(&["media", "--warm"], &env);
+    assert!(p.hello().warm);
+    let job = fx.job(None);
+    let ps = params(&fx, &[r("1/3")], 960, None);
+    let mut start = job.start(KIND, serde_json::to_value(&ps).unwrap(), GRANTS);
+    let os = media_support::av1_decoder();
+    if os.1 == fin_media::backend::VendorClass::Os {
+        start.job.extra = Some(serde_json::json!({
+            "avoid": { "decoders": [{ "backend": os.0, "codec": "av1" }] }
+        }));
+    }
+    p.send(&HostMsg::Start(start));
+    // Long enough to reach the decode, well inside the session's deadline (120 frames: 4 s).
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    p.cancel("j1");
+    let run = p.drive(no_calls);
+    assert_eq!(run.error().code, "JOB_CANCELLED", "{:?}", run.end);
+    assert!(
+        !job.out().join(&ps.keys[0]).exists(),
+        "no entry for a cut frame"
+    );
+}
