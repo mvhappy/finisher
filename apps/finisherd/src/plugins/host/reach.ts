@@ -12,7 +12,7 @@ import { type FinError, isAgentSession, type Session } from "@finisher/contracts
 import type { HostMethod, JobRights, Permission } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { BranchReach, SessionSource } from "../../agent/reach.ts";
-import { branchNotAllowed, outOfReach } from "../../chain/fixes.ts";
+import { branchNotAllowed, branchNotReadable, outOfReach } from "../../chain/fixes.ts";
 import { finError } from "../../errors.ts";
 import { METHOD_PERMISSION, reaches, requirePermission, type ServedMethod } from "./rights.ts";
 
@@ -58,16 +58,23 @@ export function checkProject(rights: JobRights, projectId: string): FinError | u
 
 /**
  * The branch a read of `projectId` may see: the project in reach, and for an agent `branch`
- * in its subtree. Answers the branch's id for an agent, else `branch` as given.
+ * in its subtree. Answers the branch's id for an agent, else `branch` as given. No caller
+ * writes through it (host calls read or fetch; `plugin.command.run` words a writing command's
+ * refusal itself), so a branch out of reach is refused in read words (`branchNotReadable`, #603).
  */
 export function checkBranch(rights: JobRights, projectId: string, branch: string, deps: Pick<ReachDeps, "subtree">): Effect.Effect<string, FinError> {
   const p = checkProject(rights, projectId);
   if (p !== undefined) return Effect.fail(p);
   const limit = rights.branch;
-  if (limit == null) return isAgentSession(rights.principal) ? Effect.fail(branchNotAllowed(TAG, branch)) : Effect.succeed(branch);
+  if (limit == null) return isAgentSession(rights.principal) ? Effect.fail(branchNotReadable(TAG, branch)) : Effect.succeed(branch);
   const inside = deps.subtree(rights.principal, limit.root, projectId, branch);
   // `subtree: false` (a plan session's read-only base, `rightsFor`) is the root alone.
-  return limit.subtree ? inside : Effect.flatMap(inside, (id) => (id === limit.root ? Effect.succeed(id) : Effect.fail(branchNotAllowed(TAG, branch))));
+  const checked = limit.subtree ? inside : Effect.flatMap(inside, (id) => (id === limit.root ? Effect.succeed(id) : Effect.fail(branchNotReadable(TAG, branch))));
+  // The subtree's own refusals (7A-2's `BranchReach`) speak of writes; keep the branch they name.
+  return Effect.catchIf(checked, (e) => e.code === "BRANCH_NOT_ALLOWED", (e) => {
+    const named = (e.details as { readonly branch?: unknown } | null | undefined)?.branch;
+    return Effect.fail(branchNotReadable(TAG, typeof named === "string" ? named : branch));
+  });
 }
 
 /**
@@ -99,7 +106,7 @@ export function authorizeCall(rights: JobRights, perm: Permission["perm"] | unde
       if (denied !== undefined) return yield* Effect.fail(denied);
     }
     // A branch read by a branch-limited invoker names its branch: no default resolved later.
-    if (readsBranch && target.branch === undefined && (rights.branch != null || isAgentSession(rights.principal))) return yield* Effect.fail(branchNotAllowed(TAG, ""));
+    if (readsBranch && target.branch === undefined && (rights.branch != null || isAgentSession(rights.principal))) return yield* Effect.fail(branchNotReadable(TAG, ""));
     let branch: string | undefined;
     if (target.project !== undefined) {
       if (target.branch !== undefined) branch = yield* checkBranch(rights, target.project, target.branch, deps);
