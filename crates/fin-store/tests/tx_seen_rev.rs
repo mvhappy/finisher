@@ -23,20 +23,36 @@ fn served(s: &Store, tx_id: &str) -> ServedTx {
 fn seen_rev_survives_tx_get_and_a_rebuild() {
     let e = env();
     let mut a = e.create("a");
+    for i in 0..3 {
+        commit(
+            &mut a,
+            &format!("t0-{i}"),
+            vec![asset(&format!("/m/{i}.mov"))],
+        );
+    }
+    // The cursor travels with the generation it was read at (Task 3).
+    let opts = fin_store::CommitOpts {
+        seen_generation: Some(a.generation_token(MAIN)),
+        ..Default::default()
+    };
     let c = a
-        .commit(Tx {
-            tx_id: "t1".into(),
-            author: "test".into(),
-            branch: MAIN.into(),
-            base_rev: a.head(MAIN),
-            schema_version: SCHEMA_VERSION,
-            args_hash: None,
-            via: None,
-            seen_rev: Some(3),
-            stack: None,
-            subject: None,
-            ops: vec![asset("/m/a.mov")],
-        })
+        .commit_expecting(
+            Tx {
+                tx_id: "t1".into(),
+                author: "test".into(),
+                branch: MAIN.into(),
+                base_rev: a.head(MAIN),
+                schema_version: SCHEMA_VERSION,
+                args_hash: None,
+                via: None,
+                seen_rev: Some(3),
+                stack: None,
+                subject: None,
+                ops: vec![asset("/m/a.mov")],
+            },
+            None,
+            &opts,
+        )
         .unwrap();
     assert_eq!(c.tx.seen_rev, Some(3));
     let got = served(&a, "t1");

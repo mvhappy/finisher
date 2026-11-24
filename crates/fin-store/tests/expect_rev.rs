@@ -68,6 +68,7 @@ fn asset() -> Op {
 fn expecting(rev: u64) -> CommitOpts {
     CommitOpts {
         expect_rev: Some(rev),
+        ..CommitOpts::default()
     }
 }
 
