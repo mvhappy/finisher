@@ -34,7 +34,7 @@ pub use footprint::{
     Footprint, Touch, committed_footprints, committed_ops, entity_conflict, footprint, split_diff,
 };
 pub use map::{Assoc, MapResult, Mapping, Recover, StepMap, Unmapped};
-pub use seen::{SeenWindow, Since, Window, remap_conflict};
+pub use seen::{SEEN_WINDOW_MAX, SeenWindow, Since, Window, remap_conflict};
 #[cfg(feature = "test-hooks")]
 pub use seen_judge::canary_drop_entity_hits;
 pub use seen_judge::{Judge, judge_rewinding, rewind};

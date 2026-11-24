@@ -31,9 +31,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::apply::{ApplyMode, apply_tx_mode, canonicalize_mode};
+use crate::apply::{ApplyEnv, ApplyMode, apply_owned, canonicalize_mode};
 use crate::error::CoreError;
-use crate::ids::MemIds;
+use crate::ids::{IdAlloc, IdKind, MemIds};
 use crate::model::{Project, SCHEMA_VERSION};
 use crate::ops::Op;
 use crate::record::invalid_format;
@@ -44,7 +44,7 @@ use super::conflict::{Conflict, Conflicts, reasons};
 use super::engine::own_frame;
 use super::footprint::{Footprint, committed_footprints, footprint};
 use super::map::{Assoc, Unmapped};
-use super::seen::{Hit, Window, infer_mode, judged};
+use super::seen::{Hit, SEEN_WINDOW_MAX, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
 use super::seen_legs::{groups, legs, unshift};
 use super::seen_pos::{back, exempt, follow, geometry, slot_changes};
@@ -458,32 +458,78 @@ fn entities(fp: &Footprint, created: &BTreeSet<String>, copies: bool) -> Vec<(St
 /// returned it, in window order) replayed on the state after it gives the state before it, and
 /// `f(i, before, after)` is called for each record, the last first. An inverse that does not
 /// apply leaves the window unjudgeable: `CONFLICT {reason: SEEN_TOO_OLD}` for `tx_id` (read
-/// the branch again).
+/// the branch again), and the state it left half rewound is never handed on.
+///
+/// The head is copied twice, never per record: both copies are rewound in place, `before` one
+/// record ahead of `after`, so each inverse is applied twice (an inverse's apply is a few ops;
+/// a copy of a large project is not).
 pub fn rewind(
     tx_id: &str,
     head: &Project,
     inverses: &[&[Op]],
     mut f: impl FnMut(usize, &Project, &Project) -> Result<(), CoreError>,
 ) -> Result<(), CoreError> {
-    let mut after = head.clone();
+    if inverses.is_empty() {
+        return Ok(());
+    }
+    let (mut before, mut after) = (head.clone(), head.clone());
     for (i, inverse) in inverses.iter().enumerate().rev() {
-        let t = Tx {
-            tx_id: tx_id.to_string(),
-            author: String::new(),
-            branch: String::new(),
-            base_rev: 0,
-            schema_version: SCHEMA_VERSION,
-            ops: inverse.to_vec(),
-            args_hash: None,
-            via: None,
+        let mut ids = LazyIds {
+            frame: &after,
+            start: None,
+            ids: None,
         };
-        let before = apply_tx_mode(&after, &t, &mut MemIds::after(&after), ApplyMode::Replay)
-            .map_err(|_| too_old(tx_id))?
-            .project;
+        before = undo(tx_id, before, inverse, &mut ids)?;
+        let start = ids.start;
         f(i, &before, &after)?;
-        after = before;
+        if i > 0 {
+            // The same inverse on the same state from the same counters: it applies as it did
+            // on `before` (and takes no id when that took none).
+            after = undo(tx_id, after, inverse, &mut start.unwrap_or_default())?;
+            debug_assert!(after == before, "an inverse replayed twice differs");
+        }
     }
     Ok(())
+}
+
+/// `project` with `inverse` replayed on it (Replay mode), in place; `SEEN_TOO_OLD` when it
+/// does not apply.
+fn undo(
+    tx_id: &str,
+    project: Project,
+    inverse: &[Op],
+    ids: &mut dyn IdAlloc,
+) -> Result<Project, CoreError> {
+    let env = ApplyEnv::default();
+    apply_owned(
+        project,
+        SCHEMA_VERSION,
+        inverse,
+        ids,
+        ApplyMode::Replay,
+        env,
+    )
+    .map(|a| a.project)
+    .map_err(|_| too_old(tx_id))
+}
+
+/// The ids an inverse replayed on `frame` takes: `MemIds::after(frame)`, counted only when it
+/// takes one. An inverse names its entities by their ids, so it seldom does, and the count is
+/// a pass over every id of the project.
+struct LazyIds<'p> {
+    frame: &'p Project,
+    /// The counters as `frame` set them, once counted.
+    start: Option<MemIds>,
+    ids: Option<MemIds>,
+}
+
+impl IdAlloc for LazyIds<'_> {
+    fn next(&mut self, kind: IdKind) -> String {
+        let (frame, start) = (self.frame, &mut self.start);
+        self.ids
+            .get_or_insert_with(|| start.insert(MemIds::after(frame)).clone())
+            .next(kind)
+    }
 }
 
 /// `CONFLICT {reason: SEEN_TOO_OLD}`: the window cannot be judged.
@@ -492,7 +538,8 @@ fn too_old(tx_id: &str) -> CoreError {
 }
 
 /// [`Judge`] over `window`, its states rebuilt from `head` (the state after its last record)
-/// with each record's inverse ([`rewind`]).
+/// with each record's inverse ([`rewind`]). A window of more than [`SEEN_WINDOW_MAX`] records
+/// is `SEEN_TOO_OLD` before anything is judged or rewound.
 pub fn judge_rewinding(
     tx: &Tx,
     own: &Diff,
@@ -500,6 +547,9 @@ pub fn judge_rewinding(
     head: &Project,
     inverses: &[&[Op]],
 ) -> Result<Option<Conflicts>, CoreError> {
+    if window.before.len() + window.after.len() > SEEN_WINDOW_MAX {
+        return Err(too_old(&tx.tx_id));
+    }
     let mut judge = Judge::new(tx, own, window)?;
     rewind(&tx.tx_id, head, inverses, |i, b, a| judge.step(i, b, a))?;
     judge.finish()

@@ -92,9 +92,23 @@ pub fn apply_tx_env(
     mode: ApplyMode,
     env: ApplyEnv<'_>,
 ) -> Result<Applied, CoreError> {
-    let mut run = Applier::new(project, tx.schema_version, mode, env)?;
-    run.reserve(&tx.ops);
-    for (i, op) in tx.ops.iter().enumerate() {
+    apply_owned(project.clone(), tx.schema_version, &tx.ops, ids, mode, env)
+}
+
+/// [`apply_tx_env`] of `ops` on `project` itself, which the caller gives up: no copy is made,
+/// and on error it is dropped with whatever the ops before the failing one did (the seen-rev
+/// rewind, `rebase::rewind`, steps thousands of records without copying the project for each).
+pub(crate) fn apply_owned(
+    project: Project,
+    schema_version: u32,
+    ops: &[Op],
+    ids: &mut dyn IdAlloc,
+    mode: ApplyMode,
+    env: ApplyEnv<'_>,
+) -> Result<Applied, CoreError> {
+    let mut run = Applier::owned(project, schema_version, mode, env)?;
+    run.reserve(ops);
+    for (i, op) in ops.iter().enumerate() {
         run.op(i, op, ids)?;
     }
     run.finish()
@@ -158,6 +172,16 @@ impl<'e> Applier<'e> {
         mode: ApplyMode,
         env: ApplyEnv<'e>,
     ) -> Result<Applier<'e>, CoreError> {
+        Applier::owned(project.clone(), schema_version, mode, env)
+    }
+
+    /// [`Applier::new`] on `project` itself (no copy).
+    fn owned(
+        project: Project,
+        schema_version: u32,
+        mode: ApplyMode,
+        env: ApplyEnv<'e>,
+    ) -> Result<Applier<'e>, CoreError> {
         if schema_version != SCHEMA_VERSION {
             return Err(CoreError::new(
                 "SCHEMA_VERSION",
@@ -168,10 +192,10 @@ impl<'e> Applier<'e> {
         }
         let measures = env.measurer.is_some() && mode != ApplyMode::Replay;
         Ok(Applier {
-            before: measures.then(|| LayoutInputs::of(project)),
+            before: measures.then(|| LayoutInputs::of(&project)),
             restores: BTreeSet::new(),
             ran: Vec::new(),
-            project: project.clone(),
+            project,
             bindings: Bindings::new(mode),
             diff: Diff::default(),
             inverses: Vec::new(),
