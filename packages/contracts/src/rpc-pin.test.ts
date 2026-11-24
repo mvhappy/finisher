@@ -1,0 +1,42 @@
+// Pin for #230 Task 4a (lives only inside this change): the tags, rules and streams of the
+// `server`, `auth`, `console` and `diagnostics` RPCs must not change while they move into
+// `rpc/<feature>.ts`. `UPDATE_PIN=1` writes `rpc-pin.json` from the unchanged base.
+import { readFileSync, writeFileSync } from "node:fs";
+import { expect, test } from "vitest";
+import { FinRpcs, INLINE_RPCS, RPC_SCOPES, STREAM_RPCS } from "./index.ts";
+
+const FIXTURE = new URL("./rpc-pin.json", import.meta.url);
+const PREFIXES = ["server", "auth", "console", "diagnostics"];
+
+const show = (v: unknown): unknown =>
+  typeof v === "function" ? `fn:${v.toString()}` : Array.isArray(v) ? v.map(show) : v !== null && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, show(x)])) : v;
+
+const snapshot = (tags: ReadonlyArray<string>) => {
+  const sorted = [...tags].sort();
+  const all = new Set(FinRpcs.requests.keys());
+  return {
+    tags: sorted.filter((t) => all.has(t)),
+    rules: Object.fromEntries(sorted.map((t) => [t, show((RPC_SCOPES as Record<string, unknown>)[t])])),
+    streams: sorted.filter((t) => STREAM_RPCS.includes(t)),
+  };
+};
+
+const pin = (): ReturnType<typeof snapshot> => {
+  if (process.env.UPDATE_PIN === "1") {
+    const tags = INLINE_RPCS.map((r) => r._tag as string).filter((t) => PREFIXES.includes(t.split(".")[0]!));
+    writeFileSync(FIXTURE, `${JSON.stringify(snapshot(tags), null, 2)}\n`);
+  }
+  return JSON.parse(readFileSync(FIXTURE, "utf8")) as ReturnType<typeof snapshot>;
+};
+
+test("moved_tags_rules_and_streams_pin", () => {
+  const p = pin();
+  expect(p.tags.length).toBe(20);
+  expect(snapshot(p.tags)).toEqual(p);
+});
+
+test("moved_tags_come_from_the_feature_module", async () => {
+  const modules = await Promise.all(["./rpc/server.ts", "./rpc/auth.ts", "./rpc/diagnostics.ts"].map((m) => import(m).catch(() => ({ RPCS: [] }))));
+  const moved = modules.flatMap((m) => (m.RPCS as ReadonlyArray<{ _tag: string }>).map((r) => r._tag)).sort();
+  expect(moved).toEqual(pin().tags);
+});
