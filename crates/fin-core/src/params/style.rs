@@ -219,6 +219,7 @@ pub(super) const STYLE: &[ParamSpec] = &[
 ];
 
 /// The caption animation presets (schema 7, plan 6D Decision 19), by wire name.
+// An enum an op accepts: the model's contract, not a frozen table (`frozen_v1`, the boundary).
 const ANIMATIONS: &[&str] = &["none", "pop", "karaoke", "fade", "slideUp"];
 
 const fn animation_name(a: CaptionAnimation) -> &'static str {
@@ -257,7 +258,8 @@ fn text_value(s: &str) -> ParamValue {
     ParamValue::Text(s.to_string())
 }
 
-/// A whole number of `path` in `[0, max]` (`PARAM_TYPE` otherwise).
+/// A whole number of `path` in `[0, max]` (`PARAM_TYPE` otherwise). The ceilings callers pass
+/// are structural bounds: the model's contract, not a frozen table (`frozen_v1`, the boundary).
 fn whole(path: &str, v: Option<&ParamValue>, default: f64, max: f64) -> Result<f64, CoreError> {
     let x = number(path, v, default)?;
     if x < 0.0 || x > max || x != x.floor() {

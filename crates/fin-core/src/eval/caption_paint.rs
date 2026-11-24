@@ -67,7 +67,7 @@ pub struct PaintBox {
 }
 
 /// A stored colour as sRGB 0…1; one that does not parse (the style ops refuse those) paints
-/// nothing.
+/// nothing: error handling, not a frozen default (`frozen_v1`, the boundary).
 fn colour(s: &str) -> [f64; 4] {
     parse_colour(s).unwrap_or([0.0; 4])
 }

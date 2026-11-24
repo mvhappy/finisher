@@ -318,22 +318,18 @@ fn registry_defaults_are_the_frozen_values() {
     assert!(n > 20, "{n}");
 }
 
-/// The `style` registry's advertised defaults as the schema shows them, written out: the
-/// wire form is pinned apart from the helpers both the registry and `get_style` use.
+/// The `style` registry's advertised defaults as `fin schema param --scope style` shows them
+/// (each `ParamSpec` serialised as that command does), written out: the wire form is pinned
+/// apart from the helpers both the registry and `get_style` use.
 #[test]
 fn registry_defaults_wire_form() {
-    let got: Vec<(&str, Value)> = params::specs()
+    let got: Vec<(String, Value)> = params::specs()
         .iter()
         .filter(|s| s.scope == Scope::Style)
         .map(|s| {
-            let v = match s.default {
-                DefaultValue::None => Value::Null,
-                DefaultValue::Bool(b) => json!(b),
-                DefaultValue::Number(x) => json!(x),
-                DefaultValue::Vec2(v) => json!(v),
-                DefaultValue::Text(t) => json!(t),
-            };
-            (s.path, v)
+            let v = json!(s);
+            let path = v["path"].as_str().unwrap().to_string();
+            (path, v.get("default").cloned().unwrap_or(Value::Null))
         })
         .collect();
     let want: Vec<(&str, Value)> = vec![
@@ -361,6 +357,7 @@ fn registry_defaults_wire_form() {
         ("maxDuration", Value::Null),
         ("animation", json!("none")),
     ];
+    let want: Vec<(String, Value)> = want.into_iter().map(|(p, v)| (p.into(), v)).collect();
     assert_eq!(got, want);
 }
 

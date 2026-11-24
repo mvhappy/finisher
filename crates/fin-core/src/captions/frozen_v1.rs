@@ -2,8 +2,8 @@
 //!
 //! **Never edit this module.** A record that names `preset:<name>`, a style whose `safeZone`
 //! names a zone, a `style.add` without `from` and a reset of a style path (`style.set` without
-//! a value, the stroke's and box's subfields included) all read these values, on render and on replay, so a committed project means the
-//! same on every release (D5). A change of a built-in is a **catalogue** change
+//! a value, the stroke's and box's subfields included) all read these values, on render and on
+//! replay, so a committed project means the same on every release (D5). A change of a built-in is a **catalogue** change
 //! ([`super::presets`], what builders and `fin style ls` offer, free to change), and a record
 //! reaches a changed built-in only by copying its values into the project (plan
 //! `2026-11-23-arch-vocabularies.md` Task 4).
@@ -14,6 +14,11 @@
 //! The values are the catalogue's as of 2026-11-23, written out literally (sources of the zones:
 //! [`super::presets`]). Animation presets are kinds, not tables: their meaning is code
 //! (`eval/caption_animate.rs`), frozen the same way and pinned by a golden.
+//!
+//! **The boundary.** `frozen_v1` holds the named tables and default values a style draws from.
+//! The set of enum values and the structural bounds an op accepts are the model's contract,
+//! changed only by a schema step (D39). Fallbacks for invalid stored values are error handling,
+//! pinned by their tests and `RENDER_VERSION`.
 
 use std::sync::LazyLock;
 

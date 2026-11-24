@@ -264,8 +264,9 @@ enum Zones {
     Catalogue,
 }
 
-/// [`parse`] of a compiled-in template: its zone names read the frozen table.
-fn parse_compiled(json: &str) -> Result<FormatTemplate, CoreError> {
+/// [`parse`] of a compiled-in template (or a first-party one a job copied): its zone names
+/// read the frozen table.
+pub(crate) fn parse_compiled(json: &str) -> Result<FormatTemplate, CoreError> {
     parse_in(json, Zones::Frozen)
 }
 

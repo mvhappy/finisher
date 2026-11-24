@@ -209,7 +209,8 @@ impl RenderParams {
     /// The checks serde cannot make: the range starts at 0 or later and ends after it starts
     /// (its end past the timeline's is [`RenderRange::of`]'s check, with the snapshot), a
     /// digest, an `out/` file name, a pack id, and the template through `template::parse`'s
-    /// own validation. `JOB_PARAMS_INVALID {field}`.
+    /// own validation (a first-party one's zone against the frozen v1 zones, as compiled in).
+    /// `JOB_PARAMS_INVALID {field}`.
     pub fn check(&self) -> Result<(), CoreError> {
         if self.from.is_negative() {
             return Err(invalid(
@@ -278,7 +279,12 @@ impl RenderParams {
             ));
         }
         let json = serde_json::to_string(&self.template).expect("a template serialises");
-        template::parse(&json).map_err(|e| invalid("template", e.message))?;
+        // A first-party template's zone names the frozen v1 table, a pack's the catalogue.
+        let parsed = match self.pack {
+            None => template::parse_compiled(&json),
+            Some(_) => template::parse(&json),
+        };
+        parsed.map_err(|e| invalid("template", e.message))?;
         Ok(())
     }
 
