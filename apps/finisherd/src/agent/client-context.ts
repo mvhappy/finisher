@@ -72,15 +72,17 @@ export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode)
   const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
   if (!Array.isArray(steers)) return n;
   const back = await Promise.all(
-    steers.map(async (x: { nodeId?: unknown }) => {
-      // A lookup that fails (an unreadable blob) keeps the adapter's entry: one steer never
-      // costs the notice the others.
-      const node = typeof x?.nodeId === "string" ? await stored(n.sessionId, x.nodeId).catch(() => undefined) : undefined;
-      const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
-      if (m?.trigger !== "steer" || m.clientContext === undefined || typeof m.text !== "string") return x;
-      return { ...x, ...saidPayload(said(m.text, m.clientContext)) };
-    }),
+    // Anything that fails for one steer (an unreadable blob, a stored context of the wrong
+    // shape) keeps the adapter's entry: one steer never costs the notice the others.
+    steers.map((x: { nodeId?: unknown }) => restore(x, n.sessionId, stored).catch(() => x)),
   );
   const { steerReturned } = p as { steerReturned: Record<string, unknown> };
   return { ...n, payload: { ...(p as object), steerReturned: { ...steerReturned, steers: back } } };
+}
+
+async function restore(x: { nodeId?: unknown }, sessionId: string, stored: StoredNode): Promise<unknown> {
+  const node = typeof x?.nodeId === "string" ? await stored(sessionId, x.nodeId) : undefined;
+  const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
+  if (m?.trigger !== "steer" || m.clientContext === undefined || typeof m.text !== "string") return x;
+  return { ...x, ...saidPayload(said(m.text, m.clientContext)) };
 }
