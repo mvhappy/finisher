@@ -1066,8 +1066,10 @@ fn transition_set_keeps_a_linked_pack_or_params_transition() {
         json!({ "id": "tr1", "between": ["c3", "c4"], "kind": "crossfade", "duration": "1",
                 "params": { "x": 1.0 } }),
     ] {
+        // The fixture upcast to this schema (a pack kind is new in 9), then the cut's transition.
         let mut snap = snapshot();
-        snap["project"]["schemaVersion"] = json!(9);
+        let project = fin_core::upcast_snapshot(snap["project"].clone()).unwrap();
+        snap["project"] = serde_json::to_value(project).unwrap();
         snap["project"]["timelines"][0]["tracks"][1]["transitions"] = json!([tr1]);
         let args = ["transition", "set", "--between", "c1", "c2", "--dur", "1s"];
         let r = offline(&snap, &args);
