@@ -293,7 +293,7 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         "warnings": st["warnings"].as_array().cloned().unwrap_or_default(),
     });
     summarise(&mut doc);
-    Ok(doc)
+    Ok(crate::seen::saw(backend, &reference, &snap, doc))
 }
 
 /// `fin status` is a summary (review batch L): its project-sized lists keep
@@ -366,7 +366,8 @@ fn respond(base: &Value, resolved: &Value, lines: &[String], elided: &[Value]) -
 /// `details.reason: MIXED_RATES`, fix: name a timeline or use seconds); seconds, clock times
 /// and rationals resolve whatever the rates.
 pub fn view(backend: &dyn Backend, g: &Globals, a: &ViewArgs) -> Result<Value, CoreError> {
-    let snap = backend.snapshot(&target_branch(backend, g)?)?;
+    let reference = target_branch(backend, g)?;
+    let snap = backend.snapshot(&reference)?;
     let p = &snap.project;
     let tls = shown(p, g, a)?;
     let (from, to) = match &a.range {
@@ -435,7 +436,7 @@ pub fn view(backend: &dyn Backend, g: &Globals, a: &ViewArgs) -> Result<Value, C
         b => budget::fit(sections, b, &size),
     };
     let (out, _) = doc(&lines, &elided);
-    Ok(out)
+    Ok(crate::seen::saw(backend, &reference, &snap, out))
 }
 
 /// What a `tail` entry's `next` repeats: the command's own flags.

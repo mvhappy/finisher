@@ -298,6 +298,12 @@ pub fn park(client: Client) {
     state().conn = Some(client);
 }
 
+/// The parked connection, taken for a request after the answer (`seen::delivered`), which
+/// parks it again.
+pub fn take_parked() -> Option<Client> {
+    state().conn.take()
+}
+
 // ---- `cli.command` ----------------------------------------------------------------------------
 
 /// The transaction ids a run's answer names: a `txId` at the top of a success document, or in an
