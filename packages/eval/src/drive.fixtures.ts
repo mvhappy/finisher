@@ -86,9 +86,13 @@ export function makeRoot(tasks: readonly EvalTask[]): { root: string; cache: str
 
 export const loaded = (tasksDir: string, tasks: readonly EvalTask[]): LoadedTask[] => tasks.map((task) => ({ task, dir: join(tasksDir, task.id) }));
 
-/** Sessions the run's server holds (all projects), read-only. */
+/**
+ * Sessions the run's server holds (all projects). Opened read-write though it only reads (#488):
+ * a read-only connection cannot recover the WAL or rebuild its `-shm` that a stopped (or killed)
+ * server left, which Windows answers with "disk I/O error".
+ */
 export function sessionCount(runDir: string): number {
-  const db = new DatabaseSync(join(runDir, "server", "control.db"), { readOnly: true });
+  const db = new DatabaseSync(join(runDir, "server", "control.db"));
   try {
     return (db.prepare("SELECT count(*) AS n FROM sessions").get() as { n: number }).n;
   } finally {
