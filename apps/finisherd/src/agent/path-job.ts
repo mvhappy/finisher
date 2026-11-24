@@ -18,7 +18,7 @@
 import type { CliHomeRule } from "./cli-home-rule.ts";
 import { envOf, type PathEnv } from "./cli-kernel.ts";
 import { inventory } from "./cli-inventory.ts";
-import { bothSpellings, overlapOf } from "./cli-overlap.ts";
+import { bothSpellings, overlapOf } from "./cli-overlap-core.ts";
 import { type CliHomeVerdict, cliHomeVerdict, guardFields, insideAsOpened } from "./cli-paths.ts";
 import type { WorkspaceOf } from "./session-workspace.ts";
 

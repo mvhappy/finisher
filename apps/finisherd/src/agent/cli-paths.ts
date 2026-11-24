@@ -106,7 +106,7 @@ import { envOf, foldFor, hostEnv, kernelPath, kernelWalk, oneCheck, withoutShare
 import { aliasOf, type FileId, foldOf, guards, type Inventory, inventory, scanForAlias, scanForNames } from "./cli-inventory.ts";
 import { rebase, searchCrossing } from "./cli-identity.ts";
 import { byName, credentialComponent } from "./cli-secrets.ts";
-import { overlapOf } from "./cli-overlap.ts";
+import { overlapOf } from "./cli-overlap-core.ts";
 import { pathForPlatform as pathOf } from "./platform-path.ts";
 import type { CliHomeRule } from "./cli-home.ts";
 import { workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";

@@ -323,7 +323,8 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
           ...(guarded ? { guard: guardJob(ruleFor(req.cliHome!, unconfined), req.tool, req.input) } : {}),
           ...(named ? { write: writeJob(written!, req.cliHome?.home, unconfined) } : {}),
         };
-        answer = yield* Effect.promise(() => (d.paths ?? pathWorker()).run(job, d.platform));
+        // An interrupted decision (its turn ended) takes its job out of the queue (`signal`, #576 review).
+        answer = yield* Effect.promise((signal) => (d.paths ?? pathWorker()).run(job, d.platform, signal));
       }
       if (guarded) {
         const verdict = answer.verdict ?? "unresolvable";
