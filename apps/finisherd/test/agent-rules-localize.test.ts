@@ -28,7 +28,7 @@ import { person } from "./support/person.ts";
 const P = "P1";
 const OWNER: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
 type Entry = { id: string; effect: string; command: string; where?: unknown; note?: string };
-type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string };
+type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string; rememberedHash?: string };
 
 describe("localize over a real control.db", () => {
   let dir: string;
@@ -299,6 +299,8 @@ describe("localize over a real control.db", () => {
     expect(r.rulesHash).toBe(hashOf(bytes()));
     expect(siblingRules()).toEqual({ version: 1, rules: [{ id: "rel1", effect: "allow", command: relative.command }] });
     expect(ruleStore.proves({ id: "rel1", effect: "allow", command: relative.command, layer: "project", source: REMEMBERED_FILE, createdAt: 0 }, P)).toBe(true);
+    // Its record now names the remembered file: the same line back in the rules file proves nothing (#678 review).
+    expect(ruleStore.proves({ id: "rel1", effect: "allow", command: relative.command, layer: "project", source: RULES_FILE, createdAt: 0 }, P)).toBe(false);
     expect(decide()).toBe("allow");
     const listed = list().rules;
     expect(listed.find((l) => l.id === "rel1")).toMatchObject({ layer: "project", source: REMEMBERED_FILE, applies: true, remembered: true });
@@ -341,6 +343,19 @@ describe("localize over a real control.db", () => {
     expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [relative, plain] });
     expect(siblingRules().rules).toEqual([{ id: "rel1", effect: "deny", command: "render" }]);
     expect(ruleStore.proves({ id: "rel1", effect: "allow", command: relative.command, layer: "project", source: RULES_FILE, createdAt: 0 }, P)).toBe(true);
+  });
+
+  test("a run binds the remembered file as shown too: changed since the dry run, it is refused (expectedRememberedHash)", () => {
+    write([relative, plain]);
+    recorded(relative);
+    trustNow();
+    const shown = localize(true);
+    expect(shown.rememberedHash).toBe("none");
+    writeFileSync(sibling(), JSON.stringify({ version: 1, rules: [{ id: "rel1", effect: "deny", command: "render" }] }));
+    const run = (h: string) => Effect.runSync(handlers["agent.rules.localize"]({ projectId: P, expectedHash: shown.rulesHash, expectedRememberedHash: h }, {})) as Localized;
+    expect(() => run(shown.rememberedHash!)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "expectedRememberedHash", reason: "changed", rememberedHash: hashOf(readFileSync(sibling())) }) }));
+    expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [relative, plain] });
+    expect(run(hashOf(readFileSync(sibling()))).conflicted?.map((c) => c.id)).toEqual(["rel1"]);
   });
 
   test("a file not trusted as it is relocates nothing: its own allows are reported untrusted", () => {

@@ -415,6 +415,10 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     expect(remove({ id: "r1" })._tag).toBe("Success");
     expect(remove({ id: "r1", projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
     expect(remove({ id: "r1", projectId: 3 })._tag).toBe("Failure");
+    const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: `sha256:${"0".repeat(64)}`, challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedRememberedHash: "abc" })._tag).toBe("Failure");
+    expect(success({ moved: [], untrusted: [], foreign: [], relocated: [], rulesHash: "none", rememberedHash: "none" })._tag).toBe("Success");
   });
   it("a listing names what of finisher.remembered.json is skipped: an entry, or the whole file (#678)", () => {
     const list = Schema.decodeUnknownExit(AgentRulesListSuccess);

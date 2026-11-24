@@ -13,12 +13,16 @@ import { manualClock } from "../src/agent/clock.ts";
 import { commandNaming } from "../src/agent/command-of.ts";
 import { ruleLine } from "../src/agent/console-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
-import { remember } from "../src/agent/remember.ts";
+import { remember, removeRemembered } from "../src/agent/remember.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules, NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
 import { listed } from "../src/agent/rules-rpc.ts";
+import "../src/agent/store.ts";
 import { NO_FILE } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { CONTROL_CHAINS } from "../src/control/migrations.ts";
+import { AGENT_MIGRATIONS } from "../src/control/migrations/agent/index.ts";
+import { DatabaseSync } from "node:sqlite";
 import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
@@ -532,30 +536,81 @@ describe("the remembered file across servers (#678)", () => {
     expect(C.rules.project(P).remembered).toMatchObject({ applies: false });
   });
 
-  test("a legacy remembered allow taken out of finisher.rules.json loses its record at the next decision: copied into the remembered file, it lifts nothing", () => {
+  test("a record names its file: a legacy allow's proves nothing in the remembered file, a remembered one's nothing in the rules file", () => {
+    const A = serverAt("A");
+    A.ask("export");
+    A.ask("checkpoint");
+    const legacy = { id: "01LEGACY0000000000000000000", effect: "allow", command: "export" };
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));
+    A.ruleStore.remembered({ ruleId: legacy.id, layer: "project", projectId: P, effect: "allow", command: "export", approvalId: "01APPROVAL", createdAt: 1 });
+    A.trustNow();
+    expect(A.decide("export")).toBe("allow");
+    // Copied into the remembered file (and out of the rules file): it lifts nothing there.
+    writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [legacy] }));
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [] }));
+    A.trustNow();
+    expect(A.decide("export")).toBe("ask");
+    // A remembered allow copied into the trusted rules file lifts nothing there either.
+    const rule = A.remember("checkpoint", "allow");
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [{ id: rule.id, effect: "allow", command: "checkpoint" }] }));
+    writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [] }));
+    A.trustNow();
+    expect(A.decide("checkpoint")).toBe("ask");
+  });
+
+  test("a hand revocation of a remembered allow sticks at this server's next read, whatever the rules file holds", () => {
+    const A = serverAt("A");
+    A.ask("checkpoint");
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [] }));
+    A.trustNow();
+    const rule = A.remember("checkpoint", "allow");
+    const line = { id: rule.id, effect: "allow", command: "checkpoint" };
+    const bytes = readFileSync(rememberedFile());
+    // (b) A rules file that is not JSON does not stop the revocation.
+    writeFileSync(rulesFile(), "{ not json");
+    writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [] }));
+    expect(A.decide("checkpoint")).toBe("ask");
+    writeFileSync(rememberedFile(), bytes);
+    expect(A.decide("checkpoint")).toBe("ask");
+    // (c) Nor does a copy of the line in the rules file (changed, so ignored).
+    const B = serverAt("B");
+    B.ask("checkpoint");
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [] }));
+    B.trustNow();
+    const r2 = B.remember("checkpoint", "allow");
+    const bytes2 = readFileSync(rememberedFile());
+    writeFileSync(rulesFile(), JSON.stringify({ rules: [{ id: r2.id, effect: "allow", command: "checkpoint" }] }));
+    expect(B.rules.project(P).status).toBe("changed");
+    expect(B.decide("checkpoint")).toBe("allow");
+    writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [] }));
+    expect(B.decide("checkpoint")).toBe("ask");
+    writeFileSync(rememberedFile(), bytes2);
+    expect(B.decide("checkpoint")).toBe("ask");
+    expect(line.id).toBe(rule.id);
+  });
+
+  test("removing a rules-file allow by id through the remembered file is refused and changes nothing; a newer remembered file too", () => {
     const A = serverAt("A");
     A.ask("export");
     const legacy = { id: "01LEGACY0000000000000000000", effect: "allow", command: "export" };
     writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));
     A.ruleStore.remembered({ ruleId: legacy.id, layer: "project", projectId: P, effect: "allow", command: "export", approvalId: "01APPROVAL", createdAt: 1 });
     A.trustNow();
+    const deps = { dirOf: () => proj, ruleStore: A.ruleStore };
+    expect(() => removeRemembered(deps, P, legacy.id)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "inRulesFile" }) }));
     expect(A.decide("export")).toBe("allow");
-    writeFileSync(rulesFile(), JSON.stringify({ rules: [] }));
-    expect(A.decide("export")).toBe("ask");
-    writeFileSync(rememberedFile(), JSON.stringify({ version: 1, rules: [legacy] }));
-    expect(A.decide("export")).toBe("ask");
-    // A rules file that cannot be read drops no record (its legacy entries cannot be seen).
-    rmSync(rememberedFile());
-    const B = serverAt("B");
-    B.ask("export");
-    writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));
-    B.ruleStore.remembered({ ruleId: legacy.id, layer: "project", projectId: P, effect: "allow", command: "export", approvalId: "01APPROVAL", createdAt: 1 });
-    B.trustNow();
-    writeFileSync(rulesFile(), "{ not json");
-    expect(B.decide("export")).toBe("ask");
-    writeFileSync(rulesFile(), JSON.stringify({ rules: [legacy] }));
-    B.trustNow();
-    expect(B.decide("export")).toBe("allow");
+    // A remembered allow, with the file a newer server's: refused, its record kept.
+    A.ask("checkpoint");
+    const rule = A.remember("checkpoint", "allow");
+    const bytes = readFileSync(rememberedFile());
+    writeFileSync(rememberedFile(), JSON.stringify({ version: 2, rules: [] }));
+    expect(() => removeRemembered(deps, P, rule.id)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "unknownVersion" }) }));
+    writeFileSync(rememberedFile(), bytes);
+    expect(A.decide("checkpoint")).toBe("allow");
+    // Unknown anywhere: nothing removed, nothing forgotten.
+    expect(removeRemembered(deps, P, "01NOPE")).toBe(false);
+    expect(removeRemembered(deps, P, rule.id)).toBe(true);
+    expect(A.decide("checkpoint")).toBe("ask");
   });
 
   test("a hand-written allow in the remembered file lifts nothing; a legacy remembered allow in finisher.rules.json still lifts", () => {
@@ -580,5 +635,22 @@ describe("the remembered file across servers (#678)", () => {
     A.trustNow();
     writeFileSync(rememberedFile(), bytes);
     expect(A.decide("checkpoint")).toBe("allow");
+  });
+});
+
+describe("agent migration 0017 (#678 review)", () => {
+  test("agent_remembered gains the file a project record belongs to; rows before it are the rules file's", () => {
+    const db = new DatabaseSync(":memory:");
+    for (const m of AGENT_MIGRATIONS.filter((m) => m.n < 17)) m.up(db);
+    const insert = (ruleId: string) => db.prepare("INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt) VALUES (?, 'project', 'P', NULL, 'allow', 'checkpoint', 'A', 1)").run(ruleId);
+    insert("old");
+    AGENT_MIGRATIONS.find((m) => m.n === 17)!.up(db);
+    insert("new");
+    expect(db.prepare("SELECT ruleId, file FROM agent_remembered ORDER BY ruleId").all()).toEqual([
+      { ruleId: "new", file: "rules" },
+      { ruleId: "old", file: "rules" },
+    ]);
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 17, minReaderVersion: 15 });
+    db.close();
   });
 });
