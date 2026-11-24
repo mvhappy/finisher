@@ -11,6 +11,8 @@ import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
+import { foldFor, ruleFoldFor } from "../src/agent/cli-kernel.ts";
+import { relativeName } from "../src/agent/builtin/workspace-names.ts";
 import { manualClock } from "../src/agent/clock.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";
 import { exactlyRememberable, remember } from "../src/agent/remember.ts";
@@ -350,11 +352,45 @@ describe("AGENT-5: case, where the file system folds it", () => {
     }
   });
 
-  test("Linux: case is a different file", async () => {
+  test("Linux: deny and ask rules fold case whatever the volume, an over-match only (#589 gap 2)", async () => {
     // Over Linux's file system whatever the host's (a case-insensitive APFS folds `DIR` into `dir`, #261).
-    const env = virtualFs("linux", { "/data/dir/x.txt": "file", "/data/DIR/x.txt": "file", "/p/workspace/S1/n.txt": "file" });
-    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/DIR/x.txt" }, { platform: env, dirOf: "/p" })).toBe("allow");
-    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/dir/x.txt" }, { platform: env, dirOf: "/p" })).toBe("deny");
+    const env = virtualFs("linux", { "/data/dir/x.txt": "file", "/data/DIR/x.txt": "file", "/p/workspace/S1/A.KEY": "file", "/p/workspace/S1/a.key": "file", "/p/workspace/S1/n.txt": "file" });
+    const o = { platform: env, dirOf: "/p" } as const;
+    // Two files on a case-sensitive volume: the rule meets both (on a casefold mount they are one).
+    for (const file_path of ["/data/dir/x.txt", "/data/DIR/x.txt"]) expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path }, o), file_path).toBe("deny");
+    for (const file_path of ["a.key", "A.KEY", "/p/workspace/S1/A.KEY"]) expect(await decide([rule("keys", "deny", "tool:Read(*.key)")], "Read", { file_path }, o), file_path).toBe("deny");
+    expect(await decide([rule("KEYS", "deny", "tool:Write(*.KEY)")], "Write", { file_path: "a.key", content: "x" }, o)).toBe("deny");
+    // A search rooted inside a folder spelled in another case meets it too.
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Grep", { pattern: "x", path: "/data/DIR" }, o)).toBe("deny");
+    expect(await decide([rule("dir", "ask", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/DIR/x.txt" }, o)).toEqual({ ask: "dir" });
+    // Elsewhere stays allowed.
+    expect(await decide([rule("keys", "deny", "tool:Read(*.key)")], "Read", { file_path: "n.txt" }, o)).toBe("allow");
+  });
+
+  test("Linux: an allow stays exact, a remembered one lifts its own spelling only; the card names the file as resolved (#589 gap 2)", async () => {
+    const env = virtualFs("linux", { "/p/workspace/S1/a.txt": "file", "/p/workspace/S1/A.TXT": "file" });
+    const ASK = [rule("txt", "ask", "tool:Read(*.txt)")];
+    const withLifts = (remembered: readonly string[]): RuleSource => {
+      const allows = remembered.map((command, i): Rule => ({ id: `rem${i}`, effect: "allow", command, layer: "local", source: "approval:A", createdAt: 0 }));
+      return { layers: () => ({ rules: [...ASK, ...allows], projects: new Map(), lifts: { remembered: new Map(allows.map((a) => [a, { projectId: "P1" }])), projectIds: ["P1"] } }) };
+    };
+    const explain = (rules: RuleSource, file_path: string) => Effect.runPromise(providerPermissions({ rules, dirOf: () => "/p", home: "/home/u", platform: env }).explain(session(), { tool: "Read", input: { file_path } }));
+    // The ask meets the other case, and its card keeps the file's own spelling (never folded).
+    expect(await explain(withLifts([]), "A.TXT")).toMatchObject({ decision: "ask", rule: "txt", command: "tool:Read(/p/workspace/S1/A.TXT)" });
+    expect(await explain(withLifts(["tool:Read(/p/workspace/S1/a.txt)"]), "a.txt")).toMatchObject({ decision: "allow" });
+    // The remembered allow of `a.txt` lifts nothing of `A.TXT` (another file on Linux).
+    expect(await explain(withLifts(["tool:Read(/p/workspace/S1/a.txt)"]), "A.TXT")).toMatchObject({ decision: "ask", rule: "txt", command: "tool:Read(/p/workspace/S1/A.TXT)" });
+    // A plain allow rule is no path rule: it never folds either, and lifts no ask.
+    const plain: RuleSource = { layers: () => ({ rules: [...ASK, rule("ok", "allow", "tool:Read(/p/workspace/S1/a.txt)")], projects: new Map() }) };
+    expect(await explain(plain, "A.TXT")).toMatchObject({ decision: "ask", rule: "txt" });
+  });
+
+  test("Linux: workspace naming keeps case (the rules' fold is theirs alone)", () => {
+    expect(relativeName("tool:workspace_read(/P/WORKSPACE/S1/a.txt)", "/p/workspace/S1", "/p/workspace/S1", "linux")).toBeUndefined();
+    expect(relativeName("tool:workspace_read(/p/workspace/S1/A.txt)", "/p/workspace/S1", "/p/workspace/S1", "linux")).toEqual({ command: "tool:workspace_read(./A.txt)", workspace: "real" });
+    expect(foldFor("linux")("A.KEY")).toBe("A.KEY");
+    expect(ruleFoldFor("linux")("A.KEY")).toBe("a.key");
+    expect(ruleFoldFor("darwin")("/System/Volumes/Data/Users/A")).toBe(foldFor("darwin")("/System/Volumes/Data/Users/A"));
   });
 });
 

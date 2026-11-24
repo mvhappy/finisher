@@ -15,8 +15,11 @@
 //   (`~`/`~/` against the home, a relative one against the workspace and its configured
 //   spelling, `.`/`..`/`//` collapsed) and taken both as written and with its links resolved (the
 //   configured spelling's folder never is). What follows the first `*` stays text.
-// - **Case:** on a case-insensitive file system (macOS, Windows) both sides fold as the CLI-home
-//   guard folds them (`foldFor`: lower case; macOS also NFC); on Linux case is significant.
+// - **Case:** both sides fold (`ruleFoldFor`): on macOS and Windows as the CLI-home guard folds
+//   them (`foldFor`: lower case; macOS also NFC), on Linux to lower case whatever the volume
+//   (owner, 2026-11-24, #589), so a deny or ask meets a case-insensitive mount's other spellings
+//   and only ever matches more (`*.key` meets `A.KEY`). Lower-casing is not full Unicode case
+//   folding. Allows, remembered ones included, stay exact (`RuleSet`).
 // - **Families:** a path rule naming a read tool holds for every read tool (Read, Glob, Grep, LS,
 //   `workspace_read|list`), one naming a write tool for every write tool (`WRITE_TOOLS`), as the
 //   shell's two names are one shell (7D Decision 21). A read rule is not a write rule.
@@ -81,7 +84,7 @@
 // `cli-paths.ts` describe.
 import type { Rule, Session } from "@finisher/contracts";
 import { cliResolve, globRoot, globRootText, guarded, patchPaths, refusedUnread, type Spelled, spell } from "./cli-paths.ts";
-import { envOf, foldFor, type PathEnv } from "./cli-kernel.ts";
+import { envOf, type PathEnv, ruleFoldFor } from "./cli-kernel.ts";
 import { globMatch } from "./glob.ts";
 import { answered, kernelPathAsync } from "./path-probe.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
@@ -512,7 +515,8 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   const applicable = set.rules.filter((r) => r.effect !== "allow" && isPathRule(r.command, tool, ctx.writeTools) && holds(r.where, s, NOTHING_RESOLVED));
   if (applicable.length === 0) return undefined;
   const env = envOf(ctx.platform);
-  const fold = foldFor(env.platform);
+  // Deny and ask rules only (`applicable`): folded on every OS (module docs, "Case").
+  const fold = ruleFoldFor(env.platform);
   const { spelled, cwd, resolved } = await paths.spelling();
   // The workspace as given, normalised lexically (never resolved): a search spelled through it is inside it too.
   const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(givenOf(ctx.workspace), cwd, ctx.home ?? "", env) ?? undefined);
