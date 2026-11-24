@@ -13,7 +13,7 @@ import { BuiltinAdapter, type BuiltinDeps, LOOP_LIMITS, uniqueIds } from "../src
 import { fixedGateway } from "../src/secrets/gateway.ts";
 import { boundOutput, historyFromNodes, INTERRUPTED_RESULT } from "../src/agent/builtin/loop-history.ts";
 import { SYNTHETIC_RESULT } from "../src/agent/store-rows.ts";
-import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
+import { contextOf, neutralOf, readToolCall } from "../src/agent/tool-call.ts";
 import { HOOK_CONTEXT_NOTE } from "../src/agent/hook-context.ts";
 import { type ModelClient, type ModelResult, type ModelStreamEvent, openrouterClient } from "../src/agent/builtin/compat.ts";
 import { FinIndex } from "../src/agent/builtin/fin-tool.ts";
@@ -408,6 +408,26 @@ describe("built-in loop", () => {
       { id: "c0", name: "fin", arguments: '{"argv":["view"]}' },
       { id: "c1", name: "fin", arguments: '{"argv":["text","set","g1","--text","é \u2028 \\"q\\""],"stdin":"a\\nb"}' },
       { id: "c2", name: "workspace_read", arguments: '{"path":"x.txt"}' },
+    ]);
+  });
+
+  test("history_over_odd_v1_tool_calls_is_the_same_request (#322 review): no tool name, a long one", () => {
+    let seq = 0;
+    const n = (kind: Node["kind"], payload: unknown, providerId?: string): Node => ({ id: `n${++seq}`, runId: "R", sessionId: "S", seq, kind, payload, createdAt: 0, ...(providerId === undefined ? {} : { providerId }) });
+    const long = "t".repeat(300);
+    const stored = [
+      n("userMessage", { text: "go", trigger: "prompt" }),
+      n("toolCall", { input: { argv: ["undo"] } }, "c0"),
+      n("toolCall", { tool: long, input: { a: 1 } }, "c1"),
+    ];
+    const v1 = historyFromNodes(stored, LOOP_LIMITS);
+    // What `allNodes` hands the loop: each call read as v2.
+    const read = historyFromNodes(stored.map((x) => (x.kind === "toolCall" ? { ...x, payload: readToolCall(x, undefined, contextOf("builtin")) } : x)), LOOP_LIMITS);
+    expect(JSON.stringify(read)).toBe(JSON.stringify(v1));
+    // Pinned before the change.
+    expect((v1[1] as unknown as { toolCalls: unknown[] }).toolCalls).toEqual([
+      { id: "c0", name: "fin", arguments: '{"argv":["undo"]}' },
+      { id: "c1", name: long, arguments: '{"a":1}' },
     ]);
   });
 

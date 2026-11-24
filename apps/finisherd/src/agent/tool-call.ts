@@ -119,8 +119,8 @@ function commandOf(argv: readonly string[], ctx: ToolCallContext, upcast: boolea
 /** `c` with its parse, in the contract's key order. */
 const withArgs = ({ id, name, argv, ...rest }: ToolCommand, args: Read["args"]): ToolCommand => ({ id, name, argv, ...(args === undefined ? {} : { args }), ...rest });
 
-function derive(tool: string, input: unknown, ctx: ToolCallContext, upcast: boolean): ToolCallPayload {
-  const kind: KnownToolKind = ctx.kinds[tool] ?? (tool.startsWith("mcp__") || tool.startsWith("mcp:") ? "mcp" : "other");
+function derive(tool: string, input: unknown, ctx: ToolCallContext, upcast: boolean, fin = false): ToolCallPayload {
+  const kind: KnownToolKind = fin ? "fin" : (ctx.kinds[tool] ?? (tool.startsWith("mcp__") || tool.startsWith("mcp:") ? "mcp" : "other"));
   let argvs: ReadonlyArray<readonly string[]> = [];
   let opaque = false;
   if (kind === "fin") {
@@ -153,7 +153,8 @@ function derive(tool: string, input: unknown, ctx: ToolCallContext, upcast: bool
     commands,
     ...(opaque ? { opaque: true as const } : {}),
     ...(more > 0 ? { more } : {}),
-    raw: { tool: tool.slice(0, TOOL_NAME_MAX), ...(input === undefined ? {} : { input }) },
+    // A write cuts the name by code points; a v1 read keeps the stored name whole.
+    raw: { tool: upcast ? tool : Array.from(tool).slice(0, TOOL_NAME_MAX).join(""), ...(input === undefined ? {} : { input }) },
   };
 }
 
@@ -171,41 +172,74 @@ export function readToolCall(node: Pick<Node, "payload" | "blobRef">, blob: unkn
   if (isV2(p)) return node.blobRef === undefined || blob === undefined ? p : { ...p, raw: { ...p.raw, input: blob } };
   const v1 = p === undefined ? blob : p;
   if (isV2(v1)) return v1;
-  const tool = isObject(v1) && typeof v1.tool === "string" ? v1.tool : "";
-  return derive(tool, isObject(v1) ? v1.input : undefined, ctx, true);
+  // A v1 call with no tool name was rebuilt as `fin` (the old builder's default): it reads as one.
+  const named = isObject(v1) && typeof v1.tool === "string";
+  return derive(named ? (v1.tool as string) : "fin", isObject(v1) ? v1.input : undefined, ctx, true, !named);
 }
 
-/** Where a store reads `fin`'s index for the parse (`wiring.ts` sets the server's `fin`); none: names only. */
-export class ToolCallSource {
-  readonly #index: (() => Promise<CommandIndex | undefined>) | undefined;
-  readonly #finPath: string | undefined;
+/** How long a failed index load is remembered before the next try. */
+export const INDEX_RETRY_MS = 60_000;
 
-  constructor(index?: () => Promise<CommandIndex | undefined>, finPath?: string) {
-    this.#index = index;
+/**
+ * Where a store reads `fin`'s index for the parse (`wiring.ts` sets the server's `fin`). Nothing
+ * waits on it: until the index has loaded (and while a failed load is remembered, 60 s), commands
+ * are named from the registry without their parse, so a slow or hanging `fin` never holds a
+ * session's queue or a watch.
+ */
+export class ToolCallSource {
+  readonly #load: (() => Promise<CommandIndex | undefined>) | undefined;
+  readonly #finPath: string | undefined;
+  readonly #now: () => number;
+  #index: CommandIndex | undefined;
+  #loading: Promise<void> | undefined;
+  #failedAt: number | undefined;
+
+  constructor(load?: () => Promise<CommandIndex | undefined>, finPath?: string, now: () => number = Date.now) {
+    this.#load = load;
     this.#finPath = finPath;
+    this.#now = now;
   }
 
-  async context(harness: string): Promise<ToolCallContext> {
-    return contextOf(harness, { index: await this.#index?.(), finPath: this.#finPath });
+  /** Starts loading the index unless it is loaded, loading, or failed less than `INDEX_RETRY_MS` ago. */
+  warm(): void {
+    if (this.#load === undefined || this.#index !== undefined || this.#loading !== undefined) return;
+    if (this.#failedAt !== undefined && this.#now() - this.#failedAt < INDEX_RETRY_MS) return;
+    const fail = () => void (this.#failedAt = this.#now());
+    const load = this.#load;
+    this.#loading = (async () => load())()
+      .then((i) => (i === undefined ? fail() : void (this.#index = i)), fail)
+      .finally(() => (this.#loading = undefined));
+  }
+
+  /** The load in flight, if any (tests). */
+  async ready(): Promise<void> {
+    await this.#loading;
+  }
+
+  context(harness: string): ToolCallContext {
+    this.warm();
+    return contextOf(harness, { index: this.#index, finPath: this.#finPath });
   }
 
   /** The v2 payload of a call announced in a session of `harness` (the runtime's `toolStarted`). */
-  async neutral(harness: string, tool: string, input: unknown): Promise<ToolCallPayload> {
-    return neutralOf(tool, input, await this.context(harness));
+  neutral(harness: string, tool: string, input: unknown): ToolCallPayload {
+    return neutralOf(tool, input, this.context(harness));
   }
 
-  /** `readToolCall`, reading the index only for an upcast. */
-  async read(node: Pick<Node, "payload" | "blobRef">, blob: unknown, harness: () => string): Promise<ToolCallPayload> {
+  /** `readToolCall` with this source's context for an upcast. */
+  read(node: Pick<Node, "payload" | "blobRef">, blob: unknown, harness: () => string): ToolCallPayload {
     const stored = node.payload === undefined ? blob : node.payload;
-    return readToolCall(node, blob, isV2(stored) ? contextOf("") : await this.context(harness()));
+    return readToolCall(node, blob, isV2(stored) ? contextOf("") : this.context(harness()));
   }
 }
 
 /** A provider's form of a stored payload, v1 or v2 (`raw`), for a reader that rebuilds or shows it. */
 export function rawOf(payload: unknown): { readonly tool: string; readonly input?: unknown } | undefined {
   if (isV2(payload)) return payload.raw;
-  if (!isObject(payload) || typeof payload.tool !== "string") return undefined;
-  return payload.input === undefined ? { tool: payload.tool } : { tool: payload.tool, input: payload.input };
+  if (!isObject(payload)) return undefined;
+  // A v1 call with no tool name is `fin`, as the old builder sent it (`readToolCall` reads it so too).
+  const tool = typeof payload.tool === "string" ? payload.tool : "fin";
+  return payload.input === undefined ? { tool } : { tool, input: payload.input };
 }
 
 /** How a node's payload is stored (module docs): inline JSON, a blob, or both for a large v2 `toolCall`. */

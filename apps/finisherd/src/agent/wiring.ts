@@ -279,8 +279,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     }
     const secrets = openSecrets(serverData, log, d.secretBox);
     const finPath = resolveFinPath(settings);
-    // `toolCall` nodes name their commands with this `fin`'s parse (#322); a missing `fin` gives names only.
-    core.store.toolCalls = new ToolCallSource(() => finIndex(finPath).catch(() => undefined), finPath);
+    // `toolCall` nodes name their commands with this `fin`'s parse once it has loaded (#322; never waited on).
+    core.store.toolCalls = new ToolCallSource(() => finIndex(finPath), finPath);
+    core.store.toolCalls.warm();
     // Every CLI harness's process goes through its session sandbox (plan 7C Task 11); what the
     // launcher observes is audited (`sandbox.violation`, spec §8.8: no path, the root kind).
     const realData = realpathSync(serverData);

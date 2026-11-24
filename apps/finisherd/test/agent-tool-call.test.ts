@@ -17,7 +17,7 @@ import { TOOL_KINDS as CODEX_KINDS } from "../src/agent/codex/map.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { KNOWN_TOOLS } from "../src/agent/roles.ts";
 import { AgentStore } from "../src/agent/store.ts";
-import { clientItem, contextOf, neutralOf, readToolCall } from "../src/agent/tool-call.ts";
+import { clientItem, contextOf, neutralOf, readToolCall, ToolCallSource } from "../src/agent/tool-call.ts";
 import { allNodes } from "../src/agent/wiring.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { AGENT_MIGRATIONS } from "../src/control/migrations/agent/index.ts";
@@ -116,6 +116,17 @@ describe("readToolCall: the read upcast", () => {
     expect(readToolCall(nodeOf({ ...p, raw: tool }, { blobRef: "ab".repeat(32) }), input, builtin)).toEqual(p);
   });
 
+  test("v1 edge cases read as the old builder sent them (#322 review); v2 writes cut the name by code points", () => {
+    // No tool name, or not a string: the old rebuild sent `fin`.
+    for (const payload of [{ input: { argv: ["undo"] } }, { tool: 7, input: { argv: ["undo"] } }]) {
+      expect(readToolCall(nodeOf(payload), undefined, claude)).toMatchObject({ kind: "fin", commands: [{ id: "undo" }], raw: { tool: "fin", input: { argv: ["undo"] } } });
+    }
+    // A stored name is kept whole on read; the cap is for writes.
+    const long = "t".repeat(300);
+    expect(readToolCall(nodeOf({ tool: long, input: {} }), undefined, claude).raw.tool).toBe(long);
+    expect(neutralOf("😀".repeat(200), {}, claude).raw.tool).toBe("😀".repeat(128));
+  });
+
   test("the D54 handoff: an old name reads with the resolver's id; a stored v2 id stands", () => {
     const registry: Registry = {
       version: 1,
@@ -129,6 +140,48 @@ describe("readToolCall: the read upcast", () => {
     const stored = neutralOf("fin", { argv: ["clip", "insert", "a1"] }, contextOf("builtin"));
     expect(stored.commands[0]!.id).toBe("clip.insert");
     expect(readToolCall(nodeOf(stored), undefined, later)).toEqual(stored);
+  });
+});
+
+describe("ToolCallSource: fin's index never holds a call (#322 review)", () => {
+  test("a fin whose index never loads: calls are named from the registry at once, without the parse", async () => {
+    let loads = 0;
+    const source = new ToolCallSource(() => (loads++, new Promise<never>(() => {})));
+    source.warm();
+    const p = source.neutral("builtin", "fin", { argv: ["clip", "insert", "a1"] });
+    expect(p.commands).toEqual([{ id: "clip.insert", name: "clip.insert", argv: ["clip", "insert", "a1"] }]);
+    expect(source.read({ payload: { tool: "fin", input: { argv: ["undo"] } } }, undefined, () => "builtin").commands).toMatchObject([{ id: "undo" }]);
+    expect(loads).toBe(1); // one load in flight, never a second
+  });
+
+  test("the parse is used once the index has loaded", async () => {
+    const source = new ToolCallSource(async () => INDEX);
+    expect(source.neutral("builtin", "fin", { argv: ["undo"] }).commands[0]).not.toHaveProperty("args");
+    await source.ready();
+    expect(source.neutral("builtin", "fin", { argv: ["undo"] }).commands[0]).toMatchObject({ args: { args: [], flags: {} } });
+  });
+
+  test("a failed load is not retried for 60 s", async () => {
+    let now = 1_000_000;
+    let loads = 0;
+    const source = new ToolCallSource(() => (loads++, Promise.reject(new Error("no fin"))), undefined, () => now);
+    source.warm();
+    await source.ready();
+    for (let i = 0; i < 5; i++) source.neutral("builtin", "fin", { argv: ["undo"] });
+    expect(loads).toBe(1);
+    now += 59_999;
+    source.warm();
+    expect(loads).toBe(1);
+    now += 2;
+    source.warm();
+    expect(loads).toBe(2);
+    await source.ready();
+    // A load that answers nothing counts as a failure too.
+    const none = new ToolCallSource(async () => undefined, undefined, () => now);
+    none.warm();
+    await none.ready();
+    none.warm();
+    expect(none.context("builtin")).not.toHaveProperty("index");
   });
 });
 
@@ -188,6 +241,9 @@ describe("one hydration path", () => {
     expect(await store.toolCall(v2Inline)).toEqual(neutralOf("fin", small, ctx));
     expect(await store.toolCall(v2Split)).toEqual(neutralOf("fin", big, ctx));
     await expect(store.payload(v2Split)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    // A fin whose index never loads does not hold the read (#322 review).
+    store.toolCalls = new ToolCallSource(() => new Promise<never>(() => {}));
+    expect(await store.toolCall(v1Inline)).toEqual(neutralOf("fin", small, ctx));
     expect((await store.stored(s.id, v2Split.id))?.payload).toEqual(neutralOf("fin", big, ctx));
   });
 
@@ -300,7 +356,12 @@ describe("agent migration 0015", () => {
     const node = db.prepare("INSERT INTO nodes (id, runId, sessionId, seq, kind, callId, payload, blobRef, createdAt, rolledBack) VALUES (?, 'r', 's', ?, ?, ?, ?, ?, 0, ?)");
     node.run("n1", 1, "toolCall", "c1", '{"tool":"fin"}', null, 1);
     node.run("n2", 2, "toolResult", "c1", null, "ab", 0);
+    const indexes = () => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nodes' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
+    const before = indexes();
+    expect(before.map((i) => (i as { name: string }).name)).toEqual(["nodes_blob", "nodes_call", "nodes_run", "nodes_session"]);
     AGENT_MIGRATIONS.find((m) => m.n === 15)!.up(db);
+    // The same indexes, defined the same way.
+    expect(indexes()).toEqual(before);
     expect(db.prepare("SELECT id, kind, payload, blobRef, rolledBack FROM nodes ORDER BY seq").all()).toEqual([
       { id: "n1", kind: "toolCall", payload: '{"tool":"fin"}', blobRef: null, rolledBack: 1 },
       { id: "n2", kind: "toolResult", payload: null, blobRef: "ab", rolledBack: 0 },
@@ -309,9 +370,6 @@ describe("agent migration 0015", () => {
     expect(() => node.run("n4", 4, "notice", null, "{}", "ef", 0)).toThrow(/CHECK/);
     expect(() => node.run("n5", 5, "toolCall", "c3", null, null, 0)).toThrow(/CHECK/);
     expect(() => node.run("n6", 6, "toolCall", "c1", "{}", null, 0)).toThrow(/UNIQUE/);
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nodes' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()).toEqual(
-      ["nodes_blob", "nodes_call", "nodes_run", "nodes_session"].map((name) => ({ name })),
-    );
     db.close();
   });
 });
