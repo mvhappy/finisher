@@ -84,7 +84,7 @@ fn transition_layers_and_progress() {
     let state = |progress, role| {
         Some((
             "tr1".to_string(),
-            TransitionKind::Crossfade,
+            fin_core::TransitionKindName::from(TransitionKind::Crossfade),
             Curve::EqualPower,
             progress,
             role,
@@ -114,6 +114,56 @@ fn transition_layers_and_progress() {
         ]
     );
     assert_eq!(at("9/2"), [("c2".into(), r("1/2"), r("41/2"), None)]);
+}
+
+/// Arch D47 (#314): a pack transition's state carries its kind name and parameters; a
+/// built-in's has no `params` key, so every existing plan keeps its bytes.
+#[test]
+fn pack_transition_state_carries_kind_and_params() {
+    let mut t1 = track(
+        "t1",
+        TrackKind::Video,
+        vec![
+            clip("c1", secs(0), secs(5), secs(4)),
+            clip("c2", secs(4), secs(20), secs(4)),
+        ],
+    );
+    let mut tr = crossfade("tr1", "c1", "c2", secs(1), Curve::Linear);
+    let built_in = serde_json::to_value(
+        &frame(
+            &project_with(vec![timeline(
+                "tl1",
+                vec![{
+                    let mut t = t1.clone();
+                    t.transitions.push(tr.clone());
+                    t
+                }],
+            )]),
+            "4",
+        )[0],
+    )
+    .unwrap();
+    assert!(built_in["transition"].get("params").is_none(), "{built_in}");
+    tr.kind = serde_json::from_value(serde_json::json!("@acme/fx:wipe")).unwrap();
+    tr.params.insert("angle".into(), ParamValue::Number(45.0));
+    t1.transitions.push(tr);
+    let p = project_with(vec![timeline("tl1", vec![t1])]);
+    let layers = frame(&p, "4");
+    assert_eq!(layers.len(), 2);
+    for (l, role) in layers.iter().zip([Role::Out, Role::In]) {
+        let s = l.transition.as_ref().unwrap();
+        assert_eq!(
+            (s.kind.as_str(), s.role, s.progress),
+            ("@acme/fx:wipe", role, 0.5)
+        );
+        assert_eq!(s.params.get("angle"), Some(&ParamValue::Number(45.0)));
+    }
+    let v = serde_json::to_value(&layers[0]).unwrap();
+    assert_eq!(v["transition"]["kind"], "@acme/fx:wipe");
+    assert_eq!(
+        v["transition"]["params"],
+        serde_json::json!({ "angle": 45.0 })
+    );
 }
 
 #[test]

@@ -959,8 +959,8 @@ fn mode_schemas_list_their_values() {
     }
 }
 
-/// Review #49 follow-up: a track's and a transition's kinds and a transition's curve are closed
-/// too.
+/// Review #49 follow-up: a track's kind and a transition's curve are closed too. A transition's
+/// kind is a kind name since schema 9 (arch D47): the built-ins or a pack's qualified kind.
 #[test]
 fn kind_and_curve_schemas_list_their_values() {
     let prop = |name: &str, p: &str| run(&["schema", name]).json["properties"][p].clone();
@@ -968,9 +968,16 @@ fn kind_and_curve_schemas_list_their_values() {
         prop("track.add", "kind")["enum"],
         json!(["video", "audio", "caption"])
     );
+    let schema = run(&["schema", "transition.set"]).json;
     assert_eq!(
-        prop("transition.set", "kind")["enum"],
-        json!(["dissolve", "crossfade", null])
+        schema["properties"]["kind"]["anyOf"],
+        json!([{ "$ref": "#/$defs/TransitionKindName" }, { "type": "null" }])
+    );
+    let name = &schema["$defs"]["TransitionKindName"];
+    assert_eq!(name["type"], "string");
+    assert!(
+        name["pattern"].as_str().is_some_and(|p| p.contains(':')),
+        "{name}"
     );
     assert_eq!(
         prop("transition.set", "curve")["enum"],
@@ -1008,4 +1015,112 @@ fn kind_and_curve_schemas_list_their_values() {
         "USAGE",
         "",
     );
+    // A kind outside the grammar is a usage error; a pack's parses, and the op refuses it until
+    // 8H pins packs.
+    refused(
+        &[
+            "transition",
+            "set",
+            "--between",
+            "c1",
+            "c2",
+            "--dur",
+            "1s",
+            "--kind",
+            "Wipe!",
+        ],
+        2,
+        "USAGE",
+        "",
+    );
+    let e = refused(
+        &[
+            "transition",
+            "set",
+            "--between",
+            "c1",
+            "c2",
+            "--dur",
+            "1s",
+            "--kind",
+            "@acme/fx:wipe",
+            "--set",
+            "angle=45",
+        ],
+        3,
+        "INVALID_OP",
+        "dissolve",
+    );
+    assert_eq!(e["details"]["reason"], "notYet", "{e}");
+    assert_eq!(e["details"]["kind"], "@acme/fx:wipe", "{e}");
+}
+
+/// Arch D47 review: `transition set` with linked partners leaves a partner cut alone when its
+/// transition is a pack's or a built-in with params (`skipped`, reason `keeps`), instead of
+/// updating it by id to a plain crossfade.
+#[test]
+fn transition_set_keeps_a_linked_pack_or_params_transition() {
+    for tr1 in [
+        json!({ "id": "tr1", "between": ["c3", "c4"], "kind": "@acme/fx:wipe", "duration": "1",
+                "params": { "angle": 45.0 } }),
+        json!({ "id": "tr1", "between": ["c3", "c4"], "kind": "crossfade", "duration": "1",
+                "params": { "x": 1.0 } }),
+    ] {
+        // The fixture upcast to this schema (a pack kind is new in 9), then the cut's transition.
+        let mut snap = snapshot();
+        let project = fin_core::upcast_snapshot(snap["project"].clone()).unwrap();
+        snap["project"] = serde_json::to_value(project).unwrap();
+        snap["project"]["timelines"][0]["tracks"][1]["transitions"] = json!([tr1]);
+        let args = ["transition", "set", "--between", "c1", "c2", "--dur", "1s"];
+        let r = offline(&snap, &args);
+        assert_eq!(r.code, 0, "{}", r.stdout);
+        let t = &r.json["resolved"]["transitions"];
+        assert_eq!(t.as_array().unwrap().len(), 1, "{t}");
+        assert_eq!(
+            r.json["resolved"]["skipped"],
+            json!([{ "track": "t2", "between": ["c3", "c4"], "reason": "keeps" }])
+        );
+        assert!(
+            !r.json["diff"].to_string().contains("tr1"),
+            "tr1 is not changed: {}",
+            r.json["diff"]
+        );
+    }
+}
+
+/// Re-check: `transition set` on a cut whose built-in holds params, with neither `--kind` nor
+/// `--set`, carries them over, so the op refuses them for a client (`notYet`), as a linked
+/// partner `keeps` them, instead of silently stripping them.
+#[test]
+fn transition_set_without_kind_or_set_keeps_the_cuts_params() {
+    let mut snap = snapshot();
+    let project = fin_core::upcast_snapshot(snap["project"].clone()).unwrap();
+    snap["project"] = serde_json::to_value(project).unwrap();
+    snap["project"]["timelines"][0]["tracks"][1]["transitions"][0]["params"] = json!({ "x": 1.0 });
+    let args = [
+        "transition",
+        "set",
+        "--between",
+        "c3",
+        "c4",
+        "--dur",
+        "2s",
+        "--no-linked",
+    ];
+    let r = offline(&snap, &args);
+    assert_eq!(r.code, 3, "{}", r.stdout);
+    assert_eq!(r.json["error"]["code"], "INVALID_OP", "{}", r.stdout);
+    assert_eq!(
+        r.json["error"]["details"]["reason"], "notYet",
+        "{}",
+        r.stdout
+    );
+    // Without params the cut's crossfade updates as before.
+    let mut plain = snap.clone();
+    plain["project"]["timelines"][0]["tracks"][1]["transitions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("params");
+    let r = offline(&plain, &args);
+    assert_eq!(r.code, 0, "{}", r.stdout);
 }

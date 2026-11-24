@@ -429,9 +429,10 @@ fn ids_after_counts_every_kind() {
     tl2.tracks[0].transitions.push(Transition {
         id: "tr13".into(),
         between: ["c3".into(), "cap6".into()],
-        kind: TransitionKind::Crossfade,
+        kind: TransitionKind::Crossfade.into(),
         duration: r("1"),
         curve: Default::default(),
+        params: Default::default(),
     });
     p.timelines.push(tl2);
     p.bins.insert(

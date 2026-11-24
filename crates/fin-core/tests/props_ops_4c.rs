@@ -333,12 +333,13 @@ impl AnyOp {
                 track: id(0),
                 between: [id(1), id(2)],
                 kind: if bit(1) {
-                    TransitionKind::Dissolve
+                    TransitionKind::Dissolve.into()
                 } else {
-                    TransitionKind::Crossfade
+                    TransitionKind::Crossfade.into()
                 },
                 duration: t0,
                 curve: fin_core::Curve::Linear,
+                params: Default::default(),
             }
             .into(),
             11 => ParamSet {

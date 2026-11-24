@@ -191,6 +191,8 @@ fn the_host_announces_the_built_rows() {
             "model:asset.contentHash",
             "model:asset.hash",
             "model:item.generator",
+            "model:transition.params",
+            "model:transition.kind.qualified",
         ])
     );
 }

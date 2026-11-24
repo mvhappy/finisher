@@ -85,9 +85,10 @@ pub fn busy_track() -> Track {
     t.transitions.push(Transition {
         id: "tr1".into(),
         between: ["c2".into(), "c3".into()],
-        kind: TransitionKind::Dissolve,
+        kind: TransitionKind::Dissolve.into(),
         duration: r(1),
         curve: Curve::Linear,
+        params: Default::default(),
     });
     t
 }
@@ -192,9 +193,10 @@ fn every_variant() -> Vec<Op> {
             id: "$tr".into(),
             track: "t1".into(),
             between: ["c1".into(), "$c".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: r(1),
             curve: fin_core::Curve::EqualPower,
+            params: Default::default(),
         }
         .into(),
         TransitionRemove {

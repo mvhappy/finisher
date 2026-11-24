@@ -270,12 +270,13 @@ pub fn base4c(s: &Shape) -> Project {
                         track: track.into(),
                         between: [format!("$c{t}_{}", i - 1), id],
                         kind: if t == 1 {
-                            TransitionKind::Crossfade
+                            TransitionKind::Crossfade.into()
                         } else {
-                            TransitionKind::Dissolve
+                            TransitionKind::Dissolve.into()
                         },
                         duration: frames(6),
                         curve: Curve::Linear,
+                        params: Default::default(),
                     }
                     .into(),
                 );
@@ -895,13 +896,14 @@ impl World {
                     id: existing.unwrap_or_else(|| self.name("tr")),
                     track: track_id,
                     between,
-                    kind,
+                    kind: kind.into(),
                     duration: frames(n),
                     curve: if n % 2 == 0 {
                         Curve::Linear
                     } else {
                         Curve::EqualPower
                     },
+                    params: Default::default(),
                 }
                 .into()
             }

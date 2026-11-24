@@ -447,9 +447,10 @@ fn every_op_has_a_footprint() {
             id: id.into(),
             track: "t1".into(),
             between: ["c1".into(), "c2".into()],
-            kind: fin_core::TransitionKind::Dissolve,
+            kind: fin_core::TransitionKind::Dissolve.into(),
             duration: secs(1),
             curve: fin_core::Curve::Linear,
+            params: Default::default(),
         }
         .into()
     };

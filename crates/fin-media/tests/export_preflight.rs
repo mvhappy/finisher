@@ -764,3 +764,44 @@ fn preflight_layer_code_merges_with_earlier_refusal() {
     );
     assert_eq!(listed(&r.refusals[0], "assets", "asset"), ["a2", "matte1"]);
 }
+
+/// Arch D47 (#314): a pack transition's sides (`LAYER_UNAVAILABLE {reason: notYet, transition}`,
+/// what the compositor reports until 8H draws it) refuse like any unavailable layer, each row
+/// keeping the transition, and the fix names the built-in that replaces it.
+#[test]
+fn preflight_refuses_a_pack_transition() {
+    let mut f = base();
+    let issue =
+        json!({ "reason": "notYet", "transition": "tr1", "transitionKind": "@acme/fx:wipe" });
+    f["layers"] = json!([
+        { "code": "LAYER_UNAVAILABLE", "item": "c1", "details": issue },
+        { "code": "LAYER_UNAVAILABLE", "item": "c2", "details": issue }
+    ]);
+    let r = check(&f);
+    assert_eq!(
+        codes(&r.refusals),
+        ["LAYER_UNAVAILABLE"],
+        "{:#?}",
+        r.refusals
+    );
+    let e = &r.refusals[0];
+    assert_eq!(
+        e.details["items"],
+        json!([
+            { "code": "LAYER_UNAVAILABLE", "item": "c1", "reason": "notYet", "transition": "tr1",
+              "transitionKind": "@acme/fx:wipe" },
+            { "code": "LAYER_UNAVAILABLE", "item": "c2", "reason": "notYet", "transition": "tr1",
+              "transitionKind": "@acme/fx:wipe" }
+        ])
+    );
+    let fix = e.fix.as_deref().unwrap();
+    assert!(
+        fix.contains("transition") && fix.contains("dissolve"),
+        "{fix}"
+    );
+    // Without a transition row the fix is the layers' own.
+    f["layers"] =
+        json!([{ "code": "LAYER_UNAVAILABLE", "item": "g1", "details": { "reason": "notYet" } }]);
+    let fix = check(&f).refusals[0].fix.clone().unwrap();
+    assert!(!fix.contains("dissolve"), "{fix}");
+}

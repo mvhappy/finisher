@@ -41,7 +41,8 @@ impl Drop for Nesting<'_> {
     }
 }
 
-/// The level of group `l` met `at` (in a top-level plan `plan` drawn at `out`), or `None` when
+/// The level of group `l` met `at` (in a top-level plan `plan` drawn at `out`; `side` its
+/// transition side and where its skips start, settled at its pop), or `None` when
 /// it is not walked: it lands nowhere, or it is skipped (no children; too deep; past the
 /// frame's group [`Budget`] or memory [`Ledger`], both checked before anything is allocated).
 pub(super) fn enter<'a>(
@@ -49,6 +50,7 @@ pub(super) fn enter<'a>(
     at: At,
     plan: &FramePlan,
     out: Size,
+    side: (bool, usize),
     st: &mut State<'_>,
 ) -> Option<Level<'a>> {
     let (Some(nested), Some(children)) = (&l.nested, &l.children) else {
@@ -134,6 +136,7 @@ pub(super) fn enter<'a>(
         charged,
         held,
         pop,
+        side,
     });
     Some(next)
 }

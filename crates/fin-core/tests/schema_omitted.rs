@@ -123,3 +123,26 @@ fn tagged_variants_follow_the_same_rule() {
     );
     assert_eq!(required(one), ["kind"]);
 }
+
+/// Arch D47 (#314): a transition's `params` is omitted when empty and optional in the schema, so
+/// every transition written before schema 9 keeps its bytes; its `kind` is a kind-name string.
+#[test]
+fn a_transition_without_params_keeps_its_bytes() {
+    for wire in [
+        r#"{"id":"tr1","between":["c1","c2"],"kind":"crossfade","duration":"1"}"#,
+        r#"{"id":"tr1","between":["c1","c2"],"kind":"dissolve","duration":"1/2","curve":"equalPower"}"#,
+    ] {
+        let t: fin_core::Transition = serde_json::from_str(wire).unwrap();
+        assert!(t.params.is_empty());
+        assert_eq!(serde_json::to_string(&t).unwrap(), wire);
+    }
+    let schema = fin_core::json_schema_with(|g| {
+        g.subschema_for::<fin_core::Transition>();
+    });
+    let t = &schema["$defs"]["Transition"];
+    assert!(!required(t).contains(&"params"));
+    assert_eq!(required(t), ["id", "between", "kind", "duration"]);
+    let kind = &schema["$defs"]["TransitionKindName"];
+    assert_eq!(kind["type"], "string");
+    assert!(kind["pattern"].as_str().unwrap().starts_with('^'));
+}

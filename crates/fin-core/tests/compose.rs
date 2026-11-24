@@ -280,7 +280,7 @@ fn transitions_on(p: &Project, track: usize) -> Vec<(String, [String; 2], Transi
     p.timelines[0].tracks[track]
         .transitions
         .iter()
-        .map(|t| (t.id.clone(), t.between.clone(), t.kind))
+        .map(|t| (t.id.clone(), t.between.clone(), t.kind.builtin().unwrap()))
         .collect()
 }
 
@@ -291,7 +291,7 @@ fn transition_with_links_crossfades_audio_partners() {
         &p,
         "c1",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         true,
@@ -307,9 +307,10 @@ fn transition_with_links_crossfades_audio_partners() {
             id: id.into(),
             track: track.into(),
             between: [a.into(), b.into()],
-            kind,
+            kind: kind.into(),
             duration: secs(1),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into()
     })
@@ -340,7 +341,7 @@ fn transition_with_links_crossfades_audio_partners() {
         &p,
         "c1",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         false,
@@ -352,7 +353,7 @@ fn transition_with_links_crossfades_audio_partners() {
         &p,
         "c9",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         true,
@@ -370,7 +371,7 @@ fn transition_with_links_skips_partners_that_do_not_touch() {
         &p,
         "c1",
         "c3",
-        TransitionKind::Dissolve,
+        TransitionKind::Dissolve.into(),
         secs(1),
         Curve::Linear,
         true,
@@ -384,4 +385,66 @@ fn transition_with_links_skips_partners_that_do_not_touch() {
     let a = apply(&p, c.ops);
     assert_eq!(transitions_on(&a.project, 0).len(), 1);
     assert!(transitions_on(&a.project, 1).is_empty());
+}
+
+/// `linked_pair` with a transition placed at the partners' cut (`c2`|`c4` on `t2`) by replay
+/// (a client may set neither a pack kind nor params on a built-in until 8H).
+fn with_partner_transition(kind: &str, params: serde_json::Value) -> Project {
+    let p = linked_pair();
+    let op: Op = serde_json::from_value(json!({
+        "op": "transition.set", "id": "$tr", "track": "t2", "between": ["c2", "c4"],
+        "kind": kind, "duration": "1", "params": params
+    }))
+    .unwrap();
+    fin_core::apply_tx_mode(
+        &p,
+        &tx(vec![op]),
+        &mut fin_core::MemIds::after(&p),
+        fin_core::ApplyMode::Replay,
+    )
+    .unwrap()
+    .project
+}
+
+/// Arch D47 review: a linked partner cut whose transition is a pack's, or a built-in holding
+/// params, keeps it (`skipped`, reason `keeps`) instead of being replaced by a plain crossfade.
+#[test]
+fn transition_with_links_keeps_a_partner_pack_or_params_transition() {
+    for (kind, params) in [
+        ("@acme/fx:wipe", json!({ "angle": 45.0 })),
+        ("@acme/fx:wipe", json!({})),
+        ("crossfade", json!({ "x": 1.0 })),
+    ] {
+        let p = with_partner_transition(kind, params);
+        let c = compose::transition_with_links(
+            &p,
+            "c1",
+            "c3",
+            TransitionKind::Dissolve.into(),
+            secs(1),
+            Curve::Linear,
+            true,
+        )
+        .unwrap();
+        assert_eq!(c.ops.len(), 1, "{kind}: only the asked cut");
+        assert_eq!(
+            c.echo["skipped"],
+            json!([{ "track": "t2", "between": ["c2", "c4"], "reason": "keeps" }]),
+            "{kind}"
+        );
+    }
+    // A plain built-in at the partner cut is still updated with the asked one's settings.
+    let p = with_partner_transition("crossfade", json!({}));
+    let c = compose::transition_with_links(
+        &p,
+        "c1",
+        "c3",
+        TransitionKind::Dissolve.into(),
+        secs(1),
+        Curve::Linear,
+        true,
+    )
+    .unwrap();
+    assert_eq!(c.ops.len(), 2);
+    assert_eq!(c.echo["skipped"], json!([]));
 }

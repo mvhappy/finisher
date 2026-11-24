@@ -214,7 +214,7 @@ fn unmatched(
         .collect()
 }
 
-/// A track's transitions as (cut, kind, duration, curve) keys, sorted.
+/// A track's transitions as (cut, kind, duration, curve, params) keys, sorted.
 fn transitions(track: &Track) -> Vec<String> {
     let mut out: Vec<String> = track
         .transitions
@@ -226,7 +226,13 @@ fn transitions(track: &Track) -> Vec<String> {
                 .find(|i| i.id == t.between[0])
                 .and_then(|i| i.end().ok())
                 .map_or_else(|| "?".to_string(), |e| e.to_string());
-            format!("{cut} {:?} {} {:?}", t.kind, t.duration, t.curve)
+            let params = serde_json::to_string(&t.params).unwrap_or_default();
+            format!(
+                "{cut} {} {} {:?} {params}",
+                t.kind.as_str(),
+                t.duration,
+                t.curve
+            )
         })
         .collect();
     out.sort();
