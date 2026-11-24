@@ -847,7 +847,7 @@ describe("confirming a change", () => {
     expect(ruleOf("agent.account.confirm")).toMatchObject({ scopes: ["agent.admin"], only: "consoleOnly" });
     for (const client of [2, 3]) {
       const e = errorOf(await h.call(client, "agent.account.confirm", { harness: "claudeCode", challenge: h.challenge(client) }));
-      expect(e, String(client)).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "principalKind" } });
+      expect(e, String(client)).toMatchObject({ code: "SCOPE_DENIED", details: { reason: "principalKind", allowed: ["console"] } });
     }
     expect(h.audited.filter((a) => a.kind === "auth.denied")).toHaveLength(2);
     // The console without the typed code is refused; with it, the call goes through.
