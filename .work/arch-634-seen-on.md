@@ -5,8 +5,8 @@ Seen-rev read cursors judged end to end in the server (#634 items 1–5, 7–11,
 scan cap). Branch 2 (`arch-350-approval-exact`, plan Task 6) stacks on this one.
 
 ## Status
-- Built; review minors fixed; own-records rule (Task 4 point 8, `seenThrough`) built.
-- Lands after Task 7 (fin reads move the cursor); order 7, #634, 6, 8. Do not merge before.
+- Built; review minors and the re-check fixes done; own-records rule built (rewind-capped).
+- Lands after Task 7a (fin reads move the cursor); order 7, #634, 6, 8. Do not merge before.
 
 ## Next step
 - Review of the own-records rule; land after Task 7.
@@ -20,6 +20,6 @@ scan cap). Branch 2 (`arch-350-approval-exact`, plan Task 6) stacks on this one.
 - Arch spec §6.3 "Not built" note left (file changed by three open branches).
 
 ## Last verification
-- cargo: fin-store seen_rev 26, devices 20, branch::seen 6; fin-node 23 binaries ok; clippy
-  -D warnings clean (fin-store, fin-node, fin-plugin-api).
-- vitest (7 seen/plugin files): 75 passed; typecheck clean.
+- Re-check fixes: fin-store seen_rev 28 (2 new, red before the fix); fin-node 23 binaries ok;
+  clippy -D warnings clean (fin-store, fin-node); vitest read-cursors, agent-session-seen,
+  plugins-commands-seen, chain-seen 45 passed; typecheck clean.

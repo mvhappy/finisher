@@ -550,9 +550,10 @@ impl Store {
         self.write_outcome.take()
     }
 
-    /// The last write's `seenThrough` (arch D41, #634; `branch::seen_window`), cleared by the
-    /// call: set only when it committed a tx with `seenRev`, never for a plan, a retry of a
-    /// committed txId or a refusal. Read as [`Store::take_write_outcome`].
+    /// The last commit's `seenThrough` (arch D41, #634; `branch::seen_window`), cleared by the
+    /// call and at the start of every commit: set only when it committed a tx with `seenRev`
+    /// (capped below a rewind since its `seenGeneration`), never for a plan, a retry of a
+    /// committed txId (however it was answered) or a refusal. Read as [`Store::take_write_outcome`].
     pub fn take_seen_through(&mut self) -> Option<u64> {
         self.seen_through.take()
     }

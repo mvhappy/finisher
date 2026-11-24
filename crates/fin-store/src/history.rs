@@ -257,6 +257,25 @@ pub(crate) fn record(
     Ok(generation)
 }
 
+/// The first rev rewound since generation `expected` (the least `from_rev` of the rewinds after
+/// it), or `None` when `expected` is the current generation. For a generation [`check`] passed:
+/// every rev below it still holds what it held when `expected` was read (#634: what caps a
+/// cursor's own-records advance, `seenThrough`).
+pub(crate) fn rewound_from(
+    conn: &Connection,
+    branch: &str,
+    expected: &Generation,
+) -> Result<Option<u64>, StoreError> {
+    if expected.n >= current(conn, branch)? {
+        return Ok(None);
+    }
+    Ok(rewinds(conn, branch)?
+        .into_iter()
+        .filter(|r| r.generation > expected.n)
+        .map(|r| r.from_rev)
+        .min())
+}
+
 /// `HISTORY_REWOUND` unless a commit read at generation `expected` with `base_rev` is still
 /// valid: `expected` belongs to this database (else `details.reason` `REBUILT`, rev 0), and no
 /// rewind since `expected.n` starts at or below `base_rev`. A generation that is not the

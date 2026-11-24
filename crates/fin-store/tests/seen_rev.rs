@@ -617,6 +617,37 @@ mod rewound {
         f.commit_expecting(t, Some(&now), &opts(&read)).unwrap();
     }
 
+    /// #634 re-check: a rewind above the cursor (from rev 2, the cursor at 1) leaves the cursor
+    /// valid; the own-records advance must not carry it past the rewind, where the next write
+    /// would be refused. `seenThrough` stops below the first rewound rev.
+    #[test]
+    fn rewind_above_the_cursor_caps_seen_through() {
+        let (_e, mut f, read) = rewound_follower();
+        let now = f.generation_token(MAIN);
+        // `test` read rev 1 of the old line and writes as `test`: (1, 2] holds only its own u1.
+        let t = seen_tx("k1", "test", 2, 1, vec![super::asset("$k")]);
+        let c = f.commit_expecting(t, Some(&now), &opts(&read)).unwrap();
+        assert_eq!(c.rev, 3);
+        assert_eq!(
+            f.take_seen_through(),
+            Some(1),
+            "capped below the rewind from rev 2"
+        );
+        // The cursor it allows, (1, read), still holds; one at its own rev would not.
+        let t = seen_tx("k2", "test", 3, 1, vec![super::asset("$k")]);
+        f.commit_expecting(t, Some(&now), &opts(&read)).unwrap();
+        let t = seen_tx("k3", "test", 4, 3, vec![super::asset("$k")]);
+        let e: CoreError = f
+            .commit_expecting(t, Some(&now), &opts(&read))
+            .unwrap_err()
+            .into();
+        assert_eq!(e.code, "HISTORY_REWOUND", "{e:?}");
+        // At the current generation nothing caps it.
+        let t = seen_tx("k4", "test", 4, 4, vec![super::asset("$k")]);
+        f.commit_expecting(t, Some(&now), &opts(&now)).unwrap();
+        assert_eq!(f.take_seen_through(), Some(5));
+    }
+
     #[test]
     fn rewind_between_stamp_and_commit_is_refused() {
         let (_e, mut f, read) = rewound_follower();
@@ -706,6 +737,20 @@ fn deduped_answer_moves_nothing() {
         p.send(seen_tx("k2", "ann", 4, 3, vec![opacity(&c1, 0.1)]))
             .is_err()
     );
+    assert_eq!(p.s.take_seen_through(), None);
+}
+
+#[test]
+fn a_retry_answered_before_the_write_clears_seen_through() {
+    // #634 re-check: a retry of a committed txId sent in a shape normalising refuses is
+    // answered from the log before any write; the last write's `seenThrough` must not stay.
+    let mut p = project();
+    let c1 = p.c[0].clone();
+    p.send(seen_tx("k1", "ann", 2, 2, vec![opacity(&c1, 0.4)]))
+        .unwrap();
+    let mut retry = seen_tx("k1", "ann", 2, 2, vec![opacity(&c1, 0.4)]);
+    retry.schema_version = 1;
+    p.send(retry).unwrap();
     assert_eq!(p.s.take_seen_through(), None);
 }
 

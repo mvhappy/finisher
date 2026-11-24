@@ -447,9 +447,17 @@ out); `packages/contracts/src/branch-seen.ts` (new: payload and success), `rpc.t
    commit can only land above `rev` and falls in the next window. A concurrent ack that moved
    the cursor further makes the range test fail and nothing moves. A rewind after the commit
    leaves a row of the old generation, which the store refuses `HISTORY_REWOUND` as it would
-   have anyway.
-   *Consequence.* `SEEN_TOO_OLD` then means an unseen record of another author lies more than
-   1024 revs back, never the author's own output.
+   have anyway. *Correction (#634 re-check, 2026-11-24):* a rewind since the cursor's
+   generation that started above its rev (from rev `p`, the cursor `c < p`) leaves the cursor
+   valid (`history::check` accepts it) while a `seenThrough` at or above `p` would not be: the
+   next write would be refused `HISTORY_REWOUND`. So the store caps `seenThrough` at
+   `p - 1`, the least `from_rev` of the rewinds since `seenGeneration`, minus one
+   (`history::rewound_from`); it stays `>= seenRev` because the check passed. Test
+   `rewind_above_the_cursor_caps_seen_through`.
+   *Consequence.* In normal operation `SEEN_TOO_OLD` then means an unseen record of another
+   author lies more than 1024 revs back, not the author's own output. The cap counts from
+   `min(seenRev, baseRev)`, so an old `baseRev` still counts, as does a cursor that did not
+   move (a crash between the commit and the advance, a deduped retry).
    Cases: `own_commits_advance_the_cursor`, `advance_stops_before_another_authors_record`,
    `raced_other_commit_is_not_skipped`, `concurrent_ack_wins`,
    `two_own_commits_in_flight_both_advance`, `deduped_answer_moves_nothing`,
@@ -756,8 +764,9 @@ many lines; else read from the environment variable `FIN_SEEN_REV`); `commands/p
 - *Finding 4, holds* (D41 and #303 say every write). **Every `fin` write carries `seenRev`**
   when the server announces `tx.seenRev`: its file cursor with that cursor's generation, else
   (no cursor yet) its own base and the snapshot's generation, an explicitly blind first write
-  that is still never remapped. The file is seeded with the committed base only after the
-  commit succeeded; a dry run and a refusal write nothing. Under a kept principal `fin` sends
+  that is still never remapped. After a commit succeeded the file cursor takes the answer's
+  `seenThrough` by the ack rule (the own-records rule, Task 4 point 8; a first write seeds it
+  there); a dry run, a refusal and an answer without `seenThrough` write nothing. Under a kept principal `fin` sends
   none (the server stamps). `--seen-rev` needs no generation flag: it is checked against the
   snapshot's.
 - **Older servers.** A server without the feature gets no `seenRev`, no `seenGeneration` and

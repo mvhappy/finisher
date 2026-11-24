@@ -157,6 +157,8 @@ impl Store {
         dry_run: bool,
     ) -> Result<CommittedTx, StoreError> {
         check_shape(&tx)?;
+        // Every answer, a retry answered before any write included, starts with none (#634).
+        self.seen_through = None;
         // The stored intent never holds a `clip.*` alias, nor a schema-1 shape (plan 4C
         // Decision 6).
         let tx = match fin_core::normalize(tx.clone()) {
@@ -284,6 +286,12 @@ fn plan(
         (tx, applied)
     };
     ids.save(txn)?;
+    // A rewind since the cursor's generation, above its rev (`check_cursor` passed): the
+    // own-records advance stops below it, where that generation still holds (#634 re-check).
+    let rewound = match (&seen, opts.seen_generation.as_ref()) {
+        (Some(_), Some(g)) => crate::history::rewound_from(txn, &tx.branch, g)?,
+        _ => None,
+    };
     let author = tx.author.clone();
     let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
@@ -295,7 +303,10 @@ fn plan(
         project: applied.project,
     })?;
     // The own-records rule (#634): what the author's cursor may move to once this commits.
-    ctx.seen_through = seen.as_ref().map(|w| w.through(&author, committed.rev));
+    ctx.seen_through = seen.as_ref().map(|w| {
+        let t = w.through(&author, committed.rev);
+        rewound.map_or(t, |from| t.min(from.saturating_sub(1)))
+    });
     Ok(committed)
 }
 
