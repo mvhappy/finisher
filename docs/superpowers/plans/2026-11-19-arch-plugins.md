@@ -678,7 +678,7 @@ Tests added: sorted/deduped `platforms`; parity search vs plan for a package sig
 
 **Decided (as built).**
 1. `RpcRule.branchFields?: [{field, default?: "main"}]` (`scopes.ts`): read for `where.branch` only, never added to `writes`/`targets`, so the policy stage's branch limits and `branch.protected` are unchanged (asking for review into `main` is not writing it). Only `review.request` declares it: `[{field: "source"}, {field: "into", default: "main"}]`; `scopes.test.ts` holds a default exactly on the optional fields.
-2. `KindSpec.branchFields` (fields of `params`), required at `registerKind` for an `rpc` kind that `requiresProject` (`[]`: none). The `jobKind` resolver adds the kind's as `RuleFacts.kindBranchFields` (`ChainJobs.kindBranchFields`); the chain passes `Resolved.facts` to the policy stage as `PolicyInput.facts`; `resolveFor` reads them from `params` on `jobs.submit`, the default only when the job names its `project`.
+2. `KindSpec.branchFields` (fields of `params`), required at `registerKind` for every `rpc` kind, project or not (`[]`: none; review 2026-11-24). The `jobKind` resolver adds the kind's as `RuleFacts.kindBranchFields` (`ChainJobs.kindBranchFields`); the chain passes `Resolved.facts` to the policy stage as `PolicyInput.facts`; `resolveFor` reads them from `params` on `jobs.submit`, the default only when the job names its `project`.
 3. A named field resolves in the rule's project, as `from`/`branch` do; a default in the payload's own project, as #501's. Nothing resolves without a deciding rule (#342).
 4. No shipped kind is both `rpc` and `requiresProject` (no media kind is `rpc`), so none declares fields; the test kinds declare `[]`.
 

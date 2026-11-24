@@ -384,6 +384,8 @@ describe("the policy", () => {
     // The kind's default, as its handler reads it.
     expect(await run(onMain, { ...job, params: {} }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
     expect(await run(onMain, { ...job, params: { branch: "br1" } }, withDefault)).toBeUndefined();
+    // A non-string value is the default too, as the handler's `?? "main"` reads `null`.
+    expect(await run(onMain, { ...job, params: { branch: null } }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
     // No default without the job's project; a required field with no default holds only when named.
     expect(await run(onMain, { kind: "test.kind", params: {} }, withDefault)).toBeUndefined();
     expect(await run(onMain, { ...job, params: {} }, [{ field: "branch" }])).toBeUndefined();

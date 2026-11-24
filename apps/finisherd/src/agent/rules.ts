@@ -489,7 +489,8 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
         if (id !== undefined) branches.push(id);
       }
       // The rule's `branchFields` (#533) and a submitted kind's, in its `params` (#534): a field
-      // the call omits is its default, again only for a call that names its project.
+      // the call omits (or gives as a non-string, as #501's check does) is its default, again
+      // only for a call that names its project.
       const kindFields = input.tag === "jobs.submit" ? (input.facts?.kindBranchFields ?? []) : [];
       const reads = [
         ...(input.rule.branchFields ?? []).map((f) => ({ ...f, value: field(input.payload, f.field), project: payloadProject })),
@@ -497,7 +498,7 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
       ];
       for (const r of reads) {
         const named = typeof r.value === "string";
-        if (!named && (r.default === undefined || r.value !== undefined || typeof r.project !== "string")) continue;
+        if (!named && (r.default === undefined || typeof r.project !== "string")) continue;
         const id = yield* quiet(named ? input.projects.resolveBranch(projectId, r.value as string) : input.projects.resolveBranch(r.project as string, r.default!));
         if (id !== undefined) branches.push(id);
       }

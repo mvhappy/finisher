@@ -57,7 +57,7 @@ export interface KindSpec<P = unknown, R = unknown> {
   /**
    * The `params` fields naming the branch a job of this kind acts on (#534), each with the
    * default its code reads when absent: command rules read them for `where.branch` on
-   * `jobs.submit`. Required for an `rpc` kind that `requiresProject`; `[]`: it names none.
+   * `jobs.submit`. Required for every `rpc` kind; `[]`: it names none.
    */
   readonly branchFields?: ReadonlyArray<BranchField>;
   readonly resources: OrFn<P, ReadonlyArray<PoolName>>;
@@ -496,7 +496,7 @@ export function makeKindRegistry(): KindRegistry {
         const f = families.get(k.family) as FamilySpec;
         if (f.profile === "plugin" || f.pluginId !== undefined) refuse(`kind ${k.kind}: a plugin family's kind cannot be submitted by RPC (sub-project 8)`);
         if (typeof k.paramsReach !== "function") refuse(`kind ${k.kind}: an rpc kind declares paramsReach`);
-        if (k.requiresProject === true && k.branchFields === undefined) refuse(`kind ${k.kind}: an rpc kind of a project declares branchFields (\`[]\`: none)`);
+        if (k.branchFields === undefined) refuse(`kind ${k.kind}: an rpc kind declares branchFields (\`[]\`: none)`);
       }
       // `crashRestarts` (6C Task 18) is for a cold batch: its one-item count is checked per job.
       if (k.crashRestarts === true && (k.batch === undefined || k.warm === true)) refuse(`kind ${k.kind}: crashRestarts needs a cold batch kind`);
