@@ -20,6 +20,8 @@ pub enum TickPoint {
     CompactRead,
     /// In phase 1, before a pack's fence and write.
     CompactWrite,
+    /// In phase 1 and the seed supersede (#577), before a new snapshot's fence and write.
+    CompactSnapshotWrite,
     /// In phase 2, checked already, before a replaced segment's fence and delete.
     CompactDelete,
     /// In an export, with a vanished segment reproduced, before its fence and re-write

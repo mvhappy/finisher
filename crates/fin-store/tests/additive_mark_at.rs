@@ -132,6 +132,58 @@ fn compaction_writes_no_fsnap_of_a_partial_seq() {
     );
 }
 
+/// #577: the seed supersede writes no `.fsnap` of a partial state either: a differing
+/// snapshot below a partial exported head is left, and nothing is written for it.
+#[test]
+fn the_seed_supersede_writes_no_fsnap_of_a_partial_seq() {
+    let e = env();
+    let (br, _) = unmarked_head_over_partial_fork(&e, 5, 4);
+    let mut a = e.open("a");
+    let hash: String = Connection::open(a.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = 3",
+            params![br],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut at = a.project_at(&br, 3).unwrap();
+    at.name = "Wrong".into();
+    let genesis = fin_store::project_file::genesis_hash(
+        &fin_store::read_project_file(&e.dir)
+            .unwrap()
+            .genesis
+            .unwrap(),
+    );
+    let header = fin_store::snapfile::SnapHeader {
+        format_version: fin_store::snapfile::FORMAT_VERSION,
+        min_reader_version: fin_store::snapfile::MIN_READER_VERSION,
+        project_id: a.project_id().to_string(),
+        branch: br.clone(),
+        seq: 3,
+        tx_hash: hash,
+        model_schema_version: at.schema_version,
+        min_model_schema_version: None,
+        writer_id: "x".into(),
+        epoch: 1,
+        genesis_hash: genesis,
+    };
+    let (bytes, h) = fin_store::snapfile::encode(&header, &at);
+    let name = fin_store::names::SnapName::new(3, fin_store::names::hash12(&h).unwrap())
+        .unwrap()
+        .to_string();
+    let dir = e.dir.join(".finisher").join("snapshots").join(&br);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(&name), bytes).unwrap();
+    // Not forced: phase 1 is not due, the supersede is.
+    a.compact(false).unwrap();
+    let names: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|d| d.ok()?.file_name().into_string().ok())
+        .collect();
+    assert_eq!(names, vec![name]);
+}
+
 /// Blocker N1: a diff fill replaying from a partial fork snapshot writes no snapshot of that
 /// partial state, though the head (on a newer snapshot read in full) is unmarked.
 #[test]
@@ -255,6 +307,16 @@ fn a_diff_fill_keeps_a_seed_row_over_a_partial_replay() {
         )
         .unwrap();
     assert_eq!(kept, 1, "the seed's row was dropped");
+    // Settled by a partial replay, not compared (#577 O2): recorded, so the supersede writes
+    // nothing on it.
+    let partial: Option<String> = c
+        .query_row(
+            "SELECT value FROM meta WHERE key = ?1",
+            params![format!("seedPartial.{br}")],
+            |r| r.get(0),
+        )
+        .ok();
+    assert_eq!(partial, Some(head.to_string()));
     a.commit(tx_on(&a, &br, "w1", vec![marker(90)])).unwrap();
 }
 

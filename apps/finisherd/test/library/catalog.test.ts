@@ -375,3 +375,37 @@ test("stages, scans and pending", async () => {
   expect(scan.scanId).toBe(1);
   expect(await failCode(c.indexer.stagesSet(lib, [{ fp: "x", stage: "s", version: "1", state: "bogus" as "done", at: 1 }]))).toBe("CATALOG_ARGS_INVALID");
 });
+
+test("stagesRetryUnmapped_resets_only_its_librarys_failed_FILE_NOT_FOUND_rows", async () => {
+  // #674: a row failed FILE_NOT_FOUND is a file whose library had no folder here; once the
+  // folder is back its attempts start over. Other codes, states and libraries are untouched.
+  const lib = newLib();
+  const other = newLib();
+  const c = await threads(s);
+  await run(c.indexer.open(lib));
+  await run(c.indexer.open(other));
+  const row = (fp: string, stage: string, state: "failed" | "stale" | "done", code: string | null, attempts: number) =>
+    ({ fp, stage, version: "v1", state, code, attempts, at: 7 }) as const;
+  await run(
+    c.indexer.stagesSet(lib, [
+      row("fp2:a", "s1", "failed", "FILE_NOT_FOUND", 3),
+      row("fp2:b", "s2", "failed", "FILE_NOT_FOUND", 1),
+      row("fp2:c", "s1", "failed", "JOB_FAILED", 3),
+      row("fp2:d", "s1", "stale", "FILE_NOT_FOUND", 1),
+      row("fp2:e", "s1", "done", null, 2),
+    ]),
+  );
+  await run(c.indexer.stagesSet(other, [row("fp2:a", "s1", "failed", "FILE_NOT_FOUND", 3)]));
+  expect(await run(c.indexer.stagesRetryUnmapped(lib))).toEqual({ reset: 2 });
+  const of = async (l: string) =>
+    (await run(c.reader.stageRows(l, {}))).rows.map((r) => [r.fp, r.stage, r.state, r.code, r.attempts]);
+  expect(await of(lib)).toEqual([
+    ["fp2:a", "s1", "stale", "FILE_NOT_FOUND", 0],
+    ["fp2:c", "s1", "failed", "JOB_FAILED", 3],
+    ["fp2:d", "s1", "stale", "FILE_NOT_FOUND", 1],
+    ["fp2:e", "s1", "done", null, 2],
+    ["fp2:b", "s2", "stale", "FILE_NOT_FOUND", 0],
+  ]);
+  expect(await of(other)).toEqual([["fp2:a", "s1", "failed", "FILE_NOT_FOUND", 3]]);
+  expect(await run(c.indexer.stagesRetryUnmapped(lib))).toEqual({ reset: 0 });
+});

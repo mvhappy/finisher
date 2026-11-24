@@ -48,6 +48,7 @@ import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
 import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback.ts";
+import { sweepDone, sweepScopeMarkers } from "./scope-marker.ts";
 import { sessionWarnings } from "./warnings.ts";
 
 export type { RuntimeDeps } from "./runtime-engine.ts";
@@ -124,11 +125,15 @@ export class Runtime extends RuntimeEngine {
 
   /**
    * At server start, before the transports listen: recovery (every live session becomes
-   * `interrupted`, open calls get a synthetic result), the orphan sweep, the outbox drained;
-   * then the timers.
+   * `interrupted`, open calls get a synthetic result), the escapees of sandboxes a crash left
+   * open (`scope-marker.ts`, issue #526: after the provider sweep, before anything resumes), the
+   * orphan sweep, the outbox drained; then the timers.
    */
   async boot(): Promise<Recovery & { orphans: number; credentialsEnded: number }> {
     const recovery = this.store.recoverAfterCrash();
+    for (const s of await sweepScopeMarkers(this.store.root)) {
+      if (!sweepDone(s.outcome)) this.log("sandbox: a marked sweep at start did not finish", { dir: s.dir, outcome: s.outcome, killed: s.killed.length });
+    }
     const orphans = await this.store.sweepOrphans(0);
     await this.drain();
     // Cards already overdue (a budget card of an interrupted session) expire now, not within the hour.

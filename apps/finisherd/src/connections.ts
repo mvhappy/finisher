@@ -121,6 +121,8 @@ export class Connections {
   #revoked: (p: Principal) => boolean = () => false;
   /** Which sessions' CLI processes a peer descends from (AM-Q6). */
   #lineage: Lineage | undefined;
+  /** Who hears a connection close (`onClose`). */
+  readonly #onClose = new Set<(clientId: number) => void>();
 
   /** `initial`: the principal a new connection carries unless `attach` names one (`anonymous`). */
   readonly transport: Transport;
@@ -241,8 +243,17 @@ export class Connections {
     return c !== undefined && this.#revoked(c.principal);
   }
 
+  /**
+   * Calls `f` with each connection's id as it closes (the protocol's finaliser, which a revoked
+   * credential's ending reaches too): the presence hub drops its states (arch D50).
+   */
+  onClose(f: (clientId: number) => void): void {
+    this.#onClose.add(f);
+  }
+
   /** Drops the connection (on disconnect). */
   close(clientId: number): void {
+    for (const f of this.#onClose) f(clientId);
     this.#byId.delete(clientId);
     this.#links.delete(clientId);
     const t = this.#timers.get(clientId);

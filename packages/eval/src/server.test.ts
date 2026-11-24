@@ -19,7 +19,7 @@ import { berlinDate, liveServerPid, portablePath, resolvePortable, runDirOf, sho
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const roots: string[] = [];
 const servers: number[] = [];
-afterAll(() => {
+afterAll(async () => {
   for (const pid of servers) {
     try {
       process.kill(pid, "SIGKILL");
@@ -27,7 +27,10 @@ afterAll(() => {
       // gone
     }
   }
-  for (const r of roots) rmSync(r, { recursive: true, force: true });
+  // Windows keeps a killed process's files open until it has exited (#488): wait, then retry.
+  const until = Date.now() + 10_000;
+  while (servers.some(alive) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  for (const r of roots) rmSync(r, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 const json = (p: string): Record<string, unknown> => JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;

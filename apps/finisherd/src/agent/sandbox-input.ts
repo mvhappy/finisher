@@ -12,6 +12,7 @@ import { canonicalEndpoint } from "../auth/crypto.ts";
 import { finError } from "../errors.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import type { SandboxedChild } from "../sandbox/launch.ts";
+import type { SweepOutcome } from "../sandbox/marked-sweep.ts";
 import type { SandboxMechanism, SandboxStatus, SandboxWarning } from "../sandbox/status.ts";
 import type { CliHomeRule, Unconfinable } from "./cli-home.ts";
 
@@ -127,6 +128,8 @@ export interface SessionSandboxDeps {
   readonly killGraceMs?: number;
   /** The server's log: a marked sweep at scope close that did not finish (`sandbox/marked-sweep.ts`). */
   readonly log?: (message: string) => void;
+  /** The marked sweep at scope close (default `sweepMarked`; tests). */
+  readonly markedSweep?: (marker: string) => Promise<{ readonly outcome: SweepOutcome; readonly killed: readonly number[] }>;
   /** Windows: the server's ACL broker (plan 7C Task 10). */
   readonly acl?: AclBroker;
   /** Windows: admits a container SID on the server's pipe (`PipeServer.allow`). */
