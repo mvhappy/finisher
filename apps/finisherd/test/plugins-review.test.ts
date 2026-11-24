@@ -148,6 +148,29 @@ describe("M2: what non-human principals may cost", () => {
     expect(s.tables.plan(mine)).toBeUndefined();
   });
 
+  /** #579: the owner's key from an agent's process is not the person, for the cap or a discard. */
+  test("plans_from_an_agents_process_neither_fill_the_persons_cap_nor_discard_the_persons_plans", async () => {
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const fromAgent = { ...CONSOLE, present: false };
+    const viaAgent = { ...as(CONSOLE), origin: () => ({ session: "01agent000000000000000000a" }) };
+    const person = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan.planId;
+    // The agent's process fills a cap of its own, stored unusable; the person's stays open.
+    const theirs: string[] = [];
+    for (let i = 0; i < MAX_OPEN_PLANS; i++) theirs.push((await run(s.life.plan({ id: "@acme/pack" }, fromAgent))).plan.planId);
+    expect(await codeOf(s.life.plan({ id: "@acme/pack" }, fromAgent))).toBe("TOO_MANY_PLANS");
+    for (const id of theirs) expect(s.tables.plan(id)).toMatchObject({ byKind: "console", human: false, unusable: true });
+    for (let i = 1; i < MAX_OPEN_PLANS; i++) await run(s.life.plan({ id: "@acme/pack" }, CONSOLE));
+    expect(await codeOf(s.life.plan({ id: "@acme/pack" }, CONSOLE))).toBe("TOO_MANY_PLANS");
+    // Through the handler: the same key from an agent's process cannot discard the person's plan,
+    // and gets the answer a missing plan gets; it gives up its own.
+    expect(await codeOf(s.h["plugin.discard"]({ planId: person }, viaAgent))).toBe("PLAN_EXPIRED");
+    expect(s.tables.plan(person)).toBeDefined();
+    expect(await run(s.h["plugin.discard"]({ planId: theirs[0]! }, viaAgent))).toEqual({ discarded: true });
+    // The person may discard either.
+    expect(await run(s.h["plugin.discard"]({ planId: theirs[1]! }, as(CONSOLE)))).toEqual({ discarded: true });
+    expect(await run(s.h["plugin.discard"]({ planId: person }, as(CONSOLE)))).toEqual({ discarded: true });
+  });
+
   test("suggestions_are_deduplicated_and_capped", async () => {
     const s = f.service();
     const items = new ReviewStore(f.control);

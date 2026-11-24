@@ -206,12 +206,19 @@ fn queued_send_form_has_real_ids_and_new_base() {
     let mut s = server();
     let mut sess = session(&s);
     let a1 = s.id("a1");
-    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
-        .unwrap();
+    let p1 = [
+        op(clip(&a1, "$c", 4, 1)),
+        json!({"op": "effect.add", "item": "$c", "id": "$f", "kind": "blur"}),
+    ];
+    sess.propose(&proposal("p1", &p1)).unwrap();
     let form = sess.mark_sent("p1").unwrap();
+    let mut radius = json!({"op": "param.set", "item": "x", "value": 5.0,
+        "path": {"pending": "p1", "placeholder": "$f", "param": "radius"}});
+    radius["item"] = json!({"pending": "p1", "placeholder": "$c"});
     let p2 = [
         naming(op(trim("x", 1)), "item", "p1", "$c"),
         op(clip(&a1, "$d", 6, 1)),
+        radius,
     ];
     sess.propose(&proposal("p2", &p2)).unwrap();
     s.foreign("f1", vec![clip(&a1, "$x", 0, 1)]);
@@ -225,7 +232,48 @@ fn queued_send_form_has_real_ids_and_new_base() {
     assert_eq!(ops[0]["item"], json!(c.bindings["$c"]), "the real id");
     assert_eq!(ops[1]["id"], "$d", "its own placeholders are kept");
     assert_eq!(ops[1]["at"], "7", "mapped past f1");
+    assert_eq!(ops[2]["item"], json!(c.bindings["$c"]));
+    let path = format!("effects.{}.radius", c.bindings["$f"]);
+    assert_eq!(
+        ops[2]["path"],
+        json!(path),
+        "the path names the real effect id"
+    );
     drain(&mut sess, &mut s);
+}
+
+/// The concat names an earlier tx's effect in a later tx's path by its namespaced placeholder
+/// (`effects.$q0_f.radius`, #572): the queue is predicted as the store commits it, over a
+/// foreign record and with the sent tx's own record between.
+#[test]
+fn concat_path_ref_predicts_store_commit() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let add = json!({"op": "effect.add", "item": c2, "id": "$f", "kind": "blur"});
+    sess.propose(&proposal("p1", &[add])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    let path = json!({"pending": "p1", "placeholder": "$f", "param": "radius"});
+    let p2 = [
+        json!({"op": "param.set", "item": c2, "path": path, "value": 5.0}),
+        json!({"op": "keyframe.set", "item": c2, "path": path, "at": "1", "value": 2.0,
+            "interp": {"type": "linear"}}),
+    ];
+    sess.propose(&proposal("p2", &p2)).unwrap();
+    s.foreign("f1", vec![clip(&a1, "$x", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    let c = s.store.commit(form.tx).unwrap();
+    let p = sess.sent_prediction().expect("predicted");
+    assert_same(p.project, p.bindings, &s.head(), &c.bindings, "p1");
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "resolved"), ["p1"]);
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new());
+    drain(&mut sess, &mut s);
+    let head = serde_json::to_value(s.head()).unwrap();
+    let key = format!("effects.{}.radius", c.bindings["$f"]);
+    assert!(head.to_string().contains(&key), "{key} keyed in the head");
 }
 
 #[test]
@@ -695,6 +743,55 @@ fn new_measurer_recomputes_the_queue() {
     sess.set_measurer(None);
     assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
     assert!(sess.sent_prediction().is_some());
+}
+
+/// #599: a new measurer that changes nothing drawn reports nothing.
+#[test]
+fn remeasure_without_change_reports_nothing() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 2))]))
+        .unwrap();
+    sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 14, 1))]))
+        .unwrap();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    assert_eq!(events(&mut sess), json!([]));
+    sess.set_measurer(None);
+    assert_eq!(events(&mut sess), json!([]));
+    drain(&mut sess, &mut s);
+}
+
+/// #599: a new measurer reports `rebased` only for the txs whose drawn part changed: the
+/// overflowing caption is dropped, the caption after it is drawn with another id, and the clip
+/// after both is drawn as it was.
+#[test]
+fn remeasure_reports_only_the_changed() {
+    let mut s = server();
+    with_captions(&mut s);
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let long = caption(
+        &s,
+        "$k",
+        0,
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+    );
+    sess.propose(&proposal("p1", &[op(long)])).unwrap();
+    sess.propose(&proposal("p2", &[op(caption(&s, "$k", 4, "abcdefghijkl"))]))
+        .unwrap();
+    sess.propose(&proposal("p3", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    let before = sess.pending_bindings("p2").unwrap().clone();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1"], "{ev}");
+    assert_ne!(sess.pending_bindings("p2").unwrap(), &before);
+    assert_eq!(of_type(&ev, "rebased"), ["p2"], "{ev}");
+    drain(&mut sess, &mut s);
 }
 
 /// #574: a schema-1 proposal is normalized as the store commits it (its `clip.*` aliases

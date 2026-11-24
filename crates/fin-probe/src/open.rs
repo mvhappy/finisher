@@ -11,9 +11,9 @@
 //!   refused, and the handle's final path must be inside the root's. Windows has no FIFOs in
 //!   folders; a non-file handle is still refused before any read.
 //!
-//! The create side ([`open_folder_beneath`], [`create_in`], [`mkdir_in`]) reaches and makes one
-//! name at a time relative to an open folder handle, from the root's (`openat` with
-//! `O_DIRECTORY | O_NOFOLLOW`, `mkdirat`; Windows `NtCreateFile` with the folder as
+//! The create side ([`open_root`], [`folder_beneath`], [`create_in`], [`mkdir_in`]) reaches
+//! and makes one name at a time relative to an open folder handle, from the root's (`openat`
+//! with `O_DIRECTORY | O_NOFOLLOW`, `mkdirat`; Windows `NtCreateFile` with the folder as
 //! `RootDirectory` and `FILE_OPEN_REPARSE_POINT`), so no path is looked up again from the root
 //! and a folder swapped for a link after its handle was opened cannot move the new name out of
 //! it (#396).
@@ -112,13 +112,18 @@ pub(crate) fn open_beneath(root: &Path, path: &Path) -> Result<(File, Metadata),
     regular(sys::open_beneath(root, rel)?)
 }
 
-/// The folder `rel` beneath `root` (`root` itself when `rel` is empty), reached from the root's
-/// handle one folder handle at a time (#396, review B2: Windows too, never by full path, so a
-/// junction above the folder cannot redirect it): no symlink or reparse point at the root or in
+/// The root folder, itself not followed (a link there is `Outside("symlink")`); the create
+/// side starts from it ([`folder_beneath`]).
+pub(crate) fn open_root(root: &Path) -> Result<File, Refused> {
+    sys::open_root(root)
+}
+
+/// The folder `rel` beneath the open folder `dir` (`dir` itself when `rel` is empty; `dir` from
+/// [`open_root`]), reached one folder handle at a time (#396, review B2: Windows too, never by
+/// full path, so a junction above the folder cannot redirect it): no symlink or reparse point in
 /// any component, decided on the handle. A component that is not a folder is
 /// `Outside("notAFolder")`. `rel` holds plain components only (the caller checks).
-pub(crate) fn open_folder_beneath(root: &Path, rel: &Path) -> Result<File, Refused> {
-    let mut dir = sys::open_root(root)?;
+pub(crate) fn folder_beneath(mut dir: File, rel: &Path) -> Result<File, Refused> {
     for name in rel.iter() {
         dir = folder_in(&dir, name)?;
     }
@@ -153,9 +158,9 @@ fn not_a_folder(r: Refused) -> Refused {
 }
 
 /// A new file named as `path`'s last component in the folder `dir` (opened by
-/// [`open_folder_beneath`] from `root`), created exclusively relative to `dir`'s handle (a file
-/// or link already at the name is `AlreadyExists`, never followed or overwritten), owner-only,
-/// open for writing.
+/// [`folder_beneath`] from the root's handle), created exclusively relative to `dir`'s handle (a file
+/// or link already at the name is `AlreadyExists`, never followed or overwritten), owner-only
+/// on Unix, open for writing.
 pub(crate) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
     let name = path
         .file_name()
@@ -163,8 +168,8 @@ pub(crate) fn create_in(dir: &File, path: &Path) -> Result<File, Refused> {
     sys::create_in(dir, name)
 }
 
-/// The folder `name` in the folder `dir`, made (owner-only) unless it is there, relative to
-/// `dir`'s handle and opened without following a link: a link at the name is
+/// The folder `name` in the folder `dir`, made (owner-only on Unix) unless it is there,
+/// relative to `dir`'s handle and opened without following a link: a link at the name is
 /// `Outside("symlink")`, anything else that is not a folder `Outside("notAFolder")`, and nothing
 /// is ever made where a link leads.
 pub(crate) fn mkdir_in(dir: &File, name: &OsStr) -> Result<File, Refused> {

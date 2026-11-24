@@ -227,4 +227,26 @@ describe("agent.note", () => {
     renameSync(`${projectDir}.moved`, projectDir);
     expect(ok<Noted>(await note(c, "home again")).file).toBe(`workspace/${s.id}/notes/0001.md`);
   });
+
+  // #620: a project closed by the person (or idle) is not reopened for a note: the root
+  // recorded when it opened takes it. A project this server process never opened is opened, and
+  // a failed open is that open's error, not "not open on this server".
+  test("note_root_without_reopening_and_open_errors_as_they_are", async () => {
+    const s = await session();
+    const open = async () => ok<{ projects: Array<{ projectId: string; open: boolean }> }>(await local.call("project.list", {})).projects.find((p) => p.projectId === projectId)?.open;
+    ok(await local.call("project.close", { projectId }));
+    expect(await open()).toBe(false);
+    expect(ok<Noted>(await note(await clientOf(s), "closed")).file).toBe(`workspace/${s.id}/notes/0001.md`);
+    expect(await open(), "not reopened").toBe(false);
+    // A restarted server, the project's database a folder: the open's error passes through.
+    await server.stop();
+    const db = join(server.serverData, "projects", projectId, "project.fdb");
+    rmSync(db);
+    mkdirSync(db);
+    await server.start();
+    local = await server.local();
+    const failed = await note(await clientOf(s), "after the restart");
+    expect(code(failed)).toBe("IO_ERROR");
+    expect(store().nodes(s.id).filter((n) => n.kind === "note")).toHaveLength(1);
+  });
 });

@@ -60,7 +60,7 @@ export interface PlanDeps {
   readonly testAgentFacing?: (id: string) => boolean;
 }
 
-/** How many plans one principal may have open at once (review M2). */
+/** How many plans one principal may have open at once, a person present and not apart (review M2, #579). */
 export const MAX_OPEN_PLANS = 4;
 
 /**

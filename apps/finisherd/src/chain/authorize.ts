@@ -19,12 +19,14 @@
 //      (5C-2 review M2: `SCOPE_DENIED {reason: reach}`).
 // Reach to a path outside a principal's roots is granted by one catalogued library row (5D).
 // A device's roots are the server's allowed roots (5B Decision 32, `rootsOf`).
+import { isAbsolute, normalize } from "node:path";
 import {
   baseScopes,
   escalatedScopes,
   type FinError,
   type FinRpcTag,
   HUMAN_ONLY,
+  isAgentSession,
   isDevice,
   type Principal,
   requiredScopes,
@@ -51,6 +53,7 @@ export type AgentProcess = () => AgentOrigin | undefined;
  * whose connection's peer process an agent session started (AM-16), whatever key it proved.
  */
 function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
+  // person-check: not a person's principal at all; presence is asked next
   if (!principal.human) return humanOnly(tag, scope, principal);
   const origin = agentProcess?.();
   return personPresent(principal, () => origin) ? undefined : agentProcessRefusal(tag, scope, principal, origin!);
@@ -143,7 +146,7 @@ export function authorize(
           const row = yield* deps.libraryFile(p);
           if (row !== undefined && libraryReach(principal, row.library)) continue;
         }
-        return yield* Effect.fail(pathNotAllowed(tag, shown));
+        return yield* Effect.fail(pathNotAllowed(tag, shown, { linked: linkedOut(shown, p, roots), agent: isAgentSession(principal) }));
       }
     }
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
@@ -153,12 +156,24 @@ export function authorize(
 }
 
 /**
+ * Whether `shown`, the path as sent, is inside one of `roots` by name while `p`, where it leads,
+ * is not (#620): a link on the way leads outside. A path with a `..` segment, or a Windows
+ * drive-relative one (`C:foo`), is never inside by name; another relative path is the project's.
+ */
+function linkedOut(shown: string, p: string, roots: ReadonlyArray<string>): boolean {
+  if (shown === p || shown.split(/[\\/]/).includes("..")) return false;
+  if (isAbsolute(shown)) return roots.some((r) => inside(normalize(shown), r));
+  return !/^[A-Za-z]:/.test(shown);
+}
+
+/**
  * The ticket mint (`auth.ticket`, called from `handlers.ts`): a human principal in an agent's
  * process gets no ticket, so it cannot carry a person's principal onto the loopback WebSocket,
  * which has no peer process to check (AM-16: refused at the mint rather than the ticket tainted).
  * Every other principal's tickets carry its own principal and are unaffected.
  */
 export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
+  // person-check: not a person's principal: its own tickets; presence is asked next
   if (!principal.human) return undefined;
   const origin = agentProcess?.();
   return personPresent(principal, () => origin) ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin!);

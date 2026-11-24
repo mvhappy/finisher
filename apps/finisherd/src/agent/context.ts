@@ -29,7 +29,7 @@ export interface ContextProjects {
   readonly snapshot: (projectId: string, branch: string) => Effect.Effect<{ readonly rev: number; readonly project: unknown }, FinError>;
   /** The project's folder (`fin note` writes the session's workspace in it). */
   readonly dirOf: (projectId: string) => string | undefined;
-  /** The project's folder as the registry opened it (`fin note`'s root, #396), opened on demand. */
+  /** The project's folder as the registry last opened it (`fin note`'s root, #396): a project never opened here is opened, and a failed open rejects with its error (#620). */
   readonly rootOf: (projectId: string) => Promise<TrustedRoot | undefined>;
 }
 

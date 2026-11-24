@@ -329,7 +329,11 @@ fn registry_defaults_wire_form() {
         .map(|s| {
             let v = json!(s);
             let path = v["path"].as_str().unwrap().to_string();
-            (path, v.get("default").cloned().unwrap_or(Value::Null))
+            // The key is written even for no default (`null`): a client reads it as the reset.
+            let default = v
+                .get("default")
+                .unwrap_or_else(|| panic!("{path}: the wire form names `default`"));
+            (path, default.clone())
         })
         .collect();
     let want: Vec<(&str, Value)> = vec![

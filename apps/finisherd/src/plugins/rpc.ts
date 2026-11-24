@@ -46,8 +46,9 @@ export interface PluginRpcDeps {
 /**
  * Who a handler serves (the chain's principal; `anonymous` outside the chain: fail closed), and
  * whether a person is present: not from an agent session's process or a peer not cleared (#242).
- * `present` is read lazily, once: only the planner, approval and automatic updates ask it, so a
- * registry read or the error scrubber never looks at the peer's process (#242 review).
+ * `present` is read lazily, once: only the calls that act for a person ask it (planning, approval,
+ * a refresh and its automatic updates, the plan cap, a person's plan's discard), so a registry
+ * read or the error scrubber never looks at the peer's process (#242 review, #579).
  */
 export const askerOf = (options: object): Asker => {
   const c = chainOf(options);
@@ -66,6 +67,7 @@ export const askerOf = (options: object): Asker => {
 };
 
 /** Whether `by` may see where a registry lives, or where an error happened: a person. */
+// person-check: display: where a registry lives is shown to the owner's key (#579)
 export const seesPaths = (by: Asker): boolean => by.human;
 
 function withoutPath<T extends { readonly path?: string }>(e: T): Omit<T, "path"> {
