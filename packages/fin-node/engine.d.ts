@@ -71,7 +71,8 @@ export declare class Engine {
    * arguments and answer (with `generations: true`, the same `{ result, generations }`), the
    * `CommittedTx` the commit would make, under the namespace the device's claim would take;
    * nothing kept, claimed or published, no read-only or lease check, the write guard still
-   * applied. Its `log.commit` entry's outcome is `dryRun`.
+   * applied. Its `log.commit` entry's outcome is `dryRun`. A txId already committed answers
+   * that commit with `deduped: true` (`CommitAnswer`, #617).
    */
   planCommit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */

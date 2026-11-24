@@ -6,7 +6,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CredentialFile, TX_COMMIT_DRY_RUN_CAPABILITY } from "@finisher/contracts";
+import { type CredentialFile, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY } from "@finisher/contracts";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { b64u, canonicalEndpoint, proveMac } from "../src/auth/crypto.ts";
@@ -60,11 +60,14 @@ async function agentWith(scopes: string[], projectId: string): Promise<NdjsonCli
 test("server_hello_announces_tx_commit_dry_run", async () => {
   expect(CAPABILITIES).toContain(TX_COMMIT_DRY_RUN_CAPABILITY);
   expect(RPC_TAGS).not.toContain(TX_COMMIT_DRY_RUN_CAPABILITY);
+  // #617: its answers mark a committed txId's (`deduped: true`).
+  expect(CAPABILITIES).toContain(TX_COMMIT_DEDUPED_CAPABILITY);
   expect([...CAPABILITIES]).toEqual([...CAPABILITIES].sort());
   const c = await NdjsonClient.connect(running!.info.socket);
   clients.push(c);
   const { exit } = await hello(c);
   expect(ok<{ capabilities: string[] }>(exit).capabilities).toContain("tx.commit.dryRun");
+  expect(ok<{ capabilities: string[] }>(exit).capabilities).toContain("tx.commit.dryRun.deduped");
 });
 
 test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the real commit mints the same", async () => {
@@ -90,6 +93,7 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   expect(planned.rev).toBe(1);
   expect(planned.tx.txId).toBe(t.txId);
   expect(planned.bindings.$a).toMatch(/^a1_[a-z0-9]+$/);
+  expect(planned).not.toHaveProperty("deduped");
   // A real commit still needs `project.write`.
   expect(code(await reader.call("tx.commit", { projectId, tx: t, generation }))).toBe("SCOPE_DENIED");
   expect(code(await reader.call("tx.commit", { projectId, tx: t, generation, dryRun: false }))).toBe("SCOPE_DENIED");
@@ -106,6 +110,15 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   await expect.poll(() => seen.length).toBe(1);
   expect(seen[0]).toMatchObject({ rev: 1, tx: { txId: t.txId }, bindings: planned.bindings });
   expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch })).rev).toBe(1);
+
+  // #617: a plan of the committed txId (by its author: another's is IDEM_KEY_REUSED) answers
+  // that commit, marked `deduped: true`; the commit's own retry is answered from the log unmarked.
+  expect(code(await reader.call("tx.commit", { projectId, tx: t, generation, dryRun: true }))).toBe("IDEM_KEY_REUSED");
+  const again = ok<{ rev: number; bindings: Record<string, string>; deduped?: boolean }>(await writer.call("tx.commit", { projectId, tx: t, generation, dryRun: true }));
+  expect(again).toMatchObject({ rev: 1, tx: { txId: t.txId }, bindings: planned.bindings, deduped: true });
+  const retried = ok<{ rev: number }>(await writer.call("tx.commit", { projectId, tx: t, generation }));
+  expect(retried.rev).toBe(1);
+  expect(retried).not.toHaveProperty("deduped");
 });
 
 test("a_plan_with_expect_rev_refuses_a_moved_head (7G Decision 6), as the commit would", async () => {

@@ -750,3 +750,46 @@ fn a_planned_commit_names_the_ids_the_commit_mints() {
     assert_eq!(planned.diff, made.diff);
     assert_eq!(made.bindings["$a"], format!("a1_{}", tag(&a, 0)));
 }
+
+/// The plan of a txId already committed answers that commit, noted `Deduped` (fin-node marks
+/// the answer `deduped: true` from the note, #617); a fresh plan is noted `Planned`.
+#[test]
+fn a_plan_of_a_committed_tx_id_is_noted_deduped() {
+    let e = env();
+    let mut a = e.create("a");
+    let tx = |id: &str| fin_core::Tx {
+        tx_id: id.into(),
+        author: "test".into(),
+        branch: fin_store::MAIN.into(),
+        base_rev: 0,
+        schema_version: fin_core::SCHEMA_VERSION,
+        args_hash: None,
+        via: None,
+        ops: vec![asset("/m/a.mov")],
+    };
+    let _ = a.plan_commit_at_generation(tx("p1"), None).unwrap();
+    assert_eq!(
+        a.take_write_outcome(),
+        Some(fin_store::WriteOutcome::Planned)
+    );
+    let made = a.commit(tx("p1")).unwrap();
+    let _ = a.take_write_outcome();
+    let again = a.plan_commit_at_generation(tx("p1"), None).unwrap();
+    assert_eq!(
+        a.take_write_outcome(),
+        Some(fin_store::WriteOutcome::Deduped)
+    );
+    assert_eq!(again.rev, made.rev);
+    assert_eq!(again.bindings, made.bindings);
+    // The answer fin-node sends: the commit's fields, `deduped` only when true.
+    let answer = |committed, deduped| {
+        serde_json::to_value(fin_store::CommitAnswer { committed, deduped }).unwrap()
+    };
+    let marked = answer(again, true);
+    assert_eq!(marked["deduped"], true);
+    assert_eq!(marked["rev"], made.rev);
+    assert_eq!(marked["tx"]["txId"], "p1");
+    let plain = answer(made.clone(), false);
+    assert!(plain.get("deduped").is_none(), "{plain}");
+    assert_eq!(plain, serde_json::to_value(&made).unwrap());
+}

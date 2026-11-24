@@ -104,6 +104,8 @@ export const ColourTagsSchema = Schema.Struct({
   transfer: TransferSchema,
 });
 export const colourTagsMatches: Same<typeof ColourTagsSchema.Type, T.ColourTags> = true;
+export const CommitAnswerSchema = opaque<T.CommitAnswer>();
+export const commitAnswerMatches: Same<typeof CommitAnswerSchema.Type, T.CommitAnswer> = true;
 export const CompactReportSchema = Schema.Struct({
   abandoned: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
   deleted: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),

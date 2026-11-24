@@ -10,6 +10,7 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { TxSetAsideSchema } from "./tx-set-aside.ts";
 import { ProjectListPayload, ProjectListSuccess } from "./project-rpcs.ts";
 import {
+  CommitAnswerSchema,
   CommittedTxSchema,
   CompactReportSchema,
   PatchRecordSchema,
@@ -290,6 +291,12 @@ const ExpectRev = Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isG
 export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
+/**
+ * `tx.commit`'s answer, passed through, typed as the generated `CommitAnswer`: the `CommittedTx`,
+ * and on a plan whose txId is already committed `deduped: true` (that commit, not a plan;
+ * announced as `tx.commit.dryRun.deduped`, #617).
+ */
+export const TxCommitSuccess = CommitAnswerSchema;
 
 export const SnapshotGetPayload = Schema.Struct({
   projectId: Schema.String,
@@ -425,11 +432,12 @@ export const FinRpcs = RpcGroup.make(
    * import are not gated. `dryRun: true` (spec 4 §4.9.7 question 10; `server.hello` announces
    * `tx.commit.dryRun`): the `CommittedTx` the commit would make (its minted bindings under the
    * project's tag), nothing kept, claimed or published, the write guard still checked, the
-   * template gate not run; it needs only `project.read`. Errors are the commit's.
+   * template gate not run; it needs only `project.read`. Errors are the commit's. A plan of a txId
+   * already committed answers that commit with `deduped: true` (`tx.commit.dryRun.deduped`, #617).
    */
   Rpc.make("tx.commit", {
     payload: TxCommitPayload,
-    success: CommittedTxSchema,
+    success: TxCommitSuccess,
     error: FinError,
   }),
   Rpc.make("snapshot.get", {

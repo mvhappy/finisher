@@ -7012,6 +7012,29 @@ export interface CommandRun {
   snapshot?: string;
 }
 /**
+ * `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
+ * true`) whose txId is already committed `deduped: true`: the answer is that commit, not a
+ * plan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).
+ * Absent otherwise, so a commit's answer is the bare `CommittedTx`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommitAnswer".
+ */
+export interface CommitAnswer {
+  bindings: {
+    [k: string]: string;
+  };
+  deduped?: boolean;
+  diff: Diff;
+  /**
+   * The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a
+   * link would double the size of every `CommittedTx`.
+   */
+  link?: Link;
+  rev: number;
+  tx: Tx;
+}
+/**
  * What one compaction run did (serialised camelCase; `waiting` and `abandoned` as
  * `[name, why]` pairs).
  *

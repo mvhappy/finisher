@@ -1,7 +1,7 @@
 // ProjectRegistry: open Engines, the `app.db` project index, per-(project, branch) op hubs and
 // per-project event hubs fed by each engine's `onEvent`.
 import { resolve } from "node:path";
-import type { AudioPlan, BranchView, CommittedTx, CompactReport, FontsPlan, FramePlan, ProjectStatusView, RebuildReport, VerifyReport } from "@finisher/core-types";
+import type { AudioPlan, BranchView, CommitAnswer, CommittedTx, CompactReport, FontsPlan, FramePlan, ProjectStatusView, RebuildReport, VerifyReport } from "@finisher/core-types";
 import type { FinError, Generation, HistoryLogResult, ProjectEvent, TxGetResult } from "@finisher/contracts";
 import { Engine } from "@finisher/fin-node";
 import { Context, Effect, Layer, type Scope, Semaphore, type Stream } from "effect";
@@ -52,9 +52,9 @@ export interface ProjectRegistryShape {
   readonly open: (dir: string, relocate?: boolean, expect?: OpenExpect) => Effect.Effect<ProjectRef, FinError>;
   /**
    * `generation`: `HISTORY_REWOUND` if the branch moved. `reach`: who commits, for `commitGate` (none: the server).
-   * `dryRun` (`tx.commit {dryRun: true}`): the engine's `planCommit`, no gate, nothing published.
+   * `dryRun` (`tx.commit {dryRun: true}`): the engine's `planCommit`, no gate, nothing published (a committed txId's: `deduped: true`, #617).
    */
-  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta, reach?: CommitReach, dryRun?: boolean) => Effect.Effect<CommittedTx, FinError>;
+  readonly commit: (projectId: string, tx: unknown, generation?: Generation, meta?: CallMeta, reach?: CommitReach, dryRun?: boolean) => Effect.Effect<CommitAnswer, FinError>;
   /** `branch`: an id, a name or `<name>#<id>`; resolved to the id first. */
   readonly snapshot: (
     projectId: string,
@@ -530,7 +530,7 @@ export function makeProjectRegistry(
           using(p, Effect.andThen((dryRun ? undefined : commitGate?.(projectId, p.dir, tx, reach)) ?? Effect.void, p.commitLock.withPermits(1)(
             Effect.uninterruptible(
               Effect.map(
-                call<Written<CommittedTx>>(p, (e) =>
+                call<Written<CommitAnswer>>(p, (e) =>
                   (dryRun ? e.planCommit : e.commit).call(e, JSON.stringify(tx), generation === undefined ? undefined : JSON.stringify(generation), writeMetaJson(meta)),
                 ),
                 (written) => publishResult(hubs, projectId, written, dryRun, (c) => onCommitted?.(projectId, c)),

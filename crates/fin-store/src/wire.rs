@@ -87,6 +87,19 @@ impl EngineEvent {
     }
 }
 
+/// `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
+/// true`) whose txId is already committed `deduped: true`: the answer is that commit, not a
+/// plan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).
+/// Absent otherwise, so a commit's answer is the bare `CommittedTx`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitAnswer {
+    #[serde(flatten)]
+    pub committed: CommittedTx,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deduped: bool,
+}
+
 /// A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:
 /// `project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with
 /// the server's font summary merged in (`fonts`, and its warnings after the store's; 4C
