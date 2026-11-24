@@ -30,3 +30,4 @@ export * from "./server-data.js";
 export * from "./test-hooks.js";
 export * from "./tls.js";
 export * from "./vault.js";
+export * from "./workspace-tree.js";
