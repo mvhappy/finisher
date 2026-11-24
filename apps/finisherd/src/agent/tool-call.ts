@@ -179,7 +179,7 @@ export function readToolCall(node: Pick<Node, "payload" | "blobRef">, blob: unkn
   return derive(named ? (v1.tool as string) : "fin", isObject(v1) ? v1.input : undefined, ctx, true, !named);
 }
 
-/** The most command ids one `agent.toolCall` entry lists (fin-core `MAX_TOOL_COMMANDS`). */
+/** The most command ids one `agent.toolCall` entry lists: fin-core's `MAX_TOOL_COMMANDS` (`events_agent.rs` pins them equal). Past it the entry's `commands` are cut without a marker; its content keeps every command. */
 export const JOURNAL_COMMANDS_MAX = 16;
 
 /** What the journal's `agent.toolCall` (v2) takes of a call announced as `p` (module docs). */

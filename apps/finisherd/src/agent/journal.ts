@@ -37,7 +37,7 @@
 //   payload (`tool-call.ts` `journalOf`): `tool` is its kind, `commands` its command ids (the
 //   wire's tables scrub a name this build lacks to `other`), `opaque` a shell line not read
 //   statically; `argsHash` is still the hash of the raw input, so joins with v1 entries hold.
-import type { Approval, Session, ToolCallPayload, Usage } from "@finisher/contracts";
+import type { Approval, ApprovalKind, Harness, Session, ToolCallPayload, Usage, Weights } from "@finisher/contracts";
 import { FIN_ERROR_CODES } from "../console/exit-codes.ts";
 import type { AgentApproval, AgentSession, AgentToolCall, AgentToolResult, AgentTurn, Attribution, Body, SessionTotals } from "@finisher/core-types";
 import type { Journal } from "@finisher/fin-node";
@@ -63,8 +63,14 @@ export interface AgentJournalDeps {
 
 // The wire forms finisherd sends (fin-core `wire_agent.rs`): raw model ids and upstreams,
 // unkeyed `blake3:` hashes and raw txIds, which the journal names, hashes and keys.
-type TurnIn = Omit<AgentTurn, "modelHash" | "upstreamHash">;
-type SessionIn = Omit<AgentSession, "modelHash">;
+// The stored types' kind lists are open (`StoredName`, #322); what this writer sends is closed,
+// the wire forms' enums, so a value no build knows fails to compile here.
+/** fin-core's `SessionTrigger` (the wire form's enum). */
+type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
+type Lists = { readonly harness: Harness; readonly weights: Weights };
+export type TurnMeta = Omit<AgentTurn, "modelHash" | "upstreamHash" | keyof Lists> & Lists;
+export type SessionMeta = Omit<AgentSession, "modelHash" | keyof Lists | "trigger"> & Lists & { readonly trigger: SessionTrigger };
+export type ApprovalMeta = Omit<AgentApproval, "subject" | "kind" | "provenance"> & { readonly kind: ApprovalKind };
 
 const SOURCE = "agent";
 const KV = 1;
@@ -206,7 +212,7 @@ export class AgentJournal implements RuntimeJournal {
       this.#expired(s);
       const code = codeOf(reason);
       const totals = phase === "ended" && session !== undefined ? this.#totals(session) : undefined;
-      const meta: SessionIn = {
+      const meta: SessionMeta = {
         sessionId: s.id,
         phase,
         ...this.#provenance(s),
@@ -273,7 +279,7 @@ export class AgentJournal implements RuntimeJournal {
       run.previousTurnId = undefined;
       const u = r.usage;
       const basis = u.costBasis ?? "unknown";
-      const meta: TurnIn = {
+      const meta: TurnMeta = {
         turnId,
         runId: r.runId,
         seq: run.seq,
@@ -392,7 +398,7 @@ export class AgentJournal implements RuntimeJournal {
     this.#done.set(key, true);
     const expired = a.status === "expired";
     const end = a.answeredAt ?? Math.min(this.#d.clock.now(), a.expiresAt);
-    const meta: Omit<AgentApproval, "subject"> = {
+    const meta: ApprovalMeta = {
       approvalId: a.id,
       sessionId: s.id,
       kind: a.kind,
