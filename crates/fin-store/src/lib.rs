@@ -25,6 +25,7 @@ pub mod devices;
 mod diffs;
 mod drops_index;
 mod export;
+pub mod file_refs;
 pub mod folder;
 pub mod fsio;
 mod guard;

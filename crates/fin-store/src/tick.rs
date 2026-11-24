@@ -407,6 +407,7 @@ impl Store {
         let missing = previous.record.is_none() && !previous.damaged;
         let wait = previous.other_writer_since(&self.server_id, known)
             || (missing && self.folder_has_other_writes(known));
+        crate::file_refs::note_acquired(&self.conn, &self.server_id, previous, lease.epoch(), wait);
         let now = self.ctl.now();
         let window = dir_cache_window(self.storage_kind());
         self.ctl.gate = Gate::Pending {
