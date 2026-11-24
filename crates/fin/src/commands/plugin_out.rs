@@ -20,6 +20,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::registry_output::BoolConst;
+
 /// `fin plugin search`: the newest listing of each plugin the added registries list
 /// (`plugin.search`'s `Listing[]`, wrapped).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -163,7 +165,7 @@ pub struct InstalledRow {
     pub installed_at: u64,
     /// Whole days its registry's metadata is past its expiry; absent while fresh.
     #[serde(default)]
-    pub registry_stale_days: Option<u32>,
+    pub registry_stale_days: Option<u16>,
     /// Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).
     #[serde(default)]
     pub problem: Option<String>,
@@ -247,7 +249,8 @@ pub struct StaleWarning {
     pub plugin: String,
     #[serde(default)]
     pub registry: Option<String>,
-    pub days: u64,
+    /// The plugin's `registryStaleDays`.
+    pub days: u16,
     pub fix: String,
 }
 
@@ -328,7 +331,26 @@ pub struct CommandEntry {
     pub title: String,
     pub writes: bool,
     pub timeout_s: u16,
-    pub args: SchemaSubset,
+    pub args: ArgsSchema,
+}
+
+/// A plugin command's argument schema: fin-plugin-api's [`SchemaSubset`] (its schema, `type:
+/// object`), but refusing a value that is not a JSON object, as that schema says (#571).
+/// fin-plugin-api's own type takes any value so its validator can report it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ArgsSchema(pub serde_json::Map<String, Value>);
+
+impl JsonSchema for ArgsSchema {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        SchemaSubset::schema_name()
+    }
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        SchemaSubset::schema_id()
+    }
+    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        SchemaSubset::json_schema(g)
+    }
 }
 
 /// `fin registry ls`: the added registries and the ones that could not be opened
@@ -431,7 +453,7 @@ pub enum RefreshResult {
 #[serde(deny_unknown_fields)]
 pub struct RefreshOk {
     pub id: String,
-    pub ok: bool,
+    pub ok: BoolConst<true>,
     pub status: RegistryEntry,
     pub report: RefreshReport,
 }
@@ -441,7 +463,7 @@ pub struct RefreshOk {
 #[serde(deny_unknown_fields)]
 pub struct RefreshFailed {
     pub id: String,
-    pub ok: bool,
+    pub ok: BoolConst<false>,
     pub error: RefreshError,
 }
 
@@ -517,3 +539,7 @@ pub struct Updated {
 pub struct ForgetOutput {
     pub forgotten: bool,
 }
+
+#[cfg(test)]
+#[path = "plugin_out_tests.rs"]
+mod tests;

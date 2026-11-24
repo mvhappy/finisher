@@ -57,6 +57,39 @@ pub struct Deprecated {
     pub use_name: String,
 }
 
+/// A boolean that is always `B` (a TS literal `true` or `false`): an untagged union's tag,
+/// e.g. a refresh result's `ok` (#571). Any other value is refused, and the schema says
+/// `const: B`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoolConst<const B: bool>;
+
+impl<const B: bool> Serialize for BoolConst<B> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(B)
+    }
+}
+
+impl<'de, const B: bool> Deserialize<'de> for BoolConst<B> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match bool::deserialize(d)? {
+            v if v == B => Ok(BoolConst),
+            v => Err(serde::de::Error::custom(format!("expected {B}, got {v}"))),
+        }
+    }
+}
+
+impl<const B: bool> JsonSchema for BoolConst<B> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        format!("BoolConst{B}").into()
+    }
+    fn inline_schema() -> bool {
+        true
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "boolean", "const": B })
+    }
+}
+
 /// A command answering one document of type `T`.
 pub const fn output_of<T: DeserializeOwned + JsonSchema>() -> Output {
     Output::Document(Shape {
