@@ -270,6 +270,10 @@ impl DecoderSession {
         rule: DeadlineRule,
         record: &DecoderHangs,
     ) -> Result<DecoderSession, CoreError> {
+        debug_assert!(
+            cfg.shared.is_none_or(|s| std::ptr::eq(&**s, cfg.track)),
+            "DecoderConfig::shared is not the Arc of its track"
+        );
         let owned = Arc::new(OwnedConfig {
             // The caller's shared track, else a copy of its own (#602).
             track: cfg
