@@ -10690,6 +10690,11 @@ export interface Listing {
   latest: string;
   license: string;
   /**
+   * Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details, #535); absent
+   * when it would not, or when this host's Node is unknown.
+   */
+  nodeExcluded?: NodeExcluded;
+  /**
    * Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);
    * absent when it would not. A listing may carry both marks.
    */
@@ -10699,6 +10704,22 @@ export interface Listing {
    * Versions offered to new installs (not yanked), oldest first.
    */
   versions: string[];
+}
+/**
+ * Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "NodeExcluded".
+ */
+export interface NodeExcluded {
+  /**
+   * The Node this host runs plugins on.
+   */
+  node: string;
+  /**
+   * The plugin's Node range (`runtime.node`), as `VersionReq` prints it.
+   */
+  range: string;
 }
 /**
  * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
@@ -11919,6 +11940,10 @@ export interface VersionInfo {
   length: number;
   license: string;
   manifestSha256: string;
+  /**
+   * The signed Node range of a node plugin, absent for any other runtime (#535).
+   */
+  node?: string;
   permissionsDigest: string;
   platforms: Platform[];
   /**
@@ -13560,6 +13585,13 @@ export interface TargetCustom {
    * Lowercase hex SHA-256 of `finisher-plugin.json`.
    */
   manifestSha256: string;
+  /**
+   * A node plugin's Node range (the manifest's `runtime.node`) as `VersionReq` prints it, as
+   * `hostApi` is; absent for any other runtime (#535). Search marks from it a range this
+   * host's Node misses; the plan checks it against the manifest. Present means a string: a
+   * signed `null` does not parse.
+   */
+  node?: string;
   /**
    * [`permissions_digest`] of the manifest's permissions.
    */

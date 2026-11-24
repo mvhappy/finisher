@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use fin_plugin_api::{
-    FeatureId, Incompatible, Platform, PlatformExcluded, PluginKind, SchemaSubset,
+    FeatureId, Incompatible, NodeExcluded, Platform, PlatformExcluded, PluginKind, SchemaSubset,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,9 @@ pub struct Listing {
     /// Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details).
     #[serde(default)]
     pub platform_excluded: Option<PlatformExcluded>,
+    /// Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details).
+    #[serde(default)]
+    pub node_excluded: Option<NodeExcluded>,
 }
 
 /// `fin plugin info`: what each registry signs about the plugin, and its installed row
@@ -87,6 +90,9 @@ pub struct VersionInfo {
     /// The signed `requires`, absent for a legacy package.
     #[serde(default)]
     pub requires: Option<Vec<FeatureId>>,
+    /// The signed Node range of a node plugin, absent for any other runtime.
+    #[serde(default)]
+    pub node: Option<String>,
     /// The target name, its signed length and SHA-256.
     pub target: String,
     pub length: u64,
