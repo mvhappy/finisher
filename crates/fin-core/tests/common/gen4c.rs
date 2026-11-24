@@ -229,6 +229,8 @@ pub fn base4c(s: &Shape) -> Project {
             name: "Big".into(),
             from: None,
             set: BTreeMap::from([("text.size".into(), ParamValue::Number(80.0))]),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         BinAdd {
@@ -573,7 +575,7 @@ pub fn g_edit() -> impl Strategy<Value = G> {
         1 => (tk(), 0usize..4).prop_map(|((t, k), j)| G::KeyRemove { t, k, j }),
         3 => (0usize..4, 0u8..4, 0usize..4).prop_map(|(k, what, x)| G::Caption { k, what, x }),
         1 => (0u8..3, 20i64..90).prop_map(|(from, v)| G::StyleAdd { from, v }),
-        2 => (0usize..3, 0u8..4, 20i64..90).prop_map(|(k, which, v)| G::StyleSet { k, which, v }),
+        2 => (0usize..3, 0u8..6, 20i64..90).prop_map(|(k, which, v)| G::StyleSet { k, which, v }),
         2 => (0u8..4, prop::option::of(0u32..2))
             .prop_map(|(which, fallback)| G::FontPin { which, fallback }),
     ]
@@ -1097,13 +1099,31 @@ impl World {
                     name: format!("S{v}"),
                     from,
                     set: BTreeMap::from([("text.size".into(), ParamValue::Number(v as f64))]),
+                    safe_area: None,
+                    origin: None,
                 }
                 .into()
             }
             G::StyleSet { k, which, v } => {
                 let styles: Vec<&String> = self.state.styles.keys().collect();
                 let st = self.key(pick(&styles, k)?);
+                // #316: a copied area set or cleared (`which` 5), and a zone set or reset that
+                // drops it (4).
+                if which == 5 {
+                    let area = (v % 2 == 0).then_some(fin_core::SafeArea {
+                        zone: None,
+                        width: 1080,
+                        height: 1920,
+                        top: v as u32,
+                        bottom: 100,
+                        left: 40,
+                        right: v as u32,
+                    });
+                    return Some(fin_core::StyleSetSafeArea { style: st, area }.into());
+                }
                 let (path, value) = match which {
+                    4 if v % 3 == 0 => ("safeZone", None),
+                    4 => ("safeZone", Some(ParamValue::Text("tiktok".into()))),
                     0 => ("text.size", Some(ParamValue::Number(v as f64))),
                     1 => ("text.size", None),
                     2 => (
@@ -1442,56 +1462,7 @@ fn mode_of(lift: bool) -> DeleteMode {
     }
 }
 
-/// Every op name a client or internal tx may hold (aliases excluded).
-pub const OP_NAMES: &[&str] = &[
-    "asset.add",
-    "asset.move",
-    "asset.remove",
-    "asset.reprobe",
-    "bin.add",
-    "bin.move",
-    "bin.remove",
-    "caption.merge",
-    "caption.setStyle",
-    "caption.setText",
-    "caption.setWords",
-    "caption.split",
-    "effect.add",
-    "effect.move",
-    "effect.remove",
-    "effect.restore",
-    "font.pin",
-    "font.repin",
-    "font.unpin",
-    "item.delete",
-    "item.insert",
-    "item.link",
-    "item.move",
-    "item.remove",
-    "item.restore",
-    "item.slide",
-    "item.slip",
-    "item.split",
-    "item.trim",
-    "item.unlink",
-    "keyframe.remove",
-    "keyframe.set",
-    "marker.add",
-    "marker.remove",
-    "marker.set",
-    "param.set",
-    "style.add",
-    "style.remove",
-    "style.set",
-    "timeline.add",
-    "timeline.remove",
-    "timeline.restore",
-    "timeline.set",
-    "track.add",
-    "track.move",
-    "track.remove",
-    "track.restore",
-    "track.set",
-    "transition.remove",
-    "transition.set",
-];
+#[path = "gen4c_names.rs"]
+mod names;
+#[allow(unused_imports, reason = "only the props binaries read it")]
+pub use names::OP_NAMES;

@@ -518,7 +518,8 @@ impl Inputs {
         }
     }
 
-    /// These inputs with `name` bound to the file `f`.
+    /// These inputs with `name` bound to the file `f` (its one test is Unix-only).
+    #[cfg(unix)]
     pub(crate) fn with_file(&self, name: &InputName, f: BoundFile) -> Inputs {
         let mut places = (*self.places).clone();
         places.insert(name.clone(), Place::File(FileInput::at(f)));

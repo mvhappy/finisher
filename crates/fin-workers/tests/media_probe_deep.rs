@@ -231,3 +231,44 @@ fn a_changed_original_says_how_to_get_it_back() {
         e.message
     );
 }
+
+/// #555 through the worker (`MediaFamily::run` hands the job's cancel to the readers it
+/// opens): a test-hooks worker whose first AV1 decoder is a fake `d3d11va` whose session never
+/// answers. A cancel while the probe waits on it ends the job with `JOB_CANCELLED` within 2 s,
+/// not at the session's deadline (120 frames of the 30 fps clip: 4 s), after which the probe
+/// would decode on the fallback and answer for the asset.
+#[test]
+fn a_cancel_ends_a_probe_stuck_on_a_hardware_decoder() {
+    use std::time::{Duration, Instant};
+    let fx = Fixture::new();
+    let mut env = media_support::worker_env();
+    env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
+    let mut w = spawn_with(&["media"], &env);
+    w.hello();
+    let job = fx.job(None);
+    let mut start = job.start(
+        "media.probeDeep",
+        serde_json::to_value(params(&fx.av1_id, "fp-av1")).unwrap(),
+        &["in/manifest.json"],
+    );
+    // An OS decoder tried before the fake (class `gpu`) would decode: avoided, as a host that
+    // planned without it would (VideoToolbox on Apple M3 and later, Media Foundation's own).
+    let os = media_support::av1_decoder();
+    if os.1 == VendorClass::Os {
+        start.job.extra = Some(serde_json::json!({
+            "avoid": { "decoders": [{ "backend": os.0, "codec": "av1" }] }
+        }));
+    }
+    w.send(&HostMsg::Start(start));
+    // Long enough for the probe to reach the decode, well inside the session's deadline.
+    std::thread::sleep(Duration::from_millis(1000));
+    let cancelled = Instant::now();
+    w.cancel("j1");
+    let run = w.drive(no_calls);
+    let took = cancelled.elapsed();
+    assert_eq!(run.error().code, "JOB_CANCELLED", "{:?}", run.end);
+    assert!(
+        took < Duration::from_secs(2),
+        "answered {took:?} after the cancel"
+    );
+}

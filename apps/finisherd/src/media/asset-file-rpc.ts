@@ -12,6 +12,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import type { HashFill } from "./hash-fill.ts";
 import type { LegacyRelink } from "./legacy-relink.ts";
 import { type LinkedFolders, mediaFolderMap } from "./linked-folders.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 
@@ -45,3 +46,6 @@ export function assetFileHandlers({ guard, media, registry, ownerOf }: AssetFile
       guard("media.folder.map", media?.folders === undefined ? Effect.fail(finError("SERVER_UNAVAILABLE", "linked folders are not served here", { feature: "linkedFolders" })) : mediaFolderMap(media.folders, req, ownerOf(options))),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => assetFileHandlers({ guard: ctx.guard, media: ctx.mediaProxy, registry: ctx.registry, ownerOf: ctx.ownerOf });

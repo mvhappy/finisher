@@ -29,7 +29,7 @@ import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaCombine, mediaJournal } from "./media.journal.ts";
 import { outcomeOf } from "./media.proxy.ts";
-import { bindInputs, withoutRoot, INPUT_FILES, libraryRequest } from "../materialiser.ts";
+import { bindInputs, INPUT_FILES, libraryRequest, workerLibraryFile } from "../materialiser.ts";
 
 export const MEDIA_PCM = "media.pcm";
 
@@ -77,8 +77,9 @@ export function mediaPcmKind(deps: PcmKindDeps): KindSpec<PcmParams, unknown> {
     crashRestarts: true,
     memory: BATCH_MEMORY,
     files: (p) => [...(p.asset == null ? [] : [{ name: "in/manifest.json", mode: "read" as const }]), ...INPUT_FILES, { name: "out/", mode: "write" as const }],
-    // A library file's root is the host's (the materialiser binds it): never the worker's (#327).
-    workerParams: (p) => (p.file == null ? p : { ...p, file: withoutRoot(p.file) }),
+    // A library file's root and catalogue facts are the host's (the materialiser binds them):
+    // never the worker's (#327, #654).
+    workerParams: (p) => (p.file == null ? p : { ...p, file: workerLibraryFile(p.file) }),
     prepare: (ctx) =>
       Effect.gen(function* () {
         const p = ctx.job.params;

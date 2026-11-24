@@ -386,6 +386,8 @@ fn unpin_in_use_refused() {
         name: "S".into(),
         from: None,
         set: BTreeMap::new(),
+        safe_area: None,
+        origin: None,
     };
     let q = apply(&p, vec![add.into()]).project;
     let e = try_apply(&q, vec![unpin(INTER)]).unwrap_err();
@@ -435,6 +437,8 @@ fn undo_of_a_planned_pin_skips_the_use_check() {
         name: "S".into(),
         from: None,
         set: BTreeMap::new(),
+        safe_area: None,
+        origin: None,
     };
     let before = apply(&with_caption_track(), vec![style.into()]).project;
     let import = apply(

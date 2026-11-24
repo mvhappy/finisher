@@ -1939,6 +1939,12 @@
             "tx.ops.*.op": "style.set"
           },
           "method": "tx.commit"
+        },
+        {
+          "match": {
+            "tx.ops.*.op": "style.setSafeArea"
+          },
+          "method": "tx.commit"
         }
       ],
       "toolName": "style_set",
@@ -3288,6 +3294,43 @@
       ],
       "toolName": "asset_update",
       "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "workspace",
+      "id": "workspace.ls",
+      "identity": [
+        "projectId"
+      ],
+      "mutates": false,
+      "name": "workspace.ls",
+      "rpcs": [
+        {
+          "method": "workspace.list"
+        }
+      ],
+      "toolName": "workspace_ls",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "workspace",
+      "id": "workspace.gc",
+      "identity": [
+        "projectId",
+        "list"
+      ],
+      "mutates": true,
+      "name": "workspace.gc",
+      "rpcs": [
+        {
+          "method": "workspace.gc"
+        }
+      ],
+      "toolName": "workspace_gc",
+      "write": false
     },
     {
       "argKinds": {},

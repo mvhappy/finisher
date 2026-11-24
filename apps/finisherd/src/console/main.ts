@@ -11,6 +11,7 @@ import { agent } from "./commands/agent.ts";
 import { audit } from "./commands/audit.ts";
 import { auth } from "./commands/auth.ts";
 import { cache } from "./commands/cache.ts";
+import { workspace } from "./commands/workspace.ts";
 import type { CommandContext } from "./commands/context.ts";
 import { devices, revoke } from "./commands/devices.ts";
 import { diagnostics } from "./commands/diagnostics.ts";
@@ -22,6 +23,7 @@ import { pair } from "./commands/pair.ts";
 import { project } from "./commands/project.ts";
 import { remote } from "./commands/remote.ts";
 import { review } from "./commands/review.ts";
+import { sandbox } from "./commands/sandbox.ts";
 import { status } from "./commands/status.ts";
 import { tls } from "./commands/tls.ts";
 import { training } from "./commands/training.ts";
@@ -43,6 +45,7 @@ const COMMANDS: Record<string, (ctx: CommandContext) => Promise<number>> = {
   provider,
   training,
   cache,
+  workspace,
   models,
   review,
   mcp,
@@ -56,6 +59,8 @@ const COMMANDS: Record<string, (ctx: CommandContext) => Promise<number>> = {
   remote,
   tls,
   env,
+  // #441: the Windows no-network filter, a one-off elevated step.
+  sandbox: (ctx) => sandbox(ctx),
 };
 
 export const HELP = `Usage: finisherd [serve] [--server-data <dir>]
@@ -131,10 +136,13 @@ Agent sessions (sub-project 7):
   provider signin|signout claudeCode       prints the CLI's own sign-in commands to run here; runs nothing
   training closed-targets [--json]         the counsel gate on closed-model training targets
   cache status [--json]                    the media cache: its size against the cap, by recipe
+  workspace ls --project <dir|id> [--session <id>] [--json]
+                                           a project's agent workspace: its files, and which the edit uses
   models ls [--json]                       the models enabled plugins name: size, licence, attribution, state
   models fetch <model>...                  fetch models now (also with analysis.models.autoFetch off)
   review policy show --project <dir|id> [--json]
                                            protected branches, required review, auto merge
+  sandbox network status [--json]          Windows: whether the no-network firewall filter is installed
 These change something (each needs an interactive terminal and your confirmation):
   agent approve <approval> allow|deny [--add <amount> [--kind tokens|money|wallMs]] [--remember session|project|projectLocal]
                                            --add raises a budget: USD, tokens (200k) or time (30m);
@@ -154,7 +162,12 @@ These change something (each needs an interactive terminal and your confirmation
   provider account confirm claudeCode      new Claude Code sessions run on the account it is signed in to now
   training closed-targets pendingCounsel|cleared|excluded
   cache gc [--to <GiB>]                    evict unpinned media cache entries down to the cap or lower
+  workspace gc --project <dir|id> [--session <id>] [--older <n>d|h|m]
+                                           delete what no edit needs: ended sessions' drafts, old looks,
+                                           copies no commit ever named (shows the list first)
   models rm <model>...                     delete models' files (refused while a stage or a job uses one)
+  sandbox network install|uninstall        Windows: add or remove the no-network firewall filter
+                                           (asks for an administrator's approval)
   review policy set --project <dir|id> [--protect <branch>]... [--unprotect <branch>]...
               [--require-review on|off] [--auto-merge on|off]
                                            auto merge answers AUTO_MERGE_UNAVAILABLE for now

@@ -21,7 +21,9 @@
 use std::sync::LazyLock;
 
 use crate::layout::{Align, TextStyle};
-use crate::model::{Anchor, CaptionBox, CaptionPosition, CaptionStyle, Resolution, Stroke};
+use crate::model::{
+    Anchor, CaptionBox, CaptionPosition, CaptionStyle, Resolution, SafeArea, Stroke,
+};
 use crate::time::Rational;
 
 /// A named safe zone: insets from each edge in px at the reference size `width`×`height`.
@@ -38,6 +40,22 @@ pub struct SafeZone {
     pub source: &'static str,
     /// When the source was read (`YYYY-MM-DD`).
     pub checked: &'static str,
+}
+
+impl SafeZone {
+    /// The zone as an area a style holds (arch D48, #316): its reference size and insets, and
+    /// its name as provenance. [`area_box`] of it is [`safe_box`] of the zone, bit for bit.
+    pub fn area(&self) -> SafeArea {
+        SafeArea {
+            zone: Some(self.name.to_string()),
+            width: self.width,
+            height: self.height,
+            top: self.top,
+            bottom: self.bottom,
+            left: self.left,
+            right: self.right,
+        }
+    }
 }
 
 const ZONES: &[SafeZone] = &[
@@ -108,16 +126,23 @@ pub fn safe_zone(name: &str) -> Option<&'static SafeZone> {
     current().zones.iter().find(|z| z.name == name)
 }
 
-/// The box `[x, y, width, height]` (px) of `zone` on a frame of `resolution`: each inset scaled
-/// by its own axis (`resolution.width / zone.width` across, `height / zone.height` down).
-/// Arithmetic only (Global Constraints, Determinism).
+/// The box `[x, y, width, height]` (px) of `zone` on a frame of `resolution`: [`area_box`] of
+/// [`SafeZone::area`].
 pub fn safe_box(zone: &SafeZone, resolution: Resolution) -> [f64; 4] {
+    area_box(&zone.area(), resolution)
+}
+
+/// The box `[x, y, width, height]` (px) of `area` on a frame of `resolution`: each inset scaled
+/// by its own axis (`resolution.width / area.width` across, `height / area.height` down).
+/// Arithmetic only (Global Constraints, Determinism). `area` keeps its bounds
+/// ([`SafeArea::check`]), so the inset sums do not overflow.
+pub fn area_box(area: &SafeArea, resolution: Resolution) -> [f64; 4] {
     let (w, h) = (f64::from(resolution.width), f64::from(resolution.height));
-    let kx = w / f64::from(zone.width);
-    let ky = h / f64::from(zone.height);
-    let (x, y) = (f64::from(zone.left) * kx, f64::from(zone.top) * ky);
-    let width = w - f64::from(zone.left + zone.right) * kx;
-    let height = h - f64::from(zone.top + zone.bottom) * ky;
+    let kx = w / f64::from(area.width);
+    let ky = h / f64::from(area.height);
+    let (x, y) = (f64::from(area.left) * kx, f64::from(area.top) * ky);
+    let width = w - (f64::from(area.left) + f64::from(area.right)) * kx;
+    let height = h - (f64::from(area.top) + f64::from(area.bottom)) * ky;
     [x, y, width, height]
 }
 
@@ -156,6 +181,8 @@ fn base_style() -> CaptionStyle {
         gap: half(),
         max_duration: None,
         animation: None,
+        safe_area: None,
+        origin: None,
     }
 }
 

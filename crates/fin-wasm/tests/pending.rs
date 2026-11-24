@@ -606,6 +606,29 @@ fn pending_mark_in_object_key_refused() {
     assert_eq!(states(&sess), json!([["p1", "queued"]]));
 }
 
+/// #628: the mark is refused in an object key at any depth, not only at an op's top level.
+#[test]
+fn pending_mark_in_nested_object_key_refused() {
+    let s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let mut graphic = op(clip(&a1, "$g", 0, 1));
+    let body = graphic.as_object_mut().unwrap();
+    body.remove("speed");
+    body.insert("kind".into(), "graphic".into());
+    body.insert(
+        "slots".into(),
+        json!({ "title": { "deep": [{ "k\u{1}pending\u{1}0": 1 }] } }),
+    );
+    let e = sess.propose(&proposal("p1", &[graphic])).unwrap_err();
+    assert_eq!(e.code, "INVALID_FORMAT", "{e:?}");
+    assert_eq!(
+        e.details["reason"], "a string holds a reserved mark",
+        "{e:?}"
+    );
+    assert_eq!(states(&sess), json!([]));
+}
+
 /// The last [`RESOLVED_KEPT`] resolved txIds are refused for reuse; the one before them is
 /// forgotten and may be proposed again (#575).
 #[test]

@@ -24,9 +24,9 @@ pub struct RootIdentity {
 
 /// A bad identity (`Err`): rejected by the task's `compute`, so the promise rejects rather than
 /// the call throwing.
-type Expect = std::result::Result<Option<FolderId>, ()>;
+pub(crate) type Expect = std::result::Result<Option<FolderId>, ()>;
 
-fn folder_id(expect: Option<RootIdentity>) -> Expect {
+pub(crate) fn folder_id(expect: Option<RootIdentity>) -> Expect {
     let Some(id) = expect else { return Ok(None) };
     let word = |b: &BigInt| match b.get_u64() {
         (false, v, true) => Ok(v),
@@ -38,7 +38,7 @@ fn folder_id(expect: Option<RootIdentity>) -> Expect {
     }))
 }
 
-fn checked(expect: Expect) -> Result<Option<FolderId>> {
+pub(crate) fn checked(expect: Expect) -> Result<Option<FolderId>> {
     expect.map_err(|()| {
         reject(CoreError::new(
             "INVALID_REQUEST",

@@ -465,10 +465,19 @@ fn library_params(c: &Clip, size_off: u64) -> ProxyParams {
             input: InputName::library("l1").unwrap(),
             root: None,
             rel: serde_json::to_value(rel(&["clip.mp4"])).unwrap(),
-            expect,
+            expect: Some(expect),
             hydrate: false,
         }),
         ..params("fp", ProxyTier::Scrub)
+    }
+}
+
+/// `p` bound in `job` below `root`, as its worker gets it: the file without the catalogue's
+/// facts, which only the binding carries (#654).
+fn bound_params(job: &Job, p: &ProxyParams, root: &Path) -> ProxyParams {
+    ProxyParams {
+        file: Some(bind_library(job, p.file.as_ref().unwrap(), root)),
+        ..p.clone()
     }
 }
 
@@ -478,8 +487,7 @@ fn library_files_open_through_the_catalogue_s_expectations() {
     let job = Job::new();
     let root = c.path.parent().unwrap();
     // A file that is not what the catalogue says is FILE_CHANGED (the stage rescans it).
-    let changed = library_params(&c, 1);
-    bind_library(&job, changed.file.as_ref().unwrap(), root);
+    let changed = bound_params(&job, &library_params(&c, 1), root);
     assert_eq!(
         outcome(&run(&job, &changed), "fp").unwrap_err(),
         "FILE_CHANGED"
@@ -487,8 +495,7 @@ fn library_files_open_through_the_catalogue_s_expectations() {
     if !gpu_or_skip("library_files_open_through_the_catalogue_s_expectations") {
         return;
     }
-    let same = library_params(&c, 0);
-    bind_library(&job, same.file.as_ref().unwrap(), root);
+    let same = bound_params(&job, &library_params(&c, 0), root);
     let r = outcome(&run(&job, &same), "fp").unwrap();
     assert_eq!(r.frames, 3);
     assert_eq!(ids(&entry(&job, &r.key).join(PROXY_FILE)), ids(&c.path));

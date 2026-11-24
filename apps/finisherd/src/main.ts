@@ -87,7 +87,7 @@ import { Nonces } from "./auth/nonces.ts";
 import { ServerControlTag } from "./server-admin.ts";
 import { isServeCommand, runConsole } from "./console/main.ts";
 import { aclBroker, sweepAtStart } from "./sandbox/broker.ts";
-import { currentSandboxStatus, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
+import { currentSandboxStatus, networkWarning, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
 import { AgentRuntimeTag, buildAgentRuntime, startAgentReviews } from "./agent/wiring.ts";
 import { type AgentListener, agentConnections, agentEndpoint, makeAgentListener, makeAgentTcpServer, rateLimited } from "./agent/listener.ts";
 import type { ServeOptions } from "./serve-options.ts";
@@ -365,6 +365,8 @@ export const serve = ({
       const sandbox = currentSandboxStatus();
       reporterFor(diagnostics.journal, (m) => logSink("warning", m)).report(sandbox);
       for (const w of sandboxWarnings(sandbox)) yield* Effect.logWarning(`finisherd: ${w.code} (${String(w.details.profile)}): ${w.message}`);
+      const unfiltered = networkWarning(sandbox);
+      if (unfiltered !== undefined) yield* Effect.logWarning(`finisherd: ${unfiltered.code}: ${unfiltered.message} ${unfiltered.fix}`);
       // The outcome tracker (Task 11) emits 5E's `review.verdict` into this journal once the kind exists.
       const lineage = new BranchLineage();
       // Plugin host calls (sp8b Task 7) read live invokers, session branch reach and snapshots.

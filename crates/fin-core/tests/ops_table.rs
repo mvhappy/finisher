@@ -508,6 +508,7 @@ fn every_variant() -> Vec<Op> {
             | Op::StyleAdd(_)
             | Op::StyleSet(_)
             | Op::StyleRemove(_)
+            | Op::StyleSetSafeArea(_)
             | Op::FontPin(_)
             | Op::FontUnpin(_)
             | Op::FontRepin(_)
@@ -546,6 +547,8 @@ fn styles_and_fonts() -> Vec<Op> {
             name: "Big".into(),
             from: Some("st2".into()),
             set: [("text.size".to_string(), ParamValue::Number(80.0))].into(),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         StyleSet {
@@ -556,6 +559,19 @@ fn styles_and_fonts() -> Vec<Op> {
         .into(),
         StyleRemove {
             style: "st2".into(),
+        }
+        .into(),
+        fin_core::StyleSetSafeArea {
+            style: "st2".into(),
+            area: Some(fin_core::SafeArea {
+                zone: Some("tiktok".into()),
+                width: 720,
+                height: 1280,
+                top: 160,
+                bottom: 440,
+                left: 80,
+                right: 80,
+            }),
         }
         .into(),
         FontPinOp {

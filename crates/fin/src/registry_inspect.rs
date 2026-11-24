@@ -3,7 +3,7 @@
 
 use crate::commands::{inspect, log};
 use crate::registry::{Command, schema_of};
-use crate::registry_output::{Output, output_of};
+use crate::registry_output::{Output, output_of, read_output_of};
 use crate::registry_rpcs::{Row, RpcUse, row, rpc};
 
 const fn read(
@@ -30,7 +30,7 @@ const fn read(
 
 pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
-        output: output_of::<inspect::out::TrackLsOutput>(),
+        output: read_output_of::<inspect::out::TrackLsOutput>(),
         ..read(
             "track.ls",
             "track",
@@ -40,7 +40,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
         )
     },
     Command {
-        output: output_of::<inspect::out::AssetLsOutput>(),
+        output: read_output_of::<inspect::out::AssetLsOutput>(),
         ..read(
             "asset.ls",
             "asset",
@@ -50,7 +50,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
         )
     },
     Command {
-        output: output_of::<inspect::out::BinLsOutput>(),
+        output: read_output_of::<inspect::out::BinLsOutput>(),
         ..read(
             "bin.ls",
             "bin",
@@ -60,7 +60,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
         )
     },
     Command {
-        output: output_of::<inspect::out::EffectLsOutput>(),
+        output: read_output_of::<inspect::out::EffectLsOutput>(),
         ..read(
             "effect.ls",
             "effect",

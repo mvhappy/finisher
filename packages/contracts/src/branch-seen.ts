@@ -1,5 +1,5 @@
-// `branch.seen` and `branch.seen.ack` (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 4),
-// spread into `FinRpcs` (`rpc.ts`) so that file stays small. Their rules are in `scopes.ts`.
+// The schemas of `branch.seen` and `branch.seen.ack` (arch D41, #303; plan
+// `2026-11-23-arch-seen-rev.md` Task 4). The RPCs and their rules are in `rpc/history.ts`.
 //
 // The server keeps a read cursor for each `agent` and `mcp` author per project and branch id: the
 // rev the author last read there, and the generation it was read at. `fin` asks `branch.seen`
@@ -9,8 +9,6 @@
 // `through`, under the ack rule. A principal whose cursor is not kept (a person's `fin`) gets
 // the same answer from its own `from`, and its ack moves nothing.
 import { Schema } from "effect";
-import { Rpc } from "effect/rpc";
-import { FinError } from "./errors.ts";
 
 /** The notices one `branch.seen` answer lists at most; `more` counts the rest. */
 export const SEEN_NOTICES_MAX = 20;
@@ -76,11 +74,6 @@ export const BranchSeenAckPayload = Schema.Struct({
  * moved, which only makes a later write's window longer. `rev`: the kept cursor after the ack.
  */
 export const BranchSeenAckSuccess = Schema.Struct({ moved: Schema.Boolean, rev: Schema.optional(Rev) });
-
-export const BRANCH_SEEN_RPCS = [
-  Rpc.make("branch.seen", { payload: BranchSeenPayload, success: BranchSeenSuccess, error: FinError }),
-  Rpc.make("branch.seen.ack", { payload: BranchSeenAckPayload, success: BranchSeenAckSuccess, error: FinError }),
-] as const;
 
 export type BranchSeenResult = typeof BranchSeenSuccess.Type;
 export type SeenNotice = typeof SeenNoticeSchema.Type;

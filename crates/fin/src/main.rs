@@ -44,6 +44,7 @@ mod registry_plugins;
 mod registry_rpcs;
 mod registry_rpcs_edit;
 mod registry_settings;
+mod seen;
 mod values;
 
 use std::ffi::OsString;
@@ -189,6 +190,8 @@ pub(crate) enum Cmd {
     Context,
     Budget,
     Note(commands::note::NoteArgs),
+    #[command(subcommand)]
+    Workspace(commands::workspace::WorkspaceCmd),
     Help {
         topic: Option<String>,
     },
@@ -445,6 +448,7 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
         Some(Cmd::Whoami) => commands::whoami::run(),
         Some(Cmd::Context) => commands::context::context(backend()?.as_ref(), g),
         Some(Cmd::Note(a)) => commands::note::run(backend()?.as_ref(), &a),
+        Some(Cmd::Workspace(c)) => commands::workspace::run(backend()?.as_ref(), g, &c),
         Some(Cmd::Budget) => commands::context::budget(backend()?.as_ref()),
         Some(Cmd::Apply(a)) => commands::apply::run(backend()?.as_ref(), g, &a),
         // Taken by `Write::from_cmd` above; listed so a new command still has to be placed.

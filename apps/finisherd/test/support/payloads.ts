@@ -27,6 +27,7 @@ import { SETTINGS_PAYLOADS } from "./payloads/settings.ts";
 import { SNAPSHOT_PAYLOADS } from "./payloads/snapshot.ts";
 import { TRAINING_PAYLOADS } from "./payloads/training.ts";
 import { TX_PAYLOADS } from "./payloads/tx.ts";
+import { WORKSPACE_PAYLOADS } from "./payloads/workspace.ts";
 import type { FinRpcTag } from "./payloads/shared.ts";
 
 export { type FinRpcTag, P } from "./payloads/shared.ts";
@@ -57,4 +58,5 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   ...SNAPSHOT_PAYLOADS,
   ...TRAINING_PAYLOADS,
   ...TX_PAYLOADS,
+  ...WORKSPACE_PAYLOADS,
 };

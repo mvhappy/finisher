@@ -3246,7 +3246,7 @@
       "type": "object"
     },
     "CaptionStyle": {
-      "description": "A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in\n`fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths\nare px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a v1 name, read from\n  `fin_core::captions::frozen_v1::zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
+      "description": "A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in\n`fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths\nare px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside its safe zone: `safeArea` when the style has one (a\n  copied zone, arch D48, #316), else the v1 zone `safeZone` names (read from\n  `fin_core::captions::frozen_v1::zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`;\n- `origin` (schema 10) is provenance only: the built-in (`preset:<name>`) or pack style\n  (`@publisher/pack:<name>`) the style was copied from. Eval, replay and validation never\n  read it, and an edit keeps it.",
       "properties": {
         "animation": {
           "$ref": "#/$defs/CaptionAnimation"
@@ -3282,8 +3282,14 @@
         "name": {
           "type": "string"
         },
+        "origin": {
+          "type": "string"
+        },
         "position": {
           "$ref": "#/$defs/CaptionPosition"
+        },
+        "safeArea": {
+          "$ref": "#/$defs/SafeArea"
         },
         "safeZone": {
           "type": "string"
@@ -16741,6 +16747,26 @@
         {
           "allOf": [
             {
+              "$ref": "#/$defs/StyleSetSafeArea"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "style.setSafeArea",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets (or, with no `area`, clears) a project caption style's copied safe area."
+        },
+        {
+          "allOf": [
+            {
               "$ref": "#/$defs/FontPinOp"
             },
             {
@@ -21001,14 +21027,13 @@
     },
     "ProxyLibraryFile": {
       "additionalProperties": false,
-      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds\nfrom its registry and catalogue (the worker reads the binding's).",
+      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds\nfrom its registry and catalogue: host only, the worker reads the binding's and its params\ncarry none of them (`workerParams`, #327, #654).",
       "properties": {
         "expect": {
-          "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`."
+          "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted\nparams must carry it (`validateJobParams`), the materialiser binds it, and the worker's\nparams leave it out (#654)."
         },
         "hydrate": {
-          "default": false,
-          "description": "The library hydrates cloud-only files when read.",
+          "description": "The library hydrates cloud-only files when read. Host only, as `expect`.",
           "type": "boolean"
         },
         "input": {
@@ -21033,8 +21058,7 @@
       "required": [
         "library",
         "input",
-        "rel",
-        "expect"
+        "rel"
       ],
       "type": "object"
     },
@@ -23554,6 +23578,53 @@
       ],
       "type": "string"
     },
+    "SafeArea": {
+      "description": "A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at\nthe reference size `width × height`, scaled to the timeline by axis as a named zone is\n(`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.\n\nStructural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a\npack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,\n`left + right < width`, `top + bottom < height`, `zone` at most\n[`MAX_SAFE_AREA_ZONE_BYTES`] bytes.",
+      "properties": {
+        "bottom": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "right": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "top": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ],
+      "type": "object"
+    },
     "SampleEntry": {
       "additionalProperties": false,
       "description": "One top-level entry of a root, kept to confirm a volume change (Decision 17). No name:\nentries are matched by file id, size and mtime.",
@@ -23700,6 +23771,65 @@
         }
       ]
     },
+    "SandboxNetworkFilter": {
+      "description": "Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without\nit a container without `internetClient` is still refused every connection, but can tell an\nopen port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "installed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The engine would not say (`reason`: its error).",
+          "properties": {
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not Windows.",
+          "properties": {
+            "kind": {
+              "const": "notApplicable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SandboxOs": {
       "description": "The operating system a sandbox applies on.",
       "enum": [
@@ -23738,6 +23868,14 @@
         "hook": {
           "$ref": "#/$defs/SandboxMechanism"
         },
+        "network": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SandboxNetworkFilter"
+            }
+          ],
+          "description": "Windows: whether the no-network WFP filter is there (#441)."
+        },
         "os": {
           "$ref": "#/$defs/SandboxOs"
         },
@@ -23753,7 +23891,8 @@
         "agent",
         "hook",
         "worker",
-        "plugin"
+        "plugin",
+        "network"
       ],
       "type": "object"
     },
@@ -24835,7 +24974,7 @@
       "type": "object"
     },
     "StyleAdd": {
-      "description": "`style.add`: a project style named `name`, from `from`, with `set` applied.",
+      "description": "`style.add`: a project style named `name`, from `from`, with `set` applied, then the copied\n`safeArea` and the `origin`.",
       "properties": {
         "from": {
           "type": "string"
@@ -24845,6 +24984,12 @@
         },
         "name": {
           "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "safeArea": {
+          "$ref": "#/$defs/SafeArea"
         },
         "set": {
           "additionalProperties": {
@@ -24887,6 +25032,21 @@
       "required": [
         "style",
         "path"
+      ],
+      "type": "object"
+    },
+    "StyleSetSafeArea": {
+      "description": "`style.setSafeArea`: `style` takes `area`; no `area` clears it.",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/SafeArea"
+        },
+        "style": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "style"
       ],
       "type": "object"
     },
@@ -28778,5 +28938,5 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
   "x-minReaderSchema": 9,
-  "x-schemaVersion": 9
+  "x-schemaVersion": 10
 }

@@ -121,6 +121,11 @@ pub fn give_key(sd: &Path) -> Vec<u8> {
 /// A fake server's answer (the whole `Exit` frame) to the handshake's requests when it holds
 /// `key`: a proof for the endpoint the hello names, then `local`. `None` for any other request.
 pub fn handshake_answer(frame: &Value, key: &[u8]) -> Option<Value> {
+    handshake_answer_with(frame, key, &[])
+}
+
+/// [`handshake_answer`] whose hello announces `capabilities` (features such as `tx.seenRev`).
+pub fn handshake_answer_with(frame: &Value, key: &[u8], capabilities: &[&str]) -> Option<Value> {
     let ok = |value: Value| json!({ "_tag": "Exit", "requestId": frame["id"], "exit": { "_tag": "Success", "value": value } });
     match frame["tag"].as_str() {
         Some("server.hello") => {
@@ -133,7 +138,7 @@ pub fn handshake_answer(frame: &Value, key: &[u8]) -> Option<Value> {
             let sn = [3u8; 32];
             let proof = mac(key, "finisherd/hello/v2", env, endpoint, &cn, &sn);
             Some(ok(
-                json!({ "protocolVersion": 2, "serverVersion": "0.0.0", "capabilities": [],
+                json!({ "protocolVersion": 2, "serverVersion": "0.0.0", "capabilities": capabilities,
                 "envId": env, "endpoint": endpoint, "serverNonce": B64.encode(sn), "proof": B64.encode(proof) }),
             ))
         }
