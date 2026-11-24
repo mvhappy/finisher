@@ -288,8 +288,12 @@ fn suspended(report: &Value) -> CoreError {
         "JOURNAL_UNWRITABLE" => {
             "make <server-data>/events a writable directory (and not a file), then restart finisherd"
         }
-        "DISK_FULL" => "free disk space where the server data lives; the journal retries by itself",
-        "PANIC" => "restart finisherd; the journal's writer stopped after an internal error",
+        "JOURNAL_DISK_FULL" => {
+            "free disk space where the server data lives; the journal retries by itself"
+        }
+        "JOURNAL_PANIC" => {
+            "restart finisherd; the journal's writer stopped after an internal error"
+        }
         _ => "check that <server-data>/events can be written, then restart finisherd",
     };
     CoreError::new(
@@ -474,6 +478,23 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    /// Each reason the journal's writer suspends with (`fin-journal` `disk.rs`) gets its own
+    /// fix text; only an unknown reason falls back to the generic one (#590).
+    #[test]
+    fn each_journal_reason_names_its_own_fix() {
+        let fix = |code: &str| {
+            let e = suspended(&json!({ "state": "suspended", "code": code }));
+            assert_eq!(e.code, "JOURNAL_UNAVAILABLE");
+            assert_eq!(e.details["reason"], code);
+            e.fix.unwrap()
+        };
+        let generic = fix("SOMETHING_ELSE");
+        assert!(fix("JOURNAL_DISK_FULL").starts_with("free disk space"));
+        assert!(fix("JOURNAL_PANIC").starts_with("restart finisherd"));
+        assert!(fix("JOURNAL_UNWRITABLE").starts_with("make <server-data>/events"));
+        assert_eq!(fix("JOURNAL_IO"), generic);
     }
 
     #[test]
