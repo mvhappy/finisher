@@ -110,7 +110,8 @@ describe("schemas", () => {
   it("refuse what the contract forbids", () => {
     const decode = (schema: Schema.Codec<unknown, unknown, never, never>, v: unknown) => () => Schema.decodeUnknownSync(schema)(v);
     expect(decode(KnownWatchItem as never, { type: "fork" })).toThrow();
-    expect(decode(WatchItem as never, { type: "delta", runId: "r", kind: "plan", text: "x" })).toThrow();
+    // What the server writes stays closed; results take an unknown delta kind (#611, agent-nodes.test.ts).
+    expect(decode(KnownWatchItem as never, { type: "delta", runId: "r", kind: "plan", text: "x" })).toThrow();
     expect(decode(Session as never, { ...session, weights: "secret" })).toThrow();
     expect(decode(Session as never, { ...session, createdAt: -1 })).toThrow();
     expect(decode(Run as never, { ...run, status: "paused" })).toThrow();

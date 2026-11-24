@@ -80,6 +80,10 @@ describe("result kind lists are open; request lists are not (D39)", () => {
     expect(decode(item, { type: "presenceChanged", who: "x", at: [1] })).toEqual({ type: "presenceChanged", who: "x", at: [1] });
     expect(decode(WatchItem, { type: "nodeAdded", node: { ...node, kind: "handoff", payload: { to: "b" } } })).toMatchObject({ node: { kind: "handoff" } });
     expect(() => decode(item, { type: "statusChanged", status: 3 })).toThrow();
+    // A delta of a kind this build does not know decodes through the stream (#611); its other fields are still checked.
+    expect(decode(item, { type: "delta", runId: "r", kind: "plan", text: "x" })).toEqual({ type: "delta", runId: "r", kind: "plan", text: "x" });
+    expect(() => decode(item, { type: "delta", runId: "r", kind: 3, text: "x" })).toThrow();
+    expect(() => decode(item, { type: "delta", runId: "r", kind: "plan" })).toThrow();
     expect(() => decode(item, { type: 7 })).toThrow();
   });
 });

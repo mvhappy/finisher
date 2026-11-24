@@ -216,13 +216,16 @@ const item = <T extends string, F extends Schema.Struct.Fields>(type: T, fields:
   Schema.Struct({ type: Schema.Literal(type), ...fields });
 
 export const DeltaKind = Schema.Literals(["message", "reasoning", "toolOutput"]);
-export const Delta = item("delta", {
+const deltaFields = {
   runId: Id,
-  kind: DeltaKind,
   text: Schema.String,
   /** The tool call a `toolOutput` delta belongs to. */
   callId: Schema.optionalKey(Id),
-});
+};
+/** A delta as the server writes it: `kind` is one this build knows. */
+export const Delta = item("delta", { ...deltaFields, kind: DeltaKind });
+/** A delta as results decode it: `kind` is open (D39, #611). */
+const OpenDelta = item("delta", { ...deltaFields, kind: open(DeltaKind) });
 export const StatusChanged = item("statusChanged", {
   status: SessionStatus,
   reason: Schema.optionalKey(Schema.String),
@@ -230,11 +233,11 @@ export const StatusChanged = item("statusChanged", {
 });
 export const UsageUpdated = item("usageUpdated", { runId: Schema.optionalKey(Id), usage: Usage, session: Usage, budget: BudgetState });
 /** The items, over a node and an approval schema: the known ones (what the server writes) or the open ones (results). */
-const watchItems = <N extends Schema.Top, A extends Schema.Top>(node: N, approval: A) =>
-  [item("nodeAdded", { node }), Delta, StatusChanged, UsageUpdated, item("approvalOpened", { approval })] as const;
+const watchItems = <N extends Schema.Top, D extends Schema.Top, A extends Schema.Top>(node: N, delta: D, approval: A) =>
+  [item("nodeAdded", { node }), delta, StatusChanged, UsageUpdated, item("approvalOpened", { approval })] as const;
 
 /** The items this build writes. */
-export const KnownWatchItem = Schema.Union(watchItems(KnownNode, KnownApproval));
+export const KnownWatchItem = Schema.Union(watchItems(KnownNode, Delta, KnownApproval));
 /** A known item: what the server writes and what a reader switches on. */
 export type WatchItem = typeof KnownWatchItem.Type;
 
@@ -242,7 +245,7 @@ export type WatchItem = typeof KnownWatchItem.Type;
 export const WATCH_ITEM_TYPES = ["nodeAdded", "delta", "statusChanged", "usageUpdated", "approvalOpened"] as const satisfies readonly WatchItem["type"][];
 
 /** The watch stream's items as results decode them (D39): the known ones, then an item of any other `type` kept whole. */
-export const WatchItem = Schema.Union([...watchItems(Node, Approval), otherTyped(WATCH_ITEM_TYPES)]);
+export const WatchItem = Schema.Union([...watchItems(Node, OpenDelta, Approval), otherTyped(WATCH_ITEM_TYPES)]);
 
 // Payloads and answers, one per RPC (spec §3.5). `challenge` is the console's challenge code on the
 // human-only calls (5A Decision 30).
