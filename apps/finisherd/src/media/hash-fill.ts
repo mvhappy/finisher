@@ -33,7 +33,7 @@ import { type FinError, type FinErrorData, JOB_WAIT_DEFAULT_MS, JOB_WAIT_MAX_MS,
 import type { LibraryHashParams, VolumeIdentity } from "@finisher/core-types";
 import { Effect } from "effect";
 import { ulid } from "../control/ulid.ts";
-import { finError, toFinError } from "../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_HASH, type MediaHashHost } from "../jobs/kinds/media.hash.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -139,7 +139,7 @@ async function sampledMatch(path: string, fingerprint: string, s: FileStat): Pro
 }
 
 const dataOf = (e: FinError): FinErrorData => ({ code: e.code, message: e.message, details: e.details, ...(e.fix === undefined ? {} : { fix: e.fix }) });
-const errorOf = (d: FinErrorData): FinError => finError(d.code, d.message, d.details, d.fix);
+const errorOf = (d: FinErrorData): FinError => finErrorRaw(d.code, d.message, d.details, d.fix);
 const keyOf = (projectId: string, asset: string, fingerprint: string): string => JSON.stringify([projectId, asset, fingerprint]);
 
 /** The fields of an asset the refresh's `asset.update` carries over unchanged (its probe's). */

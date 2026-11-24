@@ -25,7 +25,7 @@
 // answers this check but is not kept, and looks back off it (second review of 455bb558, B).
 import type { FinError, FinErrorData, JobView } from "@finisher/contracts";
 import type { SvgCheckResult, SvgFace } from "@finisher/core-types";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { SVG_CHECK_MEMORY } from "../jobs/kinds/media.svgCheck.ts";
 import { sameFaces } from "./svg-faces.ts";
 import { crashOf } from "./verdict-store.ts";
@@ -52,7 +52,7 @@ export function unchecked(fingerprint: string, reason: UncheckedReason, cause?: 
   );
 }
 
-export const asError = (e: FinErrorData): FinError => finError(e.code, e.message, e.details, e.fix);
+export const asError = (e: FinErrorData): FinError => finErrorRaw(e.code, e.message, e.details, e.fix);
 
 /**
  * The verdict a finished `media.svgCheck` job is, and whether it is kept (`keep: false` for a hang,
