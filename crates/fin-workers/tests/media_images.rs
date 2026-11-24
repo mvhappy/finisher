@@ -25,11 +25,10 @@ use fin_core::{
 use fin_graphics::image::testing::{self, Meta};
 use fin_graphics::image::{DecodedImage, ImageLimits, decode};
 use fin_jobs::HostMsg;
-use fin_media::jobs::{LookResult, ManifestAsset, OriginalFile, RenderManifest};
+use fin_media::jobs::{InputName, LookResult, ManifestAsset, RenderManifest};
 use fin_media::{Size, frame_at};
 use media_support::{Fixture, OUT, gpu_or_skip, r, read_png, worker_env};
-use serde_json::Value;
-use support::{Job, Proc, expect_of, no_calls, spawn_with};
+use support::{Job, Proc, bound_file, no_calls, spawn_with};
 
 const IMG: (u32, u32) = (96, 54);
 
@@ -185,19 +184,16 @@ impl ImageFixture {
 
     fn manifest(&self) -> RenderManifest {
         let mut m = self.fx.manifest();
-        let e = serde_json::to_value(expect_of(&self.png)).unwrap();
+        self.fx.bind(
+            InputName::asset(&self.image_id).unwrap(),
+            bound_file(&self.png),
+        );
         m.assets.push(ManifestAsset {
             asset: self.image_id.clone(),
             kind: AssetKind::Image,
             fingerprint: "fp-png".into(),
-            original: Some(OriginalFile {
-                path: self.png.to_str().unwrap().into(),
-                size: e["size"].as_u64().unwrap(),
-                mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-            }),
+            input: InputName::asset(&self.image_id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         });
         m
     }

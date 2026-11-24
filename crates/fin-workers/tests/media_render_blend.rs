@@ -40,7 +40,7 @@ use fin_media::export::fit::{Viewport, fit_inside, output_size};
 use fin_media::export::template::find;
 use fin_media::jobs::render::ExportReport;
 use fin_media::jobs::{
-    JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PlanSample,
+    Bound, InputName, JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, PlanSample,
     RenderManifest, RenderParams, RenderPurpose, RenderRange, RenderResult, audio_plan_hash,
 };
 use fin_media::quality::{psnr_nv12, ssim_luma};
@@ -48,7 +48,7 @@ use fin_media::testing::read_id_y;
 use fin_media::{PixelFormat, Size, VideoTrackInfo, frame_at, frame_pair_at};
 use media_support::{gpu_or_skip, make_proxy_of, plan_hash, worker_env};
 use serde_json::{Value, json};
-use support::{Job, Run, expect_of, no_calls, spawn_with};
+use support::{Job, Run, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 /// T5's floors (spec §13.2).
 const T5_PSNR: f64 = 38.0;
@@ -72,6 +72,10 @@ struct Fixture {
     asset: String,
     project: Project,
     duration: Rational,
+    /// The clip's binding as the host made it at `prepare` (before a test deletes the file).
+    bound: Bound,
+    /// The proxy entries a test listed, bound.
+    proxies: std::cell::RefCell<Vec<(InputName, Bound)>>,
 }
 
 fn fixture(source_in: Rational, duration: Rational, blend: bool) -> Fixture {
@@ -160,6 +164,8 @@ fn fixture_of(
     let asset = project.assets.values().next().unwrap().id.clone();
     let fx = Fixture {
         _dir: dir,
+        bound: bound_file(&path),
+        proxies: Default::default(),
         path,
         asset,
         project,
@@ -190,21 +196,14 @@ impl Fixture {
     }
 
     fn manifest(&self) -> RenderManifest {
-        let e = serde_json::to_value(expect_of(&self.path)).unwrap();
         RenderManifest {
             version: MANIFEST_VERSION,
             assets: vec![ManifestAsset {
                 asset: self.asset.clone(),
                 kind: fin_core::AssetKind::Media,
                 fingerprint: "fp-av1".into(),
-                original: Some(OriginalFile {
-                    path: self.path.to_str().unwrap().into(),
-                    size: e["size"].as_u64().unwrap(),
-                    mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                    file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-                }),
+                input: InputName::asset(&self.asset).unwrap(),
                 proxies: Vec::new(),
-                refused: None,
             }],
             fonts: ManifestFonts::default(),
             pcm: Default::default(),
@@ -278,7 +277,7 @@ impl Fixture {
         };
         let write = |rel: &str, v: Vec<u8>| std::fs::write(job.path(rel), v).unwrap();
         write("in/snapshot.json", serde_json::to_vec(&snapshot).unwrap());
-        write("in/manifest.json", serde_json::to_vec(manifest).unwrap());
+        write_manifest(&job, manifest, &self.binding());
         let mut p = spawn_with(&["media"], &worker_env());
         p.hello();
         let job_params = match kind {
@@ -293,6 +292,14 @@ impl Fixture {
         p.send(&HostMsg::Start(start));
         let run = p.drive(no_calls);
         (job, run)
+    }
+
+    /// The clip's original as the host bound it, and every cache entry of `proxies` (the
+    /// directories [`make_proxy_of`] filed).
+    fn binding(&self) -> fin_media::jobs::InputBinding {
+        let mut b = binding([(InputName::asset(&self.asset).unwrap(), self.bound.clone())]);
+        b.inputs.extend(self.proxies.borrow().iter().cloned());
+        b
     }
 
     /// The clip's item id.
@@ -580,7 +587,8 @@ fn export_blend_refuses_proxy_for_missing_original() {
     let params = fx.params();
     // Both manifests describe the original as it was (the host's view at `prepare`).
     let host = fx.manifest();
-    let proxy = make_proxy_of(&host.assets[0]);
+    let proxy = make_proxy_of(&host.assets[0], &fx.path);
+    fx.proxies.borrow_mut().push(proxy.bound());
     let mut listed = host.clone();
     listed.assets[0].proxies = vec![proxy.listed()];
     std::fs::remove_file(&fx.path).unwrap();
@@ -614,11 +622,7 @@ fn export_blend_refuses_proxy_for_missing_original() {
         serde_json::to_vec(&snapshot).unwrap(),
     )
     .unwrap();
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&listed).unwrap(),
-    )
-    .unwrap();
+    write_manifest(&job, &listed, &fx.binding());
     let mut w = spawn_with(&["media"], &worker_env());
     w.hello();
     w.send(&HostMsg::Start(job.start(
@@ -681,7 +685,8 @@ fn export_blend_past_the_original_is_out_of_range() {
     assert_eq!(found[0]["details"]["item"], json!(item), "{found:?}");
     assert_eq!(report.frames, 60);
 
-    let proxy = make_proxy_of(&fx.manifest().assets[0]);
+    let proxy = make_proxy_of(&fx.manifest().assets[0], &fx.path);
+    fx.proxies.borrow_mut().push(proxy.bound());
     let mut listed = fx.manifest();
     listed.assets[0].proxies = vec![proxy.listed()];
     let (_job, run) = fx.run(&listed, PROBE, &params, false);

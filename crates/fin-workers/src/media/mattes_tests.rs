@@ -11,7 +11,9 @@ use fin_core::eval::ItemKind;
 use fin_core::model::Resolution;
 use fin_core::{Rational, eval::SourceRef};
 use fin_media::Range;
-use fin_media::jobs::{LayerReads, MANIFEST_VERSION, ManifestAsset, OriginalFile, RenderManifest};
+use fin_media::jobs::{
+    BoundFile, InputName, LayerReads, MANIFEST_VERSION, ManifestAsset, RenderManifest,
+};
 use fin_media::testing::read_id_y;
 
 use super::*;
@@ -20,13 +22,13 @@ use crate::media::open_cache::OpenCache;
 
 const FRAMES: u32 = 8;
 
-fn write(path: &Path, bytes: &[u8]) -> OriginalFile {
+fn write(path: &Path, bytes: &[u8]) -> BoundFile {
     let mut f = std::fs::File::create(path).unwrap();
     f.write_all(bytes).unwrap();
     f.sync_all().unwrap();
     let m = f.metadata().unwrap();
     let ns = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
-    OriginalFile {
+    BoundFile {
         path: path.to_str().unwrap().into(),
         size: m.len(),
         mtime_ns: ns.as_nanos().to_string(),
@@ -34,19 +36,23 @@ fn write(path: &Path, bytes: &[u8]) -> OriginalFile {
     }
 }
 
-fn asset(id: &str, kind: AssetKind, original: Option<OriginalFile>) -> ManifestAsset {
-    ManifestAsset {
+fn asset(
+    id: &str,
+    kind: AssetKind,
+    original: Option<BoundFile>,
+) -> (ManifestAsset, Option<BoundFile>) {
+    let a = ManifestAsset {
         asset: id.into(),
         kind,
         fingerprint: format!("fp-{id}"),
-        original,
+        input: InputName::asset(id).unwrap(),
         proxies: Vec::new(),
-        refused: None,
-    }
+    };
+    (a, original)
 }
 
 /// A pattern clip of [`FRAMES`] frames at 30 fps (frame-id luma), shown with `rotation`.
-fn matte_file(dir: &Path, name: &str, rotation: Rotation) -> OriginalFile {
+fn matte_file(dir: &Path, name: &str, rotation: Rotation) -> BoundFile {
     let spec = ClipSpec {
         frames: FRAMES,
         size: Size::new(160, 96),
@@ -87,12 +93,13 @@ fn layer(kind: ItemKind, matte: &str, time: Rational) -> Layer {
 
 /// Runs `f` with a frame's context and sources over `assets`.
 fn with_sources<T>(
-    assets: Vec<ManifestAsset>,
+    assets: Vec<(ManifestAsset, Option<BoundFile>)>,
     f: impl FnOnce(&mut State, &Ctx<'_>, &mut Sources<'_>) -> T,
 ) -> T {
+    let inputs = crate::media::bound::inputs_for(&assets);
     let manifest = RenderManifest {
         version: MANIFEST_VERSION,
-        assets,
+        assets: assets.into_iter().map(|(a, _)| a).collect(),
         fonts: Default::default(),
         pcm: Default::default(),
     };
@@ -103,7 +110,7 @@ fn with_sources<T>(
     let template_checks = Default::default();
     let ctx = Ctx {
         manifest: &manifest,
-        confine: None,
+        inputs: &inputs,
         fonts: &fonts,
         project: &project,
         reads: LayerReads::Originals,
@@ -117,6 +124,7 @@ fn with_sources<T>(
     };
     let caps = ProbeResult::software_only();
     let mut cache = OpenCache::default();
+    cache.set_inputs(inputs.clone());
     let mut sources = Sources::new(&manifest, &mut cache, &caps);
     f(&mut State::default(), &ctx, &mut sources)
 }

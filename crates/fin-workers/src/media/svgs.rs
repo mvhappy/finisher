@@ -52,7 +52,7 @@ use fin_media::jobs::{ManifestAsset, SvgFace, SvgFacesRefused};
 use fin_text::FontBytes;
 use serde_json::json;
 
-use super::open_cache::{missing, open_original_in};
+use super::open_cache::missing;
 use super::pictures::Ctx;
 
 /// The most raster bytes kept (least recently used out first; the newest always stays).
@@ -103,17 +103,18 @@ fn issue(e: CoreError) -> LayerIssue {
 
 /// The asset's bytes, read through the no-follow opener.
 fn read(asset: &ManifestAsset, ctx: &Ctx<'_>) -> Result<Vec<u8>, LayerIssue> {
-    let o = asset
-        .original
-        .as_ref()
-        .ok_or_else(|| missing(&asset.asset, "missing", None))?;
-    if o.size > READ_LIMIT {
+    let o = ctx
+        .inputs
+        .file(&asset.input)
+        .map_err(|_| missing(&asset.asset, "missing", None))?;
+    if o.facts.size > READ_LIMIT {
         return Err(LayerIssue {
             code: "MEDIA_LIMIT".into(),
-            details: json!({ "limit": "svgBytes", "value": o.size }),
+            details: json!({ "limit": "svgBytes", "value": o.facts.size }),
         });
     }
-    let f = open_original_in(o, ctx.confine)
+    let f = o
+        .open()
         .map_err(|r| missing(&asset.asset, r.reason, Some(&r.message)))?;
     let mut bytes = Vec::new();
     f.take(READ_LIMIT + 1)

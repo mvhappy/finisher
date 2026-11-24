@@ -162,26 +162,25 @@ fn read_all(f: &File, cap: u64) -> Result<Vec<u8>, Refusal> {
     Ok(out)
 }
 
-/// The entry directory `p` names, when it is what the manifest says it is: absolute and
-/// `<shard>/<key>` at its end for the key the manifest lists.
-fn entry_dir(p: &ManifestProxy) -> Result<&Path, Refusal> {
-    let key = CacheKey::parse(&p.key).map_err(|_| Refusal::Invalid)?;
-    let dir = Path::new(&p.dir);
-    let ends = dir.file_name().is_some_and(|n| n == key.as_str())
-        && dir
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|n| n == key.shard());
-    if dir.is_absolute() && ends {
+/// The entry directory `dir` the binding places `p` at, when it is absolute and `p`'s key is
+/// well formed (the entry's `meta.json` must then recompute it).
+fn entry_dir<'a>(dir: &'a Path, p: &ManifestProxy) -> Result<&'a Path, Refusal> {
+    CacheKey::parse(&p.key).map_err(|_| Refusal::Invalid)?;
+    if dir.is_absolute() {
         Ok(dir)
     } else {
         Err(Refusal::Invalid)
     }
 }
 
-/// Opens the entry `p` of the asset with `fingerprint` (module docs).
-pub fn open(p: &ManifestProxy, fingerprint: &str, caps: &ProbeResult) -> Result<Opened, Refusal> {
-    let dir = entry_dir(p)?;
+/// Opens the entry `p` of the asset with `fingerprint`, bound at `dir` (module docs).
+pub fn open(
+    dir: &Path,
+    p: &ManifestProxy,
+    fingerprint: &str,
+    caps: &ProbeResult,
+) -> Result<Opened, Refusal> {
+    let dir = entry_dir(dir, p)?;
     let meta_file = open_file(dir, META_FILE, META_CAP)?;
     let meta_held = Held::of(&meta_file)?;
     let meta: EntryMeta =
@@ -264,16 +263,14 @@ pub fn open(p: &ManifestProxy, fingerprint: &str, caps: &ProbeResult) -> Result<
     })
 }
 
-/// Whether each file of the entry `p` is still the one `side` was verified from, with the same
+/// Whether each file of the entry at `dir` is still the one `side` was verified from, with the same
 /// facts: the reuse check of a warm worker's open sources (the entry may have been evicted and
 /// made again, or a file of it written, truncated, replaced or removed).
-pub fn still_there(p: &ManifestProxy, side: &ProxySide) -> bool {
+pub fn still_there(dir: &Path, side: &ProxySide) -> bool {
     let v = &side.verified;
-    entry_dir(p).is_ok_and(|dir| {
-        v.meta.unchanged(dir, META_FILE)
-            && v.table.unchanged(dir, TABLE_FILE)
-            && v.proxy.unchanged(dir, PROXY_FILE)
-    })
+    v.meta.unchanged(dir, META_FILE)
+        && v.table.unchanged(dir, TABLE_FILE)
+        && v.proxy.unchanged(dir, PROXY_FILE)
 }
 
 /// The tier a look reads.

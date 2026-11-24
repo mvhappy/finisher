@@ -29,14 +29,14 @@ use fin_core::{
 use fin_jobs::HostMsg;
 use fin_media::colour::Range;
 use fin_media::jobs::{
-    LookResult, MATTE_OUTPUT, MATTE_TABLE_INPUT, ManifestAsset, MatteEncodeParams,
-    MatteEncodeResult, OriginalFile, TestMatteProducerParams, chunk_header,
+    InputName, LookResult, MATTE_OUTPUT, MATTE_TABLE_INPUT, ManifestAsset, MatteEncodeParams,
+    MatteEncodeResult, TestMatteProducerParams, chunk_header,
 };
 use fin_media::testing::{circle_edge_distance, moving_circle};
 use fin_media::{SampleTable, Size, VideoCodec, frame_at, table_bin};
 use media_support::{Fixture, OUT, gpu_or_skip, r, read_png, worker_env};
 use serde_json::Value;
-use support::{End, Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{End, Job, Proc, Run, bound_file, no_calls, spawn_with};
 
 const MATTE: Size = Size::new(160, 96);
 
@@ -426,19 +426,16 @@ fn encoded_fixture() -> Encoded {
 impl Encoded {
     fn manifest(&self) -> fin_media::jobs::RenderManifest {
         let mut m = self.fx.manifest();
-        let e = serde_json::to_value(expect_of(&self.matte)).unwrap();
+        self.fx.bind(
+            InputName::asset(&self.matte_id).unwrap(),
+            bound_file(&self.matte),
+        );
         m.assets.push(ManifestAsset {
             asset: self.matte_id.clone(),
             kind: AssetKind::Matte,
             fingerprint: "fp-matte".into(),
-            original: Some(OriginalFile {
-                path: self.matte.to_str().unwrap().into(),
-                size: e["size"].as_u64().unwrap(),
-                mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-            }),
+            input: InputName::asset(&self.matte_id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         });
         m
     }

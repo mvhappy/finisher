@@ -6,7 +6,7 @@
 #[cfg(unix)]
 use std::io::{Seek, Write};
 
-use fin_media::jobs::FontFileRef;
+use fin_media::jobs::{Bound, BoundFile, FontFileRef, InputBinding, InputName};
 
 use super::*;
 
@@ -49,11 +49,7 @@ fn bytes_are_kept_while_their_file_is_unchanged() {
     let sha = sha256_hex(&font);
     std::fs::write(cache.join(&sha), &font).unwrap();
     let fonts = Fonts::new();
-    let sources = ManifestFonts {
-        cache: Some(cache.to_str().unwrap().into()),
-        files: Vec::new(),
-    };
-    fonts.set(&sources);
+    set(&fonts, Some(&cache), &[]);
     let get = || fonts.bytes().get(&sha).map(|b| b.to_vec());
     assert_eq!(get(), Some(font.clone()));
     assert_eq!(get(), Some(font.clone()));
@@ -81,7 +77,7 @@ fn bytes_are_kept_while_their_file_is_unchanged() {
     std::fs::write(cache.join(&sha), &font).unwrap();
     assert_eq!(get(), Some(font.clone()));
     let read = fonts.files_read();
-    fonts.set(&sources);
+    set(&fonts, Some(&cache), &[]);
     assert_eq!(get(), Some(font));
     assert_eq!(fonts.files_read(), read + 1);
 }
@@ -103,15 +99,79 @@ fn rewrite_keeping_mtime(path: &Path, bytes: &[u8]) {
     assert_eq!(after.modified().unwrap(), before.modified().unwrap());
 }
 
-/// The recorded facts of `path`, as the manifest gives a font asset's file.
-fn original(path: &Path) -> OriginalFile {
+/// The recorded facts of `path`, as the binding gives a font asset's file.
+fn original(path: &Path) -> BoundFile {
     let m = std::fs::metadata(path).unwrap();
-    OriginalFile {
+    BoundFile {
         path: path.to_str().unwrap().into(),
         size: m.len(),
         mtime_ns: mtime_ns(&m).to_string(),
         file_id: None,
     }
+}
+
+/// Sets `fonts`' job sources: the font cache at `cache`, then the font asset files `files`
+/// (`(asset, sha256, path)`, in order), bound as the host binds them.
+fn set(fonts: &Fonts, cache: Option<&Path>, files: &[(&str, &str, &Path)]) {
+    let mut b = InputBinding::new();
+    let mut m = ManifestFonts::default();
+    if let Some(c) = cache {
+        m.cache_input = Some(InputName::fonts());
+        b.inputs.insert(
+            InputName::fonts(),
+            Bound::PresentDir {
+                dir: c.to_str().unwrap().into(),
+            },
+        );
+    }
+    for (asset, sha, path) in files {
+        let input = InputName::font(asset).unwrap();
+        b.inputs
+            .insert(input.clone(), Bound::Present(original(path)));
+        m.files.push(FontFileRef {
+            sha256: sha.to_string(),
+            input,
+        });
+    }
+    fonts.set(&m, &Inputs::of(b));
+}
+
+/// Several font assets may pin one face: each is tried in order, so a first whose bytes are not
+/// the face (#327 finding 5) leaves the second to give them.
+#[test]
+fn the_second_font_candidate_is_used_when_the_first_is_not_its_sha() {
+    let d = tempfile::tempdir().unwrap();
+    let font = b"the face's bytes".to_vec();
+    let sha = sha256_hex(&font);
+    let wrong = d.path().join("wrong.ttf");
+    std::fs::write(&wrong, b"another face").unwrap();
+    let right = d.path().join("right.ttf");
+    std::fs::write(&right, &font).unwrap();
+    let fonts = Fonts::new();
+    set(&fonts, None, &[("f1", &sha, &wrong), ("f2", &sha, &right)]);
+    assert_eq!(fonts.bytes().get(&sha).as_deref(), Some(&font[..]));
+    // A candidate the binding left absent is skipped, not a fault.
+    let mut b = InputBinding::new();
+    b.inputs.insert(
+        InputName::font("f1").unwrap(),
+        Bound::absent(Some("changed")),
+    );
+    b.inputs.insert(
+        InputName::font("f2").unwrap(),
+        Bound::Present(original(&right)),
+    );
+    let m = ManifestFonts {
+        cache_input: None,
+        files: ["f1", "f2"]
+            .map(|a| FontFileRef {
+                sha256: sha.clone(),
+                input: InputName::font(a).unwrap(),
+            })
+            .to_vec(),
+    };
+    let fonts = Fonts::new();
+    fonts.set(&m, &Inputs::of(b));
+    assert_eq!(fonts.bytes().get(&sha).as_deref(), Some(&font[..]));
 }
 
 /// A font file rewritten in place with other bytes of its size, its mtime put back, is read again
@@ -126,10 +186,7 @@ fn a_rewrite_keeping_size_and_mtime_is_read_again() {
     let sha = sha256_hex(&font);
     std::fs::write(cache.join(&sha), &font).unwrap();
     let fonts = Fonts::new();
-    fonts.set(&ManifestFonts {
-        cache: Some(cache.to_str().unwrap().into()),
-        files: Vec::new(),
-    });
+    set(&fonts, Some(&cache), &[]);
     assert_eq!(fonts.bytes().get(&sha).as_deref(), Some(&font[..]));
     rewrite_keeping_mtime(&cache.join(&sha), b"other  bytes!!");
     assert_eq!(fonts.bytes().get(&sha), None);
@@ -146,14 +203,7 @@ fn an_asset_files_bytes_are_kept_while_it_is_unchanged() {
     let sha = sha256_hex(&font);
     std::fs::write(&path, &font).unwrap();
     let fonts = Fonts::new();
-    let sources = |path: &Path| ManifestFonts {
-        cache: None,
-        files: vec![FontFileRef {
-            sha256: sha.clone(),
-            original: original(path),
-        }],
-    };
-    fonts.set(&sources(&path));
+    set(&fonts, None, &[("f1", &sha, &path)]);
     let get = || fonts.bytes().get(&sha).map(|b| b.to_vec());
     assert_eq!(get(), Some(font.clone()));
     assert_eq!(get(), Some(font.clone()));
@@ -161,7 +211,7 @@ fn an_asset_files_bytes_are_kept_while_it_is_unchanged() {
     // Replaced by another file of the same bytes (and the manifest's facts of it): read again.
     std::fs::write(d.path().join("new"), &font).unwrap();
     std::fs::rename(d.path().join("new"), &path).unwrap();
-    fonts.set(&sources(&path));
+    set(&fonts, None, &[("f1", &sha, &path)]);
     assert_eq!(get(), Some(font.clone()));
     assert_eq!(get(), Some(font.clone()));
     assert_eq!(fonts.files_read(), 2);
@@ -188,10 +238,7 @@ fn past_the_cap_the_least_recently_given_go_first() {
         std::fs::write(cache.join(sha), bytes).unwrap();
     }
     let fonts = Fonts::new();
-    fonts.set(&ManifestFonts {
-        cache: Some(cache.to_str().unwrap().into()),
-        files: Vec::new(),
-    });
+    set(&fonts, Some(&cache), &[]);
     // Room for two faces of ten bytes.
     lock(&fonts.provider.memo).cap = 25;
     let get = |i: usize| fonts.bytes().get(&faces[i].1).map(|b| b.to_vec());
@@ -223,17 +270,13 @@ fn bytes_read_from_replaced_sources_are_not_kept() {
     let sha = sha256_hex(&font);
     std::fs::write(cache.join(&sha), &font).unwrap();
     let fonts = Fonts::new();
-    let sources = ManifestFonts {
-        cache: Some(cache.to_str().unwrap().into()),
-        files: Vec::new(),
-    };
-    fonts.set(&sources);
+    set(&fonts, Some(&cache), &[]);
     let p = &fonts.provider;
     let Err((job, from)) = p.kept_or_job(&sha) else {
         panic!("nothing is kept yet");
     };
     let read = p.fetch(job, &from, &sha).unwrap();
-    fonts.set(&sources);
+    set(&fonts, Some(&cache), &[]);
     p.keep(&sha, &read);
     assert!(lock(&p.memo).kept.is_empty());
     // Of the current sources, kept.

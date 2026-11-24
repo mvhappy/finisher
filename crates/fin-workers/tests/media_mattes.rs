@@ -24,11 +24,10 @@ use fin_core::{
     apply_internal,
 };
 use fin_jobs::HostMsg;
-use fin_media::jobs::{LookResult, ManifestAsset, OriginalFile, RenderManifest};
+use fin_media::jobs::{InputName, LookResult, ManifestAsset, RenderManifest};
 use fin_media::{Size, frame_at};
 use media_support::{Fixture, OUT, gpu_or_skip, r, read_png, worker_env};
-use serde_json::Value;
-use support::{Job, Proc, expect_of, no_calls, spawn_with};
+use support::{Job, Proc, bound_file, no_calls, spawn_with};
 
 const MATTE: Size = Size::new(160, 96);
 
@@ -124,19 +123,16 @@ impl MatteFixture {
 
     fn manifest(&self) -> RenderManifest {
         let mut m = self.fx.manifest();
-        let e = serde_json::to_value(expect_of(&self.matte)).unwrap();
+        self.fx.bind(
+            InputName::asset(&self.matte_id).unwrap(),
+            bound_file(&self.matte),
+        );
         m.assets.push(ManifestAsset {
             asset: self.matte_id.clone(),
             kind: AssetKind::Matte,
             fingerprint: "fp-matte".into(),
-            original: Some(OriginalFile {
-                path: self.matte.to_str().unwrap().into(),
-                size: e["size"].as_u64().unwrap(),
-                mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-            }),
+            input: InputName::asset(&self.matte_id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         });
         m
     }

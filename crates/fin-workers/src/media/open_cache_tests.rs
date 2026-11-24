@@ -1,0 +1,181 @@
+use super::*;
+use fin_codecs::fixture::{ClipSpec, pattern_clip};
+use fin_core::AssetKind;
+use fin_media::jobs::{BoundFile, InputName};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+struct Clip {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+fn clip(frames: u32) -> Clip {
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::fs::canonicalize(dir.path()).unwrap().join("a.mp4");
+    let spec = ClipSpec {
+        frames,
+        keyint: 8,
+        ..ClipSpec::default()
+    };
+    std::fs::write(&path, pattern_clip(&spec).unwrap()).unwrap();
+    Clip { _dir: dir, path }
+}
+
+fn facts(path: &Path) -> FileInput {
+    let m = std::fs::metadata(path).unwrap();
+    let ns = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap();
+    FileInput::at(BoundFile {
+        path: path.to_str().unwrap().into(),
+        size: m.len(),
+        mtime_ns: ns.as_nanos().to_string(),
+        file_id: None,
+    })
+}
+
+fn asset() -> ManifestAsset {
+    ManifestAsset {
+        asset: "a1".into(),
+        kind: AssetKind::Media,
+        fingerprint: "fp".into(),
+        input: InputName::asset("a1").unwrap(),
+        proxies: Vec::new(),
+    }
+}
+
+fn get(cache: &mut OpenCache, o: &FileInput) -> (Got, bool) {
+    let (entry, got) = cache.get(&asset(), o, &fin_codecs::ProbeResult::software_only());
+    (got, matches!(entry, Entry::Open(_)))
+}
+
+/// Decodes frames `0..n` of the entry for `o`.
+fn decode(cache: &mut OpenCache, o: &FileInput, n: usize) {
+    let (entry, _) = cache.get(&asset(), o, &fin_codecs::ProbeResult::software_only());
+    let Entry::Open(open) = entry else {
+        panic!("not open")
+    };
+    for i in 0..n {
+        open.reader.frame(i).unwrap();
+    }
+}
+
+/// Review M4: the file id is part of the key.
+#[test]
+fn the_file_id_is_part_of_the_key() {
+    let c = clip(8);
+    let mut cache = OpenCache::default();
+    let mut o = facts(&c.path);
+    assert_eq!(get(&mut cache, &o), (Got::Opened, true));
+    assert_eq!(get(&mut cache, &o).0, Got::Reused);
+    // A different id is another file as far as the manifest says (the opener, which checks
+    // the id against the file, will refuse it: the entry is its own, not the old one).
+    o.facts.file_id = Some("AAAAAAAAAAA=".into());
+    assert_eq!(get(&mut cache, &o).0, Got::Opened);
+    assert_eq!(cache.entries.len(), 2);
+}
+
+/// Review M4: a file swapped for another of the same size and mtime is not read through
+/// the old handle.
+#[test]
+fn a_swapped_source_of_the_same_size_and_mtime_is_opened_afresh() {
+    let c = clip(8);
+    let mut cache = OpenCache::default();
+    let o = facts(&c.path);
+    assert_eq!(get(&mut cache, &o), (Got::Opened, true));
+    assert_eq!(get(&mut cache, &o).0, Got::Reused);
+    // Another file with the same bytes length and mtime renamed over the path.
+    let other = c.path.with_file_name("b.mp4");
+    std::fs::copy(&c.path, &other).unwrap();
+    let mtime = std::fs::metadata(&c.path).unwrap().modified().unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    std::fs::rename(&other, &c.path).unwrap();
+    assert_eq!(facts(&c.path), o, "the manifest cannot tell them apart");
+    let (got, open) = get(&mut cache, &o);
+    assert_eq!(
+        (got, open),
+        (Got::Opened, true),
+        "a new handle, a new reader"
+    );
+    assert_eq!(cache.entries.len(), 1);
+    assert_eq!(get(&mut cache, &o).0, Got::Reused);
+}
+
+/// Review M4: a file rewritten in place (its mtime moves) or removed is not reused.
+#[test]
+fn a_rewritten_or_removed_source_is_not_reused() {
+    let c = clip(8);
+    let mut cache = OpenCache::default();
+    let o = facts(&c.path);
+    assert_eq!(get(&mut cache, &o).0, Got::Opened);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(&c.path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    let (got, open) = get(&mut cache, &o);
+    assert_eq!(
+        (got, open),
+        (Got::Opened, false),
+        "changed: ORIGINALS_MISSING"
+    );
+    let Some((_, Entry::Failed(issue))) = cache.entries.last() else {
+        panic!("a failed entry")
+    };
+    assert_eq!(issue.code, "ORIGINALS_MISSING");
+    assert_eq!(issue.details["reason"], "changed");
+}
+
+/// Review M2: the frames all entries keep fit one budget, least recently used first.
+#[test]
+fn decoded_frames_of_all_sources_fit_one_budget() {
+    let (a, b) = (clip(8), clip(8));
+    let (oa, ob) = (facts(&a.path), facts(&b.path));
+    let mut cache = OpenCache::default();
+    decode(&mut cache, &oa, 6);
+    let one = cache.cached_bytes();
+    assert!(one > 0);
+    decode(&mut cache, &ob, 6);
+    assert!(cache.cached_bytes() >= 2 * one - 1);
+    // A budget of one source's frames: the older source's go first.
+    cache.enforce_budget(one + 1);
+    assert!(cache.cached_bytes() <= one + 1, "{}", cache.cached_bytes());
+    let (_, Entry::Open(oldest)) = &cache.entries[0] else {
+        panic!("open")
+    };
+    assert_eq!(
+        oldest.reader.cached_bytes(),
+        0,
+        "the least recently used went first"
+    );
+    let (_, Entry::Open(newest)) = &cache.entries[1] else {
+        panic!("open")
+    };
+    assert!(newest.reader.cached_bytes() > 0);
+    // A frame that was dropped is decoded again, not lost.
+    decode(&mut cache, &oa, 3);
+}
+
+/// Review M2: the worker's decoder refuses a picture over its own pixel limit.
+#[test]
+fn the_worker_refuses_pictures_over_its_pixel_limit() {
+    assert_eq!(WORKER_MAX_PIXELS, 8192 * 8192);
+    let c = clip(4);
+    let file = File::open(&c.path).unwrap();
+    // A limit below the clip's 320×180 makes the decoder fail at the first picture.
+    let mut reader = FrameReader::open_with_limit(
+        file,
+        &Limits::default(),
+        &ProbeResult::software_only(),
+        DecodeThreads::default(),
+        100 * 100,
+    )
+    .unwrap();
+    assert_eq!(reader.frame(0).unwrap_err().code, "DECODE_FAILED");
+}

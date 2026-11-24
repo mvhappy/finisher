@@ -18,13 +18,14 @@ use fin_core::{
 use fin_jobs::HostMsg;
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
-    JobSnapshot, ListenNote, ListenParams, ListenResult, ListenSpan, MANIFEST_VERSION,
-    ManifestAsset, ManifestFonts, ManifestPcm, OriginalFile, PcmLayout, PcmParams, PcmRecipe,
+    Bound, InputName, JobSnapshot, ListenNote, ListenParams, ListenResult, ListenSpan,
+    MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, PcmLayout, PcmParams, PcmRecipe,
     RenderManifest, listen_plan_samples, pcm_key,
 };
 use media_support::worker_env;
-use serde_json::Value;
-use support::{End, Job, Run, expect_of, no_calls, spawn_with};
+use support::{
+    End, Job, Run, binding, bound_dir, bound_file, no_calls, spawn_with, write_manifest,
+};
 
 fn s(n: i64) -> Rational {
     Rational::from_int(n)
@@ -51,6 +52,10 @@ struct Fixture {
     /// The assets' ids as the ops allocated them, and the second audio track's.
     ids: [String; 2],
     t3: String,
+    /// The assets the last [`Fixture::manifest`] left without an original, by place.
+    missing: std::cell::RefCell<Vec<usize>>,
+    /// The `pcm48` entries [`make_pcm48`] filed, by input.
+    entries: std::cell::RefCell<Vec<(InputName, PathBuf)>>,
 }
 
 fn fixture() -> Fixture {
@@ -159,16 +164,8 @@ fn fixture_with(shared: bool) -> Fixture {
         t3,
         paths,
         project,
-    }
-}
-
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
+        missing: Default::default(),
+        entries: Default::default(),
     }
 }
 
@@ -179,10 +176,10 @@ impl Fixture {
             asset: self.ids[k].clone(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: (!missing.contains(&k)).then(|| original(&self.paths[k])),
+            input: InputName::asset(&self.ids[k]).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         };
+        self.missing.replace(missing.to_vec());
         RenderManifest {
             version: MANIFEST_VERSION,
             assets: vec![asset(0, "fp-one"), asset(1, "fp-two")],
@@ -216,12 +213,31 @@ impl Fixture {
             serde_json::to_vec(&snap).unwrap(),
         )
         .unwrap();
-        std::fs::write(
-            job.path("in/manifest.json"),
-            serde_json::to_vec(manifest).unwrap(),
-        )
-        .unwrap();
+        write_manifest(&job, manifest, &self.binding());
         job
+    }
+
+    /// The originals (absent where the last manifest said so) and the filed entries, bound.
+    fn binding(&self) -> fin_media::jobs::InputBinding {
+        let missing = self.missing.borrow();
+        let mut b = binding((0..2).map(|k| {
+            let b = if missing.contains(&k) {
+                Bound::absent(None)
+            } else {
+                bound_file(&self.paths[k])
+            };
+            (InputName::asset(&self.ids[k]).unwrap(), b)
+        }));
+        for (n, dir) in self.entries.borrow().iter() {
+            b.inputs.insert(n.clone(), bound_dir(dir));
+        }
+        b
+    }
+
+    /// The directory [`make_pcm48`] filed `entry` in.
+    fn entry_dir(&self, entry: &ManifestPcm) -> PathBuf {
+        let e = self.entries.borrow();
+        e.iter().find(|(n, _)| *n == entry.input).unwrap().1.clone()
     }
 }
 
@@ -280,11 +296,7 @@ fn listen_decodes_when_missing() {
 /// Runs `media.pcm` for the first asset and answers its entry as a manifest's `pcm` row.
 fn make_pcm48(fx: &Fixture, keep: &Path) -> ManifestPcm {
     let job = Job::new();
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&fx.manifest(&[])).unwrap(),
-    )
-    .unwrap();
+    write_manifest(&job, &fx.manifest(&[]), &fx.binding());
     let key = pcm_key(
         "fp-one",
         PcmRecipe::Pcm48,
@@ -314,9 +326,11 @@ fn make_pcm48(fx: &Fixture, keep: &Path) -> ManifestPcm {
     assert!(matches!(run.end, End::Result(_)), "{:?}", run.end);
     let dir = keep.join(key.as_str());
     std::fs::rename(job.out().join(key.as_str()), &dir).unwrap();
+    let input = InputName::cache(key.as_str()).unwrap();
+    fx.entries.borrow_mut().push((input.clone(), dir));
     ManifestPcm {
         key: key.to_string(),
-        dir: dir.to_str().unwrap().into(),
+        input,
     }
 }
 
@@ -341,7 +355,7 @@ fn listen_uses_pcm48_when_present() {
     assert_eq!(cached.mix, decoded.mix);
     assert_eq!(cached.tracks, decoded.tracks);
     // An entry whose chunk does not verify is not used: the original is decoded instead.
-    let chunk = Path::new(&entry.dir).join("chunk-000000.f32");
+    let chunk = fx.entry_dir(&entry).join("chunk-000000.f32");
     let mut bytes = std::fs::read(&chunk).unwrap();
     bytes[100] ^= 0x40;
     std::fs::write(&chunk, bytes).unwrap();

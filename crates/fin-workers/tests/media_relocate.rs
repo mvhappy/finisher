@@ -4,10 +4,9 @@
 //! its inputs to a second root laid out as `--replay` binds them (`<jobdir>/inputs/<scheme>/
 //! <hex(id)>`, design point 9), deletes the first root and runs the copy.
 //!
-//! Ignored until batch B (Tasks 2–5) lands: today's manifest carries the first root's absolute
-//! paths, so nothing of the moved directory is found. The `in/` writers below use today's types
-//! (`RenderManifest` version 1, `OriginalFile`); Task 6 switches them to Task 2's (`in/inputs.json`,
-//! manifest version 2) and the literal `in/inputs.local.json` documents to `InputBinding`.
+//! Ignored until Task 6 un-ignores it (written in Task 1, before batch B). The `in/` writers
+//! below use batch B's types: the manifest names inputs, `in/inputs.json` lists them and the
+//! first root's `in/inputs.local.json` binds them (and is left, stale, in the moved `in/`).
 //!
 //! What today's API cannot show: a render reads no proxy and no `pcm48` entry (an export reads
 //! originals only: `LayerReads::Originals`, `mix_sources::Mode::Render`), and `--replay` runs only
@@ -20,9 +19,7 @@
 //!
 //! The look and render cases skip without a GPU adapter (`gpu_or_skip`; `FIN_REQUIRE_GPU=1`
 //! fails instead), so Task 6 un-ignores them only on a lane that requires a GPU, or they pass
-//! there untested. The `in/inputs.local.json` documents written here are literal JSON whose
-//! `"type"` tags (`present`, `presentDir`) are a guess at design point 3's shape: Task 2's typed
-//! `InputBinding` replaces them.
+//! there untested.
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
@@ -44,17 +41,19 @@ use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
-    FontFileRef, JobSnapshot, ListenParams, ListenResult, LookParams, LookResult, LookSource,
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, OriginalFile, PcmLayout,
-    PcmParams, PcmRecipe, PlanSample, RenderManifest, RenderParams, RenderResult,
-    listen_plan_samples, pcm_key,
+    FontFileRef, InputBinding, InputName, JobInputs, JobSnapshot, ListenParams, ListenResult,
+    LookParams, LookResult, LookSource, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
+    ManifestPcm, PcmLayout, PcmParams, PcmRecipe, PlanSample, RenderManifest, RenderParams,
+    RenderResult, listen_plan_samples, pcm_key,
 };
 use fin_text::{FontBytes, Measurer};
 use media_support::worker_env;
 use media_support::{CLIP_FRAMES, CLIP_SIZE, ProxyEntry, gpu_or_skip, make_proxy_of, plan_hash};
 use render_support::{Media, clip};
 use serde_json::{Value, json};
-use support::{End, Job, Run, expect_of, no_calls, spawn_with};
+use support::{
+    End, Job, Run, binding, bound_dir, bound_file, expect_of, job_input, no_calls, spawn_with,
+};
 
 /// The timeline's size, which looks and the export render at.
 const SIZE: Size = Size::new(640, 360);
@@ -73,16 +72,6 @@ fn hex(id: &str) -> String {
 /// `<jobdir>/inputs/<scheme>/<hex(id)>`.
 fn input_path(jobdir: &Path, scheme: &str, id: &str) -> PathBuf {
     jobdir.join("inputs").join(scheme).join(hex(id))
-}
-
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
 }
 
 /// The project font's bytes (generated: no font file is committed) and their SHA-256.
@@ -110,6 +99,8 @@ struct Root {
     font: PathBuf,
     project: Project,
     av1_id: String,
+    /// The proxy entries filed for it, by key.
+    proxies: std::cell::RefCell<Vec<(String, PathBuf)>>,
 }
 
 impl Root {
@@ -184,7 +175,23 @@ impl Root {
             font: font_path,
             project,
             av1_id,
+            proxies: Default::default(),
         }
+    }
+
+    /// Where [`make_proxy_of`] filed the entry `p` lists (registered by [`Root::file_proxy`]).
+    fn proxy_dir(&self, p: &fin_media::jobs::ManifestProxy) -> PathBuf {
+        let d = self.proxies.borrow();
+        d.iter().find(|(k, _)| *k == p.key).unwrap().1.clone()
+    }
+
+    /// The entry of the clip's proxy, made and registered.
+    fn file_proxy(&self) -> ProxyEntry {
+        let proxy = make_proxy_of(&self.manifest(None).assets[0], &self.av1);
+        self.proxies
+            .borrow_mut()
+            .push((proxy.key.clone(), proxy.dir.clone()));
+        proxy
     }
 
     fn base(&self) -> PathBuf {
@@ -207,7 +214,7 @@ impl Root {
             .collect()
     }
 
-    /// Today's manifest (version 1): the clip's original, `proxy` when given, the font file.
+    /// The manifest: the clip's original, `proxy` when given, the font file.
     fn manifest(&self, proxy: Option<&ProxyEntry>) -> RenderManifest {
         RenderManifest {
             version: MANIFEST_VERSION,
@@ -215,19 +222,31 @@ impl Root {
                 asset: self.av1_id.clone(),
                 kind: fin_core::AssetKind::Media,
                 fingerprint: "fp-av1".into(),
-                original: Some(original(&self.av1)),
-                refused: None,
+                input: InputName::asset(&self.av1_id).unwrap(),
                 proxies: proxy.map(ProxyEntry::listed).into_iter().collect(),
             }],
             fonts: ManifestFonts {
-                cache: None,
+                cache_input: None,
                 files: vec![FontFileRef {
                     sha256: font().1,
-                    original: original(&self.font),
+                    input: InputName::font(FONT_ASSET).unwrap(),
                 }],
             },
             pcm: Default::default(),
         }
+    }
+
+    /// The first root's binding: the original, the font file and `proxy` when given.
+    fn binding(&self, proxy: Option<&ProxyEntry>) -> InputBinding {
+        let mut b = binding([
+            (
+                InputName::asset(&self.av1_id).unwrap(),
+                bound_file(&self.av1),
+            ),
+            (InputName::font(FONT_ASSET).unwrap(), bound_file(&self.font)),
+        ]);
+        b.inputs.extend(proxy.map(ProxyEntry::bound));
+        b
     }
 
     fn look_params(&self, originals: bool) -> LookParams {
@@ -253,9 +272,9 @@ impl Root {
         p
     }
 
-    /// Writes `in/` as the first root's `prepare` does today.
-    fn write_in(&self, jobdir: &Path, manifest: &RenderManifest, params: &Value) {
-        write_in(jobdir, &self.project, manifest, params);
+    /// Writes `in/` as the first root's `prepare` does, its binding `b`.
+    fn write_in(&self, jobdir: &Path, manifest: &RenderManifest, b: &InputBinding, params: &Value) {
+        write_in(jobdir, &self.project, manifest, b, params);
     }
 
     /// The moved job directory: `in/` as written here, `out/`, and the inputs laid out under
@@ -267,7 +286,7 @@ impl Root {
         proxy: Option<&ProxyEntry>,
     ) -> Moved {
         let moved = Moved::new();
-        self.write_in(&moved.job, manifest, params);
+        self.write_in(&moved.job, manifest, &self.binding(proxy), params);
         let asset = input_path(&moved.job, "asset", &self.av1_id);
         let font = input_path(&moved.job, "font", FONT_ASSET);
         for (from, to) in [(&self.av1, &asset), (&self.font, &font)] {
@@ -298,15 +317,22 @@ impl Moved {
     }
 }
 
-fn write_in(jobdir: &Path, project: &Project, manifest: &RenderManifest, params: &Value) {
-    let snapshot = JobSnapshot {
-        branch: "main".into(),
-        rev: 1,
-        project: project.clone(),
-    };
+/// `in/` as a host's `prepare` writes it: the worker's snapshot (`legacy` paths blanked), the
+/// manifest, the inputs it names with the binding `b` (this root's), and the params.
+fn write_in(
+    jobdir: &Path,
+    project: &Project,
+    manifest: &RenderManifest,
+    b: &InputBinding,
+    params: &Value,
+) {
+    let snapshot = JobSnapshot::for_worker("main".into(), 1, project.clone());
+    let list = JobInputs::new(manifest.names().into_iter().map(job_input).collect());
     let write = |name: &str, v: Vec<u8>| std::fs::write(jobdir.join(name), v).unwrap();
     write("in/snapshot.json", serde_json::to_vec(&snapshot).unwrap());
     write("in/manifest.json", serde_json::to_vec(manifest).unwrap());
+    write("in/inputs.json", serde_json::to_vec(&list).unwrap());
+    write("in/inputs.local.json", serde_json::to_vec(b).unwrap());
     write("in/params.json", serde_json::to_vec(params).unwrap());
 }
 
@@ -369,7 +395,13 @@ fn first_look(
 ) -> (LookResult, Vec<Vec<u8>>) {
     let job = Job::new();
     let params = serde_json::to_value(params).unwrap();
-    root.write_in(job.dir.path(), manifest, &params);
+    let proxy = manifest.assets[0].proxies.first();
+    let mut b = root.binding(None);
+    if let Some(p) = proxy {
+        b.inputs
+            .insert(p.input.clone(), bound_dir(&root.proxy_dir(p)));
+    }
+    root.write_in(job.dir.path(), manifest, &b, &params);
     let run = run(&job, "media.look", &params, &LOOK_FILES);
     assert!(
         matches!(run.end, End::Result(_)),
@@ -419,7 +451,7 @@ fn a_relocated_look_reads_its_font_and_proxy_from_the_moved_inputs() {
         return;
     }
     let root = Root::new(true);
-    let proxy = make_proxy_of(&root.manifest(None).assets[0]);
+    let proxy = root.file_proxy();
     let manifest = root.manifest(Some(&proxy));
     let params = root.look_params(false);
     let (want, bytes) = first_look(&root, &manifest, &params);
@@ -451,7 +483,7 @@ fn a_relocated_render_reads_its_original_from_the_moved_inputs() {
     let manifest = root.manifest(None);
     let params = serde_json::to_value(root.render_params()).unwrap();
     let job = Job::new();
-    root.write_in(job.dir.path(), &manifest, &params);
+    root.write_in(job.dir.path(), &manifest, &root.binding(None), &params);
     let first = run(&job, render_support::KIND, &params, &LOOK_FILES);
     assert!(
         matches!(first.end, End::Result(_)),
@@ -510,8 +542,7 @@ fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
             asset: id.clone(),
             kind: fin_core::AssetKind::Media,
             fingerprint: "fp-a1".into(),
-            original: Some(original(&wav_path)),
-            refused: None,
+            input: InputName::asset(&id).unwrap(),
             proxies: vec![],
         }],
         fonts: ManifestFonts::default(),
@@ -536,7 +567,14 @@ fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
         branch: None,
     };
     let made = Job::new();
-    write_in(made.dir.path(), &project, &manifest, &Value::Null);
+    let mut first_binding = binding([(InputName::asset(&id).unwrap(), bound_file(&wav_path))]);
+    write_in(
+        made.dir.path(),
+        &project,
+        &manifest,
+        &first_binding,
+        &Value::Null,
+    );
     let r = run(
         &made,
         "media.pcm",
@@ -547,13 +585,15 @@ fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
     let entry = base.join("cache").join(&key);
     std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
     std::fs::rename(made.out().join(&key), &entry).unwrap();
+    let cache_input = InputName::cache(&key).unwrap();
     manifest.pcm.insert(
         id.clone(),
         ManifestPcm {
             key: key.clone(),
-            dir: entry.to_str().unwrap().into(),
+            input: cache_input.clone(),
         },
     );
+    first_binding.inputs.insert(cache_input, bound_dir(&entry));
     let params = ListenParams {
         timeline: "tl1".into(),
         from: s(0),
@@ -570,7 +610,13 @@ fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
         serde_json::from_value(r.result().clone()).unwrap()
     };
     let first_job = Job::new();
-    write_in(first_job.dir.path(), &project, &manifest, &params);
+    write_in(
+        first_job.dir.path(),
+        &project,
+        &manifest,
+        &first_binding,
+        &params,
+    );
     let want = listen(&first_job, &LOOK_FILES);
     assert_eq!(
         (want.stats.sources_from_cache, want.stats.sources_decoded),
@@ -578,11 +624,11 @@ fn a_relocated_listen_reads_its_pcm48_entry_from_the_moved_inputs() {
         "the first listen used the entry"
     );
 
-    // The moved job, and the binding the second root's materialiser writes (design point 3; a
-    // literal until Task 2's `InputBinding`).
+    // The moved job, and the binding the second root's materialiser writes (design point 3).
     let job = Job::new();
-    write_in(job.dir.path(), &project, &manifest, &params);
-    let jobdir = job.dir.path().to_path_buf();
+    write_in(job.dir.path(), &project, &manifest, &first_binding, &params);
+    // Canonical: the worker's checked opens refuse a link at any segment (macOS `/var`).
+    let jobdir = std::fs::canonicalize(job.dir.path()).unwrap();
     let asset = input_path(&jobdir, "asset", &id);
     std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
     std::fs::copy(&wav_path, &asset).unwrap();
@@ -669,11 +715,11 @@ fn a_missing_moved_input_is_originals_missing() {
     let e = &answer["error"];
     assert_eq!(e["code"], "ORIGINALS_MISSING", "{answer}");
     // The one input not moved, found missing where the moved directory binds it, never refused
-    // for where it was. `notFound` is what `open_cache.rs` reports for a file not found today;
-    // plan Step 3.1 says `missing` for an absent input: Task 3 settles it and this follows.
+    // for where it was: an absent input with no reason is `missing`, as an original the host
+    // found nothing at always was (Task 3).
     assert_eq!(
         e["details"]["assets"],
-        json!([{ "asset": id, "reason": "notFound" }]),
+        json!([{ "asset": id, "reason": "missing" }]),
         "today: the manifest's first-root path is refused as outside the replay: {answer}"
     );
 }
@@ -690,8 +736,8 @@ fn a_stale_local_binding_of_the_first_root_is_not_read() {
     let (want, bytes) = first_look(&root, &manifest, &look);
     let params = serde_json::to_value(&look).unwrap();
     let moved = root.relocate(&manifest, &params, None);
-    // The first root's binding, left in the moved `in/` (design point 3's shape; a literal until
-    // Task 2's `InputBinding`), naming files that are no longer there.
+    // The first root's binding, left in the moved `in/` (design point 3's shape, as literal
+    // JSON), naming files that are no longer there.
     let present = |p: &Path| {
         let e = serde_json::to_value(expect_of(p)).unwrap();
         json!({ "type": "present", "path": p, "size": e["size"], "mtimeNs": e["mtimeNs"] })
@@ -723,16 +769,11 @@ fn the_moved_directory_names_no_path_of_the_first_root() {
     let base = root.base();
     let mut manifest = root.manifest(None);
     // A proxy listed in a cache of the first root (no worker runs: the documents alone).
+    let key = "0".repeat(64);
     manifest.assets[0].proxies = vec![fin_media::jobs::ManifestProxy {
         tier: fin_media::jobs::ProxyTier::Preview,
-        key: "0".repeat(64),
-        dir: proxy_root
-            .path()
-            .join("00")
-            .join("0".repeat(64))
-            .to_str()
-            .unwrap()
-            .into(),
+        input: InputName::cache(&key).unwrap(),
+        key,
         codec: fin_media::jobs::ProxyCodec::Av1,
     }];
     let params = serde_json::to_value(root.look_params(false)).unwrap();

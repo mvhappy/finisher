@@ -26,14 +26,12 @@ use fin_core::events::payloads::RenderPhase;
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
 use fin_media::backend::backend;
-use fin_media::jobs::{
-    FirstFrame, MANIFEST_VERSION, ProbeDeepParams, ProbeDeepResult, ProbeFailure, RenderManifest,
-};
+use fin_media::jobs::{FirstFrame, ProbeDeepParams, ProbeDeepResult, ProbeFailure};
 use serde_json::{Value, json};
 
 use super::diag::{self, RunFacts};
-use super::inputs::{self, MANIFEST_CAP};
-use super::open_cache::{WORKER_MAX_PIXELS, absent, open_original_in};
+use super::inputs;
+use super::open_cache::{WORKER_MAX_PIXELS, absent};
 use super::sources::micros_since;
 use super::{Warm, job_error};
 
@@ -53,16 +51,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let p: ProbeDeepParams = serde_json::from_value(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
     let dir = inputs::job_dir(ctx)?;
-    let manifest: RenderManifest = inputs::read_json(ctx, &dir, "in/manifest.json", MANIFEST_CAP)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(input_invalid(
-            format!(
-                "manifest version {} (this worker reads {MANIFEST_VERSION})",
-                manifest.version
-            ),
-            json!({ "file": "in/manifest.json", "version": manifest.version }),
-        ));
-    }
+    let manifest = super::bound::manifest_and_inputs(ctx, &dir, warm)?;
     let asset = manifest.asset(&p.asset).ok_or_else(|| {
         input_invalid(
             format!("the manifest does not name asset {}", p.asset),
@@ -83,12 +72,11 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         JobError::new("ORIGINALS_MISSING", message)
             .with_details(json!({ "asset": p.asset, "reason": reason }))
     };
-    let original = asset.original.as_ref().ok_or_else(|| {
-        let (message, details) = absent(asset);
+    let original = warm.sources.inputs().file(&asset.input).map_err(|why| {
+        let (message, details) = absent(&asset.asset, why);
         JobError::new("ORIGINALS_MISSING", message).with_details(details)
     })?;
-    let file = open_original_in(original, warm.sources.confined())
-        .map_err(|r| missing(r.reason, r.message))?;
+    let file = original.open().map_err(|r| missing(r.reason, r.message))?;
     let decode_handle = file
         .try_clone()
         .map_err(|e| job_error(CoreError::new("IO_ERROR", e.to_string())))?;

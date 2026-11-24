@@ -13,4 +13,5 @@ Next step: Task 4 in fin-node (the workspace does not build until it lands).
 
 Blockers/questions: none.
 
-Last verification: fin-media lib + no_host_paths green; fin-workers bin unit tests green.
+Last verification: fin-media lib + no_host_paths; fin-workers bin unit + media_* integration green;
+media_relocate --ignored 6/7 (render byte compare flaky under parallel GPU load: Task 6).

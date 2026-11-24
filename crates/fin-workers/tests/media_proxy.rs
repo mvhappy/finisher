@@ -23,27 +23,20 @@ use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::colour::{ChromaSiting, Matrix, Primaries, Range, Transfer};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, ProxyCodec, ProxyLibraryFile,
+    InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ProxyCodec, ProxyLibraryFile,
     ProxyParams, ProxyResult, ProxySourceAudio, ProxyTier, RenderManifest, proxy_key,
 };
 use fin_media::table_bin::{self, TABLE_FILE};
 use fin_media::testing::read_id_y;
 use fin_media::{ColourTags, Rotation, Size};
 use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, worker_env};
-use serde_json::{Value, json};
-use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};
+use serde_json::json;
+use support::{
+    End, Job, Proc, Run, bind_library, binding, bound_file, expect_of, no_calls, rel, spawn_with,
+    write_manifest,
+};
 
 const PROXY_FILE: &str = "proxy.mp4";
-
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
 
 /// A clip written into a fresh directory.
 struct Clip {
@@ -67,18 +60,14 @@ fn job_for(fp: &str, path: &Path) -> Job {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: Some(original(path)),
+            input: InputName::asset("a1").unwrap(),
             proxies: Vec::new(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    let b = binding([(InputName::asset("a1").unwrap(), bound_file(path))]);
+    write_manifest(&job, &m, &b);
     job
 }
 
@@ -467,14 +456,13 @@ fn a_changed_asset_or_file_is_refused() {
 }
 
 fn library_params(c: &Clip, size_off: u64) -> ProxyParams {
-    let root = c.path.parent().unwrap();
     let mut expect = serde_json::to_value(expect_of(&c.path)).unwrap();
     expect["size"] = json!(expect["size"].as_u64().unwrap() + size_off);
     ProxyParams {
         asset: None,
         file: Some(ProxyLibraryFile {
             library: "l1".into(),
-            root: root.to_str().unwrap().into(),
+            input: InputName::library("l1").unwrap(),
             rel: serde_json::to_value(rel(&["clip.mp4"])).unwrap(),
             expect,
             hydrate: false,
@@ -487,15 +475,20 @@ fn library_params(c: &Clip, size_off: u64) -> ProxyParams {
 fn library_files_open_through_the_catalogue_s_expectations() {
     let c = clip(&spec(3, Size::new(320, 180)));
     let job = Job::new();
+    let root = c.path.parent().unwrap();
     // A file that is not what the catalogue says is FILE_CHANGED (the stage rescans it).
+    let changed = library_params(&c, 1);
+    bind_library(&job, changed.file.as_ref().unwrap(), root);
     assert_eq!(
-        outcome(&run(&job, &library_params(&c, 1)), "fp").unwrap_err(),
+        outcome(&run(&job, &changed), "fp").unwrap_err(),
         "FILE_CHANGED"
     );
     if !gpu_or_skip("library_files_open_through_the_catalogue_s_expectations") {
         return;
     }
-    let r = outcome(&run(&job, &library_params(&c, 0)), "fp").unwrap();
+    let same = library_params(&c, 0);
+    bind_library(&job, same.file.as_ref().unwrap(), root);
+    let r = outcome(&run(&job, &same), "fp").unwrap();
     assert_eq!(r.frames, 3);
     assert_eq!(ids(&entry(&job, &r.key).join(PROXY_FILE)), ids(&c.path));
 }

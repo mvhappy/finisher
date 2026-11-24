@@ -21,7 +21,6 @@
 //! for a given decoder (Decision 8), so a retried entry is byte-identical to an uninterrupted one
 //! but for `meta.json`'s `createdAt`.
 
-use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
@@ -29,17 +28,14 @@ use fin_core::CoreError;
 use fin_core::events::payloads::RenderPhase;
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, ProgressUnit, StartJob};
-use fin_library::{Expect, OpenError, RawRel, open_for_read};
 use fin_media::cache::{EntryFile, EntryMeta, META_FILE};
-use fin_media::jobs::{
-    PcmDecoder, PcmLayout, PcmParams, PcmResult, ProxyLibraryFile, chunk_name, pcm_key,
-};
+use fin_media::jobs::{PcmDecoder, PcmLayout, PcmParams, PcmResult, chunk_name, pcm_key};
 use fin_shm::JobDir;
 use serde_json::{Value, json};
 
 use super::audio_src::DecodedSource;
 use super::diag::{AudioFacts, audio_codec_name, audio_media};
-use super::proxy::{Fail, io_error, item, now_ms, open_asset};
+use super::proxy::{Fail, io_error, item, now_ms, open_asset, open_library};
 use super::{Warm, inputs, job_error};
 
 pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Value, JobError> {
@@ -77,34 +73,6 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
         }
         Err(Fail::Job(e)) => Err(e),
     }
-}
-
-/// A library file through `fin-library`'s opener (the `pcm16m` stage), as `media.proxy`.
-fn open_library(f: &ProxyLibraryFile) -> Result<File, Fail> {
-    let invalid = |what: &str| {
-        item(
-            "JOB_PARAMS_INVALID",
-            format!("params.file.{what}: not fin-library's wire form"),
-            json!({ "field": format!("file.{what}") }),
-        )
-    };
-    let rel: RawRel = serde_json::from_value(f.rel.clone()).map_err(|_| invalid("rel"))?;
-    let expect: Expect = serde_json::from_value(f.expect.clone()).map_err(|_| invalid("expect"))?;
-    let root = Path::new(&f.root);
-    if !root.is_absolute() {
-        return Err(invalid("root"));
-    }
-    open_for_read(root, &rel, &expect, f.hydrate).map_err(|e| {
-        let code = match &e {
-            OpenError::CloudOnly => "FILE_CLOUD_ONLY",
-            OpenError::Changed => "FILE_CHANGED",
-            OpenError::NotFound => "FILE_NOT_FOUND",
-            OpenError::Escapes | OpenError::NameSurrogate => "INVALID_PATH",
-            OpenError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => "FILE_NOT_FOUND",
-            OpenError::Io(_) => "ASSET_UNREADABLE",
-        };
-        item(code, e.to_string(), json!({ "library": f.library }))
-    })
 }
 
 /// Test builds only, after each chunk: `FIN_TEST_PCM_ABORT_AFTER=<n>` aborts the worker once `n`
@@ -206,7 +174,7 @@ fn make(
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
     let file = match &p.file {
-        Some(f) => open_library(f)?,
+        Some(f) => open_library(ctx, &dir, warm, f)?,
         None => open_asset(
             ctx,
             &dir,

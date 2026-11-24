@@ -21,7 +21,7 @@ use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::colour::{ChromaSiting, Matrix, Primaries, Range, Transfer};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestProxy, OriginalFile, ProxyCodec,
+    Bound, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestProxy, ProxyCodec,
     ProxyParams, ProxyResult, ProxyTier, RenderManifest, StripIndex, ThumbItem, ThumbsMode,
     ThumbsParams, ThumbsRun, proxy_key, thumbs_key,
 };
@@ -29,7 +29,7 @@ use fin_media::testing::{Rect, read_id_rgba, read_id_y};
 use fin_media::{ColourTags, Rotation, SampleTable, Size, frame_at};
 use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, read_png, read_png_typed, worker_env};
 use serde_json::{Value, json};
-use support::{End, Ev, Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{End, Ev, Job, Proc, Run, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 const FP: &str = "fp";
 
@@ -43,16 +43,6 @@ const PQ: ColourTags = ColourTags {
 
 fn r(n: i64, d: i64) -> Rational {
     Rational::new(n, d).unwrap()
-}
-
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
 }
 
 struct Clip {
@@ -90,18 +80,21 @@ fn job_with(fp: &str, path: Option<&Path>, proxy: Option<&Filed>) -> Job {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: path.map(original),
+            input: InputName::asset("a1").unwrap(),
             proxies: proxy.map(|f| vec![f.listed.clone()]).unwrap_or_default(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    let mut b = binding([(
+        InputName::asset("a1").unwrap(),
+        path.map_or(Bound::absent(None), bound_file),
+    )]);
+    if let Some(f) = proxy {
+        b.inputs
+            .insert(f.listed.input.clone(), support::bound_dir(&f.dir));
+    }
+    write_manifest(&job, &m, &b);
     job
 }
 
@@ -527,7 +520,7 @@ fn file_proxy(job: &Job, key: &str) -> Filed {
     let listed = ManifestProxy {
         tier: ProxyTier::Preview,
         key: key.into(),
-        dir: dir.to_str().unwrap().into(),
+        input: InputName::cache(key).unwrap(),
         codec: ProxyCodec::Av1,
     };
     Filed {
