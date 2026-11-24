@@ -175,7 +175,7 @@ macro_rules! insert {
 /// Every typed output and the invocations that exercise it, switch on, run in order against
 /// one project. An argument `@/…` (`@` and a JSON pointer) is that string of the previous
 /// row's answer (a server-made id); `%<name>` is the id the latest answer binding `$<name>`
-/// minted; `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
+/// minted (or a setup step bound: `$approval`); `$a1` is the project's asset (its id carries the device tag). Each command's own tests exercise the rest of its shapes (`cli_context.rs`,
 /// `cli_view.rs`, …), since the switch is on for every CLI test.
 const EXERCISED: &[(&str, By, &[&str])] = &[
     ("status", By::Person, &["status"]),
@@ -716,6 +716,79 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         By::Person,
         &["diagnostics", "project", "never"],
     ),
+    // plugins and registries: `team` (an `@acme/pack`, stale) is added and `@acme/pack@1.0.0`
+    // installed before the rows (the console's steps). The human-only ones: see UNRUN.
+    ("plugin.ls", By::Person, &["plugin", "ls"]),
+    ("plugin.search", By::Person, &["plugin", "search"]),
+    ("plugin.info", By::Person, &["plugin", "info", "@acme/pack"]),
+    (
+        "plugin.suggest",
+        By::Person,
+        &["plugin", "suggest", "@acme/fonts", "--reason", "their font"],
+    ),
+    ("plugin.commands", By::Person, &["plugin", "commands"]),
+    ("registry.ls", By::Person, &["registry", "ls"]),
+    (
+        "registry.status",
+        By::Person,
+        &["registry", "status", "team"],
+    ),
+    ("registry.refresh", By::Person, &["registry", "refresh"]),
+    // the session's own: an approval allowed before the rows (`$approval`), its guide, a note
+    ("approval.ls", By::Session, &["approval", "ls"]),
+    (
+        "approval.wait",
+        By::Session,
+        &["approval", "wait", "%approval"],
+    ),
+    ("guide", By::Person, &["guide"]),
+    ("guide", By::Session, &["guide"]),
+    ("guide", By::Session, &["guide", "@/topics/0/slug"]),
+    ("note", By::Session, &["note", "the cut runs long"]),
+    // children, on the `fake` harness's scripts in spawn order ([`children`])
+    (
+        "agent.spawn",
+        By::Session,
+        &["agent", "spawn", "--role", "fixer", "--brief", "keep at it"],
+    ),
+    (
+        "agent.interrupt",
+        By::Session,
+        &["agent", "interrupt", "@/session"],
+    ),
+    (
+        "agent.resume",
+        By::Session,
+        &["agent", "resume", "@/session"],
+    ),
+    (
+        "agent.rollback",
+        By::Session,
+        &["agent", "rollback", "@/session", "--to-run", "0"],
+    ),
+    ("agent.stop", By::Session, &["agent", "stop", "@/session"]),
+    (
+        "agent.spawn",
+        By::Session,
+        &["agent", "spawn", "--role", "fixer", "--brief", "and more"],
+    ),
+    (
+        "agent.send",
+        By::Session,
+        &["agent", "send", "@/session", "the outro"],
+    ),
+    (
+        "agent.spawn",
+        By::Session,
+        &["agent", "spawn", "--role", "fixer", "--brief", "quick one"],
+    ),
+    (
+        "agent.wait",
+        By::Session,
+        &["agent", "wait", "@/session", "--timeout", "30"],
+    ),
+    ("agent.ls", By::Session, &["agent", "ls"]),
+    ("agent.ls", By::Person, &["agent", "ls"]),
     // try (last: it moves the default branch)
     ("try", By::Person, &["try", "t1"]),
     ("clip.insert", By::Setup, insert!("--idem-key", "t1e")),
@@ -742,6 +815,38 @@ const UNRUN: &[(&str, &str)] = &[
     (
         "fonts.fetch",
         "needs the loopback font server's catalog: cli_fonts.rs fetches against it, switch on",
+    ),
+    (
+        "plugin.install",
+        "human-only (plugin.install): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
+        "plugin.update",
+        "human-only (plugin.install): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
+        "plugin.rm",
+        "human-only (plugin.install): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
+        "plugin.enable",
+        "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
+        "plugin.disable",
+        "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
+        "registry.add",
+        "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
+        "registry.rm",
+        "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
+        "registry.forget",
+        "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
     ),
 ];
 
@@ -780,11 +885,12 @@ fn every_typed_output_is_exercised() {
 
 #[test]
 fn exercised_invocations_pass_their_check() {
-    let Some(host) = AgentHost::start("exercised_invocations_pass_their_check") else {
+    let Some(host) = AgentHost::start_fake("exercised_invocations_pass_their_check", &children())
+    else {
         return;
     };
     let (dir, project) = host.project();
-    let s = host.open(&project, "draft");
+    let s = host.open_fake(&project, "draft");
     let ws = host.workspace(&dir, &s);
     let a1 = ok(host.fin(&dir, &["status"]))["assets"][0]
         .as_str()
@@ -793,8 +899,10 @@ fn exercised_invocations_pass_their_check() {
     edit_files(&dir, &a1);
     media_files(&dir);
     add_library(&host);
+    add_registry(&host);
     let mut last = Value::Null;
     let mut bound = serde_json::Map::new();
+    bound.insert("$approval".into(), json!(allowed_approval(&host, &s, &ws)));
     for (id, by, args) in EXERCISED {
         let args: Vec<String> = (args.iter())
             .map(|a| {
@@ -893,6 +1001,57 @@ fn add_library(host: &AgentHost) {
     let job = added["job"]["id"].as_str().unwrap();
     let waited = ok(host.fin(&host.server.root, &["wait", job, "--timeout", "120"]));
     assert_eq!(waited["jobs"][0]["state"], "succeeded", "{waited}");
+}
+
+/// The `fake` harness's scripts of the children the agent rows spawn, in order: two that keep
+/// working, then one whose brief runs to its end.
+fn children() -> Value {
+    let msg = |text: &str| json!({ "type": "message", "role": "assistant", "blocks": [{ "type": "text", "text": text }] });
+    let working = json!({ "name": "working", "turns": [[{ "emit": [msg("working")] }, { "awaitAnswer": "never" }]] });
+    let done = json!({ "name": "brief", "turns": [[{ "emit": [msg("done"), { "type": "turnCompleted", "stopReason": "endTurn" }] }]] });
+    json!([working, working, done])
+}
+
+/// Registry `team` (`@acme/pack` 1.0.0 and 1.1.0, its metadata 40 days old) added and
+/// refreshed, and `@acme/pack@1.0.0` installed, as a person does (the console).
+fn add_registry(host: &AgentHost) {
+    let spec = json!({ "packages": ["@acme/pack@1.0.0", "@acme/pack@1.1.0"], "ageDays": 40, "maxStaleDays": 60 });
+    let (dir, sha) = support::registry::build(&host.server.root, "team", &spec);
+    let mut console = support::console::Console::open(&host.server);
+    console.confirmed_ok(
+        "registry.add",
+        json!({ "cfg": { "id": "team", "path": dir }, "root": { "kind": "sha256", "sha256": sha } }),
+    );
+    let refreshed = console.call("registry.refresh", json!({ "id": "team" }));
+    assert_eq!(refreshed["_tag"], "Success", "{refreshed}");
+    let plan = console.call(
+        "plugin.plan",
+        json!({ "id": "@acme/pack", "version": "1.0.0" }),
+    );
+    assert_eq!(plan["_tag"], "Success", "{plan}");
+    let plan = &plan["value"];
+    console.confirmed_ok(
+        "plugin.install",
+        json!({ "planId": plan["planId"], "digest": plan["digest"] }),
+    );
+}
+
+/// An approval of session `s`'s, allowed by a person: a rule asks about `checkpoint`, the
+/// session runs it (`APPROVAL_PENDING`), a person allows it. Its id.
+fn allowed_approval(
+    host: &AgentHost,
+    s: &support::agent_host::Session,
+    ws: &std::path::Path,
+) -> String {
+    host.request(json!({ "op": "ask", "sessionId": s.id, "command": "checkpoint" }));
+    let asked = host.agent(s, ws, &["checkpoint", "c1"]);
+    assert_error(&asked, 8, "APPROVAL_PENDING");
+    let id = asked.json["error"]["details"]["approval"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    host.request(json!({ "op": "answer", "id": id, "decision": "allow" }));
+    id
 }
 
 /// The files the edit rows add or read, in the project folder.
