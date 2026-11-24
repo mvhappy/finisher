@@ -135,6 +135,7 @@ pub(super) fn resolved_of(probed: &crate::probed::Probed) -> Value {
 
 /// `asset.add`'s command input for `argsHash` (`commands::input`): the file the path names,
 /// canonical when it exists (the same words from another directory name another file).
+/// It binds the path, not the file's bytes (sub-project 4 §3.11, #610).
 pub(super) fn add_input(a: &AddArgs) -> Value {
     let path = paths::resolve_str(&a.path);
     let path = std::fs::canonicalize(&path).unwrap_or(path);
