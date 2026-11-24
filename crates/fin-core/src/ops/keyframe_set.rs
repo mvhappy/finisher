@@ -11,8 +11,9 @@
 //!   and range (policy); bézier `x1`/`x2` lie in `[0, 1]` and `y1`/`y2` in `[-100, 100]`
 //!   (policy) and every number is finite (structural). `params.<name>` of a generator has no
 //!   spec until 8H: from a client it is `INVALID_OP {reason: notYet}`; replay and internal
-//!   applies check only its shape ([`crate::ops::util::kind_params`]), as for a param of an
-//!   effect of a kind with no spec (a pack's; `PARAM_UNKNOWN` from a client).
+//!   applies check only its structural bounds ([`crate::ops::util::kind_params`]: a new
+//!   keyframed name counts against the cap), as for a param of an effect of a kind with no
+//!   spec (a pack's; `PARAM_UNKNOWN` from a client).
 //! - `at` lies in `[0, duration]` when a client sends it (policy). Stored times outside are
 //!   kept (a start trim moves keyframes past the item's start, Decision 13), so inverses and
 //!   replays apply them as they are; evaluation clamps.
@@ -148,6 +149,7 @@ pub(crate) fn checked(
     if generator_gate(it, path, bindings)?.is_some() || pack_effect_param(it, path, bindings) {
         // No spec until 8H (`ops::util::kind_params`): the shape only; any param animates.
         kind_params::check_value(project, path, &mut value)?;
+        kind_params::check_new_name(it, path)?;
         if bindings.policy() {
             check_interp(path, &interp)?;
             check_unlocked(track, Some(id), bindings)?;

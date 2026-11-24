@@ -10,8 +10,9 @@ mod common;
 use common::*;
 use fin_core::eval::eval_frame;
 use fin_core::{
-    Applied, ApplyMode, CoreError, InsertMode, Interp, Item, ItemBody, ItemInsert, ItemSlip,
-    KeyframeRemove, KeyframeSet, MemIds, Op, ParamSet, ParamValue, Project, apply_tx_mode,
+    Applied, ApplyMode, CoreError, DeleteMode, InsertMode, Interp, Item, ItemBody, ItemInsert,
+    ItemRemove, ItemSlip, KeyframeRemove, KeyframeSet, MemIds, Op, ParamSet, ParamValue, Project,
+    TrackRemove, apply_tx_mode,
 };
 use serde_json::json;
 
@@ -224,6 +225,82 @@ fn an_embedded_generator_over_the_bounds_is_refused() {
             (e.code.as_str(), &e.details["path"]),
             ("INVALID_OP", &json!("params.a.b"))
         );
+    }
+}
+
+fn over_cap(e: &CoreError) {
+    assert_eq!(
+        (e.code.as_str(), &e.details["max"]),
+        ("INVALID_OP", &json!(256)),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn keyframed_generator_names_count_toward_the_cap() {
+    let p = with_generator();
+    let keyed = |i: usize, name: &str| -> Op {
+        KeyframeSet {
+            item: "gen1".into(),
+            path: format!("params.{name}"),
+            key: Some(format!("$k{i}")),
+            at: Some(secs(1)),
+            value: ParamValue::Number(1.0),
+            interp: Interp::Linear,
+        }
+        .into()
+    };
+    for mode in [ApplyMode::Internal, ApplyMode::Replay] {
+        // `scale` plus 255 keyframed names is 256: a 257th name is refused by either op.
+        let keys: Vec<Op> = (0..255).map(|i| keyed(i, &format!("k{i}"))).collect();
+        let full = run(&p, keys, mode).unwrap().project;
+        over_cap(&run(&full, vec![keyed(999, "extra")], mode).unwrap_err());
+        let e = run(
+            &full,
+            vec![set("params.extra", Some(ParamValue::Number(1.0)))],
+            mode,
+        );
+        over_cap(&e.unwrap_err());
+        run(
+            &full,
+            vec![set("params.scale", Some(ParamValue::Number(1.0)))],
+            mode,
+        )
+        .unwrap();
+        // An item.restore (and a track.restore) of the generator with one more name.
+        let rm: Op = ItemRemove {
+            id: "gen1".into(),
+            mode: DeleteMode::Lift,
+        }
+        .into();
+        let mut inv = run(&full, vec![rm.clone()], ApplyMode::Internal)
+            .unwrap()
+            .inverse;
+        assert!(run(&full, vec![rm.clone(), inv[0].clone()], mode).is_ok());
+        let Op::ItemRestore(r) = &mut inv[0] else {
+            panic!("not a restore: {inv:?}");
+        };
+        let ItemBody::Generator { params, .. } = &mut r.item.body else {
+            panic!("not a generator");
+        };
+        params.insert("extra".into(), ParamValue::Number(1.0));
+        let grown = r.item.clone();
+        over_cap(&run(&full, vec![rm, inv[0].clone()], mode).unwrap_err());
+        let rm: Op = TrackRemove {
+            track: "t1".into(),
+            with_items: true,
+        }
+        .into();
+        let mut inv = run(&full, vec![rm.clone()], ApplyMode::Internal)
+            .unwrap()
+            .inverse;
+        assert!(run(&full, vec![rm.clone(), inv[0].clone()], mode).is_ok());
+        let Op::TrackRestore(r) = &mut inv[0] else {
+            panic!("not a restore: {inv:?}");
+        };
+        let at = r.track.items.iter().position(|i| i.id == "gen1").unwrap();
+        r.track.items[at] = grown;
+        over_cap(&run(&full, vec![rm, inv[0].clone()], mode).unwrap_err());
     }
 }
 

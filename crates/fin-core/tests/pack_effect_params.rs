@@ -8,8 +8,8 @@ mod common;
 
 use common::*;
 use fin_core::{
-    Applied, ApplyMode, CoreError, EffectAdd, Interp, KeyframeSet, MemIds, Op, ParamSet,
-    ParamValue, Project, apply_tx_mode,
+    Applied, ApplyMode, CoreError, DeleteMode, EffectAdd, EffectRemove, Interp, ItemRemove,
+    KeyframeSet, MemIds, Op, ParamSet, ParamValue, Project, apply_tx_mode,
 };
 use serde_json::json;
 
@@ -91,5 +91,225 @@ fn pack_effect_params_are_edited_by_replay_and_internal_applies_only() {
         assert_eq!(undo(&k), p);
         let e = run(&p, vec![set(f64::INFINITY)], mode).unwrap_err();
         assert_eq!(e.code, "INVALID_RANGE", "{mode:?}");
+    }
+}
+
+fn add_with(params: Vec<(String, ParamValue)>) -> Op {
+    EffectAdd {
+        item: "c1".into(),
+        id: "$fx".into(),
+        kind: "@acme/fx:glow".into(),
+        at: None,
+        params: params.into_iter().collect(),
+    }
+    .into()
+}
+
+fn n(i: usize) -> (String, ParamValue) {
+    (format!("p{i}"), ParamValue::Number(1.0))
+}
+
+fn pset(path: &str, v: f64) -> Op {
+    ParamSet {
+        item: "c1".into(),
+        path: path.into(),
+        value: Some(ParamValue::Number(v)),
+    }
+    .into()
+}
+
+fn pkey(path: &str, k: usize) -> Op {
+    KeyframeSet {
+        item: "c1".into(),
+        path: path.into(),
+        key: Some(format!("$k{k}")),
+        at: Some(secs(1)),
+        value: ParamValue::Number(1.0),
+        interp: Interp::Linear,
+    }
+    .into()
+}
+
+fn over_cap(e: &CoreError) {
+    assert_eq!(
+        (e.code.as_str(), &e.details["max"]),
+        ("INVALID_OP", &json!(256)),
+        "{e:?}"
+    );
+}
+
+/// The `effect.restore` that undoes a removal of effect `fx` of `p`, after `edit` changes it.
+fn restore_of(p: &Project, fx: &str, edit: impl FnOnce(&mut fin_core::EffectRestore)) -> Op {
+    let rm: Op = EffectRemove {
+        item: "c1".into(),
+        effect: fx.into(),
+    }
+    .into();
+    let a = run(p, vec![rm], ApplyMode::Internal).unwrap();
+    let mut inv = a.inverse.clone();
+    let Op::EffectRestore(r) = &mut inv[0] else {
+        panic!("not a restore: {inv:?}");
+    };
+    edit(r);
+    inv.remove(0)
+}
+
+#[test]
+fn pack_effect_param_bounds_are_structural_in_every_mode() {
+    let (p, fx) = with_pack_effect();
+    let long = "n".repeat(65);
+    for mode in [ApplyMode::Internal, ApplyMode::Replay] {
+        let fresh = with_clips(&[4]);
+        // effect.add: names, count, finite floats and existing assets.
+        for bad in [long.as_str(), "", "a.b", "a\u{7}"] {
+            let e = run(
+                &fresh,
+                vec![add_with(vec![(bad.into(), ParamValue::Number(1.0))])],
+                mode,
+            )
+            .unwrap_err();
+            assert_eq!(e.code, "INVALID_OP", "{mode:?} {bad:?}: {e:?}");
+        }
+        let e = run(&fresh, vec![add_with((0..257).map(n).collect())], mode).unwrap_err();
+        over_cap(&e);
+        assert!(run(&fresh, vec![add_with((0..256).map(n).collect())], mode).is_ok());
+        let missing = ("m".to_string(), ParamValue::Asset { asset: "a9".into() });
+        let e = run(&fresh, vec![add_with(vec![missing.clone()])], mode).unwrap_err();
+        assert_eq!(e.code, "NOT_FOUND", "{mode:?}");
+        // effect.restore: the same bounds.
+        let big = restore_of(&p, &fx, |r| r.effect.params = (0..257).map(n).collect());
+        over_cap(
+            &run(
+                &p,
+                vec![
+                    EffectRemove {
+                        item: "c1".into(),
+                        effect: fx.clone(),
+                    }
+                    .into(),
+                    big,
+                ],
+                mode,
+            )
+            .unwrap_err(),
+        );
+        let bad = restore_of(&p, &fx, |r| {
+            r.effect
+                .params
+                .insert("a.b".into(), ParamValue::Number(1.0));
+        });
+        let e = run(
+            &p,
+            vec![
+                EffectRemove {
+                    item: "c1".into(),
+                    effect: fx.clone(),
+                }
+                .into(),
+                bad,
+            ],
+            mode,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "INVALID_OP", "{mode:?}");
+        let gone = restore_of(&p, &fx, |r| {
+            r.effect.params.insert(missing.0.clone(), missing.1.clone());
+        });
+        let e = run(
+            &p,
+            vec![
+                EffectRemove {
+                    item: "c1".into(),
+                    effect: fx.clone(),
+                }
+                .into(),
+                gone,
+            ],
+            mode,
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "NOT_FOUND", "{mode:?}");
+        // param.set and keyframe.set: the name, and the count with the new name.
+        for bad in [
+            format!("effects.{fx}.{long}"),
+            format!("effects.{fx}.a\u{7}"),
+        ] {
+            let e = run(&p, vec![pset(&bad, 1.0)], mode).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details["path"]),
+                ("INVALID_OP", &json!(bad))
+            );
+            let e = run(&p, vec![pkey(&bad, 0)], mode).unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details["path"]),
+                ("INVALID_OP", &json!(bad))
+            );
+        }
+        // It holds `radius`: 255 more fill it.
+        let fill: Vec<Op> = (0..255)
+            .map(|i| pset(&format!("effects.{fx}.p{i}"), 1.0))
+            .collect();
+        let full = run(&p, fill, mode).unwrap().project;
+        over_cap(&run(&full, vec![pset(&format!("effects.{fx}.extra"), 1.0)], mode).unwrap_err());
+        over_cap(&run(&full, vec![pkey(&format!("effects.{fx}.extra"), 0)], mode).unwrap_err());
+        assert!(run(&full, vec![pset(&format!("effects.{fx}.p0"), 2.0)], mode).is_ok());
+        assert!(run(&full, vec![pkey(&format!("effects.{fx}.p0"), 0)], mode).is_ok());
+    }
+}
+
+#[test]
+fn keyframed_pack_effect_names_count_toward_the_cap() {
+    let (p, fx) = with_pack_effect();
+    for mode in [ApplyMode::Internal, ApplyMode::Replay] {
+        // `radius` plus 255 keyframed names is 256: a 257th name is refused by either op.
+        let keys: Vec<Op> = (0..255)
+            .map(|i| pkey(&format!("effects.{fx}.k{i}"), i))
+            .collect();
+        let full = run(&p, keys, mode).unwrap().project;
+        over_cap(&run(&full, vec![pset(&format!("effects.{fx}.extra"), 1.0)], mode).unwrap_err());
+        over_cap(&run(&full, vec![pkey(&format!("effects.{fx}.extra"), 0)], mode).unwrap_err());
+        // A name it holds is not new.
+        run(
+            &full,
+            vec![pset(&format!("effects.{fx}.radius"), 1.0)],
+            mode,
+        )
+        .unwrap();
+        // An effect.restore of 200 params and 57 keyframed names is refused.
+        let big = restore_of(&full, &fx, |r| {
+            r.effect.params = (0..200).map(n).collect();
+            let keys = r.keyframes.values().next().unwrap().clone();
+            r.keyframes = (0..57)
+                .map(|i| {
+                    let mut keys = keys.clone();
+                    keys[0].id = format!("kf{}", 1000 + i);
+                    (format!("effects.{fx}.k{i}"), keys)
+                })
+                .collect();
+        });
+        let rm: Op = EffectRemove {
+            item: "c1".into(),
+            effect: fx.clone(),
+        }
+        .into();
+        over_cap(&run(&full, vec![rm, big], mode).unwrap_err());
+        // So is an item.restore of an item whose pack effect has that many.
+        let rm: Op = ItemRemove {
+            id: "c1".into(),
+            mode: DeleteMode::Lift,
+        }
+        .into();
+        let a = run(&full, vec![rm.clone()], ApplyMode::Internal).unwrap();
+        let mut inv = a.inverse.clone();
+        let Op::ItemRestore(r) = &mut inv[0] else {
+            panic!("not a restore: {inv:?}");
+        };
+        r.item.common.effects[0].params = (0..1).map(n).collect();
+        assert!(run(&full, vec![rm.clone(), inv[0].clone()], mode).is_ok());
+        let Op::ItemRestore(r) = &mut inv[0] else {
+            unreachable!()
+        };
+        r.item.common.effects[0].params = (0..2).map(n).collect();
+        over_cap(&run(&full, vec![rm, inv[0].clone()], mode).unwrap_err());
     }
 }
