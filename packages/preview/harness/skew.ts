@@ -60,6 +60,15 @@ export function previousClientDist(env = process.env): string {
   return join(out, "src", "packages", "preview", "dist");
 }
 
+/**
+ * Whether the client build in `dist` reads a value one model step newer (the tolerant client
+ * read, which lands with `Session.writable()` in its wasm bindings, #317): a pinned build from
+ * before it refuses an additive step's data as it would a breaking one's.
+ */
+export function readsNewerModels(dist: string): boolean {
+  return /\bwritable\(\)\s*\{/.test(readFileSync(join(dist, "wasm", "fin_wasm.js"), "utf8"));
+}
+
 /** A folder served at `/harness/`: this tree's `dist/` with `previous` copied into `n-1/`. */
 export function composeDist(previous: string): { dir: string; remove(): void } {
   const dir = mkdtempSync(join(process.env.FIN_PREVIEW_TARGET ?? tmpdir(), "fin-skew-dist-"));

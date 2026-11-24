@@ -1,10 +1,13 @@
 {
-  "note": "The edits the skew rows write, keyed by model schema version (#317, arch D49). `plain`: an edit that uses nothing new in that version, in that version's edit shape. `new`: the first edit that uses what the version added; null when its step added nothing a row writes. `{timeline}` is the project's first timeline. When the real last step is additive, its plan sets `new` of that version to a real new-feature edit: row S1 then covers both.",
+  "note": "The edits the skew rows write, keyed by model schema version (#317, arch D49). `plain`: an edit that uses nothing new in that version, in that version's edit shape. `new`: the first edit that uses what the version added; null when its step added nothing a row writes. `{timeline}` is the project's first timeline. 10 is the real additive step of arch D48 (#316): a style with a copied safe area. 11 is the synthetic step of the skew-next builds (`skew.probe`). A real step moves the pin and adds its version here.",
   "bySchema": {
-    "8": { "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "0", "label": "from model 8" }], "new": null },
-    "9": { "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/30", "label": "from model 9" }], "new": null },
+    "9": { "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "0", "label": "from model 9" }], "new": null },
     "10": {
-      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/15", "label": "from model 10" }],
+      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/30", "label": "from model 10" }],
+      "new": [{ "op": "style.add", "id": "$s", "name": "Skew safe area", "safeArea": { "width": 1080, "height": 1920, "top": 120, "bottom": 240, "left": 60, "right": 60 } }]
+    },
+    "11": {
+      "plain": [{ "op": "marker.add", "id": "$m", "timeline": "{timeline}", "at": "1/15", "label": "from model 11" }],
       "new": [{ "op": "skew.probe", "value": "seen" }]
     }
   }

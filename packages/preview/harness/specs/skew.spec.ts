@@ -18,7 +18,7 @@ import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type { CommitReport, ProbeReport } from "../client-path.ts";
 import type {} from "../harness.ts";
 import { expect, openHarness, type Shell, type Started, test } from "../fixtures.ts";
-import { edits, lastStepClass, PREVIOUS, previousClientDist, readPin, startSkew, type StepClass } from "../skew.ts";
+import { edits, lastStepClass, PREVIOUS, previousClientDist, readPin, readsNewerModels, startSkew, type StepClass } from "../skew.ts";
 import { openWriter, type Writer } from "../skew-writer.ts";
 
 const NEXT = SCHEMA_VERSION + 1;
@@ -123,9 +123,16 @@ test.describe("skew", () => {
         expect(edit.rev).toBe(before.rev + 1);
       } else {
         // The real last step is additive: the previous client keeps working through it.
+        test.fail(!(await floorOnTheWire(row)) || !readsNewerModels(previous), `${NO_FLOOR}; or the pinned client predates the tolerant client read (fin-wasm writable(), #317)`);
+        await writer.commit(projectId, last.version, edits(last.version, "plain", timeline));
         expect(await subscribe(page, projectId, PREVIOUS)).toBe("subscribed");
-        const plain = await page.evaluate((o) => window.__harness.clientPath.send(o), { ops: edits(pin.schemaVersion, "plain", timeline), schemaVersion: pin.schemaVersion, baseRev: before.rev, generation: before.generation });
+        const streamed = await writer.commit(projectId, last.version, edits(last.version, "plain", timeline));
+        await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
+        // It writes at its own version, and the server takes it.
+        const at = await writer.head(projectId);
+        const plain = await page.evaluate((o) => window.__harness.clientPath.send(o), { ops: edits(pin.schemaVersion, "plain", timeline), schemaVersion: pin.schemaVersion, baseRev: at.rev, generation: at.generation });
         expect("record" in plain, JSON.stringify(plain)).toBe(true);
+        // The first record that uses the new step: it still follows, with no damage and no loop.
         const used = await writer.commit(projectId, last.version, edits(last.version, "new", timeline));
         await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), used.rev);
         await settle();
