@@ -28,6 +28,7 @@ import { sameFile } from "../file-identity.ts";
 import { sandboxSessionGitConfig } from "@finisher/fin-node";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
+import { sweepDirMarkers } from "./scope-marker.ts";
 
 export interface SessionDirs {
   /** `<server-data>/agents/<sessionId>`. */
@@ -223,7 +224,12 @@ export async function sweepHostSandboxes(serverData: string, opts: { readonly ho
   const data = await realpath(serverData).catch(() => serverData);
   const agents = (process.platform === "win32" ? win32 : posix).join(data, "agents");
   const names = await readdir(agents).catch(() => [] as string[]);
-  for (const n of names) if (HOST_ID.test(n)) await removeHostDirs(agents, n).catch(() => 0);
+  for (const n of names) {
+    if (!HOST_ID.test(n)) continue;
+    // Its escapees first (a crash closed its scope: `scope-marker.ts`, issue #526).
+    await sweepDirMarkers(agents, n).catch(() => []);
+    await removeHostDirs(agents, n).catch(() => 0);
+  }
   const root = await realpath(opts.hostRoot ?? tmpdir()).catch(() => opts.hostRoot ?? tmpdir());
   const dir = hostProjectDir(root, data);
   const st = await lstat(dir).catch(() => undefined);
