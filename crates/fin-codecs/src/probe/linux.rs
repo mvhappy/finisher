@@ -16,13 +16,6 @@ use crate::av1::{Dav1dBackend, SvtBackend};
 use crate::config::AdapterBinding;
 use crate::registry::{DecoderBackend, ProbeResult};
 
-/// Whether this build has libvpx (Linux x86_64 and aarch64, as `fin-vpx-sys` builds it).
-#[cfg(test)]
-const LIBVPX: bool = cfg!(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64")
-));
-
 /// libvpx's backend where it is built.
 #[cfg(all(
     target_os = "linux",
@@ -72,7 +65,15 @@ pub(super) fn gaps(
     if codec == VideoCodec::H264 && encode == CapLevel::None {
         gaps.push(Gap::H264ExportPluginLinux);
     }
+    gaps.extend(vp9_gap(libvpx().is_some(), codec, decode));
     gaps
+}
+
+/// VP9 decode with no decoder on a build without libvpx (a Linux processor `fin-vpx-sys` does
+/// not build it for, #588). With libvpx built, a VP9 row without it (a test's backends) says
+/// nothing.
+fn vp9_gap(libvpx: bool, codec: VideoCodec, decode: CapLevel) -> Option<Gap> {
+    (!libvpx && codec == VideoCodec::Vp9 && decode == CapLevel::None).then_some(Gap::Vp9PluginLinux)
 }
 
 /// HE-AAC: symphonia decodes AAC-LC only, so HE-AAC takes the codec plugin (6C Decision 9).
@@ -99,8 +100,8 @@ pub(super) fn audio_backend_here(_name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// libvpx is listed on both shipped Linux targets, x86_64 and aarch64 (#376), as
-    /// `fin-vpx-sys` builds it.
+    /// libvpx is listed exactly where `fin-vpx-sys` builds it (two rules written apart: this
+    /// module's cfg and the crate's `BUILT`, which its build script checks, #588).
     #[test]
     fn libvpx_is_listed_only_where_it_is_built() {
         let names: Vec<_> = backends()
@@ -108,18 +109,32 @@ mod tests {
             .iter()
             .map(|d| d.entry().name)
             .collect();
-        let shipped = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
-        let linux = cfg!(target_os = "linux") && shipped;
-        assert_eq!(LIBVPX, linux);
-        assert_eq!(LIBVPX, fin_vpx_sys_built());
-        if linux {
+        let built = fin_vpx_sys_built();
+        assert_eq!(libvpx().is_some(), built);
+        if built {
             assert_eq!(names, ["dav1d", "libvpx"]);
         } else {
             assert_eq!(names, ["dav1d"]);
         }
-        // VP9 has no gap: a row without libvpx (a test's backends) says nothing.
+        // VP9's gap follows the build: none with libvpx (a row without it, a test's backends,
+        // says nothing), the codec plugin without.
         let none = CapLevel::None;
-        assert!(gaps(VideoCodec::Vp9, none, none, None).is_empty());
+        let want: &[Gap] = if built { &[] } else { &[Gap::Vp9PluginLinux] };
+        assert_eq!(gaps(VideoCodec::Vp9, none, none, None), want);
+    }
+
+    /// A Linux build on a processor without libvpx (riscv64, ...) points VP9 to the codec
+    /// plugin (#588); with libvpx, or with a VP9 decoder in the row, nothing.
+    #[test]
+    fn vp9_without_libvpx_points_to_the_codec_plugin() {
+        let (none, sw) = (CapLevel::None, CapLevel::Sw);
+        assert_eq!(
+            vp9_gap(false, VideoCodec::Vp9, none),
+            Some(Gap::Vp9PluginLinux)
+        );
+        assert_eq!(vp9_gap(true, VideoCodec::Vp9, none), None);
+        assert_eq!(vp9_gap(false, VideoCodec::Vp9, sw), None);
+        assert_eq!(vp9_gap(false, VideoCodec::Av1, none), None);
     }
 
     #[cfg(target_os = "linux")]

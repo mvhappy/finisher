@@ -53,6 +53,8 @@ fn main() {
     if !linux || !matches!(arch.as_str(), "x86_64" | "aarch64") {
         return;
     }
+    // The decision, for `BUILT`'s test to check against (#588).
+    println!("cargo:rustc-env=FIN_VPX_TARGET={arch}");
     // `cargo check --target <linux triple>` from another host type-checks without compiling C.
     if env::var("FIN_VPX_CHECK_ONLY").as_deref() == Ok("1") {
         return;
