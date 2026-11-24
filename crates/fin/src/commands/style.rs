@@ -200,5 +200,6 @@ pub fn ls(backend: &dyn Backend, globals: &Globals) -> Result<Value, CoreError> 
     let p = &snap.project;
     let presets: Vec<Value> = presets().iter().map(|s| line(p, s, false)).collect();
     let styles: Vec<Value> = p.styles.values().map(|s| line(p, s, true)).collect();
-    Ok(json!({ "rev": snap.rev, "presets": presets, "styles": styles }))
+    let doc = json!({ "rev": snap.rev, "presets": presets, "styles": styles });
+    Ok(crate::seen::saw(backend, &branch, &snap, doc))
 }

@@ -200,6 +200,158 @@ fn check_document<T: DeserializeOwned>(v: &Value) -> Result<(), String> {
     check_line::<T>(&v)
 }
 
+// ---- Reads (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 7) ------------------------
+
+/// What other authors committed on the branch since the reader's read cursor, on a read's
+/// answer (`crate::seen`). Present only when there is something to tell.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Since {
+    /// The reader's cursor: what came after it is told.
+    pub from_rev: u64,
+    /// The last rev told; below the answer's `rev` when the list or the server's scan was cut
+    /// (read again to hear the rest).
+    pub through_rev: u64,
+    /// The records of other authors in `(fromRev, throughRev]`, oldest first.
+    pub others: Vec<SeenNotice>,
+    /// The other authors' records the server found: `others` and those past the list.
+    pub others_total: u64,
+    /// One line per record, and one saying what is left untold.
+    pub lines: Vec<String>,
+}
+
+/// One record of another author: who, when, and the entities it changed (`fin log <txId>`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeenNotice {
+    pub rev: u64,
+    pub author: String,
+    pub tx_id: String,
+    /// At most 16 of the entity ids its diff names.
+    pub ids: Vec<String>,
+    pub ids_total: u64,
+}
+
+/// A read's declared output (`seen::SEES`): `T` and an optional `since`.
+pub const fn read_output_of<T: DeserializeOwned + JsonSchema>() -> Output {
+    read_shape::<T, false>()
+}
+
+/// [`read_output_of`] for a read whose `T` has no `rev`: the answer gains a required one.
+pub const fn read_output_with_rev<T: DeserializeOwned + JsonSchema>() -> Output {
+    read_shape::<T, true>()
+}
+
+const fn read_shape<T: DeserializeOwned + JsonSchema, const REV: bool>() -> Output {
+    Output::Document(Shape {
+        schema: read_schema::<T, REV>,
+        #[cfg(test)]
+        raw: read_raw::<T, REV>,
+        check: read_check::<T, REV>,
+    })
+}
+
+#[cfg(test)]
+fn read_raw<T: JsonSchema, const REV: bool>() -> Value {
+    let mut schema = raw::<T>();
+    with_read_keys(&mut schema, REV);
+    schema
+}
+
+fn read_schema<T: JsonSchema, const REV: bool>() -> Value {
+    let mut schema = document_schema::<T>();
+    with_read_keys(&mut schema, REV);
+    open(&mut schema);
+    schema
+}
+
+/// `raw::<T>()` as a part of another schema: no `$schema` or `title`, its `$defs` taken out.
+fn part<T: JsonSchema>() -> (Value, Map<String, Value>) {
+    let mut schema = raw::<T>();
+    let mut defs = Map::new();
+    if let Some(m) = schema.as_object_mut() {
+        m.remove("$schema");
+        m.remove("title");
+        if let Some(Value::Object(d)) = m.remove("$defs") {
+            defs = d;
+        }
+    }
+    (schema, defs)
+}
+
+/// `since` (and with `rev` a required `rev`) on `schema` when it is an object, else on each
+/// object branch of its union (beside a `$ref`, as `deprecated` is); `Since`'s definitions
+/// join `$defs`.
+fn with_read_keys(schema: &mut Value, rev: bool) {
+    let (since, defs) = part::<Since>();
+    let (rev_schema, _) = part::<u64>();
+    let add = |b: &mut Value| {
+        let Some(m) = b.as_object_mut() else { return };
+        if let Some(props) = m
+            .entry("properties")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+        {
+            props.insert("since".into(), since.clone());
+            if rev {
+                props.insert("rev".into(), rev_schema.clone());
+            }
+        }
+        if rev
+            && let Some(req) = m
+                .entry("required")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+        {
+            req.push(json!("rev"));
+        }
+    };
+    if schema.get("properties").is_some() || schema["type"] == "object" {
+        add(schema);
+    } else {
+        let all = schema.get("$defs").cloned().unwrap_or(Value::Null);
+        for key in ["anyOf", "oneOf"] {
+            for b in schema
+                .get_mut(key)
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                let target = match b.get("$ref").and_then(Value::as_str) {
+                    Some(r) => r.strip_prefix("#/$defs/").map(|n| &all[n]),
+                    None => Some(&*b),
+                };
+                if target.is_some_and(|t| t["type"] == "object") {
+                    add(b);
+                }
+            }
+        }
+    }
+    if let Some(m) = schema.as_object_mut()
+        && let Some(all) = m
+            .entry("$defs")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+    {
+        all.extend(defs);
+    }
+}
+
+/// `since` checked against [`Since`] (and with `REV` a `rev`), the rest as [`check_document`].
+fn read_check<T: DeserializeOwned, const REV: bool>(v: &Value) -> Result<(), String> {
+    let mut v = v.clone();
+    if let Some(m) = v.as_object_mut() {
+        if let Some(since) = m.remove("since") {
+            serde_json::from_value::<Since>(since).map_err(|e| format!("since: {e}"))?;
+        }
+        if REV {
+            let rev = m.remove("rev").ok_or("missing field `rev`")?;
+            serde_json::from_value::<u64>(rev).map_err(|e| format!("rev: {e}"))?;
+        }
+    }
+    check_document::<T>(&v)
+}
+
 /// What `fin schema <cmd> --output` prints for `c`.
 pub fn schema_of_output(c: &Command) -> Value {
     schema_for(c.id(), c.output)

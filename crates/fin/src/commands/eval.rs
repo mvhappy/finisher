@@ -84,7 +84,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &EvalCmd) -> Result<Va
         }
     }
     let plan = backend.project_call(tag, payload)?;
-    Ok(json!({ "timeline": tl.id, "plan": plan }))
+    let doc = json!({ "rev": snap.rev, "timeline": tl.id, "plan": plan });
+    Ok(crate::seen::saw(backend, &branch, &snap, doc))
 }
 
 #[cfg(test)]
