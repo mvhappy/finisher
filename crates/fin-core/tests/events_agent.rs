@@ -692,7 +692,9 @@ fn a_stored_name_must_fit_the_name_pattern() {
 #[test]
 fn every_kind_holding_a_stored_name_is_a_wire_kind() {
     let mut holding = Vec::new();
-    for k in kinds() {
+    // The read-only versions too: one whose name were no wire kind would be decoded as stored
+    // on a received path (#322 review).
+    for k in kinds().iter().chain(LEGACY_KINDS) {
         let schema = (k.schema)();
         let refs = schema["$defs"].get("StoredName").is_some();
         if refs {
@@ -711,7 +713,8 @@ fn every_kind_holding_a_stored_name_is_a_wire_kind() {
             "agent.turn",
             "agent.toolCall",
             "agent.toolResult",
-            "agent.approval"
+            "agent.approval",
+            "agent.toolCall"
         ]
     );
     let def = &(kind("agent.toolCall", 2).unwrap().schema)()["$defs"]["StoredName"];
@@ -732,4 +735,72 @@ fn name_and_stored_name_keep_their_compile_fail_doctests() {
     ] {
         assert!(class.contains(case), "{case}");
     }
+}
+
+/// The serde names of a closed enum, from its schema (`enum`, or `oneOf` of `const`/`enum` when
+/// a variant has docs).
+fn enum_names(schema: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut take = |v: &Value| {
+        for n in v["enum"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(v.get("const"))
+        {
+            out.push(n.as_str().unwrap().to_string());
+        }
+    };
+    take(schema);
+    for v in schema["oneOf"].as_array().into_iter().flatten() {
+        take(v);
+    }
+    out
+}
+
+/// #322 review: each closed list of the wire forms and its `StoredName` table agree, so a new
+/// variant cannot be stored as `other` by `From<enum> for StoredName` unnoticed.
+#[test]
+fn closed_lists_and_their_tables_agree() {
+    fn check<T>(table: &names::NameTable)
+    where
+        T: schemars::JsonSchema + serde::de::DeserializeOwned + Into<StoredName>,
+    {
+        let schema = serde_json::to_value(schemars::schema_for!(T)).unwrap();
+        let mut want = enum_names(&schema);
+        assert!(!want.is_empty(), "{}: no names in {schema}", table.table);
+        for n in &want {
+            assert!(table.get(n).is_some(), "{} lacks {n:?}", table.table);
+            let value: T = serde_json::from_value(json!(n)).unwrap();
+            let stored: StoredName = value.into();
+            assert_eq!(stored.as_str(), n, "{}", table.table);
+            assert!(stored.is_known(), "{}", table.table);
+        }
+        let mut entries: Vec<String> = table.entries().iter().map(|e| e.to_string()).collect();
+        want.sort();
+        entries.sort();
+        assert_eq!(
+            entries, want,
+            "{} holds a name its enum has not",
+            table.table
+        );
+    }
+    check::<Harness>(&names::AGENT_HARNESSES);
+    check::<Weights>(&names::AGENT_WEIGHTS);
+    check::<SessionTrigger>(&names::AGENT_TRIGGERS);
+    check::<ApprovalKind>(&names::APPROVAL_KINDS);
+}
+
+/// #322 review: finisherd's cut of a journaled call's command ids is fin-core's cap.
+#[test]
+fn journal_commands_cap_matches_finisherd() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/finisherd/src/agent/tool-call.ts");
+    let text = std::fs::read_to_string(path).unwrap();
+    let line = text
+        .lines()
+        .find_map(|l| l.strip_prefix("export const JOURNAL_COMMANDS_MAX = "))
+        .expect("tool-call.ts exports JOURNAL_COMMANDS_MAX");
+    let n: usize = line.trim_end_matches(';').parse().unwrap();
+    assert_eq!(n, MAX_TOOL_COMMANDS);
 }

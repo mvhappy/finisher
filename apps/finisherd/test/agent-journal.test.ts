@@ -13,7 +13,7 @@ import { openrouterClient } from "../src/agent/builtin/compat.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { commandOfArgv } from "../src/agent/command-of.ts";
-import { AgentJournal, codeOf, type JournalSink } from "../src/agent/journal.ts";
+import { AgentJournal, type ApprovalMeta, codeOf, type JournalSink, type SessionMeta, type TurnMeta } from "../src/agent/journal.ts";
 import { BLOB_MAX, type MessagesDelta, replayBodies } from "../src/agent/journal-content.ts";
 import type { SessionPlan, SessionPlanner, ToolCall, ToolOutcome } from "../src/agent/runtime-deps.ts";
 import { AgentStore } from "../src/agent/store.ts";
@@ -521,6 +521,31 @@ describe("agent.toolCall v2 in the neutral shape (#322 Task 6)", () => {
     expect(opaque!.payload).not.toHaveProperty("commands");
     expect(read!.payload).toMatchObject({ tool: "read" });
     expect(read!.payload).not.toHaveProperty("opaque");
+  });
+
+  test("past 16 commands the entry lists the first 16; its content keeps every one (#322 review)", async () => {
+    const s = stores(TRAINING);
+    const ss = session({ harness: "claudeCode", provider: "anthropic", model: "claude-opus-5-5" });
+    const { j } = agentJournal(s, { ...EMPTY_STORE, get: () => ss });
+    const line = Array.from({ length: 20 }, () => "fin undo").join(" && ");
+    j.toolCall({ session: ss, runId: "R", callId: CALL, providerId: "toolu_1", call: claude({ command: line }) });
+    await flush(s);
+    const d = of(agentEntries(dir, "events"), "agent.toolCall")[0]!;
+    expect(d.payload.commands).toEqual(Array(16).fill("undo"));
+    const t = of(agentEntries(dir, "agent-traces"), "agent.toolCall")[0]!;
+    expect((content(dir, t.payload.args) as { commands: unknown[] }).commands).toHaveLength(20);
+  });
+
+  test("the writer's kind lists are the closed ones: a typo does not compile (#322 review)", () => {
+    // @ts-expect-error: no such harness
+    const harness: SessionMeta["harness"] = "builtn";
+    // @ts-expect-error: no such weights class
+    const weights: TurnMeta["weights"] = "opn";
+    // @ts-expect-error: no such trigger
+    const trigger: SessionMeta["trigger"] = "cron";
+    // @ts-expect-error: no such approval kind
+    const kind: ApprovalMeta["kind"] = "quota";
+    expect([harness, weights, trigger, kind]).toHaveLength(4);
   });
 
   test("argsHash is over the raw input, exactly as before #322", () => {
