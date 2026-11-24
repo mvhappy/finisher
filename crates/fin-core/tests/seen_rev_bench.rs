@@ -1,5 +1,6 @@
-//! A timing of the seen-rev judgment (arch D41, #303): one rewind-and-judge pass over the
-//! store's largest window (4096 records) on a large project. Ignored: run it by hand,
+//! A timing of the seen-rev judgment (arch D41, #303, #609): one rewind-and-judge pass over the
+//! largest window judged (`SEEN_WINDOW_MAX` records) and over four times as many, on a large
+//! project. Ignored: run it by hand,
 //! `cargo test --release -p fin-core --test seen_rev_bench -- --ignored --nocapture`.
 
 mod common;
@@ -7,7 +8,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
-use fin_core::rebase::{Judge, Window, rewind};
+use fin_core::rebase::{Judge, SEEN_WINDOW_MAX, Window, rewind};
 use fin_core::{
     ApplyMode, CommittedTx, Edge, InsertMode, ItemBody, ItemInsert, MemIds, Op, ParamSet,
     ParamValue, Project, Rational, TrackAdd, TrackKind, apply_tx_mode,
@@ -15,7 +16,6 @@ use fin_core::{
 
 const TRACKS: usize = 20;
 const ITEMS: usize = 2000;
-const WINDOW: usize = 4096;
 
 fn clip(id: &str, track: &str, at: i64) -> Op {
     ItemInsert {
@@ -65,16 +65,22 @@ fn large() -> Project {
 #[ignore = "a timing, run by hand in release mode"]
 fn rewind_and_judge_a_full_window() {
     let base = large();
+    for window in [SEEN_WINDOW_MAX, 4 * SEEN_WINDOW_MAX] {
+        time(&base, window);
+    }
+}
+
+fn time(base: &Project, window: usize) {
     let items: Vec<String> = base.timelines[0]
         .tracks
         .iter()
         .flat_map(|t| t.items.iter().map(|i| i.id.clone()))
         .collect();
-    // Bob's 4096 records: an opacity change or a trim of the end of some clip.
+    // Bob's records: an opacity change or a trim of the end of some clip.
     let mut head = base.clone();
     let mut ids = MemIds::after(&head);
     let (mut records, mut inverses) = (Vec::new(), Vec::new());
-    for r in 0..WINDOW {
+    for r in 0..window {
         let item = &items[(r * 37) % items.len()];
         let op: Op = if r % 2 == 0 {
             ParamSet {
@@ -111,11 +117,11 @@ fn rewind_and_judge_a_full_window() {
         .into(),
     ]);
     t.author = "alice".into();
-    t.base_rev = WINDOW as u64;
+    t.base_rev = window as u64;
     let own = apply_tx_mode(&head, &t, &mut MemIds::after(&head), ApplyMode::Client)
         .unwrap()
         .diff;
-    let window = Window {
+    let w = Window {
         base: &head,
         before: &records,
         after: &[],
@@ -123,7 +129,7 @@ fn rewind_and_judge_a_full_window() {
     };
     let inv: Vec<&[Op]> = inverses.iter().map(Vec::as_slice).collect();
     let start = Instant::now();
-    let mut judge = Judge::new(&t, &own, &window).unwrap();
+    let mut judge = Judge::new(&t, &own, &w).unwrap();
     let mut rewound = std::time::Duration::ZERO;
     let mut stepped = std::time::Duration::ZERO;
     let mut last = Instant::now();
@@ -138,16 +144,16 @@ fn rewind_and_judge_a_full_window() {
     .unwrap();
     let found = judge.finish().unwrap();
     let total = start.elapsed();
-    // What the rewind's applies spend on copying the project alone (`apply.rs`'s clone).
+    // What copying the project once per record would cost (the rewind before #609).
     let c = Instant::now();
-    for _ in 0..WINDOW {
+    for _ in 0..window {
         std::hint::black_box(head.clone());
     }
     let clones = c.elapsed();
     eprintln!(
-        "{WINDOW} records, {ITEMS} items on {TRACKS} tracks: {total:?} in all \
-         (rewind {rewound:?}, of which {WINDOW} project clones {clones:?}; judge steps \
-         {stepped:?}); conflicts: {}",
+        "{window} records, {ITEMS} items on {TRACKS} tracks: {total:?} in all \
+         (rewind {rewound:?}; judge steps {stepped:?}; {window} project clones would take \
+         {clones:?}); conflicts: {}",
         found.map_or(0, |c| c.as_slice().len())
     );
 }
