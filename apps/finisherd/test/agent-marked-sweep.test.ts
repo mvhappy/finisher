@@ -2,12 +2,13 @@
 // still carrying its marker are killed by pid, each re-checked first; another sandbox's, the
 // unmarked, a recycled pid, `finisherd` and its ancestors are spared; the sweep keeps its deadline
 // (no signal after it; a hit the scan's share confirmed still gets its signal) and a read that
-// fails for want of descriptors is scanned again, never read as "no marker". Linux only, in
-// finisherd's own pid namespace. The unit cases inject the process table, the re-check and the kill;
-// the last one runs real processes.
+// fails for want of descriptors is scanned again, never read as "no marker". Linux (in finisherd's
+// own pid namespace) and macOS (issue #527: environments read through fin-node, never argv). The
+// unit cases inject the process table, the re-check and the kill; the last ones run real processes.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { processEnvironment } from "@finisher/fin-node";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
@@ -104,7 +105,7 @@ describe("the marked sweep", () => {
     expect(t.killed).toEqual([]);
   });
 
-  test("sweep_stops_after_its_rounds and only on Linux", async () => {
+  test("sweep_stops_after_its_rounds and only on Linux and macOS", async () => {
     const m = marker();
     let scans = 0;
     // A process that keeps reappearing (it never dies) ends the sweep after five scans.
@@ -115,11 +116,26 @@ describe("the marked sweep", () => {
     expect(await sweepMarked("not-a-marker", { ...LIN, ...never })).toEqual({ outcome: "none", killed: [] });
     // Nothing marked: a complete empty scan at once.
     expect(await sweepMarked(m, { ...table({}).deps })).toEqual({ outcome: "none", killed: [] });
-    for (const platform of ["darwin", "win32"] as const) {
-      expect(await sweepMarked(m, { platform, ...never })).toEqual({ outcome: "none", killed: [] });
-      expect(await scanMarked(m, platform, { list: () => [41], read: () => `${SCOPE_ENV}=${m}`, start: () => "s" })).toEqual({ hits: [], complete: true });
-    }
+    expect(await sweepMarked(m, { platform: "win32", ...never })).toEqual({ outcome: "none", killed: [] });
+    expect(await scanMarked(m, "win32", { list: () => [41], read: () => `${SCOPE_ENV}=${m}`, start: () => "s" })).toEqual({ hits: [], complete: true });
     expect(calls).toEqual([]);
+    // macOS sweeps (issue #527), with no pid-namespace check.
+    const ownProc = () => {
+      throw new Error("no namespaces on macOS");
+    };
+    expect(await sweepMarked(m, { platform: "darwin", ownProc, ...never, scan: async () => (calls.length > 0 ? done([]) : done([{ pid: 41, start: "s" }])) })).toEqual({ outcome: "swept", killed: [41] });
+    expect(await scanMarked(m, "darwin", { list: () => [41], read: () => `${SCOPE_ENV}=${m}`, start: () => "s" })).toEqual({ hits: [{ pid: 41, start: "s" }], complete: true });
+  });
+
+  test("macOS: a process not ours to read (null) is a skip, a marked one with no start no hit", async () => {
+    const m = marker();
+    const read = (pid: number) => (pid === 60 ? null : `A=1\0${SCOPE_ENV}=${m}`);
+    expect(await scanMarked(m, "darwin", { list: () => [60, 61, 62], read, start: (pid) => (pid === 61 ? null : "s") })).toEqual({ hits: [{ pid: 62, start: "s" }], complete: true });
+    // A failure other than "not ours" (a thrown read) is no miss: scanned again.
+    const fails = () => {
+      throw new Error("the process environment cannot be read: ENOMEM");
+    };
+    expect(await scanMarked(m, "darwin", { list: () => [63], read: fails, start: () => "s" })).toEqual({ hits: [], complete: false });
   });
 
   test("a slow read keeps the hits before it and reports the scan incomplete", async () => {
@@ -335,5 +351,46 @@ describe.runIf(SWEEPS)("the marked sweep on Linux", () => {
     expect(alive(hit.pid, hit.start)).toBe(false);
     expect(alive(spared.pid, spared.start)).toBe(true);
     expect((await scanMarked(mine)).hits).toEqual([]);
+  });
+});
+
+/**
+ * A `setsid` node (a third-party binary: macOS 27 hides a platform binary's environment) with
+ * `env` and `args`: its pid and start time, killed after the test if it is still that process.
+ */
+async function setsidNode(env: Record<string, string>, args: readonly string[] = []): Promise<{ pid: number; start: string }> {
+  const fork = "use POSIX; my $p = fork(); if (!$p) { POSIX::setsid(); open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null'; exec @ARGV; exit 127 } print \"$p\\n\";";
+  const c = spawn("/usr/bin/perl", ["-e", fork, process.execPath, "-e", "setTimeout(() => {}, 300000)", ...args], { env: { PATH: "/usr/bin:/bin", FIN_TEST_READY: "1", ...env }, stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  c.stdout.on("data", (b: Buffer) => (out += b.toString()));
+  await new Promise((r) => c.stdout.once("end", r));
+  const pid = Number(out.trim());
+  expect(Number.isInteger(pid) && pid > 1).toBe(true);
+  // Until it has `exec`ed node (perl's own environment is a platform binary's: hidden).
+  for (let n = 0; n < 250 && !(processEnvironment(pid) ?? []).includes("FIN_TEST_READY=1"); n++) await wait(20);
+  const start = processStart(pid);
+  onTestFinished(() => {
+    if (start !== null && alive(pid, start)) process.kill(pid, "SIGKILL");
+  });
+  expect(start).not.toBeNull();
+  expect(processEnvironment(pid)).toContain("FIN_TEST_READY=1");
+  return { pid, start: start! };
+}
+
+describe.runIf(process.platform === "darwin")("the marked sweep on macOS", () => {
+  test("a setsid escapee whose environment carries the marker is swept; the marker as an argument is not", async () => {
+    const [mine, theirs] = [marker(), marker()];
+    const hit = await setsidNode({ [SCOPE_ENV]: mine });
+    // The marker's entry as its argument only, and another sandbox's in its environment.
+    const argOnly = await setsidNode({ [SCOPE_ENV]: theirs }, [`${SCOPE_ENV}=${mine}`]);
+    const plain = await setsidNode({}, [`${SCOPE_ENV}=${mine}`]);
+    expect(processEnvironment(argOnly.pid)).not.toContain(`${SCOPE_ENV}=${mine}`);
+    expect((await scanMarked(mine)).hits.map((m) => m.pid)).toEqual([hit.pid]);
+    expect(await sweepMarked(mine)).toEqual({ outcome: "swept", killed: [hit.pid] });
+    for (let n = 0; n < 250 && alive(hit.pid, hit.start); n++) await wait(20);
+    expect(alive(hit.pid, hit.start)).toBe(false);
+    expect(alive(argOnly.pid, argOnly.start) && alive(plain.pid, plain.start)).toBe(true);
+    expect((await scanMarked(mine)).hits).toEqual([]);
+    expect((await scanMarked(theirs)).hits.map((m) => m.pid)).toEqual([argOnly.pid]);
   });
 });

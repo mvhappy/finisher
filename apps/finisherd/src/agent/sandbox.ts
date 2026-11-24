@@ -36,12 +36,11 @@
 // O5 CLI process) a process that leaves its group outlives both; so every sandbox's environment
 // carries a marker of its own (`FIN_SANDBOX_SCOPE`, random per opened sandbox, never per session),
 // which every process it starts inherits, Codex's own commands too (`shell_environment_policy.set`
-// is the sandbox's `env`), and on Linux the scope's close, after the group kills, kills by pid
-// every process still carrying it, in finisherd's own pid namespace only (`sandbox/marked-sweep.ts`,
-// issue #478; the marker is no secret
-// and grants nothing, see there). **Residual:** on macOS direct mode keeps the escape (`ps -E`
-// mixes argv into the environment; a structured read, `KERN_PROCARGS2` through fin-node, would
-// close it); a process that drops its environment (`env -i`, an `execve` with a new one) is
+// is the sandbox's `env`), and on Linux and macOS the scope's close, after the group kills, kills
+// by pid every process still carrying it, on Linux in finisherd's own pid namespace only
+// (`sandbox/marked-sweep.ts`, issues #478 and #527: macOS reads each environment structurally
+// through fin-node; the marker is no secret and grants nothing, see there). **Residual:** a
+// process that drops its environment (`env -i`, an `execve` with a new one) is
 // missed; a pid recycled in the instant between the synchronous re-check and the kill could be
 // hit (Node has no pidfd); a `finisherd` killed with `SIGKILL` never closes the scope (follow-up:
 // keep the marker beside `provider.pid` for `recoverAfterCrash`). Unconfined anyway. Windows
@@ -444,8 +443,8 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       closed.v = true;
       await killAll(children, deps.killGraceMs ?? 5_000);
       // What left its group without the launcher (module docs), on this host (`platform` may be
-      // a test's): Linux only.
-      if (unlaunched.v && process.platform === "linux") {
+      // a test's): Linux and macOS.
+      if (unlaunched.v && (process.platform === "linux" || process.platform === "darwin")) {
         const swept = await sweepMarked(marker).catch(() => ({ outcome: "failed", killed: [] }));
         // A sweep that skipped or ran out says so; one that found nothing, or swept all, is quiet.
         // A fixed word, never an error's text (review r4 O2: nothing it carries reaches the log).
