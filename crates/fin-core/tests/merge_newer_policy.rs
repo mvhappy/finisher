@@ -85,3 +85,36 @@ fn copying_a_newer_record_this_policy_refuses_is_newer_format() {
         assert_eq!(e.code, "CONFLICT", "{e:?}");
     }
 }
+
+/// A copy whose ops name a position or an index reads its source frame first (`rebase::anchors`
+/// for an insert, `rebase::places` for an `effect.add` with `at`), re-running the record there
+/// as the copy would: a refusal raised in that read maps the same way.
+#[test]
+fn a_refusal_in_the_source_frame_read_maps_the_same_way() {
+    let newer = fin_core::SCHEMA_VERSION + 1;
+    let generator = generator_insert("$g", "t1", secs(4), secs(4), InsertMode::Ripple);
+    let indexed = {
+        let mut op = pack_effect();
+        if let Op::EffectAdd(a) = &mut op {
+            a.at = Some(0);
+        }
+        op
+    };
+    for op in [generator, indexed] {
+        let genesis = with_clips(&[4]);
+        let mut log = log_with(&genesis, op.clone(), newer);
+        newer_additive(&log.merge("br", "main", "bob", "m1", false).unwrap_err());
+        newer_additive(&log.merge("br", "main", "bob", "m2", true).unwrap_err());
+        newer_additive(&log.pick("tx-e", "main", "bob", "p1").unwrap_err());
+        assert_eq!(log.state("main"), genesis, "nothing copied");
+        // At this schema the policy refusal is not an update to wait for.
+        let mut log = log_with(&genesis, op, fin_core::SCHEMA_VERSION);
+        for e in [
+            log.merge("br", "main", "bob", "m1", false).unwrap_err(),
+            log.pick("tx-e", "main", "bob", "p1").unwrap_err(),
+        ] {
+            assert_ne!(e.code, "NEWER_FORMAT", "{e:?}");
+        }
+        assert_eq!(log.state("main"), genesis, "nothing copied");
+    }
+}

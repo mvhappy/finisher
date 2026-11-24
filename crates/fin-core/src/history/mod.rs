@@ -205,17 +205,32 @@ fn cannot_copy(rec: &LogRec, why: &str) -> CoreError {
 /// `PARAM_UNKNOWN`). The newer writer accepted it; a copy re-runs an edit as a client's
 /// (`merge::rerun_mode`), so this reader would refuse what an updated one copies (#314).
 pub(crate) fn newer_refusal(rec: &LogRec, c: &crate::rebase::Conflict) -> Option<CoreError> {
+    newer_policy(rec, &c.reason, c.details.as_deref())
+}
+
+/// [`newer_refusal`] of an error raised before the re-run: reading the source frame
+/// ([`source_frame`], [`SourceFrames::reads`]) re-runs the record there in the copy's mode.
+/// Any other error is returned as it is.
+fn newer_error(rec: &LogRec, e: CoreError) -> CoreError {
+    newer_policy(rec, &e.code, Some(&e.details)).unwrap_or(e)
+}
+
+/// The mapping of [`newer_refusal`]: a refusal `code` with `details` of a copy of `rec`.
+/// `PARAM_UNKNOWN`, and a refusal with `reason: notYet` (`INVALID_OP`, `TRACK_KIND_MISMATCH`
+/// of a generator), are what an update may accept.
+fn newer_policy(
+    rec: &LogRec,
+    code: &str,
+    details: Option<&serde_json::Value>,
+) -> Option<CoreError> {
     if rec.record.schema_version <= SCHEMA_VERSION {
         return None;
     }
-    let not_yet = || {
-        c.details
-            .as_ref()
-            .is_some_and(|d| d.get("reason").and_then(|r| r.as_str()) == Some("notYet"))
-    };
-    match c.reason.as_str() {
+    let not_yet =
+        details.is_some_and(|d| d.get("reason").and_then(|r| r.as_str()) == Some("notYet"));
+    match code {
         "PARAM_UNKNOWN" => Some(cannot_copy(rec, "has no spec for what it sets")),
-        "INVALID_OP" if not_yet() => Some(cannot_copy(rec, "cannot apply it yet")),
+        _ if not_yet => Some(cannot_copy(rec, "cannot apply it yet")),
         _ => None,
     }
 }
@@ -292,7 +307,7 @@ pub(crate) fn source_frame(
         return Ok(FrameReads::default());
     }
     let frame = log.state_at(&rec.branch, rec.seq.saturating_sub(1))?;
-    FrameReads::read(&frame, tx, mode)
+    FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))
 }
 
 /// [`source_frame`] along one source branch, record after record (a merge's candidates): the
@@ -338,7 +353,7 @@ impl SourceFrames {
             Some(f) => f,
             None => log.state_at(&rec.branch, rec.seq.saturating_sub(1))?,
         };
-        let reads = FrameReads::read(&frame, tx, mode)?;
+        let reads = FrameReads::read(&frame, tx, mode).map_err(|e| newer_error(rec, e))?;
         self.last = Some((rec.branch.clone(), rec.seq, frame));
         Ok(reads)
     }

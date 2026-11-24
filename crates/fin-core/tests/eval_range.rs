@@ -553,6 +553,40 @@ fn references_keyframed_effect_and_slot_assets() {
     assert_eq!(refs(&p, secs(0), secs(13)).assets, want);
 }
 
+/// A generator reads no asset of its own; the assets its params name, stored or keyframed
+/// (`params.<name>`), are inputs (#314 re-check).
+#[test]
+fn references_keyframed_generator_param_assets() {
+    let body: ItemBody = serde_json::from_value(serde_json::json!({
+        "kind": "generator", "generator": "@acme/fx:noise",
+        "params": { "matte": { "asset": "g0" }, "fill": { "asset": "f0" } }
+    }))
+    .unwrap();
+    let g = keyed(
+        Item::new("g1", secs(0), secs(10), body),
+        "params.matte",
+        vec![
+            kf(secs(0), asset_value("g1"), Interp::Hold),
+            kf(secs(5), asset_value("g2"), Interp::Hold),
+        ],
+    );
+    let g = keyed(
+        g,
+        "params.extra",
+        vec![kf(secs(8), asset_value("e1"), Interp::Hold)],
+    );
+    let p = project_with(vec![timeline(
+        "tl1",
+        vec![track("v1", TrackKind::Video, vec![g])],
+    )]);
+    assert_eq!(ids(&refs(&p, secs(0), secs(4)).assets), ["e1", "f0", "g1"]);
+    assert_eq!(
+        ids(&refs(&p, secs(4), secs(6)).assets),
+        ["e1", "f0", "g1", "g2"]
+    );
+    assert_eq!(ids(&refs(&p, secs(6), secs(10)).assets), ["e1", "f0", "g2"]);
+}
+
 #[test]
 fn references_include_sounded_assets() {
     // An audio track's clip is not drawn but the render mixes it; a muted track is neither.

@@ -22,7 +22,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{ItemBody, ParamValue, Project};
-use crate::ops::util::kind_params::{self, generator_gate, pack_effect_param};
+use crate::ops::util::kind_params::{self, kind_gate};
 use crate::ops::util::param_check::{about_item, check_value};
 use crate::ops::util::paths::resolve_path;
 use crate::ops::util::{
@@ -108,12 +108,12 @@ pub(crate) fn apply(
             ItemBody::Graphic { asset: a, .. } => asset(project, a)?.lottie.as_ref(),
             _ => None,
         };
-        if generator_gate(it, &path, bindings)?.is_some() || pack_effect_param(it, &path, bindings)
-        {
+        let kind_param = kind_gate(it, &path, bindings)?;
+        if kind_param {
             // No spec until 8H: the structural bounds of `kind_params` only. A new name counts
             // against the cap with the entity's params and keyframed names.
             if let Some(v) = &mut value {
-                kind_params::check_value(project, &path, v)?;
+                kind_params::check_value(project, bindings, &path, v)?;
                 kind_params::check_new_name(it, &path)?;
             }
         } else {
@@ -127,8 +127,12 @@ pub(crate) fn apply(
             check_speed_value(project, ti, ci, value.as_ref(), bindings)?;
         }
         check_unlocked(track, Some(&id), bindings)?;
+        // `PARAM_ANIMATED` is the client's rule: no client sets a kind param, and its inverse
+        // re-sets the stored value under keys added since.
         let animated = it.common.keyframes.get(&path).map_or(0, Vec::len);
-        check_static(animated, &id, &path, bindings)?;
+        if !kind_param {
+            check_static(animated, &id, &path, bindings)?;
+        }
     }
     let track = ti.get_mut(project);
     let track_id = track.id.clone();

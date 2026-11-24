@@ -199,6 +199,23 @@ impl Resolver<'_> {
             .collect()
     }
 
+    /// A generator's params (schema 9, arch D47): stored and keyframed (`params.<name>`),
+    /// typed by their values (no spec until 8H).
+    pub fn generator_params(
+        &self,
+        stored: &BTreeMap<String, ParamValue>,
+    ) -> BTreeMap<String, PlanValue> {
+        self.names(stored, "params.", false)
+            .into_iter()
+            .filter_map(|name| {
+                let path = format!("params.{name}");
+                let base = self.base(stored, &name, &path)?;
+                let v = self.value(&path, &base, shape_of(&base));
+                Some((name, v))
+            })
+            .collect()
+    }
+
     /// The stored names plus those only keyframed under `prefix`: one level deep, or, with
     /// `whole`, the entire rest of the path (a slot id is everything after `slots.`, dots
     /// included, as at import and mutation; review #51).

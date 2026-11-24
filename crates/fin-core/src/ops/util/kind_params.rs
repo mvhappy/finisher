@@ -1,17 +1,22 @@
 //! The parameters of a kind-named entity (a generator item's `params`, schema 9, arch D47; an
 //! effect of a pack's kind), before 8H pins the pack whose `ParamSpec`s validate them:
-//! **policy-only**. A client edit of
-//! one is `INVALID_OP {reason: notYet}`; replay and internal applies store any value of the
-//! shape, so a later schema's records (or an undo) never fail or skip on them. Only
+//! **policy-only**. A client edit of one (a set, a key set or removed) is
+//! `INVALID_OP {reason: notYet}` for a generator's and `PARAM_UNKNOWN` for a pack effect's
+//! ([`kind_gate`]); replay and internal applies store any value of the shape, so a later
+//! schema's records (or an undo) never fail or skip on them. The client's value rules
+//! (`PARAM_ANIMATED`, Bézier ranges) never bind them: no client reaches them. Only
 //! structural bounds hold in every mode, so a stored map stays bounded and addressable:
 //!
 //! - at most [`MAX_KIND_PARAMS`] parameters (`INVALID_OP`, `details.max`), counting the distinct
 //!   names of its stored params and of the keyframes that animate it (`params.<name>`,
-//!   `effects.<fx>.<name>`), so keyframes cannot carry a map past the cap;
-//! - a name of 1 to [`MAX_PARAM_NAME_BYTES`] bytes with no `.` and no control character
-//!   (`INVALID_OP`, `details.path`): `params.<name>` is then one path segment;
+//!   `effects.<fx>.<name>`), incoming and already held, so keyframes cannot carry a map past
+//!   the cap. An effect's `enabled` is its own switch, never a param: it is not counted, and a
+//!   pack effect's `params` may not hold it (`INVALID_OP`, `details.path`);
+//! - a name of 1 to [`MAX_PARAM_NAME_BYTES`] bytes with no `.`, no `#` and no control
+//!   character (`INVALID_OP`, `details.path`): `params.<name>` is then one path segment, and
+//!   no name collides with a key's `<path>#<key>` (`ops::util::keys::key_param`);
 //! - every float finite (`INVALID_RANGE`, [`crate::ops::util::normalize_value`]), and an
-//!   asset a value names exists (`NOT_FOUND`).
+//!   asset a value names exists once its placeholder resolves (`NOT_FOUND`).
 //!
 //! These bounds refuse no record already written. Before schema 9 (and on it before #314), an
 //! effect of a kind this build has no spec for was refused whenever policy ran, from clients
@@ -27,7 +32,9 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::model::{Effect, Item, ItemBody, Keyframe, ParamValue, Project};
 use crate::ops::Bindings;
+use crate::ops::util::param_check::about_item;
 use crate::ops::util::{asset, normalize_value};
+use crate::params::{ScopeOf, effect_path};
 
 /// The most parameters a kind-named entity holds (structural).
 pub(crate) const MAX_KIND_PARAMS: usize = 256;
@@ -37,7 +44,7 @@ pub(crate) const MAX_PARAM_NAME_BYTES: usize = 64;
 /// Whether `name` is a parameter name (module docs).
 pub(crate) fn param_name_ok(name: &str) -> bool {
     (1..=MAX_PARAM_NAME_BYTES).contains(&name.len())
-        && !name.contains('.')
+        && !name.contains(['.', '#'])
         && !name.chars().any(char::is_control)
 }
 
@@ -52,7 +59,7 @@ pub(crate) fn check_param_name(path: &str, name: &str) -> Result<(), CoreError> 
     )
     .with_details(json!({ "path": path, "maxNameBytes": MAX_PARAM_NAME_BYTES }))
     .with_fix(format!(
-        "name a parameter with 1 to {MAX_PARAM_NAME_BYTES} bytes, no '.' and no control characters"
+        "name a parameter with 1 to {MAX_PARAM_NAME_BYTES} bytes, no '.', '#' or control characters"
     )))
 }
 
@@ -91,14 +98,17 @@ pub(crate) fn check_params(
     Ok(())
 }
 
-/// One value's structural shape: finite floats (`-0.0` stored as `0.0`) and an existing asset.
+/// One value's structural shape: finite floats (`-0.0` stored as `0.0`) and an existing asset,
+/// its placeholder (one an earlier op of the transaction bound) resolved in place.
 pub(crate) fn check_value(
     project: &Project,
+    bindings: &Bindings,
     path: &str,
     v: &mut ParamValue,
 ) -> Result<(), CoreError> {
     normalize_value(path, v)?;
-    if let Some(a) = v.asset() {
+    if let Some(a) = v.asset_mut() {
+        *a = bindings.resolve(a)?;
         asset(project, a)?;
     }
     Ok(())
@@ -112,14 +122,10 @@ pub(crate) fn generator_param<'a>(item: &Item, path: &'a str) -> Option<&'a str>
     }
 }
 
-/// Whether `path` is `effects.<fx>.<param>` of an effect of a kind this build has no spec for
-/// (a pack's until 8H) and the apply is not a client's: such a param is stored with its shape
-/// checked only. From a client the registry lookup refuses it (`PARAM_UNKNOWN`).
-pub(crate) fn pack_effect_param(item: &Item, path: &str, bindings: &Bindings) -> bool {
-    if bindings.policy() && !bindings.internal() {
-        return false;
-    }
-    crate::params::effect_path(path).is_some_and(|(fx, _)| {
+/// Whether `path` is `effects.<fx>.<param>` of an effect of `item` of a kind this build has
+/// no spec for (a pack's until 8H).
+fn pack_effect_param(item: &Item, path: &str) -> bool {
+    effect_path(path).is_some_and(|(fx, _)| {
         item.common
             .effects
             .iter()
@@ -127,22 +133,33 @@ pub(crate) fn pack_effect_param(item: &Item, path: &str, bindings: &Bindings) ->
     })
 }
 
-/// The gate of an edit of `path` on `item`: `Some(name)` for a generator param an apply may
-/// write (its name checked), `None` for any other path, and `INVALID_OP {reason: notYet}`
-/// for a generator param from a client.
-pub(crate) fn generator_gate<'a>(
-    item: &Item,
-    path: &'a str,
-    bindings: &Bindings,
-) -> Result<Option<&'a str>, CoreError> {
-    let Some(name) = generator_param(item, path) else {
-        return Ok(None);
+/// The gate of an edit of `path` on `item` (a set, a key set, restored or removed): `true` for
+/// a kind-named param (a generator's `params.<name>`, a pack effect's `effects.<fx>.<name>`)
+/// a replay or internal apply may write, its name checked; `false` for any other path. From a
+/// client a kind-named param is refused: `INVALID_OP {reason: notYet}` for a generator's,
+/// `PARAM_UNKNOWN` (the registry's answer) for a pack effect's.
+pub(crate) fn kind_gate(item: &Item, path: &str, bindings: &Bindings) -> Result<bool, CoreError> {
+    let name = match generator_param(item, path) {
+        Some(name) => name,
+        None if pack_effect_param(item, path) => effect_path(path).map_or("", |(_, n)| n),
+        None => return Ok(false),
     };
     if bindings.policy() && !bindings.internal() {
-        return Err(crate::params::generator_not_yet(item, path));
+        if generator_param(item, path).is_some() {
+            return Err(crate::params::generator_not_yet(item, path));
+        }
+        let scope = ScopeOf::Item {
+            item,
+            template: None,
+        };
+        let refused = crate::params::find(&scope, path).err().unwrap_or_else(|| {
+            CoreError::new("PARAM_UNKNOWN", format!("{path} has no spec yet"))
+                .with_details(json!({ "path": path }))
+        });
+        return Err(about_item(refused, &item.id));
     }
     check_param_name(path, name)?;
-    Ok(Some(name))
+    Ok(true)
 }
 
 /// The distinct names of an entity's params: `params`, the names `keyframes` animate under
@@ -204,18 +221,22 @@ pub(crate) fn check_new_name(item: &Item, path: &str) -> Result<(), CoreError> {
 }
 
 /// The structural bounds of a pack effect `e` brought back whole with `keyframes` (an
-/// `effect.restore`'s, or its item's): names, count and the assets its values name.
+/// `effect.restore`'s, or its item's) onto an item holding `held` (the restore's item's own
+/// keyframes; empty when `keyframes` are the item's): `enabled` not among its params, the
+/// names and count of `e`'s params and of both sets of keyframed names, and the assets its
+/// values name. The values' placeholders are the caller's to resolve first.
 pub(crate) fn check_pack_effect(
     project: &Project,
     e: &Effect,
     keyframes: &BTreeMap<String, Vec<Keyframe>>,
+    held: &BTreeMap<String, Vec<Keyframe>>,
 ) -> Result<(), CoreError> {
     let prefix = format!("effects.{}.", e.id);
-    check_names(
-        &format!("effect {}", e.id),
-        &prefix,
-        &names(&e.params, keyframes, &prefix, None),
-    )?;
+    check_no_enabled(&prefix, e)?;
+    let none = BTreeMap::new();
+    let mut all = names(&e.params, keyframes, &prefix, None);
+    all.extend(names(&none, held, &prefix, None));
+    check_names(&format!("effect {}", e.id), &prefix, &all)?;
     let keyed = keyframes
         .iter()
         .filter(|(p, _)| p.starts_with(&prefix))
@@ -247,7 +268,36 @@ pub(crate) fn check_item(project: &Project, item: &Item) -> Result<(), CoreError
         }
     }
     for e in item.common.effects.iter().filter(|e| pack_kind(&e.kind)) {
-        check_pack_effect(project, e, keyframes)?;
+        check_pack_effect(project, e, keyframes, &BTreeMap::new())?;
     }
     Ok(())
+}
+
+/// `INVALID_OP` naming `<prefix>enabled` when pack effect `e`'s `params` hold `enabled`, the
+/// effect's own switch (module docs).
+fn check_no_enabled(prefix: &str, e: &Effect) -> Result<(), CoreError> {
+    if !e.params.contains_key("enabled") {
+        return Ok(());
+    }
+    let path = format!("{prefix}enabled");
+    Err(CoreError::new(
+        "INVALID_OP",
+        format!("{path}: enabled is not an effect param"),
+    )
+    .with_details(json!({ "path": path }))
+    .with_fix("an effect's enabled is its own switch, not one of its params"))
+}
+
+/// The count bound of a new pack effect `e` (an internal `effect.add`'s) on an item holding
+/// `held` keyframes: its params with the names already keyframed under its prefix.
+pub(crate) fn check_new_effect(
+    e: &Effect,
+    held: &BTreeMap<String, Vec<Keyframe>>,
+) -> Result<(), CoreError> {
+    let prefix = format!("effects.{}.", e.id);
+    check_names(
+        &format!("effect {}", e.id),
+        &prefix,
+        &names(&e.params, held, &prefix, None),
+    )
 }
