@@ -5,7 +5,9 @@
 //   version's commands in the same `control.db` transaction as its row (`lifecycle.ts`): each
 //   command's name and aliases join one set (the set any of them is in already, sets merged when
 //   they span several; a new one otherwise), spellings are never removed, then `live` is cleared
-//   and set again from the installed manifest's current names and live aliases. A deny or ask
+//   and set again from the installed manifest's current names and live aliases (`command`, the
+//   name each stood for, is kept when it stops being live: a retired spelling names its command).
+//   A deny or ask
 //   through a spelling a later version dropped (or an earlier one, after a downgrade) holds.
 // - **Kept on uninstall** (owner question (e) on #550, the recommended answer): the rows stay,
 //   none of them live, so uninstalling and installing again cannot shed a deny.
@@ -25,24 +27,28 @@ import { commandName, parseCommandName } from "./host/commands.ts";
 /** What a manifest says of one command's names. */
 export type ManifestCommand = Pick<CommandContribution, "name" | "aliases">;
 
-/** One spelling of a set, bare (`tidy`): `command` the current name it runs as, when it runs. */
+/**
+ * One spelling of a set, bare (`tidy`): `command` the current name it runs as, when it runs;
+ * `last` the current name it stood for when a manifest last named it (a retired alias's command).
+ */
 export interface SetSpelling {
   readonly spelling: string;
   readonly command?: string;
+  readonly last: string;
 }
 
 interface Row {
   spelling: string;
   setId: number;
   live: number;
-  command: string | null;
+  command: string;
 }
 
 /** The sets of `commands` alone (a developer plugin's): one per command, none merged. */
 function manifestSets(commands: ReadonlyArray<ManifestCommand>): SetSpelling[][] {
   return commands.map((c) => [
-    { spelling: c.name, command: c.name },
-    ...(c.aliases ?? []).map((a) => (a.state === "live" ? { spelling: a.name, command: c.name } : { spelling: a.name })),
+    { spelling: c.name, command: c.name, last: c.name },
+    ...(c.aliases ?? []).map((a) => (a.state === "live" ? { spelling: a.name, command: c.name, last: c.name } : { spelling: a.name, last: c.name })),
   ]);
 }
 
@@ -67,9 +73,10 @@ export class PluginCommandNames {
       all: p("SELECT spelling, setId, live, command FROM plugin_command_names WHERE pluginId = ? ORDER BY setId, spelling"),
       next: p("SELECT COALESCE(MAX(setId), 0) + 1 AS n FROM plugin_command_names WHERE pluginId = ?"),
       merge: p("UPDATE plugin_command_names SET setId = ? WHERE pluginId = ? AND setId = ?"),
-      add: p("INSERT INTO plugin_command_names (pluginId, spelling, setId, live, command) VALUES (?, ?, ?, 0, NULL)"),
-      clear: p("UPDATE plugin_command_names SET live = 0, command = NULL WHERE pluginId = ?"),
-      mark: p("UPDATE plugin_command_names SET live = 1, command = ? WHERE pluginId = ? AND spelling = ?"),
+      add: p("INSERT INTO plugin_command_names (pluginId, spelling, setId, live, command) VALUES (?, ?, ?, 0, ?)"),
+      clear: p("UPDATE plugin_command_names SET live = 0 WHERE pluginId = ?"),
+      mark: p("UPDATE plugin_command_names SET live = ?, command = ? WHERE pluginId = ? AND spelling = ?"),
+      plugins: p("SELECT DISTINCT pluginId FROM plugin_command_names WHERE live = 1"),
     };
     return this.#s;
   }
@@ -94,13 +101,25 @@ export class PluginCommandNames {
       }))].sort((a, b) => a - b);
       const target = sets[0] ?? (s.next!.get(pluginId) as { n: number }).n;
       for (const other of sets.slice(1)) s.merge!.run(target, pluginId, other);
-      for (const n of spellings) if (s.setOf!.get(pluginId, n) === undefined) s.add!.run(pluginId, n, target);
+      for (const n of spellings) if (s.setOf!.get(pluginId, n) === undefined) s.add!.run(pluginId, n, target, c.name);
     }
     s.clear!.run(pluginId);
     for (const c of commands) {
-      s.mark!.run(c.name, pluginId, c.name);
-      for (const a of c.aliases ?? []) if (a.state === "live") s.mark!.run(c.name, pluginId, a.name);
+      s.mark!.run(1, c.name, pluginId, c.name);
+      for (const a of c.aliases ?? []) s.mark!.run(a.state === "live" ? 1 : 0, c.name, pluginId, a.name);
     }
+  }
+
+  /**
+   * At start: no spelling of a plugin outside `installed` runs (an uninstall an older build made
+   * left its rows live). Answers the plugin ids cleared.
+   */
+  clearExcept(installed: ReadonlySet<string>): string[] {
+    const s = this.#st();
+    if (s === null) return [];
+    const stale = (s.plugins!.all() as Array<{ pluginId: string }>).map((r) => r.pluginId).filter((id) => !installed.has(id));
+    for (const id of stale) s.clear!.run(id);
+    return stale;
   }
 
   /** No version of `pluginId` is installed any more: its spellings stay, none of them live. */
@@ -144,7 +163,7 @@ export class PluginCommandNames {
 }
 
 function toSpelling(r: Row): SetSpelling {
-  return r.live === 1 && r.command !== null ? { spelling: r.spelling, command: r.command } : { spelling: r.spelling };
+  return r.live === 1 ? { spelling: r.spelling, command: r.command, last: r.command } : { spelling: r.spelling, last: r.command };
 }
 
 const BY_STORE = new WeakMap<ControlStore, PluginCommandNames>();
@@ -163,7 +182,7 @@ export function pluginNames(names: PluginCommandNames): PluginNames {
       const parsed = parseCommandName(spelling);
       if (parsed === undefined) return undefined;
       return names.setOf(parsed.id, parsed.command)?.map(
-        (x): PluginSpelling => ({ spelling: commandName(parsed.id, x.spelling), ...(x.command === undefined ? {} : { command: commandName(parsed.id, x.command) }) }),
+        (x): PluginSpelling => ({ spelling: commandName(parsed.id, x.spelling), ...(x.command === undefined ? {} : { command: commandName(parsed.id, x.command) }), last: commandName(parsed.id, x.last) }),
       );
     },
   };

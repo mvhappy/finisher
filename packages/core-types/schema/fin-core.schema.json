@@ -10292,7 +10292,7 @@
       "description": "The installed version a plan is made against (from `control.db` in `finisherd`), and what a\ncommit returns.",
       "properties": {
         "commands": {
-          "description": "The installed version's command spellings that run today, its current names and live\naliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names\nthose the planned version lacks. Empty in what a commit returns.",
+          "description": "The installed version's command spellings that run today, its current names and live\naliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names\nthose the planned version lacks and `commandsRetired` those it retires. Empty in what a commit\nreturns.",
           "items": {
             "type": "string"
           },
@@ -18683,7 +18683,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running).",
       "properties": {
         "code": {
           "type": "string"

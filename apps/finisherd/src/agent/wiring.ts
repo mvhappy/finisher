@@ -15,6 +15,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness, Node, ProviderInfo, Session } from "@finisher/contracts";
+import { REGISTRY } from "@finisher/contracts/registry";
 import { testHooks } from "@finisher/fin-node";
 import { Context, Effect, type Scope } from "effect";
 import { finError } from "../errors.ts";
@@ -56,9 +57,8 @@ import { pluginHooksOf } from "../jobs/kinds/plugin.hook.ts";
 import { jobDoneHooks } from "../hooks/jobs.ts";
 import { reviewHooks } from "../hooks/review.ts";
 import type { JobEngine } from "../jobs/api.ts";
-import { liveInvokers } from "../plugins/host/rights.ts";
 import { commandNamesOf, pluginNames } from "../plugins/command-names.ts";
-import { REGISTRY } from "@finisher/contracts/registry";
+import { liveInvokers } from "../plugins/host/rights.ts";
 import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";

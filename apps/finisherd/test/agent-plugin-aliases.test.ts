@@ -4,7 +4,7 @@
 // ever; a remembered allow lifts only through a current name or a live alias of the installed
 // version (never a sibling's name, never a dropped or retired one); a hook's `match` on an old
 // name still fires; a listed rule reports a plugin alias.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Principal, Rule, Session } from "@finisher/contracts";
@@ -12,12 +12,13 @@ import { REGISTRY } from "@finisher/contracts/registry";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type CommandNaming, commandNaming } from "../src/agent/command-of.ts";
-import { NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
+import { NOTHING_RESOLVED, ruleDenied, RuleSet } from "../src/agent/rules.ts";
 import { listed } from "../src/agent/rules-rpc.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { chainHooks } from "../src/hooks/chain.ts";
-import type { HookAt } from "../src/hooks/engine.ts";
+import { HookConfig } from "../src/hooks/config.ts";
+import { type HookAt, makeHookEngine } from "../src/hooks/engine.ts";
 import { globMatch } from "../src/agent/glob.ts";
 import { commandNamesOf, type ManifestCommand, pluginNames } from "../src/plugins/command-names.ts";
 import "../src/plugins/tables.ts";
@@ -139,7 +140,42 @@ describe("rules", () => {
     const ask = rule("ask", P("tidy"));
     expect(decide([ask], "tidy", [rule("allow", P("sort"))]).effect).toBe("ask");
     expect(decide([ask], "tidy", [rule("allow", P("tidy"))]).effect).toBe("allow");
-    expect(decide([rule("deny", P("sort"))], "tidy")).toMatchObject({ effect: "deny", matchedAs: P("sort") });
+    // Each is the other's sibling: a deny on one holds for the other, and says so.
+    expect(run("tidy").find((c) => c.spelling === P("sort"))).toEqual({ command: P("tidy"), spelling: P("sort"), via: "sibling" });
+    expect(decide([rule("deny", P("sort"))], "tidy")).toMatchObject({ effect: "deny", matchedAs: P("sort"), sibling: true });
+    expect(ruleDenied(P("tidy"), rule("deny", P("sort")), "local", P("sort"), true).message).toBe(`${P("tidy")} is denied by rule deny.${P("sort")} (local layer) through ${P("sort")}, another command its plugin's versions tied to it`);
+    // An old name of this command is not a sibling.
+    install([{ name: "tidy", aliases: [retired("old")] }, { name: "sort" }]);
+    expect(decide([rule("deny", P("old"))], "tidy")).not.toHaveProperty("sibling");
+  });
+
+  test("a retired spelling names the command it was last named for, followed through renames", () => {
+    // One merged set {sort, tidy, old}: `old` was tidy's; tidy is renamed to sweep later.
+    install([{ name: "tidy" }, { name: "sort" }]);
+    install([{ name: "tidy", aliases: [live("sort"), retired("old")] }]);
+    install([{ name: "tidy", aliases: [retired("old")] }, { name: "sort" }]);
+    expect(naming.resolve(P("old"))).toMatchObject({ kind: "retired", command: { name: P("tidy") } });
+    expect(decide([rule("ask", P("tidy"))], "tidy", [rule("allow", P("old"))])).toMatchObject({ effect: "ask", retiredRemembered: P("old") });
+    expect(decide([rule("ask", P("sort"))], "sort", [rule("allow", P("old"))])).not.toHaveProperty("retiredRemembered");
+    expect(listed(rule("deny", P("old")), true, false, naming)).toMatchObject({ renamed: { to: P("tidy"), state: "retired" } });
+    install([{ name: "sweep", aliases: [retired("tidy")] }, { name: "sort" }]);
+    expect(naming.resolve(P("old"))).toMatchObject({ kind: "retired", command: { name: P("sweep") } });
+  });
+
+  test("re-pointing: a live alias a later version gives to another command lifts that command (decision 4 as written; the publish gate must refuse it)", () => {
+    // 1.0: `a` with the live alias `z`, and `c`; 2.0 gives `z` to `c`. The sets merge, and a
+    // remembered allow of `z` now lifts `c`, which the person never approved by that name. Pinned
+    // here as today's behaviour; the publish gate (#550 owner items (a), (b)) is to refuse moving a
+    // spelling to a command of another set.
+    install([{ name: "a", aliases: [live("z")] }, { name: "c" }]);
+    expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("allow");
+    install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
+    expect(naming.resolve(P("z"))).toMatchObject({ kind: "alias", command: { name: P("c") } });
+    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
+    expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("ask");
+    // A deny of `z` holds for both.
+    expect(decide([rule("deny", P("z"))], "a").effect).toBe("deny");
+    expect(decide([rule("deny", P("z"))], "c").effect).toBe("deny");
   });
 
   test("a plugin's names are its own: another plugin's spelling lifts and denies nothing", () => {
@@ -186,5 +222,30 @@ describe("hooks", () => {
     const bare = chainHooks({ engine: engine as never, sessions: { get: () => SESSION }, reviews: () => undefined });
     await Effect.runPromise(bare.preCommand(input));
     expect(fired[1]!.names).toEqual([P("sweep"), "rpc:plugin.command.run"]);
+  });
+
+  test("a plugin's PreCommand handler sees the old name among the call's commands", async () => {
+    install([{ name: "sweep", aliases: [live("tidy")] }]);
+    const serverData = join(dir, "hooks-data");
+    mkdirSync(serverData);
+    const seen: Array<{ payload?: { commands?: string[] } }> = [];
+    const config = new HookConfig({ serverData, trustOf: () => undefined, dirOf: () => undefined, plugins: () => [{ plugin: "@acme/guard", event: "PreCommand", handler: "h" }], naming });
+    const engine = makeHookEngine({
+      config,
+      serverData,
+      audit: { append: () => undefined },
+      notices: { notice: () => undefined, deliver: () => undefined },
+      log: () => undefined,
+      plugins: { run: async (_h, req) => (seen.push(req as never), { reply: "allow" }), digest: () => "d" },
+    });
+    try {
+      const points = chainHooks({ engine, sessions: { get: () => SESSION }, reviews: () => undefined, naming });
+      const input = { tag: "plugin.command.run", principal: AGENT, payload: { name: P("sweep") }, projectIds: ["01P"] } as unknown as PolicyInput;
+      await Effect.runPromise(points.preCommand(input));
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.payload?.commands).toEqual([P("sweep"), P("tidy"), "rpc:plugin.command.run"]);
+    } finally {
+      await engine.close();
+    }
   });
 });

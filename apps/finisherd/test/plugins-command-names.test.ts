@@ -4,16 +4,17 @@
 // uninstall keeps them, none live (owner question (e), recommended); two plugins keep apart; a
 // start records plugins installed before the table; a plan warns `commandsRemoved` for a running
 // spelling the planned version lacks. Over verified registry targets and a real `control.db`.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Registry, testHooks } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Logger } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { commandNamesOf } from "../src/plugins/command-names.ts";
-import { makePlugins } from "../src/plugins/registries.ts";
+import { finError } from "../src/errors.ts";
+import { makePlugins, type MakePluginsOptions } from "../src/plugins/registries.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 
 const hooks = testHooks!;
@@ -59,12 +60,12 @@ function tool(version: string, commands: Commands, id = TOOL) {
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 
 /** A service over registry `team` publishing `packages`, added and refreshed by the owner. */
-async function setup(packages: object[]) {
+async function setup(packages: object[], options: MakePluginsOptions = {}) {
   const dir = join(tmp, `registry-${++built}`);
   const keys = join(tmp, `keys-${built}`);
   const { rootSha256 } = JSON.parse(hooks.buildRegistry(dir, keys, JSON.stringify({ packages }))) as { rootSha256: string };
   const tables = new PluginTables(control);
-  const plugins = makePlugins(serverData, Registry.open(serverData), tables, Date.now);
+  const plugins = makePlugins(serverData, Registry.open(serverData), tables, Date.now, options);
   await run(plugins.add({ cfg: { id: "team", path: dir }, root: { kind: "sha256", sha256: rootSha256 } }, CONSOLE));
   await run(plugins.refresh("team", CONSOLE));
   const publish = async (more: object[]) => {
@@ -83,6 +84,7 @@ async function setup(packages: object[]) {
 
 /** `id`'s rows as `[spelling, setId, command or null]`. */
 const rows = (id = TOOL) => commandNamesOf(control).all(id).map((r) => [r.spelling, r.setId, r.command ?? null] as const);
+const retiredIn = (plan: { warnings?: ReadonlyArray<{ code: string; details?: Record<string, unknown> }> }) => plan.warnings?.find((w) => w.code === "commandsRetired")?.details?.names;
 const removed = (plan: { warnings?: ReadonlyArray<{ code: string; details?: Record<string, unknown> }> }) => plan.warnings?.find((w) => w.code === "commandsRemoved")?.details?.names;
 
 describe("the record through the lifecycle", () => {
@@ -192,5 +194,62 @@ describe("the record through the lifecycle", () => {
     // Idempotent.
     await Effect.runPromise(s.plugins.recordCommandNames());
     expect(rows()).toHaveLength(2);
+  });
+
+  test("a live alias the next version retires: the plan says so and it stops running", async () => {
+    const s = await setup([tool("1.0.0", [["tidy", [["clean", "live"]]]])]);
+    await s.install(TOOL);
+    await s.publish([tool("1.1.0", [["tidy", [["clean", "retired"]]]])]);
+    const plan = await s.install(TOOL);
+    expect(removed(plan)).toBeUndefined();
+    expect(retiredIn(plan)).toEqual(["clean"]);
+    expect(rows()).toEqual([
+      ["clean", 1, null],
+      ["tidy", 1, "tidy"],
+    ]);
+  });
+
+  test("a start clears the live names of a plugin no longer installed (an older build's uninstall)", async () => {
+    const s = await setup([tool("1.0.0", [["tidy", [["clean", "live"]]]])]);
+    await s.install(TOOL);
+    // As an older build's uninstall: the row goes, the names stay live.
+    control.tx(() => s.tables.deletePlugin(TOOL));
+    expect(rows()).toEqual([
+      ["clean", 1, "tidy"],
+      ["tidy", 1, "tidy"],
+    ]);
+    await Effect.runPromise(s.plugins.recordCommandNames());
+    expect(rows()).toEqual([
+      ["clean", 1, null],
+      ["tidy", 1, null],
+    ]);
+  });
+
+  test("a start keeps the names of a plugin whose manifest no longer validates, with a warning", async () => {
+    let refuse = false;
+    const real = await import("../src/plugins/manifest-check.ts");
+    const commandsOf: MakePluginsOptions["commandsOf"] = (row) =>
+      refuse ? Effect.fail(finError("PLUGIN_HOST_API", "this host lacks field:commands[].aliases", { plugin: row.id })) : real.makeCommandsOf(serverData)(row);
+    const s = await setup([tool("1.0.0", [["tidy", [["clean", "live"]]]])], { commandsOf });
+    await s.install(TOOL);
+    refuse = true;
+    const warnings: string[] = [];
+    await Effect.runPromise(s.plugins.recordCommandNames().pipe(Effect.provide(Logger.layer([Logger.make((o) => void warnings.push(String(o.message)))]))));
+    expect(warnings.join("\n")).toContain(`the command names of ${TOOL} could not be recorded: PLUGIN_HOST_API`);
+    expect(rows()).toEqual([
+      ["clean", 1, "tidy"],
+      ["tidy", 1, "tidy"],
+    ]);
+  });
+
+  test("a failing record inside the commit writes no plugins row and leaves no version in the store", async () => {
+    // A command whose name the table refuses (NOT NULL): the transaction rolls back.
+    const s = await setup([tool("1.0.0", [["tidy"]])], { commandsOf: () => Effect.succeed([{ name: null as unknown as string }]) });
+    await expect(s.install(TOOL)).rejects.toBeDefined();
+    expect(s.tables.installedOne(TOOL)).toBeUndefined();
+    expect(s.tables.grants(TOOL)).toEqual([]);
+    expect(rows()).toEqual([]);
+    const store = join(serverData, "plugins", "store", "@acme", "tool");
+    expect(existsSync(store) ? readdirSync(store).filter((n) => !n.startsWith(".")) : []).toEqual([]);
   });
 });

@@ -226,7 +226,7 @@ fn build(
             .map(|similar| PlanWarning::new("lookalikeId", json!({ "similar": similar }))),
     );
     if let Some(installed) = &req.installed {
-        warnings.extend(checks::commands_removed(&manifest, &installed.commands));
+        warnings.extend(checks::command_warnings(&manifest, &installed.commands));
     }
     if let Some(days) = stale.filter(|d| *d > 0) {
         warnings.push(PlanWarning::new("registryStale", json!({ "days": days })));

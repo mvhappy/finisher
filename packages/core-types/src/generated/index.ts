@@ -10042,7 +10042,8 @@ export interface PlanSource {
  * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
  * `modelLicence {model, license}` (a model off pl §18.2's list),
  * `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
- * runs that the planned one neither names nor lists as an alias, #550).
+ * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
+ * {names}` (one the planned version lists as a retired alias: it stops running).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -10064,7 +10065,8 @@ export interface InstalledPlugin {
   /**
    * The installed version's command spellings that run today, its current names and live
    * aliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names
-   * those the planned version lacks. Empty in what a commit returns.
+   * those the planned version lacks and `commandsRetired` those it retires. Empty in what a commit
+   * returns.
    */
   commands?: string[];
   /**

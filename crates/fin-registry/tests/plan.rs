@@ -584,22 +584,48 @@ fn a_plan_warns_of_command_spellings_it_removes() {
         };
         fx.plan(PlanInput::Registry(Box::new(t)), &req).unwrap()
     };
-    let removed = |plan: &fin_registry::plan::InstallPlan| {
+    let warned = |plan: &fin_registry::plan::InstallPlan, code: &str| {
         plan.warnings
             .iter()
-            .find(|w| w.code == "commandsRemoved")
+            .find(|w| w.code == code)
             .map(|w| w.details["names"].clone())
     };
+    let removed = |plan: &fin_registry::plan::InstallPlan| warned(plan, "commandsRemoved");
+    let retired = |plan: &fin_registry::plan::InstallPlan| warned(plan, "commandsRetired");
 
-    // A rename keeping the old name as an alias, live or retired, removes nothing.
-    for state in ["live", "retired"] {
-        let plan = plan_against(
-            with_commands("1.1.0", &[("tidy", &[("clean", state)]), ("sort", &[])]),
-            installed("1.0.0", &["clean", "sort"]),
-            false,
-        );
-        assert_eq!(removed(&plan), None, "{state}: {:?}", codes(&plan));
-    }
+    // A rename keeping the old name as a live alias warns nothing.
+    let plan = plan_against(
+        with_commands("1.1.0", &[("tidy", &[("clean", "live")]), ("sort", &[])]),
+        installed("1.0.0", &["clean", "sort"]),
+        false,
+    );
+    assert_eq!(
+        (removed(&plan), retired(&plan)),
+        (None, None),
+        "{:?}",
+        codes(&plan)
+    );
+    // As a retired alias: not removed, but it stops running (`commandsRetired`).
+    let plan = plan_against(
+        with_commands("1.1.0", &[("tidy", &[("clean", "retired")]), ("sort", &[])]),
+        installed("1.0.0", &["clean", "sort"]),
+        false,
+    );
+    assert_eq!(removed(&plan), None);
+    assert_eq!(retired(&plan), Some(json!(["clean"])));
+    // A live alias turning retired in the next version.
+    let plan = plan_against(
+        with_commands(
+            "1.1.1",
+            &[("tidy", &[("clean", "retired"), ("neat", "live")])],
+        ),
+        installed("1.1.0", &["tidy", "clean", "neat"]),
+        false,
+    );
+    assert_eq!(
+        (removed(&plan), retired(&plan)),
+        (None, Some(json!(["clean"])))
+    );
     // A rename without an alias, and a dropped command: both named, sorted.
     let plan = plan_against(
         with_commands("1.1.0", &[("tidy", &[])]),

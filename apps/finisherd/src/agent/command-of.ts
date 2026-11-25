@@ -233,12 +233,13 @@ function severalOps(payload: unknown): boolean {
  * One name a call goes by (arch D54): `command` is the registry command it stands for, by its
  * current name (absent for a plugin command and `rpc:<method>`); `spelling` is the name a rule
  * or hook is matched against; `via` says which: the current name, a live or retired alias, a
- * name the host gives (a plugin command), or the RPC.
+ * name the host gives (a plugin command), a spelling of another command whose set a plugin's
+ * versions merged with this one's (`sibling`, #550: it tightens, never lifts), or the RPC.
  */
 export interface CommandCandidate {
   readonly command?: string;
   readonly spelling: string;
-  readonly via: "current" | "alias" | "retired" | "server" | "rpc";
+  readonly via: "current" | "alias" | "retired" | "sibling" | "server" | "rpc";
 }
 
 /** What a rule's or a hook's pattern names among old names (`agent.rules.list`, `agent.hooks.list`). */
@@ -262,6 +263,27 @@ export type NameResolution =
 export interface PluginSpelling {
   readonly spelling: string;
   readonly command?: string;
+  /** The current name it stood for when a manifest last named it (absent: unknown). */
+  readonly last?: string;
+}
+
+/**
+ * The command a spelling of `set` stands for now: its own when it runs, else the one its `last`
+ * command stands for, followed through renames within the set; the last name reached when none
+ * runs any more.
+ */
+function ownerIn(set: ReadonlyArray<PluginSpelling>, me: PluginSpelling): string {
+  const seen = new Set<string>();
+  let cur: PluginSpelling | undefined = me;
+  let name = me.spelling;
+  while (cur !== undefined && !seen.has(cur.spelling)) {
+    if (cur.command !== undefined) return cur.command;
+    seen.add(cur.spelling);
+    name = cur.last ?? name;
+    const next: string | undefined = cur.last;
+    cur = next === undefined ? undefined : set.find((x) => x.spelling === next);
+  }
+  return name;
 }
 
 /** The host's record of plugin command names (#550; `plugins/command-names.ts` `pluginNames`). */
@@ -288,8 +310,8 @@ function resolvePlugin(name: string, plugins: PluginNames | undefined): NameReso
   if (set === undefined || me === undefined) return { kind: "unknown" };
   if (me.command === name) return { kind: "current", command: { name } };
   if (me.command !== undefined) return { kind: "alias", command: { name: me.command }, alias: { name, state: "live" } };
-  // A retired spelling stands for a command of its set the installed version runs, if any.
-  return { kind: "retired", command: { name: set.find((s) => s.command !== undefined)?.command ?? name }, alias: { name, state: "retired" } };
+  // A retired spelling stands for the command it was last named for, followed through renames.
+  return { kind: "retired", command: { name: ownerIn(set, me) }, alias: { name, state: "retired" } };
 }
 
 /** Names calls through `registry`, and plugin commands through the host's record `plugins` when given (module docs). */
@@ -300,9 +322,12 @@ export function commandNaming(registry: Registry, plugins?: PluginNames): Comman
     const set = plugins?.setOf(name);
     if (set === undefined) return [{ spelling: name, via: "server" }];
     const command = set.find((s) => s.spelling === name)?.command ?? name;
-    const others = set
-      .filter((s) => s.spelling !== name)
-      .map((s): CommandCandidate => ({ command, spelling: s.spelling, via: s.spelling === command ? "current" : s.command === command ? "alias" : "retired" }));
+    const via = (s: PluginSpelling): CommandCandidate["via"] => {
+      if (s.spelling === command) return "current";
+      if (ownerIn(set, s) !== command) return "sibling";
+      return s.command === command ? "alias" : "retired";
+    };
+    const others = set.filter((s) => s.spelling !== name).map((s): CommandCandidate => ({ command, spelling: s.spelling, via: via(s) }));
     return [{ command, spelling: name, via: "server" }, ...others];
   };
   const resolve = (name: string): NameResolution => {
