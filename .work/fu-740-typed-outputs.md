@@ -1,27 +1,27 @@
 # fu-740-typed-outputs
 
 ## Goal
-Gitea #740: type what the output-conventions check skips (the 17 OUTPUT_UNTYPED entries, untyped
-list elements, fin's registry_output::Object values), tighten the check, update agent spec
-§11.2 and the arch D39 note. Typing only: no output byte changes (D39).
+Gitea #740: type what the output-conventions check skipped (untyped values, list elements,
+fin's registry_output::Object values), add the stored boundary, turn on `openObjects` for fin and
+`elements` everywhere; agent spec §11.2 and the arch D39 note. No output byte changes (D39).
 
 ## Status
-- Done: check mechanism (path-pinned exceptions, `elements` option, empty properties/items
-  untyped, narrowed `details`), allow-list pinned by path. `elements`/fin `openObjects` still off.
-- Blocked: owner decision on values whose real type breaks the conventions (see Blockers).
+- Done: stored boundary (`x-stored`, STORED_DEFS), approvals (APPROVALS, `approved: "#740"`),
+  fin typing, RPC typing (`stored`), switches on, allow-list, docs, #771 filed.
+- Not pushed: Gitea rejected the git and API token (git push and `gt issue comment` fail).
 
 ## Next step
-After the decision: type the clean values (fin `*_out.rs`, contracts), turn on `elements` and
-fin `openObjects` in check-registry.mjs, output-conventions.test.mjs and the contracts test.
+- Push (fast-forward) to home fu-740-typed-outputs once Gitea auth works again.
+- Post on #771: item 16, `rpc:library.file stages[]` `version` (number vs string) → `stageVersion`,
+  approved under #740 pending coordinator confirmation.
 
 ## Blockers/questions
-- Typing with the real generated types surfaces findings the check never saw: record
-  (CommittedTx), probe (Probe), payload (AnyPayload), value (ParamValue: untagged, many types),
-  diff.changes/shifts (`op` number vs fonts.planned[].op string), adapter/gpu (`device`),
-  digests (`mix`, `plan`), preflight (warnings shape), render video/audio/templateRef,
-  listen tracks/notes, look skipped, media.probe hdr. Options in the #740 report.
+- Coordinator: confirm the `approved: "#740"` exception for `library.file stages[]` (not a media
+  result) and the stored boundary for ModelInfo and Permission (fin-plugin-api's, not fin-core's).
+- `agent.watch nodeInfo.payload` stays an exception (TS-owned per-kind payload, no model def).
 
 ## Last verification
-- node --test scripts/output-conventions.test.mjs scripts/check-registry.test.mjs: 36 pass
-- node scripts/check-registry.mjs: exit 0
-- vitest packages/contracts/src/output-conventions.test.ts: pass
+- node --test scripts/output-conventions.test.mjs scripts/check-registry.test.mjs: 40 pass
+- node scripts/check-registry.mjs --no-history: exit 0
+- FIN_REQUIRE_SERVER=1 cargo test -p fin --no-fail-fast: pass (after fixes; see report)
+- vitest packages/contracts packages/core-types: 1 pre-existing fail (CoreError.details regex)

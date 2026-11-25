@@ -30,11 +30,11 @@
 //   `params` and `result`, …, each only in the object it belongs to, told by sibling keys);
 //   under any other key it hides its shape, so type it. `allOf: [{type: object}]`, a map with
 //   untyped values and no `type`, and untyped `patternProperties` are open objects too. It
-//   judges the outputs `openObjects` names (the RPC results and stream elements; `fin`'s own
-//   `registry_output::Object` values stay outside it until #740 types them, agent spec §11.2).
+//   judges the outputs `openObjects` names (every output since #740, agent spec §11.2).
 // - A list's element or a map's value (#740; in the outputs `elements` names) is judged under
 //   the key holding it: untyped is OUTPUT_UNTYPED, an object naming none of its keys
-//   OUTPUT_OPEN_OBJECT (path `<key>[]` or `<key>{}`), unless the key is genuinely open. An object
+//   OUTPUT_OPEN_OBJECT (path `<key>[]` or `<key>{}`), unless the key is genuinely open; a list
+//   without `items` has untyped elements. An object
 //   with properties that admits other keys is a tolerant record, not a map: its other values are
 //   not judged.
 //
