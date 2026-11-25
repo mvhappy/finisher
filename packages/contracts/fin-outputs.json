@@ -21317,7 +21317,7 @@
             },
             "details": {
               "additionalProperties": true,
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "description": "`FinErrorDataSchema.details`, an object (`{}` for a stored error without details): the\ncode's own details, of any code a kind, a worker or a plugin fails with.",
               "type": "object"
             },
             "fix": {
@@ -22005,7 +22005,7 @@
             },
             "details": {
               "additionalProperties": true,
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "description": "`FinErrorDataSchema.details`, an object (`{}` for a stored error without details): the\ncode's own details, of any code a kind, a worker or a plugin fails with.",
               "type": "object"
             },
             "fix": {
@@ -22723,7 +22723,7 @@
             },
             "details": {
               "additionalProperties": true,
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "description": "`FinErrorDataSchema.details`, an object (`{}` for a stored error without details): the\ncode's own details, of any code a kind, a worker or a plugin fails with.",
               "type": "object"
             },
             "fix": {
@@ -23438,7 +23438,7 @@
             },
             "details": {
               "additionalProperties": true,
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "description": "`FinErrorDataSchema.details`, an object (`{}` for a stored error without details): the\ncode's own details, of any code a kind, a worker or a plugin fails with.",
               "type": "object"
             },
             "fix": {
@@ -24145,7 +24145,7 @@
             },
             "details": {
               "additionalProperties": true,
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "description": "`FinErrorDataSchema.details`, an object (`{}` for a stored error without details): the\ncode's own details, of any code a kind, a worker or a plugin fails with.",
               "type": "object"
             },
             "fix": {
@@ -42470,7 +42470,7 @@
             },
             "details": {
               "additionalProperties": true,
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "description": "`FinErrorDataSchema.details`, an object (`{}` for a stored error without details): the\ncode's own details, of any code a kind, a worker or a plugin fails with.",
               "type": "object"
             },
             "fix": {

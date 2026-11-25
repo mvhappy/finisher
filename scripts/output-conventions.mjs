@@ -19,12 +19,17 @@
 //   `null` aside; a map's keys are data, not keys). An untyped value (`{}`, `Value`, or a union
 //   with such a branch) under a key that has a type elsewhere is a finding too: it hides the
 //   second type.
+// - OUTPUT_UNTYPED: a value that says nothing of its type (`{}`, `true`, `Value`, `allOf` of
+//   such, or a union with such a branch) is a finding wherever it stands, except under a
+//   genuinely open key in its own object (`OPEN_OBJECT_KEYS`); type it.
 // - OUTPUT_SESSION_KEY: a session id is `session` (another's `<role>Session`), never `child`,
 //   `childId` or `sessionId`.
 // - OUTPUT_OPEN_OBJECT: an object that names none of its keys (`{type: object}`, contracts'
 //   `anyObject`, fin's `registry_output::Object`, a map of untyped values) stands only under a
 //   key whose value is genuinely open (`OPEN_OBJECT_KEYS`: an error's `details`, a job's
-//   `params` and `result`, …); under any other key it hides its shape, so type it. A list's
+//   `params` and `result`, …, each only in the object it belongs to, told by sibling keys);
+//   under any other key it hides its shape, so type it. `allOf: [{type: object}]`, a map with
+//   untyped values and no `type`, and untyped `patternProperties` are open objects too. A list's
 //   element or a map's value is not a key: an untyped one is outside this rule. It judges the
 //   outputs `openObjects` names (the RPC results and stream elements); `fin`'s own
 //   `registry_output::Object` values stay outside it until they are typed (agent spec §11.2).
@@ -38,7 +43,8 @@
 // only shrinks (`exceptionsAdded`, checked against the merge base by `check-registry.mjs`). An
 // `at` entry whose output is checked but has no such finding is stale and fails
 // (OUTPUT_EXCEPTION_STALE), as does an exception without `at` (OUTPUT_EXCEPTION_SCOPE), so the
-// list cannot outlive its fixes; an entry for an output not in this run is not judged.
+// list cannot outlive its fixes; an entry for an output not in this run is judged only when the
+// run holds every output (`complete`: the contracts test), where it is stale too.
 
 const TIMESTAMP_KEY = /^(at|[a-z][A-Za-z0-9]*At)$/;
 const UNIT_SUFFIX = /At(Ms|S|Secs|Seconds|Us|Ns)$/;
@@ -47,17 +53,28 @@ const WARNING_KEYS = new Set(["code", "message", "details", "fix"]);
 
 /**
  * Keys whose value is an object of any shape on purpose: what a caller, a kind or a plugin
- * puts there is its own. Every other key types its object.
+ * puts there is its own. Each is open only in the object it belongs to, told by sibling keys
+ * (the object holding it has every key of one of the sets); anywhere else it types its object
+ * like every other key.
  */
-export const OPEN_OBJECT_KEYS = new Set([
-  // An error's or a warning's facts (spec §19), as each code has its own.
-  "details",
-  // A job kind's own params and result (each kind, a plugin's among them, has its own).
-  "params",
-  "result",
-  // An approval card's subject: the command and its resolved arguments, or a budget's ask.
-  "subject",
+export const OPEN_OBJECT_KEYS = new Map([
+  // An error's, a warning's or an audit row's facts (`code`; spec §19), as each code has its
+  // own; a merge note's or problem's (`reason`) and a verify check's (`name`, `ok`).
+  ["details", [["code"], ["reason"], ["name", "ok"]]],
+  // A job kind's own params and result (each kind, a plugin's among them, has its own): the
+  // job view (`kind`, `state`).
+  ["params", [["kind", "state"]]],
+  ["result", [["kind", "state"]]],
+  // An approval card's subject (`kind`, `status`): the command and its resolved arguments,
+  // or a budget's ask.
+  ["subject", [["kind", "status"]]],
 ]);
+
+/** Whether `key` is genuinely open in the object `s` holding it (`OPEN_OBJECT_KEYS`). */
+function openIn(key, s) {
+  const props = s.properties ?? {};
+  return (OPEN_OBJECT_KEYS.get(key) ?? []).some((set) => set.every((k) => k in props));
+}
 
 function resolver(root) {
   const defs = root.$defs ?? root.definitions ?? {};
@@ -102,21 +119,41 @@ function jsonType(v) {
   return typeof v === "number" ? "number" : typeof v;
 }
 
-/** Whether `s` says nothing of its value (`{}`, `true`, `Value`): not `null` alone. */
-function isUntyped(s, res) {
+const SAYS = ["type", "const", "enum", "anyOf", "oneOf", "allOf", "properties", "items", "prefixItems", "additionalProperties", "patternProperties", "$ref"];
+
+/** Whether `s` says nothing of its value (`{}`, `true`, `Value`, `allOf` of such): not `null` alone. */
+function isUntyped(s, res, depth = 0) {
   s = res(s);
   if (s === true) return true;
-  if (!s || typeof s !== "object") return false;
+  if (!s || typeof s !== "object" || depth > 8) return false;
   // `{not: …}` alone says what the value is not, never what it is: untyped too.
-  return !["type", "const", "enum", "anyOf", "oneOf", "allOf", "properties", "items", "prefixItems", "additionalProperties", "patternProperties", "$ref"].some((k) => k in s);
+  if (Array.isArray(s.allOf) && SAYS.every((k) => k === "allOf" || !(k in s))) return s.allOf.every((b) => isUntyped(b, res, depth + 1));
+  return !SAYS.some((k) => k in s);
 }
 
-/** Whether `s` is an object that names none of its keys: no properties, its values (if any) untyped. */
-function isOpenObject(s, res) {
-  if (!s || !(s.type === "object" || (Array.isArray(s.type) && s.type.includes("object")))) return false;
-  if (Object.keys(s.properties ?? {}).length > 0 || Object.keys(s.patternProperties ?? {}).length > 0) return false;
+const saysObject = (s) => s.type === "object" || (Array.isArray(s.type) && s.type.includes("object"));
+
+/**
+ * Whether `s` is an object that names none of its keys: no properties, its values (if any)
+ * untyped. A map (`additionalProperties` or `patternProperties`) with no `type` is an object
+ * too, and `allOf` members merge: `allOf: [{type: object}]` names nothing either.
+ */
+function isOpenObject(s, res, depth = 0) {
+  s = res(s);
+  if (!s || typeof s !== "object" || depth > 8) return false;
+  if (Object.keys(s.properties ?? {}).length > 0) return false;
   const ap = s.additionalProperties;
-  return ap === undefined || ap === true || (typeof ap === "object" && isUntyped(ap, res));
+  const pp = Object.values(s.patternProperties ?? {});
+  if (ap === false || (typeof ap === "object" && !isUntyped(ap, res)) || pp.some((b) => !isUntyped(b, res))) return false;
+  const own = saysObject(s) || ap !== undefined || pp.length > 0;
+  if (Array.isArray(s.allOf) && s.allOf.length > 0) {
+    // every member names nothing, and one of them (or `s`) says object
+    const members = s.allOf.map(res);
+    if (!members.every((b) => isUntyped(b, res) || isOpenObject(b, res, depth + 1))) return false;
+    return own || members.some((b) => isOpenObject(b, res, depth + 1));
+  }
+  if (["const", "enum", "anyOf", "oneOf", "items", "prefixItems"].some((k) => k in s)) return false;
+  return own;
 }
 
 /** The non-null schemas `s` may be (one for a plain or nullable value). */
@@ -239,10 +276,15 @@ function walk(s, res, where, ctx, seen) {
       for (const t of types) (byType[t] ??= []).push(loc);
     }
     // An untyped branch (`anyOf: [{type: object}, {}]`) hides a second type as much as `{}` does.
-    if (isUntyped(p, res) || variants(p, res).some((b) => isUntyped(b, res))) (ctx.untyped[key] ??= []).push(loc);
+    const untyped = isUntyped(p, res) || variants(p, res).some((b) => isUntyped(b, res));
+    if (untyped) (ctx.untyped[key] ??= []).push(loc);
+    const open = openIn(key, s);
+    if (untyped && !open) {
+      ctx.out.push(finding("OUTPUT_UNTYPED", key, at, `${at.id}: ${at.path}: a value that says nothing of its type ({}, true, \`Value\`); type it`));
+    }
     checkTimestamp(key, p, res, at, ctx.fin(where.id), ctx.out);
     if (key === "warnings" || key === "warning") checkWarnings(key, p, res, at, ctx.out);
-    if (ctx.openObjects(where.id) && !OPEN_OBJECT_KEYS.has(key) && variants(p, res).some((b) => isOpenObject(b, res))) {
+    if (ctx.openObjects(where.id) && !open && variants(p, res).some((b) => isOpenObject(b, res))) {
       ctx.out.push(finding("OUTPUT_OPEN_OBJECT", key, at, `${at.id}: ${at.path}: an object that names none of its keys; type it (only a genuinely open key, OPEN_OBJECT_KEYS, may hold any object)`));
     }
     if (SESSION_KEY.test(key)) ctx.out.push(finding("OUTPUT_SESSION_KEY", key, at, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`));
@@ -265,9 +307,10 @@ const sample = (locs) => `${[...new Set(locs)].slice(0, 3).join(", ")}${new Set(
  * is a `UnixMs`): true, false, or a function of the output id. `exceptions`: [{rule, key, at}]
  * still allowed where `at` says; an `at` entry of a checked output that matches no finding is a
  * finding, as is an exception without `at`. `openObjects`: which outputs OUTPUT_OPEN_OBJECT judges
- * (true, false, or a function of the output id).
+ * (true, false, or a function of the output id). `complete`: `outputs` holds every output there
+ * is, so an `at` naming an output not among them is stale too.
  */
-export function conventions(outputs, { fin = false, exceptions = [], openObjects = true } = {}) {
+export function conventions(outputs, { fin = false, exceptions = [], openObjects = true, complete = false } = {}) {
   const ctx = { out: [], keys: {}, untyped: {}, fin: typeof fin === "function" ? fin : () => fin, openObjects: typeof openObjects === "function" ? openObjects : () => openObjects };
   for (const id of Object.keys(outputs).sort()) {
     const root = outputs[id];
@@ -292,7 +335,10 @@ export function conventions(outputs, { fin = false, exceptions = [], openObjects
       continue;
     }
     for (const a of e.at) {
-      if (!checked.has(a.split(" ")[0])) continue;
+      if (!checked.has(a.split(" ")[0])) {
+        if (complete) out.push(`OUTPUT_EXCEPTION_STALE: ${e.rule} ${e.key} at ${a} names no output there is; remove it from the allow-list`);
+        continue;
+      }
       if (!ctx.out.some((f) => allows({ ...e, at: [a] }, f))) out.push(`OUTPUT_EXCEPTION_STALE: ${e.rule} ${e.key} at ${a} matches no finding; remove it from the allow-list`);
     }
   }

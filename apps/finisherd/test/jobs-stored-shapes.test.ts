@@ -2,7 +2,8 @@
 // and types them as a view leaves the server. A `media.proxy` or `media.waveform` item result
 // keeps the keys its worker stores (`decoder`, `size`, `levels`) and the job RPCs' answers name
 // them `decoderName`, `dimensions`, `levelsTotal`; a value stored as a non-object (`params`,
-// `result`, an error's `details`) leaves as `{value: x}`, which the view's schema encodes.
+// `result`, an error's `details`) leaves as `{value: x}`, which the view's schema encodes, and an
+// error stored without details (`null`, as `fin-jobs`' `JobError` stores one) leaves with `{}`.
 import { JobViewSchema, JobWatchEventSchema, JobsListOfViews, JobsListSuccess, JobsTargetSuccess } from "@finisher/contracts";
 import { Effect, Schema, Stream } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
@@ -73,13 +74,14 @@ describe("stored item results keep their keys; the wire renames them", () => {
   });
 });
 
-describe("a stored non-object value is wrapped as {value: x}", () => {
+describe("a stored non-object value is wrapped as {value: x}, an error's missing details as {}", () => {
   for (const [name, set, want] of [
     ["result \"x\"", { result: '"x"' }, { result: { value: "x" } }],
     ["result [1]", { result: "[1]" }, { result: { value: [1] } }],
     ["result 3", { result: "3" }, { result: { value: 3 } }],
     ["params null", { params: "null" }, { params: { value: null } }],
-    ["error.details null", { error: JSON.stringify({ code: "JOB_FAILED", message: "m", details: null }) }, { error: { code: "JOB_FAILED", message: "m", details: { value: null } } }],
+    ["error.details null", { error: JSON.stringify({ code: "JOB_FAILED", message: "m", details: null }) }, { error: { code: "JOB_FAILED", message: "m", details: {} } }],
+    ["error without details", { error: JSON.stringify({ code: "JOB_FAILED", message: "m" }) }, { error: { code: "JOB_FAILED", message: "m", details: {} } }],
     ["error.details \"s\"", { error: JSON.stringify({ code: "JOB_FAILED", message: "m", details: "s" }) }, { error: { code: "JOB_FAILED", message: "m", details: { value: "s" } } }],
   ] as const) {
     test(`${name}: jobs.get, a jobs.list page and a jobs.watch element encode`, async () => {
@@ -94,5 +96,14 @@ describe("a stored non-object value is wrapped as {value: x}", () => {
     const id = await stored(t, {});
     t.control.db.prepare("INSERT INTO job_items (jobId, item, error) VALUES (?, ?, ?)").run(id, "i1", JSON.stringify({ code: "E", message: "m", details: 7 }));
     expect((await answers(t, id)).itemErrors).toEqual([{ item: "i1", error: { code: "E", message: "m", details: { value: 7 } } }]);
+  });
+
+  test("an error stored without details keeps null in its row and answers {}", async () => {
+    const t = await testEngine();
+    const text = JSON.stringify({ code: "JOB_FAILED", message: "m", details: null });
+    const id = await stored(t, { error: text });
+    expect((await answers(t, id)).error).toEqual({ code: "JOB_FAILED", message: "m", details: {} });
+    const row = t.control.db.prepare("SELECT error FROM jobs WHERE id = ?").get(id) as { error: string };
+    expect(row.error).toBe(text);
   });
 });

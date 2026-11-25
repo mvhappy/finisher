@@ -9850,12 +9850,7 @@ export interface Limits {
  */
 export interface JobError {
   code: string;
-  /**
-   * An object (`{}` when a stored error has none).
-   */
-  details?: {
-    [k: string]: unknown;
-  };
+  details?: unknown;
   message: string;
   retry?: Retry;
 }

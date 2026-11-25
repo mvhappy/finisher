@@ -11278,10 +11278,7 @@
           "type": "string"
         },
         "details": {
-          "additionalProperties": true,
-          "default": {},
-          "description": "An object (`{}` when a stored error has none).",
-          "type": "object"
+          "default": null
         },
         "message": {
           "type": "string"

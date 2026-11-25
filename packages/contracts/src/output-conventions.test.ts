@@ -36,6 +36,7 @@ test("every RPC result, stream element and fin output keeps the output conventio
   const isRpc = (id: string) => /^(rpc|stream):/.test(id);
   // An open object only under a genuinely open key: judged in the RPC results and stream elements
   // (fin's `registry_output::Object` values stay outside until typed, agent spec §11.2).
-  const findings = conventions({ ...fin, ...rpc }, { fin: (id) => !isRpc(id), exceptions, openObjects: isRpc });
+  // Every output is here, so an exception naming an output that no longer exists is stale.
+  const findings = conventions({ ...fin, ...rpc }, { fin: (id) => !isRpc(id), exceptions, openObjects: isRpc, complete: true });
   expect(findings).toEqual([]);
 });

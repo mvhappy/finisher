@@ -204,8 +204,8 @@ pub enum ProgressUnit {
 pub struct JobError {
     pub code: String,
     pub message: String,
-    /// `FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a
-    /// kind, a worker or a plugin fails with.
+    /// `FinErrorDataSchema.details`, an object (`{}` for a stored error without details): the
+    /// code's own details, of any code a kind, a worker or a plugin fails with.
     pub details: crate::registry_output::Object,
     #[serde(default)]
     pub fix: Option<String>,

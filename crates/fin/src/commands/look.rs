@@ -4,16 +4,16 @@
 //! prints the answer.
 //!
 //! - Times are typed as anywhere else (`12.4s`, `00:12.4`, `f300` at the timeline's rate, `62/5`)
-//!   and echoed resolved (`at`, canonical rationals). `--timeline` (the global flag) picks the
-//!   timeline (default the first), `--branch` the branch.
-//! - Output: `{timeline, at, frames: [{at, file, width, height, plan, source, proxyFallbacks?,
-//!   notices?}], skipped, adapter, stats}`. Layers a frame left out (a caption in 6A, a codec
-//!   this machine lacks) are in `skipped`, each with a `code`; that is information, not a
-//!   failure (exit 0, spec §2.7).
+//!   and echoed resolved (`times`, canonical rationals). `--timeline` (the global flag) picks
+//!   the timeline (default the first), `--branch` the branch.
+//! - Output: `{kind: "drawn", timeline, times, stills: [{at, file, width, height, plan, source,
+//!   proxyFallbacks?, notices?}], skipped, adapter, stats}` (#571: the `LookResult`'s `frames`
+//!   are `stills`). Layers a frame left out (a caption in 6A, a codec this machine lacks) are in
+//!   `skipped`, each with a `code`; that is information, not a failure (exit 0, spec §2.7).
 //!   A time past the timeline's end is `INVALID_RANGE`.
-//! - `--no-wait` answers `{timeline, at, job}` at once; the result is the job's: `fin wait
-//!   <job.id>` waits for it and `fin job show <job.id>` reads it (its `result` is the
-//!   `LookResult`).
+//! - `--no-wait` answers `{kind: "queued", timeline, times, job}` at once, `job` the job's id;
+//!   the result is the job's: `fin wait <job>` waits for it and `fin job show <job>` reads it
+//!   (its `result` is the `LookResult`, with `frames`).
 //! - A layer reads its asset's `1080` proxy when the media cache holds one (through the
 //!   original's sample table: the same frame, within the proxy's quality; plan 6B-1 Task 16);
 //!   `--originals` reads originals only. Each frame says which it read: `source` is `proxy` or
