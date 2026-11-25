@@ -203,7 +203,9 @@ describe("senders", () => {
     expect(mine.size).toBe(2);
     ok(await confirmed(consoleClient, "auth.credential.revoke", { id: file.id }));
     // The revoke path closes both of the credential's connections; each one's state leaves.
-    await Promise.all([bySocket.closed(), byWs.closed()]);
+    const closedBoth = Promise.all([bySocket.closed(), byWs.closed()]).then(() => true);
+    const within = await Promise.race([closedBoth, new Promise<false>((r) => setTimeout(() => r(false), 10_000))]);
+    expect(within, "the revoke closes both of the credential's connections within 10 s").toBe(true);
     await until(() => lefts(watcher.got).length >= 2, "both lefts");
     await settle();
     expect(new Set(lefts(watcher.got).map((l) => l.connection))).toEqual(mine);
