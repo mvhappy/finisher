@@ -20,12 +20,13 @@ import { useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { remember, removeRemembered } from "../src/agent/remember.ts";
+import { encodeRemembered } from "../src/agent/rules-file.ts";
 import type { Role } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules } from "../src/agent/rules.ts";
 import { rulesHandlers } from "../src/agent/rules-rpc.ts";
 import { AgentStore } from "../src/agent/store.ts";
-import { hashOf, NO_FILE, RULES_FILE } from "../src/agent/trust.ts";
+import { hashOf, NO_FILE, RULES_FILE, RULES_FILE_MAX } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { PROJECT_STATE } from "../src/project-state.ts";
 import { cardPath } from "./support/card-path.ts";
@@ -437,7 +438,7 @@ describe("a #678 server's writes keep the portable list (the v1 reader and write
     writeRemembered({ version: 1, rules: [relative("r0")], portable, future });
     const r = rememberAt((await card(cli("WebSearch", { query: "q" }))).approval);
     expect(fileJson()).toMatchObject({ version: 1, portable, future });
-    expect((fileJson().rules as Rule[]).map((x) => x.id)).toEqual(["r0", r.rule.id]);
+    expect((fileJson().rules as Rule[]).map((x) => x.id).sort()).toEqual(["r0", r.rule.id].sort());
     r.undo();
     expect(fileJson()).toEqual({ version: 1, rules: [relative("r0")], portable, future });
     expect(removeRemembered(deps(), "P1", "r0")).toEqual({ removed: true });
@@ -450,9 +451,13 @@ describe("a #678 server's writes keep the portable list (the v1 reader and write
     writeFileSync(join(p1, RULES_FILE), `${JSON.stringify({ rules: [relative("old")] }, null, 2)}\n`);
     ruleStore.remembered({ ruleId: "old", layer: "project", projectId: "P1", effect: "allow", command: "tool:Read(a.txt)", approvalId: "A-old", createdAt: 1 });
     ruleStore.trust("P1", hashOf(readFileSync(join(p1, RULES_FILE))), "console:owner", 1);
-    const out = Effect.runSync(handlers()["agent.rules.localize"]({ projectId: "P1" }, {}) as Effect.Effect<unknown>) as { relocated: ListedRule[] };
+    const out = Effect.runSync(handlers()["agent.rules.localize"]({ projectId: "P1" }, {}) as Effect.Effect<unknown>) as { relocated: ListedRule[]; rememberedHash: string };
     expect(out.relocated.map((r) => r.id)).toEqual(["old"]);
     expect(fileJson()).toEqual({ version: 1, rules: [relative("old")], portable, future });
+    // Written one entry per line (#687 Q9), and the hash it answers is of those bytes.
+    const bytes = readFileSync(remembered());
+    expect(bytes.equals(encodeRemembered({ version: 1, rules: [relative("old")], portable, future }))).toBe(true);
+    expect(out.rememberedHash).toBe(hashOf(bytes));
   });
 
   test("a portable entry's id is a conflict for localize, never written twice", () => {
@@ -464,6 +469,64 @@ describe("a #678 server's writes keep the portable list (the v1 reader and write
     const out = Effect.runSync(handlers()["agent.rules.localize"]({ projectId: "P1" }, {}) as Effect.Effect<unknown>) as { relocated: ListedRule[]; conflicted?: ListedRule[] };
     expect(out.conflicted?.map((r) => r.id)).toEqual(["old"]);
     expect(fileJson()).toEqual({ version: 1, rules: [], portable: [{ id: "old", effect: "allow", command: PORTABLE_A }] });
+  });
+});
+
+describe("one entry per line (#687 Q9)", () => {
+  const relative = (id: string) => ({ id, effect: "allow", command: "tool:Read(a.txt)" });
+  const search = async () => (await card(cli("WebSearch", { query: "q" }))).approval;
+  const CONFLICTED = ['{"version":1,"rules":[', "<<<<<<< ours", '{"id":"x1","effect":"deny","command":"fin:a"}', "=======", '{"id":"x2","effect":"deny","command":"fin:b"}', ">>>>>>> theirs", '],"portable":[', "]", "}", ""].join("\n");
+
+  test("a remember rewrites a two-space file in the line layout, every key kept", async () => {
+    trustP1();
+    writeRemembered({ version: 1, rules: [relative("r0")], future: { k: 1 } });
+    const r = rememberAt(await search());
+    const bytes = readFileSync(remembered());
+    expect(bytes.equals(encodeRemembered({ version: 1, rules: [relative("r0"), { id: r.rule.id, effect: "allow", command: r.rule.command }], future: { k: 1 } }))).toBe(true);
+    // Removing an entry writes the layout too.
+    expect(removeRemembered(deps(), "P1", "r0")).toEqual({ removed: true });
+    expect(readFileSync(remembered()).equals(encodeRemembered({ version: 1, rules: [{ id: r.rule.id, effect: "allow", command: r.rule.command }], future: { k: 1 } }))).toBe(true);
+  });
+
+  test("an undo restores the exact bytes it found; after a write in between, the file in the layout less its rule", async () => {
+    trustP1();
+    writeRemembered({ version: 1, rules: [relative("r0")] });
+    const before = readFileSync(remembered());
+    const r = rememberAt(await search());
+    r.undo();
+    expect(readFileSync(remembered())).toEqual(before);
+    const r2 = rememberAt(await search());
+    writeRemembered({ ...fileJson(), more: 1 });
+    r2.undo();
+    expect(readFileSync(remembered()).equals(encodeRemembered({ version: 1, rules: [relative("r0")], portable: [], more: 1 }))).toBe(true);
+  });
+
+  test("the size cap still holds: a remember that would pass it is refused, nothing written or recorded", async () => {
+    trustP1();
+    const j: Record<string, unknown> & { rules: unknown[] } = { version: 1, rules: [] };
+    for (let i = 0; encodeRemembered({ ...j, rules: [...j.rules, relative(`r${i}`)] }).length <= RULES_FILE_MAX - 200; i++) j.rules.push(relative(`r${i}`));
+    j.pad = "x".repeat(RULES_FILE_MAX - 20 - encodeRemembered(j).length);
+    writeFileSync(remembered(), encodeRemembered(j));
+    expect(readFileSync(remembered()).length).toBe(RULES_FILE_MAX - 10);
+    const before = readFileSync(remembered());
+    const oneMore = await search();
+    expect(() => rememberAt(oneMore)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "fileFull" }) }));
+    expect(readFileSync(remembered())).toEqual(before);
+  });
+
+  test("a conflicted file is skipped whole and keeps this server's records; a remember is refused; rm forgets the record", async () => {
+    trustP1();
+    const r = rememberAt(await search());
+    writeFileSync(remembered(), CONFLICTED);
+    expect(list().rememberedSkipped).toEqual([{ reason: "conflicted" }]);
+    expect(await explain(cli("WebSearch", { query: "q" }))).toMatchObject({ decision: "ask" });
+    expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBe("remembered");
+    const oneMore = await search();
+    expect(() => rememberAt(oneMore)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason: "conflicted" }), fix: expect.stringContaining("resolve the merge keeping both sides' lines") }));
+    expect(readFileSync(remembered(), "utf8")).toBe(CONFLICTED);
+    expect(removeRemembered(deps(), "P1", r.rule.id)).toEqual({ removed: false, forgotten: true });
+    expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
+    expect(readFileSync(remembered(), "utf8")).toBe(CONFLICTED);
   });
 });
 

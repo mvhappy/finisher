@@ -50,14 +50,17 @@
 //   a bad entry is skipped and listed, a `portable` that is no list too (`{id: "portable"}`), never
 //   the whole file. Their allows lift by their portable name only (`rules.ts`), their denies apply
 //   expanded to this server's project folder (`expandPortable`). The file stays version 1.
+// - **One entry per line** (#687 Q9): servers write the file one entry per line for git's merges
+//   (`rules-file.ts` `encodeRemembered`); reading needs no layout. A file holding a git conflict
+//   marker line is skipped whole as `conflicted`, never parsed or resolved, its records kept.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { PortableCommand, type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
-import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readCached } from "./file-cache.ts";
-import { exactlyRememberable, PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
+import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readCached, readCachedBytes } from "./file-cache.ts";
+import { exactlyRememberable, hasConflictMarkers, PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 
 export { hashOf, RACY_MS };
@@ -87,8 +90,8 @@ export type ProjectRulesStatus = "none" | "trusted" | "untrusted" | "changed";
 /** Why a project's file does not apply as trusted: gone since it was trusted, unreadable, or not rules. */
 export type ProjectRulesReason = "deleted" | "unreadable" | "invalidRules";
 
-/** Why an entry of `finisher.remembered.json` (with `id`), or the whole file (without), is skipped. */
-export type RememberedSkip = "unreadable" | "notRules" | "unknownVersion" | "invalid" | "notExact";
+/** Why an entry of `finisher.remembered.json` (with `id`), or the whole file (without), is skipped; `conflicted`: it holds git conflict markers (#687 Q9). */
+export type RememberedSkip = "unreadable" | "notRules" | "unknownVersion" | "conflicted" | "invalid" | "notExact";
 
 /** `finisher.remembered.json` as read (module docs). */
 export interface RememberedRules {
@@ -215,7 +218,8 @@ function readRemembered(dir: string): Remembered {
     const code = (e as { code?: unknown }).code;
     return code === "ENOENT" || code === "ENOTDIR" ? { rules: [], skipped: [] } : fileSkipped("unreadable");
   }
-  const read = readCached(path, `remembered\0${path}`, parseRemembered);
+  // A file holding git conflict markers is skipped whole, never parsed nor resolved (#687 Q9).
+  const read = readCachedBytes(path, `remembered\0${path}`, (bytes) => (hasConflictMarkers(bytes) ? fileSkipped("conflicted") : parseRemembered(JSON.parse(bytes.toString("utf8")))));
   if ("absent" in read) return { rules: [], skipped: [] };
   if ("error" in read) return fileSkipped("unreadable");
   return read.value ?? fileSkipped("notRules");
