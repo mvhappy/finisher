@@ -442,7 +442,7 @@ fn merge_skip_conflicting() {
     let m = t.run(&["merge", "side", "--into", "main", "--skip-conflicting"]);
     assert_eq!(m["merge"]["skipped"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(m["merge"]["merged"].as_array().unwrap().len(), 1, "{m}");
-    assert_eq!(m["merge"]["records"], 1);
+    assert_eq!(m["merge"]["recordsTotal"], 1);
     assert!(m["merge"]["rev"].is_u64() && m["merge"]["mergeId"].is_string());
     assert!(m["merge"].get("committed").is_none());
     assert_eq!(t.clips(&[]), t.ids(&["c2"]));
@@ -977,7 +977,7 @@ fn cli_merge_include_and_up_to() {
     ]);
     assert_eq!(m["merge"]["merged"], json!([a]), "{m}");
     assert_eq!(m["merge"]["notIncluded"], json!([b, c]), "{m}");
-    assert_eq!(m["merge"]["records"], 1);
+    assert_eq!(m["merge"]["recordsTotal"], 1);
     assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     // --include takes one id per flag, so the positional after it stays the source;
     // --up-to bounds the source branch: b merges, c stays.

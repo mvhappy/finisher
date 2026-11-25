@@ -84,7 +84,7 @@ pub struct MergeOutput {
     pub merge: MergeSummary,
 }
 
-/// A `MergeReport` (fin-store) less its committed records: `records` counts them, `rev` is the
+/// A `MergeReport` (fin-store) less its committed records: `recordsTotal` counts them, `rev` is the
 /// last one's (`null` when none); each list cut to 20 with `<key>Total`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -93,7 +93,7 @@ pub struct MergeSummary {
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required)]
     pub rev: Option<u64>,
-    pub records: usize,
+    pub records_total: usize,
     pub merged: Vec<String>,
     #[serde(default)]
     pub merged_total: Option<usize>,

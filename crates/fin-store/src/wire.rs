@@ -342,8 +342,10 @@ pub struct ReviewPlan {
 ///   and its record; or, with `fork_group`, the branch that group makes (`branch` its name,
 ///   `fork_hash` absent: its record is written then); none for a group that cannot be made
 ///   for want of a fork (`NO_COMMON_HISTORY`);
-/// - `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;
-/// - `server`: the writer's server id (`unknown` when it cannot be told);
+/// - `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;
+///   `origin`: the first row's;
+/// - `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be
+///   told);
 /// - `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group
 ///   that makes none: it has neither records with ops nor checkpoints, and its child groups
 ///   fork where it does);
@@ -361,9 +363,11 @@ pub struct RecoverGroup {
     pub fork_seq: u64,
     pub fork_hash: Option<String>,
     pub fork_group: Option<String>,
+    #[serde(rename = "recordsTotal")]
     pub records: usize,
     pub reasons: BTreeMap<String, usize>,
     pub origin: String,
+    #[serde(rename = "serverId")]
     pub server: String,
     /// Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
     #[schemars(extend("format" = "unix-ms"))]

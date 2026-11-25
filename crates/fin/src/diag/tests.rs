@@ -198,7 +198,7 @@ fn a_parse_yields_a_name_and_flag_names_never_values() {
 
 #[test]
 fn a_merge_answer_names_its_first_record() {
-    let merged = Ok(json!({ "merge": { "mergeId": "01M6VR9YKSMQQCE4P6N0P7R1S5", "records": 1 } }));
+    let merged = Ok(json!({ "merge": { "mergeId": "01M6VR9YKSMQQCE4P6N0P7R1S5", "recordsTotal": 1 } }));
     assert_eq!(
         answer_tx_ids(&merged),
         vec!["01M6VR9YKSMQQCE4P6N0P7R1S5-1".to_string()]
