@@ -62,7 +62,7 @@ export const MediaCapabilitiesWire = wire(
   {
     codecs: list(capRow(G.CodecCapsSchema)),
     audio: list(capRow(G.AudioCodecCapsSchema)),
-    encoders: list(wire(G.EncoderCapsSchema, { exportQuality: wire(G.ExportQualitySchema, {}, { guidance: "qualityGuidance" }) })),
+    encoders: list(wire(G.EncoderCapsSchema, { exportQuality: opt(wire(G.ExportQualitySchema, {}, { guidance: "qualityGuidance" })) })),
     gpu: opt(Schema.NullOr(GpuAdapterWire)),
     requalifying: opt(Schema.String),
   },

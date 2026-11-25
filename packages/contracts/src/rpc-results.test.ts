@@ -65,4 +65,7 @@ test("under the tests' switch each is checked against its type", () => {
   const look = { stills: [], skipped: [], adapter: { adaptersSeen: 1, backend: "vulkan", deviceId: 2, deviceType: "discreteGpu", name: "G", pick: "preferredType", pinSource: "none", pinned: false, software: false, vendor: 1 }, stats: { deviceReused: false, sourcesOpened: 0, sourcesReused: 0, workerJobs: 1 } };
   expect(JSON.stringify(Schema.encodeUnknownSync(M.MediaLookSuccess)(look))).toBe(JSON.stringify(look));
   expect(() => Schema.encodeUnknownSync(M.MediaLookSuccess)({ ...look, adapter: { ...look.adapter, deviceId: undefined, device: 2 } })).toThrow();
+  // a software encoder's row has no export quality (it is optional, as the worker writes it)
+  const caps = { codecs: [], encoders: [{ backend: "svt-av1", class: "software", codec: "av1", hw: false, intraOnly: false }], workerInfo: { renderVersion: 4, sandbox: "landlock", version: "0.0.0" }, audioCodecs: [] };
+  expect(JSON.stringify(Schema.encodeUnknownSync(M.MediaCapabilitiesSuccess)(caps))).toBe(JSON.stringify(caps));
 });
