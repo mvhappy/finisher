@@ -42,7 +42,7 @@ function fakeProjects(branches: Array<{ id: string; parent: string | null }>, di
     branches: () =>
       Effect.sync(() => {
         reads++;
-        return branches.map((b) => ({ ...b, createdBy: "x" }));
+        return branches.map((b) => ({ ...b, author: "x" }));
       }),
   };
   return { projects, reads: () => reads, branches };

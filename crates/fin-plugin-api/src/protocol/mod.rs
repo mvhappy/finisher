@@ -52,7 +52,7 @@ pub use hook::{
     MAX_BLOCK_REASON_BYTES, MAX_CONTEXT_TEXT_BYTES, MAX_HOOK_TIMEOUT_S, PluginHookProject,
     PluginHookRequest, ReplyTooLarge,
 };
-pub use rights::{JobRights, PluginScope, Reach, ReachAll, RightsBranch, RightsPrincipal};
+pub use rights::{JobRights, PluginScope, Reach, RightsBranch, RightsPrincipal};
 pub use rpc::{
     CommandOutcome, PluginCommandInfo, PluginCommandList, PluginCommandRunRequest,
     PluginCommandRunResult,

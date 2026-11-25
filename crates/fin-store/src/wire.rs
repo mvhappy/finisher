@@ -204,7 +204,8 @@ pub struct SetAside {
 /// A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):
 /// `display` is the reference that names it (its name, or `<name>#<id>` for an archived
 /// branch or the second holder of a duplicate name); `head` its head seq (its fork seq until
-/// its first record).
+/// its first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent
+/// session's creator object) is the author of the record that made it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchView {
@@ -215,15 +216,18 @@ pub struct BranchView {
     pub fork_seq: u64,
     pub head: u64,
     pub state: BranchState,
+    #[serde(rename = "author")]
     pub created_by: String,
 }
 
 /// The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
 /// its `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a
-/// retry of a committed create answers with that create, `dry_run` false).
+/// retry of a committed create answers with that create, `dry_run` false). The new branch is
+/// `branchInfo` on the wire (#571: `branch` names a branch by reference).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchCreated {
+    #[serde(rename = "branchInfo")]
     pub branch: BranchView,
     pub record: CommittedTx,
     pub dry_run: bool,
@@ -314,7 +318,12 @@ pub struct ReviewHead {
     pub seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `branchGeneration` on the wire (#571: `generation` is a policy generation, a number).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "branchGeneration"
+    )]
     pub generation: Option<crate::Generation>,
 }
 
@@ -327,7 +336,10 @@ pub struct ReviewHead {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewPlan {
+    /// `sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches).
+    #[serde(rename = "sourceHead")]
     pub source: ReviewHead,
+    #[serde(rename = "targetHead")]
     pub target: ReviewHead,
     pub entries: Vec<fin_core::history::ReviewEntry>,
     pub conflicts: Vec<Conflict>,

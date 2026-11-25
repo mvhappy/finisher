@@ -298,7 +298,7 @@ describe("the load sweep (#367)", () => {
     const control = openControlStore(root, { serverId: "sid-1", checkpoint: false });
     controls.push(control);
     const n = SWEEP_MAX + 1;
-    const roots: BranchView[] = Array.from({ length: n }, (_, i) => ({ id: `br${i + 1}`, name: `agent.editor-${i + 1}`, display: `agent.editor-${i + 1}`, createdBy: `agent:editor:s${i + 1}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
+    const roots: BranchView[] = Array.from({ length: n }, (_, i) => ({ id: `br${i + 1}`, name: `agent.editor-${i + 1}`, display: `agent.editor-${i + 1}`, author: `agent:editor:s${i + 1}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
     const planned: string[] = [];
     const plan = (from: string, into: string): ReviewPlan => ({ conflicts: [], truncated: false, source: { branch: from, seq: 2 }, target: { branch: into, seq: 1 }, entries: [] }) as unknown as ReviewPlan;
     const engine: ReviewEngine = {
@@ -467,7 +467,7 @@ describe("refused roots (#367 review)", () => {
   test("a root this server swept without archiving it since its merge is planned after the others", async () => {
     const control = openControlStore(mkdtempSync(join(tmp, "fake-")), { serverId: "sid-1", checkpoint: false });
     controls.push(control);
-    const roots: BranchView[] = [1, 2, 3].map((i) => ({ id: `br${i}`, name: `agent.editor-${i}`, display: `agent.editor-${i}`, createdBy: `agent:editor:s${i}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
+    const roots: BranchView[] = [1, 2, 3].map((i) => ({ id: `br${i}`, name: `agent.editor-${i}`, display: `agent.editor-${i}`, author: `agent:editor:s${i}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
     const planned: string[] = [];
     const left = new Set(["br1"]);
     const refusing = new Set(["br3"]);

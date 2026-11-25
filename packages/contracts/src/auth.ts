@@ -6,6 +6,7 @@ import { EnvStateSchema, type ProtocolRange, ProtocolRangeSchema, RouteSchema } 
 import { HookEvent, HookLayer } from "./hooks.ts";
 import { SubjectIdSchema } from "./principal-is.ts";
 import { HUMAN_ONLY, SCOPES, type Scope, ScopeSchema } from "./scope-names.ts";
+import { wildcardList } from "./wire-shapes.ts";
 
 export const PrincipalKind = Schema.Literals(["anonymous", "local", "console", "device", "agent", "mcp", "plugin"]);
 export type PrincipalKind = typeof PrincipalKind.Type;
@@ -17,8 +18,9 @@ const PrincipalFields = Schema.Struct({
   kind: PrincipalKind,
   id: Schema.String,
   scopes: Schema.Array(ScopeSchema),
-  projects: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
-  branches: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
+  /** `"*"` (every one) or a list of ids; on the wire always a list, `["*"]` for every one (#571). */
+  projects: wildcardList("*"),
+  branches: wildcardList("*"),
   human: Schema.Boolean,
   /**
    * The person this principal is (arch D53): set on person principals only (`local`, `console`,

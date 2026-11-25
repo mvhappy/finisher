@@ -387,7 +387,7 @@ describe("asset.hash through the chain (B2, N1)", () => {
       isOpen: () => true,
       dirOf: () => "/p",
       resolveBranch,
-      branches: () => Effect.succeed([{ id: "main", createdBy: "user" }, { id: mine, createdBy: `agent:${AGENT}` }]),
+      branches: () => Effect.succeed([{ id: "main", author: "user" }, { id: mine, author: `agent:${AGENT}` }]),
     };
     // A `draft` session's scopes: no `jobs.control`, so the server's own job is not one it may
     // wait for with `jobs.wait`; the call waits for it instead.

@@ -2655,9 +2655,9 @@
     },
     "BranchCreated": {
       "additionalProperties": false,
-      "description": "The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and\nits `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a\nretry of a committed create answers with that create, `dry_run` false).",
+      "description": "The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and\nits `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a\nretry of a committed create answers with that create, `dry_run` false). The new branch is\n`branchInfo` on the wire (#571: `branch` names a branch by reference).",
       "properties": {
-        "branch": {
+        "branchInfo": {
           "$ref": "#/$defs/BranchView"
         },
         "dryRun": {
@@ -2668,7 +2668,7 @@
         }
       },
       "required": [
-        "branch",
+        "branchInfo",
         "record",
         "dryRun"
       ],
@@ -2744,9 +2744,9 @@
     },
     "BranchView": {
       "additionalProperties": false,
-      "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+      "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
       "properties": {
-        "createdBy": {
+        "author": {
           "type": "string"
         },
         "display": {
@@ -2785,7 +2785,7 @@
         "forkSeq",
         "head",
         "state",
-        "createdBy"
+        "author"
       ],
       "type": "object"
     },
@@ -4147,13 +4147,14 @@
           },
           "type": "array"
         },
-        "deleted": {
+        "deletedTotal": {
+          "description": "Segment files deleted, a count (`deletedTotal` on the wire, #571).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "finished": {
-          "description": "Manifests finished (phase 2) and the segment files deleted.",
+          "description": "Manifests finished (phase 2).",
           "items": {
             "type": "string"
           },
@@ -4177,8 +4178,8 @@
           "minimum": 0,
           "type": "integer"
         },
-        "skipped": {
-          "description": "Why nothing ran (not holding the lease, read-only).",
+        "skipReason": {
+          "description": "Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:\n`skipped` is a list everywhere else).",
           "type": [
             "string",
             "null"
@@ -4207,7 +4208,7 @@
         "packsWritten",
         "replaced",
         "finished",
-        "deleted",
+        "deletedTotal",
         "waiting",
         "abandoned"
       ],
@@ -11977,13 +11978,13 @@
       "additionalProperties": false,
       "description": "A plugin job's rights: invoker ∩ grants (Decision 8), with the authority they run under\n(class + `rights_hash` + `generation`, spec §3.3 and Decision 28).",
       "properties": {
-        "branch": {
+        "branchReach": {
           "allOf": [
             {
               "$ref": "#/$defs/RightsBranch"
             }
           ],
-          "description": "Set for an agent session: its branch subtree."
+          "description": "Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`\nnames a branch by reference)."
         },
         "class": {
           "description": "The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,\n`system`, or `<kind>:<id>` for any other invoker.",
@@ -21813,25 +21814,11 @@
       ]
     },
     "Reach": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/ReachAll"
-        },
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      ],
-      "description": "Which projects or libraries a job reaches: `\"all\"` or a list of ids."
-    },
-    "ReachAll": {
-      "description": "`\"all\"`: every project (or library) of this server.",
-      "enum": [
-        "all"
-      ],
-      "type": "string"
+      "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     },
     "ReadOnly": {
       "properties": {
@@ -21917,8 +21904,8 @@
           "minimum": 0,
           "type": "integer"
         },
-        "records": {
-          "description": "Records in the new database.",
+        "recordsTotal": {
+          "description": "Records in the new database (`recordsTotal` on the wire, #571).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -21967,7 +21954,7 @@
       },
       "required": [
         "reason",
-        "records",
+        "recordsTotal",
         "salvaged",
         "missingFromFolder",
         "rebuiltThrough",
@@ -23124,8 +23111,13 @@
         "branch": {
           "type": "string"
         },
-        "generation": {
-          "$ref": "#/$defs/Generation"
+        "branchGeneration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Generation"
+            }
+          ],
+          "description": "`branchGeneration` on the wire (#571: `generation` is a policy generation, a number)."
         },
         "hash": {
           "type": "string"
@@ -23170,10 +23162,15 @@
           },
           "type": "array"
         },
-        "source": {
-          "$ref": "#/$defs/ReviewHead"
+        "sourceHead": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ReviewHead"
+            }
+          ],
+          "description": "`sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches)."
         },
-        "target": {
+        "targetHead": {
           "$ref": "#/$defs/ReviewHead"
         },
         "truncated": {
@@ -23181,8 +23178,8 @@
         }
       },
       "required": [
-        "source",
-        "target",
+        "sourceHead",
+        "targetHead",
         "entries",
         "conflicts",
         "truncated"

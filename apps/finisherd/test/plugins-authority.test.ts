@@ -174,7 +174,7 @@ describe("authority keys", () => {
     const reordered = rightsFor({ invoker: { kind: "mcp", id: "m", scopes: ["library.read", "project.read"], projects: ["p1", "p2"] }, grants: [{ perm: "project:read" }, { perm: "media:read" }], class: "mcp:m" });
     expect(reordered.rightsHash).toBe(base.rightsHash);
     expect(rightsHash({ ...base, principal: { kind: "mcp", id: "other" } } as never)).toBe(base.rightsHash);
-    for (const changed of [{ class: "mcp:n" }, { scopes: ["project.read"] }, { projects: ["p1"] }, { libraries: [] }, { branch: { root: "b", subtree: true } }, { branch: { root: "b", subtree: false } }, { grants: [{ perm: "project:read" }] }]) {
+    for (const changed of [{ class: "mcp:n" }, { scopes: ["project.read"] }, { projects: ["p1"] }, { libraries: [] }, { branchReach: { root: "b", subtree: true } }, { branchReach: { root: "b", subtree: false } }, { grants: [{ perm: "project:read" }] }]) {
       expect(rightsHash({ ...base, ...changed } as never), JSON.stringify(changed)).not.toBe(base.rightsHash);
     }
     expect(classSlug("agent:01ABC")).toBe("agent-01ABC");

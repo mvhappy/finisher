@@ -31,7 +31,7 @@ const projects: ChainProjects = {
     const id = BRANCHES[ref];
     return id === undefined ? Effect.fail({ code: "BRANCH_NOT_FOUND", message: ref, details: {} } as unknown as FinError) : Effect.succeed(id);
   },
-  branches: () => Effect.succeed([{ id: "main", createdBy: "user" }]),
+  branches: () => Effect.succeed([{ id: "main", author: "user" }]),
 };
 
 let dir: string;

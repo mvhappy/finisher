@@ -125,7 +125,7 @@ async function request(c: NdjsonClient, projectId: string, source: string, more:
 }
 
 const viewOf = async (local: NdjsonClient, itemId: string) => ok<ReviewView & { plan: ReviewPlan }>(await local.call("review.get", { itemId }));
-const statuses = (plan: ReviewPlan) => Object.fromEntries(plan.entries.filter((e) => e.branch === plan.source.branch).map((e) => [e.txId, e.status]));
+const statuses = (plan: ReviewPlan) => Object.fromEntries(plan.entries.filter((e) => e.branch === plan.sourceHead.branch).map((e) => [e.txId, e.status]));
 const branchOf = async (c: NdjsonClient, projectId: string, branch: string) => ok<{ branches: BranchView[] }>(await c.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === branch)!;
 
 describe("per-author items of a shared root", () => {
@@ -222,7 +222,7 @@ describe("archive with a writer live (arch D42)", () => {
     expect(r.archived).toBe(false);
     expect((await branchOf(b.local, b.projectId, root)).state).not.toBe("archived");
     // Not a person's branch (which is never archived): only the live co-writer keeps it.
-    expect((await branchOf(b.local, b.projectId, root)).createdBy).toMatch(/^(agent|mcp):/);
+    expect((await branchOf(b.local, b.projectId, root)).author).toMatch(/^(agent|mcp):/);
   });
 });
 

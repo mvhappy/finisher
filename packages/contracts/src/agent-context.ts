@@ -39,7 +39,8 @@ export type ContextBudget = typeof ContextBudget.Type;
  * Each list is the newest first and at most `CONTEXT_NEWEST` long; `<list>Total` says how many
  * there are (#571: a count beside its list, never a count and a list under one key). `branch`
  * and `session` are references, as everywhere: the branch's (`display`) with its `head`, the
- * session's id with its `mode`, `role`, `harness`, `model` and `parent`.
+ * session's id with its `mode`, `role`, `harness`, `model` and `parent`. On the wire the
+ * budget's lines are `budgets` (#571: a session's `budget` is its spec, an object).
  */
 export const AgentContextSuccess = Schema.Struct({
   project: Schema.optionalKey(Schema.Struct({ id: Schema.String, name: Schema.String })),
@@ -65,5 +66,5 @@ export const AgentContextSuccess = Schema.Struct({
   /** The session's recorded tries (branch references). */
   tries: Schema.optionalKey(Schema.Array(Schema.String)),
   triesTotal: Schema.optionalKey(Count),
-});
+}).pipe(Schema.encodeKeys({ budget: "budgets" }));
 export type AgentContextSuccess = typeof AgentContextSuccess.Type;

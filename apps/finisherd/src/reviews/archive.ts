@@ -99,9 +99,9 @@ export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch
     if (!sameItem()) return false;
     const rootNow = Effect.map(w.engine.branches(projectId), (bs) => bs.find((b) => b.id === branch));
     const root = yield* rootNow;
-    if (root === undefined || root.state === "archived" || !CREDENTIAL_AUTHOR.test(root.createdBy)) return false;
+    if (root === undefined || root.state === "archived" || !CREDENTIAL_AUTHOR.test(root.author)) return false;
     const plan = yield* w.planner.now(projectId, branch, target);
-    if (!nothingLeft(plan) || root.head !== plan.source.seq) return false;
+    if (!nothingLeft(plan) || root.head !== plan.sourceHead.seq) return false;
     // Read after the end was applied: the ending session is not counted.
     if (w.liveWriters(projectId, branch).length > 0) return false;
     // The newest merged item when the mark was taken (`ready`): the one the write archives after.
@@ -110,7 +110,7 @@ export function archiveWhenFinished(w: ReviewWorkflow, projectId: string, branch
       const deny = w.store.policy(projectId).protected;
       const guard: WriteGuard = { allowBranches: [branch], ...(deny.length === 0 ? {} : { denyBranches: [...deny] }) };
       const meta: CallMeta = { actor: { kind: "system", ...(how.session === undefined ? {} : { session: how.session }) }, guard };
-      const payload = { projectId, txId: how.txId, author: SYSTEM, branch, archived: true, expectHead: plan.source.seq };
+      const payload = { projectId, txId: how.txId, author: SYSTEM, branch, archived: true, expectHead: plan.sourceHead.seq };
       return Effect.matchEffect(w.engine.write(projectId, "branchSet", payload, meta), {
         onSuccess: () =>
           Effect.sync(() => {

@@ -97,7 +97,7 @@ const decide = (f: Fixture, item: ReviewItem, decision: "accept" | "reject") =>
   f.reviews.workflow.decide(person, { itemId: item.id, expect: current(f, item).snapshot!, decisions: ["s1", "s2"].map((txId) => ({ txId, decision })) });
 const merge = (f: Fixture, item: ReviewItem, idemKey: string) => mergeReview(f.reviews.workflow, person, { itemId: item.id, expect: current(f, item).snapshot!, idemKey });
 /** The source's generation now, as a fresh review plan reports it. */
-const generation = async (f: Fixture) => (JSON.parse(await f.e.reviewPlan(JSON.stringify({ from: f.side, into: "main" }))) as ReviewPlan).source.generation;
+const generation = async (f: Fixture) => (JSON.parse(await f.e.reviewPlan(JSON.stringify({ from: f.side, into: "main" }))) as ReviewPlan).sourceHead.branchGeneration;
 const dropsOnMain = async (f: Fixture) => (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "drop").length;
 
 const rewound = (item: ReviewItem) => ({

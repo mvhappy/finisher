@@ -63,17 +63,26 @@ export function systemInvoker(id: string): Invoker {
   return { kind: "system", id, scopes: SCOPES.filter((s) => !HUMAN_ONLY.has(s)), projects: "*" };
 }
 
-const toReach = (r: "*" | ReadonlyArray<string>): Reach => (r === "*" ? "all" : [...r]);
+/** Every project (or library) of this server: `["*"]`, a reach is always a list (#571). */
+export const EVERY: Reach = ["*"];
+const isEvery = (r: Reach): boolean => r.length === 1 && r[0] === "*";
 
-const intersect = (a: Reach, b: Reach): Reach => (a === "all" ? (b === "all" ? "all" : [...b]) : b === "all" ? [...a] : a.filter((x) => b.includes(x)));
+const toReach = (r: "*" | ReadonlyArray<string>): Reach => (r === "*" ? [...EVERY] : [...r]);
+
+const intersect = (a: Reach, b: Reach): Reach => (isEvery(a) ? [...b] : isEvery(b) ? [...a] : a.filter((x) => b.includes(x)));
 
 /** Whether `reach` includes `id`. */
 export function reaches(reach: Reach, id: string): boolean {
-  return reach === "all" || reach.includes(id);
+  return isEvery(reach) || reach.includes(id);
+}
+
+/** Whether `reach` is every project (or library) of this server. */
+export function reachesEvery(reach: Reach): boolean {
+  return isEvery(reach);
 }
 
 /** The rights an authority key hashes (spec §3.3): everything plugin-relevant but the principal. */
-export type HashedRights = Pick<JobRights, "class" | "scopes" | "projects" | "branch" | "libraries" | "grants">;
+export type HashedRights = Pick<JobRights, "class" | "scopes" | "projects" | "branchReach" | "libraries" | "grants">;
 
 /**
  * Canonical JSON of `v`: object keys sorted, `undefined` members left out; with `sortLists`,
@@ -108,7 +117,7 @@ export function rightsHash(r: HashedRights): string {
     class: r.class,
     scopes: r.scopes,
     projects: r.projects,
-    branch: r.branch ?? null,
+    branch: r.branchReach ?? null,
     libraries: r.libraries,
     grants: r.grants.map((g) => canonical(g, true)).sort(),
   };
@@ -154,12 +163,12 @@ export function rightsFor(input: RightsInput): JobRights {
   // reads are bounded by its session's subtree, and without one there is nothing to bound them.
   const sessionless = isAgentSession(input.invoker) && reach === undefined;
   // v1 library reach (`library/reach.ts`): `library.read` reaches every library of this server.
-  const libraries: Reach = scopes.includes("library.read") && !sessionless ? "all" : [];
+  const libraries: Reach = scopes.includes("library.read") && !sessionless ? [...EVERY] : [];
   const hashed: HashedRights = {
     class: input.class,
     scopes,
     projects: sessionless ? [] : toReach(input.invoker.projects),
-    ...(reach === undefined ? {} : { branch: readOnly ? { root: reach.root, subtree: false } : { root: reach, subtree: true } }),
+    ...(reach === undefined ? {} : { branchReach: readOnly ? { root: reach.root, subtree: false } : { root: reach, subtree: true } }),
     libraries,
     grants: input.grants.map((g) => structuredClone(g)),
   };
@@ -184,7 +193,7 @@ export function narrowRights(rights: JobRights, live: Invoker | undefined): JobR
     );
   }
   // `subtree: false` is only ever a plan session's read-only base (`rightsFor`).
-  const b = rights.branch ?? undefined;
+  const b = rights.branchReach ?? undefined;
   const now = rightsFor({ invoker: live, grants: rights.grants, class: rights.class, sessionRoot: b === undefined ? undefined : b.subtree ? b.root : { root: b.root, readOnly: true } });
   const scopes = rights.scopes.filter((s) => now.scopes.includes(s));
   return {

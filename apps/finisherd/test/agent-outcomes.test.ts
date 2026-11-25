@@ -201,7 +201,7 @@ describe("outcomes on a server", () => {
       isOpen: () => true,
       dirOf: () => undefined,
       resolveBranch: (_: string, r: string) => Effect.succeed(r),
-      branches: () => Effect.succeed([{ id: "main", parent: null, createdBy: "x" }, { id: root, parent: "main", createdBy: "x" }]),
+      branches: () => Effect.succeed([{ id: "main", parent: null, author: "x" }, { id: root, parent: "main", author: "x" }]),
     };
     const run = (tag: string, payload: unknown, res: unknown, p: Principal = LOCAL) => Effect.runPromise(tracker.observeHistory(tag, payload, res, p, projects));
     await run("history.merge", { projectId }, result);

@@ -8,9 +8,10 @@
 // A path the RPCs take below a library is relative to its root and uses `/`: no `..`, no
 // leading `/` or drive, or `INVALID_PATH`. Absolute paths are the root's own business
 // (`library.add`) and `asset.probe`'s.
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { ChallengeField } from "./auth.ts";
-import { JobViewSchema, ProgressSchema } from "./jobs.ts";
+import { JobStateSchema, JobViewSchema, ProgressSchema } from "./jobs.ts";
+import { wildcardList } from "./wire-shapes.ts";
 
 export const LIBRARY_STORAGES = ["local", "network", "sync"] as const;
 export const LibraryStorageSchema = Schema.Literals(LIBRARY_STORAGES);
@@ -29,22 +30,41 @@ export type DirStateName = typeof DirStateSchema.Type;
 export type FileStateName = typeof FileStateSchema.Type;
 
 const PollSchema = Schema.Union([Schema.Literal("demand"), Schema.Number]);
+/**
+ * A library's poll on the wire (#571: one type per key): `{kind: "demand"}` (Decision 28's
+ * cadence) or `{kind: "interval", seconds}`; in memory `"demand"` or the seconds.
+ */
+const PollWire = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("demand") }),
+  Schema.Struct({ kind: Schema.Literal("interval"), seconds: Schema.Number }),
+]).pipe(
+  Schema.decodeTo(
+    PollSchema,
+    SchemaTransformation.transform({
+      decode: (w): "demand" | number => (w.kind === "demand" ? "demand" : w.seconds),
+      encode: (p: "demand" | number) => (p === "demand" ? ({ kind: "demand" } as const) : ({ kind: "interval", seconds: p } as const)),
+    }),
+  ),
+);
 const FullSchema = Schema.Literals(["daily", "weekly", "manual"]);
 /** `fullScan`: the full scan's schedule (`scan.full` in `library.add|set`). */
 export const ScanSettingsSchema = Schema.Struct({
-  /** `demand`: Decision 28's cadence; a number: a fixed interval in seconds. */
-  poll: PollSchema,
+  /** `demand`: Decision 28's cadence; a number: a fixed interval in seconds (`PollWire` on the wire). */
+  poll: PollWire,
   fullScan: FullSchema,
 });
 /** `library.add|set`: either half may be left out. */
 const ScanPatchSchema = Schema.Struct({ poll: Schema.optional(PollSchema), full: Schema.optional(FullSchema) });
 
 const KindsSchema = Schema.Union([Schema.Literal("all"), Schema.Array(Schema.String)]);
+/** The kinds a library probes, on the wire a list (`["*"]`: every kind, #571). */
+const KindsWire = wildcardList("all");
 
 /**
  * What a library shows: its settings, its state and counts, its warnings (`ROOT_UNMOUNTED
  * {dir}`, `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, …). `counts`:
- * files per state. `root` and `aliases` are paths on this server and its other machines.
+ * files per state. `root` and `aliases` are paths on this server and its other machines; on
+ * the wire `root` is `rootPath` (#571: `root` is an asset location's root object).
  */
 export const LibraryViewSchema = Schema.Struct({
   id: Schema.String,
@@ -57,7 +77,7 @@ export const LibraryViewSchema = Schema.Struct({
   offlineReason: Schema.optionalKey(Schema.String),
   include: Schema.optionalKey(Schema.Array(Schema.String)),
   exclude: Schema.Array(Schema.String),
-  kinds: KindsSchema,
+  kinds: KindsWire,
   scan: ScanSettingsSchema,
   hydrate: Schema.Boolean,
   bandwidthMiBs: Schema.optionalKey(Schema.Number),
@@ -80,7 +100,7 @@ export const LibraryViewSchema = Schema.Struct({
     }),
   ),
   createdAt: Schema.Number,
-});
+}).pipe(Schema.encodeKeys({ root: "rootPath" }));
 export type LibraryViewResult = typeof LibraryViewSchema.Type;
 
 /** A library by id or name (a name is matched case-insensitively). */
@@ -242,8 +262,9 @@ export const LibraryFilesPayload = Schema.Struct({
   cursor: Schema.optional(Schema.String),
   limit: Schema.optional(Schema.Number),
 });
+/** `folder`: the directory listed (#571: `dir` names a path everywhere else). */
 export const LibraryFilesSuccess = Schema.Struct({
-  dir: LibraryDirSchema,
+  folder: LibraryDirSchema,
   dirs: Schema.Array(LibraryDirSchema),
   files: Schema.Array(LibraryFileSchema),
   next: Schema.optionalKey(Schema.String),
@@ -281,6 +302,7 @@ export const LibrarySearchPayload = Schema.Struct({
   limit: Schema.optional(Schema.Number),
 });
 export type LibrarySearchRequest = typeof LibrarySearchPayload.Type;
+/** A hit; on the wire its library is `libraryId` (#571: `library` is a library's view). */
 export const SearchHitSchema = Schema.Struct({
   library: Schema.String,
   fileId: Schema.Number,
@@ -296,7 +318,7 @@ export const SearchHitSchema = Schema.Struct({
   collision: Schema.Boolean,
   score: Schema.Number,
   offline: Schema.Boolean,
-});
+}).pipe(Schema.encodeKeys({ library: "libraryId" }));
 export const LibrarySearchSuccess = Schema.Struct({
   hits: Schema.Array(SearchHitSchema),
   next: Schema.optionalKey(Schema.String),
@@ -349,7 +371,8 @@ export const LibraryScanPayload = Schema.Struct({
   full: Schema.optional(Schema.Boolean),
   dirs: Schema.optional(Schema.Array(Schema.String)),
 });
-export const LibraryScanSuccess = Schema.Struct({ job: JobViewSchema });
+/** The scan's job by its id, as every answer names a job (#571 item 4), and its state; `jobs.get` has its view. */
+export const LibraryScanSuccess = Schema.Struct({ job: Schema.String, state: JobStateSchema });
 
 /** `library.watch` (stream, `library.read`): `ids` (ids or names) defaults to every library the caller reads. */
 export const LibraryWatchPayload = Schema.Struct({ ids: Schema.optional(Schema.Array(LibraryRef)) });

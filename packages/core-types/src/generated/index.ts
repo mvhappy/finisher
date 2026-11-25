@@ -2741,19 +2741,12 @@ export type JobHostKillReason =
  */
 export type JobHostQos = "normal" | "utility" | "background";
 /**
- * Which projects or libraries a job reaches: `"all"` or a list of ids.
+ * Which projects or libraries a job reaches: a list of ids, `["*"]` for every one.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Reach".
  */
-export type Reach = ReachAll | string[];
-/**
- * `"all"`: every project (or library) of this server.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ReachAll".
- */
-export type ReachAll = "all";
+export type Reach = string[];
 /**
  * A sub-project 5 scope a plugin job may hold, each from one permission (spec §3.7):
  * `project:read` → `project.read`; `project:write` → `project.write` (only the `tx.commit` of
@@ -6669,13 +6662,14 @@ export interface BoundFile {
 /**
  * The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
  * its `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a
- * retry of a committed create answers with that create, `dry_run` false).
+ * retry of a committed create answers with that create, `dry_run` false). The new branch is
+ * `branchInfo` on the wire (#571: `branch` names a branch by reference).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchCreated".
  */
 export interface BranchCreated {
-  branch: BranchView;
+  branchInfo: BranchView;
   dryRun: boolean;
   record: CommittedTx;
 }
@@ -6683,13 +6677,14 @@ export interface BranchCreated {
  * A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):
  * `display` is the reference that names it (its name, or `<name>#<id>` for an archived
  * branch or the second holder of a duplicate name); `head` its head seq (its fork seq until
- * its first record).
+ * its first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent
+ * session's creator object) is the author of the record that made it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchView".
  */
 export interface BranchView {
-  createdBy: string;
+  author: string;
   display: string;
   forkSeq: number;
   head: number;
@@ -7378,9 +7373,12 @@ export interface CompactReport {
    * `(manifest, why)`: abandoned this run.
    */
   abandoned: [string, string][];
-  deleted: number;
   /**
-   * Manifests finished (phase 2) and the segment files deleted.
+   * Segment files deleted, a count (`deletedTotal` on the wire, #571).
+   */
+  deletedTotal: number;
+  /**
+   * Manifests finished (phase 2).
    */
   finished: string[];
   /**
@@ -7393,9 +7391,10 @@ export interface CompactReport {
    */
   replaced: number;
   /**
-   * Why nothing ran (not holding the lease, read-only).
+   * Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:
+   * `skipped` is a list everywhere else).
    */
-  skipped?: string | null;
+  skipReason?: string | null;
   /**
    * `(manifest or branch, why)`: steps that wait and are retried.
    */
@@ -10227,9 +10226,10 @@ export interface JobMemoryRule {
  */
 export interface JobRights {
   /**
-   * Set for an agent session: its branch subtree.
+   * Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`
+   * names a branch by reference).
    */
-  branch?: RightsBranch;
+  branchReach?: RightsBranch;
   /**
    * The principal class of the process key (spec §3.3): `person`, `agent:<root session>`,
    * `system`, or `<kind>:<id>` for any other invoker.
@@ -13056,9 +13056,9 @@ export interface RebuildReport {
    */
   rebuiltThrough: number;
   /**
-   * Records in the new database.
+   * Records in the new database (`recordsTotal` on the wire, #571).
    */
-  records: number;
+  recordsTotal: number;
   /**
    * Everything in the old databases could be read.
    */
@@ -13477,7 +13477,10 @@ export interface ReviewEntry {
  */
 export interface ReviewHead {
   branch: string;
-  generation?: Generation;
+  /**
+   * `branchGeneration` on the wire (#571: `generation` is a policy generation, a number).
+   */
+  branchGeneration?: Generation;
   hash?: string;
   seq: number;
 }
@@ -13495,8 +13498,11 @@ export interface ReviewHead {
 export interface ReviewPlan {
   conflicts: Conflict[];
   entries: ReviewEntry[];
-  source: ReviewHead;
-  target: ReviewHead;
+  /**
+   * `sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches).
+   */
+  sourceHead: ReviewHead;
+  targetHead: ReviewHead;
   truncated: boolean;
 }
 /**

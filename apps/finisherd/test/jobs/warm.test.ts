@@ -32,7 +32,7 @@ afterAll(() => {
 });
 
 /** A plugin family's job names its plugin and carries rights for its owner (sp8b Task 6). */
-const PLUGIN_JOB = { via: { plugin: "@test/plugin@1.0.0" }, rights: { principal: OWNER, class: "person", scopes: [], projects: "all", libraries: [], grants: [], rightsHash: "0".repeat(32), generation: 0 } } as const;
+const PLUGIN_JOB = { via: { plugin: "@test/plugin@1.0.0" }, rights: { principal: OWNER, class: "person", scopes: [], projects: ["*"], libraries: [], grants: [], rightsHash: "0".repeat(32), generation: 0 } } as const;
 
 afterEach(closeTestEngines);
 

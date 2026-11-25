@@ -33,7 +33,7 @@ export interface ChainProjects {
   /** Every branch with its author (`createdBy`) and parent (none for `main`), archived ones too. */
   branches(
     projectId: string,
-  ): Effect.Effect<ReadonlyArray<{ readonly id: string; readonly createdBy: string; readonly parent?: string | null | undefined }>, FinError>;
+  ): Effect.Effect<ReadonlyArray<{ readonly id: string; readonly author: string; readonly parent?: string | null | undefined }>, FinError>;
   /**
    * 5D Decision 47: the one live catalogued row at an absolute path under a library's own root
    * (never an alias); several rows `PATH_AMBIGUOUS`. A principal with roots reaches a path

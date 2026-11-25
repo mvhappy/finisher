@@ -45,7 +45,7 @@ const projects: ChainProjects = {
   isOpen: () => true,
   dirOf: () => undefined,
   resolveBranch: (_, ref) => Effect.succeed(ref),
-  branches: () => Effect.succeed(BRANCHES.map((b) => ({ ...b, createdBy: "x" }))),
+  branches: () => Effect.succeed(BRANCHES.map((b) => ({ ...b, author: "x" }))),
 };
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: P_OWN, role: "editor", rootBranch: "br1" } as unknown as Session;
@@ -86,13 +86,13 @@ describe("rights", () => {
     // `net` is the plugin's own permission: no invoker scope maps to it.
     expect(requirePermission(rightsOf(MCP, [NET]), "net")).toBeUndefined();
     // Library reach follows `library.read` ∩ `media:read`.
-    expect(rightsOf(MCP, ALL_GRANTS).libraries).toBe("all");
+    expect(rightsOf(MCP, ALL_GRANTS).libraries).toEqual(["*"]);
     expect(rightsOf(MCP, [{ perm: "project:read" }]).libraries).toEqual([]);
     expect(rightsOf(AGENT, ALL_GRANTS, "br1").libraries).toEqual([]);
     // Shape: the invoker, its project reach, an agent's subtree, the grants as approved.
-    expect(rightsOf(AGENT, ALL_GRANTS, "br1")).toMatchObject({ principal: { kind: "agent", id: SESSION.id }, projects: [P_OWN], branch: { root: "br1", subtree: true }, grants: ALL_GRANTS });
-    expect(rightsOf(LOCAL, ALL_GRANTS)).toMatchObject({ projects: "all" });
-    expect(rightsOf(LOCAL, ALL_GRANTS).branch).toBeUndefined();
+    expect(rightsOf(AGENT, ALL_GRANTS, "br1")).toMatchObject({ principal: { kind: "agent", id: SESSION.id }, projects: [P_OWN], branchReach: { root: "br1", subtree: true }, grants: ALL_GRANTS });
+    expect(rightsOf(LOCAL, ALL_GRANTS)).toMatchObject({ projects: ["*"] });
+    expect(rightsOf(LOCAL, ALL_GRANTS).branchReach).toBeUndefined();
   });
 
   test("no_human_only_scope_ever: whatever the grants and the invoker, only the four mapped scopes", () => {
@@ -187,7 +187,7 @@ describe("reach", () => {
     expect(sessionless).toMatchObject({ projects: [], libraries: [] });
     expect(await code(authorizeMethod(sessionless, "project.view", { project: P_OWN, branch: "br1" }, deps()))).toBe("PROJECT_NOT_FOUND");
     // Rights that lost their branch (not admitted at submit) still fail closed.
-    const { branch: _b, ...stripped } = rightsOf(AGENT, ALL_GRANTS, "br1");
+    const { branchReach: _b, ...stripped } = rightsOf(AGENT, ALL_GRANTS, "br1");
     expect(await code(authorizeMethod(stripped, "project.view", { project: P_OWN, branch: "main" }, deps()))).toBe("BRANCH_NOT_ALLOWED");
     // `project.snapshot` and `project.view` with no branch: refused for an agent (no default chosen later), fine for others.
     for (const m of ["project.snapshot", "project.view"] as const) {
@@ -197,7 +197,7 @@ describe("reach", () => {
     // Non-branch methods with the job's project only: no branch needed.
     expect(await code(authorizeMethod(rightsOf(AGENT, ALL_GRANTS, "br1"), "log", { project: P_OWN }, deps()))).toBeUndefined();
     // `subtree: false` is the root alone.
-    const rootOnly = { ...rightsOf(AGENT, ALL_GRANTS, "br1"), branch: { root: "br1", subtree: false } };
+    const rootOnly = { ...rightsOf(AGENT, ALL_GRANTS, "br1"), branchReach: { root: "br1", subtree: false } };
     expect(await code(authorizeMethod(rootOnly, "project.view", { project: P_OWN, branch: "br1" }, deps()))).toBeUndefined();
     expect(await code(authorizeMethod(rootOnly, "project.view", { project: P_OWN, branch: "br2" }, deps()))).toBe("BRANCH_NOT_ALLOWED");
   });
@@ -214,7 +214,7 @@ describe("reach", () => {
     // The session ended (no longer known): nothing.
     expect(await code(read("br1", []))).toBe("BRANCH_NOT_ALLOWED");
     // Rights naming another root than the session's (a stale snapshot) reach nothing.
-    const stale = { ...rights, branch: { root: "br2", subtree: true } };
+    const stale = { ...rights, branchReach: { root: "br2", subtree: true } };
     expect(await code((authorizeMethod(stale, "project.view", { project: P_OWN, branch: "br2" }, deps())))).toBe("BRANCH_NOT_ALLOWED");
     // The answer names the branch, as the chain's own `BRANCH_NOT_ALLOWED` does.
     expect((await failure(read("br3"))).details).toMatchObject({ branch: "br3" });
@@ -222,14 +222,14 @@ describe("reach", () => {
 
   test("a refused host read says read, never write (#603): every BRANCH_NOT_ALLOWED path of a plugin's branch read", async () => {
     const agent = rightsOf(AGENT, ALL_GRANTS, "br1");
-    const { branch: _b, ...stripped } = agent;
+    const { branchReach: _b, ...stripped } = agent;
     const refusals = [
       authorizeMethod(agent, "project.view", { project: P_OWN }, deps()),
       authorizeMethod(stripped, "project.snapshot", { project: P_OWN, branch: "main" }, deps()),
-      authorizeMethod({ ...agent, branch: { root: "br1", subtree: false } }, "project.view", { project: P_OWN, branch: "br2" }, deps()),
+      authorizeMethod({ ...agent, branchReach: { root: "br1", subtree: false } }, "project.view", { project: P_OWN, branch: "br2" }, deps()),
       authorizeMethod(agent, "project.view", { project: P_OWN, branch: "br3" }, deps()),
       authorizeMethod(agent, "project.view", { project: P_OWN, branch: "kid" }, deps([SESSION, CHILD])),
-      authorizeMethod({ ...agent, branch: { root: "br2", subtree: true } }, "project.view", { project: P_OWN, branch: "br2" }, deps()),
+      authorizeMethod({ ...agent, branchReach: { root: "br2", subtree: true } }, "project.view", { project: P_OWN, branch: "br2" }, deps()),
       authorizeMethod(agent, "project.view", { project: P_OWN, branch: "br1" }, deps([])),
     ];
     for (const [i, r] of refusals.entries()) {
@@ -248,19 +248,19 @@ describe("plan sessions (#21)", () => {
     expect(sessionReach(PLAN)).toEqual({ root: "main", readOnly: true });
     // A plan session's credential has no project.write; the reach drops it even when the invoker had it.
     const r = rightsOf(PLANNER, ALL_GRANTS, sessionReach(PLAN));
-    expect(r).toMatchObject({ projects: [P_OWN], branch: { root: "main", subtree: false }, libraries: "all" });
+    expect(r).toMatchObject({ projects: [P_OWN], branchReach: { root: "main", subtree: false }, libraries: ["*"] });
     expect(r.scopes).toEqual(["project.read", "library.read", "jobs.submit"]);
     expect(requirePermission(r, "project:write")).toMatchObject({ code: "PLUGIN_PERMISSION_DENIED" });
     // Narrowed by the live invoker it stays read-only.
     const n = narrowRights(r, PLANNER) as JobRights;
     expect(n.scopes).not.toContain("project.write");
-    expect(n.branch).toEqual({ root: "main", subtree: false });
+    expect(n.branchReach).toEqual({ root: "main", subtree: false });
     // Reads: the base branch only, not a branch beneath it nor another.
     const read = (branch: string, rights = r) => authorizeMethod(rights, "project.view", { project: P_OWN, branch }, deps([PLAN, SESSION]));
     expect(await code(read("main"))).toBeUndefined();
     for (const b of ["br1", "br3", "nope"]) expect(await code(read(b)), b).toBe("BRANCH_NOT_ALLOWED");
     // Rights that claim the base's subtree still read the base alone.
-    expect(await code(read("br1", { ...r, branch: { root: "main", subtree: true } }))).toBe("BRANCH_NOT_ALLOWED");
+    expect(await code(read("br1", { ...r, branchReach: { root: "main", subtree: true } }))).toBe("BRANCH_NOT_ALLOWED");
     expect(await code(authorizeMethod(r, "project.view", { project: P_OTHER, branch: "main" }, deps([PLAN])))).toBe("PROJECT_NOT_FOUND");
   });
 

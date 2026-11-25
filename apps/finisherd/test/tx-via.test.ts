@@ -65,7 +65,7 @@ describe("Tx.via", () => {
     expect(got.tx.via).toEqual(via);
 
     const picked = (await run(
-      r.history(projectId, "cherryPick", { projectId, txId: "k1", author: "dave", origin: "p1", into: made.branch.id }),
+      r.history(projectId, "cherryPick", { projectId, txId: "k1", author: "dave", origin: "p1", into: made.branchInfo.id }),
     )) as HistoryResult;
     expect(picked.committed.map((x) => [x.tx.author, x.tx.via])).toEqual([["dave", via]]);
   });

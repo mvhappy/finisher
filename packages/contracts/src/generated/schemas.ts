@@ -52,7 +52,7 @@ export const audioTrackInfoMatches: Same<typeof AudioTrackInfoSchema.Type, T.Aud
 export const BranchStateSchema = Schema.Literals(["active", "archived", "merged"]);
 export const branchStateMatches: Same<typeof BranchStateSchema.Type, T.BranchState> = true;
 export const BranchViewSchema = Schema.Struct({
-  createdBy: Schema.String,
+  author: Schema.String,
   display: Schema.String,
   forkSeq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -65,7 +65,7 @@ export const branchViewMatches: Same<typeof BranchViewSchema.Type, T.BranchView>
 export const CommittedTxSchema = opaque<T.CommittedTx>();
 export const committedTxMatches: Same<typeof CommittedTxSchema.Type, T.CommittedTx> = true;
 export const BranchCreatedSchema = Schema.Struct({
-  branch: BranchViewSchema,
+  branchInfo: BranchViewSchema,
   dryRun: Schema.Boolean,
   record: CommittedTxSchema,
 });
@@ -125,12 +125,12 @@ export const CommitAnswerSchema = opaque<T.CommitAnswer>();
 export const commitAnswerMatches: Same<typeof CommitAnswerSchema.Type, T.CommitAnswer> = true;
 export const CompactReportSchema = Schema.Struct({
   abandoned: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
-  deleted: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  deletedTotal: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   finished: Schema.mutable(Schema.Array(Schema.String)),
   manifests: Schema.mutable(Schema.Array(Schema.String)),
   packsWritten: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   replaced: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  skipped: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  skipReason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   waiting: Schema.mutable(Schema.Array(Schema.mutable(Schema.Tuple([Schema.String, Schema.String])))),
 });
 export const compactReportMatches: Same<typeof CompactReportSchema.Type, T.CompactReport> = true;
@@ -518,7 +518,7 @@ export const RebuildReportSchema = Schema.Struct({
   problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
   rebuiltThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  records: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  recordsTotal: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   salvageComplete: Schema.Boolean,
   salvageErrors: Schema.mutable(Schema.Array(Schema.String)),
   salvaged: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),

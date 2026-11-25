@@ -235,7 +235,7 @@ export class ReviewLink {
     const target = port?.reviewTarget(projectId, branch);
     if (port === undefined || target === undefined) return Effect.succeed(undefined);
     return Effect.orElseSucceed(
-      Effect.map(port.plan(projectId, branch, target), (p) => ({ seq: p.source.seq, ...(p.source.hash == null ? {} : { hash: p.source.hash }) })),
+      Effect.map(port.plan(projectId, branch, target), (p) => ({ seq: p.sourceHead.seq, ...(p.sourceHead.hash == null ? {} : { hash: p.sourceHead.hash }) })),
       () => undefined,
     );
   }

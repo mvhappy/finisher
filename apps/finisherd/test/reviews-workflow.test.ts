@@ -170,7 +170,7 @@ describe("request, get, refresh", () => {
     const onTarget = await get(item.id);
     expect(onTarget.stale).toBe(true);
     // The change list is still the snapshot's.
-    expect(onTarget.plan.target.seq).toBe(item.snapshot!.targetSeq);
+    expect(onTarget.plan.targetHead.seq).toBe(item.snapshot!.targetSeq);
     const fresh = await call<ReviewView>("review.refresh", { itemId: item.id });
     expect(fresh.stale).toBe(false);
     await commitOn(projectId, feature, "f2", [edit("f2")]);
@@ -178,7 +178,7 @@ describe("request, get, refresh", () => {
   });
 
   test("get_reports_stale_on_a_hash_move_at_the_same_seq (a rewind), from a fresh plan", async () => {
-    const plan = (hash: string): ReviewPlan => ({ source: { branch: "s", seq: 4, hash }, target: { branch: "main", seq: 2, hash: "t" }, entries: [], conflicts: [], truncated: false });
+    const plan = (hash: string): ReviewPlan => ({ sourceHead: { branch: "s", seq: 4, hash }, targetHead: { branch: "main", seq: 2, hash: "t" }, entries: [], conflicts: [], truncated: false });
     let hash = "h1";
     const engine: ReviewEngine = {
       resolveBranch: (_, r) => Effect.succeed(r),
@@ -647,7 +647,7 @@ describe("the workflow on a fake engine", () => {
     ["below the snapshot's seq", { seq: 3, hash: "h3" }, [entry("r3", 3)]],
   ] as const) {
     test(`S3: after a cold cache and a source rewound ${name}, acceptPending is REVIEW_STALE`, async () => {
-      const plan: ReviewPlan = { source: { branch: "s", ...head }, target: { branch: "main", seq: 2, hash: "t" }, entries: [...entries], conflicts: [], truncated: false };
+      const plan: ReviewPlan = { sourceHead: { branch: "s", ...head }, targetHead: { branch: "main", seq: 2, hash: "t" }, entries: [...entries], conflicts: [], truncated: false };
       const { w, item, writes, caller } = setup(plan);
       const exit = await Effect.runPromiseExit(mergeReview(w, caller, { itemId: item.id, expect: snapshot, acceptPending: true, idemKey: "m1" }));
       expect(JSON.stringify(exit)).toContain("REVIEW_STALE");
@@ -657,7 +657,7 @@ describe("the workflow on a fake engine", () => {
   }
 
   test("a truncated fresh plan is REVIEW_STALE {reason: truncated}, never origins counted as not open", async () => {
-    const plan: ReviewPlan = { source: { branch: "s", seq: 4, hash: "h1" }, target: { branch: "main", seq: 2, hash: "t" }, entries: [entry("f1", 3)], conflicts: [], truncated: true };
+    const plan: ReviewPlan = { sourceHead: { branch: "s", seq: 4, hash: "h1" }, targetHead: { branch: "main", seq: 2, hash: "t" }, entries: [entry("f1", 3)], conflicts: [], truncated: true };
     const { w, item, writes, caller } = setup(plan);
     const runs: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
       w.decide(caller, { itemId: item.id, expect: snapshot, decisions: [{ txId: "f1", decision: "reject" }] }),
@@ -672,7 +672,7 @@ describe("the workflow on a fake engine", () => {
   });
 
   test("N2: a dropped origin with no drop record to name is REVIEW_STALE {dropUnknown}; nothing is written", async () => {
-    const plan: ReviewPlan = { source: { branch: "s", seq: 4, hash: "h1" }, target: { branch: "main", seq: 2, hash: "t" }, entries: [{ ...entry("f1", 3), status: "dropped" }], conflicts: [], truncated: false };
+    const plan: ReviewPlan = { sourceHead: { branch: "s", seq: 4, hash: "h1" }, targetHead: { branch: "main", seq: 2, hash: "t" }, entries: [{ ...entry("f1", 3), status: "dropped" }], conflicts: [], truncated: false };
     const { w, item, writes, caller } = setup(plan);
     for (const decision of ["accept", "pending"] as const) {
       const exit = JSON.stringify(await Effect.runPromiseExit(w.decide(caller, { itemId: item.id, expect: snapshot, decisions: [{ txId: "f1", decision }] })));
@@ -684,7 +684,7 @@ describe("the workflow on a fake engine", () => {
   });
 
   test("an accept against another's drop by a principal whose reach leaves out the target is CONFLICT {droppedByOther}; nothing is written", async () => {
-    const plan: ReviewPlan = { source: { branch: "s", seq: 4, hash: "h1" }, target: { branch: "main", seq: 2, hash: "t" }, entries: [{ ...entry("f1", 3), status: "dropped" }], conflicts: [], truncated: false };
+    const plan: ReviewPlan = { sourceHead: { branch: "s", seq: 4, hash: "h1" }, targetHead: { branch: "main", seq: 2, hash: "t" }, entries: [{ ...entry("f1", 3), status: "dropped" }], conflicts: [], truncated: false };
     const { w, item, writes } = setup(plan);
     const dropRecord = { rev: 2, tx: { txId: "bob-1", author: "agent:01jc0000000000000000000bob", branch: "main" }, link: { kind: "drop", from: "s", drops: ["f1"] }, bindings: {} };
     (w.engine as { drops: ReviewEngine["drops"] }).drops = () => Effect.succeed([dropRecord as never]);
@@ -705,7 +705,7 @@ describe("the workflow on a fake engine", () => {
   });
 
   test("N6: the drop is durable before the item changes", async () => {
-    const plan: ReviewPlan = { source: { branch: "s", seq: 4, hash: "h1" }, target: { branch: "main", seq: 2, hash: "t" }, entries: [entry("f1", 3)], conflicts: [], truncated: false };
+    const plan: ReviewPlan = { sourceHead: { branch: "s", seq: 4, hash: "h1" }, targetHead: { branch: "main", seq: 2, hash: "t" }, entries: [entry("f1", 3)], conflicts: [], truncated: false };
     const { w, item, writes, caller } = setup(plan, true);
     const exit = await Effect.runPromiseExit(w.decide(caller, { itemId: item.id, expect: snapshot, decisions: [{ txId: "f1", decision: "reject" }] }));
     expect(exit._tag).toBe("Failure");

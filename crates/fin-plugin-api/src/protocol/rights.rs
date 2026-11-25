@@ -59,27 +59,58 @@ impl PluginScope {
     }
 }
 
-/// `"all"`: every project (or library) of this server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub enum ReachAll {
-    #[serde(rename = "all")]
-    All,
-}
-
-/// Which projects or libraries a job reaches: `"all"` or a list of ids.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+/// Which projects or libraries a job reaches: every one of this server, or the listed ids. On
+/// the wire always a list, `["*"]` for every one (#571: one type per key); a list naming `*`
+/// beside other ids is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reach {
-    All(ReachAll),
+    All,
     Only(Vec<String>),
 }
 
 impl Reach {
     pub fn includes(&self, id: &str) -> bool {
         match self {
-            Reach::All(_) => true,
+            Reach::All => true,
             Reach::Only(ids) => ids.iter().any(|i| i == id),
         }
+    }
+}
+
+impl Serialize for Reach {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Reach::All => ["*"].serialize(s),
+            Reach::Only(ids) => ids.serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Reach {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let ids = Vec::<String>::deserialize(d)?;
+        if ids.iter().any(|i| i == "*") {
+            return if ids.len() == 1 {
+                Ok(Reach::All)
+            } else {
+                Err(serde::de::Error::custom(r#"a reach is ["*"] alone or a list of ids"#))
+            };
+        }
+        Ok(Reach::Only(ids))
+    }
+}
+
+impl JsonSchema for Reach {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Reach".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Which projects or libraries a job reaches: a list of ids, `[\"*\"]` for every one."
+        })
     }
 }
 
@@ -114,8 +145,13 @@ pub struct JobRights {
     /// The invoker's scopes that the plugin's grants map to.
     pub scopes: Vec<PluginScope>,
     pub projects: Reach,
-    /// Set for an agent session: its branch subtree.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Set for an agent session: its branch subtree (`branchReach` on the wire, #571: `branch`
+    /// names a branch by reference).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "branchReach"
+    )]
     pub branch: Option<RightsBranch>,
     pub libraries: Reach,
     /// The plugin's granted permissions at submit.

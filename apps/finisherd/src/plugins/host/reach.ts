@@ -65,7 +65,7 @@ export function checkProject(rights: JobRights, projectId: string): FinError | u
 export function checkBranch(rights: JobRights, projectId: string, branch: string, deps: Pick<ReachDeps, "subtree">): Effect.Effect<string, FinError> {
   const p = checkProject(rights, projectId);
   if (p !== undefined) return Effect.fail(p);
-  const limit = rights.branch;
+  const limit = rights.branchReach;
   if (limit == null) return isAgentSession(rights.principal) ? Effect.fail(branchNotReadable(TAG, branch)) : Effect.succeed(branch);
   const inside = deps.subtree(rights.principal, limit.root, projectId, branch);
   // `subtree: false` (a plan session's read-only base, `rightsFor`) is the root alone.
@@ -106,7 +106,7 @@ export function authorizeCall(rights: JobRights, perm: Permission["perm"] | unde
       if (denied !== undefined) return yield* Effect.fail(denied);
     }
     // A branch read by a branch-limited invoker names its branch: no default resolved later.
-    if (readsBranch && target.branch === undefined && (rights.branch != null || isAgentSession(rights.principal))) return yield* Effect.fail(branchNotReadable(TAG, ""));
+    if (readsBranch && target.branch === undefined && (rights.branchReach != null || isAgentSession(rights.principal))) return yield* Effect.fail(branchNotReadable(TAG, ""));
     let branch: string | undefined;
     if (target.project !== undefined) {
       if (target.branch !== undefined) branch = yield* checkBranch(rights, target.project, target.branch, deps);

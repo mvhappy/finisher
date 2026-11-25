@@ -52,10 +52,11 @@ export const PluginInstallPayload = Schema.Struct({
   challenge: ChallengeField,
 });
 export type PluginInstallRequest = typeof PluginInstallPayload.Type;
+/** On the wire the row is `installed` (#571: `plugin` names a plugin by its id), as in `plugin.enable|disable`. */
 export const PluginInstallSuccess = Schema.Struct({
   action: Schema.Literals(["install", "update", "downgrade"]),
   plugin: InstalledRowSchema,
-});
+}).pipe(Schema.encodeKeys({ plugin: "installed" }));
 export type PluginInstallResult = typeof PluginInstallSuccess.Type;
 
 /**
@@ -74,7 +75,7 @@ export const PluginRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
 
 /** `plugin.enable` / `plugin.disable` (`plugin.admin`, owner), per server: the id and the console's challenge code. */
 export const PluginStatePayload = Schema.Struct({ id: PluginIdSchema, challenge: ChallengeField });
-export const PluginStateSuccess = Schema.Struct({ plugin: InstalledRowSchema });
+export const PluginStateSuccess = Schema.Struct({ plugin: InstalledRowSchema }).pipe(Schema.encodeKeys({ plugin: "installed" }));
 
 /**
  * `plugin.suggest` (`plugin.suggest` and `project.read`): an agent suggests a plugin for a

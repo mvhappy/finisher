@@ -66,8 +66,11 @@ export const SnapshotSchema = Schema.Struct({
 });
 export type Snapshot = typeof SnapshotSchema.Type;
 
-/** Who asked: the principal (`kind:id`) and the actor the call carried (`actorFor`). */
-export const RequestedBySchema = Schema.Struct({ principal: Schema.String, actor: Schema.optional(Schema.Unknown) });
+/**
+ * Who asked: the principal (`kind:id`; `principalId` on the wire, #571: `principal` is a
+ * principal's object) and the actor the call carried (`actorFor`).
+ */
+export const RequestedBySchema = Schema.Struct({ principal: Schema.String, actor: Schema.optional(Schema.Unknown) }).pipe(Schema.encodeKeys({ principal: "principalId" }));
 export type RequestedBy = typeof RequestedBySchema.Type;
 
 /** One review item. `source`/`target` are branch ids; `subject` is a conflict list or `{pluginId}`. */
@@ -109,6 +112,7 @@ export const DecisionSchema = Schema.Struct({
 });
 export type Decision = typeof DecisionSchema.Type;
 
+/** A comment; its principal (`kind:id`) is `principalId` on the wire (#571). */
 export const CommentSchema = Schema.Struct({
   id: Schema.String,
   itemId: Schema.String,
@@ -119,7 +123,7 @@ export const CommentSchema = Schema.Struct({
   at: Schema.optional(Schema.String),
   txId: Schema.optional(Schema.String),
   createdAt: Schema.Number,
-});
+}).pipe(Schema.encodeKeys({ principal: "principalId" }));
 export type Comment = typeof CommentSchema.Type;
 
 /** What `review_events` records. */

@@ -125,7 +125,7 @@ const merge = (f: Fixture, item: ReviewItem, idemKey: string, extra: { acceptPen
 const refresh = (f: Fixture, item: ReviewItem, c: Caller = person) => run(f.w.refresh(c, item.id));
 
 /** The source's entries of `plan`: `[txId, status, reason?]`. */
-const listed = (plan: ReviewPlan) => plan.entries.filter((e) => e.branch === plan.source.branch).map((e) => [e.txId, e.status, ...(e.reason === undefined ? [] : [e.reason])]);
+const listed = (plan: ReviewPlan) => plan.entries.filter((e) => e.branch === plan.sourceHead.branch).map((e) => [e.txId, e.status, ...(e.reason === undefined ? [] : [e.reason])]);
 
 /** Where each source record stands for a plain merge into `main` now. */
 async function plain(f: Fixture): Promise<Record<string, string>> {
@@ -149,7 +149,7 @@ describe("scopeOf", () => {
     status: "willMerge",
     ...more,
   });
-  const plan = (entries: ReviewEntry[]): ReviewPlan => ({ source: { branch: "src", seq: 9, hash: "h" }, target: { branch: "main", seq: 1, hash: "t" }, entries, conflicts: [], truncated: false });
+  const plan = (entries: ReviewEntry[]): ReviewPlan => ({ sourceHead: { branch: "src", seq: 9, hash: "h" }, targetHead: { branch: "main", seq: 1, hash: "t" }, entries, conflicts: [], truncated: false });
   const origins = (s: ReturnType<typeof scopeOf>) => [...s.origins].sort();
 
   test("an author-less item is the whole branch", () => {

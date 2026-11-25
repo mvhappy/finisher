@@ -301,7 +301,8 @@ export const AgentWarning = Schema.Struct({
 });
 export type AgentWarning = typeof AgentWarning.Type;
 
-export const AgentSessionStartSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run), warnings: Schema.optionalKey(Schema.Array(AgentWarning)) });
+/** On the wire the session record is `sessionInfo` (#571: `session` is a session's id), in every answer that returns one. */
+export const AgentSessionStartSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run), warnings: Schema.optionalKey(Schema.Array(AgentWarning)) }).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
 /** `agent.session.prompt`: starts a run; `SESSION_BUSY` while one runs (use `steer`). */
 export const AgentSessionPromptPayload = Schema.Struct({
@@ -319,7 +320,7 @@ export const AgentSessionSteerSuccess = Schema.Struct({ queued: Schema.Boolean }
 
 /** `agent.session.interrupt|resume|end`: the session after the change. Interrupting keeps the branch. */
 export const AgentSessionControlPayload = SessionIdPayload;
-export const AgentSessionControlSuccess = Schema.Struct({ session: Session });
+export const AgentSessionControlSuccess = Schema.Struct({ session: Session }).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
 /**
  * `agent.session.resume`, with `prompt` a run started on it at once (one call: e.g. the texts of a
@@ -328,7 +329,7 @@ export const AgentSessionControlSuccess = Schema.Struct({ session: Session });
  * An agent resumes only its own child, and only after its own interrupt (7B Decision 16 amended).
  */
 export const AgentSessionResumePayload = Schema.Struct({ sessionId: Id, prompt: Schema.optionalKey(Text), resendReturned: Schema.optionalKey(Schema.Boolean), context: Schema.optionalKey(ClientContext) });
-export const AgentSessionResumeSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run) });
+export const AgentSessionResumeSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run) }).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
 /** `agent.session.list`: newest first; `cursor` is a page's `next`; `limit` 1–200 (default 50). */
 export const AgentSessionListPayload = Schema.Struct({
@@ -349,7 +350,7 @@ export const AgentSessionGetSuccess = Schema.Struct({
   /** Whether the project's `finisher.rules.json` applies (7B): `untrusted` and `changed` mean it is ignored. */
   projectRules: Schema.optionalKey(ProjectRulesStatus),
   warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
-});
+}).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
 /** `agent.session.delete` (owner, challenge code): removes the session's product state at once. */
 export const AgentSessionDeletePayload = Schema.Struct({ sessionId: Id, challenge: ChallengeField });
@@ -463,7 +464,7 @@ export const AgentSessionRollbackSuccess = Schema.Struct({
   restored: Schema.optionalKey(Schema.Array(Id)),
   archivedBranches: Schema.optionalKey(Schema.Array(Id)),
   warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
-});
+}).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
 /** What an adapter can do (spec §4.1). */
 export const Capabilities = Schema.Struct({

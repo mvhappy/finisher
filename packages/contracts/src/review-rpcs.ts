@@ -41,7 +41,8 @@ export const ReviewRequestPayload = Schema.Struct({
   title: Title,
   summary: Schema.optional(text(REVIEW_SUMMARY_MAX)),
 });
-export const ReviewRequestSuccess = Schema.Struct({ item: ReviewItemSchema, existing: Schema.Boolean });
+/** On the wire the item is `review` (#571: `item` is a timeline item's id), as in every review answer. */
+export const ReviewRequestSuccess = Schema.Struct({ item: ReviewItemSchema, existing: Schema.Boolean }).pipe(Schema.encodeKeys({ item: "review" }));
 
 export const ReviewCommentPayload = Schema.Struct({
   itemId: Schema.String,
@@ -66,7 +67,7 @@ export const ReviewViewSchema = Schema.Struct({
    * decision 2026-11-12, a reviewer of the target only): the origin, the drop record, its author.
    */
   undropped: Schema.optional(Schema.Array(Schema.Struct({ txId: Schema.String, dropTx: Schema.String, droppedBy: Schema.String }))),
-});
+}).pipe(Schema.encodeKeys({ item: "review" }));
 export type ReviewView = Omit<typeof ReviewViewSchema.Type, "plan"> & { readonly plan?: ReviewPlan };
 
 export const ReviewListPayload = Schema.Struct({
@@ -74,7 +75,7 @@ export const ReviewListPayload = Schema.Struct({
   state: Schema.optional(ReviewStateSchema),
   kind: Schema.optional(ReviewKindSchema),
 });
-export const ReviewListSuccess = Schema.Struct({ items: Schema.Array(ReviewItemSchema) });
+export const ReviewListSuccess = Schema.Struct({ items: Schema.Array(ReviewItemSchema) }).pipe(Schema.encodeKeys({ items: "reviews" }));
 
 export const ReviewWatchPayload = Schema.Struct({ projectId: Schema.String });
 
@@ -117,13 +118,13 @@ export const ReviewMergeSuccess = Schema.Struct({
   targetMoved: Schema.Boolean,
   /** The source was archived: an agent's branch with nothing left to merge into the target. */
   archived: Schema.Boolean,
-});
+}).pipe(Schema.encodeKeys({ item: "review" }));
 
 export const ReviewClosePayload = Schema.Struct({
   itemId: Schema.String,
   state: Schema.Literals(["rejected", "dismissed"]),
 });
-export const ReviewCloseSuccess = Schema.Struct({ item: ReviewItemSchema });
+export const ReviewCloseSuccess = Schema.Struct({ item: ReviewItemSchema }).pipe(Schema.encodeKeys({ item: "review" }));
 
 /**
  * `review.policy` (`auth.admin`, human-only): `protected` entries are branch references,

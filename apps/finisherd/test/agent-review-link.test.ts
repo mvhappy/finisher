@@ -471,7 +471,7 @@ describe("the end's two checks, each on its own (#352)", () => {
     const store = { reviews: { of: () => [] }, txsOfSession: () => [{ txId: "t1" }] } as unknown as AgentStore;
     const link = new ReviewLink({ store, warn: (m) => void warned.push(m) });
     const refused = finError("INTERNAL", "refused", {});
-    const root: BranchView = { id: "br1", name: "agent.editor-1", display: "agent.editor-1", createdBy: "agent:editor:s1", forkSeq: 1, head: 2, parent: "main", state: "active" };
+    const root: BranchView = { id: "br1", name: "agent.editor-1", display: "agent.editor-1", author: "agent:editor:s1", forkSeq: 1, head: 2, parent: "main", state: "active" };
     const port: ReviewPort = {
       resolveBranch: (_p, ref) => Effect.succeed(ref),
       branches: () => Effect.succeed([root]),
