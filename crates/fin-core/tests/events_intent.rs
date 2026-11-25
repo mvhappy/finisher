@@ -162,7 +162,7 @@ fn intent_decode_refuses_a_raw_path() {
     assert!(serde_json::from_value::<IntentTx>(update).is_err());
     v["ops"][0]["location"]["path"] = json!("/home/alice/a.mp4");
     assert!(serde_json::from_value::<IntentTx>(v.clone()).is_err());
-    let spec = kind("log.commit", 2).unwrap();
+    let spec = kind("log.commit", 3).unwrap();
     let payload = json!({ "record": "edit", "outcome": "accepted", "micros": 1, "intent": [v] });
     assert_eq!(
         decode_payload(spec, &payload).unwrap_err().code,
@@ -335,5 +335,113 @@ fn every_kind_fin_sends_has_a_wire_form() {
             "agent.approval",
             "review.verdict"
         ]
+    );
+}
+
+// `seenRev` and `stack` (#645; arch §21.1) -----------------------------------------------------
+
+/// A rollback's record as the store keeps it: the window its author read, the agent session's
+/// stack it acts on, and a `subject` (reserved: nothing writes one yet).
+fn seen_tx() -> Tx {
+    tx_from(json!({
+        "txId": ULID_TX, "author": "Someone Real", "branch": "br12", "baseRev": 4,
+        "schemaVersion": 2, "seenRev": 3, "stack": "agent:editor:s1", "subject": "owner",
+        "ops": [{ "op": "item.trim", "item": "c1", "edge": "end", "delta": "1/2", "mode": "ripple" }],
+    }))
+}
+
+#[test]
+fn intent_keeps_seen_rev_and_a_keyed_stack() {
+    let intent = IntentTx::from_tx(seen_tx(), &key);
+    assert_eq!(intent.seen_rev(), Some(3));
+    let stack = intent.stack().expect("a stack");
+    assert_eq!(stack, &Hashed::keyed(b"agent:editor:s1", &key));
+    // The same keyed hash as that stack's author: a rollback joins the session's own records.
+    let theirs = tx_from(json!({
+        "txId": ULID_TX, "author": "agent:editor:s1", "branch": "br12", "baseRev": 1,
+        "schemaVersion": 2, "ops": [],
+    }));
+    assert_eq!(IntentTx::from_tx(theirs, &key).author(), stack);
+    let text = serde_json::to_string(&intent).unwrap();
+    assert!(text.contains(r#""seenRev":3"#), "{text}");
+    assert!(!text.contains("agent:editor"), "{text}");
+    let back: IntentTx = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, intent);
+    assert_eq!((back.bytes(), intent.bytes()), (text.len(), text.len()));
+    // Absent: neither member is written.
+    let bare = serde_json::to_string(&IntentTx::from_tx(trims(1), &key)).unwrap();
+    assert!(
+        !bare.contains("seenRev") && !bare.contains("stack"),
+        "{bare}"
+    );
+}
+
+#[test]
+fn no_subject_in_any_intent() {
+    let text = serde_json::to_string(&TxIntent::from_txs([seen_tx(), raw_tx()], &key)).unwrap();
+    assert!(
+        !text.contains("subject") && !text.contains("owner"),
+        "{text}"
+    );
+    let schema = (kind("log.commit", 3).unwrap().schema)();
+    let props = &schema["$defs"]["IntentTx"]["properties"];
+    assert!(props.get("subject").is_none(), "{props}");
+    assert_eq!(props["stack"]["$ref"], json!("#/$defs/Hashed"));
+    assert!(props.get("seenRev").is_some(), "{props}");
+    // A stored intent naming one reads without it.
+    let mut v = serde_json::to_value(IntentTx::from_tx(seen_tx(), &key)).unwrap();
+    v["subject"] = json!("owner");
+    let read: IntentTx = serde_json::from_value(v).unwrap();
+    assert!(!serde_json::to_string(&read).unwrap().contains("subject"));
+}
+
+/// A refused write's intent is the request's normalised tx (`fin-node` `commit_log`), with the
+/// `seenRev` it was judged at.
+#[test]
+fn refused_write_intent_keeps_seen_rev() {
+    let normal = fin_core::normalize(seen_tx()).unwrap();
+    let intent = TxIntent::from_txs([normal], &key);
+    assert_eq!(intent.0[0].seen_rev(), Some(3));
+    let mut c = LogCommit {
+        outcome: CommitOutcome::Conflict,
+        ..commit()
+    };
+    assert!(c.attach_intent(intent, 0));
+    let v = serde_json::to_value(AnyPayload::from(c)).unwrap();
+    assert_eq!(v["intent"][0]["seenRev"], json!(3));
+}
+
+/// `log.commit` v2 (before #645) is a v3 payload without `seenRev` and `stack`: a stored line
+/// reads as v3, redacts by v3's schema and re-serialises byte-equal; it is never received.
+#[test]
+fn log_commit_v2_reads_as_v3() {
+    let text = include_str!("events_golden/log_commit_v2.json").trim_end();
+    let v3 = kind("log.commit", 3).unwrap();
+    let v2 = kind("log.commit", 2).expect("v2 lines stay readable");
+    assert!(
+        !kinds().iter().any(|k| std::ptr::eq(k, v2)),
+        "v2 is not current"
+    );
+    assert!(!v2.training_only && !v2.reserved);
+    assert_eq!((v2.schema)(), (v3.schema)());
+    let stored: Value = serde_json::from_str(text).unwrap();
+    let p = decode_payload(v2, &stored).unwrap();
+    assert!(std::ptr::eq(p.kind(), v3));
+    assert_eq!(
+        serde_json::to_string(&serde_json::to_value(&p).unwrap()).unwrap(),
+        text
+    );
+    let mut kept = stored.clone();
+    redact(v2, &mut kept, Purposes::ALL);
+    assert_eq!(serde_json::to_string(&kept).unwrap(), text);
+    let mut meta = stored.clone();
+    redact(v2, &mut meta, Purposes::DIAGNOSTICS);
+    assert!(meta.get("intent").is_none() && meta["micros"] == json!(812));
+    assert!(blob_refs(v2, &stored).is_empty());
+    assert_eq!(
+        validate_payload(v2, &stored, &key, &ScrubCtx::default())
+            .unwrap_err()
+            .code,
+        "EVENT_KIND_UNKNOWN"
     );
 }

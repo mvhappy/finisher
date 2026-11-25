@@ -47,7 +47,7 @@ fn envelope_json_matches_golden() {
         session: ulid("01JC0000000000000000000001"),
         source: Source::FinNode,
         kind: KindName::parse("log.commit").unwrap(),
-        kv: 2,
+        kv: 3,
         consent: ConsentStamp {
             rev: 3,
             purposes: Purposes::DIAGNOSTICS,
@@ -631,7 +631,7 @@ fn unknown_table_value_reads_as_other() {
         ["dry-run", "other"]
     );
 
-    let spec = kind("log.commit", 2).unwrap();
+    let spec = kind("log.commit", 3).unwrap();
     let raw = json!({
         "record": "edit", "outcome": "accepted", "micros": 3,
         "ops": { "item.trim": 1, "made.up": 2, "also.made.up": 3 },
@@ -726,7 +726,7 @@ fn src_loc_accepts_only_repo_paths() {
 
 #[test]
 fn log_commit_intent_is_content() {
-    let spec = kind("log.commit", 2).unwrap();
+    let spec = kind("log.commit", 3).unwrap();
     let paths = content_paths(spec);
     assert_eq!(paths.len(), 1);
     assert_eq!(paths[0].path, [Seg::Key("intent".into())]);
@@ -866,7 +866,7 @@ fn training_only_kinds_keep_metadata_under_diagnostics() {
 #[test]
 fn unknown_kind_and_version_refused() {
     assert!(kind("log.commit", 1).is_none());
-    assert!(kind("log.commit", 3).is_none());
+    assert!(kind("log.commit", 4).is_none());
     assert!(kind("log.commit", 0).is_none());
     assert!(kind("made.up", 1).is_none());
     assert_eq!(
@@ -895,7 +895,7 @@ fn unknown_kind_and_version_refused() {
             .code,
         "EVENT_KIND_UNKNOWN"
     );
-    let commit = kind("log.commit", 2).unwrap();
+    let commit = kind("log.commit", 3).unwrap();
     for bad in [
         json!({ "record": "edit" }),
         json!("text"),
@@ -1263,7 +1263,7 @@ fn redact_walk_panics_on_unresolved_ref() {
 
 #[test]
 fn intent_content_holds_free_text_only_in_ops() {
-    let c = check("log.commit", 2);
+    let c = check("log.commit", 3);
     assert!(c.issues.is_empty(), "{:?}", c.issues);
     assert!(!c.raw_in_content.is_empty());
     for raw in &c.raw_in_content {
@@ -1272,13 +1272,14 @@ fn intent_content_holds_free_text_only_in_ops() {
             "{raw}: free text outside the ops"
         );
     }
-    let schema = (kind("log.commit", 2).unwrap().schema)();
+    let schema = (kind("log.commit", 3).unwrap().schema)();
     let tx = &schema["$defs"]["IntentTx"]["properties"];
     for (field, def) in [
         ("txId", "IdRef"),
         ("author", "Hashed"),
         ("branch", "BranchId"),
         ("argsHash", "Hashed"),
+        ("stack", "Hashed"),
     ] {
         assert_eq!(
             tx[field]["$ref"],

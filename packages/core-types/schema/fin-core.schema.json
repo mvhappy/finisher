@@ -6135,7 +6135,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 2,
+              "const": 3,
               "type": "integer"
             },
             "payload": {
@@ -10324,6 +10324,15 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "seenRev": {
+          "description": "The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "$ref": "#/$defs/Hashed"
         },
         "txId": {
           "$ref": "#/$defs/IdRef"

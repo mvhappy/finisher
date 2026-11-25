@@ -1,10 +1,12 @@
 //! Edit intents (plan D, Decision 22; content `txIntent`): a [`Tx`] as the journal keeps it.
 //! Content is still "never raw" (Decision 4): [`IntentTx::from_tx`] keys the free-text author,
-//! a txId that is not a ULID (an idempotency key), the unkeyed `argsHash` and every
-//! `asset.add` and `asset.update` `location.path` (the op fields that hold a file path; the
-//! other `path`s of ops are parameter paths), and keeps the ops otherwise as they are
-//! (captions, names and labels are the user's content; a location's root and its library or
-//! folder id stay). Pure: the journal passes its key.
+//! a txId that is not a ULID (an idempotency key), the unkeyed `argsHash`, a rollback's
+//! `stack` (the same keyed hash as that stack's author, #645) and every `asset.add` and
+//! `asset.update` `location.path` (the op fields that hold a file path; the other `path`s of
+//! ops are parameter paths), and keeps the ops otherwise as they are (captions, names and
+//! labels are the user's content; a location's root and its library or folder id stay).
+//! `seenRev` is kept as stamped. `subject` is not journaled until the identity seam writes it
+//! (#658). Pure: the journal passes its key.
 //!
 //! The intent's serialised size is computed once, exactly, when it is built (a counting
 //! writer, no allocation), for the journal's byte bound and the 32 KiB rule of
@@ -26,7 +28,7 @@ use crate::tx::Tx;
 pub const MAX_INTENT_TXS: usize = 64;
 
 /// An entry with an intent is at most this large; past it the intent is left out
-/// (`intentOmitted: tooLarge`) and the builder takes it from the op log.
+/// (`intentOmitted: tooLarge`) and the intent is absent from its example.
 pub const MAX_INTENT_ENTRY_BYTES: usize = 32 * 1024;
 
 /// One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which
@@ -46,6 +48,15 @@ pub struct IntentTx {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Hashed")]
     args_hash: Option<Hashed>,
+    /// The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64")]
+    seen_rev: Option<u64>,
+    // The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
+    // is: the same hash as that stack's author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Hashed")]
+    stack: Option<Hashed>,
     /// The ops, each `asset.add` and `asset.update` `location.path` a keyed path token
     /// ([`PathRef::token`]).
     ops: Vec<Op>,
@@ -69,10 +80,9 @@ impl IntentTx {
             args_hash,
             // Not journaled: a third-party plugin id would need a keyed hash (spec §11).
             via: _,
-            // Not journaled yet (#303, #309): the event schema stays as it is; a subject would
-            // need a keyed hash, as the author.
-            seen_rev: _,
-            stack: _,
+            seen_rev,
+            stack,
+            // Not journaled until the identity seam writes it (#658).
             subject: _,
         } = tx;
         for op in &mut ops {
@@ -87,6 +97,8 @@ impl IntentTx {
             base_rev,
             schema_version,
             args_hash: args_hash.map(|h| Hashed::keyed(h.as_bytes(), key)),
+            seen_rev,
+            stack: stack.map(|s| Hashed::keyed(s.as_bytes(), key)),
             ops,
             bytes: 0,
         };
@@ -118,6 +130,14 @@ impl IntentTx {
         self.args_hash.as_ref()
     }
 
+    pub fn seen_rev(&self) -> Option<u64> {
+        self.seen_rev
+    }
+
+    pub fn stack(&self) -> Option<&Hashed> {
+        self.stack.as_ref()
+    }
+
     pub fn ops(&self) -> &[Op] {
         &self.ops
     }
@@ -137,6 +157,8 @@ impl fmt::Debug for IntentTx {
             .field("base_rev", &self.base_rev)
             .field("schema_version", &self.schema_version)
             .field("args_hash", &self.args_hash)
+            .field("seen_rev", &self.seen_rev)
+            .field("stack", &self.stack)
             .field("ops", &self.ops)
             .finish()
     }
@@ -151,6 +173,8 @@ impl PartialEq for IntentTx {
             && self.base_rev == other.base_rev
             && self.schema_version == other.schema_version
             && self.args_hash == other.args_hash
+            && self.seen_rev == other.seen_rev
+            && self.stack == other.stack
             && self.ops == other.ops
     }
 }
@@ -166,6 +190,10 @@ struct Decoded {
     schema_version: u32,
     #[serde(default)]
     args_hash: Option<Hashed>,
+    #[serde(default)]
+    seen_rev: Option<u64>,
+    #[serde(default)]
+    stack: Option<Hashed>,
     ops: Vec<Op>,
 }
 
@@ -188,6 +216,8 @@ impl<'de> Deserialize<'de> for IntentTx {
             base_rev: x.base_rev,
             schema_version: x.schema_version,
             args_hash: x.args_hash,
+            seen_rev: x.seen_rev,
+            stack: x.stack,
             ops: x.ops,
             bytes: 0,
         };

@@ -248,14 +248,14 @@ describe("log.commit from history calls", () => {
     expect(at(byTx(all, U(15)), 0).payload).toMatchObject({ record: "revert", outcome: "noOp", code: "ALREADY_REVERTED" });
   });
 
-  test("drop_is_log_commit_v2", async () => {
+  test("drop_is_log_commit_v3", async () => {
     const j = open();
     const e = await project();
     await e.branchCreate(req({ txId: U(10), name: "feature", from: "main" }));
     await e.commit(tx(U(11), 2, [insert(10)], tag.id("br1")));
     await e.drop(req({ txId: U(12), into: "main", from: "feature", drops: [U(11)] }));
     const c = at(byTx(await commits(j), U(12)), 0);
-    expect(c.kv).toBe(2);
+    expect(c.kv).toBe(3);
     expect(c.payload).toMatchObject({ record: "drop", outcome: "accepted" });
   });
 
@@ -469,6 +469,13 @@ describe("intents (training)", () => {
     const c = (await commits(j)).at(-1)!;
     expect(c.payload.outcome).toBe("conflict");
     expect(c.payload.intent).toEqual([expect.objectContaining({ txId: U(4), baseRev: 2, ops: [{ op: "item.delete", item: tag.id("c1"), mode: "ripple" }] })]);
+    // A refused write keeps the `seenRev` it was sent with (#645): here, one without its generation.
+    const seen = JSON.stringify({ ...JSON.parse(tx(U(5), 3, [insert(20)])), seenRev: 2 });
+    expect((await rejection(e.commit(seen))).code).toBe("INVALID_OP");
+    const r = (await commits(j)).at(-1)!;
+    expect(r.payload).toMatchObject({ outcome: "refused", code: "INVALID_OP" });
+    expect(r.payload.intent).toEqual([expect.objectContaining({ txId: U(5), seenRev: 2 })]);
+    expect(r.payload.intent[0].stack).toBeUndefined();
   });
 
   test("oversized_intent_is_omitted", async () => {

@@ -1951,7 +1951,7 @@ export type EventPayload =
     }
   | {
       kind: "log.commit";
-      kv: 2;
+      kv: 3;
       payload: LogCommit;
     }
   | {
@@ -4206,6 +4206,11 @@ export interface IntentTx {
    */
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.
+   */
+  seenRev?: number;
+  stack?: Hashed;
   txId: IdRef;
 }
 /**

@@ -8,9 +8,10 @@
 //! Names are `domain.verb`, lower camel case within a segment. Version 0 marks a reserved kind
 //! (its payload may change without a bump until it gets an emitter, which sets version 1); a
 //! changed payload is `kv + 1`. The journal is not canonical state, so as a rule an older
-//! version is not read once a kind moves on; the one exception is `agent.toolCall` v1
-//! ([`LEGACY_KINDS`], #322), whose entries [`decode_payload`] reads as v2 because the D51 shape
-//! must not cost the training data recorded before it.
+//! version is not read once a kind moves on. Two exceptions ([`LEGACY_KINDS`]), so that a new
+//! shape does not cost the training data recorded before it: `agent.toolCall` v1 (#322), whose
+//! entries [`decode_payload`] upcasts to the D51 shape of v2, and `log.commit` v2 (#645), a v3
+//! payload without the intent's `seenRev` and `stack`, decoded as v3 directly.
 
 use std::borrow::Cow;
 
@@ -196,7 +197,7 @@ registry! {
     SessionUnclean(p::SessionUnclean) = "session.unclean" v 1 [Finisherd, FinNode];
     ConsentChanged(p::ConsentChanged) = "consent.changed" v 1 [FinNode];
     JournalDropped(p::JournalDropped) = "journal.dropped" v 1 [FinNode];
-    LogCommit(p::LogCommit) = "log.commit" v 2 [FinNode];
+    LogCommit(p::LogCommit) = "log.commit" v 3 [FinNode];
     CliCommand(p::CliCommand) = "cli.command" v 1 via w::CliCommandIn [Fin, Mcp];
     RpcStats(p::RpcStats) = "rpc.stats" v 1 [Finisherd];
     EvalStats(p::EvalStats) = "eval.stats" v 1 [FinNode];
@@ -347,14 +348,25 @@ pub fn kinds() -> &'static [KindSpec] {
 /// Older versions still read (module docs): stored lines of these are kept, redacted and listed
 /// by their own schema, and [`decode_payload`] reads them as their kind's current version. No
 /// writer emits one and [`validate_payload`] refuses one.
-pub static LEGACY_KINDS: &[KindSpec] = &[KindSpec {
-    name: "agent.toolCall",
-    version: 1,
-    reserved: false,
-    training_only: true,
-    sources: &[Source::Agent],
-    schema: schema_of::<p::AgentToolCallV1>,
-}];
+pub static LEGACY_KINDS: &[KindSpec] = &[
+    KindSpec {
+        name: "agent.toolCall",
+        version: 1,
+        reserved: false,
+        training_only: true,
+        sources: &[Source::Agent],
+        schema: schema_of::<p::AgentToolCallV1>,
+    },
+    // A v3 payload without the intent's `seenRev` and `stack` (#645): v3's schema and type.
+    KindSpec {
+        name: "log.commit",
+        version: 2,
+        reserved: false,
+        training_only: false,
+        sources: &[Source::FinNode],
+        schema: schema_of::<p::LogCommit>,
+    },
+];
 
 /// The kind `name` at payload version `version`, if the registry has it, current or read-only
 /// ([`LEGACY_KINDS`]).
@@ -381,6 +393,9 @@ fn decode_legacy(
             <p::AgentToolCallV1 as serde::Deserialize>::deserialize(payload)
                 .map(|v1| AnyPayload::from(v1.upcast())),
         ),
+        ("log.commit", 2) => {
+            Some(<p::LogCommit as serde::Deserialize>::deserialize(payload).map(AnyPayload::from))
+        }
         _ => None,
     }
 }
