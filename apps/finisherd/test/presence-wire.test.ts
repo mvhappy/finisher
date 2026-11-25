@@ -9,8 +9,8 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PresenceItem } from "@finisher/contracts";
-import { Effect, Fiber } from "effect";
+import { KnownPresenceItem, type PresenceItem } from "@finisher/contracts";
+import { Effect, Fiber, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { serve, StderrLogger } from "../src/main.ts";
 import { confirmed, connectProved, credentialClient, type Exit, type NdjsonClient, ok, type ServerInfo } from "./support/ndjson-client.ts";
@@ -83,10 +83,13 @@ const code = (e: Exit) => (e.ok ? undefined : e.error.code);
 const update = (c: Caller, state: Record<string, unknown>, branch = "main", projectId = P) => call(c, "presence.update", { projectId, branch, state });
 const accepted = async (c: Caller, state: Record<string, unknown>, branch = "main", projectId = P) => ok<{ accepted: boolean }>(await update(c, state, branch, projectId));
 
+const decodeItem = Schema.decodeUnknownSync(KnownPresenceItem);
 /** A live `presence.subscribe` of `c` collecting its items, and its end. */
 function watch(c: Caller, projectId = P) {
   const got: PresenceItem[] = [];
-  const { done } = c.stream("presence.subscribe", { projectId }, (v) => void got.push(v as PresenceItem));
+  // Items are decoded as a client decodes them (the wire names the state `presence`, #571); the
+  // server writes known items only.
+  const { done } = c.stream("presence.subscribe", { projectId }, (v) => void got.push(decodeItem(v)));
   return { got, done: done as Promise<unknown> };
 }
 
