@@ -212,6 +212,22 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     }
   });
 
+  test("a_throwing_pending_listener_fails_no_ledger_change_and_the_others_still_hear (#761 review)", () => {
+    const f = { id: "01jf00000000000000000000fe", root: join(work, "thrown") };
+    let heard = 0;
+    const offs = [vetted.ledger.onPendingChange(() => { throw new Error("listener"); }), vetted.ledger.onPendingChange(() => void heard++)];
+    try {
+      expect(() => vetted.ledger.reserve(f)).not.toThrow();
+      expect(vetted.ledger.pending()).toEqual([f]);
+      expect(() => vetted.ledger.release(f.id)).not.toThrow();
+      // Released whole: no reservation leaks.
+      expect(vetted.ledger.pending()).toEqual([]);
+      expect(heard).toBe(2);
+    } finally {
+      offs.forEach((off) => off());
+    }
+  });
+
   test("a_probe_that_reused_a_folder_and_noted_nothing_keeps_the_minters_reservation", async () => {
     // Re-review of batch 2, fix 2: A minted F and holds it, not noted yet (its reservation, as
     // `noteProbe` makes it); B reuses F, notes nothing (a folder, not a file) and must not drop

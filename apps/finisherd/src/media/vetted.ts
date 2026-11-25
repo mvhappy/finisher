@@ -170,7 +170,9 @@ export class ProbeLedger {
    * Calls `changed` whenever the pending folders change (#761: the plugin roots' signal, so a
    * pending folder is a redaction root at once): one a probe reserves or notes, one whose last
    * holder is released, taken or evicted, and one that expired, seen when the ledger is next
-   * used. Answers the unsubscribe.
+   * used. Answers the unsubscribe. A listener must not throw: one that does is skipped (the
+   * others still hear of it), so it never fails the probe that changed the ledger, nor leaks
+   * a reservation.
    */
   onPendingChange(changed: () => void): () => void {
     if (this.#listeners.size === 0) this.#pendingKey = this.#keyNow();
@@ -196,7 +198,13 @@ export class ProbeLedger {
     const key = this.#keyNow();
     if (key === this.#pendingKey) return;
     this.#pendingKey = key;
-    for (const f of this.#listeners) f();
+    for (const f of this.#listeners) {
+      try {
+        f();
+      } catch {
+        // A listener's failure is its own (`onPendingChange`).
+      }
+    }
   }
 
   /** The pending folder `id`, while a live entry or reservation holds it. */

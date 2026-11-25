@@ -1,7 +1,9 @@
 // #531: what a plugin writes to the server log names no folder, whatever its delimiters or
 // spaces: the host's known roots go whole, and a path run opened by a bracket or a quote
 // extends to its closer.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { addLogRootSource, addLogRoots, bothForms, hostRoots, scrubLogText } from "../src/plugins/host/log.ts";
 import { makeProjectRoots, rootsSignal, serverRootDirs } from "../src/plugins/host/roots.ts";
@@ -127,6 +129,49 @@ describe("plugin log scrub (#531)", () => {
     changed.bump();
     scrubLogText("x");
     expect(reads).toBe(3);
+  });
+
+  test("a source's folder is resolved once while it stays a root; one that left is resolved anew (#761 review)", () => {
+    const work = realpathSync(mkdtempSync(join(tmpdir(), "log-resolve-")));
+    const [dir, other] = [join(work, "shoot"), join(work, "other")];
+    mkdirSync(dir);
+    mkdirSync(other);
+    const changed = rootsSignal();
+    let dirs = [dir];
+    const remove = addLogRootSource(() => dirs, changed.subscribe);
+    try {
+      expect(hostRoots()).toContain(dir);
+      // Replaced by a link while it stays a root: another source's change does not resolve it
+      // again (a hung mount would block it), so its old form stays (the stated residual).
+      rmSync(dir, { recursive: true });
+      symlinkSync(other, dir);
+      changed.bump();
+      expect(hostRoots()).not.toContain(other);
+      // Gone from the list, then back: resolved anew, to the link's target.
+      dirs = [];
+      changed.bump();
+      expect(hostRoots()).not.toContain(dir);
+      dirs = [dir];
+      changed.bump();
+      expect(hostRoots()).toContain(other);
+      // A signal the source's own read fires is that read's change: no read again for it.
+      const own = rootsSignal();
+      let ownReads = 0;
+      const remove2 = addLogRootSource(() => (ownReads++, own.bump(), []), own.subscribe);
+      try {
+        hostRoots();
+        hostRoots();
+        expect(ownReads).toBe(1);
+        own.bump();
+        hostRoots();
+        expect(ownReads).toBe(2);
+      } finally {
+        remove2();
+      }
+    } finally {
+      remove();
+      rmSync(work, { recursive: true, force: true });
+    }
   });
 
   test("a project's roots: the host's and its folder, the same array until either changes (#697)", () => {
