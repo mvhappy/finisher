@@ -156,6 +156,37 @@ pub(crate) fn offload<'e>(
     Ok(promise)
 }
 
+/// Runs `f` on the worker with the store left in the shared state and its mutex held
+/// throughout: short calls meanwhile wait for the store instead of failing with `ENGINE_BUSY`,
+/// so this is for calls that are short in the usual case and must exclude every other call
+/// (the matte sweep at open, #363). A panic leaves the engine `Panicked`, as a short call's does.
+pub(crate) fn in_place<'e>(
+    env: &'e Env,
+    inner: &Shared,
+    worker: &Worker,
+    f: impl FnOnce(&mut Store) -> Result<String> + Send + 'static,
+) -> Result<Object<'e>> {
+    let inner = inner.clone();
+    let mark = inner.clone();
+    offload(env, worker, move || {
+        guarded(
+            || {
+                crate::engine::with_store(&inner, |store| {
+                    #[cfg(feature = "test-hooks")]
+                    inner.hooks.long_call_delay();
+                    f(store)
+                })
+            },
+            move || {
+                let mut g = lock(&mark.state);
+                if matches!(*g, State::Open(_)) {
+                    *g = State::Panicked;
+                }
+            },
+        )
+    })
+}
+
 /// Runs `f` on the worker with the store taken out of the shared state (module docs).
 pub(crate) fn long<'e>(
     env: &'e Env,

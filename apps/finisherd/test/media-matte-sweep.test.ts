@@ -3,7 +3,8 @@
 // record names (any branch, an archived one, an undone record) is kept, so is a young one, and
 // any doubt (here a broken sole-writer chain) keeps every file. The sweep runs in the matte
 // hook's per-project turn and under the commit lock, so it never races either; a failure is
-// logged and never fails the open that started it.
+// logged and never fails the open that started it. Calls right after the open wait for the
+// sweep: none fails with ENGINE_BUSY because of it.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +171,34 @@ describe("the orphan matte sweep at project open (#363)", () => {
     const spy: Pick<ProjectRegistryShape, "locked"> = { locked: (id, f) => (calls.push(id), r.locked(id, f)) };
     await makeMatteSweep({ projects: spy, log, minAgeS: AGE_S }).atOpen(projectId);
     expect(calls).toEqual([projectId]);
+  });
+
+  test("a write and a read right after the open wait for its sweep, never ENGINE_BUSY", async () => {
+    let armed = false;
+    let swept: Promise<unknown> | undefined;
+    const r: ProjectRegistryShape = await registry({
+      onOpened: (id) => {
+        if (!armed) return;
+        // The sweep holds the engine for 1.5 s: longer than any caller's ENGINE_BUSY retries.
+        r.engineOf(id)!.delayNextLongCallForTest(1500);
+        swept = sweeper(r).atOpen(id);
+      },
+    });
+    const { projectId, dir } = await project(r);
+    const orphan = place(dir, matteName("a"));
+    await aged();
+    await run(r.close(projectId));
+    armed = true;
+    await run(r.open(dir));
+    const settle = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.result(e));
+    // At once, as a user or agent who opens and edits does, and again once the sweep has the engine.
+    const first = settle(r.snapshot(projectId, "main"));
+    await new Promise((res) => setTimeout(res, 300));
+    const write = settle(r.commit(projectId, tx("m1", 0, [addAsset()])));
+    const read = settle(r.snapshot(projectId, "main"));
+    for (const out of [await first, await write, await read]) expect(out).toMatchObject({ _tag: "Success" });
+    expect(await swept).toMatchObject({ outcome: "swept", removed: [{ name: matteName("a") }] });
+    expect(existsSync(orphan)).toBe(false);
   });
 
   test("a failed sweep is logged and resolves: the open that started it never fails", async () => {
