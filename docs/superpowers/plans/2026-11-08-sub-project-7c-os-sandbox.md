@@ -753,6 +753,7 @@ The `/usr/bin` developer shims (`git` and friends) are a trap. With a fresh `HOM
 - *D:* option 1: a follow-up issue (per-model and per-data-directory capabilities; stale entries of uninstalled versions on data directories; AppContainer profile accumulation).
 - The worker's program grant has the same shape but one container per family, so it is bounded: unchanged.
 - Tests added by the review: the race test asserts each entry once (no duplicate) and races an inheriting grant on the parent; `fin-node`'s Windows broker tests: two brokers' runtime grants leave one entry, and a runtime replaced by rename is granted again (`holds`).
+- **Residual (open point D; was #463):** other static grants still go to each plugin container: a model folder named by many plugins (READ, inherited onto every file in it) and a holder's data directory get one ACE per (package version, holder, access mode), never revoked; an uninstalled version's entries stay on the data directory and its AppContainer profile stays registered. Bounded by upgrades, not starts. Option: a per-model and per-data-directory capability SID on the token (the toolchain pattern), so each folder holds one entry, plus a sweep of versions no longer installed. Revisit when 8C's models get a producer (#440).
 
 ### Task 18: the worker and plugin escape attempts through the job host's own launch path (#442) — tier: opus — Windows
 

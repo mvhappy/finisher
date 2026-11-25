@@ -361,6 +361,10 @@ impl Cached {
 /// call); on Windows the volume serial number and file id
 /// (`crate::identity::file_identity`; the listing carries no file id, and a creation time
 /// survives NTFS tunnelling and `ReplaceFile`). `None`: unknown, which matches only `None`.
+#[cfg_attr(
+    all(windows, not(test)),
+    expect(dead_code, reason = "used on Windows by tests only")
+)]
 pub(crate) fn file_identity(path: &Path, meta: &fs::Metadata) -> Option<(u64, u128)> {
     #[cfg(unix)]
     {
