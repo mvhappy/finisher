@@ -114,9 +114,11 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 }
 
 /// The share of a run's cases a count reaches, per mille, measured over seeds 1-200 of 4096
-/// cases (#721): its mean and standard deviation. In the comments by each, the least of those
-/// runs (2.3-3.3 deviations below the mean), and the deviation measured over
-/// seeds 1-400 of 512 cases, which the 4096 one predicts (times √8) within 10%.
+/// cases ([`measure_shares`]; #721, re-measured with undos committed as internal applies,
+/// #729): its mean and standard deviation. In the comments by each, the least of those runs
+/// (2.4-3.1 deviations below the mean), and the deviation measured over seeds 1-400 of 512
+/// cases, which the 4096 one predicts (times √8) within 10%, but for placements' checked
+/// (17%), whose larger one is kept.
 #[derive(Clone, Copy)]
 struct Share {
     mean: f64,
@@ -127,33 +129,43 @@ const fn share(mean: f64, sd: f64) -> Share {
     Share { mean, sd }
 }
 
-/// Mixed histories ([`run_mixed`]) reaching the check: least 243.9‰; 18.7‰ at 512.
-const MIXED_CHECKED: Share = share(264.2, 6.7);
-/// Mixed histories hoisting alice's records: least 48.8‰; 10.2‰ at 512.
-const MIXED_HOISTED: Share = share(57.3, 3.6);
-/// Placements ([`run_places`]) reaching the check: least 177.5‰; 17.6‰ at 512.
-const PLACED_CHECKED: Share = share(198.2, 6.2);
-/// Placements hoisting alice's records: least 29.5‰; 8.4‰ at 512.
-const PLACED_HOISTED: Share = share(37.3, 3.0);
-/// Linked moves ([`run_linked`]) reaching the check: least 73.2‰; 11.3‰ at 512.
-const LINKED_CHECKED: Share = share(86.3, 4.1);
-/// Linked-move histories hoisting alice's records: least 7.3‰; 4.5‰ at 512.
-const LINKED_HOISTED: Share = share(11.2, 1.7);
-/// Linked moves the judge passes, compared with a record of bob's: least 6.1‰; 4.5‰ at 512.
-const LINKED_PASSED: Share = share(11.1, 1.7);
-/// Put-backs ([`run_put_back`]) reaching the check: least 209.2‰; 18.3‰ at 512.
-const PUT_BACK_CHECKED: Share = share(228.3, 7.1);
+/// Mixed histories ([`run_mixed`]) reaching the check: least 250.7‰; 18.6‰ at 512.
+const MIXED_CHECKED: Share = share(270.3, 6.6);
+/// Mixed histories hoisting alice's records: least 48.6‰; 9.9‰ at 512.
+const MIXED_HOISTED: Share = share(59.0, 3.7);
+/// Placements ([`run_places`]) reaching the check: least 182.9‰; 18.8‰ at 512, kept (√8 x
+/// 6.6), not the 5.7‰ measured at 4096.
+const PLACED_CHECKED: Share = share(199.3, 6.6);
+/// Placements hoisting alice's records: least 30.0‰; 8.4‰ at 512.
+const PLACED_HOISTED: Share = share(37.7, 2.9);
+/// Linked moves ([`run_linked`]) reaching the check: least 72.8‰; 13.1‰ at 512.
+const LINKED_CHECKED: Share = share(86.6, 4.4);
+/// Linked-move histories hoisting alice's records: least 6.1‰; 4.6‰ at 512.
+const LINKED_HOISTED: Share = share(11.0, 1.6);
+/// Linked moves the judge passes, compared with a record of bob's: least 7.3‰; 4.9‰ at 512.
+const LINKED_PASSED: Share = share(11.2, 1.6);
+/// Put-backs ([`run_put_back`]) reaching the check: least 214.1‰; 16.5‰ at 512.
+const PUT_BACK_CHECKED: Share = share(228.4, 5.6);
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
 /// reindexed, renamed, copied, met): more means the oracle checks less than it claims. Measured
-/// at most 0.37% over seeds 1-200 of 4096 cases (mixed), 0.98% over seeds 1-400 of 512 (#721).
+/// at most 0.37% over seeds 1-200 of 4096 cases (mixed), 0.78% over seeds 1-400 of 512 (#729).
 const EXCUSED_MAX: usize = 2;
 
 /// The most, in percent, of the cases whose alice's records would hoist that the gate sends to
 /// the baseline (`seen_oracle::passes_at_seen`), give or take three cases: more means the gate,
-/// not the judge, decides the cases. Measured at most 25.5% over seeds 1-200 of 4096 cases
-/// (`run_linked`; placement 14.8%, mixed 6.8%; #721).
+/// not the judge, decides the cases. Measured at most 23.2% over seeds 1-200 of 4096 cases
+/// (`run_linked`; placement 13.3%, mixed 8.4%; #729).
 const GATED_SHARE_MAX: usize = 40;
+
+/// The most stale undos a run's histories drop, in percent of its cases (`seen_oracle::Undos`):
+/// undos a record of the other author since meets, which the history would rebase and `mixed`
+/// writes another record in place of. More means the runners reach fewer undos than they
+/// claim. Measured at most 0.93% over seeds 1-200 of 4096 cases (placement; mixed 0.49%,
+/// linked 0.63%), 1.56% over seeds 1-400 of 512 (#729). Before #729, every undo refused in a
+/// client's apply (unless an op was internal) was dropped so: 11.8% of mixed cases, 4.0% of
+/// placements, 2.1% of linked moves.
+const STALE_MAX: usize = 3;
 
 /// A floor on a count measured at `share` of a run of `cases`: its mean less four standard
 /// deviations at that many cases (the measured one, which falls as 1/√cases). Four, not three:
@@ -184,11 +196,16 @@ struct Tally {
     hoisted: usize,
     /// Cases sending a linked move the judge passed (`seen_oracle::take_linked`).
     linked: usize,
+    /// Cases checked whose window holds an undo (or redo) of a slide
+    /// (`seen_oracle::undoes_a_slide`, #729).
+    slide_undone: usize,
+    /// How the histories' undos came out (`seen_oracle::take_undos`).
+    undos: Undos,
 }
 
 impl Tally {
     /// Checks a run of `cases`: at least `min` cases reached the check, few were excused
-    /// without it.
+    /// without it, few dropped a stale undo.
     fn check(&self, what: &str, cases: usize, min: usize) {
         assert!(
             self.checked >= min,
@@ -200,6 +217,11 @@ impl Tally {
         assert!(
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
+        );
+        assert!(
+            self.undos.stale * 100 <= cases * STALE_MAX,
+            "{} stale undos dropped in {cases} {what} cases: {self:?}",
+            self.undos.stale
         );
     }
 
@@ -221,10 +243,10 @@ impl Tally {
 }
 
 /// The oracle's per-thread counts since the last call.
-struct Counts(usize, usize, usize);
+struct Counts(usize, usize, usize, Undos);
 
 fn take_counts() -> Counts {
-    Counts(take_gated(), take_hoisted(), take_linked())
+    Counts(take_gated(), take_hoisted(), take_linked(), take_undos())
 }
 
 impl Counts {
@@ -233,15 +255,22 @@ impl Counts {
             gated: self.0,
             hoisted: self.1,
             linked: self.2,
+            undos: self.3,
             ..t
         }
     }
 }
 
-fn tally(t: &std::cell::RefCell<Tally>, c: Case) {
+/// Counts case `c`, judged over the window from `seen` of `log`.
+fn tally(t: &std::cell::RefCell<Tally>, log: &Log, seen: usize, c: Case) {
     let mut t = t.borrow_mut();
     match c {
-        Case::Checked => t.checked += 1,
+        Case::Checked => {
+            t.checked += 1;
+            if log.records[seen..].iter().any(undoes_a_slide) {
+                t.slide_undone += 1;
+            }
+        }
         Case::Refused => t.refused += 1,
         Case::Rippled => t.rippled += 1,
         Case::Met => t.met += 1,
@@ -276,7 +305,8 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
             }
             // The base one or two records below the head, the cursor in its lower half.
             let base = n.saturating_sub(1 + b % 2);
-            tally(&t, commutes(&log, (w % (base / 2 + 1), base), &ours)?);
+            let seen = w % (base / 2 + 1);
+            tally(&t, &log, seen, commutes(&log, (seen, base), &ours)?);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -325,7 +355,8 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
                 return Ok(());
             }
             let base = n.saturating_sub(b % 2);
-            tally(&t, commutes(&log, (w % (base / 2 + 1), base), &ours)?);
+            let seen = w % (base / 2 + 1);
+            tally(&t, &log, seen, commutes(&log, (seen, base), &ours)?);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -391,7 +422,8 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
                 return Ok(());
             }
             let base = n.saturating_sub(b % 2);
-            tally(&t, commutes(&log, (w % (base / 2 + 1), base), &[ours])?);
+            let seen = w % (base / 2 + 1);
+            tally(&t, &log, seen, commutes(&log, (seen, base), &[ours])?);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -430,7 +462,7 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
                 &[false, false, true],
             );
             if log.records.len() == 3 && log.records[2].tx.author == "alice" {
-                tally(&t, commutes(&log, (0, 3), &ours)?);
+                tally(&t, &log, 0, commutes(&log, (0, 3), &ours)?);
             }
             Ok(())
         })
@@ -464,8 +496,8 @@ fn a_passed_placement_commutes_with_the_window() {
 }
 
 /// A passed linked move commutes with the window, over [`run_linked`] histories. Most cases
-/// are skipped (ours does not realise) or refused: 7.3-9.7% reach the check, 0.6-1.6% send a
-/// linked move the judge passes and compare it (#721; floors hold at 512 cases, [`floor`],
+/// are skipped (ours does not realise) or refused: 7.3-9.9% reach the check, 0.7-1.7% send a
+/// linked move the judge passes and compare it (#721, #729; floors hold at 512 cases, [`floor`],
 /// where those of the hoisted and the passed are 0). 4096 cases:
 /// with the judge's linked members' legs dropped, 16 of 16 seeds fail on the oracle's own
 /// assertion (11 at 2048, 5 at 512).
@@ -534,4 +566,140 @@ fn the_oracle_catches_dropped_entity_hits() {
             Err(e) => assert!(e.contains(ORACLE), "{what}: not the oracle's failure: {e}"),
         }
     }
+}
+
+/// The runners reach undos of slides (#729): `mixed` commits undos as internal applies, so a
+/// slide's inverse, naming its sides, is committed, and a write is checked over a window
+/// holding it. One fixed seed, 512 cases of mixed histories and of placements.
+#[test]
+fn the_oracle_checks_undos_of_slides() {
+    let runner = || {
+        TestRunner::new_with_rng(
+            quiet(proptest::test_runner::Config {
+                cases: 512,
+                ..proptest::test_runner::Config::default()
+            }),
+            proptest::test_runner::TestRng::deterministic_rng(
+                proptest::test_runner::RngAlgorithm::ChaCha,
+            ),
+        )
+    };
+    for (what, t) in [
+        ("mixed", run_mixed(&mut runner()).unwrap()),
+        ("placement", run_places(&mut runner()).unwrap()),
+    ] {
+        assert!(
+            t.undos.slides > 0 && t.slide_undone > 0,
+            "{what}: no undo of a slide checked: {t:?}"
+        );
+    }
+}
+
+/// Measures the runners' shares ([`Share`], #721): each runner over seeds `SEEN_SEEDS` (`a-b`,
+/// 1-200 by default) of `PROPTEST_CASES` cases (4096) on `SEEN_THREADS` threads (6). Prints
+/// each count's mean, standard deviation and least per mille, the most excused and gated, and
+/// each failing seed's minimal case; fails when one does. By hand, in release:
+/// `cargo test --release -p fin-core --test seen_rev_props measure_shares -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore]
+fn measure_shares() {
+    use proptest::test_runner::{RngAlgorithm, TestRng};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    type Run = fn(&mut TestRunner) -> Result<Tally, String>;
+    let runners: [(&str, Run); 4] = [
+        ("mixed", run_mixed),
+        ("placement", run_places),
+        ("linked", run_linked),
+        ("put-back", run_put_back),
+    ];
+    let env = |k: &str| std::env::var(k).ok();
+    let (lo, hi): (u64, u64) = env("SEEN_SEEDS")
+        .and_then(|s| {
+            let (a, b) = s.split_once('-')?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((1, 200));
+    let threads: usize = env("SEEN_THREADS")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
+    let cases = prop_config(4096).cases as usize;
+    let next = AtomicU64::new(lo);
+    let got = Mutex::new(Vec::new());
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed > hi {
+                        break;
+                    }
+                    let mut bytes = [0u8; 32];
+                    bytes[..8].copy_from_slice(&seed.to_le_bytes());
+                    for (i, (_, run)) in runners.iter().enumerate() {
+                        let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
+                        let config = quiet(prop_config(4096));
+                        let t = run(&mut TestRunner::new_with_rng(config, rng));
+                        got.lock().unwrap().push((i, seed, t));
+                    }
+                }
+            });
+        }
+    });
+    let mut got = got.into_inner().unwrap();
+    got.sort_by_key(|(i, seed, _)| (*i, *seed));
+    type Count = fn(&Tally) -> usize;
+    let counts: [(&str, Count); 9] = [
+        ("checked", |t| t.checked),
+        ("hoisted", |t| t.hoisted),
+        ("linked", |t| t.linked),
+        ("slide undone", |t| t.slide_undone),
+        ("undos", |t| t.undos.committed),
+        ("client-refused undos", |t| t.undos.client_refused),
+        ("undos of slides", |t| t.undos.slides),
+        ("stale undos", |t| t.undos.stale),
+        ("excused", |t| {
+            t.enabled + t.depends + t.reindexed + t.renamed + t.copied + t.met
+        }),
+    ];
+    let mut failed = 0;
+    for (i, (what, _)) in runners.iter().enumerate() {
+        let ok: Vec<&Tally> = got
+            .iter()
+            .filter(|(j, _, _)| *j == i)
+            .filter_map(|(_, _, t)| t.as_ref().ok())
+            .collect();
+        for (_, seed, t) in got.iter().filter(|(j, _, _)| *j == i) {
+            if let Err(e) = t {
+                failed += 1;
+                eprintln!("FAILED {what} seed {seed}: {e}");
+            }
+        }
+        eprintln!(
+            "{what}: {} of {} seeds passed, {cases} cases",
+            ok.len(),
+            hi - lo + 1
+        );
+        for (name, count) in counts {
+            let ms: Vec<f64> = ok
+                .iter()
+                .map(|t| count(t) as f64 * 1000.0 / cases as f64)
+                .collect();
+            let n = ms.len().max(2) as f64;
+            let mean = ms.iter().sum::<f64>() / ms.len().max(1) as f64;
+            let sd = (ms.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+            let (least, most) = ms
+                .iter()
+                .fold((f64::MAX, 0f64), |(l, m), x| (l.min(*x), m.max(*x)));
+            eprintln!("  {name}: mean {mean:.1}‰ sd {sd:.1}‰ least {least:.1}‰ most {most:.1}‰");
+        }
+        let gated = ok
+            .iter()
+            .filter(|t| t.gated + t.hoisted > 0)
+            .map(|t| t.gated as f64 * 100.0 / (t.gated + t.hoisted) as f64)
+            .fold(0f64, f64::max);
+        eprintln!("  gated share: most {gated:.1}%");
+    }
+    assert_eq!(failed, 0, "{failed} runs failed");
 }
