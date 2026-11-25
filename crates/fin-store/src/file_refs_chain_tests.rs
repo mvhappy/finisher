@@ -234,3 +234,135 @@ fn a_failed_broken_write_still_refuses_for_the_rest_of_the_process() {
     s.note_acquired(&previous(&[(2, Some(me.as_str()))]), 3, false);
     assert_eq!(chain(&s.conn).as_deref(), Some(BROKEN));
 }
+
+#[test]
+fn a_failed_broken_write_still_refuses_after_a_reopen_in_this_process() {
+    let (t, mut s) = store();
+    let (data, dir) = (t.path().join("data"), t.path().join("p"));
+    s.conn.execute_batch("PRAGMA query_only = 1").unwrap();
+    s.note_acquired(&previous(&[]), 2, true);
+    s.conn.execute_batch("PRAGMA query_only = 0").unwrap();
+    assert_eq!(chain(&s.conn).as_deref(), Some("1"), "the write failed");
+    s.close().unwrap();
+    // The reopen's lone acquisition would extend over the stored epoch.
+    let mut s = Store::open(&data, &dir).unwrap();
+    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(
+        doubts(&mut s).contains(&"otherWriter"),
+        "{:?}",
+        doubts(&mut s)
+    );
+    assert_eq!(chain(&s.conn).as_deref(), Some(BROKEN));
+}
+
+/// A store over `dir` whose folder reports `kind` (detected).
+fn opts_detecting(
+    dir: &std::path::Path,
+    kind: crate::storage_kind::StorageKind,
+) -> crate::OpenOptions {
+    let folder = crate::folder::LocalFolder::new(dir.to_path_buf(), kind);
+    let mut opts = crate::OpenOptions::default();
+    opts.backends.folder = Some(std::sync::Arc::new(folder));
+    opts
+}
+
+const DROPBOX: crate::storage_kind::StorageKind =
+    crate::storage_kind::StorageKind::Sync(crate::conflict_names::Provider::Dropbox);
+
+fn set_override(dir: &std::path::Path, kind: &str) {
+    let file = dir.join("finisher.project.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    v["storageOverride"] = kind.into();
+    std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+#[test]
+fn a_created_project_on_a_sync_folder_never_sweeps() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, dir) = (tmp.path().join("data"), tmp.path().join("p"));
+    let opts = opts_detecting(&dir, DROPBOX);
+    let mut s =
+        Store::create_with(&data, &dir, "Demo", Rational::from_int(30), None, opts).unwrap();
+    assert!(s.lease().is_some());
+    assert!(
+        doubts(&mut s).contains(&"storageNotLocal"),
+        "{:?}",
+        doubts(&mut s)
+    );
+    s.close().unwrap();
+    let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, DROPBOX)).unwrap();
+    assert!(s.lease().is_some());
+    assert!(doubts(&mut s).contains(&"storageNotLocal"));
+}
+
+#[test]
+fn a_chain_started_locally_never_sweeps_once_the_folder_shows_as_sync() {
+    let (t, mut s) = store();
+    let (data, dir) = (t.path().join("data"), t.path().join("p"));
+    assert_eq!(doubts(&mut s), Vec::<&str>::new());
+    s.close().unwrap();
+    let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, DROPBOX)).unwrap();
+    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(
+        doubts(&mut s).contains(&"storageNotLocal"),
+        "{:?}",
+        doubts(&mut s)
+    );
+}
+
+#[test]
+fn a_sync_folder_with_a_local_override_never_starts_or_sweeps() {
+    let (t, s) = store();
+    let (data, dir) = (t.path().join("data"), t.path().join("p"));
+    let db = s.db_path.clone();
+    s.close().unwrap();
+    let c = Connection::open(&db).unwrap();
+    c.execute("DELETE FROM meta WHERE key = ?1", [SOLE_WRITER_EPOCH])
+        .unwrap();
+    drop(c);
+    set_override(&dir, "local");
+    let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, DROPBOX)).unwrap();
+    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    assert!(s.storage_warning().is_some(), "the override weakens sync");
+    assert_eq!(chain(&s.conn), None, "unstarted");
+    let d = doubts(&mut s);
+    assert!(
+        d.contains(&"storageNotLocal") && d.contains(&"otherWriter"),
+        "{d:?}"
+    );
+}
+
+/// The chain a create into `dir` (prepared by `prepare`) on a sync folder leaves.
+fn created_chain(prepare: impl Fn(&std::path::Path)) -> Option<String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let (data, dir) = (tmp.path().join("data"), tmp.path().join("p"));
+    prepare(&dir);
+    let opts = opts_detecting(&dir, DROPBOX);
+    let s = Store::create_with(&data, &dir, "Demo", Rational::from_int(30), None, opts).unwrap();
+    assert!(s.lease().is_some());
+    chain(&s.conn)
+}
+
+#[test]
+fn only_a_fresh_folder_starts_the_chain_at_create() {
+    assert_eq!(
+        created_chain(|_| {}).as_deref(),
+        Some("1"),
+        "made by the create"
+    );
+    let empty = |d: &std::path::Path| std::fs::create_dir_all(d).unwrap();
+    assert_eq!(
+        created_chain(empty).as_deref(),
+        Some("1"),
+        "an empty folder"
+    );
+    let with = |sub: &'static str| {
+        move |d: &std::path::Path| std::fs::create_dir_all(d.join(sub)).unwrap()
+    };
+    assert_eq!(created_chain(with("assets")), None, "assets/ already there");
+    assert_eq!(
+        created_chain(with(".finisher")),
+        None,
+        ".finisher/ already there"
+    );
+}

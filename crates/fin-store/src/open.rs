@@ -329,7 +329,6 @@ impl Store {
             #[cfg(any(test, feature = "test-hooks"))]
             before_commit: None,
             namespace: None,
-            chain_broken: false,
         }
     }
 

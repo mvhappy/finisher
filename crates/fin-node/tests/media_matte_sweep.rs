@@ -301,6 +301,29 @@ fn any_doubt_keeps_everything() {
 }
 
 #[test]
+fn sync_storage_keeps_everything_and_says_so() {
+    let f = fx();
+    let (data, dir) = (f.root.join("data"), f.dir.clone());
+    let p = f.put(&matte("a"), b"x");
+    let Fx { _tmp, store, .. } = f;
+    store.close().unwrap();
+    let file = dir.join("finisher.project.json");
+    let mut v: Value = serde_json::from_slice(&read(&file)).unwrap();
+    v["storageOverride"] = "sync:dropbox".into();
+    fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+    let mut store = Store::open(&data, &dir).unwrap();
+    assert!(store.lease().is_some());
+    let r = sweep(&mut store, 0).unwrap();
+    assert_eq!(r.outcome, Outcome::Kept);
+    assert!(
+        r.doubts.iter().any(|d| d == "storageNotLocal"),
+        "{:?}",
+        r.doubts
+    );
+    assert!(fs::exists(&p).unwrap());
+}
+
+#[test]
 fn a_lost_lease_mid_run_stops_the_sweep() {
     let mut f = fx();
     let (a, b) = (matte("a"), matte("b"));

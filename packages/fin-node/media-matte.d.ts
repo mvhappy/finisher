@@ -23,7 +23,8 @@ export declare function placeContentOnce(from: string, dir: string, prefix: stri
 /**
  * What `Engine.sweepMattes` resolves to, as JSON (#363 phase 1). `outcome`: `none` (no `assets/`
  * folder, or it is a link; no `matte-<blake3>.mp4` file; none old enough), `kept` (a doubt in
- * `doubts` kept every file: a fin-store sweep doubt code or `unparsedRecord`), `swept` (the log
+ * `doubts` kept every file: a fin-store sweep doubt code, such as `storageNotLocal` on sync or
+ * network storage, or `unparsedRecord`), `swept` (the log
  * was read; `removed` and `kept` say what happened to each unreferenced file). A `kept` reason:
  * `linked` (more than one link), `changed` (not the file listed any more), `fence` (the lease
  * check failed; the sweep stopped there), `io` (the journal or the unlink failed). Each removal

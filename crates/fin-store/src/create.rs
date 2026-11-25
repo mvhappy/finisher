@@ -204,6 +204,10 @@ impl Store {
             return existing(server_data, project_dir, f, &genesis, idem, opts);
         }
         let made_dir = !f.is_dir(&FolderKey::root());
+        // A fresh folder: made here, or holding neither `.finisher/` nor `assets/` (#363).
+        let fresh = made_dir
+            || !(f.is_dir(&FolderKey::dot())
+                || FolderKey::parse("assets").is_ok_and(|k| f.is_dir(&k)));
         f.make_dir(&FolderKey::root())
             .map_err(f.unwritable(&FolderKey::root()))?;
         let identity = server_identity(server_data)?;
@@ -222,7 +226,7 @@ impl Store {
             fs::create_dir_all(&db_dir).map_err(StoreError::io(&db_dir))?;
             db_lock = Some(crate::dblock::shared(&db_dir)?);
             crate::orphans::mark(&db_dir, project_dir).map_err(StoreError::io(&db_dir))?;
-            build(&db_path, &project, project_dir)
+            build(&db_path, &project, project_dir, fresh)
         })();
         if let Err(e) = built {
             drop(db_lock.take());
@@ -279,6 +283,7 @@ fn build(
     db_path: &Path,
     project: &fin_core::Project,
     project_dir: &Path,
+    fresh: bool,
 ) -> Result<(), StoreError> {
     let dir = db_path.parent().unwrap_or(Path::new("."));
     let tmp = dir.join(format!(
@@ -288,8 +293,11 @@ fn build(
     let mut conn = db::connect(&tmp, true)?;
     db::init(&mut conn, project, MAIN)?;
     copies::record(&conn, project_dir)?;
-    // A new project: no other machine can have written to it yet (#363).
-    crate::file_refs::start_chain(&conn)?;
+    // A new project in a fresh folder: no other machine can have written to it yet (#363).
+    // A folder holding `.finisher/` or `assets/` may hold another's writes: no chain.
+    if fresh {
+        crate::file_refs::start_chain(&conn)?;
+    }
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     drop(conn);
     for ext in ["-wal", "-shm"] {

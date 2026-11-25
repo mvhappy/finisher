@@ -300,8 +300,6 @@ pub struct Store {
     seen_through: Option<u64>,
     /// The id namespace this device claimed, once a real write needed it ([`devices`]).
     namespace: Option<devices::Namespace>,
-    /// The sole-writer chain broke in this process, written or not (`file_refs`).
-    chain_broken: bool,
     /// What writes check their target branch against ([`Store::with_guard`]).
     guard: WriteGuard,
     /// What history writes do with an item whose neighbours are both gone

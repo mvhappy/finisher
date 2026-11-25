@@ -26,14 +26,20 @@
 //!   `wait` is false), the stored epoch is the last one, and every epoch the acquisition
 //!   skipped is a claim of this server (a leftover claim of its own, owner decision
 //!   2026-11-24). An acquisition that does not extend it writes `broken`, for good: its own
-//!   claim would otherwise let the next lone acquisition skip over it; the store also keeps
-//!   the break in memory, so a failed write of it still refuses for the rest of the process.
+//!   claim would otherwise let the next lone acquisition skip over it; the break is also kept
+//!   in memory for the process, keyed by the project id, so a failed write of it still
+//!   refuses after a close and reopen.
 //! - Where the chain starts (any doubt keeps the file): a database this server creates for a
-//!   new project holds `0` ([`start_chain`]), which its first acquisition extends. A database
+//!   new project in a fresh folder holds `0` ([`start_chain`]), which its first acquisition
+//!   extends. A database
 //!   without the key starts it only on storage that cannot hold another machine's unseen
 //!   writes (a local folder: not a sync folder or network share), at a first acquisition with
 //!   no other writer and no other server in `segmentWriters`; elsewhere it stays unstarted
 //!   (a matte synced ahead of the segment naming it is never an orphan).
+//! - Storage: on anything but local storage (in use and detected, no override warning) the
+//!   sweep has a doubt of its own (`storageNotLocal`), whatever the chain says: a chain started
+//!   at create, or while the folder was local, could extend while another machine's claim and
+//!   segment lag behind its matte.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -108,7 +114,10 @@ impl Store {
         if log_gap(&self.conn)? {
             doubts.push("logGap");
         }
-        if self.chain_broken || !sole_writer(&self.conn, &self.server_id, epoch)? {
+        if !self.storage_is_local() {
+            doubts.push("storageNotLocal");
+        }
+        if self.chain_broken() || !sole_writer(&self.conn, &self.server_id, epoch)? {
             doubts.push("otherWriter");
         }
         Ok(doubts)
@@ -146,11 +155,12 @@ impl Store {
     }
 
     /// [`note_acquired`] for this store's acquisition of `epoch`.
-    /// A break is kept in memory too: a failed write of `broken` still refuses the sweep, and
-    /// extends no later acquisition, for the rest of this process.
+    /// A break is kept in memory too, for this project in the whole process
+    /// ([`BROKEN_CHAINS`]): a failed write of `broken` still refuses the sweep, and extends no
+    /// later acquisition, also after a close and reopen.
     pub(crate) fn note_acquired(&mut self, previous: &Previous, epoch: u64, wait: bool) {
-        let may_start = self.chain_may_start();
-        let wait = wait || self.chain_broken;
+        let may_start = self.storage_is_local();
+        let wait = wait || self.chain_broken();
         let noted = note_acquired(
             &self.conn,
             &self.server_id,
@@ -159,18 +169,39 @@ impl Store {
             wait,
             may_start,
         );
-        self.chain_broken |= noted == Noted::Broken;
+        if noted == Noted::Broken {
+            broken_chains().insert(self.project_id.clone());
+        }
+    }
+
+    /// Whether this project's chain broke in this process ([`BROKEN_CHAINS`]).
+    fn chain_broken(&self) -> bool {
+        broken_chains().contains(&self.project_id)
     }
 
     /// Whether this project's storage cannot hold another machine's unseen writes: a local
     /// folder (detected and in use), not a sync folder or network share, nor a sync kind an
-    /// override weakened.
-    fn chain_may_start(&self) -> bool {
+    /// override weakened. Where the chain may start; elsewhere every sweep has a doubt
+    /// (`storageNotLocal`): a matte synced ahead of the segment naming it is never an orphan,
+    /// whatever the chain says.
+    fn storage_is_local(&self) -> bool {
         use crate::storage_kind::StorageKind::Local;
         self.folder.kind() == Local
             && self.storage_kind() == Local
             && self.storage_warning.is_none()
     }
+}
+
+/// The projects (by id) whose sole-writer chain broke in this process, written or not: a
+/// [`Store`] closed and reopened here still knows the break (#363). Keyed by the project, not
+/// the database: a break by any server data dir of this process refuses them all (any doubt
+/// keeps the file), and no path spelling or I/O decides it.
+static BROKEN_CHAINS: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn broken_chains() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    // A poisoned set still holds every break recorded.
+    BROKEN_CHAINS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Whether a compaction leaves a doubt (owner choice O3(a): only one unfinished or abandoned,
@@ -348,16 +379,16 @@ pub(crate) fn note_acquired(
     // the next lone acquisition extends over our own claim at it, which no other server could
     // have held. A failed write of `BROKEN` leaves the old epoch too, which a later lone
     // acquisition could extend over a claim that saw another writer: the store keeps the break
-    // in memory for the rest of the process ([`Store::note_acquired`]); a later process does
-    // not know it (logged).
+    // in memory for the rest of the process ([`Store::note_acquired`]), across reopens; a
+    // later process does not know it (logged).
     if let Err(e) = set_meta(conn, SOLE_WRITER_EPOCH, &value) {
         eprintln!("finisher: could not record the sole-writer chain as {value}: {e}");
     }
     noted
 }
 
-/// Starts the chain of a database this server creates for a new project: `0`, which its
-/// first acquisition (epoch 1) extends on any storage.
+/// Starts the chain of a database this server creates for a new project in a fresh folder
+/// (`create`): `0`, which its first acquisition (epoch 1) extends on any storage.
 pub(crate) fn start_chain(conn: &Connection) -> Result<(), StoreError> {
     set_meta(conn, SOLE_WRITER_EPOCH, "0")
 }
