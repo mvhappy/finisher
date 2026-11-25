@@ -131,8 +131,11 @@ test("prepare at the checked rev writes snapshot, manifest and params; refusals 
   expect(read("snapshot.json").project.timelines[0].markers ?? []).toEqual([]);
   const manifest = read("manifest.json");
   expect(manifest.assets).toEqual([expect.objectContaining({ asset, kind: "media", input: `asset:${asset}` })]);
-  // Portable: the manifest names inputs, never the original's host path.
-  expect(JSON.stringify(manifest)).not.toContain(a1);
+  // Portable: the answer and the manifest name inputs, never the original's host path (as JSON
+  // writes it: a Windows path's `\` escaped).
+  const hostPath = JSON.stringify(a1).slice(1, -1);
+  expect(JSON.stringify(manifest)).not.toContain(hostPath);
+  expect(JSON.stringify(done)).not.toContain(hostPath);
   const inputs = read("inputs.json");
   expect(inputs.inputs).toEqual([
     expect.objectContaining({ name: `asset:${asset}`, kind: "file", source: expect.objectContaining({ type: "asset", asset, location: expect.objectContaining({ path: "a1.wav" }) }) }),
