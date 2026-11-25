@@ -113,7 +113,8 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
     }
 }
 
-/// The share of cases, in percent, that must reach the commutation check.
+/// The share of cases, in percent, that must reach the commutation check. The placement runs
+/// come nearest: 18.6-21.8% over 156 runs of 4096 cases (#702), about 95 of 512 at the least.
 const CHECKED_MIN: usize = 15;
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,

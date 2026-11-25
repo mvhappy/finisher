@@ -39,9 +39,9 @@ pub enum Case {
     Copied,
     /// Passed; ours ripples, and the window's records, replayed unmapped, do not commute.
     Rippled,
-    /// Passed; a record of bob's, replayed after ours, changed an entity ours made (a slide
-    /// moving the edge of its new neighbour), which did not exist when he wrote it: the sides
-    /// differ only on ours' new entities (#635).
+    /// Passed; a record of bob's, replayed after ours, moved an edge of an entity ours made (a
+    /// slide moving the edge of its new neighbour), which did not exist when he wrote it: the
+    /// sides differ only on the entities so met (#635, #702).
     Met,
 }
 
@@ -112,18 +112,35 @@ pub fn placements(frame: &Project, op: &Op) -> Vec<(String, Rational, bool)> {
     out
 }
 
-/// Whether `op` moves a linked item of `frame`: its members move by its delta, so one op cannot
-/// put each back below a ripple of its own track.
-fn linked_move(frame: &Project, op: &Op) -> bool {
-    placements(frame, op).first().is_some_and(|x| x.2)
+/// Whether `op` moves a linked item of `frame` and a shift of bob's (one of `shifted`, the
+/// tracks his replayed records shift on) is on a track it places on ([`placements`]): its
+/// members move by the named item's delta, so one op cannot put each back below his ripples.
+/// Only such a move is not read back and keeps the oracle's excuses for it; one no shift of
+/// his meets is read as any other op (#702).
+fn shifted_linked(frame: &Project, op: &Op, shifted: &[String]) -> bool {
+    let places = placements(frame, op);
+    places.first().is_some_and(|x| x.2) && places.iter().any(|(t, _, _)| shifted.contains(t))
+}
+
+/// The tracks `shifts` are on.
+fn tracks_of<'a>(shifts: impl IntoIterator<Item = &'a Vec<fin_core::Shift>>) -> Vec<String> {
+    let mut v: Vec<String> = shifts
+        .into_iter()
+        .flatten()
+        .map(|s| s.track.clone())
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// `t` with each place it names on a track (an insert's or move's) read back through
 /// `shifts` (bob's records', in order) there, the latest first: where it lands below them, so that his
 /// ripples, replayed after it, carry it where it is in the base (#635). The judge reads ours'
 /// position back through his shifts the same way, so an exact check, not an excuse for any
-/// difference on that track. Not a linked move's ([`linked_move`]): its members move by the
-/// named item's delta, which a place read back on one track would change on the others.
+/// difference on that track. Not a linked move's that a shift of his meets
+/// ([`shifted_linked`]): its members move by the named item's delta, which a place read back on
+/// one track would change on the others.
 pub fn unshifted(
     frame: &Project,
     t: &fin_core::Tx,
@@ -131,8 +148,9 @@ pub fn unshifted(
 ) -> fin_core::Tx {
     use fin_core::rebase::{Assoc, StepMap};
     let mut t = t.clone();
+    let shifted = tracks_of(shifts);
     for op in &mut t.ops {
-        if linked_move(frame, op) {
+        if shifted_linked(frame, op, &shifted) {
             continue;
         }
         let (track, at) = match op {
@@ -294,11 +312,12 @@ pub fn strip(p: &Project, ids: &[String]) -> Project {
 }
 
 /// Record `c`, as stored, replayed on `p` (`apply_committed`: its intent and bindings), its
-/// put-backs of the items `as_was` names ([`put_back_as_was`]) taking each item as `p` holds
-/// it: replayed after ours, his snapshot would put back what ours changed on the item, which in
-/// the real order comes after it (#608). The pair itself stays (removing an item can dissolve
-/// its neighbours' link group, which his put-back rebuilds), and what his other ops and
-/// records did to the item is compared (#635).
+/// put-backs of the items `as_was` names ([`put_back_as_was`]) taking each item, and the track
+/// it is on, as `p` holds them: replayed after ours, his snapshot would put back what ours
+/// changed on the item (a move to another track included), which in the real order comes
+/// after it (#608, #702). The pair itself stays (removing an item can dissolve its neighbours'
+/// link group, which his put-back rebuilds), and what his other ops and records did to the
+/// item is compared (#635). Its mode stays his: a pair removes and puts back on one track.
 pub fn replay(
     p: &Project,
     c: &fin_core::CommittedTx,
@@ -308,9 +327,9 @@ pub fn replay(
     for op in &mut tx.ops {
         if let Op::ItemRestore(r) = op
             && as_was.contains(&r.item.id)
-            && let Some(now) = item_in(p, &r.item.id)
+            && let Some((track, now)) = item_on(p, &r.item.id)
         {
-            r.item = now;
+            (r.track, r.item) = (track, now);
         }
     }
     fin_core::apply_committed(p, &tx, &c.bindings).ok()
@@ -318,12 +337,17 @@ pub fn replay(
 
 /// Item `id` in `p`.
 fn item_in(p: &Project, id: &str) -> Option<fin_core::Item> {
+    item_on(p, id).map(|(_, i)| i)
+}
+
+/// Item `id` in `p`, with the track it is on.
+fn item_on(p: &Project, id: &str) -> Option<(String, fin_core::Item)> {
     p.timelines
         .iter()
         .flat_map(|tl| &tl.tracks)
-        .flat_map(|t| &t.items)
-        .find(|i| i.id == id)
-        .cloned()
+        .flat_map(|t| t.items.iter().map(move |i| (t, i)))
+        .find(|(_, i)| i.id == id)
+        .map(|(t, i)| (t.id.clone(), i.clone()))
 }
 
 /// The state at `seen` with alice's records `mine` replayed on it, and the shifts of bob's
@@ -378,8 +402,27 @@ pub fn commutes(
 /// [`commutes`] for alice's `ops`, as planned at `base`.
 pub fn commutes_ops(
     log: &Log,
+    window: (usize, usize),
+    ops: Vec<Op>,
+) -> Result<Case, TestCaseError> {
+    check(log, window, ops, true)
+}
+
+/// [`commutes_ops`] as if the judgment passed the write: what the oracle says of a write the
+/// judge refuses, were a mutation of it to pass the write.
+pub fn passed_commutes(
+    log: &Log,
+    window: (usize, usize),
+    ops: Vec<Op>,
+) -> Result<Case, TestCaseError> {
+    check(log, window, ops, false)
+}
+
+fn check(
+    log: &Log,
     (seen, base): (usize, usize),
     ops: Vec<Op>,
+    judge: bool,
 ) -> Result<Case, TestCaseError> {
     let (frame, head) = (&log.states[base], log.head());
     if ops.is_empty() {
@@ -390,10 +433,12 @@ pub fn commutes_ops(
     let Ok(own) = apply_tx_mode(frame, &t, &mut MemIds::after(frame), mode) else {
         return Ok(Case::Skipped);
     };
-    let got = log.judged(&t, &own.diff, &log.window(seen as u64, base as u64));
-    prop_assert!(got.is_ok(), "{got:?}");
-    if got.unwrap().is_some() {
-        return Ok(Case::Refused);
+    if judge {
+        let got = log.judged(&t, &own.diff, &log.window(seen as u64, base as u64));
+        prop_assert!(got.is_ok(), "{got:?}");
+        if got.unwrap().is_some() {
+            return Ok(Case::Refused);
+        }
     }
     let sent = fin_core::canonicalize(frame, &t).unwrap();
     let names = Names::of(&t, &own);
@@ -469,6 +514,12 @@ pub fn commutes_ops(
         return Ok(Case::Skipped);
     }
     let right = apply_at(frame, &sent);
+    // The tracks bob's replayed records shift on, as replayed here and as recorded.
+    let shifted = tracks_of(
+        shifts
+            .iter()
+            .chain(replayed.iter().map(|&r| &log.records[r].diff.shifts)),
+    );
     // Ours where its author placed it, read back below bob's ripples.
     let below = apply_tx_mode(
         &start,
@@ -478,11 +529,18 @@ pub fn commutes_ops(
     );
     // Read back below bob's records, an overwrite of ours would split an item: what alice
     // read at its place is not what is there (the judge reads the items a place covers). Not
-    // a linked move's, whose place is not read back ([`unshifted`]).
+    // a linked move's that a shift of bob's meets, whose place is not read back
+    // ([`unshifted`]). Only this refusal: it is the one that reads a place against what lies
+    // there. Every other one the runs meet below bob's records (#702, 20 seeds x 4096: an
+    // asset, font or style in use, a track or bin not empty, the last timeline) refuses a
+    // removal of ours his records enabled by taking a use away: `Enabled`, counted below.
     let splits = below
         .as_ref()
         .is_err_and(|e| e.code == "OVERWRITE_SPLITS_ITEM")
-        && !sent.ops.iter().any(|op| linked_move(frame, op));
+        && !sent
+            .ops
+            .iter()
+            .any(|op| shifted_linked(frame, op, &shifted));
     prop_assert!(
         !splits,
         "{ORACLE}: ours splits an item below bob's records: {:?}\nT {:?}",
@@ -495,8 +553,21 @@ pub fn commutes_ops(
         .as_ref()
         .map(|a| a.bindings.values().cloned().collect())
         .unwrap_or_default();
+    // The items a place of ours covers and removes below bob's records: at the base it may
+    // cover less (an overwrite wholly covering an item a record of his took away since alice
+    // read). Not what ours removes by name (a track with its items), which commutes.
+    let removed: Vec<String> = below
+        .iter()
+        .flat_map(|a| &a.diff.changes)
+        .filter(|ch| {
+            ch.change == fin_core::ChangeKind::Removed
+                && sent.ops.get(ch.op as usize).and_then(placed).is_some()
+        })
+        .map(|ch| ch.id.clone())
+        .collect();
     let mut left = below.ok().map(|a| a.project);
-    let mut met_ours = false;
+    // Ours' new entities a record of bob's, replayed after ours, moved an edge of.
+    let mut met: Vec<String> = Vec::new();
     // Ours applies only after bob's records (his removal of a style let our unpin of its
     // font run): his records enabled it, and it overwrites nothing of his. Not when one of
     // them made an entity ours names: ours would then write what another author created.
@@ -518,18 +589,25 @@ pub fn commutes_ops(
         let next = left
             .as_ref()
             .and_then(|p| replay(p, &log.records[r], &as_was));
-        met_ours |= next.as_ref().is_some_and(|a| {
-            a.diff
-                .changes
-                .iter()
-                .any(|ch| ch.change != fin_core::ChangeKind::Added && ours_new.contains(&ch.id))
-        });
+        for ch in next.iter().flat_map(|a| &a.diff.changes) {
+            if ch.edge.is_some() && ours_new.contains(&ch.id) && !met.contains(&ch.id) {
+                met.push(ch.id.clone());
+            }
+        }
         let next = next.map(|a| a.project);
         // A record of bob's that no longer runs after ours, though it changed nothing ours
         // writes (its footprint): it depended on what ours takes away (a copy of a style ours
-        // removes, an item bob took off a track ours removes). Nothing of his is lost.
-        let theirs_met = log.records[r].diff.changes.iter().any(|ch| names.met(ch));
-        if next.is_none() && !theirs_met {
+        // removes, an item bob took off a track ours removes). Nothing of his is lost, unless
+        // ours, below his records, removes what his record changes (#702).
+        let theirs = &log.records[r].diff.changes;
+        if next.is_none() && !theirs.iter().any(|ch| names.met(ch)) {
+            let lost = theirs.iter().find(|ch| removed.contains(&ch.id));
+            prop_assert!(
+                lost.is_none(),
+                "{ORACLE}: ours removes below bob's records what his record changes: \
+                 {lost:?}\nT {:?}",
+                sent.ops
+            );
             return Ok(Case::Depends);
         }
         left = next;
@@ -548,8 +626,8 @@ pub fn commutes_ops(
     if left.as_ref().map(|p| strip(p, &made)) == right.as_ref().map(|p| strip(p, &made)) {
         return Ok(Case::Copied);
     }
-    if met_ours
-        && left.as_ref().map(|p| strip(p, &ours_new)) == right.as_ref().map(|p| strip(p, &ours_new))
+    if !met.is_empty()
+        && left.as_ref().map(|p| strip(p, &met)) == right.as_ref().map(|p| strip(p, &met))
     {
         return Ok(Case::Met);
     }
@@ -622,13 +700,18 @@ pub fn commutes_ops(
         return Ok(Case::Reindexed);
     }
     // A place of ours at or past the end a record of bob's appended to its track (an append
-    // after an append, which the judge passes), or, for a linked move only (not read back:
-    // [`unshifted`]), at or after a shift of his there: the sides may differ on those tracks,
-    // on nothing else.
+    // after an append, which the judge passes), or, for a linked move a shift of his meets
+    // only (not read back: [`unshifted`]), at or after a shift of his there: the sides may
+    // differ on those tracks, on nothing else.
     let under: Vec<String> = sent
         .ops
         .iter()
-        .flat_map(|op| placements(frame, op))
+        .flat_map(|op| {
+            let linked = shifted_linked(frame, op, &shifted);
+            placements(frame, op)
+                .into_iter()
+                .map(move |(track, p, _)| (track, p, linked))
+        })
         .filter(|(track, p, linked)| {
             replayed.iter().any(|&r| {
                 appended_under(log, r + 1, track, *p)
