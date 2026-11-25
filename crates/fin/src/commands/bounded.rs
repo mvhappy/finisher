@@ -125,8 +125,14 @@ fn follow_job(id: &str, left: Duration, ms: u64, rerun: &str) -> Result<Value, C
     if view["state"] == "succeeded" {
         return Ok(view["result"].clone());
     }
+    Err(job_error(view, id))
+}
+
+/// The error of a job that did not succeed: its own (its code, or for a code `fin` does not know
+/// the class the server stamped on it, gives the exit code), else `JOB_FAILED`.
+fn job_error(view: &Value, id: &str) -> CoreError {
     let e = &view["error"];
-    Err(match e["code"].as_str() {
+    match e["code"].as_str() {
         Some(code) => {
             let mut err = CoreError::new(
                 "JOB_FAILED",
@@ -137,11 +143,12 @@ fn follow_job(id: &str, left: Duration, ms: u64, rerun: &str) -> Result<Value, C
             if let Some(fix) = e["fix"].as_str() {
                 err.fix = Some(fix.to_string());
             }
+            err.class = crate::output::wire_class(e);
             err
         }
         None => CoreError::new("JOB_FAILED", format!("the job ended {}", view["state"]))
             .with_details(json!({ "job": id, "state": view["state"] })),
-    })
+    }
 }
 
 /// This run's own command line after `fin`, quoted: the re-run.
@@ -233,6 +240,37 @@ mod tests {
                 .unwrap()
                 .contains("fin media wave a1 --no-wait answers")
         );
-        assert_eq!(crate::output::exit_code(&e.code), 5);
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
+    }
+
+    #[test]
+    fn a_failed_job_exits_by_its_own_error_and_a_code_fin_does_not_know_by_its_class() {
+        let view = |error: Value| json!({ "id": "01j", "state": "failed", "error": error });
+        let exit = |e: &CoreError| crate::output::exit_code(&e.code, e.class.as_deref());
+        // #323 Task 3b: the class the server stamped is kept; fin's own row wins for a code it knows.
+        let newer = job_error(
+            &view(
+                json!({ "code": "A_NEWER_CODE", "message": "m", "details": {}, "class": "unavailable" }),
+            ),
+            "01j",
+        );
+        assert_eq!(
+            (newer.code.as_str(), newer.class.as_deref(), exit(&newer)),
+            ("A_NEWER_CODE", Some("unavailable"), 5)
+        );
+        let known = job_error(
+            &view(
+                json!({ "code": "WORKER_CRASHED", "message": "m", "details": {}, "class": "unavailable" }),
+            ),
+            "01j",
+        );
+        assert_eq!(exit(&known), 4);
+        let bare = job_error(
+            &view(json!({ "code": "A_NEWER_CODE", "message": "m", "details": {} })),
+            "01j",
+        );
+        assert_eq!((bare.class.as_deref(), exit(&bare)), (None, 6));
+        let none = job_error(&json!({ "id": "01j", "state": "cancelled" }), "01j");
+        assert_eq!(none.code, "JOB_FAILED");
     }
 }

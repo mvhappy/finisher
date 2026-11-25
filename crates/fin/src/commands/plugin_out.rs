@@ -13,14 +13,14 @@
 
 use std::collections::BTreeMap;
 
+use crate::registry_output::UnixMs;
 use fin_plugin_api::{
-    FeatureId, Incompatible, NodeExcluded, Platform, PlatformExcluded, PluginKind, SchemaSubset,
+    FeatureId, Incompatible, Lenient, NodeExcluded, Platform, PlatformExcluded, PluginKind,
+    SchemaSubset,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use crate::registry_output::BoolConst;
 
 /// `fin plugin search`: the newest listing of each plugin the added registries list
 /// (`plugin.search`'s `Listing[]`, wrapped).
@@ -40,7 +40,7 @@ pub struct Listing {
     pub latest: String,
     /// Versions offered to new installs (not yanked), oldest first.
     pub versions: Vec<String>,
-    pub kind: PluginKind,
+    pub kind: Lenient<PluginKind>,
     pub license: String,
     /// Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details).
     #[serde(default)]
@@ -51,6 +51,16 @@ pub struct Listing {
     /// Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details).
     #[serde(default)]
     pub node_excluded: Option<NodeExcluded>,
+    /// Why this host cannot use `latest` at all (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652).
+    #[serde(default)]
+    pub needs_newer_host: Option<NeedsNewerHost>,
+}
+
+/// The signed keys this host does not understand (fin-registry's `NeedsNewerHost`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NeedsNewerHost {
+    pub keys: Vec<String>,
 }
 
 /// `fin plugin info`: what each registry signs about the plugin, and its installed row
@@ -82,9 +92,9 @@ pub struct PluginInfo {
 pub struct VersionInfo {
     pub version: String,
     pub yanked: bool,
-    pub kind: PluginKind,
+    pub kind: Lenient<PluginKind>,
     pub host_api: String,
-    pub platforms: Vec<Platform>,
+    pub platforms: Vec<Lenient<Platform>>,
     pub license: String,
     pub permissions_digest: String,
     pub manifest_sha256: String,
@@ -99,10 +109,13 @@ pub struct VersionInfo {
     pub target: String,
     pub length: u64,
     pub sha256: String,
+    /// Set when this host cannot use the version (#652).
+    #[serde(default)]
+    pub needs_newer_host: Option<NeedsNewerHost>,
 }
 
-/// An advisory with the role that signed it (fin-registry's `SignedAdvisory`, its `Advisory`
-/// flattened).
+/// An advisory with the role that signed it (fin-registry's `SignedAdvisory`, which answers
+/// as its `AdvisoryAnswer`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedAdvisory {
@@ -111,7 +124,7 @@ pub struct SignedAdvisory {
     pub id: String,
     pub plugin: String,
     /// A semver range of affected versions.
-    pub versions: String,
+    pub version_range: String,
     pub severity: Severity,
     pub action: AdvisoryAction,
     pub summary: String,
@@ -168,7 +181,7 @@ pub struct InstalledRow {
     pub auto_update: bool,
     pub installed_by: String,
     /// Milliseconds since the Unix epoch.
-    pub installed_at: u64,
+    pub installed_at: UnixMs,
     /// Whole days its registry's metadata is past its expiry; absent while fresh.
     #[serde(default)]
     pub registry_stale_days: Option<u16>,
@@ -247,17 +260,26 @@ pub enum ProblemReason {
     FontCatalogRejected,
 }
 
-/// `REGISTRY_STALE`: `plugin`'s registry `registry` is `days` past its metadata's expiry.
+/// `REGISTRY_STALE` in the one warning shape (#571): `details` names the plugin, its registry
+/// and how many days that registry's metadata is past its expiry.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StaleWarning {
     pub code: String,
+    pub message: String,
+    pub details: StaleDetails,
+    pub fix: String,
+}
+
+/// A `REGISTRY_STALE` warning's details.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StaleDetails {
     pub plugin: String,
     #[serde(default)]
     pub registry: Option<String>,
     /// The plugin's `registryStaleDays`.
     pub days: u16,
-    pub fix: String,
 }
 
 /// `fin plugin suggest`: the recorded suggestion (`PluginSuggestSuccess`).
@@ -273,7 +295,7 @@ pub struct SuggestOutput {
 #[serde(deny_unknown_fields)]
 pub struct InstallOutput {
     pub action: InstallAction,
-    pub plugin: InstalledRow,
+    pub installed: InstalledRow,
 }
 
 /// What an install did (`PluginInstallSuccess.action`).
@@ -298,7 +320,7 @@ pub struct RemoveOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StateOutput {
-    pub plugin: InstalledRow,
+    pub installed: InstalledRow,
 }
 
 /// `fin plugin commands [<id>]`: the plugin commands this principal can run, from the server or
@@ -329,10 +351,12 @@ pub enum CommandsSource {
 pub struct CommandEntry {
     /// The registry name, `plugin:<id>/<command>`.
     pub name: String,
-    /// `<id>@<version>` of the enabled plugin that serves it.
+    /// The id of the enabled plugin that serves it (`@<pub>/<name>`), and its `version`.
     pub plugin: String,
+    pub version: String,
     pub command: String,
-    pub usage: String,
+    /// Its usage line (`synopsis`, #571).
+    pub synopsis: String,
     /// A message key in the plugin's `en` catalogue.
     pub title: String,
     pub writes: bool,
@@ -376,6 +400,9 @@ pub struct RegistryProblem {
     pub id: String,
     pub code: String,
     pub message: String,
+    /// The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// `fin registry status` (and `registry add`, a person's only): one registry (`RegistryEntry`:
@@ -393,17 +420,17 @@ pub struct RegistryEntry {
     /// `relaxed` or `strict`.
     pub freshness: String,
     pub trusted: TrustedVersions,
-    pub plugins: u32,
-    pub advisories: u32,
+    pub plugins_total: u32,
+    pub advisories_total: u32,
     #[serde(default)]
     pub stale_days: Option<u16>,
     pub max_stale_days: u16,
     /// Seconds since the epoch of the last successful refresh.
     #[serde(default)]
-    pub last_refresh_at: Option<i64>,
+    pub last_refresh_at: Option<UnixMs>,
     pub added_by: String,
     /// Milliseconds since the Unix epoch (0 when unknown).
-    pub added_at: u64,
+    pub added_at: UnixMs,
     /// The last refresh this server made of it, whoever asked.
     #[serde(default)]
     pub last_refresh: Option<LastRefresh>,
@@ -411,23 +438,23 @@ pub struct RegistryEntry {
 
 /// The versions of the trusted metadata roles (fin-registry's `TrustedVersions`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrustedVersions {
-    pub root: u64,
+    pub root_version: u64,
     #[serde(default)]
-    pub timestamp: Option<u64>,
+    pub timestamp_version: Option<u64>,
     #[serde(default)]
-    pub snapshot: Option<u64>,
+    pub snapshot_version: Option<u64>,
     #[serde(default)]
-    pub targets: Option<u64>,
+    pub targets_version: Option<u64>,
 }
 
 /// A registry's last refresh by this server (`RegistryEntry.lastRefresh`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LastRefresh {
-    /// Milliseconds since the Unix epoch.
-    pub at: u64,
+    /// When it ended, milliseconds since the Unix epoch.
+    pub ended_at: UnixMs,
     pub by: String,
     pub by_human: bool,
     pub ok: bool,
@@ -446,34 +473,34 @@ pub struct RefreshOutput {
     pub applied: RefreshApplied,
 }
 
-/// One registry's refresh: its status now and what the refresh found, or why it failed.
+/// One registry's refresh, tagged by `kind` (#571 item 31): the registry now and what the
+/// refresh found, or why it failed.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RefreshResult {
-    Ok(Box<RefreshOk>),
+    Refreshed(Box<RefreshOk>),
     Failed(RefreshFailed),
 }
 
-/// A refresh that verified (`ok: true`).
+/// A refresh that verified: the registry's view now (`registryView`: `registry` names a
+/// registry by its id elsewhere, #571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefreshOk {
     pub id: String,
-    pub ok: BoolConst<true>,
-    pub status: RegistryEntry,
+    pub registry_view: RegistryEntry,
     pub report: RefreshReport,
 }
 
-/// A refresh that failed (`ok: false`), the error scrubbed of paths for anyone but a person.
+/// A refresh that failed, the error scrubbed of paths for anyone but a person.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshFailed {
     pub id: String,
-    pub ok: BoolConst<false>,
     pub error: RefreshError,
 }
 
-/// Why a refresh failed: an error's `{code, message, details, fix?}`.
+/// Why a refresh failed: an error's `{code, message, details, fix?, class?}`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshError {
@@ -481,9 +508,12 @@ pub struct RefreshError {
     pub message: String,
     /// The error's details (`FinError.details`, `unknown`: each code's own).
     #[serde(default)]
-    pub details: Option<Value>,
+    pub details: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub fix: Option<String>,
+    /// The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// What a refresh found (fin-registry's `RefreshReport`).
@@ -503,12 +533,13 @@ pub struct RefreshReport {
     pub warnings: Vec<RefreshWarning>,
 }
 
-/// A refresh warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`
-/// (fin-registry's `Warning`).
+/// A refresh warning `{code, message, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays,
+/// role}` (fin-registry's `Warning`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshWarning {
     pub code: String,
+    pub message: String,
     /// `Warning.details` is a map of any values: each code's own.
     pub details: BTreeMap<String, Value>,
 }
@@ -517,10 +548,10 @@ pub struct RefreshWarning {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshApplied {
-    /// Versions a signed `disable` advisory revoked.
-    pub revoked: Vec<Revoked>,
+    /// Versions a signed `disable` advisory revoked (#571: `revoked` is a yes/no elsewhere).
+    pub revocations: Vec<Revoked>,
     /// Content packs updated automatically (a person's refresh only).
-    pub updated: Vec<Updated>,
+    pub updates: Vec<Updated>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

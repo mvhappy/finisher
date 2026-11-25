@@ -7,11 +7,16 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
 import { providerPermissions, type ProviderRequest, TOOL_TEXT_MAX } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { cardPath } from "./support/card-path.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+const probeClock = holdProbeClock();
 
 let root: string;
 let proj: string;
@@ -125,6 +130,8 @@ describe("at most MAX_TARGETS targets are lifted (N-3)", () => {
 });
 
 describe("a dead mount never blocks the event loop (N-3)", () => {
+  // The dead mount's probe never answers: its timeout is what is tested, on the wall clock.
+  beforeEach(() => probeClock.wall());
   test("a target whose resolution does not answer in time is not walked, and is never lifted", async () => {
     const dead = join(root, "dead");
     const { env, calls } = spied(dead);

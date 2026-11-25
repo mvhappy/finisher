@@ -59,10 +59,16 @@
 //! Two opens racing share the first one's database.
 //!
 //! Long-running (it imports the whole folder): `fin-node` runs it, and [`Store::verify`], on
-//! the per-engine worker thread (plan Decision 7, Task 14).
+//! the per-engine worker thread (plan Decision 7, Task 14). The in-session rebuild of a
+//! differing seed (#578) builds off the store and swaps under its mutex instead ([`live`]).
+//!
+//! Files: `build` (steps 2 to 6), `live` (the in-session seed rebuild), `files` (the swap and
+//! kept copies), `salvage`, `seeds`, `check` (damage), `store` (the entry points).
 
+mod build;
 mod check;
 mod files;
+mod live;
 mod salvage;
 mod seeds;
 mod store;
@@ -70,21 +76,23 @@ mod store;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use fin_core::{CoreError, Project, new_project};
+use fin_core::CoreError;
 use serde::Serialize;
 use serde_json::json;
 
 pub(crate) use check::damaged;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use files::fail_next_rebuild_swap_for_test;
+pub use live::{Built, RebuildCancel, SeedRebuild, SeedRebuildOutcome};
+pub(crate) use live::{Commits, watch_commits};
 pub(crate) use salvage::{incomplete, set_incomplete};
 pub use store::rebuild_project;
 
 use crate::open::OpenOptions;
-use crate::project_file::{Genesis, ProjectFile, genesis_hash, genesis_of};
+use crate::project_file::{Genesis, ProjectFile};
 use crate::storage_kind::StorageKind;
 use crate::verify::VerifyReport;
-use crate::{Head, MAIN, ServerIdentity, Store, StoreError, copies, db, dblock, export, history};
+use crate::{ServerIdentity, StoreError, db, dblock};
 
 /// How long an open's automatic rebuild waits for another store to let go of the database.
 const OPEN_WAITS: Duration = Duration::from_secs(30);
@@ -97,7 +105,8 @@ pub struct RebuildReport {
     pub reason: String,
     /// What made the old database count as damaged (`corrupt`).
     pub problem: Option<String>,
-    /// Records in the new database.
+    /// Records in the new database (`recordsTotal` on the wire, #571).
+    #[serde(rename = "recordsTotal")]
     pub records: u64,
     /// Rows salvaged into quarantine: records the new database lacks (`SALVAGED`,
     /// `MISSING_FROM_FOLDER`) and the old databases' own quarantine rows.
@@ -196,8 +205,15 @@ fn corrupt_unrecoverable(plan: &Plan, why: &Why) -> StoreError {
 }
 
 /// The `genesisHash`es of the folder's segments that are not `expected` (step 2).
-fn foreign_genesis(folder: &dyn crate::folder::SegmentStore, expected: &str) -> Vec<String> {
-    let mut found: Vec<String> = crate::scan::Scanner::new()
+/// `cancel`: an in-session build's flag (the scan stops between files once it is raised).
+fn foreign_genesis(
+    folder: &dyn crate::folder::SegmentStore,
+    expected: &str,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Vec<String> {
+    let mut scanner = crate::scan::Scanner::new();
+    scanner.cancel = cancel;
+    let mut found: Vec<String> = scanner
         .scan_folder(folder)
         .unwrap_or_default()
         .into_iter()
@@ -244,102 +260,13 @@ pub(crate) fn rebuild(
         Why::SeedDiffers if !seed_rebuild_due_at(plan.db_path) => return Ok(None),
         Why::Corrupt(_) | Why::Manual | Why::SeedDiffers => Some(plan.db_path),
     };
-    let old_rev0 = old.and_then(|p| salvage::rev0(p, &plan.file.id));
-    let rev0 = match (&old_rev0, &plan.file.genesis) {
-        (Some(p), _) => p.clone(),
-        (None, Some(g)) => new_project(plan.file.id.clone(), g.name.clone(), g.rate)?,
-        (None, None) if old.is_none() => return Err(missing(plan.file, plan.db_path)),
-        (None, None) => return Err(corrupt_unrecoverable(plan, &why)),
-    };
-    let expected = genesis_hash(&genesis_of(&rev0));
-    let foreign = foreign_genesis(plan.folder.as_ref(), &expected);
-    if !foreign.is_empty() {
-        let g = genesis_of(&rev0);
-        return Err(CoreError::new(
-            "GENESIS_MISMATCH",
-            "the project folder's history was written under another genesis than the one this rebuild would start from",
-        )
-        .with_details(json!({
-            "expected": expected, "found": foreign,
-            "genesis": { "name": g.name, "rate": g.rate.to_string() },
-            "from": if old_rev0.is_some() { "database" } else { "projectFile" },
-        }))
-        .with_fix("restore the genesis in finisher.project.json (name and rate at creation) to the one the project was created with, then retry")
-        .into());
-    }
-    let genesis_mismatch = match (&old_rev0, &plan.file.genesis) {
-        (Some(p), Some(g)) => genesis_of(p) != *g,
-        _ => false,
-    };
-    let ulid = ulid::Ulid::new().to_string().to_ascii_lowercase();
-    let tmp = dir.join(format!("project.fdb.rebuild-{ulid}"));
-    // A healthy database replaced by hand is `replaced-*`; a damaged one `corrupt-*`.
-    let prefix = match why {
-        Why::Manual | Why::SeedDiffers => files::REPLACED,
-        _ => files::CORRUPT,
-    };
-    let kept = old.map(|_| files::kept_name(dir, prefix));
-    // Salvage sources: the old database, kept copies it has not salvaged, unfinished builds.
-    let listed = old.map(salvage::salvaged_from).unwrap_or_default();
-    let copies: Vec<PathBuf> = files::copies(dir, files::CORRUPT)
-        .into_iter()
-        .chain(files::copies(dir, files::REPLACED))
-        .filter(|c| {
-            let name = c.file_name().map(|n| n.to_string_lossy().into_owned());
-            !name.is_some_and(|n| listed.contains(&n))
-        })
-        .collect();
-    let stale = files::stale_builds(dir, &tmp);
-    let result = (|| {
-        let (mut report, exported_through) = build(
-            plan,
-            &tmp,
-            rev0,
-            old,
-            &copies,
-            &stale,
-            kept.as_deref(),
-            &listed,
-        )?;
-        report.reason = why.name().to_string();
-        report.problem = match &why {
-            Why::Corrupt(p) => Some(p.clone()),
-            _ => None,
-        };
-        report.genesis_mismatch = genesis_mismatch;
-        if let (Why::Corrupt(problem), Some(error)) = (&why, &report.import_error) {
-            return Err(deferred(plan, problem, error));
-        }
-        if let (Why::SeedDiffers, Some(error)) = (&why, &report.import_error) {
-            return Err(CoreError::new(
-                "REBUILD_DEFERRED",
-                "the rebuild from the log waits: the project folder could not be read in full",
-            )
-            .with_details(json!({ "importError": error }))
-            .into());
-        }
-        if matches!(why, Why::Manual | Why::SeedDiffers) && report.missing_from_folder > 0 {
-            return Err(would_lose(&report, exported_through));
-        }
-        let moved = files::swap(plan.db_path, &tmp, kept.as_deref())?;
-        report.corrupt_copy = kept.filter(|_| moved);
+    let prep = build::prepare(plan, &why, old, None)?;
+    let result = build::checked(plan, &why, &prep, None).and_then(|mut report| {
+        let moved = files::swap(plan.db_path, &prep.tmp, prep.kept.as_deref())?;
+        report.corrupt_copy = prep.kept.clone().filter(|_| moved);
         Ok(report)
-    })();
-    match result {
-        Ok(r) => {
-            for s in &stale {
-                files::remove_with_sides(s);
-            }
-            for p in [files::CORRUPT, files::REPLACED] {
-                files::prune(dir, p, r.corrupt_copy.as_deref(), &r.kept_for_recovery);
-            }
-            Ok(Some(r))
-        }
-        Err(e) => {
-            files::remove_with_sides(&tmp);
-            Err(e)
-        }
-    }
+    });
+    build::settle(&prep, result).map(Some)
 }
 
 /// Under the lock: whether the database at `path` still waits for its seed rebuild (another
@@ -387,160 +314,4 @@ fn would_lose(r: &RebuildReport, exported_through: u64) -> StoreError {
     }))
     .with_fix("restore the missing segment files under .finisher/segments (fin project verify lists them), or keep this database: it is intact")
     .into()
-}
-
-/// Steps 3, 4 and 6 of the module docs, into `tmp`.
-#[allow(clippy::too_many_arguments)]
-fn build(
-    plan: &Plan,
-    tmp: &Path,
-    rev0: Project,
-    old: Option<&Path>,
-    copies: &[PathBuf],
-    stale: &[PathBuf],
-    kept: Option<&Path>,
-    listed: &[String],
-) -> Result<(RebuildReport, u64), StoreError> {
-    let mut conn = db::connect(tmp, true)?;
-    db::init(&mut conn, &rev0, MAIN)?;
-    copies::record(&conn, plan.project_dir)?;
-    // This server's earlier ids before the import pass, so the segments they wrote import as
-    // its own (spec 4 §4.9.2 "Privacy": device hashes of `meta serverIds`); salvage notes
-    // them again later.
-    if let Some(ids) = old
-        .and_then(|p| {
-            rusqlite::Connection::open_with_flags(p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .ok()
-        })
-        .and_then(|c| history::server_ids(&c).ok())
-    {
-        for id in ids {
-            history::note_server_id(&conn, &id)?;
-        }
-    }
-    history::note_server_id(&conn, &plan.identity.id)?;
-    let heads = std::collections::HashMap::from([(MAIN.to_string(), Head::made(rev0))]);
-    let mut store = Store::new(
-        conn,
-        plan.file.id.clone(),
-        tmp.to_path_buf(),
-        plan.project_dir,
-        plan.folder.clone(),
-        plan.identity.clone(),
-        heads,
-        (plan.kind, None),
-        plan.opts,
-    );
-    store.export.lease = export::StoreLease::NotHeld;
-    let expected = db::meta(&store.conn, "genesisHash")?.unwrap_or_default();
-    // A database whose seed differed from the log, or is not compared yet, is rebuilt from the
-    // log alone (#384, #577): no seed at all (a child's was compared against a start taken
-    // from its parent's; an uncompared one would be taken again).
-    if !old.is_some_and(crate::diffs::seeds_unsettled_at) {
-        store.import.seeds = seeds::read(plan.folder.as_ref(), &plan.file.id, &expected);
-    }
-    let imported = store.import()?;
-    let now = crate::commit::now_ms();
-    let mut report = RebuildReport {
-        reason: String::new(),
-        problem: None,
-        records: 0,
-        salvaged: 0,
-        missing_from_folder: 0,
-        rebuilt_through: 0,
-        salvage_complete: true,
-        salvage_errors: vec![],
-        seeded_from_snapshot: store.import.seeded,
-        corrupt_copy: None,
-        salvaged_copies: vec![],
-        kept_for_recovery: vec![],
-        genesis_mismatch: false,
-        import_error: imported.error,
-        verify: VerifyReport {
-            ok: true,
-            checks: vec![],
-        },
-    };
-    // Kept copies the new database will list as salvaged: those listed before that still
-    // exist, those salvaged now, and the old database once it is kept.
-    let mut salvaged_from: Vec<String> = listed.to_vec();
-    let mut exported_through = 0;
-    let mut incomplete: Vec<salvage::Incomplete> = vec![];
-    let sources = old
-        .into_iter()
-        .map(|p| (p.to_path_buf(), true))
-        .chain(copies.iter().map(|p| (p.clone(), true)))
-        .chain(stale.iter().map(|p| (p.clone(), false)));
-    for (src, counted) in sources {
-        let out = salvage::run(&src, &store.conn, now)?;
-        report.salvaged += out.added;
-        if Some(src.as_path()) == old {
-            report.missing_from_folder += out.lost_exported;
-            exported_through = out.exported_through;
-        }
-        if Some(src.as_path()) == old {
-            incomplete.extend(out.incomplete.iter().cloned());
-        }
-        let copy = if Some(src.as_path()) == old {
-            kept.and_then(Path::file_name)
-        } else {
-            src.file_name()
-        }
-        .map(|n| n.to_string_lossy().into_owned());
-        if counted && !out.errors.is_empty() {
-            if let Some(copy) = copy {
-                incomplete.retain(|i| i.copy != copy);
-                incomplete.push(salvage::Incomplete {
-                    copy,
-                    errors: out.errors.iter().take(5).cloned().collect(),
-                    at: now,
-                    acknowledged: false,
-                });
-            }
-            report.salvage_errors.extend(out.errors);
-        }
-        if copies.contains(&src)
-            && let Some(n) = src.file_name()
-        {
-            let n = n.to_string_lossy().into_owned();
-            report.salvaged_copies.push(n.clone());
-            salvaged_from.push(n);
-        }
-    }
-    report.salvage_complete = report.salvage_errors.is_empty();
-    if let Some(k) = kept.and_then(Path::file_name) {
-        salvaged_from.push(k.to_string_lossy().into_owned());
-    }
-    salvaged_from.sort();
-    salvaged_from.dedup();
-    salvage::set_incomplete(&store.conn, &incomplete)?;
-    report.kept_for_recovery = incomplete
-        .iter()
-        .filter(|i| !i.acknowledged)
-        .map(|i| i.copy.clone())
-        .collect();
-    db::set_meta(
-        &store.conn,
-        "salvagedFrom",
-        &serde_json::to_string(&salvaged_from)?,
-    )?;
-    let records: i64 = store
-        .conn
-        .query_row("SELECT COUNT(*) FROM txs", [], |r| r.get(0))?;
-    report.records = db::to_u64(records)?;
-    report.rebuilt_through = db::latest_rev(&store.conn, MAIN)?.unwrap_or(0);
-    report.verify = crate::verify::run(&crate::verify::Subject {
-        conn: &store.conn,
-        project_dir: plan.project_dir,
-        folder: plan.folder.as_ref(),
-        project_id: &plan.file.id,
-        kind: plan.kind,
-        live: None,
-        damage: None,
-    });
-    store
-        .conn
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-    drop(store);
-    Ok((report, exported_through))
 }

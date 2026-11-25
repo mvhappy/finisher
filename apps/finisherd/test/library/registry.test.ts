@@ -225,6 +225,12 @@ describe("registry", () => {
       scan: { poll: 90, full: "manual" },
       bandwidthMiBs: 20,
     });
+    // The forms answers show are taken too (#571): every kind as `["*"]`, the full scan as `fullScan`.
+    expect(await add({ root: dir("w"), kinds: ["*"], scan: { poll: "demand", fullScan: "daily" } as never })).toMatchObject({
+      kinds: "all",
+      scan: { poll: "demand", full: "daily" },
+    });
+    expect((await failure(registry.add({ root: dir("x"), kinds: ["*", "media"] }, human))).details).toMatchObject({ field: "kinds" });
   });
 
   test("set_changes_fields_and_pause_keeps_the_offline_reason", async () => {

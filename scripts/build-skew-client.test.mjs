@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { seamMissing } from "./build-skew-client.mjs";
@@ -175,6 +175,23 @@ test("builds_into_target_subdir_only", () => {
     `build-preview ${join(out, "target")} -`,
   ]);
   assert.equal(git(root, "status", "--porcelain"), "");
+});
+
+test("a node under a path with spaces runs the node build steps (#738)", () => {
+  const { root } = repo();
+  const e = env();
+  // As the default Windows install (`C:\\Program Files\\nodejs`): the steps run this node.
+  const spaced = join(dirname(e.target), "node with spaces");
+  mkdirSync(spaced);
+  const node = join(spaced, basename(process.execPath));
+  try {
+    linkSync(process.execPath, node);
+  } catch {
+    copyFileSync(process.execPath, node);
+  }
+  const r = spawnSync(node, [SCRIPT, "--root", root], { encoding: "utf8", env: e.vars });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(logLines(e).map((l) => l.split(" ")[0]), ["pnpm", "build-wasm", "build-preview"]);
 });
 
 test("a hook's GIT_DIR / GIT_INDEX_FILE do not redirect the parent's git calls", () => {

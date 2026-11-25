@@ -486,16 +486,16 @@ class Driver {
       // The tag goes on the start payload (Decision 12, Task 6).
       ...(EVAL_TAG_SUPPORTED ? { eval: { runId: this.o.runId, taskId: t.id, variant: p.variant } } : {}),
     };
-    let started: { session: { id: string } };
+    let started: { sessionInfo: { id: string } };
     try {
-      started = await consoleCall<{ session: { id: string } }>(server, "agent.session.start", payload);
+      started = await consoleCall<{ sessionInfo: { id: string } }>(server, "agent.session.start", payload);
     } catch (e) {
       const code = errCode(e);
       if (code !== undefined && START_INFRA_CODES.has(code) && !server.dead()) return { refused: code };
       throw e;
     }
     crashPoint("afterStart");
-    return started.session.id;
+    return started.sessionInfo.id;
   }
 
   /**
@@ -514,7 +514,7 @@ class Driver {
     };
     if (resumed && this.o.abandonRunning === true) {
       const got = await consoleCall<SessionView>(server, "agent.session.get", { sessionId }, false);
-      if (!["idle", "interrupted", "ended"].includes(got.session.status)) {
+      if (!["idle", "interrupted", "ended"].includes(got.sessionInfo.status)) {
         this.log(`eval: ending the running session of ${task.id} (--abandon-running)`);
         await end();
       }
@@ -545,9 +545,9 @@ class Driver {
   /** Reads the final state and the inputs, scores them with `fin-eval` and appends the result. */
   async score(p: KeyPlan, attempt: number, k: { server: EvalServer; sessionId: string; projectId: string; projectDir: string; keyDir: string; dir: string; words: string | undefined }): Promise<Outcome> {
     const { server, sessionId, keyDir } = k;
-    const get = (id: string) => consoleCall<SessionView & { session: { rootBranch?: string } }>(server, "agent.session.get", { sessionId: id }, false);
+    const get = (id: string) => consoleCall<SessionView & { sessionInfo: { rootBranch?: string } }>(server, "agent.session.get", { sessionId: id }, false);
     const view = await get(sessionId);
-    const branch = view.session.rootBranch ?? "main";
+    const branch = view.sessionInfo.rootBranch ?? "main";
     const snap = await localCall<{ project: unknown }>(server, "snapshot.get", { projectId: k.projectId, branch });
     const fin = { fin: this.o.fin, server, projectDir: k.projectDir };
     const files = {
@@ -571,7 +571,7 @@ class Driver {
     const record = JSON.parse(readFileSync(files.record, "utf8")) as RunRecord;
     const entry = this.append(p, attempt, score, record);
     try {
-      if (view.session.status !== "ended") await consoleCall(server, "agent.session.end", { sessionId });
+      if (view.sessionInfo.status !== "ended") await consoleCall(server, "agent.session.end", { sessionId });
     } catch {
       // The session stays idle: nothing more runs in it.
     }

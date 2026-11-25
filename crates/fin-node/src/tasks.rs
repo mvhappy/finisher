@@ -294,7 +294,7 @@ fn set_collect(store: &Shared, collect: &str, meta_json: Option<&str>) -> Result
             g.update(policy);
         }
         Ok(Reply::Json(encode(
-            &json!({ "project": s.project_id(), "collect": policy }),
+            &json!({ "projectId": s.project_id(), "collect": policy }),
         )?))
     })
 }

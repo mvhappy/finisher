@@ -114,6 +114,9 @@ fn caption_import_words_and_srt_make_blocks() {
         codes,
         ["SRT_EMPTY_CUE", "SRT_OVERLAP_TRIMMED", "SRT_SHORT_CUE"]
     );
+    let first = &r.json["resolved"]["warnings"][0];
+    assert!(first["details"]["line"].as_u64().is_some(), "{first}");
+    assert!(first["message"].as_str().is_some(), "{first}");
     assert_eq!(r.json["resolved"]["words"], 4);
     assert!(r.json["resolved"]["blocks"].as_u64().unwrap() >= 1);
 
@@ -309,7 +312,7 @@ fn caption_import_pins_fonts_once() {
     assert_eq!(planned.len(), 1, "{planned:?}");
     assert_eq!(planned[0]["op"], "font.pin");
     assert_eq!(planned[0]["key"], "Test Sans|400|normal");
-    assert_eq!(planned[0]["source"]["entry"], "sans");
+    assert_eq!(planned[0]["fontSource"]["entry"], "sans");
     let pin_changes = first["diff"]["changes"]
         .as_array()
         .unwrap()

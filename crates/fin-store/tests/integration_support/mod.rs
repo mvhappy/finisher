@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fin_core::{CommittedTx, CoreError, Op, Rational, SCHEMA_VERSION, Tx, VideoInfo};
 use fin_store::lease::{FakeClock, LeaseState, MonoClock};
@@ -79,6 +79,35 @@ impl Env {
         for _ in 0..secs {
             self.clock.advance(Duration::from_secs(1));
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// [`Env::advance`] for a test whose store `s` must keep its lease across the advance: past
+    /// 6 s with no successful beat (one is due every 5 s), it waits up to 5 s of real time for
+    /// `s`'s heartbeat thread before moving on. On a loaded host (Windows, a file's tests in
+    /// parallel, a coarse timer) the thread can otherwise sleep through the 20 s self-fence while
+    /// the fake clock runs on, and the lease is lost (#755). A wait that runs out (the thread
+    /// gone, the lease lost) is not repeated: the rest is a plain advance, so the test fails fast.
+    pub fn advance_held(&self, s: &Store, secs: u64) {
+        let Some(l) = s.lease() else {
+            return self.advance(secs);
+        };
+        let (mut seen, mut since, mut waiting) = (l.heartbeats(), 0, true);
+        for _ in 0..secs {
+            if waiting && since >= 6 {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while l.heartbeats() == seen && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                waiting = l.heartbeats() != seen;
+            }
+            self.clock.advance(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(5));
+            if l.heartbeats() == seen {
+                since += 1;
+            } else {
+                (seen, since) = (l.heartbeats(), 0);
+            }
         }
     }
 

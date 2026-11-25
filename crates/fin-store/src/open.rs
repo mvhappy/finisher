@@ -291,6 +291,9 @@ impl Store {
                 && storage_kind::detect(data_dir, None) == StorageKind::Local
                 && storage_kind::local_disk::is_local_disk(data_dir),
         });
+        let commits = Arc::new(crate::rebuild::Commits::default());
+        let mut conn = conn;
+        crate::rebuild::watch_commits(&mut conn, &commits);
         Store {
             conn,
             project_id,
@@ -323,7 +326,7 @@ impl Store {
             seen_through: None,
             guard: crate::WriteGuard::default(),
             when_lost: fin_core::rebase::placement::WhenLost::default(),
-            phase: tick::Phase::default(),
+            phase: tick::Phase::counting(commits),
             #[cfg(any(test, feature = "test-hooks"))]
             fail_after_apply: false,
             #[cfg(any(test, feature = "test-hooks"))]

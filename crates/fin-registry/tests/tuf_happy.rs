@@ -90,7 +90,7 @@ fn custom_metadata_round_trips() {
     let want = TargetCustom {
         id: "@acme/pack".into(),
         version: "2.0.0".into(),
-        kind: fin_plugin_api::PluginKind::Content,
+        kind: fin_plugin_api::Lenient::Known(fin_plugin_api::PluginKind::Content),
         host_api: "^1.0".into(),
         platforms: vec![],
         license: "MIT".into(),
@@ -100,6 +100,7 @@ fn custom_metadata_round_trips() {
         bytes_unpacked: u.files.values().map(|f| f.size).sum(),
         requires: None,
         node: None,
+        critical: vec![],
     };
     assert_eq!(t.package().unwrap(), want);
     assert_eq!(

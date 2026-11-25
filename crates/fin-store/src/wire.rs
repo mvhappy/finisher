@@ -210,7 +210,8 @@ pub struct SetAside {
 /// A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):
 /// `display` is the reference that names it (its name, or `<name>#<id>` for an archived
 /// branch or the second holder of a duplicate name); `head` its head seq (its fork seq until
-/// its first record).
+/// its first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent
+/// session's creator object) is the author of the record that made it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchView {
@@ -221,15 +222,18 @@ pub struct BranchView {
     pub fork_seq: u64,
     pub head: u64,
     pub state: BranchState,
+    #[serde(rename = "author")]
     pub created_by: String,
 }
 
 /// The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
 /// its `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a
-/// retry of a committed create answers with that create, `dry_run` false).
+/// retry of a committed create answers with that create, `dry_run` false). The new branch is
+/// `branchInfo` on the wire (#571: `branch` names a branch by reference).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchCreated {
+    #[serde(rename = "branchInfo")]
     pub branch: BranchView,
     pub record: CommittedTx,
     pub dry_run: bool,
@@ -320,7 +324,12 @@ pub struct ReviewHead {
     pub seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `branchGeneration` on the wire (#571: `generation` is a policy generation, a number).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "branchGeneration"
+    )]
     pub generation: Option<crate::Generation>,
 }
 
@@ -333,7 +342,10 @@ pub struct ReviewHead {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewPlan {
+    /// `sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches).
+    #[serde(rename = "sourceHead")]
     pub source: ReviewHead,
+    #[serde(rename = "targetHead")]
     pub target: ReviewHead,
     pub entries: Vec<fin_core::history::ReviewEntry>,
     pub conflicts: Vec<Conflict>,
@@ -348,8 +360,10 @@ pub struct ReviewPlan {
 ///   and its record; or, with `fork_group`, the branch that group makes (`branch` its name,
 ///   `fork_hash` absent: its record is written then); none for a group that cannot be made
 ///   for want of a fork (`NO_COMMON_HISTORY`);
-/// - `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;
-/// - `server`: the writer's server id (`unknown` when it cannot be told);
+/// - `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;
+///   `origin`: the first row's;
+/// - `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be
+///   told);
 /// - `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group
 ///   that makes none: it has neither records with ops nor checkpoints, and its child groups
 ///   fork where it does);
@@ -367,10 +381,14 @@ pub struct RecoverGroup {
     pub fork_seq: u64,
     pub fork_hash: Option<String>,
     pub fork_group: Option<String>,
+    #[serde(rename = "recordsTotal")]
     pub records: usize,
     pub reasons: BTreeMap<String, usize>,
     pub origin: String,
+    #[serde(rename = "serverId")]
     pub server: String,
+    /// Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+    #[schemars(extend("format" = "unix-ms"))]
     pub first_committed_at: i64,
     pub name: String,
     pub children: Vec<String>,

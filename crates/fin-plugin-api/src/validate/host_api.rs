@@ -19,8 +19,8 @@ use semver::{Version, VersionReq};
 use super::{Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
 use crate::features::{
-    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, Feature, FeatureId,
-    HOOK_ON_TIMEOUT, LEGACY_MINORS, TEMPLATE_ENCODER, host_features,
+    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, DERIVED_FIELDS, Feature,
+    FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, TEMPLATE_ENCODER, host_features,
 };
 use crate::manifest::{AnalyzerInputs, Manifest};
 
@@ -93,19 +93,13 @@ fn used_legacy(m: &Manifest, files: &dyn PackageFiles) -> Vec<(u64, Feature)> {
 
 /// The derivable features `m` uses: every kind it contributes and every field it sets.
 fn used(m: &Manifest, files: &dyn PackageFiles) -> BTreeSet<FeatureId> {
-    let fields = [
-        HOOK_ON_TIMEOUT,
-        TEMPLATE_ENCODER,
-        ANALYZER_QUALIFIED_KIND,
-        ANALYZER_ARTIFACT_SCHEMA,
-        COMMAND_ALIASES,
-    ];
     kinds(m)
         .into_iter()
         .map(|k| Feature::Kind(k).id())
         .chain(
-            fields
-                .into_iter()
+            DERIVED_FIELDS
+                .iter()
+                .copied()
                 .filter(|f| uses_field(m, files, *f))
                 .map(Feature::id),
         )
@@ -226,4 +220,26 @@ fn legacy(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
         .with("admits", admits.to_string())
         .with("features", features),
     );
+}
+
+/// The refusal-only pre-read (#742, plugins §5.3): when the strict parse of `text` fails, only
+/// its `hostApi` and `requires` are read, leniently, so that on an older host a manifest with a
+/// field added after it was built reads as the feature this host lacks (`PLUGIN_HOST_API`, the
+/// details of [`super::compat::incompatible`]) rather than as a schema error. A `hostApi` that is
+/// not a range, or a `requires` that is not a list, says nothing (its non-string entries are
+/// skipped); `None` leaves the schema error as it was.
+pub(super) fn pre_read(text: &str, ctx: &super::ValidateCtx) -> Option<Invalid> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let range = VersionReq::parse(v.get("hostApi")?.as_str()?).ok()?;
+    let requires: Option<Vec<FeatureId>> = v.get("requires").and_then(|r| {
+        let list = r.as_array()?;
+        Some(
+            list.iter()
+                .filter_map(|f| f.as_str().and_then(|s| FeatureId::parse(s).ok()))
+                .collect(),
+        )
+    });
+    let i = super::compat::incompatible(&range, requires.as_deref(), &ctx.host_api, &ctx.features)?;
+    let details = serde_json::to_value(&i).expect("details serialise");
+    Some(Invalid::new("PLUGIN_HOST_API", i.message(), details))
 }

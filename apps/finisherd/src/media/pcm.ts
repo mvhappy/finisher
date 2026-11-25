@@ -54,8 +54,10 @@ export interface PcmAnswer {
   readonly recipe: PcmRecipe;
   readonly key: string;
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
   readonly result?: PcmResult;
 }
 
@@ -214,30 +216,30 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       const recipe = req.recipe ?? "pcm48";
       const p = yield* plan(req.projectId, branch, req.asset, Object.hasOwn(assets, req.asset) ? assets[req.asset] : undefined, recipe);
       const base = { asset: req.asset, recipe, key: p.key };
-      if ((yield* hit(p.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true };
+      if ((yield* hit(p.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true, job: null };
       const joined = yield* system.join(p.key, {
         wait: req.wait !== false,
         timeoutMs: PCM_WAIT_MS,
         fix: "the feed is still being made: ask for it again",
         inCache: Effect.map(hit(p.key, req.projectId), (m) => m !== undefined),
       });
-      if (isMaking(joined)) return { ...base, state: "making" };
+      if (isMaking(joined)) return { ...base, state: "making", cached: false, job: null };
       const ready = joinedView(joined);
       if (ready !== undefined) {
         const result = resultOf(ready, p.fingerprint);
-        return { ...base, state: "ready", ...(result === undefined ? {} : { result }) };
+        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
       }
       const job = yield* submit(owner, p, "normal");
       // The first use's job was taken over: its waveform follows the caller's.
       if (isSuperseded(joined)) deps.afterPcm48?.(p, job.id);
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PCM_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the feed is still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));
       const result = resultOf(view, p.fingerprint);
-      return { ...base, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result }) };
     });
 
   const usedHere = (projectId: string, items?: ReadonlyArray<string>, branch = "main"): Promise<void> =>

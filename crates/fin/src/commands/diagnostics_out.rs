@@ -15,8 +15,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::registry_output::UnixMs;
+
 /// `fin diagnostics show`: `DiagnosticsReport` (the consent, the journal's status flattened,
-/// counts per kind and every known project's flag), with `env` copied up from the consent.
+/// counts per kind and every known project's flag).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiagnosticsShowOutput {
@@ -26,21 +28,21 @@ pub struct DiagnosticsShowOutput {
     /// Why the writer is suspended while the journal is off (`JOURNAL_UNWRITABLE`, …).
     #[serde(default)]
     pub code: Option<String>,
-    pub files: u64,
+    pub files_total: u64,
     pub bytes: u64,
     pub blobs: u64,
     pub blob_bytes: u64,
-    pub dropped: u64,
+    pub dropped_total: u64,
     pub skipped_unknown_project: u64,
-    /// The oldest and newest entries' `ts` (ms since the epoch).
+    /// The oldest and newest entries' `ts`.
     #[serde(default)]
-    pub oldest: Option<u64>,
+    pub oldest_at: Option<UnixMs>,
     #[serde(default)]
-    pub newest: Option<u64>,
-    pub kinds: BTreeMap<String, u64>,
-    pub projects: BTreeMap<String, ProjectPolicy>,
-    /// `consent.env`, repeated.
-    pub env: Purposes,
+    pub newest_at: Option<UnixMs>,
+    /// Entries stored per kind.
+    pub by_kind: BTreeMap<String, u64>,
+    /// Every known project's flag.
+    pub by_project: BTreeMap<String, ProjectPolicy>,
 }
 
 /// The journal's state in an answer (`fin-journal`'s `JournalState` but `suspended`).
@@ -61,7 +63,7 @@ pub enum ProjectPolicy {
 }
 
 /// `fin diagnostics consent` (and `show`'s `consent`): `fin-journal`'s `ConsentState`, the
-/// consent in force; `env` the purposes an environment override decides.
+/// consent in force; `envPurposes` the purposes an environment override decides.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConsentState {
@@ -69,7 +71,7 @@ pub struct ConsentState {
     pub training: TrainingState,
     pub basis: Basis,
     pub rev: u64,
-    pub env: Purposes,
+    pub env_purposes: Purposes,
     pub do_not_track: bool,
 }
 
@@ -94,34 +96,36 @@ pub enum TrainingState {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiagnosticsPurgeOutput {
-    pub removed: u64,
-    pub files: u64,
+    pub removed_total: u64,
+    pub files_total: u64,
     pub blobs: u64,
     pub stores: PurgeStores,
 }
 
-/// Each store's part of a purge (a failed part is the purge's error, never an answer).
+/// Each store's part of a purge (a failed part is the purge's error, never an answer): the
+/// agent traces and the diagnostics journal.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeStores {
     pub agent_traces: PurgeReport,
-    pub diagnostics: PurgeReport,
+    pub journal: PurgeReport,
 }
 
 /// What one store's purge removed (`fin-journal`'s `PurgeReport`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeReport {
-    pub removed: u64,
-    pub files: u64,
+    pub removed_total: u64,
+    pub files_total: u64,
     pub blobs: u64,
 }
 
 /// `fin diagnostics project`: the project and its flag now.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct DiagnosticsProjectOutput {
-    pub project: String,
+    pub project_id: String,
     pub collect: CollectPolicy,
 }
 
@@ -153,12 +157,13 @@ pub struct ConsentStamp {
     pub basis: Basis,
 }
 
-/// What an entry is about (`fin_core`'s `Ctx`).
+/// What an entry is about (`fin_core`'s `Ctx`); `fin` prints the stored `project` as
+/// `projectId` (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EntryCtx {
     #[serde(default)]
-    pub project: Option<ProjectId>,
+    pub project_id: Option<ProjectId>,
     #[serde(default)]
     pub branch: Option<BranchId>,
     #[serde(default)]

@@ -1,6 +1,6 @@
 //! Delegating publishers, publishing packages, yanks and advisories.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use fin_plugin_api::{SourceClass, StructuralChecks, ValidateCtx, host_api};
@@ -173,11 +173,25 @@ impl RepoBuilder {
 
     /// Publishes the package at `pkg`, signed by its publisher's key. The package is read by
     /// the strict reader and its manifest validated; a version already listed is refused
-    /// (`PLUGIN_VERSION_EXISTS`: versions are immutable).
+    /// (`PLUGIN_VERSION_EXISTS`: versions are immutable), and so are command names that break
+    /// the earlier versions' (`PLUGIN_COMMAND_REPOINTED`, `PLUGIN_COMMAND_RENAMED`, `names.rs`).
     pub fn publish(
         &mut self,
         pkg: &Path,
         publisher_key: &SigningKey,
+    ) -> Result<TargetInfo, EditorError> {
+        self.publish_removing(pkg, publisher_key, &BTreeSet::new())
+    }
+
+    /// [`RepoBuilder::publish`] of a version that removes the commands `removes` names (#747,
+    /// `fin-plugin registry publish --removes`): exactly the commands of the version before
+    /// that are gone with all their names, allowed only where a retire is (a higher major,
+    /// 0.x: minor; `names.rs`).
+    pub fn publish_removing(
+        &mut self,
+        pkg: &Path,
+        publisher_key: &SigningKey,
+        removes: &BTreeSet<String>,
     ) -> Result<TargetInfo, EditorError> {
         let tmp = tempfile::tempdir().map_err(|e| EditorError::io("create", pkg, e))?;
         let dest = tmp.path().join("p");
@@ -222,6 +236,8 @@ impl RepoBuilder {
                 json!({ "id": manifest.id.to_string(), "version": version }),
             ));
         }
+        // The command-name gate (#727) against every version published before.
+        self.check_command_names(&manifest, removes)?;
         let bytes_unpacked = unpacked.files.values().map(|f| f.size).sum();
         let custom = TargetCustom::from_manifest(&manifest, &unpacked.manifest, bytes_unpacked);
         let target = target_of(&bytes, custom.to_map());

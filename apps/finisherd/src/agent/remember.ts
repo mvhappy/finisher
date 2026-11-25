@@ -2,7 +2,8 @@
 // with `remember` adds a rule, never a standing grant: `allow` or `deny` of exactly the
 // approval's command (its subject's, as the server wrote it), visible in `agent.rules.list`
 // with its source (`approval:<id>`), revocable like any rule, audited `agent.rule.add {from:
-// <approval id>, layer}`. Only a person answers (`agent.approve`, human-only), so only a
+// <approval id>, layer}` once the answer is recorded (`Remembered.commit`, #751: an answer refused
+// after the write is undone and leaves no row; the audit is append-only). Only a person answers (`agent.approve`, human-only), so only a
 // person remembers. A card whose subject says `remember: false` (a shell under the managed
 // `sandbox.notEnforced` rule: no rule could lift it) is refused `notRememberable`. A built-in
 // workspace card names its path relative to the workspace (`subject.workspace`, no host path
@@ -18,9 +19,15 @@
 // `portable-names.ts`): a file-tool card naming a file of the session's project carries its
 // portable name (`subject.portable`, `tool:<Tool>(${project}/<relative>)`) and offers `project`
 // again; there the portable name is written, to the file's `portable` list, never the host path.
-// The name is recomputed from the card's host path at answer time; a file moved or linked since
-// (another name, or none) is refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
-// portable card whose host path no rule can hold offers `project` alone (`portableOnly`).
+// The name is recomputed from the card's host path at answer time, off the event loop
+// (`portableNowOf`, `portable-names.ts` `portableAt`; #717); a file moved or linked since
+// (another name, or none), or one whose path or project folder does not answer in time, is
+// refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
+// portable card whose host path no rule can hold offers `project` alone (`portableOnly`). **A
+// `${workspace}` card** (#687 P4, #671; a CLI card or a built-in one relative to the real
+// workspace) offers `session` and `project`, never `projectLocal`: `project` writes its
+// `${workspace}/<relative>` name, recomputed under `<project>/workspace/<session>` resolved now,
+// so one answer holds that path in every session's own workspace of the project.
 // These amend the shared-file default below. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
@@ -56,6 +63,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals.ts";
+import { auditRule } from "./audit-rule.ts";
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { PathEnv } from "./cli-kernel.ts";
@@ -97,8 +105,33 @@ function commandOf(d: RememberDeps, a: Approval): string | undefined {
   return dir === undefined ? undefined : decidedName(command, root, join(dir, "workspace", a.sessionId));
 }
 
-/** The rule a `remember` asks for, written where its scope says (module docs). */
-export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
+/**
+ * The answer-time lookup a portable card needs at `project` (module docs), off the event loop: its
+ * portable name now, for `remember`'s `portableNow`. It writes nothing, so `agent.approval.answer`
+ * runs it interruptibly and then writes and records the answer in one uninterruptible step
+ * (`approvals.ts`; #717 review B1: an answer interrupted mid-lookup writes no rule).
+ */
+export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<string | undefined> {
+  const command = scope === "project" ? commandOf(d, a) : undefined;
+  const s = command === undefined || cardPortable(a.subject, command) === undefined ? undefined : d.sessions.get(a.sessionId);
+  const dir = s === undefined ? undefined : d.dirOf(s.projectId);
+  // Under the session's workspace resolved now (#687 P4): a `${workspace}` name, or a `${project}` one outside it.
+  return command === undefined || dir === undefined ? undefined : portableAt(command, dir, d.platform, join(dir, "workspace", a.sessionId));
+}
+
+/** `portableNowOf`, then `remember`, then its audit row (`commit`): a test helper (the answer path splits them, `approvals.ts`). */
+export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
+  const r = remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
+  r.commit();
+  return r;
+}
+
+/**
+ * The rule a `remember` asks for, written where its scope says (module docs). `portableNow`: the
+ * card's portable name at answer time (`portableNowOf`); without it a portable card is refused
+ * `project`, never looked up here on the event loop.
+ */
+export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: string): Remembered {
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
   if (!rememberable(a)) throw notRememberable(a);
   // Only the scopes the card offers (module docs, #592, #672): `approvals.ts` refuses first.
@@ -118,8 +151,15 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   const now = d.clock.now();
   const who = `${by.kind}:${by.id}`;
   const source = `approval:${a.id}`;
-  const audit = (kind: "agent.rule.add" | "agent.project.trust", details: Record<string, string>) =>
-    d.audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", details: { rpc: "agent.approval.answer", ...details } });
+  // The `agent.rule.add` row is written by `commit`, once the answer is recorded (module docs, #751).
+  const audited = (details: Record<string, string>) => {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      d.audit.append({ kind: "agent.rule.add", principal: { kind: by.kind, id: by.id }, outcome: "ok", details: { rpc: "agent.approval.answer", ...details } });
+    };
+  };
 
   if (scope !== "project") {
     const rule = d.ruleStore.add({
@@ -132,20 +172,21 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
       createdBy: who,
       createdAt: now,
     }, decision === "allow" ? a.id : undefined);
-    audit("agent.rule.add", { ruleId: rule.id, layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
+    const commit = audited({ ...auditRule(rule.id), layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
     const listed: ListedRule = { ...rule, applies: true };
-    return { rule: listed, undo: () => void d.ruleStore.remove(rule.id) };
+    return { rule: listed, undo: () => void d.ruleStore.remove(rule.id), commit };
   }
 
   const dir = d.dirOf(s.projectId);
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not on this server", { projectId: s.projectId }, "open the project, or remember with projectLocal");
   // A portable card writes its portable name, still the one it was asked with (module docs).
-  if (portable !== undefined && portableAt(command, dir, d.platform) !== portable) {
+  if (portable !== undefined && portableNow !== portable) {
     // The other scopes only where the card offers them (a portable-only card offers none: its host path no rule can hold).
-    const other = exactlyRememberable(command) ? "session or projectLocal" : undefined;
+    const others = scopesOf(a).filter((x) => x !== "project");
+    const other = others.length === 0 ? undefined : others.join(" or ");
     throw finError(
       "INVALID_REQUEST",
-      `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked): ${other === undefined ? "it cannot be remembered now" : `it can be remembered for ${other} only, not project`}`,
+      `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked, or it or the project folder did not answer in time): ${other === undefined ? "it cannot be remembered now" : `it can be remembered for ${other} only, not project`}`,
       { field: "remember", reason: "portableChanged", approval: a.id, scope },
       other === undefined ? "answer without remember" : `answer with remember ${other}, or without remember`,
     );
@@ -168,13 +209,13 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   }
   // It applies with any trust row of the project on this server (`trust.ts`, #678).
   const applies = d.ruleStore.trustOf(s.projectId) !== undefined;
-  audit("agent.rule.add", { ruleId: id, layer: "project", value: decision, projectId: s.projectId, from: a.id });
   const listed: ListedRule = { id, effect: decision, command: stored, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
   return {
     rule: listed,
     ...(applies ? {} : { notice: NOTICE_UNTRUSTED }),
     // An answer refused after the write takes its own rule back out (module docs).
     undo: () => undoWrite(d, { projectId: s.projectId, path, id, before, next }),
+    commit: audited({ ...auditRule(id), layer: "project", value: decision, projectId: s.projectId, from: a.id }),
   };
 }
 

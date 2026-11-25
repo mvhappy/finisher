@@ -163,7 +163,7 @@ describe("the built-in fin tool on the fake harness", () => {
       expect(jobsOf(session.id, "media.look")).toHaveLength(1);
       if (noGpu(r.exit, r.stdout)) return ctx.skip("no GPU adapter: the frame itself is not asserted");
       expect(r, JSON.stringify(r.stdout)).toMatchObject({ ok: true, exit: 0 });
-      const frames = r.stdout.frames as { at: string; file: string; width: number; height: number }[];
+      const frames = r.stdout.stills as { at: string; file: string; width: number; height: number }[];
       expect(frames).toHaveLength(1);
       expect(realpathSync(frames[0]!.file).startsWith(shared + "/")).toBe(true);
       expect(statSync(frames[0]!.file).size).toBeGreaterThan(0);
@@ -314,13 +314,13 @@ describe("Claude Code's Bash(fin ...)", () => {
 
   claudeTest("claude_bash_perception_in_plan: fin look and fin listen answer in a plan session, fin render is MODE_FORBIDS; the frame is the server's", async () => {
     const r = await claudeServer(bashTurn(["look --at 1s", "listen", "render --from 0 --to 1"]), 3);
-    const s = ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "plan", prompt: "go" })).session;
+    const s = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "plan", prompt: "go" })).sessionInfo;
     expect((await settle(s.id)).status).toBe("idle");
     const [look, listen, render] = finResults(s.id);
     expect(jobsOf(s.id, "media.look")).toHaveLength(1);
     if (!noGpu(look!.exit, look!.json)) {
-      expect(look).toMatchObject({ exit: 0, json: { frames: [expect.objectContaining({ file: expect.stringContaining(join("workspace", "shared", "look")) })] } });
-      const frame = look!.json.frames[0].file as string;
+      expect(look).toMatchObject({ exit: 0, json: { stills: [expect.objectContaining({ file: expect.stringContaining(join("workspace", "shared", "look")) })] } });
+      const frame = look!.json.stills[0].file as string;
       expect(realpathSync(frame).startsWith(join(realpathSync(r.projectDir), "workspace", "shared", "look") + "/")).toBe(true);
     }
     expect(listen).toMatchObject({ exit: 0, json: { timeline: "tl1" } });
@@ -332,13 +332,14 @@ describe("Claude Code's Bash(fin ...)", () => {
   claudeTest("claude_bash_render_in_draft: a 2-minute render asks nothing and --out outside the project is PATH_NOT_ALLOWED", async () => {
     const outside = join(work, "claude-outside.mp4");
     const r = await claudeServer(bashTurn([`render --from 0 --to ${TONE_SECONDS} --no-wait`, `render --from 0 --to 1 --out '${outside}'`]), TONE_SECONDS);
-    const s = ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).session;
+    const s = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).sessionInfo;
     expect((await settle(s.id)).status).toBe("idle");
     const [two, out] = finResults(s.id);
     expect(store().approvals(s.id)).toEqual([]);
     expect(jobsOf(s.id, "media.render")).toHaveLength(1);
     // Admitted at once (`--no-wait`): the file is the built-in test's, where it is waited for.
-    expect(two).toMatchObject({ exit: 0, json: { job: { kind: "media.render", owner: { kind: "agent", id: s.id } } } });
+    // `job` is the job's id (#571): the one render job the session owns.
+    expect(two).toMatchObject({ exit: 0, json: { kind: "queued", job: jobsOf(s.id, "media.render")[0]!.id } });
     // `fin`'s own agent-session path check (`agent_paths::check_matches`), exit 7: Bash has no tool-side check.
     expect(out).toMatchObject({ exit: 7, json: { error: { code: "PATH_NOT_ALLOWED" } } });
     expect(existsSync(outside)).toBe(false);
@@ -346,7 +347,7 @@ describe("Claude Code's Bash(fin ...)", () => {
 
   claudeTest("claude_bash_long_render_asks: an 11-minute render in a draft session is a card naming default.render-long-draft, and nothing runs", async () => {
     const r = await claudeServer(bashTurn(["render --from 0 --to 660"]), 11 * 60);
-    const s = ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).session;
+    const s = ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", mode: "draft", prompt: "go" })).sessionInfo;
     // `fin` answers exit 8 at once and the turn goes on: the run may end (and the card with it) before this looks.
     expect((await settle(s.id)).status).toBe("idle");
     const [asked] = finResults(s.id);

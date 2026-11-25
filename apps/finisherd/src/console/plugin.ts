@@ -7,7 +7,7 @@
 // the plugin's data, so it takes the plugin's id typed back too. The digest is the one the server printed, so the owner approves exactly
 // what was staged.
 import type { InstallPlan } from "@finisher/core-types";
-import type { InstalledRow, PluginInfoResult, PluginInstallResult, PluginSearchResult } from "@finisher/contracts";
+import type { InstalledRow, PluginInfoResult, PluginInstallSuccess, PluginSearchResult } from "@finisher/contracts";
 import { ConsoleError, consoleError, valueOf } from "./client.ts";
 import { ask, confirmed, proceed, requireTty, typeName, withChallenge } from "./confirm.ts";
 import type { CommandContext } from "./commands/context.ts";
@@ -169,14 +169,15 @@ async function install(ctx: CommandContext, rest: ReadonlyArray<string>, update:
         accept: { ...(shown.copyleft ? { copyleft: true } : {}), ...(shown.thirdPartyCode ? { thirdPartyCode: true } : {}) },
         ...(autoUpdate === undefined ? {} : { autoUpdate }),
       };
-      const result = await withChallenge<PluginInstallResult>(c, "plugin.install", body);
+      // The answer as sent: the installed row is `installed` on the wire (#571).
+      const result = await withChallenge<typeof PluginInstallSuccess.Encoded>(c, "plugin.install", body);
       finished = true;
       return result;
     } finally {
       if (!finished) await c.call("plugin.discard", { planId: p.planId }).catch(() => undefined); // best effort: it expires anyway
     }
   });
-  const row = done.plugin;
+  const row = done.installed;
   const did = done.action === "install" ? "Installed" : done.action === "update" ? "Updated" : "Downgraded";
   ctx.output.out(`${did} ${safe(row.id)} ${safe(row.version)}${row.enabled ? " (enabled)" : " (switched off: this version of Finisher cannot run code plugins yet)"}.`);
   if (row.autoUpdate) ctx.output.out("It updates itself when a refresh finds a newer version that asks for nothing more.");
@@ -199,8 +200,8 @@ async function setEnabled(ctx: CommandContext, sub: "enable" | "disable", rest: 
   onlyFlags(ctx.args, `plugin ${sub}`, []);
   const { id } = idAndVersion(`plugin ${sub}`, rest, false);
   requireTty(ctx.prompt, `plugin ${sub}`);
-  const { plugin: row } = await withConnection(ctx, (c) =>
-    confirmed<{ plugin: InstalledRow }>(c, ctx.prompt, `This ${sub}s ${id} on this server.`, proceed, `plugin.${sub}`, { id }),
+  const { installed: row } = await withConnection(ctx, (c) =>
+    confirmed<{ installed: InstalledRow }>(c, ctx.prompt, `This ${sub}s ${id} on this server.`, proceed, `plugin.${sub}`, { id }),
   );
   ctx.output.out(`${safe(row.id)} is now ${row.enabled ? "enabled" : "disabled"}.`);
   return 0;

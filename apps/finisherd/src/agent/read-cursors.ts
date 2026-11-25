@@ -6,11 +6,13 @@
 // A cursor never moves on a bare rev. `branch.seen` issues a receipt for the interval it listed
 // (`Receipts`: an HMAC binding author, project, branch id, generation, `from` and `through`), and
 // only its ack moves the cursor, to `through`, when the receipt's generation is the branch's now
-// and `from <= cursor < through`: every other author's record in `(cursor, through]` was in a
-// delivered list. With no row at that generation the ack seeds one. The only other move is the
-// author's own committed write, over its own records only (`advance`, the own-records rule,
-// #634): to the commit's `seenThrough` (fin-store: the largest rev `t` with no other author's
-// record in `(seenRev, t]`) by the same rule, the row's generation the stamp's and
+// and `from <= cursor < through`: every other author's record in `(cursor, through]`, and every
+// merge or cherry-pick copy of the author's own (#746), was in a delivered list. With no row at
+// that generation the ack seeds one. The only other move is the author's own committed write,
+// over its own records only (`advance`, the own-records rule, #634): to the commit's
+// `seenThrough` (fin-store: the largest rev `t` with no record in `(seenRev, t]` the judge
+// compares: another author's, a copy of the author's own, or an unjudged one above either) by
+// the same rule, the row's generation the stamp's and
 // `stamp.seenRev <= cursor < seenThrough`; an author's first write seeds the row there.
 //
 // Rows go with their author (#634): a session's with its other state (`store-ledger.ts`), an

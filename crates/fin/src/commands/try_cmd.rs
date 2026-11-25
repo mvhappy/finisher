@@ -57,18 +57,28 @@ fn scope(backend: &dyn Backend) -> Result<(std::path::PathBuf, String), CoreErro
 }
 
 pub fn run(backend: &dyn Backend, g: &Globals, a: &TryArgs) -> Result<Value, CoreError> {
-    if agent_session::active() && !backend.dry_run_only() {
-        return match &a.sub {
-            None => session_start(backend, g, a.name.as_deref()),
-            Some(TrySub::Keep) => session_finish(backend, g, true),
-            Some(TrySub::Drop) => session_finish(backend, g, false),
-        };
-    }
+    let session = agent_session::active() && !backend.dry_run_only();
     match &a.sub {
+        None if session => session_start(backend, g, a.name.as_deref()),
         None => start(backend, g, a.name.as_deref()),
+        Some(TrySub::Keep) if session => session_finish(backend, g, true),
         Some(TrySub::Keep) => finish(backend, g, true),
-        Some(TrySub::Drop) => finish(backend, g, false),
+        Some(TrySub::Drop) if session => session_finish(backend, g, false).map(drop_kind),
+        Some(TrySub::Drop) => finish(backend, g, false).map(drop_kind),
     }
+}
+
+/// `try drop`'s tag (#571): the try `archived`, or a gone one `cleared`.
+fn drop_kind(mut doc: Value) -> Value {
+    let kind = if doc.get("cleared").is_some() {
+        "cleared"
+    } else {
+        "archived"
+    };
+    if let Some(m) = doc.as_object_mut() {
+        m.insert("kind".into(), json!(kind));
+    }
+    doc
 }
 
 /// `branch.create` of a try from `from`. `argsHash` covers what was typed (the name and an
@@ -89,7 +99,7 @@ fn create_try(
 /// `--dry-run` answered from the log is not one either), and not a retry whose branch was
 /// kept or dropped since.
 fn adopt(g: &Globals, r: &Value) -> bool {
-    !g.dry_run && r["dryRun"] != json!(true) && r["branch"]["state"] == json!("active")
+    !g.dry_run && r["dryRun"] != json!(true) && r["branchInfo"]["state"] == json!("active")
 }
 
 /// What a `keep`/`drop` retried with `--idem-key` acted on, read from its committed record.
@@ -187,14 +197,14 @@ fn start(backend: &dyn Backend, g: &Globals, name: Option<&str>) -> Result<Value
     };
     let r = create_try(backend, g, name, &from)?;
     let dry = r["dryRun"] == json!(true);
-    let view = r["branch"].clone();
+    let view = r["branchInfo"].clone();
     if adopt(g, &r) {
         let id = branch_id(&view)?;
         let parent = view["parent"].as_str().unwrap_or("main");
         config::start_try(&sd, &project_id, id, parent)?;
     }
     let mut doc = record_doc(&r["record"], dry);
-    doc["branch"] = view;
+    doc["branchInfo"] = view;
     Ok(doc)
 }
 
@@ -261,7 +271,7 @@ fn finish(backend: &dyn Backend, g: &Globals, keep: bool) -> Result<Value, CoreE
         let mut doc = record_doc(&r, dry);
         let mut archived = view.clone();
         archived["state"] = json!("archived");
-        doc["branch"] = archived;
+        doc["branchInfo"] = archived;
         doc
     };
     if g.dry_run {
@@ -299,12 +309,12 @@ fn session_start(
     };
     let r = create_try(backend, g, name, &from)?;
     let dry = r["dryRun"] == json!(true);
-    let view = r["branch"].clone();
+    let view = r["branchInfo"].clone();
     if adopt(g, &r) {
         agent_session::record_try(backend, branch_id(&view)?)?;
     }
     let mut doc = record_doc(&r["record"], dry);
-    doc["branch"] = view;
+    doc["branchInfo"] = view;
     Ok(doc)
 }
 
@@ -360,7 +370,7 @@ fn session_finish(backend: &dyn Backend, g: &Globals, keep: bool) -> Result<Valu
         let mut doc = record_doc(&r, dry);
         let mut archived = view.clone();
         archived["state"] = json!("archived");
-        doc["branch"] = archived;
+        doc["branchInfo"] = archived;
         doc
     };
     if !g.dry_run && entry.is_some() {

@@ -28,11 +28,12 @@ import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
-import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approvals.ts";
+import { AgentApprovals, approvalKey, type GrantPort, grantPort, type LiftPort } from "./approvals.ts";
+import { liftPort } from "./lift-record.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
 import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
-import { remember } from "./remember.ts";
+import { portableNowOf, remember } from "./remember.ts";
 import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
 import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
@@ -131,6 +132,8 @@ export interface AgentRuntimeParts {
   readonly approvalKey: Buffer;
   /** One-time grants for `commandRules` (7B Task 5). */
   readonly grants: GrantPort;
+  /** The decision record of a call a remembered allow let through (#747, `lift-record.ts`). */
+  readonly lifts: LiftPort;
   /** Provider permission requests (7B Task 5). */
   readonly permissions: ProviderPermissions;
   readonly requests: ProviderRequests;
@@ -481,11 +484,14 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       clock: core.clock,
       opened: (s, a, node) => runtime.approvalOpened(s, a, node),
       approve: (id, decision, by) => runtime.approve(id, decision, {}, by),
-      remember: (a, decision, scope, by) => remember({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, decision, scope, by),
+      remember: (a, decision, scope, by, now) => remember({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, decision, scope, by, now),
+      portableNow: (a, scope) => portableNowOf({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, scope),
     });
     approvals = made;
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, permissions, requests, attribution, naming };
+    // A decision record that cannot be written is logged, never the call's failure (#758).
+    const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

@@ -1,7 +1,10 @@
 // The console's arguments and output (spec §4.7): English text for a person, `--json` for the
 // read-only commands; errors print `finisherd: <CODE>: <message>` and the fix to stderr and exit
 // as `fin` does.
-import type { AuditEntry } from "@finisher/contracts";
+import type { AuditEntrySchema } from "@finisher/contracts";
+
+/** An audit entry as the wire carries it (#571: `seq`, `recordedAt`). */
+type AuditEntry = (typeof AuditEntrySchema)["Encoded"];
 import { consoleError, type Failure } from "./client.ts";
 import { exitCodeOf } from "@finisher/contracts/errors";
 import { safe } from "./safe.ts";
@@ -23,7 +26,7 @@ export function printFailure(o: Output, e: Failure): number {
   // Messages can carry what a registry wrote (an advisory, a plugin name): plain text only.
   o.err(`finisherd: ${safe(e.code)}: ${safe(e.message)}${details}`);
   if (e.fix !== undefined) o.err(`finisherd: fix: ${safe(e.fix)}`);
-  return exitCodeOf(e.code);
+  return exitCodeOf(e.code, e.class);
 }
 
 /** Parsed arguments: positional words, flags (`--name` or `--name value`) and repeated flags. */
@@ -113,7 +116,7 @@ export function parseCount(flag: string, value: string): number {
 /** One audit entry as a line for a person. */
 export function auditLine(e: AuditEntry): string {
   const who = e.principalId.length > 0 ? `${e.principalKind}:${e.principalId}` : e.principalKind;
-  const parts = [new Date(e.at).toISOString(), e.kind, who, e.outcome];
+  const parts = [new Date(e.recordedAt).toISOString(), e.kind, who, e.outcome];
   if (e.code !== undefined) parts.push(e.code);
   if (e.count > 1) parts.push(`×${e.count}`);
   if (Object.keys(e.details).length > 0) parts.push(JSON.stringify(e.details));

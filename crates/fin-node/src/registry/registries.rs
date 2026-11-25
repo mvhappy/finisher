@@ -31,6 +31,7 @@ fn tuf(e: TufError) -> Error {
         message: e.message,
         details: Value::Object(e.details),
         fix: None,
+        class: None,
     })
 }
 
@@ -204,7 +205,8 @@ impl Registry {
 
     /// Plugins the registries list (`SearchReq` JSON), as `Listing` JSON, ordered by id then
     /// registry, each marked `incompatible`, `platformExcluded` or `nodeExcluded` when this host
-    /// would refuse it (#428, #481, #535). A registry
+    /// would refuse it (#428, #481, #535), or `needsNewerHost {keys}` when its signed metadata
+    /// needs a newer Finisher (#652; install refuses it `PLUGIN_HOST_TOO_OLD`). A registry
     /// that cannot be opened is skipped (it shows in `registryList`).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn search<'e>(&self, env: &'e Env, query_json: String) -> Result<Object<'e>> {
@@ -236,7 +238,8 @@ impl Registry {
     }
 
     /// What each registry signs about plugin `id` (`PluginInfo` JSON array, one per registry
-    /// that lists it; empty when none does).
+    /// that lists it; empty when none does), each version marked `needsNewerHost` as search
+    /// marks it (#652).
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn info<'e>(&self, env: &'e Env, id: String) -> Result<Object<'e>> {
         let inner = self.inner.clone();

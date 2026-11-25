@@ -31,7 +31,7 @@ const projects: ChainProjects = {
     const id = BRANCHES[ref];
     return id === undefined ? Effect.fail({ code: "BRANCH_NOT_FOUND", message: ref, details: {} } as unknown as FinError) : Effect.succeed(id);
   },
-  branches: () => Effect.succeed([{ id: "main", createdBy: "user" }]),
+  branches: () => Effect.succeed([{ id: "main", author: "user" }]),
 };
 
 let dir: string;
@@ -169,6 +169,25 @@ describe("the gate", () => {
     expect(reached).toEqual(["first"]);
     // Nothing is left held: a policy write gets the gate at once.
     await Effect.runPromise(gate.exclusive(A, Effect.void, 50));
+  });
+
+  test("a presence update without a drag never waits for the gate; one with a drag does (#691)", async () => {
+    const gate = new PolicyGate();
+    const held = latch();
+    const h = chainHarness({ 3: AGENT }, { projects, reviews: { item: () => undefined, protectedBranches: () => [] }, gate });
+    const policy = Effect.runPromise(gate.exclusive(A, held.wait));
+    await tick();
+    // Where the sender looks names no branch acted on: nothing for a policy write to hold up.
+    const view = { projectId: A, branch: "feature", state: { timeline: "tl1" } };
+    expect(await within(h.call(3, "presence.update", view))).toBe(true);
+    // A drag is a prospective write on its branch: it is checked under the gate, after the policy write.
+    const drag = { projectId: A, branch: "feature", state: { at: { generation: { incarnation: "i", n: 1 }, rev: 1 }, drag: { branch: "feature", ops: [{ op: "item.move" }] } } };
+    const dragged = h.call(3, "presence.update", drag);
+    expect(await within(dragged, 100)).toBe(false);
+    held.open();
+    await policy;
+    expect(codeOf(await dragged)).toBeUndefined();
+    expect(h.seen.filter((s) => s.tag === "presence.update")).toHaveLength(2);
   });
 
   test("a failed or interrupted hold is given back", async () => {
@@ -361,7 +380,7 @@ describe("through the server", () => {
     const console = await connectProved(server, "console");
     clients.push(local, console);
     const { projectId } = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
-    const release = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "release", from: "main" })).branch.id;
+    const release = ok<{ branchInfo: { id: string } }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "release", from: "main" })).branchInfo.id;
     expect(ok<{ policy: unknown }>(await local.call("review.policy.get", { projectId })).policy).toEqual(DEFAULT_BRANCH_POLICY);
     expect((await local.call("review.policy", { projectId, protected: ["release"] })).ok).toBe(false);
     const set = ok<{ policy: { protected: string[] } }>(await confirmed(console, "review.policy", { projectId, protected: ["main", "release"] }));

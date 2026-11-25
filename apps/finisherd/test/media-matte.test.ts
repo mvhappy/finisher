@@ -280,7 +280,7 @@ describe("the job", () => {
           if (submitted < 2) throw new Error("the commit gate timed out: the second matte submit never returned");
         }).pipe(Effect.flatMap(() => p.registry.commit(id, tx, g, meta))),
     });
-    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branchInfo: { id: string } }).branchInfo.id;
     const a2 = await addSource(p, media2, "ta2");
     const mattesOf = (txId: string) => t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_MATTE_ENCODE && (j.params as { txId?: string }).txId === txId);
     type Req = { branch?: string; author?: string; source?: string };
@@ -417,7 +417,7 @@ describe("onSucceeded", () => {
   test("a record on main refuses a job of another branch before it places a file; a refused first job leaves the key unbound (D3, #351)", async () => {
     const { p, run } = await hook({ txId: "txb1" });
     const first = (await run()).value!;
-    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branchInfo: { id: string } }).branchInfo.id;
     const before = matteFiles(p);
     const other = await hook({ txId: "txb1", p, branch: feature, out: media2, job: "jm2" });
     expect((await other.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txb1", rev: first.rev, branch: "main", requestedBranch: feature } });
@@ -499,7 +499,7 @@ describe("onSucceeded", () => {
       const first = (await run()).value!;
       await p.engine.undo(JSON.stringify({ txId: "u2", author: "test", branch: "main" }));
       expect(await mattes(p), "the matte is undone on main").toHaveLength(0);
-      const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branch: { id: string } }).branch.id;
+      const feature = (JSON.parse(await p.engine.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "feature", from: "main" }))) as { branchInfo: { id: string } }).branchInfo.id;
       opened = 0;
       const replay = await hook({ txId: "txu2", p, rerun: true, job: "jb", author: "test", branch: feature, open: untouched });
       expect((await replay.run()).error).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: "txu2", rev: first.rev } });

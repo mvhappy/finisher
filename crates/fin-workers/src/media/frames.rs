@@ -85,6 +85,7 @@ fn gpu_error(e: JobError) -> CoreError {
         message: e.message,
         details: e.details,
         fix: None,
+        class: None,
     }
 }
 

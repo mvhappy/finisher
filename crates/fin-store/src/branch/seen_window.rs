@@ -13,8 +13,8 @@
 //!   `details.since {rev, author}`.
 
 use fin_core::rebase::{
-    Conflict, Conflicts, Judge, SEEN_WINDOW_MAX, SeenWindow, Window, judge_rewinding, reasons,
-    remap_conflict,
+    Conflict, Conflicts, Judge, SEEN_WINDOW_MAX, SeenWindow, Window, judge_rewinding, own_frames,
+    reasons, remap_conflict,
 };
 use fin_core::{ApplyMode, CommittedTx, CoreError, Diff, Op, Project, Tx};
 use rusqlite::Connection;
@@ -148,14 +148,23 @@ impl SeenRead {
     }
 
     /// `seenThrough` of `tx`, committed at `rev` (the own-records rule, #634): the largest `t` in
-    /// `[seenRev, rev]` with no record of another author in `(seenRev, t]`. The window holds every
-    /// record above `seenRev`, so nothing more is read; the history it covers is fixed under the
-    /// write lock, so another author's commit can only land above `rev`.
+    /// `[seenRev, rev]` with no compared record in `(seenRev, t]` (`own_frames`: another
+    /// author's, or one of hers the judge compares as his, a copy or an undo above his, #746),
+    /// so the content of such a record is never taken as seen. The window holds every record
+    /// above `seenRev`, so nothing more is read; the history it covers is fixed under the write
+    /// lock, so another author's commit can only land above `rev`.
     pub(crate) fn through(&self, author: &str, rev: u64) -> u64 {
-        self.records
+        let above: Vec<&CommittedTx> = self
+            .records
             .iter()
-            .find(|r| r.rev > self.seen.seen_rev && r.tx.author != author)
-            .map_or(rev, |r| r.rev - 1)
+            .filter(|r| r.rev > self.seen.seen_rev)
+            .collect();
+        let frames = own_frames(author, &above);
+        above
+            .iter()
+            .zip(frames)
+            .find(|(_, frame)| !frame)
+            .map_or(rev, |(r, _)| r.rev - 1)
     }
 
     /// The records of `(baseRev, head]`: what the rebase runs over.

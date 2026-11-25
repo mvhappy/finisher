@@ -63,6 +63,7 @@ import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
+import { rootsSignal, serverRootDirs } from "./plugins/host/roots.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
@@ -188,9 +189,11 @@ export const serve = ({
       let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
+      const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
+      media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -199,7 +202,9 @@ export const serve = ({
       const pluginTables = new PluginTables(controlStore);
       // Developer mode: an earlier run's `@dev` row goes; this run's, if any, until it stops.
       yield* devPluginForRun(pluginTables, dev, (m) => logSink("warning", m), Context.get(control, AuditTag));
-      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
+      // Its texts and log lines lose the projects', libraries' and linked folders whole (#697).
+      const pluginRoots = { dirOf: (id: string) => projects.dirOf(id), serverDirs: serverRootDirs(() => projects.openDirs(), media.rootDirs), onChange: pluginRootsChanged.subscribe };
+      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, roots: pluginRoots, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
       const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked };
       const register = serverKinds({ plugins: pluginHost, pluginCommand: pluginCommands.kind, media, mediaKinds, extra: jobOptions?.register, libraries });

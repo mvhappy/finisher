@@ -42,8 +42,9 @@ export interface EffectOptions {
 
 /** Keywords that only annotate: they change no value's shape. */
 const ANNOTATIONS = new Set(["description", "title", "default", "examples", "$comment", "deprecated", "readOnly", "writeOnly"]);
-/** The `format`s schemars writes on integers and numbers (informational). */
-const NUMBER_FORMATS = new Set(["int8", "int16", "int32", "int64", "int", "uint8", "uint16", "uint32", "uint64", "uint", "float", "double"]);
+/** The `format`s schemars writes on integers and numbers, and `unix-ms` (a timestamp in ms, the
+ * output conventions, #571); all informational. */
+const NUMBER_FORMATS = new Set(["int8", "int16", "int32", "int64", "int", "uint8", "uint16", "uint32", "uint64", "uint", "float", "double", "unix-ms"]);
 /** json-schema-to-typescript writes `items` with `minItems` = `maxItems` up to this as a tuple. */
 const TUPLE_MAX = 20;
 const REF = "#/$defs/";

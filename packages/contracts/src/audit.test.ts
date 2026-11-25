@@ -45,7 +45,14 @@ describe("audit details", () => {
       expect(auditDetailsValid(kind, { rpc: "agent.rules.add", ruleId: id, layer: "local", value: "deny", projectId: id, sessionId: id, from: id }), kind).toBe(true);
       expect(auditDetailsValid(kind, { rulesHash: `sha256:${"a".repeat(64)}` }), kind).toBe(true);
       expect(auditDetailsValid(kind, { rulesHash: "none" }), kind).toBe(true);
-      for (const bad of [{ command: "render" }, { layer: "team" }, { rulesHash: "abc" }, { ruleId: "not an id" }]) expect(auditDetailsValid(kind, bad), `${kind} ${JSON.stringify(bad)}`).toBe(false);
+      // Adoption at trust (#687 P2): the remembered file's hash, the count adopted, `from: adopt`, a decline.
+      expect(auditDetailsValid(kind, { rememberedHash: "none", adopted: 2, from: "adopt", declined: true }), kind).toBe(true);
+      // A hand-written id (not ULID-shaped) is named by its reference, never its text (#744).
+      expect(auditDetailsValid(kind, { ruleRef: "0123456789abcdef", layer: "project", from: "adopt" }), kind).toBe(true);
+      for (const bad of ["0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0", "my-rule"]) expect(auditDetailsValid(kind, { ruleRef: bad }), `${kind} ${bad}`).toBe(false);
+      for (const bad of [{ command: "render" }, { layer: "team" }, { rulesHash: "abc" }, { ruleId: "not an id" }, { rememberedHash: "abc" }, { adopted: -1 }, { adopted: "2" }, { from: "remember" }, { declined: false }]) {
+        expect(auditDetailsValid(kind, bad), `${kind} ${JSON.stringify(bad)}`).toBe(false);
+      }
     }
     expect(auditDetailsValid("settings.write", { ruleId: id })).toBe(false);
   });

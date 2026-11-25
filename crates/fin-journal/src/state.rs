@@ -24,9 +24,72 @@ pub(crate) const STATE_FILE: &str = "state.json";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StateFile {
+    #[serde(with = "stored_consent")]
     pub consent: ConsentState,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The consent as `events/state.json` stores it: the shape it had before #571, `env` the
+/// purposes an environment override decides (the answers' `ConsentState` names it
+/// `envPurposes`). Stored shapes never change; a file the #571 branch wrote with `envPurposes`
+/// reads too.
+mod stored_consent {
+    use fin_core::events::{Basis, Purposes};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::consent::{ConsentState, Switch, TrainingState};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Stored {
+        diagnostics: Switch,
+        training: TrainingState,
+        basis: Basis,
+        rev: u64,
+        #[serde(alias = "envPurposes")]
+        env: Purposes,
+        do_not_track: bool,
+    }
+
+    pub fn serialize<S: Serializer>(c: &ConsentState, s: S) -> Result<S::Ok, S::Error> {
+        let ConsentState {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        } = *c;
+        Stored {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<ConsentState, D::Error> {
+        let Stored {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        } = Stored::deserialize(d)?;
+        Ok(ConsentState {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        })
+    }
 }
 
 /// The state file in `dir`, if there is one that parses. Reads only.
@@ -171,5 +234,67 @@ impl Writer {
         if let Some(m) = self.files.last_mut() {
             m.bytes = (m.bytes + self.buf.len() as u64).saturating_sub(old.len() as u64);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::consent::{Switch, TrainingState};
+    use fin_core::events::{Basis, Purpose, Purposes};
+
+    /// A state file as the journal wrote it before #571, byte for byte.
+    const OLD: &str = r#"{
+  "consent": {
+    "diagnostics": "on",
+    "training": "off",
+    "basis": "env",
+    "rev": 7,
+    "env": [
+      "diagnostics"
+    ],
+    "doNotTrack": true
+  },
+  "openSession": "s1"
+}
+"#;
+
+    fn want() -> ConsentState {
+        ConsentState {
+            diagnostics: Switch::On,
+            training: TrainingState::Off,
+            basis: Basis::Env,
+            rev: 7,
+            env: Purposes::NONE.with(Purpose::Diagnostics),
+            do_not_track: true,
+        }
+    }
+
+    #[test]
+    fn an_old_state_file_reads_and_a_new_one_still_says_env() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(STATE_FILE), OLD).unwrap();
+        let s = read(dir.path()).expect("the old file parses");
+        assert_eq!(s.consent, want());
+        assert_eq!(s.other.get("openSession"), Some(&Value::from("s1")));
+
+        write(dir.path(), &s).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(STATE_FILE)).unwrap();
+        assert_eq!(text, OLD, "rewritten in the stored shape");
+        assert!(!text.contains("envPurposes"));
+    }
+
+    #[test]
+    fn the_answers_name_it_env_purposes() {
+        let v = serde_json::to_value(want()).unwrap();
+        assert_eq!(v["envPurposes"], serde_json::json!(["diagnostics"]));
+        assert!(v.get("env").is_none());
+    }
+
+    #[test]
+    fn a_file_the_571_branch_wrote_reads_too() {
+        let interim = OLD.replace("\"env\":", "\"envPurposes\":");
+        let s: StateFile = serde_json::from_str(&interim).unwrap();
+        assert_eq!(s.consent, want());
     }
 }

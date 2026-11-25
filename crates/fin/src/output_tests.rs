@@ -5,55 +5,55 @@ use super::*;
 #[test]
 fn exit_code_is_the_catalogue_class() {
     for e in fin_errors::entries() {
-        assert_eq!(exit_code(e.code), e.class.exit(), "{}", e.code);
+        assert_eq!(exit_code(e.code, None), e.class.exit(), "{}", e.code);
     }
-    assert_eq!(exit_code("NO_SUCH_CODE_EVER"), Class::Internal.exit());
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER", None), Class::Internal.exit());
 }
 
 /// 7G Task 1 reserves two validation codes (exit 3); their rows are in `fin-errors`.
 #[test]
 fn reserved_7g_codes_exit_3() {
-    assert_eq!(exit_code("ASSET_UPDATE_INVALID"), 3);
-    assert_eq!(exit_code("GUIDE_TOPIC_UNKNOWN"), 3);
+    assert_eq!(exit_code("ASSET_UPDATE_INVALID", None), 3);
+    assert_eq!(exit_code("GUIDE_TOPIC_UNKNOWN", None), 3);
 }
 
 /// Arch-schema9 Task 7: a library id taken, a root not mapped here.
 #[test]
 fn root_codes_exit_3() {
-    assert_eq!(exit_code("LIBRARY_ID_TAKEN"), 3);
-    assert_eq!(exit_code("ASSET_ROOT_UNMAPPED"), 3);
-    assert_eq!(exit_code("ASSET_HASH_MISSING"), 3);
+    assert_eq!(exit_code("LIBRARY_ID_TAKEN", None), 3);
+    assert_eq!(exit_code("ASSET_ROOT_UNMAPPED", None), 3);
+    assert_eq!(exit_code("ASSET_HASH_MISSING", None), 3);
 }
 
 #[test]
 fn exit_codes_follow_the_contract() {
-    assert_eq!(exit_code("USAGE"), 2);
-    assert_eq!(exit_code("APPROVAL_PENDING"), 8);
-    assert_eq!(exit_code("APPROVAL_DENIED"), 7);
-    assert_eq!(exit_code("ROLE_UNKNOWN"), 3);
-    assert_eq!(exit_code("PROVIDER_AUTH"), 5);
-    assert_eq!(exit_code("TOOL_TIMEOUT"), 5);
-    assert_eq!(exit_code("AGENT_ARGS"), 2);
-    assert_eq!(exit_code("TICKET_LIMIT"), 5);
-    assert_eq!(exit_code("CREDENTIAL_LIMIT"), 4);
-    assert_eq!(exit_code("APPROVAL_LIMIT"), 4);
-    assert_eq!(exit_code("APPROVAL_REQUIRED"), 7);
-    assert_eq!(exit_code("CREDENTIAL_REVOKED"), 7);
-    assert_eq!(exit_code("CREDENTIAL_EXPIRED"), 7);
-    assert_eq!(exit_code("BRANCH_IN_USE"), 4);
-    assert_eq!(exit_code("BRANCH_NOT_ALLOWED"), 7);
-    assert_eq!(exit_code("TX_TOO_LARGE"), 2);
-    assert_eq!(exit_code("CONFLICT"), 4);
-    assert_eq!(exit_code("NEIGHBOURS_GONE"), 4);
-    assert_eq!(exit_code("SEGMENT_COLLISION"), 4);
-    assert_eq!(exit_code("RECORD_TOO_LARGE"), 3);
-    assert_eq!(exit_code("BASE_REV_AHEAD"), 4);
-    assert_eq!(exit_code("PROJECT_READ_ONLY"), 4);
-    assert_eq!(exit_code("LEASE_TAKEOVER_REFUSED"), 4);
-    assert_eq!(exit_code("LEASE_LOST"), 4);
-    assert_eq!(exit_code("HISTORY_REWOUND"), 4);
-    assert_eq!(exit_code("TX_SET_ASIDE"), 4);
-    assert_eq!(exit_code("UNSUPPORTED_HASH"), 3);
+    assert_eq!(exit_code("USAGE", None), 2);
+    assert_eq!(exit_code("APPROVAL_PENDING", None), 8);
+    assert_eq!(exit_code("APPROVAL_DENIED", None), 7);
+    assert_eq!(exit_code("ROLE_UNKNOWN", None), 3);
+    assert_eq!(exit_code("PROVIDER_AUTH", None), 5);
+    assert_eq!(exit_code("TOOL_TIMEOUT", None), 5);
+    assert_eq!(exit_code("AGENT_ARGS", None), 2);
+    assert_eq!(exit_code("TICKET_LIMIT", None), 5);
+    assert_eq!(exit_code("CREDENTIAL_LIMIT", None), 4);
+    assert_eq!(exit_code("APPROVAL_LIMIT", None), 4);
+    assert_eq!(exit_code("APPROVAL_REQUIRED", None), 7);
+    assert_eq!(exit_code("CREDENTIAL_REVOKED", None), 7);
+    assert_eq!(exit_code("CREDENTIAL_EXPIRED", None), 7);
+    assert_eq!(exit_code("BRANCH_IN_USE", None), 4);
+    assert_eq!(exit_code("BRANCH_NOT_ALLOWED", None), 7);
+    assert_eq!(exit_code("TX_TOO_LARGE", None), 2);
+    assert_eq!(exit_code("CONFLICT", None), 4);
+    assert_eq!(exit_code("NEIGHBOURS_GONE", None), 4);
+    assert_eq!(exit_code("SEGMENT_COLLISION", None), 4);
+    assert_eq!(exit_code("RECORD_TOO_LARGE", None), 3);
+    assert_eq!(exit_code("BASE_REV_AHEAD", None), 4);
+    assert_eq!(exit_code("PROJECT_READ_ONLY", None), 4);
+    assert_eq!(exit_code("LEASE_TAKEOVER_REFUSED", None), 4);
+    assert_eq!(exit_code("LEASE_LOST", None), 4);
+    assert_eq!(exit_code("HISTORY_REWOUND", None), 4);
+    assert_eq!(exit_code("TX_SET_ASIDE", None), 4);
+    assert_eq!(exit_code("UNSUPPORTED_HASH", None), 3);
     for code in [
         "UNSUPPORTED_CONTAINER",
         "UNSUPPORTED_TRANSFORM",
@@ -61,20 +61,20 @@ fn exit_codes_follow_the_contract() {
         "MEDIA_LIMIT",
         "EXPORT_DESTINATION",
     ] {
-        assert_eq!(exit_code(code), 3, "{code}");
+        assert_eq!(exit_code(code, None), 3, "{code}");
     }
-    assert_eq!(exit_code("VERIFY_FAILED"), 3);
-    assert_eq!(exit_code("DB_IN_USE"), 5);
-    assert_eq!(exit_code("REBUILD_DEFERRED"), 5);
-    assert_eq!(exit_code("CONTROL_DB_BUSY"), 5);
-    assert_eq!(exit_code("CONSENT_UI_ONLY"), 2);
-    assert_eq!(exit_code("JOURNAL_UNAVAILABLE"), 5);
-    assert_eq!(exit_code("SETTINGS_INVALID"), 5);
-    assert_eq!(exit_code("SETTINGS_WRITE_FAILED"), 5);
-    assert_eq!(exit_code("EVENT_KIND_UNKNOWN"), 3);
-    assert_eq!(exit_code("EVENT_INVALID"), 3);
-    assert_eq!(exit_code("EVENT_TOO_LARGE"), 3);
-    assert_eq!(exit_code("FONT_FETCH_FAILED"), 5);
+    assert_eq!(exit_code("VERIFY_FAILED", None), 3);
+    assert_eq!(exit_code("DB_IN_USE", None), 5);
+    assert_eq!(exit_code("REBUILD_DEFERRED", None), 5);
+    assert_eq!(exit_code("CONTROL_DB_BUSY", None), 5);
+    assert_eq!(exit_code("CONSENT_UI_ONLY", None), 2);
+    assert_eq!(exit_code("JOURNAL_UNAVAILABLE", None), 5);
+    assert_eq!(exit_code("SETTINGS_INVALID", None), 5);
+    assert_eq!(exit_code("SETTINGS_WRITE_FAILED", None), 5);
+    assert_eq!(exit_code("EVENT_KIND_UNKNOWN", None), 3);
+    assert_eq!(exit_code("EVENT_INVALID", None), 3);
+    assert_eq!(exit_code("EVENT_TOO_LARGE", None), 3);
+    assert_eq!(exit_code("FONT_FETCH_FAILED", None), 5);
     for code in [
         "GPU_UNAVAILABLE",
         "GPU_DEVICE_LOST",
@@ -91,10 +91,10 @@ fn exit_codes_follow_the_contract() {
         // audit-p review S3: no container-parse permit freed in time.
         "MEDIA_BUSY",
     ] {
-        assert_eq!(exit_code(code), 5, "{code}");
+        assert_eq!(exit_code(code, None), 5, "{code}");
     }
     // An original's content changed under a request (6B-1).
-    assert_eq!(exit_code("ASSET_CHANGED"), 3);
+    assert_eq!(exit_code("ASSET_CHANGED", None), 3);
     // 6E Task 14: the export's refusals (validation) and what the machine could not do.
     for code in [
         "ORIGINALS_MISSING",
@@ -107,7 +107,7 @@ fn exit_codes_follow_the_contract() {
         "FORMAT_TEMPLATE_INVALID",
         "AUDIO_EFFECT_UNAVAILABLE",
     ] {
-        assert_eq!(exit_code(code), 3, "{code}");
+        assert_eq!(exit_code(code, None), 3, "{code}");
     }
     for code in [
         "EXPORT_TEMPLATE_UNSUPPORTED",
@@ -116,10 +116,10 @@ fn exit_codes_follow_the_contract() {
         // 6D Task 24: a template check that could not run (retryable).
         "TEMPLATE_UNCHECKED",
     ] {
-        assert_eq!(exit_code(code), 5, "{code}");
+        assert_eq!(exit_code(code, None), 5, "{code}");
     }
-    assert_eq!(exit_code("FONTS_DAMAGED"), 5);
-    assert_eq!(exit_code("SHM_REFUSED"), 5);
+    assert_eq!(exit_code("FONTS_DAMAGED", None), 5);
+    assert_eq!(exit_code("SHM_REFUSED", None), 5);
     // Registries (8A Task 9a, spec §13): 3 for what is not there or malformed, 4 for a
     // clash, 5 for unreachable or a suspect clock, 7 when a person must look.
     for (code, exit) in [
@@ -146,6 +146,7 @@ fn exit_codes_follow_the_contract() {
         ("PLUGIN_HOST_API", 3),
         ("PLUGIN_PLATFORM", 3),
         ("PLUGIN_NODE_VERSION", 3),
+        ("PLUGIN_HOST_TOO_OLD", 3),
         ("PLAN_EXPIRED", 3),
         ("PLAN_MISMATCH", 3),
         ("PLUGIN_NOT_INSTALLED", 3),
@@ -162,11 +163,11 @@ fn exit_codes_follow_the_contract() {
         ("COPYLEFT_NOT_ACCEPTED", 7),
         ("THIRD_PARTY_CODE_NOT_ACCEPTED", 7),
     ] {
-        assert_eq!(exit_code(code), exit, "{code}");
+        assert_eq!(exit_code(code, None), exit, "{code}");
     }
-    assert_eq!(exit_code("TRACK_LOCKED"), 3);
-    assert_eq!(exit_code("OVERWRITE_SPLITS_ITEM"), 3);
-    assert_eq!(exit_code("NOT_ADJACENT"), 3);
+    assert_eq!(exit_code("TRACK_LOCKED", None), 3);
+    assert_eq!(exit_code("OVERWRITE_SPLITS_ITEM", None), 3);
+    assert_eq!(exit_code("NOT_ADJACENT", None), 3);
     for code in [
         "ALREADY_LINKED",
         "SLIDE_BLOCKED",
@@ -189,7 +190,7 @@ fn exit_codes_follow_the_contract() {
         "NESTED_CYCLE",
         "NESTED_TOO_LARGE",
     ] {
-        assert_eq!(exit_code(code), 3, "{code}");
+        assert_eq!(exit_code(code, None), 3, "{code}");
     }
     for code in [
         "SERVER_UNAVAILABLE",
@@ -201,7 +202,7 @@ fn exit_codes_follow_the_contract() {
         "SERVER_SHUTTING_DOWN",
         "CANCELLED",
     ] {
-        assert_eq!(exit_code(code), 5, "{code}");
+        assert_eq!(exit_code(code, None), 5, "{code}");
     }
     for code in [
         "INTERNAL",
@@ -211,7 +212,7 @@ fn exit_codes_follow_the_contract() {
         "DB_ERROR",
         "IO_ERROR",
     ] {
-        assert_eq!(exit_code(code), 6, "{code}");
+        assert_eq!(exit_code(code, None), 6, "{code}");
     }
     for code in [
         "PROJECT_NOT_FOUND",
@@ -246,7 +247,7 @@ fn exit_codes_follow_the_contract() {
         "FONT_NOT_IN_CATALOG",
         "FONT_CATALOG_INVALID",
     ] {
-        assert_eq!(exit_code(code), 3, "{code}");
+        assert_eq!(exit_code(code, None), 3, "{code}");
     }
 }
 
@@ -254,7 +255,7 @@ fn exit_codes_follow_the_contract() {
 #[test]
 fn review_codes_follow_decision_26() {
     for code in ["REVIEW_NOT_FOUND", "REVIEW_UNDECIDED"] {
-        assert_eq!(exit_code(code), 3, "{code}");
+        assert_eq!(exit_code(code, None), 3, "{code}");
     }
     for code in [
         "REVIEW_STALE",
@@ -263,10 +264,10 @@ fn review_codes_follow_decision_26() {
         "REVIEW_LIMIT",
         "AUTO_MERGE_UNAVAILABLE",
     ] {
-        assert_eq!(exit_code(code), 4, "{code}");
+        assert_eq!(exit_code(code, None), 4, "{code}");
     }
-    assert_eq!(exit_code("POLICY_BUSY"), 5);
-    assert_eq!(exit_code("BRANCH_PROTECTED"), 7);
+    assert_eq!(exit_code("POLICY_BUSY", None), 5);
+    assert_eq!(exit_code("BRANCH_PROTECTED", None), 7);
 }
 
 #[test]
@@ -278,7 +279,7 @@ fn job_codes_follow_decision_41() {
         "JOB_NOT_FOUND",
         "JOBHOST_STATE",
     ] {
-        assert_eq!(exit_code(code), 3, "{code}");
+        assert_eq!(exit_code(code, None), 3, "{code}");
     }
     // A job that ended without succeeding (the old `JOB_RESULT_CODES`).
     for code in [
@@ -297,7 +298,7 @@ fn job_codes_follow_decision_41() {
         "PLUGIN_OUTPUT_INVALID",
         "PLUGIN_COMMAND_FAILED",
     ] {
-        assert_eq!(exit_code(code), 4, "{code}");
+        assert_eq!(exit_code(code, None), 4, "{code}");
     }
     for code in [
         "JOB_QUEUE_FULL",
@@ -307,11 +308,11 @@ fn job_codes_follow_decision_41() {
         "RESOURCE_STUCK",
         "WORKER_OOM",
     ] {
-        assert_eq!(exit_code(code), 5, "{code}");
+        assert_eq!(exit_code(code, None), 5, "{code}");
     }
     // Only in `reply` errors to a worker: never an exit of their own.
     for code in ["UNKNOWN_MESSAGE", "CALL_LIMIT"] {
-        assert_eq!(exit_code(code), 6, "{code}");
+        assert_eq!(exit_code(code, None), 6, "{code}");
     }
 }
 
@@ -326,7 +327,7 @@ fn plugin_job_codes_exit_4() {
         "PLUGIN_COMMAND_FAILED",
         "PLUGIN_OUTPUT_INVALID",
     ] {
-        assert_eq!(exit_code(code), 4, "{code}");
+        assert_eq!(exit_code(code, None), 4, "{code}");
     }
 }
 
@@ -339,7 +340,7 @@ fn a_command_with_no_row_under_the_check_is_internal() {
     };
     assert_eq!(e.code, "INTERNAL");
     assert_eq!(e.details["command"], "no.such.command", "{e:?}");
-    assert_eq!(exit_code(&e.code), 6);
+    assert_eq!(exit_code(&e.code, e.class.as_deref()), 6);
     // Without the check, or without a command (the map), nothing is declared.
     assert!(matches!(
         declaration(Some("no.such.command"), false),
@@ -350,4 +351,32 @@ fn a_command_with_no_row_under_the_check_is_internal() {
         panic!("status has a row");
     };
     assert_eq!(id, "status");
+}
+
+/// Task 3b (#323): a reader's own row wins over the wire class; the wire class decides only a
+/// code this `fin` does not know; an unknown class value, or none, is internal.
+#[test]
+fn exit_code_takes_the_wire_class_only_for_an_unknown_code() {
+    // A known code with a contradictory wire class: the row wins.
+    assert_eq!(exit_code("CONFLICT", Some("unavailable")), 4);
+    assert_eq!(exit_code("SCOPE_DENIED", Some("internal")), 7);
+    // An unknown code with a valid class: the class decides.
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER", Some("unavailable")), 5);
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER", Some("pending")), 8);
+    // An unknown class value, or none: internal.
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER", Some("sometimes")), 6);
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER", Some("Unavailable")), 6);
+    assert_eq!(exit_code("NO_SUCH_CODE_EVER", None), 6);
+}
+
+/// `error` exits by the error's wire class when its code is unknown here (Task 3b).
+#[test]
+fn error_exits_by_the_carried_class() {
+    let mut e = CoreError::new("NO_SUCH_CODE_EVER", "a newer server's code");
+    assert_eq!(error(&e), 6);
+    e.class = Some("unavailable".into());
+    assert_eq!(error(&e), 5);
+    let mut known = CoreError::new("CONFLICT", "m");
+    known.class = Some("unavailable".into());
+    assert_eq!(error(&known), 4);
 }

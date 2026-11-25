@@ -242,8 +242,11 @@ fn entry(c: &PluginCommandInfo) -> Value {
     } else {
         format!("fin {id} {} {args}", c.command)
     };
+    // `plugin` is the bare id, as the answer's own `plugin` and every other output name a
+    // plugin; its version is `version` (#571 item 28).
+    let version = c.plugin.get(id.len() + 1..).unwrap_or_default();
     json!({
-        "name": c.name, "plugin": c.plugin, "command": c.command, "usage": line,
+        "name": c.name, "plugin": id, "version": version, "command": c.command, "synopsis": line,
         "title": c.title, "writes": c.writes, "timeoutS": c.timeout_s, "args": c.args,
     })
 }
@@ -309,10 +312,23 @@ pub fn list(backend: &dyn Backend, id: Option<&str>) -> Result<Value, CoreError>
     Ok(doc)
 }
 
+/// The command `name` spells in `list`: by its name or one of its old names (#727: the server
+/// runs a live one with a `deprecated` notice and answers `COMMAND_RETIRED` for a retired one).
+fn info_of<'a>(list: &'a PluginCommandList, name: &str) -> Option<&'a PluginCommandInfo> {
+    list.commands.iter().find(|c| {
+        // `plugin:<id>/`: the name less its command.
+        let prefix = c.name.strip_suffix(c.command.as_str()).unwrap_or_default();
+        c.name == name
+            || name
+                .strip_prefix(prefix)
+                .is_some_and(|n| c.aliases.iter().any(|a| a.name == n))
+    })
+}
+
 /// The command and its mapped arguments from `list`, or why not.
 fn resolve(list: &PluginCommandList, inv: &Invocation, command: &str) -> Result<Value, CoreError> {
     let name = name_of(&inv.id, command);
-    let Some(c) = list.commands.iter().find(|c| c.name == name) else {
+    let Some(c) = info_of(list, &name) else {
         return Err(not_found(&inv.id, Some(command), list));
     };
     map_args(&name, c.args.as_value(), &inv.args)
@@ -325,15 +341,22 @@ const RUN_SLACK_S: u64 = 15;
 /// A run's failure, and whether its request was sent: a connection that never opened (or never
 /// proved itself) ran nothing, whatever the code says.
 struct RunFailure {
-    error: CoreError,
+    /// Boxed: a `CoreError` and the flag beside it pass clippy's `result_large_err` size.
+    error: Box<CoreError>,
     sent: bool,
 }
 
 /// `plugin.command.run` on a connection of its own that waits `wait`, outside the run's overall
 /// deadline (as `fin wait`): an ordinary call gives up after 30 s, a command may take 60.
 fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Value, RunFailure> {
-    let sent = |error| RunFailure { error, sent: true };
-    let unsent = |error| RunFailure { error, sent: false };
+    let sent = |error| RunFailure {
+        error: Box::new(error),
+        sent: true,
+    };
+    let unsent = |error| RunFailure {
+        error: Box::new(error),
+        sent: false,
+    };
     if backend.dry_run_only() {
         return backend
             .server_call("plugin.command.run", payload)
@@ -350,7 +373,8 @@ fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Va
 /// What fin answers when the run's answer was lost: a writing run whose request was sent may
 /// have committed.
 fn lost(failure: RunFailure, name: &str, writes: bool, dry_run: bool) -> CoreError {
-    let RunFailure { error: mut e, sent } = failure;
+    let RunFailure { error, sent } = failure;
+    let mut e = *error;
     if !sent || !writes || dry_run || !crate::client::IN_FLIGHT_CODES.contains(&e.code.as_str()) {
         return crate::seen::write::plugin_refused(e);
     }
@@ -427,7 +451,7 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
     // A writing command's `seenRev` and generation, asked once (a read-only one commits none).
     let mut seen = None;
     loop {
-        let info = list.commands.iter().find(|c| c.name == name);
+        let info = info_of(&list, &name);
         let writes = info.is_none_or(|c| c.writes);
         if writes && seen.is_none() {
             seen = Some(crate::seen::write::for_plugin(backend, &branch)?);
@@ -461,7 +485,7 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
                 list = fetch(backend)?;
                 fresh = true;
                 if list.digest == before {
-                    return Err(f.error);
+                    return Err(*f.error);
                 }
                 args = resolve(&list, inv, command)?;
             }
@@ -471,123 +495,5 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn split_str(line: &str) -> Option<Result<Invocation, CoreError>> {
-        let args: Vec<OsString> = line.split(' ').map(OsString::from).collect();
-        split(&args)
-    }
-
-    #[test]
-    fn split_finds_the_plugin_after_fin_flags() {
-        assert!(split_str("fin clip insert --track t1").is_none());
-        assert!(split_str("fin --project p view").is_none());
-        let inv = split_str("fin --project p @a/b --dry-run go --x 1 --branch dev --y")
-            .unwrap()
-            .unwrap();
-        assert_eq!(inv.project, Some(PathBuf::from("p")));
-        assert_eq!(inv.branch.as_deref(), Some("dev"));
-        assert!(inv.dry_run);
-        assert_eq!(inv.id, "@a/b");
-        assert_eq!(inv.command.as_deref(), Some("go"));
-        assert_eq!(inv.args, ["--x", "1", "--y"]);
-        let bare = split_str("fin @a/b").unwrap().unwrap();
-        assert_eq!(bare.command, None);
-        assert_eq!(
-            split_str("fin @a/b go --idem-key k")
-                .unwrap()
-                .unwrap_err()
-                .code,
-            "USAGE"
-        );
-        assert_eq!(
-            split_str("fin @a/b go --branch").unwrap().unwrap_err().code,
-            "USAGE"
-        );
-        // A refused flag before the id is still refused once the line is a plugin's.
-        let early = split_str("fin --timeline tl1 @a/b go")
-            .unwrap()
-            .unwrap_err();
-        assert_eq!(early.details["flag"], "--timeline");
-        // A command's flags follow the command word.
-        let before = split_str("fin @a/b --x 1 go").unwrap().unwrap_err();
-        assert_eq!(before.details["flag"], "--x");
-        // `--help` after the id is help, wherever it stands.
-        assert!(split_str("fin @a/b --help").unwrap().unwrap().help);
-        assert!(split_str("fin @a/b go -h").unwrap().unwrap().help);
-        assert!(split_str("fin @a/b -h go --x").unwrap().unwrap().help);
-        // After a command's first word it is a value, not help.
-        let value = split_str("fin @a/b go --label -h").unwrap().unwrap();
-        assert_eq!(
-            (value.help, value.args),
-            (false, vec!["--label".to_string(), "-h".to_string()])
-        );
-    }
-
-    #[test]
-    fn a_lost_writing_run_may_have_run() {
-        let e = || RunFailure {
-            error: CoreError::new("SERVER_TIMEOUT", "late").with_details(json!({})),
-            sent: true,
-        };
-        let lost_write = lost(e(), "plugin:@a/b/go", true, false);
-        assert_eq!(lost_write.details["name"], "plugin:@a/b/go");
-        assert_eq!(lost_write.details["mayHaveRun"], true);
-        assert!(lost_write.fix.unwrap().contains("may have run"));
-        // A read-only command or a dry run committed nothing: the error stays as it was.
-        assert!(lost(e(), "n", false, false).details.get("name").is_none());
-        assert!(lost(e(), "n", true, true).details.get("name").is_none());
-        // A refusal is not a lost answer.
-        let refused = RunFailure {
-            error: CoreError::new("PLUGIN_TX_INVALID", "x").with_details(json!({})),
-            sent: true,
-        };
-        assert!(
-            lost(refused, "n", true, false)
-                .details
-                .get("name")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn a_run_that_never_connected_did_not_run() {
-        // A connection that never opened is SERVER_UNAVAILABLE too, but nothing was sent.
-        let unsent = RunFailure {
-            error: CoreError::new("SERVER_UNAVAILABLE", "no server").with_details(json!({})),
-            sent: false,
-        };
-        let e = lost(unsent, "plugin:@a/b/go", true, false);
-        assert_eq!(
-            (e.message.as_str(), e.details.get("mayHaveRun"), e.fix),
-            ("no server", None, None)
-        );
-    }
-
-    #[test]
-    fn a_conflict_is_fins_conflict() {
-        let e = answer(
-            json!({ "outcome": "conflict", "rev": 4, "ops": [] }),
-            "plugin:@a/b/go",
-        )
-        .unwrap_err();
-        assert_eq!(
-            (e.code.as_str(), crate::output::exit_code(&e.code)),
-            ("CONFLICT", 4)
-        );
-        assert_eq!(e.details["rev"], 4);
-        // An answer fin cannot decode is still the server's answer.
-        assert_eq!(
-            answer(json!({ "odd": 1 }), "n").unwrap(),
-            json!({ "odd": 1 })
-        );
-    }
-
-    #[test]
-    fn ids_and_names() {
-        assert_eq!(id_of("@acme/tools@1.2.0"), "@acme/tools");
-        assert_eq!(id_of("@acme/tools"), "@acme/tools");
-        assert_eq!(name_of("@acme/tools", "go"), "plugin:@acme/tools/go");
-    }
-}
+#[path = "plugin_cmd_tests.rs"]
+mod tests;

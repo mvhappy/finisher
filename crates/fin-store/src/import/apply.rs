@@ -206,6 +206,7 @@ pub(super) fn branch(
         };
         'slices: for slice in &res.apply {
             for (bytes, meta) in slice.records().zip(slice.txs()) {
+                ctx.check_cancel()?;
                 if h.rev.checked_add(1) != Some(meta.seq) || meta.parent_hash != tip_hash {
                     return Err(broken(
                         branch,

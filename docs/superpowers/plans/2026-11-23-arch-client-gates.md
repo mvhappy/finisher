@@ -235,7 +235,7 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
 
 - [ ] **2.1 Failing test.** `client-path.spec.ts` with the eight steps → FAIL at `connect`
   (`window.__harness.clientPath` is undefined). Command:
-  `rtk pnpm --filter @finisher/preview harness -- client-path`.
+  `rtk pnpm --filter @finisher/preview harness client-path`.
 - [ ] **2.2 Implement** `project.ts`, `client-path.ts`, `fixtures.ts` `fin`; pass step by step.
 - [ ] **2.3 Mutation check (recorded in the handoff, not committed).** Break one thing per step
   and see that step fail: offer only `finisher.v1`; open an unknown id; subscribe with a wrong
@@ -246,7 +246,7 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
   run is the harness spec `client-path.spec.ts`: connect, open by id, subscribe (ops and
   patches), three own edits and one by `fin`, state equal to a fresh snapshot, frame plans equal
   to the server's, a dropped socket survived. Stage 2 draws the frame."
-- [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness -- client-path` three times
+- [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness client-path` three times
   in a row and once under load (`stress`, test-infra plan's rule); `rtk pnpm test`;
   `rtk pnpm gates`. **Commit** `test(preview): the headless client-path run (#317, arch D49)`.
 
@@ -447,7 +447,8 @@ reports what the client ended with: last event, error code and details, frames d
 
 **Additive expectations.** The older client connects, opens and subscribes. Records the newer
 server writes that use nothing new replay in full; the client commits an edit at its own schema
-version and it is accepted (owner decision 2026-11-23 on #298). After a `skew.probe` commit (the
+version and it is accepted, stored at the server's version (owner decision 2026-11-23 on #298;
+confirmed 2026-11-25: a record carries the version of the code that wrote it). After a `skew.probe` commit (the
 spec asks the server's `fin` for it) the client still follows and draws frames, its state is
 `Partial` from that record, and its next commit is refused `NEWER_FORMAT {class: "additive"}`
 by its own core before anything is sent. Never: `REPLAY_FAILED`, `INVALID_FORMAT`, a re-snapshot
@@ -459,6 +460,12 @@ versions (from its own core, `core/session.rs:100`), `PreviewSession` reports it
 refused `SCHEMA_VERSION` naming both. The server is unharmed: head rev unchanged,
 `project.verify` ok, no journal event of a damage kind. A current client opened afterwards on the
 same project works.
+
+**Unknown error codes (arch D51 Task 3b, #323).** Acceptance criterion: an error code the older
+client does not know is handled by its `class` (the one the newer server stamps from its
+catalogue, `{code, message, details, fix?, class?}`): one stamped `unavailable` is retried, any
+other is final, and a code the client knows keeps its own rules whatever the wire says
+(`packages/preview/src/session/snapshot.ts` `retryable`; `fin` exits by the class).
 
 ### Open design points (recommendation first)
 
@@ -474,6 +481,11 @@ same project works.
    - Decided (design review, 2026-11-23): (a).
 3. **Skew in the other direction** (a client one step ahead of the server): out of D49's
    wording; recorded as a follow-up issue when Task 6 lands, not built here.
+4. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
+   tolerant read, so S1 at 9→10 asserts the strict behaviour (one final "update needed", no
+   loop, no damage) through the additive step. A one-time exception: from 10→11 on S1 must
+   prove the tolerant read (`check-skew-pin.mjs` requires `Session.writable` in a pin at 10 or
+   later, and `skew.spec.ts` asserts the pin takes the tolerant branch).
 
 - **Review fixes (Codex, 2026-11-23).** (1) **S1 is real and required.** The page loads
   the pinned build's production modules from a second folder of the served harness directory
@@ -491,8 +503,8 @@ same project works.
   reconnected onto the partial branch is read-only again. (3) **Who writes what.** The newer
   writer is `harness/skew-writer.ts` (runner side, the wire client over `ws`), which commits
   txs at the synthetic version, `skew.probe` included; no newer `fin`. S2 proves the older
-  client **writes at N−1** and the server stores it (`schemaVersion` of the returned record's
-  tx). S3 sends, from the runner, a valid tx at the older version with the project's
+  client **writes at N−1** and the server stores it at its own version (`schemaVersion` of the
+  returned record's tx is the server's; owner, 2026-11-25, #298). S3 sends, from the runner, a valid tx at the older version with the project's
   `generation` read by a current client outside the failed session, and it is refused by the
   non-identity client-op step (`SCHEMA_VERSION` naming both). When the real last step is
   additive, S1's server is a production build with no `skew.probe`: the plan of that step
@@ -511,7 +523,7 @@ same project works.
 - [ ] **6.1 Failing tests.** `skew.spec.ts` `s1_real_previous_client`, `s2_additive_keeps_working`,
   `s2_partial_after_unknown_op`, `s3_breaking_is_update_needed_once`, `s3_server_unharmed`,
   `s4_protocol_outside_range` → FAIL: `startHarness` takes no dist or binary directory. Command:
-  `rtk pnpm --filter @finisher/preview harness -- skew`.
+  `rtk pnpm --filter @finisher/preview harness skew`.
 - [ ] **6.2 Implement** `skew.ts` and the fixture options; make the rows pass. A row that
   exposes a client or server defect is fixed in its own commit on this branch when it is in
   `packages/preview` or `crates/fin-wasm`, else filed as an issue that blocks #317.
@@ -599,7 +611,8 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   items) moves the pin (Task 5) and makes S1 additive; nothing else changes.
 - **`2026-11-23-arch-errors.md` (D51).** If `NEWER_FORMAT`, `SCHEMA_VERSION` and
   `PROTOCOL_MISMATCH` details move into the generated catalogue, Task 6 asserts the catalogue's
-  types.
+  types. Its Task 3b (built) adds the acceptance criterion above: a code the older client does
+  not know is handled by its wire `class`.
 - **`audio-master`, `sp6b2-w`** edit `.github/workflows/{ci,nightly}.yml`; `sp6b2-c-fix` edits
   `scripts/e2e.mjs` (not touched here). Task 7 rebases on whatever has landed.
 - **`svg-fonts`** edits `crates/fin-wasm/src/core/rasters.rs` only: no overlap.

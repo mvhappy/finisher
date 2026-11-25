@@ -1,6 +1,6 @@
 //! `fin guide [<topic>]` (plan 7G Task 8, Decision 16): the skill topics the server bundles.
 //! Without a topic, the caller's list (a session's role's topics; a person's: every topic), each
-//! `{slug, title, summary}`; with one, its text (`{slug, title, version, text}`). Both answers
+//! `{slug, title, summary}`; with one, its text (`{slug, title, revision, text}`). Both answers
 //! carry `serverVersion`, which versions the topic set. A topic no file names is
 //! `GUIDE_TOPIC_UNKNOWN {topic, topics}` (exit 3). Neither a write nor a change: one
 //! `agent.guide` read, so offline it is `SERVER_UNAVAILABLE`.
@@ -56,6 +56,6 @@ mod tests {
 
     #[test]
     fn an_unknown_topic_is_a_validation_refusal() {
-        assert_eq!(crate::output::exit_code("GUIDE_TOPIC_UNKNOWN"), 3);
+        assert_eq!(crate::output::exit_code("GUIDE_TOPIC_UNKNOWN", None), 3);
     }
 }

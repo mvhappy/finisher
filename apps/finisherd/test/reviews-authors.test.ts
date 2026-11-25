@@ -93,8 +93,8 @@ async function fixture(wrap: (e: ReviewEngine, raw: Engine) => ReviewEngine = (x
   engines.push(e);
   const m0 = JSON.parse(await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }))) as CommittedTx;
   const assetId = m0.bindings["$a"]!;
-  const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branch: BranchView };
-  const shared = created.branch.id;
+  const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branchInfo: BranchView };
+  const shared = created.branchInfo.id;
   const commitAs = async (author: string, txId: string, ops: unknown[] = [asset(txId)], branch = shared) => {
     return JSON.parse(await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: SCHEMA_VERSION, ops }))) as CommittedTx;
   };
@@ -125,7 +125,7 @@ const merge = (f: Fixture, item: ReviewItem, idemKey: string, extra: { acceptPen
 const refresh = (f: Fixture, item: ReviewItem, c: Caller = person) => run(f.w.refresh(c, item.id));
 
 /** The source's entries of `plan`: `[txId, status, reason?]`. */
-const listed = (plan: ReviewPlan) => plan.entries.filter((e) => e.branch === plan.source.branch).map((e) => [e.txId, e.status, ...(e.reason === undefined ? [] : [e.reason])]);
+const listed = (plan: ReviewPlan) => plan.entries.filter((e) => e.branch === plan.sourceHead.branch).map((e) => [e.txId, e.status, ...(e.reason === undefined ? [] : [e.reason])]);
 
 /** Where each source record stands for a plain merge into `main` now. */
 async function plain(f: Fixture): Promise<Record<string, string>> {
@@ -149,7 +149,7 @@ describe("scopeOf", () => {
     status: "willMerge",
     ...more,
   });
-  const plan = (entries: ReviewEntry[]): ReviewPlan => ({ source: { branch: "src", seq: 9, hash: "h" }, target: { branch: "main", seq: 1, hash: "t" }, entries, conflicts: [], truncated: false });
+  const plan = (entries: ReviewEntry[]): ReviewPlan => ({ sourceHead: { branch: "src", seq: 9, hash: "h" }, targetHead: { branch: "main", seq: 1, hash: "t" }, entries, conflicts: [], truncated: false });
   const origins = (s: ReturnType<typeof scopeOf>) => [...s.origins].sort();
 
   test("an author-less item is the whole branch", () => {
@@ -452,7 +452,7 @@ describe("archive at the last writer's end (#352)", () => {
     let now = 1_800_000_000_000;
     const f = await fixture(wrap, () => ++now);
     f.w.bindWriters(() => [B]);
-    const other = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-other", author: "ann", name: "other", from: "main" }))) as { branch: BranchView }).branch.id;
+    const other = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-other", author: "ann", name: "other", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
     await f.commitAs(A, "a1");
     const closing = lastInto === "main" ? [other, "main"] : ["main", other];
     const items: ReviewItem[] = [];
@@ -993,9 +993,9 @@ describe("a decision whose final read cannot be planned (#307 review)", () => {
 
 /** A branch `author` made of `from`, with one record of its author. */
 async function branchOf(f: Fixture, name: string, author: string, from = f.shared): Promise<string> {
-  const made = JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: `b-${name}`, author, name, from }))) as { branch: BranchView };
-  await f.commitAs(author, `${name}-1`, undefined, made.branch.id);
-  return made.branch.id;
+  const made = JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: `b-${name}`, author, name, from }))) as { branchInfo: BranchView };
+  await f.commitAs(author, `${name}-1`, undefined, made.branchInfo.id);
+  return made.branchInfo.id;
 }
 
 /** An author-less item of `source` that `principal` asked for (as a session's request left it before reviews 0003). */
@@ -1189,7 +1189,7 @@ describe("adopting a pre-0003 author-less item (#354)", () => {
   test("the plan cache keys by author: a list kept for an item while author-less is never its author's", () => {
     const cache = new PlanCache();
     const at = { sourceSeq: 1, targetSeq: 1, plannedAt: 1 };
-    const plan = { source: { branch: "s", seq: 1 }, target: { branch: "main", seq: 1 }, entries: [], conflicts: [], truncated: false } as unknown as ReviewPlan;
+    const plan = { sourceHead: { branch: "s", seq: 1 }, targetHead: { branch: "main", seq: 1 }, entries: [], conflicts: [], truncated: false } as unknown as ReviewPlan;
     cache.set({ id: "i" }, at, plan);
     expect(cache.get({ id: "i", author: A }, at)).toBeUndefined();
     expect(cache.get({ id: "i" }, at)).toBe(plan);

@@ -37,6 +37,8 @@ pub(super) struct Ctx<'a> {
     /// A `branch` or `branchSet` record was folded this pass (its inert mark is derived
     /// again before the pass ends, `crate::derived::remark`).
     pub(super) folded: bool,
+    /// Raised: the pass stops before its next record (`ImportState::cancel`).
+    pub(super) cancel: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 impl<'a> Ctx<'a> {
@@ -61,6 +63,7 @@ impl<'a> Ctx<'a> {
             rewound: vec![],
             staged: vec![],
             folded: false,
+            cancel: None,
         })
     }
 
@@ -83,6 +86,21 @@ impl<'a> Ctx<'a> {
     pub(super) fn has_hash(&mut self, hash: &str) -> Result<bool, StoreError> {
         self.load()?;
         Ok(self.hashes.contains(hash))
+    }
+
+    /// `REBUILD_CANCELLED` once the pass's cancel flag is raised.
+    pub(super) fn check_cancel(&self) -> Result<(), StoreError> {
+        if self
+            .cancel
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return Err(fin_core::CoreError::new(
+                "REBUILD_CANCELLED",
+                "the import pass was cancelled",
+            )
+            .into());
+        }
+        Ok(())
     }
 
     pub(super) fn added(&mut self, tx_id: &str, hash: &str) {

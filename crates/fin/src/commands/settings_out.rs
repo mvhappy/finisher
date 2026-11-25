@@ -24,11 +24,13 @@ resolved! {
         pub measured: Option<bool>,
     }
 
-    /// One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).
+    /// One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).
     PlannedPin {
         pub op: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
-        pub source: Value,
+        pub font_source: crate::registry_output::Object,
     }
 
     /// `param.set`: `value` is `fin_core`'s `ParamValue` (`null` for `--reset`).
@@ -36,6 +38,8 @@ resolved! {
         pub item: String,
         pub path: String,
         pub value: Value,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub unit: Option<String>,
     }
 
@@ -44,7 +48,11 @@ resolved! {
     KeyframeSet {
         pub item: String,
         pub path: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub value: Value,
         pub interp: Value,
@@ -54,7 +62,11 @@ resolved! {
     KeyframeRemove {
         pub item: String,
         pub path: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
     }
 
@@ -63,6 +75,8 @@ resolved! {
         pub item: String,
         pub kind: String,
         pub effect: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub index: Option<u32>,
         pub params: BTreeMap<String, Value>,
     }
@@ -95,6 +109,8 @@ resolved! {
     /// read and an SRT's warnings.
     CaptionImport {
         pub track: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub style: String,
         pub words: usize,
@@ -107,17 +123,24 @@ resolved! {
         pub fonts: Option<FontsEcho>,
     }
 
-    /// A cue an SRT import read leniently.
+    /// A cue an SRT import read leniently, in the one warning shape (#571): `details.line`.
     SrtWarning {
         pub code: String,
-        pub line: usize,
         pub message: String,
+        pub details: SrtWarningDetails,
+    }
+
+    /// Where an SRT warning's cue starts.
+    SrtWarningDetails {
+        pub line: usize,
     }
 
     /// `caption.set-text`: the caption's word count after it.
     CaptionSetText {
         pub item: String,
         pub text: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub words: Option<usize>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -136,6 +159,8 @@ resolved! {
     CaptionMerge {
         pub item: String,
         pub with: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub words: Option<usize>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -145,6 +170,8 @@ resolved! {
     CaptionStyle {
         pub item: String,
         pub style: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub overrides: Option<BTreeMap<String, Value>>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -155,12 +182,16 @@ resolved! {
     StyleAdd {
         pub style: String,
         pub name: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub from: Option<String>,
         pub set: BTreeMap<String, Value>,
         #[serde(default)]
         pub safe_area: Option<Value>,
         #[serde(default)]
         pub origin: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub font: Option<String>,
         #[serde(default)]
         pub pack: Option<StylePack>,
@@ -170,9 +201,9 @@ resolved! {
 
     /// The pack a `style.add --from @pub/pack:name` copied from, as the registry names it.
     StylePack {
-        pub id: Value,
-        pub version: Value,
-        pub name: Value,
+        pub id: String,
+        pub version: String,
+        pub name: String,
     }
 
     /// `style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied
@@ -183,6 +214,8 @@ resolved! {
         pub value: Value,
         #[serde(default)]
         pub safe_area: Option<Value>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub font: Option<String>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,

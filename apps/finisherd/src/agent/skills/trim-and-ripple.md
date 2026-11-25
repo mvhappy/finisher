@@ -43,7 +43,7 @@ fin view --range 30s..40s --budget 600
 ```
 
 `fin listen` tells you where the silence is, so you trim to the breath rather than into the next
-word. The result echoes `edgeAt`, the new edge time: compare it with the silence you measured.
+word. The result echoes `edgePosition`, the new edge time: compare it with the silence you measured.
 
 ## What to check after
 

@@ -156,6 +156,17 @@ export interface Subject {
   readonly rememberScopes: readonly RememberScope[];
   /** A file-tool card's target by its portable name (`portable-names.ts`, #687 P1): `project` remembers it. */
   readonly portable?: string;
+  /**
+   * The spelling the call used when it is not `command`, the current name (#727: a plugin
+   * command run by a live alias); `text` says it too.
+   */
+  readonly spelling?: string;
+}
+
+/** A `plugin.command.run` call's spelling when it is not `command` (#727). */
+export function spellingOf(command: string, tag: string, payload: unknown): string | undefined {
+  const name = tag === "plugin.command.run" ? (payload as { name?: unknown } | null)?.name : undefined;
+  return typeof name === "string" && name !== command ? name : undefined;
 }
 
 export interface Asked {
@@ -201,11 +212,13 @@ export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: u
   return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
 }
 
-/** What a `remember` wrote, and how to take it back when the answer is refused. */
+/** What a `remember` wrote, how to take it back when the answer is refused, and how to audit it once the answer is recorded. */
 export interface Remembered {
   readonly rule: ListedRule;
   readonly notice?: string;
   readonly undo: () => void;
+  /** Writes its `agent.rule.add` audit row (once; #751): an undone remember is never audited as added. */
+  readonly commit: () => void;
 }
 
 const plain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -251,9 +264,10 @@ export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload
   const args = requestArgs(r.tag, r.payload);
   const json = canonicalJson(args);
   const branches = [...(r.branches ?? [])];
-  const full = `${r.command} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
+  const spelling = spellingOf(r.command, r.tag, r.payload);
+  const full = `${r.command}${spelling === undefined ? "" : ` (called as ${spelling})`} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
   const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
   if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
@@ -320,8 +334,10 @@ export interface ApprovalsDeps {
   readonly opened?: (s: Session, a: Approval, node: Record<string, unknown>) => void | Promise<void>;
   /** Records a person's answer (`Runtime.approve`, which also settles a provider request). */
   readonly approve?: (id: string, decision: ApprovalDecision, by: Principal) => Effect.Effect<{ approval: Approval }, FinError>;
-  /** Writes the rule a `remember` asks for (`remember.ts`). */
-  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal) => Remembered;
+  /** Writes the rule a `remember` asks for (`remember.ts`), synchronously; `portableNow`: `portableNow`'s answer. */
+  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: string) => Remembered;
+  /** The card's portable name at answer time, looked up off the loop before the write (`remember.ts` `portableNowOf`; #717). */
+  readonly portableNow?: (a: Approval, scope: RememberScope) => Promise<string | undefined>;
 }
 
 /** Thrown inside the ask's transaction to roll it back: no run is left to wait on the card. */
@@ -437,13 +453,22 @@ export class AgentApprovals implements Approvals {
       if (remember !== undefined && !rememberable(a)) return yield* Effect.fail(notRememberable(a));
       if (remember !== undefined && !scopesOf(a).includes(remember)) return yield* Effect.fail(scopeRefused(a, remember));
       if (d.approve === undefined) return yield* Effect.die(new Error("approvals have no runtime to answer through"));
+      const approve = d.approve;
       // An answer that cannot be recorded (answered, past its deadline) writes no rule.
-      const written = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined
-        ? yield* Effect.try({ try: () => d.remember!(a, decision, remember, by), catch: toFinError })
-        : undefined;
-      const r = yield* Effect.tapError(d.approve(id, decision, by), () => Effect.sync(() => written?.undo()));
-      self.notify(id);
-      return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
+      const writes = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined;
+      // The answer-time lookup writes nothing, so it may be interrupted (a client gone, a timeout)...
+      const now = writes && d.portableNow !== undefined ? yield* Effect.tryPromise({ try: () => d.portableNow!(a, remember!), catch: toFinError }) : undefined;
+      // ...but the write and the recorded answer are one step: never a rule without its answer (#717 review B1).
+      // An interrupted answer here waits for `approve` (the session's queue to drain, bounded by its hooks'
+      // timeouts): never put a step that can wait without bound in this block.
+      return yield* Effect.uninterruptible(Effect.gen(function* () {
+        const written = writes ? yield* Effect.try({ try: () => d.remember!(a, decision, remember!, by, now), catch: toFinError }) : undefined;
+        const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.sync(() => written?.undo()));
+        // Audited only once the answer is recorded (#751): an undone remember leaves no `agent.rule.add` row.
+        written?.commit();
+        self.notify(id);
+        return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
+      }));
     });
   }
 
@@ -539,6 +564,9 @@ export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "heade
 }
 
 /** What `commandRules` asks of grants: one consumed for this call, and how to give it back. */
+/** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
+export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
+
 export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
 
 /**

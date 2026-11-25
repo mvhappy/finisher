@@ -78,7 +78,7 @@ function credsWith(mint: () => Promise<void>, ended: (s: Session) => void = (s) 
   } as unknown as SessionCredentials;
 }
 
-const request = (local: NdjsonClient, projectId: string, root: string): Promise<{ item: ReviewItem }> => Promise.resolve(local.call("review.request", { projectId, source: root, title: "Ready" })).then((e) => ok(e));
+const request = (local: NdjsonClient, projectId: string, root: string): Promise<{ item: ReviewItem }> => Promise.resolve(local.call("review.request", { projectId, source: root, title: "Ready" })).then((e) => ({ item: ok<{ review: ReviewItem }>(e).review }));
 
 /** A session to open on a new root of its own. */
 const madeReq = (projectId: string): OpenSession => ({

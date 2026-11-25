@@ -496,7 +496,7 @@ that just re-applies its ops draws something the server will not commit.
   queued ones survive a re-snapshot of the same generation." `harness/README.md`; the
   `pending` step is added to `packages/preview/harness/gate-steps.json`.
 - [ ] **5.4 Verify.** `rtk pnpm --filter @finisher/preview test`,
-  `rtk pnpm --filter @finisher/preview harness -- client-path`, `rtk pnpm test`,
+  `rtk pnpm --filter @finisher/preview harness client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
   `feat(preview): a pending queue that sends, resends and survives a re-snapshot (#321, arch D50)`.
 
@@ -617,6 +617,19 @@ fixture `crates/fin/tests/fixtures/rpc/hello.response.ndjson` (parked: re-captur
   `slow_subscriber_still_gets_left`, `no_gap_between_initial_states_and_changes`,
   `stale_generation_state_is_tagged`. Files gain `apps/finisherd/src/protocol.ts` (one call in
   the finaliser).
+- **Decided (owner, Q18, 2026-11-23/24, #321; built in Task 7).** Where it differs, this
+  replaces points 3–4 and review fix (1). `presence.update` is `project.read`, escalated to
+  `project.write` only with a drag; the drag's branch is a rule `targets` entry
+  (`state.drag.branch`), not `writes`, and the RPC is not in `WRITE_RPCS`. So an update without
+  a drag is allowed on a protected branch and takes no policy gate (#691). State: `at?`
+  (required with a drag), `timeline?`, `playhead?: {time, rate?}` (needs `timeline`; `rate`
+  finite, 0 < |rate| ≤ 16, absent while paused), `selection?` (≤ 64 committed `{kind, id}`,
+  `selectionTotal` when truncated), `focus?` (server-authored, for agents) and `drag?: {branch,
+  ops ≤ 16}`, whose `branch` equals the update's. An agent session's own update is answered
+  `{accepted: false, reason: "serverAuthored"}` (Task 8 writes its state). Items carry `age`,
+  how long the hub has held the state, so a receiver extrapolates a playhead without comparing
+  clocks. The generation check covers the whole state; the rev gate holds back only a drag.
+  Readers decode `PresenceStateView` (no writer bounds, unknown fields dropped).
 
 ### Steps
 
@@ -750,7 +763,7 @@ drawn half of the `presence` step.
   presence state afterwards) → FAIL. **9.2** implement. **9.3 Spec:** media §12, arch §6.6
   and §17: "Built (2026-11-23, #321)"; `harness/README.md`. **9.4 Verify:**
   `rtk pnpm --filter @finisher/preview test`,
-  `rtk pnpm --filter @finisher/preview harness -- client-path`, `rtk pnpm test`,
+  `rtk pnpm --filter @finisher/preview harness client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
   `feat(preview): presence in the client: drags of others as overlays; agents, playheads and selections listed (#321)`.
   Close #321 citing the merge commit.

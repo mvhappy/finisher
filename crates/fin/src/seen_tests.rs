@@ -3,37 +3,59 @@
 use serde_json::json;
 
 use super::*;
-use crate::registry::{self, Command};
+use crate::registry::{self, Command, Mark};
 use crate::registry_output::{Output, schema_of_output};
 
-/// The reads of part 7b (plan Task 7, after #571's output pass): not in [`SEES`] yet. The list
-/// is partial until then; 7b moves these into it and drops this one.
+/// The reads of part 7b (plan Task 7, after #571's output pass): not marked `Mark::Sees` yet.
+/// The marks are partial until then; 7b marks these and drops this list.
 const LATER: &[&str] = &["fonts.ls", "listen", "log", "look"];
 
 fn row(name: &str) -> &'static Command {
     registry::find(name).unwrap_or_else(|| panic!("{name} is not a registry command"))
 }
 
+/// The rows marked `Mark::Sees`, by name.
+fn sees() -> Vec<&'static str> {
+    registry::commands()
+        .filter(|c| c.has(Mark::Sees))
+        .map(|c| c.name)
+        .collect()
+}
+
 #[test]
-fn sees_matches_the_registry() {
-    let mut sorted = SEES.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(sorted, SEES, "SEES is sorted, without duplicates");
-    for name in SEES.iter().chain(LATER) {
-        let c = row(name);
-        assert!(!c.write, "{name} is a write, not a read");
-        assert_eq!(c.id(), *name, "{name}: listed by its registry name");
+fn sees_marks_reads() {
+    let sees = sees();
+    assert!(!sees.is_empty());
+    for name in sees.iter().chain(LATER) {
+        assert!(!row(name).write, "{name} is a write, not a read");
     }
     for name in LATER {
-        assert!(!SEES.contains(name), "{name} is 7b's (drop it from LATER)");
+        assert!(!sees.contains(name), "{name} is 7b's (drop it from LATER)");
     }
+}
+
+/// `tests/cli_seen.rs` runs every marked read (its `READS`), and nothing else.
+#[test]
+fn cli_seen_runs_every_marked_read() {
+    let src = include_str!("../tests/cli_seen.rs");
+    let start = src.find("const READS").expect("READS in tests/cli_seen.rs");
+    let body = &src[start..start + src[start..].find("\n];").unwrap()];
+    let reads: std::collections::BTreeSet<&str> = body
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("(\""))
+        .filter_map(|l| l.split('"').next())
+        .collect();
+    let marked: std::collections::BTreeSet<&str> = sees().into_iter().collect();
+    assert_eq!(
+        reads, marked,
+        "tests/cli_seen.rs READS and the Mark::Sees rows"
+    );
 }
 
 /// Every object branch of a read's declared output takes `since`.
 #[test]
 fn every_read_declares_since() {
-    for name in SEES {
+    for name in sees() {
         let Output::Document(_) = row(name).output else {
             panic!("{name}: a read declares one document");
         };

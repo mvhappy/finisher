@@ -95,7 +95,7 @@ export async function run() {
 
     step(2, "a library over the clips: its scan, then the proxy540 stage makes every AV1 file's 540 proxy");
     const added = await consoleLibraryAdd(server, root, { name: "Footage" });
-    if (added.job) fin(sd, tmp, ["wait", added.job.id, "--timeout", "120"]);
+    if (added.jobView) fin(sd, tmp, ["wait", added.jobView.id, "--timeout", "120"]);
     for (const rel of av1Files) await fileUntil(sd, tmp, "Footage", rel, `the proxy540 stage of ${rel}`, (s) => stageDone(stageOf(s)));
     if (h264 === "refuse") {
       const shown = await fileUntil(sd, tmp, "Footage", "h.mp4", "the proxy540 stage of h.mp4", (s) => ["done", "skipped", "failed"].includes(stageOf(s)?.state));
@@ -138,9 +138,9 @@ export async function run() {
     f(["clip", "insert", "--track", "t1", "--asset", id("a2"), "--at", "end", "--in", "1s", "--dur", "2s"]);
     const originals = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(","), "--originals"]);
     const proxied = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(",")]);
-    assertEqual(originals.frames.map((fr) => fr.source), AT.map(() => "original"), "--originals reads the originals");
-    assertEqual(proxied.frames.map((fr) => fr.source), AT.map(() => "proxy"), "the look reads the proxies");
-    assertEqual(proxied.frames.map((fr) => fr.plan), originals.frames.map((fr) => fr.plan), "the same plans");
+    assertEqual(originals.stills.map((fr) => fr.source), AT.map(() => "original"), "--originals reads the originals");
+    assertEqual(proxied.stills.map((fr) => fr.source), AT.map(() => "proxy"), "the look reads the proxies");
+    assertEqual(proxied.stills.map((fr) => fr.plan), originals.stills.map((fr) => fr.plan), "the same plans");
     const cfr = Array.from({ length: 90 }, (_, i) => i);
     const vfr = vfrPts(60);
     const want = [
@@ -151,14 +151,14 @@ export async function run() {
     ];
     assertEqual(want.map((w) => w.i), AT.map((_, i) => i), "every look time has its frame id checked");
     for (const { i, place, scale, want: id } of want) {
-      const [o, p] = [originals, proxied].map((look) => readFrameId(readPng(look.frames[i].file), place, scale));
+      const [o, p] = [originals, proxied].map((look) => readFrameId(readPng(look.stills[i].file), place, scale));
       assertEqual([o, p], [id, id], `frame id at ${AT[i]} (original, proxy)`);
     }
 
     step(5, "fin media thumbs --strip: one sprite and its index");
     const strip = f(["media", "thumbs", id("a1"), "--strip"]);
     assertEqual(strip.state, "ready", "the strip");
-    const names = (strip.files ?? []).map((x) => x.name).sort();
+    const names = (strip.result?.files ?? []).map((x) => x.name).sort();
     if (!names.includes("strip.json") || !names.some((n) => n.endsWith(".png"))) throw new Error(`the strip's files: ${JSON.stringify(names)}`);
 
     step(6, "media.url and HTTP: a range of the 1080 proxy and the whole strip index, byte for byte");
@@ -184,11 +184,11 @@ export async function run() {
     step(7, "fin cache status lists the entries by recipe");
     const before = fin(sd, tmp, ["cache", "status"]);
     for (const recipe of ["proxy-540", "proxy-1080"]) {
-      if (!(before.byRecipe?.[recipe]?.entries > 0)) throw new Error(`fin cache status has no ${recipe} entry: ${JSON.stringify(before)}`);
+      if (!(before.byRecipe?.[recipe]?.entriesTotal > 0)) throw new Error(`fin cache status has no ${recipe} entry: ${JSON.stringify(before)}`);
     }
     const proxies = Object.values(keys).length;
     // The 540 of a, b (and h), d's 540, their 1080s, the strip.
-    assertEqual(before.entries, 2 * proxies + 1 + 1, "cache entries");
+    assertEqual(before.entriesTotal, 2 * proxies + 1 + 1, "cache entries");
 
     step(8, "fin cache gc is the owner's; the console's gc --to 0 keeps what the open project pins, then evicts all once it closes");
     const refused = finRaw(sd, tmp, ["cache", "gc", "--to", "0"]);
@@ -196,7 +196,7 @@ export async function run() {
     const open = await consoleRpc(server, "media.cache.gc", { toGiB: 0 });
     // Only d.mp4's 540 proxy serves no open project.
     assertEqual(open.evicted, 1, "evicted while the project is open");
-    assertEqual(fin(sd, tmp, ["cache", "status"]).entries, before.entries - 1, "entries kept for the open project");
+    assertEqual(fin(sd, tmp, ["cache", "status"]).entriesTotal, before.entriesTotal - 1, "entries kept for the open project");
     assertEqual((await socketCall(server, "project.close", { projectId })).closed, true, "project.close");
     // The close retires the warm media worker that read the project's proxies (`retireClosedLooks`):
     // until it is gone it holds them open (Windows cannot move a held entry to the trash). It goes
@@ -208,12 +208,12 @@ export async function run() {
     }
     // The process may still be exiting after the engine let it go: its handles close with it.
     let evicted = (await consoleRpc(server, "media.cache.gc", { toGiB: 0 })).evicted;
-    for (const until = Date.now() + 5_000; evicted < before.entries - 1 && Date.now() < until; ) {
+    for (const until = Date.now() + 5_000; evicted < before.entriesTotal - 1 && Date.now() < until; ) {
       await new Promise((r) => setTimeout(r, 100));
       evicted += (await consoleRpc(server, "media.cache.gc", { toGiB: 0 })).evicted;
     }
-    assertEqual(evicted, before.entries - 1, "evicted once the project closed");
-    assertEqual(fin(sd, tmp, ["cache", "status"]).entries, 0, "an empty cache");
+    assertEqual(evicted, before.entriesTotal - 1, "evicted once the project closed");
+    assertEqual(fin(sd, tmp, ["cache", "status"]).entriesTotal, 0, "an empty cache");
 
     step(9, "the journal: media.capabilities and job.done of the proxy and thumbs jobs");
     const entries = await storedEntries(server, { kinds: ["job.done", "media.capabilities"] });

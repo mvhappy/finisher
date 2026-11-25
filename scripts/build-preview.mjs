@@ -3,7 +3,7 @@
 // and the data files next to the code are copied as they are. The wasm half is build-wasm.mjs
 // (dist/wasm/); Task 20 adds the harness page (index.html, harness.js, smoke/) at the root of dist/, which
 // `finisherd --preview-harness` serves at /harness/; Tasks 17 and 21 add the vendored dotlottie-web.
-import { spawnSync } from "node:child_process";
+import { pnpmSync } from "./run-pnpm.mjs";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -27,7 +27,7 @@ export function buildPreview({ root = repoRoot() } = {}) {
   mkdirSync(dist, { recursive: true });
   // Only the compiled half is replaced: dist/wasm/ belongs to build-wasm.mjs.
   for (const e of readdirSync(dist, { withFileTypes: true }).filter((e) => e.name !== "wasm")) rmSync(join(dist, e.name), { recursive: true, force: true });
-  const tsc = spawnSync("pnpm", ["exec", "tsc", "-p", join(pkg, "tsconfig.build.json")], { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
+  const tsc = pnpmSync(["exec", "tsc", "-p", join(pkg, "tsconfig.build.json")], { stdio: "inherit", cwd: root });
   if (tsc.status !== 0) throw new Error("tsc failed");
   for (const file of filesWithSuffix(join(pkg, "src"), [".json"])) {
     const to = join(dist, relative(join(pkg, "src"), file));
@@ -47,7 +47,7 @@ export function buildPreview({ root = repoRoot() } = {}) {
 export function buildHarness({ root, pkg, dist }) {
   const out = mkdtempSync(join(tmpdir(), "fin-harness-build-"));
   try {
-    const tsc = spawnSync("pnpm", ["exec", "tsc", "-p", join(pkg, "tsconfig.harness.build.json"), "--outDir", out], { stdio: "inherit", cwd: root, shell: process.platform === "win32" });
+    const tsc = pnpmSync(["exec", "tsc", "-p", join(pkg, "tsconfig.harness.build.json"), "--outDir", out], { stdio: "inherit", cwd: root });
     if (tsc.status !== 0) throw new Error("tsc failed (harness)");
     // Recursively, so a page module in a subfolder lands at the path its importer names.
     cpSync(join(out, "harness"), dist, { recursive: true, filter: (src) => statSync(src).isDirectory() || src.endsWith(".js") });

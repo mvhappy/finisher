@@ -323,8 +323,8 @@ describe("the job and the RPCs", () => {
     const a = made.success;
     const l = live(report, fakeFp2("a1"));
     expect(a).toMatchObject({ asset: ids.a1, tier: "540", codec: l.codec, state: "ready", key: l.key });
-    const r = a.result as ProxyResult;
-    expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoder: l.decoder, frames: 12, size: { width: W, height: H } });
+    const r = a.result;
+    expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoderName: l.decoder, frames: 12, dimensions: { width: W, height: H } });
     // Committed for the project that asked.
     const meta = (await cache.lookup(a.key)) as EntryMeta;
     expect(meta).toMatchObject({ recipe: "proxy-540", fingerprint: fakeFp2("a1"), decoderClass: l.decoderClass, encoder: { backend: l.encoder.backend, class: l.encoder.class } });
@@ -332,7 +332,7 @@ describe("the job and the RPCs", () => {
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     expect(statSync(join(cache.entryDir(a.key)!, "proxy.mp4")).size).toBe(meta.files[0]!.bytes);
     // Asked again: answered from the cache, no job.
-    expect(await run(proxies.request(OWNER, { projectId: pid, asset: ids.a1 }))).toEqual({ asset: ids.a1, tier: "540", codec: l.codec, key: a.key, state: "ready", cached: true });
+    expect(await run(proxies.request(OWNER, { projectId: pid, asset: ids.a1 }))).toEqual({ asset: ids.a1, tier: "540", codec: l.codec, key: a.key, state: "ready", cached: true, job: null });
     // The status: 540 ready, 1080 none (the preferred codec's key).
     const s = await run(proxies.status(OWNER, { projectId: pid, asset: ids.a1 }));
     expect(s).toEqual({
@@ -795,8 +795,8 @@ describe("a request while the first use makes the proxy", () => {
     expect(e).toMatchObject({ code: "PROXY_UNAVAILABLE", details: { asset: "a1", tier: "1080" } });
     expect(e.details).not.toHaveProperty("job");
     expect(e.fix).not.toContain("<job>");
-    expect(await run(proxies.request(OWNER, { projectId: "p1", asset: "a1", tier: "1080", wait: false }))).toEqual({ asset: "a1", tier: "1080", codec: "av1", key, state: "making" });
-    expect(await run(proxies.request(OWNER, { projectId: "p1", asset: "a1", tier: "1080" }))).toEqual({ asset: "a1", tier: "1080", codec: "av1", key, state: "ready", result: { key } });
+    expect(await run(proxies.request(OWNER, { projectId: "p1", asset: "a1", tier: "1080", wait: false }))).toEqual({ asset: "a1", tier: "1080", codec: "av1", key, state: "making", cached: false, job: null });
+    expect(await run(proxies.request(OWNER, { projectId: "p1", asset: "a1", tier: "1080" }))).toEqual({ asset: "a1", tier: "1080", codec: "av1", key, state: "ready", cached: false, job: null, result: { key } });
     expect(submitted).toHaveLength(1);
   });
 });

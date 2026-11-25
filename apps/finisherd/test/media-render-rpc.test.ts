@@ -180,8 +180,10 @@ describe("the request", () => {
 
   test("render_rpc_no_wait_answers_job: the params hold the checked rev, the digest and the template's copy", async () => {
     const s = await setup();
-    const out = (await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }))) as { job: JobView };
-    expect(out.job.id).toBe("job-1");
+    const out = (await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false }))) as { job: string; state: string };
+    // The job by its id, with its state (#571 item 4).
+    expect(out.job).toBe("job-1");
+    expect(out.state).toBeTypeOf("string");
     expect(s.submitted).toHaveLength(1);
     const p = s.submitted[0]!.params;
     expect(s.submitted[0]!.kind).toBe(MEDIA_RENDER);
@@ -243,7 +245,7 @@ describe("refusals (Decision 9)", () => {
 describe("templates (owner answers 6 (b) and 12)", () => {
   test("render_default_template_by_aspect: 16:9 and 9:16 fall back to av1-web where H.264 is not supported, and say so", async () => {
     const wide = await setup();
-    const out = (await run(render(wide.deps, caller, { projectId: wide.p.id, wait: false }))) as { job: JobView; picked: { template: string; wanted: string; reason: string } };
+    const out = (await run(render(wide.deps, caller, { projectId: wide.p.id, wait: false }))) as { job: string; picked: { template: string; wanted: string; reason: string } };
     expect(out.picked).toMatchObject({ template: "av1-web", wanted: "master-16x9-1080p", reason: "unsupported" });
     expect(wide.submitted[0]!.params.template.name).toBe("av1-web");
     const tall = await setup({ size: [90, 160] });

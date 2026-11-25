@@ -6,6 +6,8 @@
 //! files reach the follower F before B's.
 
 mod integration_support;
+#[path = "recover_parts/seen.rs"]
+mod recover_seen;
 mod tagged_recover;
 
 use std::fs;

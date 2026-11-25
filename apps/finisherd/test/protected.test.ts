@@ -44,7 +44,7 @@ const fakeProjects: ChainProjects = {
     const id = BRANCHES[ref];
     return id === undefined ? Effect.fail({ code: "BRANCH_NOT_FOUND", message: ref, details: {} } as unknown as FinError) : Effect.succeed(id);
   },
-  branches: () => Effect.succeed([{ id: "main", createdBy: "user" }, { id: "br3", createdBy: "user" }, { id: "br5", createdBy: `agent:${AGENT_ID}` }]),
+  branches: () => Effect.succeed([{ id: "main", author: "user" }, { id: "br3", author: "user" }, { id: "br5", author: `agent:${AGENT_ID}` }]),
 };
 
 /** The fake reviews: one item whose target is `itemTarget`; the project protects `protectedIds`. */

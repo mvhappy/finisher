@@ -190,9 +190,9 @@ fn branch_new_ls_rename_archive() {
     let (server, dir, tag) = setup!("branch_new_ls_rename_archive");
     let t = T(&server, &dir, &tag);
     let made = t.run(&["branch", "new", "b1"]);
-    assert_eq!(made["branch"]["id"], t.id("br1"), "{made}");
-    assert_eq!(made["branch"]["name"], "b1");
-    assert_eq!(made["branch"]["parent"], "main");
+    assert_eq!(made["branchInfo"]["id"], t.id("br1"), "{made}");
+    assert_eq!(made["branchInfo"]["name"], "b1");
+    assert_eq!(made["branchInfo"]["parent"], "main");
     assert!(made["rev"].is_u64() && made["txId"].is_string(), "{made}");
     assert_eq!(t.names(false), ["main", "b1"]);
 
@@ -328,10 +328,13 @@ fn global_branch_flag_targets_writes_and_views() {
     assert_eq!(t.clips(&["--branch", "side"]), t.ids(&["c1"]));
     assert_eq!(t.clips(&[]), Vec::<String>::new());
     assert_eq!(
-        t.run(&["--branch", &t.id("br1"), "status"])["timelines"][0]["tracks"][0]["items"],
+        t.run(&["--branch", &t.id("br1"), "status"])["timelines"][0]["tracks"][0]["itemsTotal"],
         1
     );
-    assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["items"], 0);
+    assert_eq!(
+        t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"],
+        0
+    );
     assert_error(&t.raw(&["--branch", "nope", "view"]), 3, "BRANCH_NOT_FOUND");
     // `project acknowledge` takes the global flag now.
     let ack = t.raw(&[
@@ -443,7 +446,7 @@ fn merge_skip_conflicting() {
     let m = t.run(&["merge", "side", "--into", "main", "--skip-conflicting"]);
     assert_eq!(m["merge"]["skipped"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(m["merge"]["merged"].as_array().unwrap().len(), 1, "{m}");
-    assert_eq!(m["merge"]["records"], 1);
+    assert_eq!(m["merge"]["recordsTotal"], 1);
     assert!(m["merge"]["rev"].is_u64() && m["merge"]["mergeId"].is_string());
     assert!(m["merge"].get("committed").is_none());
     assert_eq!(t.clips(&[]), t.ids(&["c2"]));
@@ -508,7 +511,7 @@ fn try_without_name_then_keep() {
     let (server, dir, tag) = setup!("try_without_name_then_keep");
     let t = T(&server, &dir, &tag);
     let started = t.run(&["try"]);
-    assert_eq!(started["branch"]["name"], t.id("try-1"), "{started}");
+    assert_eq!(started["branchInfo"]["name"], t.id("try-1"), "{started}");
     let cfg = t.config();
     assert_eq!(t.tries(), json!({ t.id("br1"): "main" }), "{cfg}");
     assert!(
@@ -530,7 +533,10 @@ fn try_without_name_then_keep() {
     );
     assert_eq!(kept["switchedTo"], "main");
     assert_eq!(t.clips(&["--branch", "main"]), t.ids(&["c1"]));
-    assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["items"], 1);
+    assert_eq!(
+        t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"],
+        1
+    );
     let cfg = t.config();
     assert_eq!(t.tries(), json!({}), "{cfg}");
     assert_eq!(cfg["defaultBranch"], json!({}), "{cfg}");
@@ -546,7 +552,7 @@ fn try_drop_archives() {
     t.run(&["try", "scratch"]);
     t.insert(&[], "t1");
     let dropped = t.run(&["try", "drop"]);
-    assert_eq!(dropped["branch"]["state"], "archived", "{dropped}");
+    assert_eq!(dropped["branchInfo"]["state"], "archived", "{dropped}");
     assert_eq!(t.names(false), ["main"]);
     assert_eq!(t.tries(), json!({}));
     assert_eq!(t.clips(&[]), Vec::<String>::new());
@@ -985,7 +991,7 @@ fn cli_merge_include_and_up_to() {
     ]);
     assert_eq!(m["merge"]["merged"], json!([a]), "{m}");
     assert_eq!(m["merge"]["notIncluded"], json!([b, c]), "{m}");
-    assert_eq!(m["merge"]["records"], 1);
+    assert_eq!(m["merge"]["recordsTotal"], 1);
     assert_eq!(t.clips(&[]), t.ids(&["c1"]));
     // --include takes one id per flag, so the positional after it stays the source;
     // --up-to bounds the source branch: b merges, c stays.

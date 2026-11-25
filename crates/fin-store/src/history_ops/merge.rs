@@ -213,6 +213,8 @@ fn plan(ctx: &mut WriteCtx<'_>, r: &MergeReq) -> Result<MergeReport, StoreError>
     taken(txn, &r.tx_id, &r.tx_id)?;
     let from = index::resolve(txn, &r.from)?.id;
     let into = ctx.target(&r.into)?.id;
+    // A source resting on a differing seed is refused (#578).
+    ctx.refuse_catching_up(&from)?;
     // Inside the write's transaction: what the caller planned at is what is copied (#355).
     if let Some(g) = &r.source_generation {
         history::check(txn, &from, g, r.source_up_to.unwrap_or(u64::MAX))?;

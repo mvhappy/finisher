@@ -31,7 +31,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fin_core::rebase::{Conflict, Conflicts, SEEN_WINDOW_MAX, Window, judge_rewinding, reasons};
+use fin_core::rebase::{
+    Conflict, Conflicts, SEEN_WINDOW_MAX, Window, judge_rewinding, own_frames, reasons,
+};
 use fin_core::{
     Applied, ApplyEnv, ApplyMode, CommittedTx, CoreError, Op, Project, TextMeasurer, Tx,
 };
@@ -193,12 +195,15 @@ impl Pending {
             .map(|e| e.proposed_rev)
             .filter(|&p| p >= from)
             .min();
+        // A record the judge compares in some window: another author's, or one of hers it
+        // compares as his (a copy, or an undo above his: `own_frames`, #746).
         let foreign = floor.is_some_and(|f| {
             let start = self.seen.log.partition_point(|c| c.rev <= f);
-            self.seen.log[start..].iter().any(|c| c.tx.author != stamp)
+            let window: Vec<&CommittedTx> = self.seen.log[start..].iter().collect();
+            own_frames(&stamp, &window).contains(&false)
         });
         if !foreign {
-            // Nothing of another author in any window: only a window too long is refused.
+            // Nothing compared in any window: only a window too long is refused.
             let (j, e) =
                 (self.entries.iter().enumerate()).find(|(j, e)| too_old(e, rev + *j as u64))?;
             let tx = Tx {

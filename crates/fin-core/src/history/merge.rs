@@ -415,7 +415,7 @@ pub fn plan_merge_limited(
         // candidates: a carried frame would not restart at a snapshot the log restarts at,
         // so it would depend on which candidates the merge includes (arch D39). The log
         // walks forward in seq order, so a run of candidates is replayed once.
-        let reads = super::source_frame(log, src, &tx, mode)?;
+        let reads = super::source_frame(log, src, &tx)?;
         let rebase = PreparedRebase {
             tx: &tx,
             own: &src.diff,

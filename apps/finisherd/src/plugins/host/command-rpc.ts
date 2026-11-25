@@ -22,7 +22,7 @@ import type { HandlerCtx } from "../../handler-ctx.ts";
 
 export interface PluginCommandsService {
   readonly registry: CommandRegistry;
-  readonly host: Pick<PluginHost, "rightsOf" | "calls" | "reach">;
+  readonly host: Pick<PluginHost, "rightsOf" | "calls" | "reach" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   /** The journal's `plugin.command` (Task 15). */
   readonly onRun?: (e: CommandRunEvent) => void;

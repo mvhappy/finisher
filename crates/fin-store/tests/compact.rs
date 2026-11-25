@@ -199,13 +199,13 @@ fn fresh_reader_during_grace_window_sees_no_fork() {
         fin_store::compaction_grace(StorageKind::Local),
         Duration::from_secs(600)
     );
-    e.advance(9 * 60);
+    e.advance_held(&a, 9 * 60);
     assert_eq!(e.poll(&mut a).compact.deleted, 0);
     assert_eq!(originals(&e.dir).len(), 4);
     assert_eq!(a.compaction_status().pending[0].state, "grace");
     e.poll(&mut g);
     assert_verifies(&g.verify());
-    e.advance(61);
+    e.advance_held(&a, 61);
     assert_eq!(e.poll(&mut a).compact.deleted, 4);
     e.poll(&mut g);
     assert_eq!(g.head(MAIN), 4);

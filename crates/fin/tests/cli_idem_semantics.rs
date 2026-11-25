@@ -112,7 +112,7 @@ fn explicit_branch_is_part_of_the_idempotency_identity() {
     let (server, dir) = setup!("explicit_branch_is_part_of_the_idempotency_identity");
     let t = T(&server, &dir);
     let made = t.run(&["branch", "new", "side"]);
-    let side = made["branch"]["id"].as_str().unwrap();
+    let side = made["branchInfo"]["id"].as_str().unwrap();
     let add = |b: &str| {
         t.raw(&[
             "--idem-key",
@@ -142,9 +142,9 @@ fn try_retries_answer_the_first_attempt() {
     let t = T(&server, &dir);
     let first = t.run(&["--idem-key", "same-try", "try"]);
     let br1 = Tag::find(&first, "br").id("br1");
-    assert_eq!(first["branch"]["id"], br1, "{first}");
+    assert_eq!(first["branchInfo"]["id"], br1, "{first}");
     let again = t.run(&["--idem-key", "same-try", "try"]);
-    assert_eq!(again["branch"]["id"], br1, "{again}");
+    assert_eq!(again["branchInfo"]["id"], br1, "{again}");
     assert_eq!(again["txId"], first["txId"]);
     assert_eq!(t.run(&["branch", "default"])["default"], br1);
     assert_eq!(
@@ -160,7 +160,7 @@ fn try_retries_answer_the_first_attempt() {
     let again = t.run(&["--idem-key", "same-drop", "try", "drop"]);
     assert_eq!(again["txId"], dropped["txId"], "{again}");
     assert_eq!(again["switchedTo"], "main");
-    assert_eq!(again["branch"]["id"], br1);
+    assert_eq!(again["branchInfo"]["id"], br1);
     assert_eq!(t.run(&["branch", "default"])["default"], Value::Null);
     // The same key with an explicit --branch naming another branch is another command; one
     // naming the try (an archived name, as typed) is the same.
@@ -307,7 +307,7 @@ fn branch_default_by_name_skips_archived_branches() {
     let made = t.run(&["branch", "new", "same"]);
     let tag = Tag::find(&made, "br");
     let (br1, br2) = (tag.id("br1"), tag.id("br2"));
-    assert_eq!(made["branch"]["id"], br1, "{made}");
+    assert_eq!(made["branchInfo"]["id"], br1, "{made}");
     t.run(&["branch", "archive", "same"]);
     t.run(&["branch", "new", "same"]);
     let set = t.run(&["branch", "default", "same"]);
@@ -395,7 +395,7 @@ fn batch_line_with_an_unknown_mode_commits_nothing() {
 fn a_keyed_retry_after_the_default_moved_is_idem_key_reused() {
     let (server, dir) = setup!("a_keyed_retry_after_the_default_moved_is_idem_key_reused");
     let t = T(&server, &dir);
-    let side = t.run(&["branch", "new", "side"])["branch"]["id"]
+    let side = t.run(&["branch", "new", "side"])["branchInfo"]["id"]
         .as_str()
         .unwrap()
         .to_string();

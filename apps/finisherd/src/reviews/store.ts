@@ -4,6 +4,8 @@
 // and returned, never put in an error or an audit row. An item's author is set when it opens, or
 // once by `adopt` (#354), never changed after.
 import {
+  type CallActor,
+  type StoredReviewSubject,
   type BranchPolicy,
   type Comment,
   DEFAULT_BRANCH_POLICY,
@@ -51,7 +53,7 @@ export interface NewItem {
   readonly summary?: string;
   readonly requestedBy: RequestedBy;
   readonly rederived?: boolean;
-  readonly subject?: unknown;
+  readonly subject?: StoredReviewSubject;
   /** A `branchReview`'s author (`agent:<role>:<sessionId>`, #307); absent: the whole branch. Other kinds ignore it. */
   readonly author?: string | undefined;
 }
@@ -59,7 +61,7 @@ export interface NewItem {
 export interface NewComment {
   readonly itemId: string;
   readonly principal: string;
-  readonly actor?: unknown;
+  readonly actor?: CallActor;
   readonly body: string;
   readonly at?: string;
   readonly txId?: string;
@@ -136,7 +138,7 @@ function itemOf(r: Row): ReviewItem {
     ...(r.closedBy === null ? {} : { closedBy: r.closedBy }),
     ...(r.mergeId === null ? {} : { mergeId: r.mergeId }),
     rederived: r.rederived === 1,
-    ...(r.subject === null ? {} : { subject: JSON.parse(r.subject) as unknown }),
+    ...(r.subject === null ? {} : { subject: JSON.parse(r.subject) as StoredReviewSubject }),
     ...(r.author === null ? {} : { author: r.author }),
   };
 }
@@ -271,7 +273,7 @@ export class ReviewStore {
       reason: string | null;
       at: number;
     }>;
-    return new Map(rows.map((r) => [r.txId, { txId: r.txId, decision: r.decision, decidedBy: r.decidedBy, ...(r.reason === null ? {} : { reason: r.reason }), at: r.at }]));
+    return new Map(rows.map((r) => [r.txId, { txId: r.txId, decision: r.decision, decidedBy: r.decidedBy, ...(r.reason === null ? {} : { reason: r.reason }), decidedAt: r.at }]));
   }
 
   /** Records decisions in one transaction; `pending` deletes the mark. Later entries win. `details` join the event (ids and counts only). */
@@ -372,7 +374,7 @@ export class ReviewStore {
   }
 
   /** Replaces an open item's `subject` (a `mergeConflict`'s conflict list) and touches it. */
-  setSubject(id: string, subject: unknown): ReviewItem {
+  setSubject(id: string, subject: StoredReviewSubject): ReviewItem {
     this.#store.tx(() => {
       this.#writable(id);
       this.#stmt("UPDATE reviews SET subject = ?, updatedAt = ? WHERE id = ?").run(json(subject), this.#clock(), id);
@@ -432,7 +434,7 @@ export class ReviewStore {
       id: r.id,
       itemId: r.itemId,
       principal: r.principal,
-      ...(r.actor === null ? {} : { actor: JSON.parse(r.actor) as unknown }),
+      ...(r.actor === null ? {} : { actor: JSON.parse(r.actor) as CallActor }),
       body: r.body,
       ...(r.at === null ? {} : { at: r.at }),
       ...(r.txId === null ? {} : { txId: r.txId }),

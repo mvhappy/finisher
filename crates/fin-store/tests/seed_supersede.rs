@@ -122,7 +122,7 @@ fn phase_2_waits_on_a_seed() {
     );
     assert_eq!(segments(&e.dir).len(), before, "nothing deleted");
     set_meta(&a, "seedDiffers.main", None);
-    e.advance(61);
+    e.advance_held(&a, 61);
     let r = e.poll(&mut a).compact;
     assert_eq!(r.finished.len(), 1, "{r:?}");
 }
@@ -474,7 +474,7 @@ fn a_forced_run_clears_the_supersedes_wait() {
         .join(MAIN)
         .join("00000009-000000000099-000000000099-0123456789ab.fseg");
     fs::write(&junk, b"{\"magic\":\"finisher-seg").unwrap();
-    e.advance(61);
+    e.advance_held(&a, 61);
     let r = a.compact(false).unwrap();
     assert!(r.waiting.iter().any(|(w, _)| w == MAIN), "{r:?}");
     fs::remove_file(&junk).unwrap();
@@ -498,7 +498,7 @@ fn a_seed_settled_by_a_partial_replay_stops_the_supersede() {
     write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
     set_meta(&a, "seedPartial.main", Some("4"));
     // Listed again: the new name would be checked.
-    e.advance(61);
+    e.advance_held(&a, 61);
     let r = a.compact(false).unwrap();
     assert!(waits_for_seed(&r, MAIN), "{r:?}");
     assert_eq!(snapshots(&e.dir, MAIN).len(), 1);
@@ -528,7 +528,7 @@ fn a_partial_replay_seed_on_a_child_leaves_main_supersede_alone() {
     let at = wrong(a.project_at(MAIN, 4).unwrap());
     write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
     set_meta(&a, &format!("seedPartial.{br}"), Some("7"));
-    e.advance(61);
+    e.advance_held(&a, 61);
     a.compact(false).unwrap();
     let all = snapshots(&e.dir, MAIN);
     assert_eq!(all.len(), 2, "{all:?}");

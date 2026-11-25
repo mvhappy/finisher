@@ -44,8 +44,8 @@ export async function run() {
 
     step(2, "branch new feature; on it: insert on t2 (audio), trim c1 +1s");
     const feature = f(["branch", "new", "feature"]);
-    assertEqual([feature.branch.display, feature.branch.state, feature.branch.parent], ["feature", "active", "main"], "branch new");
-    const featureId = feature.branch.id;
+    assertEqual([feature.branchInfo.display, feature.branchInfo.state, feature.branchInfo.parent], ["feature", "active", "main"], "branch new");
+    const featureId = feature.branchInfo.id;
     const fSnap0 = await snap("feature");
     const featureWatch = watch(ws, projectId, "feature", fSnap0.rev, fSnap0.generation);
     const onFeature = ["--branch", "feature"];
@@ -140,7 +140,7 @@ export async function run() {
     insertT1([], "1s"); // lands on the try branch
     assertEqual(clipsOf(await snap("main")), clipsOf(atCp), "main untouched while trying");
     const dropped = f(["try", "drop"]);
-    assertEqual(dropped.branch.state, "archived", "drop archives");
+    assertEqual(dropped.branchInfo.state, "archived", "drop archives");
     assertEqual(clipsOf(await snap("main")), clipsOf(atCp), "main untouched after drop");
     f(["try"]);
     const kept = insertT1([], "1s");

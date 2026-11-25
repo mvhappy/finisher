@@ -135,6 +135,10 @@ impl Runner<'_, '_, '_> {
             Err(c) => return Ok(Err(c)),
         };
         tx.schema_version = tx.schema_version.min(SCHEMA_VERSION);
+        // A copy, as `copied_intent` makes one: the judge never saw it (#746).
+        tx.seen_rev = None;
+        tx.stack = None;
+        tx.subject = None;
         tx.author = self.author.to_string();
         tx.args_hash.clone_from(&self.args_hash);
         if let Some(b) = branch {

@@ -46,10 +46,11 @@
 //   (review S-A blocker). A hit whose `..` walk resolves elsewhere than its normalised path is
 //   named by that walk (the file at risk) and never lifted, and a path that does not normalise
 //   is never lifted. A target of the session's project also has its portable name
-//   (`tool:<Tool>(${project}/<relative>)`, `portable-names.ts`, #687 P1), which a portable
+//   (`tool:<Tool>(${project}/<relative>)`, `portable-names.ts`, #687 P1; one of the session's own
+//   workspace `tool:<Tool>(${workspace}/<relative>)`, P4), which a portable
 //   remembered allow lifts by exactly as the resolved name; the card carries it. **Portable
-//   denies** are matched on their project folder's real path, resolved with the rule folders
-//   (`ruleTexts`): a folder that fails or does not answer holds the deny for its family, late. `RequestPaths.targets` gives the same names to
+//   denies** are matched on their project folder's real path (a `${workspace}` one on the session's workspace), resolved with the rule folders in
+//   one wait (`path-rule-folders.ts`): a folder that fails or does not answer holds the deny for its family, late. `RequestPaths.targets` gives the same names to
 //   a file tool's bare and text rules and to `harness.ask` (`permissions.ts`). A request
 //   with several targets (`apply_patch`) is lifted only when every target that hits the rule is
 //   lifted by its own remembered allow; its card names the first one that is not (review S1).
@@ -94,10 +95,12 @@ import { globMatch } from "./glob.ts";
 import { answered } from "./path-probe.ts";
 import { type Decided, decidedOf, type Late } from "./path-identity.ts";
 import { resolveFolders } from "./path-folders.ts";
-import { expandPortable, portableDirOf, portableName } from "./portable-names.ts";
+import { ruleFolders, UNMAPPED } from "./path-rule-folders.ts";
+import { portableNameIn } from "./portable-names.ts";
 export { RESOLVE_TTL_MS, RESOLVE_WAIT_MS } from "./path-folders.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
+import { rulePath } from "./rule-path.ts";
 
 /** The read tools and the field holding each one's path (`search`: its root, the workspace without one). */
 const READS: Readonly<Record<string, { readonly field: string; readonly search: boolean }>> = {
@@ -326,8 +329,8 @@ function cwdOf(ctx: PathRuleContext, env: PathEnv): { readonly cwd: string | und
  */
 function targetOf(v: Spelled, env: PathEnv): { readonly path: string; readonly liftable: boolean } {
   const t = v.walked !== undefined && v.walked !== v.real ? { path: v.walked, liftable: false } : { path: v.real, liftable: true };
-  // Windows: spelled with `/` (no Windows file name holds one), which `RuleCommand` accepts and a rule can remember (#485).
-  return env.platform === "win32" ? { ...t, path: t.path.replaceAll("\\", "/") } : t;
+  // As a rule spells it (`rule-path.ts`: `/` on Windows, #485).
+  return { ...t, path: rulePath(t.path, env.platform) };
 }
 
 /**
@@ -398,7 +401,7 @@ export class RequestPaths {
   #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> | undefined;
   #decided: readonly Decided[] | undefined;
   #late: Late | undefined;
-  #projectReal: Promise<string | undefined> | undefined;
+  #roots: Promise<{ readonly project: string | undefined; readonly sessions: string | null | undefined }> | undefined;
 
   constructor(tool: string, input: unknown, ctx: PathRuleContext, big: boolean) {
     this.class = liftClass(tool, ctx.writeTools);
@@ -450,16 +453,21 @@ export class RequestPaths {
   }
 
   /**
-   * The portable name of a target (its path as `targetOf` spells it) under the session's project
-   * (module docs, "Lifts"): none without a project, or one whose folder does not resolve in time.
+   * The portable name of a target (its path as `targetOf` spells it; module docs, "Lifts";
+   * `portable-names.ts` `portableNameIn`): under the requesting session's workspace
+   * (`${workspace}`, P4), else under the session's project. None without a project, a project or
+   * sessions folder that does not resolve in time, or a workspace that does not resolve.
    */
   async portableOf(path: string): Promise<string | undefined> {
     const env = envOf(this.#ctx.platform);
     const dir = this.#ctx.project;
     if (dir === undefined) return undefined;
-    this.#projectReal ??= resolveFolders(new Set([dir]), env).then((m) => m.get(dir) ?? undefined);
-    const real = await this.#projectReal;
-    return real === undefined ? undefined : portableName(this.#tool, path, real, env.platform);
+    const { cwd, resolved } = await this.spelling();
+    const sessionsDir = env.path.join(dir, "workspace");
+    this.#roots ??= resolveFolders(new Set([dir, sessionsDir]), env).then((m) => ({ project: m.get(dir) ?? undefined, sessions: m.get(sessionsDir) }));
+    const { project, sessions } = await this.#roots;
+    if (cwd === undefined || !resolved || project === undefined || sessions === undefined) return undefined;
+    return portableNameIn(this.#tool, path, { project, workspace: cwd, ...(sessions === null ? {} : { sessions }) }, env.platform);
   }
 
   /** Whether the request is past the lift cap (module docs, "The cap"), decided without touching the file system. */
@@ -494,34 +502,6 @@ function reaches(p: Pattern, view: string, search: boolean, env: PathEnv): boole
   return p.roots.some((r) => under.startsWith(r));
 }
 
-/** A portable rule of a project whose real path holds a `*` (`portable-names.ts`): it matches nothing. */
-const UNMAPPED = Symbol("unmapped");
-
-/**
- * Each rule's path text (module docs, "Portable denies"): as written, or for a remembered portable
- * deny its project folder's real path and the rest, expanded exactly (`expandPortable`). That
- * folder is resolved with the rule folders (`resolveFolders`, off the event loop, the same lookup
- * the portable names use); one that fails or does not answer in time is `{late}` (the rule holds
- * for its family, as a late rule folder), one holding a `*` `UNMAPPED`. The expansion starts
- * with an absolute path and ends in a named segment (contracts `PortableCommand`), so `lexicalOf`'s
- * trim never changes it; one it would change is held as late, never matched trimmed.
- */
-async function ruleTexts(rules: readonly Rule[], env: PathEnv): Promise<readonly (string | { readonly late: string } | typeof UNMAPPED)[]> {
-  const bound = rules.map((r) => portableDirOf(r));
-  const dirs = new Set(bound.flatMap((d) => (d === undefined ? [] : [d])));
-  const roots = dirs.size === 0 ? new Map<string, string | null | undefined>() : await resolveFolders(dirs, env);
-  return rules.map((r, i) => {
-    const dir = bound[i];
-    if (dir === undefined) return split(r.command)!.path;
-    const root = roots.get(dir);
-    if (root === undefined || root === null) return { late: dir };
-    const x = expandPortable(r, root);
-    if (x === undefined) return UNMAPPED;
-    const path = split(x.command)!.path;
-    return path === path.trim() ? path : { late: dir };
-  });
-}
-
 /**
  * The path rule (module docs) that decides a file-tool request, deny before ask and an ask by
  * layer (`RuleSet`'s order), or undefined: none applies, or `tool` is no file tool.
@@ -538,9 +518,8 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
   const { spelled, cwd, resolved } = await paths.spelling();
   // The workspace as given, normalised lexically (never resolved): a search spelled through it is inside it too.
   const given = ctx.workspace === undefined || cwd === undefined ? undefined : (cliResolve(givenOf(ctx.workspace), cwd, ctx.home ?? "", env) ?? undefined);
-  const texts = await ruleTexts(applicable, env);
-  const lexical = spelled === null ? [] : texts.map((t) => (typeof t === "string" ? lexicalCached(t, cwd, ctx.home, env, given) : undefined));
-  const real = await resolveFolders(new Set(lexical.flatMap((l) => (l?.folder === undefined ? [] : [l.folder]))), env);
+  // The project folders and the rule folders, in one wait (`path-rule-folders.ts`, #717).
+  const { texts, lexical, real } = await ruleFolders(applicable, env, spelled === null ? undefined : (t) => lexicalCached(t, cwd, ctx.home, env, given), { cwd, resolved });
   let ask: PathRuleHit | undefined;
   // A deny held only for want of an answer yields to one that matched (review I2): returned last.
   let unsureDeny: PathRuleHit | undefined;
@@ -550,7 +529,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
     if (text === UNMAPPED) continue;
     // The folder that did not answer: a portable rule's project folder, else the rule's own.
     const l = lexical[i];
-    const lateFolder = typeof text === "object" ? text.late : l?.folder !== undefined && real.get(l.folder) === undefined ? l.folder : undefined;
+    const lateFolder = typeof text === "object" ? text.late : l?.folder !== undefined && real[i] === undefined ? l.folder : undefined;
     // The card's command: the first hit target no remembered allow lifts (else the first hit).
     let command: string | undefined;
     let lifted: boolean;
@@ -570,7 +549,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
       paths.markLate(r.id, lateFolder);
     } else {
       const l = lexical[i]!;
-      const p = patternCached(l, l.folder === undefined ? undefined : real.get(l.folder), env, fold);
+      const p = patternCached(l, l.folder === undefined ? undefined : real[i], env, fold);
       lifted = true;
       for (const views of spelled.targets) {
         // A workspace that does not resolve leaves a search's place unknown: a folder-less rule meets it (fail closed).

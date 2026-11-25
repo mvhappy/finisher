@@ -193,6 +193,9 @@ enum Place<'a> {
 #[derive(Default)]
 pub struct Scanner {
     cache: HashMap<PathBuf, Cached>,
+    /// Raised: the scan stops before its next segment or snapshot file (`Interrupted`; an
+    /// in-session seed rebuild's cancel, `crate::rebuild::live`).
+    pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Scanner {
@@ -287,6 +290,7 @@ impl Scanner {
                     folder.refresh_listing(&dir);
                 }
                 for f in list(folder, &dir)? {
+                    self.check_cancel()?;
                     if f.meta.what != What::Dir {
                         let place = if is_seg {
                             Place::Seg(branch)

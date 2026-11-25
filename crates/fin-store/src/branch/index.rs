@@ -87,7 +87,8 @@ pub(crate) fn save(conn: &Connection, info: &BranchInfo) -> Result<(), StoreErro
 
 /// Replaces the whole table with `ix`.
 pub(crate) fn replace_all(conn: &Connection, ix: &BranchIndex) -> Result<(), StoreError> {
-    conn.execute("DELETE FROM branches", [])?;
+    // `WHERE 1`: no truncate optimisation, so the update hook counts it (`rebuild::live`).
+    conn.execute("DELETE FROM branches WHERE 1", [])?;
     for (_, info) in ix.list() {
         save(conn, info)?;
     }

@@ -12,6 +12,7 @@
     "./limits": "./src/limits.ts",
     "./images": "./src/images.ts",
     "./errors": "./src/error-catalogue.ts",
+    "./error-class": "./src/generated/error-class.ts",
     "./errors.json": "./errors.json"
   },
   "scripts": {

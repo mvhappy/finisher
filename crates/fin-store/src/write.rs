@@ -133,6 +133,7 @@ impl WriteCtx<'_> {
         }
         self.refuse_deferred()?;
         crate::guard::check(&self.guard, info)?;
+        self.refuse_catching_up(&info.id)?;
         self.refuse_partial(&info.id)
     }
 
@@ -154,6 +155,27 @@ impl WriteCtx<'_> {
     fn refuse_deferred(&mut self) -> Result<(), StoreError> {
         match self.deferred.take() {
             Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// `PROJECT_READ_ONLY` (`CATCHING_UP`) when branch `id`, written to or read as a merge,
+    /// pick, drop or fork source, rests on a differing seed (#578, spec §3.8). A dry run is
+    /// not refused: like every read-only reason, it only plans.
+    pub(crate) fn refuse_catching_up(&self, id: &str) -> Result<(), StoreError> {
+        if self.dry_run {
+            return Ok(());
+        }
+        match crate::diffs::catching_up(self.txn, id)? {
+            Some(seed) => {
+                let failed = db::meta(self.txn, crate::diffs::SEED_REBUILD_FAILED)?;
+                Err(crate::import::catching_up_error(
+                    self.project_id,
+                    id,
+                    &seed,
+                    failed.as_deref(),
+                ))
+            }
             None => Ok(()),
         }
     }
@@ -245,6 +267,13 @@ impl WriteCtx<'_> {
         {
             return Err(mark.refusal(&d.branch));
         }
+        // A stored `seenRev` asserts the store judged the record (#746): only an edit carries it;
+        // a planner that re-runs or rebases a record drops it.
+        debug_assert!(
+            d.intent.seen_rev.is_none() || matches!(d.link, Link::Edit),
+            "record {} carries seenRev but is no edit",
+            d.intent.tx_id
+        );
         debug_assert_eq!(
             d.intent.base_rev, head.rev,
             "a draft's intent is applied at the head"

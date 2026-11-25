@@ -170,6 +170,9 @@ pub(crate) struct ImportState {
     pub(crate) seeds: Vec<Seed>,
     /// The highest seq a pass seeded a branch at.
     pub(crate) seeded: Option<u64>,
+    /// Set on an in-session seed rebuild's build (`crate::rebuild::live`): once raised, the
+    /// pass stops between segments it reads and records it applies.
+    pub(crate) cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Test hook: the next rewind fails after taking the rows out.
     #[cfg(any(test, feature = "test-hooks"))]
     fail_rewind: bool,
@@ -185,6 +188,12 @@ impl ImportState {
 
     pub(crate) fn read_only(&self) -> Option<ReadOnlyReason> {
         self.read_only
+    }
+
+    /// Keeps a verdict of the last pass on a fresh state, until the next pass decides (an
+    /// in-session seed rebuild's swap does no folder work, `crate::rebuild::live`).
+    pub(crate) fn keep_read_only(&mut self, read_only: Option<ReadOnlyReason>) {
+        self.read_only = read_only;
     }
 
     /// Whether the last pass found a file or record that needs a newer Finisher (whatever
@@ -207,6 +216,39 @@ pub(crate) fn read_only_error(project_id: &str, reason: ReadOnlyReason) -> Store
     )
     .with_details(json!({ "reason": reason, "projectId": project_id }))
     .with_fix(reason.fix())
+    .into()
+}
+
+/// `PROJECT_READ_ONLY` (`CATCHING_UP`) for a write to `branch`, or one that reads it as a
+/// merge, pick, drop or fork source, while it rests on `seed`'s differing seed (#578, spec
+/// §3.8): retryable until the rebuilt database is swapped in, unless that rebuild `failed`
+/// (an error code), which only `fin project rebuild` clears.
+pub(crate) fn catching_up_error(
+    project_id: &str,
+    branch: &str,
+    seed: &str,
+    failed: Option<&str>,
+) -> StoreError {
+    let reason = ReadOnlyReason::CatchingUp;
+    let fix = match failed {
+        Some(_) => "the rebuild of this branch's database from the log failed: run fin project rebuild (it takes no snapshot)".to_string(),
+        None => "wait: the project database is being rebuilt from the log, as a folder snapshot it was seeded from differs from it; the branch is writable again once the rebuilt database is in place".to_string(),
+    };
+    let mut details = json!({
+        "reason": reason, "projectId": project_id, "branch": branch, "seedBranch": seed,
+    });
+    if let Some(code) = failed {
+        details["seedRebuildFailed"] = json!(code);
+    }
+    CoreError::new(
+        "PROJECT_READ_ONLY",
+        format!(
+            "branch {branch} is read-only ({}): the folder snapshot its state rests on differs from the log",
+            reason.code()
+        ),
+    )
+    .with_details(details)
+    .with_fix(fix)
     .into()
 }
 
@@ -317,6 +359,7 @@ impl Store {
         let txn = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = crate::commit::now_ms();
         let mut ctx = ctx::Ctx::new(&txn, (project_id, server_id), now, &import.seeds)?;
+        ctx.cancel = import.cancel.as_deref();
         let PassOut {
             cache,
             new_heads,

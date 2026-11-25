@@ -98,8 +98,8 @@ describe("the descriptor", () => {
     expect(env.routes).toEqual([{ kind: "loopback", url: `http://127.0.0.1:${s.info.wsPort}`, pin: "identity" }]);
     expect(env.capabilities).toContain("env.describe");
     // `server.status` carries the same state, pin and routes.
-    const status = ok<{ env: { state: string; spki: string; routes: unknown[] } }>(await c.call("server.status", {}));
-    expect(status.env).toEqual({ state: "ok", spki: env.spki, routes: env.routes });
+    const status = ok<{ envInfo: { state: string; spki: string; routes: unknown[] } }>(await c.call("server.status", {}));
+    expect(status.envInfo).toEqual({ state: "ok", spki: env.spki, routes: env.routes });
     // The pin is the vault's identity key's.
     await s.stop();
     const store = openControlStore(serverData, { serverId: "sid-x", checkpoint: false });
@@ -144,8 +144,8 @@ describe("moved server data", () => {
     const env = ok<{ envId: string; state: string; serverIds: string[] }>(await c.call("env.describe", {}));
     expect(env).toMatchObject({ envId, state: "moved" });
     expect(env.serverIds).toHaveLength(2);
-    const status = ok<{ env: { state: string }; warnings: Array<{ code: string }> }>(await c.call("server.status", {}));
-    expect(status.env.state).toBe("moved");
+    const status = ok<{ envInfo: { state: string }; warnings: Array<{ code: string }> }>(await c.call("server.status", {}));
+    expect(status.envInfo.state).toBe("moved");
     expect(status.warnings.map((w) => w.code)).toContain("ENV_MOVED");
     // `local` and `console` keep working.
     expect(codeOf(await (await as(moved, "local")).call("server.status", {}))).toBeUndefined();
@@ -199,9 +199,9 @@ describe("reset and rotation", () => {
     const c = await as(s, "console");
     const minted = ok<{ file: { env: string; id: string; kind: string } }>(await confirmed(c, "auth.credential.mint", { kind: "agent", label: "before reset" }));
     const before = ok<{ envId: string; spki: string }>(await c.call("env.describe", {}));
-    const reset = ok<{ envId: string; devices: number; credentials: number }>(await confirmed(c, "env.reset", {}));
+    const reset = ok<{ envId: string; devicesTotal: number; credentialsTotal: number }>(await confirmed(c, "env.reset", {}));
     expect(reset.envId).not.toBe(before.envId);
-    expect(reset).toMatchObject({ devices: 2, credentials: 1 });
+    expect(reset).toMatchObject({ devicesTotal: 2, credentialsTotal: 1 });
     const after = ok<{ envId: string; spki: string; serverIds: string[] }>(await c.call("env.describe", {}));
     expect(after.envId).toBe(reset.envId);
     expect(after.spki).not.toBe(before.spki);
@@ -237,8 +237,8 @@ describe("reset and rotation", () => {
     const s = await start();
     const c = await as(s, "console");
     const before = ok<{ envId: string; spki: string }>(await c.call("env.describe", {}));
-    const rotated = ok<{ spki: string; revoked: number }>(await confirmed(c, "env.rotateIdentity", {}));
-    expect(rotated.revoked).toBe(3);
+    const rotated = ok<{ spki: string; revokedTotal: number }>(await confirmed(c, "env.rotateIdentity", {}));
+    expect(rotated.revokedTotal).toBe(3);
     expect(rotated.spki).not.toBe(before.spki);
     const after = ok<{ envId: string; spki: string }>(await c.call("env.describe", {}));
     expect(after).toEqual(expect.objectContaining({ envId: before.envId, spki: rotated.spki }));

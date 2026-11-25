@@ -275,7 +275,7 @@ describe("storage", () => {
     const rebuiltEvent = await until(() => events.find((e) => e.type === "rebuilt"), 3_000, "a rebuilt event");
     expect(rebuiltEvent.incarnation).toBe(JSON.parse(await engine.status()).incarnation);
     const compacted = JSON.parse(await engine.compact());
-    expect(compacted).toMatchObject({ packsWritten: 0, deleted: 0 });
+    expect(compacted).toMatchObject({ packsWritten: 0, deletedTotal: 0 });
     expect(Array.isArray(compacted.manifests)).toBe(true);
   });
 
@@ -366,6 +366,80 @@ describe("storage", () => {
       10_000,
       "the backup taken again",
     );
+  });
+
+  /** Records main's seed as differing from the log, as a background replay step would. */
+  function seedDiffers(engine: Engine): void {
+    const db = new DatabaseSync(join(serverData, "projects", engine.projectId, "project.fdb"));
+    try {
+      db.prepare(
+        "INSERT INTO meta (key, value) VALUES ('seedDiffers.main', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      ).run();
+    } finally {
+      db.close();
+    }
+  }
+
+  /** An engine with one exported commit on main, whose seed is then found to differ. */
+  async function differingSeed(): Promise<{ engine: Engine; incarnation: string }> {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    await engine.commit(tx("tx-1", 0, [addAsset]));
+    const status = async () => JSON.parse(await engine.status());
+    await until(async () => ((await status()).branches[0].exportedThrough === 1 ? true : undefined), 10_000, "the export");
+    const { incarnation } = await status();
+    seedDiffers(engine);
+    return { engine, incarnation };
+  }
+
+  async function swapped(engine: Engine, before: string): Promise<void> {
+    await until(async () => (JSON.parse(await engine.status()).incarnation !== before ? true : undefined), 20_000, "the swap");
+  }
+
+  test("a differing seed is rebuilt in the background; its branch answers CATCHING_UP until the swap (#578)", async () => {
+    const { engine, incarnation } = await differingSeed();
+    const events = listen(engine);
+    const refused = await rejection(engine.commit(tx("tx-2", 1, [addAsset])));
+    expect(refused.code).toBe("PROJECT_READ_ONLY");
+    expect(refused.details.reason).toBe("CATCHING_UP");
+    engine.pauseAutoSeedRebuildForTest(1_000);
+    engine.setAutoIdleForTest(0);
+    await until(() => (engine.autoSeedRebuildRunningForTest() ? true : undefined), 10_000, "the rebuild to start");
+    // While it builds, reads answer and writes are CATCHING_UP, never ENGINE_BUSY.
+    expect(await engine.head("main")).toBe(1);
+    expect((await rejection(engine.commit(tx("tx-2", 1, [addAsset])))).details.reason).toBe("CATCHING_UP");
+    expect(JSON.parse(await engine.status()).busy).toBeNull();
+    await swapped(engine, incarnation);
+    await until(() => (events.some((e) => e.type === "rebuilt") ? true : undefined), 5_000, "the rebuilt event");
+    const codes = (JSON.parse(await engine.status()).warnings as { code: string }[]).map((w) => w.code);
+    expect(codes).not.toContain("SEED_DIFFERS");
+    const rev = await until(
+      async () => {
+        try {
+          return JSON.parse(await engine.commit(tx("tx-2", 1, [addAsset]))).rev as number;
+        } catch {
+          return undefined;
+        }
+      },
+      5_000,
+      "a writable branch",
+    );
+    expect(rev).toBe(2);
+  });
+
+  test("a long call cancels a running seed rebuild; it runs again later (#578)", async () => {
+    const { engine, incarnation } = await differingSeed();
+    engine.pauseAutoSeedRebuildForTest(60_000);
+    engine.setAutoIdleForTest(0);
+    await until(() => (engine.autoSeedRebuildRunningForTest() ? true : undefined), 10_000, "the rebuild to start");
+    const started = Date.now();
+    await engine.verify();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(engine.autoSeedRebuildRunningForTest()).toBe(false);
+    const dir = join(serverData, "projects", engine.projectId);
+    expect(readdirSync(dir).filter((n) => n.startsWith("project.fdb.rebuild-"))).toEqual([]);
+    expect(JSON.parse(await engine.status()).incarnation).toBe(incarnation);
+    engine.pauseAutoSeedRebuildForTest(0);
+    await swapped(engine, incarnation);
   });
 
   test("automatic work waits for a quiet engine", async () => {

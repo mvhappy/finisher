@@ -304,7 +304,10 @@ pub(crate) fn plan_create_with(
     let parent = writable(txn, &r.from)?.id;
     // The child joins the parent's subtree: read-only with it (`crate::scope`).
     ctx.refuse_scoped(&parent)?;
-    // Only read (its head never moves), but a partial head has no state to fork from.
+    // Only read (its head never moves, the `branch` record goes on the child's log), but a
+    // fork source: not one resting on a differing seed (#578), nor a partial head, which has
+    // no state to fork from.
+    ctx.refuse_catching_up(&parent)?;
     ctx.refuse_partial(&parent)?;
     let head = ctx.head(&parent)?;
     let head_rev = head.rev;

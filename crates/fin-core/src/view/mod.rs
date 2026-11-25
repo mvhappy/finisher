@@ -351,7 +351,7 @@ pub fn unmeasured(
         };
         let why = faces.iter().find_map(|f| {
             let file = files.get(&f.sha256);
-            match file.and_then(|v| v["state"]["state"].as_str()) {
+            match file.and_then(|v| v["cache"]["kind"].as_str()) {
                 Some("cached") => None,
                 Some("queued" | "fetching") => Some("font fetching"),
                 Some("failed") if file.is_some_and(|v| !v["entry"].is_null()) => {

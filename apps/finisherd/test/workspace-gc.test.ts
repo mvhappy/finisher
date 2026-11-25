@@ -44,7 +44,10 @@ const write = (rel: string, bytes: string | Buffer = rel, ageMs = 0) => {
   const p = join(dir, rel);
   mkdirSync(join(p, ".."), { recursive: true });
   writeFileSync(p, bytes);
-  if (ageMs > 0) utimesSync(p, (now - ageMs) / 1000, (now - ageMs) / 1000);
+  // At least a second old against the test's `now`, whatever the wall clock did meanwhile (a
+  // loaded host can take longer than `now`'s lead to get here: #731 review).
+  const at = (now - Math.max(ageMs, 1000)) / 1000;
+  utimesSync(p, at, at);
   return p;
 };
 /** A placement row for `rel` (its file written), placed `ageMs` ago. */
@@ -132,7 +135,7 @@ describe("what gc lists", () => {
     write(`${STAGING_DIR}/fresh`, "s", 60_000);
     write("media/linked.mov", "m", 30 * DAY);
     const l = await dry();
-    expect(l.deleted).toEqual([
+    expect(l.deletedFiles).toEqual([
       ".finisher/tmp/place/0123abcd",
       "assets/a-1111111111111111.png",
       `assets/e-${E5}.png`,
@@ -141,25 +144,25 @@ describe("what gc lists", () => {
       "workspace/shared/look/old.png",
       "workspace/shared/qa/old.json",
     ]);
-    expect(l).toMatchObject({ dryRun: true, skipped: [], list: { count: 7, paths: l.deleted } });
+    expect(l).toMatchObject({ dryRun: true, skipped: [], list: { count: 7, paths: l.deletedFiles } });
     expect(l.list.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(l.bytes).toBe(l.list.bytes);
     // `olderMs` raises every rule's age; one under a rule's never lowers it.
-    expect((await dry({ olderMs: 9 * DAY })).deleted).toEqual([]);
-    expect((await dry({ olderMs: 1 })).deleted).toEqual(l.deleted);
-    expect((await dry({ olderMs: 7.5 * DAY })).deleted).toEqual(["workspace/shared/look/old.png", "workspace/shared/qa/old.json"]);
+    expect((await dry({ olderMs: 9 * DAY })).deletedFiles).toEqual([]);
+    expect((await dry({ olderMs: 1 })).deletedFiles).toEqual(l.deletedFiles);
+    expect((await dry({ olderMs: 7.5 * DAY })).deletedFiles).toEqual(["workspace/shared/look/old.png", "workspace/shared/qa/old.json"]);
     // `session`: that ended session's files and its own placements only.
     placed("assets/g-7777777777777777.png", { ageMs: 2 * DAY, session: "S1" });
-    expect((await dry({ session: "S1" })).deleted).toEqual(["assets/g-7777777777777777.png", "workspace/S1/draft.png", "workspace/S1/sub/b.txt"]);
-    expect((await dry({ session: "S2" })).deleted).toEqual([]);
+    expect((await dry({ session: "S1" })).deletedFiles).toEqual(["assets/g-7777777777777777.png", "workspace/S1/draft.png", "workspace/S1/sub/b.txt"]);
+    expect((await dry({ session: "S2" })).deletedFiles).toEqual([]);
     expect((await fail(workspaceGc(deps, LOCAL, { projectId: P, session: "../assets", dryRun: true }))).details).toMatchObject({ field: "session" });
   });
 
   test("gc_candidates_rules: a placement that a commit named once is never listed, even once no head uses it", async () => {
     placed("assets/old-1111111111111111.png", { ageMs: 40 * DAY });
-    expect((await dry()).deleted).toEqual(["assets/old-1111111111111111.png"]);
+    expect((await dry()).deletedFiles).toEqual(["assets/old-1111111111111111.png"]);
     committed.add("assets/old-1111111111111111.png");
-    expect((await dry({ olderMs: 1 })).deleted).toEqual([]);
+    expect((await dry({ olderMs: 1 })).deletedFiles).toEqual([]);
   });
 
   test("gc_never_touches_referenced_or_live", async () => {
@@ -176,7 +179,7 @@ describe("what gc lists", () => {
     sessions.set("S9", { id: "S9", projectId: "01OTHER0000000000000000000", status: "ended" } as Session);
     write("workspace/S9/f.png", "9", 30 * DAY);
     write("workspace/nobody/f.png", "n", 30 * DAY);
-    expect((await dry({ olderMs: 1 })).deleted).toEqual([]);
+    expect((await dry({ olderMs: 1 })).deletedFiles).toEqual([]);
   });
 
   test("gc_dry_run_lists: nothing is deleted; the hash alone shows the kept list again", async () => {
@@ -187,7 +190,7 @@ describe("what gc lists", () => {
     write("workspace/S1/b.png", "b");
     // The kept list, not a new listing.
     expect(await dry({ list: { hash: l.list.hash } })).toEqual(l);
-    expect((await dry()).deleted).toEqual(["workspace/S1/a.png", "workspace/S1/b.png"]);
+    expect((await dry()).deletedFiles).toEqual(["workspace/S1/a.png", "workspace/S1/b.png"]);
     now += LIST_TTL_MS + 1;
     expect((await fail(workspaceGc(deps, LOCAL, { projectId: P, dryRun: true, list: { hash: l.list.hash } }))).details).toMatchObject({ reason: "listExpired" });
   });
@@ -205,10 +208,10 @@ describe("what gc deletes", () => {
     const r = await gc({ list: l.list });
     expect(r).toEqual<WorkspaceGcSuccess>({
       list: l.list,
-      deleted: ["assets/p-1111111111111111.png", "workspace/S1/a.png"],
+      deletedFiles: ["assets/p-1111111111111111.png", "workspace/S1/a.png"],
       skipped: [{ path: "workspace/S1/b.png", reason: "changed" }],
       bytes: "assets/p-1111111111111111.png".length + 1,
-      folders: 0,
+      foldersTotal: 0,
     });
     expect(existsSync(join(dir, "workspace/S1/new.png"))).toBe(true);
     expect(readFileSync(join(dir, "workspace/S1/b.png"), "utf8")).toBe("b changed");
@@ -216,8 +219,42 @@ describe("what gc deletes", () => {
     expect(store.placements.get(P, "assets/p-1111111111111111.png")).toBeUndefined();
     expect((await fail(workspaceGc(deps, LOCAL, { projectId: P, list: l.list }))).details).toMatchObject({ reason: "listExpired" });
     // gc_audited: one row of counts, no path.
-    expect(audits).toEqual([{ projectId: P, count: 2, bytes: r.bytes, skipped: 1, folders: r.folders }]);
+    expect(audits).toEqual([{ projectId: P, count: 2, bytes: r.bytes, skipped: 1, folders: r.foldersTotal }]);
   });
+
+  // 7G Task 17 (#689): on Windows a file another process holds open without delete sharing
+  // cannot go: it is skipped `busy`, kept, and the next gc after the close deletes it. Node opens
+  // every file with delete sharing, so PowerShell holds it.
+  test.runIf(process.platform === "win32")("gc_busy_file_skipped_then_deleted_after_close", async () => {
+    session("S1", "ended");
+    const held = write("workspace/S1/held.png", "h");
+    write("workspace/S1/free.png", "f");
+    const ready = join(work, `held-${basename(dir)}`);
+    const q = (p: string) => `'${p.replaceAll("'", "''")}'`;
+    const ps = `$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open(${q(held)}, 'Open', 'Read', 'None'); Set-Content -LiteralPath ${q(ready)} x; Start-Sleep 30`;
+    const { spawn } = await import("node:child_process");
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore", windowsHide: true });
+    let spawnError: Error | undefined;
+    const exited = new Promise((r) => {
+      child.once("exit", r);
+      child.once("error", (e) => r((spawnError = e)));
+    });
+    try {
+      for (let i = 0; i < 300 && !existsSync(ready) && spawnError === undefined; i++) await new Promise((r) => setTimeout(r, 50));
+      expect(spawnError).toBeUndefined();
+      expect(existsSync(ready)).toBe(true);
+      const { done } = await listThenDelete();
+      expect(done.deletedFiles).toEqual(["workspace/S1/free.png"]);
+      expect(done.skipped).toEqual([{ path: "workspace/S1/held.png", reason: "busy" }]);
+      expect(existsSync(held)).toBe(true);
+    } finally {
+      child.kill();
+      await exited;
+    }
+    const again = await listThenDelete();
+    expect(again.done.deletedFiles).toEqual(["workspace/S1/held.png"]);
+    expect(existsSync(held)).toBe(false);
+  }, 60_000);
 
   test("the list sent must be the one the server made; a deletion needs one", async () => {
     session("S1", "ended");
@@ -240,14 +277,14 @@ describe("what gc deletes", () => {
     const l = await dry();
     session("S1", "idle");
     const r = await gc({ list: l.list });
-    expect(r).toMatchObject({ deleted: [], skipped: [{ path: "workspace/S1/a.png", reason: "resumed" }], bytes: 0 });
+    expect(r).toMatchObject({ deletedFiles: [], skipped: [{ path: "workspace/S1/a.png", reason: "resumed" }], bytes: 0 });
     expect(existsSync(join(dir, "workspace/S1/a.png"))).toBe(true);
   });
 
   test("gc_concurrent_commit_wins: a commit naming a listed placement lands while gc waits for the lock", async () => {
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
     const l = await dry();
-    expect(l.deleted).toEqual(["assets/p-1111111111111111.png"]);
+    expect(l.deletedFiles).toEqual(["assets/p-1111111111111111.png"]);
     // A commit naming it holds the lock (the commit handler's `placingCommit`) until released.
     const release = Effect.runSync(Deferred.make<void>());
     const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock: store.placements.lock };
@@ -261,7 +298,7 @@ describe("what gc deletes", () => {
     Effect.runSync(Deferred.succeed(release, undefined));
     expect(await Effect.runPromise(Fiber.join(commit))).toBe("landed");
     const r = await deleting;
-    expect(r).toMatchObject({ deleted: [], skipped: [{ path: "assets/p-1111111111111111.png", reason: "committed" }] });
+    expect(r).toMatchObject({ deletedFiles: [], skipped: [{ path: "assets/p-1111111111111111.png", reason: "committed" }] });
     expect(existsSync(join(dir, "assets/p-1111111111111111.png"))).toBe(true);
   });
 
@@ -282,7 +319,7 @@ describe("what gc deletes", () => {
     renameSync(join(dir, "workspace/S1"), join(outside, "S1"));
     linkOrSkip(join(outside, "S1"), join(dir, "workspace/S1"), true);
     const r = await gc({ list: l.list });
-    expect(r).toMatchObject({ deleted: [], bytes: 0 });
+    expect(r).toMatchObject({ deletedFiles: [], bytes: 0 });
     expect(r.skipped).toEqual([
       { path: "workspace/S1/a.png", reason: "changed" },
       { path: "workspace/S1/sub/b.png", reason: "changed" },
@@ -383,7 +420,7 @@ describe("the staging queue lets go (#668 re-review)", () => {
 describe("review fixes", () => {
   test("a_commit_after_gc_deleted_its_placement_is_refused (review 1: gc first, then the commit)", async () => {
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
-    expect((await listThenDelete()).done.deleted).toEqual(["assets/p-1111111111111111.png"]);
+    expect((await listThenDelete()).done.deletedFiles).toEqual(["assets/p-1111111111111111.png"]);
     let ran = false;
     const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock: store.placements.lock };
     const tx = { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "assets/p-1111111111111111.png" } }] };
@@ -396,12 +433,12 @@ describe("review fixes", () => {
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
     write(`assets/e-${E5}.png`, "e5", 2 * DAY);
     const l = await dry();
-    expect(l.deleted).toEqual([`assets/e-${E5}.png`, "assets/p-1111111111111111.png"]);
+    expect(l.deletedFiles).toEqual([`assets/e-${E5}.png`, "assets/p-1111111111111111.png"]);
     // The same bytes placed again (its `at` moves), and a row written for the row-less copy.
     store.placements.record({ projectId: P, path: "assets/p-1111111111111111.png", blake3: blake3Hex(Buffer.from("assets/p-1111111111111111.png")), at: now });
     store.placements.record({ projectId: P, path: `assets/e-${E5}.png`, blake3: blake3Hex(Buffer.from("e5")), at: now });
     const r = await gc({ list: l.list });
-    expect(r.deleted).toEqual([]);
+    expect(r.deletedFiles).toEqual([]);
     expect(r.skipped).toEqual([
       { path: `assets/e-${E5}.png`, reason: "changed" },
       { path: "assets/p-1111111111111111.png", reason: "changed" },
@@ -416,7 +453,7 @@ describe("review fixes", () => {
     committed.add("workspace/S1/named.png");
     committed.add("workspace/shared/look/named.png");
     const l = await dry();
-    expect(l.deleted).toEqual(["workspace/S1/later.png"]);
+    expect(l.deletedFiles).toEqual(["workspace/S1/later.png"]);
     // Named by a commit after the listing: kept.
     committed.add("workspace/S1/later.png");
     expect((await gc({ list: l.list })).skipped).toEqual([{ path: "workspace/S1/later.png", reason: "committed" }]);
@@ -434,7 +471,7 @@ describe("review fixes", () => {
     write("workspace/S1/z.png", "z");
     placed("assets/z-1111111111111111.png", { ageMs: 2 * DAY });
     const l = await dry();
-    expect(l.deleted).toEqual(["assets/z-1111111111111111.png", "workspace/S1/z.png"]);
+    expect(l.deletedFiles).toEqual(["assets/z-1111111111111111.png", "workspace/S1/z.png"]);
     expect(l.more).toBeUndefined();
   });
 
@@ -444,13 +481,13 @@ describe("review fixes", () => {
     const l = await dry();
     // Another project's dry runs do not evict this one's.
     for (let i = 0; i < 100; i++) {
-      deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: `sha256:${i}`, count: 0, bytes: 0, paths: [] }, entries: [], more: false, at: now });
+      deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: `sha256:${i}`, count: 0, bytes: 0, paths: [] }, entries: [], more: false, empty: [], at: now });
     }
     // A read 30 minutes on refreshes it: 30 more minutes later it is still kept.
     now += 30 * 60_000;
     expect((await dry({ list: { hash: l.list.hash } })).list).toEqual(l.list);
     now += 30 * 60_000;
-    expect((await gc({ list: l.list })).deleted).toEqual(["workspace/S1/a.png"]);
+    expect((await gc({ list: l.list })).deletedFiles).toEqual(["workspace/S1/a.png"]);
   });
 });
 
@@ -504,7 +541,7 @@ describe("re-review fixes", () => {
     for (let i = 0; i < 10; i++) write(`assets/seq/frame-${i}.png`, "f", 30 * DAY);
     placed("assets/z-1111111111111111.png", { ageMs: 2 * DAY });
     const l = await dry();
-    expect(l.deleted).toEqual(["assets/z-1111111111111111.png"]);
+    expect(l.deletedFiles).toEqual(["assets/z-1111111111111111.png"]);
     expect(l.more).toBeUndefined();
   });
 
@@ -514,7 +551,7 @@ describe("re-review fixes", () => {
     session("S2", "ended");
     for (const s of ["S1", "S2"]) for (let i = 0; i < 2; i++) write(`workspace/${s}/f${i}.png`, `${s}${i}`);
     const l = await dry();
-    expect(l.deleted.length).toBeLessThanOrEqual(3);
+    expect(l.deletedFiles.length).toBeLessThanOrEqual(3);
     expect(l.more).toBe(true);
   });
 
@@ -524,7 +561,7 @@ describe("re-review fixes", () => {
     await dry();
     expect(deps.lists.size()).toBe(1);
     now += LIST_TTL_MS + 1;
-    deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: "sha256:1", count: 0, bytes: 0, paths: [] }, entries: [], more: false, at: now });
+    deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: "sha256:1", count: 0, bytes: 0, paths: [] }, entries: [], more: false, empty: [], at: now });
     expect([deps.lists.size(), deps.lists.size(P)]).toEqual([1, 0]);
   });
 
@@ -597,7 +634,7 @@ test("gc_dry_run_lists works for an agent session too (the card's list comes fro
   session("S1", "running");
   session("S2", "ended");
   write("workspace/S2/a.png", "a");
-  expect((await dry({}, agent("S1"))).deleted).toEqual(["workspace/S2/a.png"]);
+  expect((await dry({}, agent("S1"))).deletedFiles).toEqual(["workspace/S2/a.png"]);
   expect(GC_AGES.placement).toBe(DAY);
 });
 
@@ -773,9 +810,9 @@ describe("emptied folders (#668)", () => {
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
     write(`${STAGING_DIR}/leftover`, "s", 2 * 3_600_000);
     const { listed, done } = await listThenDelete();
-    expect(listed.folders).toBe(0);
-    expect(done.deleted).toHaveLength(8);
-    expect(done.folders).toBe(4);
+    expect(listed.foldersTotal).toBe(0);
+    expect(done.deletedFiles).toHaveLength(8);
+    expect(done.foldersTotal).toBe(4);
     for (const gone of ["workspace/S1/a", "workspace/shared/look/old"]) expect(existsSync(join(dir, gone)), gone).toBe(false);
     for (const kept of ["workspace/S1", "workspace/S1/keep", "workspace/S1/was-empty", "workspace/shared/look", "workspace/shared/look/new", "workspace/shared/qa", "workspace/shared", "workspace", "assets", STAGING_DIR]) {
       expect(existsSync(join(dir, kept)), kept).toBe(true);
@@ -791,8 +828,8 @@ describe("emptied folders (#668)", () => {
     let asked = 0;
     deps = { ...deps, session: (id) => ({ ...sessions.get(id)!, status: asked++ === 0 ? "ended" : "running" }) as Session };
     const done = await gc({ list: l.list });
-    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
-    expect(done.folders).toBe(0);
+    expect(done.deletedFiles).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.foldersTotal).toBe(0);
     expect(existsSync(join(dir, "workspace/S1/a/b"))).toBe(true);
   });
 
@@ -802,8 +839,8 @@ describe("emptied folders (#668)", () => {
     const l = await dry();
     write("workspace/S1/a/b/new.png", "n");
     const done = await gc({ list: l.list });
-    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
-    expect(done.folders).toBe(0);
+    expect(done.deletedFiles).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.foldersTotal).toBe(0);
     expect(existsSync(join(dir, "workspace/S1/a/b/new.png"))).toBe(true);
   });
 });

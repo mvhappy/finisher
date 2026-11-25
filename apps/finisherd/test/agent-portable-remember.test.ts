@@ -11,15 +11,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Approval, ListedRule, Rule, Session } from "@finisher/contracts";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { subjectOf } from "../src/agent/approvals.ts";
+import { AgentApprovals, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
-import { useProbeClock } from "../src/agent/path-probe.ts";
+import { PROBE_WAIT_MS, useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
-import { remember, removeRemembered } from "../src/agent/remember.ts";
+import { portableNowOf, remember, rememberAnswer, removeRemembered } from "../src/agent/remember.ts";
 import { encodeRemembered } from "../src/agent/rules-file.ts";
 import type { Role } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
@@ -31,7 +31,7 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { PROJECT_STATE } from "../src/project-state.ts";
 import { cardPath } from "./support/card-path.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
-import { manualProbeClock } from "./support/probe-clock.ts";
+import { flush, manualProbeClock } from "./support/probe-clock.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 
 const ALL = ["session", "projectLocal", "project"];
@@ -112,7 +112,7 @@ async function card(req: ProviderRequest, s = S1) {
   return { x, approval, scopes: (subject as { rememberScopes: readonly string[] }).rememberScopes };
 }
 const deps = () => ({ ruleStore, sessions: { get: (id: string) => sessions.get(id) }, dirOf, audit: { append: () => undefined } as never, clock: manualClock(1_794_571_200_000 + ++n) });
-const rememberAt = (a: Approval, scope: "session" | "projectLocal" | "project" = "project", decision: "allow" | "deny" = "allow") => remember(deps(), a, decision, scope, PEOPLE);
+const rememberAt = (a: Approval, scope: "session" | "projectLocal" | "project" = "project", decision: "allow" | "deny" = "allow") => rememberAnswer(deps(), a, decision, scope, PEOPLE);
 
 const handlers = () =>
   rulesHandlers({
@@ -135,7 +135,7 @@ describe("a portable remember", () => {
     const { x, approval, scopes } = await card(read(a));
     expect(x).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${real("P1", "docs", "a.md")})`, portable: PORTABLE_A });
     expect(scopes).toEqual(ALL);
-    const r = rememberAt(approval);
+    const r = await rememberAt(approval);
     expect(r.rule).toMatchObject({ command: PORTABLE_A, layer: "project", source: REMEMBERED_FILE, applies: true });
     expect(r.notice).toBeUndefined();
     expect(fileJson()).toEqual({ version: 1, rules: [], portable: [{ id: r.rule.id, effect: "allow", command: PORTABLE_A }] });
@@ -149,7 +149,7 @@ describe("a portable remember", () => {
     trustP1();
     ruleStore.trust("P2", NO_FILE, "console:owner", 1);
     const p1 = dirs.get("P1")!;
-    rememberAt((await card(read(join(p1, "docs", "a.md")))).approval);
+    await rememberAt((await card(read(join(p1, "docs", "a.md")))).approval);
     expect(await explain(read(join(p1, "docs", "b.md")))).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${real("P1", "docs", "b.md")})`, portable: "tool:Read(${project}/docs/b.md)" });
     expect(await explain(read(join(dirs.get("P2")!, "docs", "a.md")), S2)).toMatchObject({ ...HARNESS_ASK, portable: PORTABLE_A });
     // The same file through a link from the session's workspace is the same real path: lifted, as an absolute remembered allow is.
@@ -165,7 +165,7 @@ describe("a portable remember", () => {
 
   test("without a trust row it is written and lifts nothing (notice); a hand-written portable allow lifts nothing at all", async () => {
     const a = join(dirs.get("P1")!, "docs", "a.md");
-    const r = rememberAt((await card(read(a))).approval);
+    const r = await rememberAt((await card(read(a))).approval);
     expect(r.rule.applies).toBe(false);
     expect(r.notice).toContain("does not apply until");
     expect(await explain(read(a))).toMatchObject(HARNESS_ASK);
@@ -182,9 +182,9 @@ describe("a portable remember", () => {
     const { approval } = await card(read(a));
     unlinkSync(a);
     symlinkOrSkip(join(dir, "outside", "o.md"), a, false);
-    expect(() => rememberAt(approval)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason: "portableChanged", scope: "project" }) }));
+    await expect(rememberAt(approval)).rejects.toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason: "portableChanged", scope: "project" }) }));
     expect(existsSync(remembered())).toBe(false);
-    expect(rememberAt(approval, "projectLocal").rule).toMatchObject({ layer: "local", command: `tool:Read(${real("P1", "docs", "a.md")})` });
+    expect((await rememberAt(approval, "projectLocal")).rule).toMatchObject({ layer: "local", command: `tool:Read(${real("P1", "docs", "a.md")})` });
   });
 
   test("a path rule's ask is lifted by a portable remembered allow; a deny never is", async () => {
@@ -194,7 +194,7 @@ describe("a portable remember", () => {
     const req: ProviderRequest = { tool: "Read", input: { file_path: join(p1, "docs", "a.md") } };
     const { x, approval } = await card(req);
     expect(x).toMatchObject({ decision: "ask", reason: "rule", rule: "docs", portable: PORTABLE_A });
-    rememberAt(approval);
+    await rememberAt(approval);
     expect(await explain(req)).toMatchObject({ decision: "allow", reason: "sandbox" });
     expect(await explain({ tool: "Read", input: { file_path: join(p1, "docs", "b.md") } })).toMatchObject({ decision: "ask", rule: "docs" });
     settingsRules([{ id: "docs", effect: "deny", command: `tool:Read(${cardPath(join(p1, "docs"))}/*)` }]);
@@ -207,15 +207,15 @@ describe("a portable remember", () => {
     const [q1, q2] = [join(p1, "docs", "q1.txt"), join(p1, "docs", "q2.txt")];
     const first = await card(patch(q1));
     expect(first.x).toMatchObject({ ...HARNESS_ASK, portable: "tool:apply_patch(${project}/docs/q1.txt)" });
-    rememberAt(first.approval);
+    await rememberAt(first.approval);
     expect(await explain(patch(q1))).toMatchObject({ decision: "allow", reason: "remembered" });
     const both = await card(patch(q1, q2));
     expect(both.x).toMatchObject({ ...HARNESS_ASK, command: `tool:apply_patch(${real("P1", "docs", "q2.txt")})`, portable: "tool:apply_patch(${project}/docs/q2.txt)" });
-    rememberAt(both.approval);
+    await rememberAt(both.approval);
     expect(await explain(patch(q2, q1))).toMatchObject({ decision: "allow", reason: "remembered" });
   });
 
-  test("a search carries no portable name and is never lifted; a workspace file has none and offers session only", async () => {
+  test("a search carries no portable name and is never lifted; a workspace file has its ${workspace} name and offers session and project (P4)", async () => {
     trustP1();
     const p1 = dirs.get("P1")!;
     const grep = await card(cli("Grep", { pattern: "x", path: join(p1, "docs") }));
@@ -223,14 +223,14 @@ describe("a portable remember", () => {
     expect(grep.x.portable).toBeUndefined();
     writeFileSync(join(p1, "workspace", "S1", "w.txt"), "w");
     const ws = await card(read(join(p1, "workspace", "S1", "w.txt")));
-    expect(ws.x.portable).toBeUndefined();
-    expect(ws.scopes).toEqual(["session"]);
+    expect(ws.x.portable).toBe("tool:Read(${workspace}/w.txt)");
+    expect(ws.scopes).toEqual(["session", "project"]);
   });
 
   test("removing it takes it out of the portable list and forgets its record: the next call asks", async () => {
     trustP1();
     const a = join(dirs.get("P1")!, "docs", "a.md");
-    const r = rememberAt((await card(read(a))).approval);
+    const r = await rememberAt((await card(read(a))).approval);
     expect(removeRemembered(deps(), "P1", r.rule.id)).toEqual({ removed: true });
     expect(fileJson()).toEqual({ version: 1, rules: [], portable: [] });
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
@@ -241,7 +241,7 @@ describe("a portable remember", () => {
     trustP1();
     writeRemembered({ version: 1, rules: [], portable: [{ id: "keep", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }] });
     const before = readFileSync(remembered());
-    const r = rememberAt((await card(read(join(dirs.get("P1")!, "docs", "a.md")))).approval);
+    const r = await rememberAt((await card(read(join(dirs.get("P1")!, "docs", "a.md")))).approval);
     r.undo();
     expect(readFileSync(remembered())).toEqual(before);
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
@@ -268,7 +268,7 @@ describe("a remembered portable deny", () => {
   test("a remember of deny at project writes a portable deny (no record) that applies", async () => {
     trustP1();
     const secret = join(dirs.get("P1")!, "docs", "secret.md");
-    const r = rememberAt((await card(read(secret))).approval, "project", "deny");
+    const r = await rememberAt((await card(read(secret))).approval, "project", "deny");
     expect(fileJson().portable).toEqual([{ id: r.rule.id, effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }]);
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
     expect(await explain(read(secret))).toMatchObject({ decision: "deny", rule: r.rule.id });
@@ -313,7 +313,7 @@ describe("review of d866b2132", () => {
     unlinkSync(a);
     symlinkOrSkip(join(dir, "outside", "o.md"), a, false);
     try {
-      rememberAt(approval);
+      await rememberAt(approval);
       expect.unreachable();
     } catch (e) {
       const err = e as { details: { reason: string }; fix: string };
@@ -361,9 +361,9 @@ describe("review of d866b2132", () => {
     expect(x).toMatchObject({ ...HARNESS_ASK, portable: PORTABLE_A });
     expect(scopes).toEqual(["project"]);
     for (const scope of ["session", "projectLocal"] as const) {
-      expect(() => rememberAt(approval, scope), scope).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "remember", reason: "portableOnly", scope }) }));
+      await expect(rememberAt(approval, scope), scope).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "remember", reason: "portableOnly", scope }) }));
     }
-    expect(rememberAt(approval).rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
+    expect((await rememberAt(approval)).rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
     expect(await explain(read(a), S3)).toMatchObject({ decision: "allow", reason: "remembered" });
   });
 
@@ -371,8 +371,8 @@ describe("review of d866b2132", () => {
     trustP1();
     const portable = [{ id: "pt1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }];
     writeRemembered({ version: 1, rules: [], portable });
-    const first = rememberAt((await card(cli("WebSearch", { query: "q1" }))).approval);
-    const second = rememberAt((await card(cli("WebSearch", { query: "q2" }))).approval);
+    const first = await rememberAt((await card(cli("WebSearch", { query: "q1" }))).approval);
+    const second = await rememberAt((await card(cli("WebSearch", { query: "q2" }))).approval);
     first.undo();
     expect(fileJson()).toEqual({ version: 1, rules: [{ id: second.rule.id, effect: "allow", command: "tool:WebSearch(q2)" }], portable });
   });
@@ -390,7 +390,7 @@ describe("malformed portable entries", () => {
         { id: "ask", effect: "ask", command: "tool:Read(${project}/docs/a.md)" },
         { id: "where", effect: "deny", command: "tool:Read(${project}/docs/a.md)", where: { mode: "plan" } },
         { id: "abs", effect: "deny", command: "tool:Read(/etc/passwd)" },
-        { id: "ws", effect: "deny", command: "tool:Read(${workspace}/a.md)" },
+        { id: "ws", effect: "deny", command: "tool:Read(${other}/a.md)" },
         { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" },
         { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/b.md)" },
         "nope",
@@ -423,7 +423,7 @@ describe("malformed portable entries", () => {
     writeRemembered({ version: 1, rules: [], portable: "nope" });
     const before = readFileSync(remembered());
     const { approval } = await card(read(join(dirs.get("P1")!, "docs", "a.md")));
-    expect(() => rememberAt(approval)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+    await expect(rememberAt(approval)).rejects.toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
     expect(readFileSync(remembered())).toEqual(before);
   });
 });
@@ -436,7 +436,7 @@ describe("a #678 server's writes keep the portable list (the v1 reader and write
   test("remember (a rules entry), its undo and remove keep every top-level key", async () => {
     trustP1();
     writeRemembered({ version: 1, rules: [relative("r0")], portable, future });
-    const r = rememberAt((await card(cli("WebSearch", { query: "q" }))).approval);
+    const r = await rememberAt((await card(cli("WebSearch", { query: "q" }))).approval);
     expect(fileJson()).toMatchObject({ version: 1, portable, future });
     expect((fileJson().rules as Rule[]).map((x) => x.id).sort()).toEqual(["r0", r.rule.id].sort());
     r.undo();
@@ -480,7 +480,7 @@ describe("one entry per line (#687 Q9)", () => {
   test("a remember rewrites a two-space file in the line layout, every key kept", async () => {
     trustP1();
     writeRemembered({ version: 1, rules: [relative("r0")], future: { k: 1 } });
-    const r = rememberAt(await search());
+    const r = await rememberAt(await search());
     const bytes = readFileSync(remembered());
     expect(bytes.equals(encodeRemembered({ version: 1, rules: [relative("r0"), { id: r.rule.id, effect: "allow", command: r.rule.command }], future: { k: 1 } }))).toBe(true);
     // Removing an entry writes the layout too.
@@ -492,10 +492,10 @@ describe("one entry per line (#687 Q9)", () => {
     trustP1();
     writeRemembered({ version: 1, rules: [relative("r0")] });
     const before = readFileSync(remembered());
-    const r = rememberAt(await search());
+    const r = await rememberAt(await search());
     r.undo();
     expect(readFileSync(remembered())).toEqual(before);
-    const r2 = rememberAt(await search());
+    const r2 = await rememberAt(await search());
     writeRemembered({ ...fileJson(), more: 1 });
     r2.undo();
     expect(readFileSync(remembered()).equals(encodeRemembered({ version: 1, rules: [relative("r0")], portable: [], more: 1 }))).toBe(true);
@@ -513,24 +513,279 @@ describe("one entry per line (#687 Q9)", () => {
     expect(readFileSync(remembered()).length).toBe(RULES_FILE_MAX - 10);
     const before = readFileSync(remembered());
     const oneMore = await search();
-    expect(() => rememberAt(oneMore)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "fileFull" }) }));
+    await expect(rememberAt(oneMore)).rejects.toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "fileFull" }) }));
     expect(readFileSync(remembered())).toEqual(before);
   });
 
   test("a conflicted file is skipped whole and keeps this server's records; a remember is refused; rm forgets the record", async () => {
     trustP1();
-    const r = rememberAt(await search());
+    const r = await rememberAt(await search());
     writeFileSync(remembered(), CONFLICTED);
     expect(list().rememberedSkipped).toEqual([{ reason: "conflicted" }]);
     expect(await explain(cli("WebSearch", { query: "q" }))).toMatchObject({ decision: "ask" });
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBe("remembered");
     const oneMore = await search();
-    expect(() => rememberAt(oneMore)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason: "conflicted" }), fix: expect.stringContaining("resolve the merge keeping both sides' lines") }));
+    await expect(rememberAt(oneMore)).rejects.toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason: "conflicted" }), fix: expect.stringContaining("resolve the merge keeping both sides' lines") }));
     expect(readFileSync(remembered(), "utf8")).toBe(CONFLICTED);
     expect(removeRemembered(deps(), "P1", r.rule.id)).toEqual({ removed: false, forgotten: true });
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
     expect(readFileSync(remembered(), "utf8")).toBe(CONFLICTED);
   });
+});
+
+describe("P1 residuals (#717)", () => {
+  const isDir = (p: string, d: string) => p.replace(/[\\/]+$/, "") === d;
+  const asksFor = (asked: readonly string[], ...tail: string[]) => asked.some((p) => p.replace(/\\/g, "/").replace(/\/+$/, "").endsWith(`/${tail.join("/")}`));
+
+  test("a decision asks the project folder and every rule folder at once: one wait on a cold cache, decisions unchanged", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    writeRemembered({ version: 1, rules: [], portable: [{ id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" }] });
+    settingsRules([{ id: "o1", effect: "deny", command: `tool:Read(${cardPath(join(dir, "outside"))}/*)` }]);
+    const base = hostEnv();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const asked: string[] = [];
+    const env: PathEnv = { ...base, realpathAsync: (p: string) => (asked.push(p), isDir(p, p1) ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
+    const decision = explain(read(join(p1, "docs", "a.md")), S1, env);
+    // The portable deny's folder (under the project folder as given) is asked while the project folder has not answered.
+    for (let i = 0; i < 200 && !asksFor(asked, "docs", "secret.md"); i++) await flush();
+    expect(asked.some((p) => isDir(p, p1))).toBe(true);
+    expect(asksFor(asked, "docs", "secret.md")).toBe(true);
+    expect(asksFor(asked, "outside")).toBe(true);
+    release();
+    const x = await decision;
+    expect(x).toMatchObject(HARNESS_ASK);
+    expect(x.late).toBeUndefined();
+    expect(await explain(read(join(p1, "docs", "secret.md")), S1, env)).toMatchObject({ decision: "deny", rule: "d1" });
+    expect(await explain(read(join(dir, "outside", "o.md")), S1, env)).toMatchObject({ decision: "deny", rule: "o1" });
+  });
+
+  test.runIf(NOT_WIN)("a file whose name holds a `:` gets no portable name: its card offers session and projectLocal, as a host path does", async () => {
+    trustP1();
+    const f = join(dirs.get("P1")!, "docs", "a:b.md");
+    writeFileSync(f, "x");
+    const { x, scopes } = await card(read(f));
+    expect(x).toMatchObject({ ...HARNESS_ASK, command: `tool:Read(${real("P1", "docs", "a:b.md")})` });
+    expect(x.portable).toBeUndefined();
+    expect(scopes).toEqual(["session", "projectLocal"]);
+  });
+
+  test("a portable entry holding a `:` is skipped as refusedSegment (#751); the file's other entries still apply", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    writeRemembered({ version: 1, rules: [], portable: [
+      { id: "stream", effect: "deny", command: "tool:Read(${project}/docs/a.md:zone)" },
+      { id: "drive", effect: "deny", command: "tool:Read(${project}/C:)" },
+      { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" },
+    ] });
+    expect(list().rememberedSkipped).toEqual([
+      { id: "stream", reason: "refusedSegment", effect: "deny", command: "tool:Read(${project}/docs/a.md:zone)" },
+      { id: "drive", reason: "refusedSegment", effect: "deny", command: "tool:Read(${project}/C:)" },
+    ]);
+    expect(await explain(read(join(p1, "docs", "secret.md")))).toMatchObject({ decision: "deny", rule: "d1" });
+    expect(await explain(read(join(p1, "docs", "a.md")))).toMatchObject(HARNESS_ASK);
+  });
+
+  test("answer time resolves off the event loop: a project folder that never answers refuses project, writes nothing, and the loop runs meanwhile", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    const { approval } = await card(read(join(p1, "docs", "a.md")));
+    const base = hostEnv();
+    let walkedOnLoop = 0;
+    const env: PathEnv = {
+      ...base,
+      realpath: (p: string) => (isDir(p, p1) && walkedOnLoop++, base.realpath(p)),
+      realpathAsync: (p: string) => (isDir(p, p1) ? new Promise<string>(() => {}) : Promise.resolve(base.realpath(p))),
+    };
+    let fired = false;
+    setTimeout(() => (fired = true), 0);
+    const answer = rememberAnswer({ ...deps(), platform: env }, approval, "allow", "project", PEOPLE);
+    await expect(answer).rejects.toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason: "portableChanged" }) }));
+    expect(fired).toBe(true);
+    expect(walkedOnLoop).toBe(0);
+    expect(existsSync(remembered())).toBe(false);
+    // The same card with a folder that answers is remembered.
+    expect((await rememberAt(approval)).rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
+  });
+
+  test("a target whose probe does not answer within its wait refuses project too, writing nothing", async () => {
+    trustP1();
+    const probe = manualProbeClock();
+    const restore = useProbeClock(probe.clock);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    try {
+      const a = join(dirs.get("P1")!, "docs", "a.md");
+      const { approval } = await card(read(a));
+      const base = hostEnv();
+      const env: PathEnv = { ...base, realpathAsync: (p: string) => (p === a ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
+      const refused = expect(rememberAnswer({ ...deps(), platform: env }, approval, "allow", "project", PEOPLE)).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "portableChanged" }) }));
+      await probe.advance(PROBE_WAIT_MS);
+      await refused;
+      expect(existsSync(remembered())).toBe(false);
+    } finally {
+      release();
+      restore();
+    }
+  });
+});
+
+describe("an interrupted answer (#717 review B1)", () => {
+  test("an answer interrupted during the answer-time lookup writes no rule and records no answer", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    const { approval } = await card(read(join(p1, "docs", "a.md")));
+    const base = hostEnv();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const reached = new Promise<void>((r) => (started = r));
+    let looked: Promise<string> | undefined;
+    const isDir = (p: string) => p.replace(/[\\/]+$/, "") === p1;
+    const env: PathEnv = {
+      ...base,
+      realpathAsync: (p: string) => {
+        if (!isDir(p)) return Promise.resolve(base.realpath(p));
+        started();
+        return (looked ??= held.then(() => base.realpath(p)));
+      },
+    };
+    const audited: unknown[] = [];
+    const d = { ...deps(), audit: { append: (e: unknown) => void audited.push(e) } as never, platform: env };
+    let approved = 0;
+    const approvals = new AgentApprovals({
+      control,
+      store: { approval: () => approval } as never,
+      clock: manualClock(0),
+      approve: () => Effect.sync(() => (approved++, { approval })),
+      portableNow: (a, scope) => portableNowOf(d, a, scope),
+      remember: (a, decision, scope, by, now) => remember(d, a, decision, scope, by, now),
+    });
+    const fiber = Effect.runFork(approvals.answer(approval.id, "allow", PEOPLE, "project"));
+    // Interrupted once the lookup is under way, then the lookup lets go and settles.
+    await reached;
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    release();
+    await looked;
+    await new Promise((r) => setImmediate(r));
+    expect(existsSync(remembered())).toBe(false);
+    expect(approved).toBe(0);
+    expect(audited).toEqual([]);
+    expect(list().rules.filter((r) => r.source === REMEMBERED_FILE)).toEqual([]);
+    // Not interrupted, the same answer writes the rule and records the answer.
+    const r = await Effect.runPromise(approvals.answer(approval.id, "allow", PEOPLE, "project"));
+    expect(r.rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
+    expect(approved).toBe(1);
+  });
+});
+
+describe("refused segments and the undone remember's audit (#751)", () => {
+  const refused = (id: string, effect: string, command: string) => ({ id, reason: "refusedSegment", effect, command });
+
+  test("':' and device-name entries, allow and deny, are skipped as refusedSegment with their effect and command; other bad entries stay invalid; good ones apply", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    writeRemembered({ version: 1, rules: [], portable: [
+      { id: "colon", effect: "deny", command: "tool:Read(${project}/docs/a:b.md)" },
+      { id: "nul", effect: "allow", command: "tool:Read(${project}/NUL)" },
+      { id: "con", effect: "deny", command: "tool:Read(${project}/docs/con.txt)" },
+      { id: "spaced", effect: "allow", command: "tool:Read(${project}/docs/NUL .txt)" },
+      { id: "dots", effect: "deny", command: "tool:Read(${project}/../a:b)" },
+      { id: "empty", effect: "deny", command: "tool:Read(${project}//a:b)" },
+      { id: "badEffect", effect: "never", command: "tool:Read(${project}/a:b)" },
+      { id: "askIt", effect: "ask", command: "tool:Read(${project}/a:b)" },
+      { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" },
+      { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/x:y)" },
+    ] });
+    expect(list().rememberedSkipped).toEqual([
+      refused("colon", "deny", "tool:Read(${project}/docs/a:b.md)"),
+      refused("nul", "allow", "tool:Read(${project}/NUL)"),
+      refused("con", "deny", "tool:Read(${project}/docs/con.txt)"),
+      refused("spaced", "allow", "tool:Read(${project}/docs/NUL .txt)"),
+      { id: "dots", reason: "invalid" },
+      { id: "empty", reason: "invalid" },
+      { id: "badEffect", reason: "invalid" },
+      { id: "askIt", reason: "invalid" },
+      { id: "d1", reason: "invalid" },
+    ]);
+    expect(list().rules.filter((r) => r.source === REMEMBERED_FILE).map((r) => r.id)).toEqual(["d1"]);
+    expect(await explain(read(join(p1, "docs", "secret.md")))).toMatchObject({ decision: "deny", rule: "d1" });
+  });
+
+  test.runIf(NOT_WIN)("a refused deny denies nothing; a refused allow lifts nothing, is not adoptable, and this server's record of it is pruned", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    for (const f of ["a:b.md", "con.txt"]) writeFileSync(join(p1, "docs", f), f);
+    const allowCmd = "tool:Read(${project}/docs/con.txt)";
+    writeRemembered({ version: 1, rules: [], portable: [{ id: "d", effect: "deny", command: "tool:Read(${project}/docs/a:b.md)" }, { id: "a", effect: "allow", command: allowCmd }] });
+    ruleStore.remembered({ ruleId: "a", layer: "project", projectId: "P1", effect: "allow", command: allowCmd, approvalId: "A-old", createdAt: 1, file: "remembered" });
+    expect(await explain(read(join(p1, "docs", "a:b.md")))).toMatchObject(HARNESS_ASK);
+    const x = await explain(read(join(p1, "docs", "con.txt")));
+    expect(x).toMatchObject(HARNESS_ASK);
+    expect(x.portable).toBeUndefined();
+    const l = list();
+    expect(l.rules.some((r) => r.id === "a" || r.id === "d")).toBe(false);
+    expect(ruleStore.fileOfRecord("P1", "a")).toBeUndefined();
+  });
+
+  test("a remember into a file holding a refused entry keeps it verbatim", async () => {
+    trustP1();
+    const held = { id: "colon", effect: "deny", command: "tool:Read(${project}/docs/a:b.md)", note: "hand" };
+    writeRemembered({ version: 1, rules: [], portable: [held] });
+    const r = await rememberAt((await card(read(join(dirs.get("P1")!, "docs", "a.md")))).approval);
+    // In the file's order, by the ids' hashes (#687 Q9): compared as a set, the hand-written key kept.
+    const portable = fileJson().portable as unknown[];
+    expect(portable).toHaveLength(2);
+    expect(portable).toEqual(expect.arrayContaining([held, { id: r.rule.id, effect: "allow", command: PORTABLE_A }]));
+    expect(removeRemembered(deps(), "P1", "colon")).toEqual({ removed: true });
+    expect(fileJson().portable).toEqual([{ id: r.rule.id, effect: "allow", command: PORTABLE_A }]);
+  });
+
+  test.runIf(NOT_WIN)("the hint's local deny of the host path works on Linux and macOS: `agent rules add deny 'tool:Read(<abs>/a:b)' --project`", async () => {
+    trustP1();
+    const f = join(dirs.get("P1")!, "docs", "a:b.md");
+    writeFileSync(f, "x");
+    const command = `tool:Read(${real("P1", "docs", "a:b.md")})`;
+    const added = Effect.runSync(handlers()["agent.rules.add"]({ effect: "deny", command, projectId: "P1" }, {}) as Effect.Effect<{ rule: ListedRule }>);
+    expect(added.rule).toMatchObject({ layer: "local", effect: "deny", command });
+    expect(await explain(read(f))).toMatchObject({ decision: "deny", reason: "rule", rule: added.rule.id, layer: "local" });
+    expect(await explain(read(join(dirs.get("P1")!, "docs", "a.md")))).toMatchObject(HARNESS_ASK);
+  });
+
+  /** AgentApprovals whose `approve` fails (the card answered or expired meanwhile) or succeeds. */
+  const answering = (fails: boolean) => {
+    const audited: Array<{ kind: string; details: Record<string, unknown> }> = [];
+    const d = { ...deps(), audit: { append: (e: { kind: string; details: Record<string, unknown> }) => void audited.push(e) } as never };
+    const approvals = (approval: Approval) =>
+      new AgentApprovals({
+        control,
+        store: { approval: () => approval } as never,
+        clock: manualClock(0),
+        approve: () => (fails ? Effect.fail({ _tag: "FinError", code: "APPROVAL_NOT_FOUND", message: "answered meanwhile" } as never) : Effect.sync(() => ({ approval }))),
+        portableNow: (a, scope) => portableNowOf(d, a, scope),
+        remember: (a, decision, scope, by, now) => remember(d, a, decision, scope, by, now),
+      });
+    return { audited, approvals };
+  };
+
+  for (const scope of ["project", "projectLocal"] as const) {
+    test(`an undone remember (${scope}) leaves no agent.rule.add row; a recorded one leaves exactly one`, async () => {
+      trustP1();
+      const a = join(dirs.get("P1")!, "docs", "a.md");
+      const failing = answering(true);
+      const first = (await card(read(a))).approval;
+      await expect(Effect.runPromise(failing.approvals(first).answer(first.id, "allow", PEOPLE, scope))).rejects.toBeDefined();
+      expect(failing.audited.filter((e) => e.kind === "agent.rule.add")).toEqual([]);
+      expect(list().rules.filter((r) => r.source === REMEMBERED_FILE || r.layer === "local")).toEqual([]);
+      const ok = answering(false);
+      const second = (await card(read(a))).approval;
+      const r = await Effect.runPromise(ok.approvals(second).answer(second.id, "allow", PEOPLE, scope));
+      const rows = ok.audited.filter((e) => e.kind === "agent.rule.add");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.details).toMatchObject({ rpc: "agent.approval.answer", ruleId: r.rule!.id, layer: scope === "project" ? "project" : "local", value: "allow", projectId: "P1", from: second.id });
+    });
+  }
 });
 
 describe("agents cannot write the file", () => {

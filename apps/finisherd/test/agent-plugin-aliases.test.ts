@@ -2,17 +2,20 @@
 // host's record of command names (`plugins/command-names.ts`, a real `plugins` chain), a plugin
 // command is named by every spelling of its set; a deny or ask through any of them holds for
 // ever; a remembered allow lifts only through a current name or a live alias of the installed
-// version (never a sibling's name, never a dropped or retired one); a hook's `match` on an old
+// version (never a sibling's name, never a dropped or retired one); a version moving a spelling
+// to another command is refused, so an allow never follows it (#727); a hook's `match` on an old
 // name still fires; a listed rule reports a plugin alias.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Principal, Rule, Session } from "@finisher/contracts";
+import { type Principal, type Rule, ruleOf, type Session } from "@finisher/contracts";
 import { REGISTRY } from "@finisher/contracts/registry";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type CommandNaming, commandNaming } from "../src/agent/command-of.ts";
-import { NOTHING_RESOLVED, ruleDenied, RuleSet } from "../src/agent/rules.ts";
+import { liftPort } from "../src/agent/lift-record.ts";
+import { commandRules, ruleDenied } from "../src/agent/command-rules.ts";
+import { NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
 import { listed } from "../src/agent/rules-rpc.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -45,6 +48,11 @@ afterEach(async () => {
 
 /** Installs a version of `@acme/tool` with `commands` (as the lifecycle does, in a transaction). */
 const install = (commands: ManifestCommand[], id = ID) => control.tx(() => commandNamesOf(control).record(id, commands));
+/** A set an older build merged (before #727 refused it): rows written as it left them. */
+const merged = (rows: ReadonlyArray<readonly [spelling: string, live: boolean, command: string]>, setId = 1) => {
+  const add = control.db.prepare("INSERT INTO plugin_command_names (pluginId, spelling, setId, live, command) VALUES (?, ?, ?, ?, ?)");
+  control.tx(() => rows.forEach(([spelling, on, command]) => add.run(ID, spelling, setId, on ? 1 : 0, command)));
+};
 const live = (name: string) => ({ name, state: "live" as const });
 const retired = (name: string) => ({ name, state: "retired" as const });
 
@@ -130,12 +138,13 @@ describe("rules", () => {
     expect(decide([rule("deny", P("clean"))], "tidy", [rule("allow", P("tidy"))]).effect).toBe("deny");
   });
 
-  test("a remembered allow of a sibling in the set lifts nothing", () => {
-    // 1.0: two commands; 2.0 folds `sort` into `tidy` as an alias; 3.0 splits them again. The set
-    // stays merged (a deny on either holds for both), but each lifts only itself.
-    install([{ name: "tidy" }, { name: "sort" }]);
-    install([{ name: "tidy", aliases: [live("sort")] }]);
-    install([{ name: "tidy" }, { name: "sort" }]);
+  test("a remembered allow of a sibling in a set an older build merged lifts nothing", () => {
+    // `sort` was folded into `tidy` as an alias and split out again before #727: one set, each
+    // command live. A deny on either holds for both, but each lifts only itself.
+    merged([
+      ["sort", true, "sort"],
+      ["tidy", true, "tidy"],
+    ]);
     expect(naming.resolve(P("sort"))).toEqual({ kind: "current", command: { name: P("sort") } });
     const ask = rule("ask", P("tidy"));
     expect(decide([ask], "tidy", [rule("allow", P("sort"))]).effect).toBe("ask");
@@ -145,37 +154,136 @@ describe("rules", () => {
     expect(decide([rule("deny", P("sort"))], "tidy")).toMatchObject({ effect: "deny", matchedAs: P("sort"), sibling: true });
     expect(ruleDenied(P("tidy"), rule("deny", P("sort")), "local", P("sort"), true).message).toBe(`${P("tidy")} is denied by rule deny.${P("sort")} (local layer) through ${P("sort")}, another command its plugin's versions tied to it`);
     // An old name of this command is not a sibling.
-    install([{ name: "tidy", aliases: [retired("old")] }, { name: "sort" }]);
+    merged([["old", false, "tidy"]]);
     expect(decide([rule("deny", P("old"))], "tidy")).not.toHaveProperty("sibling");
   });
 
   test("a retired spelling names the command it was last named for, followed through renames", () => {
-    // One merged set {sort, tidy, old}: `old` was tidy's; tidy is renamed to sweep later.
-    install([{ name: "tidy" }, { name: "sort" }]);
-    install([{ name: "tidy", aliases: [live("sort"), retired("old")] }]);
     install([{ name: "tidy", aliases: [retired("old")] }, { name: "sort" }]);
     expect(naming.resolve(P("old"))).toMatchObject({ kind: "retired", command: { name: P("tidy") } });
     expect(decide([rule("ask", P("tidy"))], "tidy", [rule("allow", P("old"))])).toMatchObject({ effect: "ask", retiredRemembered: P("old") });
     expect(decide([rule("ask", P("sort"))], "sort", [rule("allow", P("old"))])).not.toHaveProperty("retiredRemembered");
     expect(listed(rule("deny", P("old")), true, false, naming)).toMatchObject({ renamed: { to: P("tidy"), state: "retired" } });
+    // A later version renames `tidy` to `sweep` and no longer lists `old` (the host's record is
+    // not the publish window): `old` still names `tidy`, which is now `sweep`.
     install([{ name: "sweep", aliases: [retired("tidy")] }, { name: "sort" }]);
     expect(naming.resolve(P("old"))).toMatchObject({ kind: "retired", command: { name: P("sweep") } });
   });
 
-  test("re-pointing: a live alias a later version gives to another command lifts that command (decision 4 as written; the publish gate must refuse it)", () => {
-    // 1.0: `a` with the live alias `z`, and `c`; 2.0 gives `z` to `c`. The sets merge, and a
-    // remembered allow of `z` now lifts `c`, which the person never approved by that name. Pinned
-    // here as today's behaviour; the publish gate (#550 owner items (a), (b)) is to refuse moving a
-    // spelling to a command of another set.
+  test("re-pointing is refused (#727): a live alias never moves to another command, so its remembered allow never lifts that one", () => {
+    // 1.0: `a` with the live alias `z`, and `c`; a 2.0 giving `z` to `c` is refused at its commit
+    // (and at its plan, `plugins-command-names.test.ts`), and nothing of it is recorded.
     install([{ name: "a", aliases: [live("z")] }, { name: "c" }]);
     expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("allow");
-    install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
-    expect(naming.resolve(P("z"))).toMatchObject({ kind: "alias", command: { name: P("c") } });
-    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
-    expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("ask");
-    // A deny of `z` holds for both.
+    expect(() => install([{ name: "a" }, { name: "c", aliases: [live("z")] }])).toThrow(expect.objectContaining({ code: "PLUGIN_COMMAND_REPOINTED" }));
+    expect(naming.resolve(P("z"))).toMatchObject({ kind: "alias", command: { name: P("a") } });
+    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("ask");
+    expect(decide([rule("ask", P("a"))], "a", [rule("allow", P("z"))]).effect).toBe("allow");
+    // A deny of `z` holds for `a`, and names nothing of `c`.
     expect(decide([rule("deny", P("z"))], "a").effect).toBe("deny");
-    expect(decide([rule("deny", P("z"))], "c").effect).toBe("deny");
+    expect(decide([rule("deny", P("z"))], "c").effect).toBe("allow");
+  });
+
+  test("residual (#727): on a host whose record never held the earlier sets, a remembered allow that travelled with the project lifts a re-pointed spelling", () => {
+    // Remembered on another host for `a` through its alias `z`; here only a version giving `z` to
+    // `c` was ever installed (from a registry that skipped the publish gate): nothing to refuse.
+    install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
+    expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
+  });
+
+  test("a call by an old spelling a remembered allow lifts writes its decision record with the spelling (#747)", async () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    const [ask, allow] = [rule("ask", P("tidy")), rule("allow", P("tidy"))];
+    const source = { layers: () => ({ rules: [ask, allow], lifts: { remembered: new Map([[allow, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+    const nodes: Array<[string, Record<string, unknown>]> = [];
+    const lifts = liftPort({ approvalLifted: async (id, payload) => void nodes.push([id, payload]) });
+    const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, ref: string) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
+    const call = (name: string, rules = commandRules(source, { get: () => SESSION }, { naming, lifts })) =>
+      Effect.runPromise(rules({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: "01P", name: P(name) }, projects, projectIds: ["01P"] } as PolicyInput));
+    expect(await call("clean")).toBeUndefined();
+    expect(nodes).toEqual([[SESSION.id, { kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: ask.id, layer: "local", command: P("tidy"), spelling: P("clean") }]]);
+    // By its current name: the record names no spelling.
+    expect(await call("tidy")).toBeUndefined();
+    expect(nodes[1]![1]).not.toHaveProperty("spelling");
+    // Nothing lifted, nothing recorded: no rule asks.
+    const quiet = commandRules({ layers: () => ({ rules: [], projects: new Map() }) }, { get: () => SESSION }, { naming, lifts });
+    expect(await call("clean", quiet)).toBeUndefined();
+    expect(nodes).toHaveLength(2);
+  });
+
+  describe("the decision record of a lift, once per call (#758)", () => {
+    const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, ref: string) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
+    /** A policy where `allow` (proven remembered) lifts `ask`, recording into `nodes` through a sink that fails when `failing`. */
+    const lifted = (ask: Rule, allow: Rule, sink: { failing?: boolean } = {}) => {
+      const nodes: Record<string, unknown>[] = [];
+      const logged: Array<[string, Record<string, unknown> | undefined]> = [];
+      const source = { layers: () => ({ rules: [ask, allow], lifts: { remembered: new Map([[allow, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+      const lifts = liftPort({ approvalLifted: async (_, payload) => (sink.failing === true ? Promise.reject(new Error("disk full")) : void nodes.push(payload)) }, (m, d) => void logged.push([m, d]));
+      const policy = commandRules(source, { get: () => SESSION }, { naming, lifts });
+      const call = (tag: "plugin.command.run" | "tx.commit", payload: Record<string, unknown>, host?: PolicyInput["host"]) =>
+        Effect.runPromise(policy({ tag, rule: ruleOf(tag), principal: AGENT, payload: { projectId: "01P", ...payload }, projects, projectIds: ["01P"], ...(host === undefined ? {} : { host }) } as PolicyInput));
+      return { nodes, logged, call };
+    };
+    /** The commit the plugin host makes for running `command` (its channel, never the payload). */
+    const commit = (command: string, dryRun = false) => ["tx.commit", { tx: { ops: [] }, generation: 0, expectRev: 0 }, { via: { plugin: `${ID}@1.0.0`, command }, dryRun }] as const;
+
+    test("a writing command run by an old name writes one node, with the spelling; its commit none", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const { nodes, call } = lifted(rule("ask", P("tidy")), rule("allow", P("tidy")));
+      expect(await call("plugin.command.run", { name: P("clean") })).toBeUndefined();
+      // The host's commit, named by the plugin command (by the spelling run, or the current name).
+      expect(await call(...commit("clean"))).toBeUndefined();
+      expect(await call(...commit("tidy"))).toBeUndefined();
+      expect(nodes).toEqual([{ kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: `ask.${P("tidy")}`, layer: "local", command: P("tidy"), spelling: P("clean") }]);
+    });
+
+    test("a host commit lifted on another of its names is a decision of its own and is recorded", async () => {
+      install([{ name: "tidy" }]);
+      const { nodes, call } = lifted(rule("ask", "rpc:tx.commit"), rule("allow", "rpc:tx.commit"));
+      expect(await call(...commit("tidy"))).toBeUndefined();
+      expect(nodes).toEqual([expect.objectContaining({ command: "rpc:tx.commit", rule: "ask.rpc:tx.commit" })]);
+    });
+
+    test("a host commit lifted on its plugin command and on another name records the other, once", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const [plugin, tx] = [rule("allow", P("tidy")), rule("allow", "rpc:tx.commit")];
+      const nodes: Record<string, unknown>[] = [];
+      const source = { layers: () => ({ rules: [rule("ask", P("tidy")), rule("ask", "rpc:tx.commit"), plugin, tx], lifts: { remembered: new Map([[plugin, { projectId: "01P" }], [tx, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+      const policy = commandRules(source, { get: () => SESSION }, { naming, lifts: liftPort({ approvalLifted: async (_, payload) => void nodes.push(payload) }) });
+      const call = (tag: "plugin.command.run" | "tx.commit", payload: Record<string, unknown>, host?: PolicyInput["host"]) =>
+        Effect.runPromise(policy({ tag, rule: ruleOf(tag), principal: AGENT, payload: { projectId: "01P", ...payload }, projects, projectIds: ["01P"], ...(host === undefined ? {} : { host }) } as PolicyInput));
+      expect(await call("plugin.command.run", { name: P("clean") })).toBeUndefined();
+      expect(await call(...commit("clean"))).toBeUndefined();
+      expect(nodes).toEqual([
+        expect.objectContaining({ command: P("tidy"), spelling: P("clean"), rule: `ask.${P("tidy")}` }),
+        { kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: "ask.rpc:tx.commit", layer: "local", command: "rpc:tx.commit" },
+      ]);
+    });
+
+    test("a lifted dry run writes no node, as its ask opens no card", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const { nodes, call } = lifted(rule("ask", P("tidy")), rule("allow", P("tidy")));
+      expect(await call("plugin.command.run", { name: P("clean"), dryRun: true })).toBeUndefined();
+      expect(await call(...commit("tidy", true))).toBeUndefined();
+      const tx = lifted(rule("ask", "rpc:tx.commit"), rule("allow", "rpc:tx.commit"));
+      expect(await tx.call(...commit("tidy", true))).toBeUndefined();
+      expect(await tx.call("tx.commit", { tx: { ops: [] }, generation: 0, expectRev: 0, dryRun: true })).toBeUndefined();
+      expect([...nodes, ...tx.nodes]).toEqual([]);
+    });
+
+    test("a record that cannot be written is logged and the call still goes ahead", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const { nodes, logged, call } = lifted(rule("ask", P("tidy")), rule("allow", P("tidy")), { failing: true });
+      expect(await call("plugin.command.run", { name: P("clean") })).toBeUndefined();
+      expect(nodes).toEqual([]);
+      expect(logged).toEqual([["agent runtime: a lifted call's decision could not be recorded", { session: SESSION.id, command: P("tidy"), error: "Error: disk full" }]]);
+    });
+  });
+
+  test("a call by a live alias is asked under the command's current name (its card adds the spelling, #727)", () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    expect(decide([rule("ask", P("tidy"))], "clean")).toMatchObject({ effect: "ask", command: P("tidy") });
+    expect(decide([rule("ask", P("clean"))], "clean")).toMatchObject({ effect: "ask", command: P("tidy") });
   });
 
   test("a plugin's names are its own: another plugin's spelling lifts and denies nothing", () => {

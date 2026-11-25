@@ -39,7 +39,7 @@
     },
     "CommandRetired": {
       "additionalProperties": false,
-      "description": "`COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a\n`batch` line or in an `apply` edit (there inside `APPLY_INVALID`).",
+      "description": "`COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a\n`batch` line or in an `apply` edit (there inside `APPLY_INVALID`), or a retired alias of a\nplugin command in `plugin.command.run` (#727; `command` and `use` its full\n`plugin:<id>/<command>` names).",
       "properties": {
         "command": {
           "description": "The retired alias as written.",
@@ -89,6 +89,23 @@
       ],
       "type": "object"
     },
+    "JobEnded": {
+      "additionalProperties": false,
+      "description": "`JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended\n(or `running` past its last cancellable phase, the hooks).",
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job",
+        "state"
+      ],
+      "type": "object"
+    },
     "LibraryIdTaken": {
       "additionalProperties": false,
       "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
@@ -102,6 +119,41 @@
         "id"
       ],
       "type": "object"
+    },
+    "NameChange": {
+      "additionalProperties": false,
+      "description": "One change the window refuses.",
+      "properties": {
+        "command": {
+          "description": "The command of the version that names it (for `noAlias`, the new command; for\n`removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the\ndeclared name).",
+          "type": "string"
+        },
+        "name": {
+          "description": "The spelling (for `noAlias` and `removedEarly`, the removed command's name; for\n`notRemoved`, the declared name).",
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/NameChangeReason"
+        }
+      },
+      "required": [
+        "reason",
+        "name",
+        "command"
+      ],
+      "type": "object"
+    },
+    "NameChangeReason": {
+      "description": "`dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live\nalias turned retired without a higher major version (0.x: minor); `revived`: a retired\nalias runs again; `noAlias`: a command went with all its names while a new one came, and\nits removal was not declared; `removedEarly`: a command went with all its names without a\nhigher major version (0.x: minor; #747); `notRemoved`: a command declared removed\n(`--removes`) did not go.",
+      "enum": [
+        "dropped",
+        "retiredEarly",
+        "revived",
+        "noAlias",
+        "removedEarly",
+        "notRemoved"
+      ],
+      "type": "string"
     },
     "NetworkUnfilteredReason": {
       "description": "Why `SANDBOX_NETWORK_UNFILTERED` was raised.",
@@ -148,6 +200,116 @@
       ],
       "type": "string"
     },
+    "PluginCommandRenamed": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_COMMAND_RENAMED` (#727, owner decision (a) on #550): a version breaks the alias\nwindow against the version before it, refused by the publish gate and by an update's plan.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/NameChange"
+          },
+          "type": "array"
+        },
+        "from": {
+          "description": "The version it was compared with.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "from",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "PluginCommandRepointed": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_COMMAND_REPOINTED` (#727, owner decision (b) on #550): a version offers a command\nspelling that names another command of the plugin (a name set split or joined), refused by\nthe registry's publish gate against every published version and by the host's install plan\nand commit against its record of names. Sets never merge.",
+      "properties": {
+        "id": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "names": {
+          "items": {
+            "$ref": "#/$defs/RepointedName"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The version refused; absent when the host's commit refuses it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "names"
+      ],
+      "type": "object"
+    },
+    "PluginHostTooOld": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host\ncannot use, refused before the download; the fix is to update Finisher.",
+      "properties": {
+        "id": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "The signed keys this host does not understand (`kind` or `platforms` for a value it does\nnot know).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The version refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "RepointedName": {
+      "additionalProperties": false,
+      "description": "One spelling offered for another command's set.",
+      "properties": {
+        "command": {
+          "description": "The command the version offers it for.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The spelling, bare (`tidy`).",
+          "type": "string"
+        },
+        "was": {
+          "description": "The command its set names.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command",
+        "was"
+      ],
+      "type": "object"
+    },
     "RevGap": {
       "additionalProperties": false,
       "description": "`REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,\nso nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from\nits rev; `packages/preview` does that by itself.",
@@ -168,6 +330,28 @@
       "required": [
         "have",
         "got"
+      ],
+      "type": "object"
+    },
+    "RollbackIncomplete": {
+      "additionalProperties": false,
+      "description": "`ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but\nwhat follows them failed after a retry; a warning in the rollback's answer.",
+      "properties": {
+        "failed": {
+          "description": "Each write that failed, with its error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "The session rolled back.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "failed"
       ],
       "type": "object"
     },
@@ -1403,6 +1587,14 @@
     },
     {
       "class": "conflict",
+      "code": "JOB_ENDED",
+      "details": {
+        "$ref": "#/$defs/JobEnded"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
       "code": "JOB_FAILED",
       "details": {
         "additionalProperties": true,
@@ -2094,6 +2286,22 @@
     },
     {
       "class": "validation",
+      "code": "PLUGIN_COMMAND_RENAMED",
+      "details": {
+        "$ref": "#/$defs/PluginCommandRenamed"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_COMMAND_REPOINTED",
+      "details": {
+        "$ref": "#/$defs/PluginCommandRepointed"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
       "code": "PLUGIN_CONTRIBUTION_UNSUPPORTED",
       "details": {
         "additionalProperties": true,
@@ -2143,6 +2351,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_HOST_TOO_OLD",
+      "details": {
+        "$ref": "#/$defs/PluginHostTooOld"
       },
       "feature": "plugins"
     },
@@ -2655,6 +2871,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROLLBACK_INCOMPLETE",
+      "details": {
+        "$ref": "#/$defs/RollbackIncomplete"
       },
       "feature": "agent"
     },
