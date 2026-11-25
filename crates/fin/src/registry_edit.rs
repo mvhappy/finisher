@@ -2,18 +2,10 @@
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
 use crate::commands::item::out as i;
-use crate::commands::{bin, item, marker, media, timeline, track, transition};
+use crate::commands::{bin, item, marker, timeline, track, transition};
 use crate::registry::{Command, edit, one_of, schema_of};
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    edit::<i::GraphicInsert>(
-        440,
-        "graphic.insert",
-        "graphic",
-        "--track <t> --at <time|after:i|end> --template <aN> [--dur <time>] [--slot id=value]... [--mode]",
-        "place a Lottie template with slot values; binds $graphic",
-        || schema_of::<media::GraphicArgs>("graphic.insert"),
-    ),
     edit::<i::ItemInsert>(
         450,
         "item.insert",
