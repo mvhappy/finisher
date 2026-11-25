@@ -216,25 +216,26 @@ impl Cache {
     }
 
     /// Removes the entry `key` now, unless a job or a response being served pins it (a preview
-    /// frame drawn with a retryable skip, asked for again: finisherd's `preview-retry.ts`);
-    /// whether no entry `key` is left. A project's pin does not hold it.
-    pub fn discard(&mut self, key: &str) -> Result<bool, CoreError> {
+    /// frame drawn with a retryable skip, asked for again: finisherd's `preview-retry.ts`):
+    /// `removed`, `absent` (no such entry, or a malformed key) or `held`. A project's pin does
+    /// not hold it.
+    pub fn discard(&mut self, key: &str) -> Result<&'static str, CoreError> {
         let Ok(key) = CacheKey::parse(key) else {
-            return Ok(true);
+            return Ok("absent");
         };
         if !self.index.contains(key.as_str())? {
-            return Ok(true);
+            return Ok("absent");
         }
         let pins = self.index.pinned(key.as_str())?;
         if pins
             .iter()
             .any(|h| h.starts_with("job:") || h.starts_with("http:"))
         {
-            return Ok(false);
+            return Ok("held");
         }
         self.seq += 1;
         remove_entry(&self.root, &self.index, &key, self.seq)?;
-        Ok(true)
+        Ok("removed")
     }
 
     /// Removes `holder`'s pin of `key`; whether there was one.

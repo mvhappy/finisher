@@ -75,9 +75,9 @@ export declare class MediaCache {
   unpin(key: string, holder: string): Promise<boolean>;
   /**
    * Removes the entry `key` now, unless a `job:` or `http:` pin holds it (a project's does not):
-   * a preview frame drawn with a retryable skip, asked for again. Whether no entry `key` is left.
+   * a preview frame drawn with a retryable skip, asked for again. `absent`: no such entry.
    */
-  discard(key: string): Promise<boolean>;
+  discard(key: string): Promise<"removed" | "absent" | "held">;
   /** Removes every pin of `holder` (a job's end hook); how many. */
   release(holder: string): Promise<number>;
   /** The project is open here: every entry serving it is pinned until `unpinProject`. */

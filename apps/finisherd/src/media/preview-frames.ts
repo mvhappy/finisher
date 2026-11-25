@@ -13,7 +13,7 @@
 // Deviation from §12's "WebP over the binary channel" (Owner question 6): no binary channel
 // exists; the frames are cache entries fetched through capability URLs, as thumbnails are.
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
-import type { PreviewFramePlan, PreviewFramesParams } from "@finisher/core-types";
+import type { PreviewFramePlan, PreviewFramesParams, TemplateChecked } from "@finisher/core-types";
 import type { Engine, MediaCache } from "@finisher/fin-node";
 import { mediaPreviewFramesPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -93,8 +93,10 @@ export interface PreviewFramesDeps {
   readonly engine: Pick<JobEngine, "submit" | "wait">;
   readonly capabilities?: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
   readonly cache: () => MediaCache | undefined;
-  /** Entries drawn with a retryable skip, drawn again when asked for (#238 review B1). */
+  /** Entries whose template waited for a check, drawn again once it is decided (#238 review B1, F5). */
   readonly retry?: Pick<PreviewRetry, "redraw">;
+  /** The template checks' passes (`TemplateChecks.passing`), which `retry` reads. */
+  readonly passing?: (fingerprint: string) => Promise<TemplateChecked | undefined>;
   /** The deadline's length (tests); default the look's budget. */
   readonly waitMs?: number;
 }
@@ -131,12 +133,8 @@ function errorOf(job: JobView): FinError {
   return e === undefined || e === null ? finError("JOB_FAILED", `the preview frames job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
-/**
- * Whether the entry `key` holds `file` (it is served for `projects` when it does); an entry
- * `retry` marked is removed and drawn again instead (`preview-retry.ts`).
- */
-async function held(cache: MediaCache, key: string, file: string, projects: ReadonlyArray<string>, retry?: Pick<PreviewRetry, "redraw">): Promise<boolean> {
-  if (retry !== undefined && (await retry.redraw(cache, key))) return false;
+/** Whether the entry `key` holds `file` (it is served for `projects` when it does). */
+async function held(cache: MediaCache, key: string, file: string, projects: ReadonlyArray<string>): Promise<boolean> {
   const meta = await cache.lookup(key);
   if (meta === null || !meta.files.some((f) => f.name === file)) return false;
   await cache.serve(key, projects);
@@ -199,7 +197,16 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
       if (cache === undefined) return yield* Effect.fail(finError("CACHE_IO", "the media cache is not open: preview frames are kept there", { reason: "io" }, "check the volume that holds the server data, then restart finisherd"));
       const projects = [req.projectId];
       const cached: boolean[] = [];
-      for (const p of planned) cached.push(yield* attempt(() => held(cache, p.key, p.file, projects, deps.retry)));
+      // A marked entry is drawn again once its checks are decided; until then it is served with its
+      // skips reported again (`preview-retry.ts`).
+      const stale: unknown[] = [];
+      const { retry, passing } = deps;
+      for (const p of planned) {
+        const r = retry === undefined || passing === undefined ? { redraw: false as const } : yield* attempt(() => retry.redraw(cache, p.key, passing));
+        const hit = !r.redraw && (yield* attempt(() => held(cache, p.key, p.file, projects)));
+        if (hit && !r.redraw && r.skipped !== undefined) stale.push(...r.skipped);
+        cached.push(hit);
+      }
       const answer = (made: { job?: string; skipped?: ReadonlyArray<unknown> } = {}, drawn: ReadonlyArray<{ key?: unknown; bytes?: unknown; renderMicros?: unknown }> = []): PreviewFramesAnswer => ({
         timeline: tl.id,
         rev: snap.rev,
@@ -211,7 +218,7 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
         ...made,
       });
       const todo = planned.filter((_, i) => cached[i] !== true);
-      if (todo.length === 0) return answer();
+      if (todo.length === 0) return answer(stale.length === 0 ? {} : { skipped: stale });
       // One deadline for the capability answer and the job (as a look's), and for a re-plan's.
       const deadline = shared();
       yield* within(beforeGpuJob(deps.capabilities, owner), deadline, () => Effect.void);
@@ -239,7 +246,7 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
         }
       }
       const result = view.result as { skipped?: ReadonlyArray<unknown>; frames?: ReadonlyArray<{ key?: unknown }> } | null | undefined;
-      return answer({ job: job.id, skipped: result?.skipped ?? [] }, result?.frames ?? []);
+      return answer({ job: job.id, skipped: [...stale, ...(result?.skipped ?? [])] }, result?.frames ?? []);
     });
   return { request };
 }

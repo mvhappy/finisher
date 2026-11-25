@@ -23,7 +23,7 @@ import { finError, toFinError } from "../../errors.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
-import { type PreviewRetry, retryableAt } from "../../media/preview-retry.ts";
+import { marksByAt, type PreviewRetry } from "../../media/preview-retry.ts";
 import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
 import type { LookTemplateJobs, LookTemplateListing } from "../../media/template-size-wait.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
@@ -53,8 +53,8 @@ export interface PreviewFramesKindDeps {
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
   /** What each preview's `prepare` listed, which its size questions trust (#238). */
   readonly templateJobs?: Pick<LookTemplateJobs, "listed">;
-  /** Marks the entries of frames drawn with a retryable skip (#238 review B1, `preview-retry.ts`). */
-  readonly previewRetry?: Pick<PreviewRetry, "mark">;
+  /** Marks the entries of frames whose template waits for a check (#238 review B1, F5, `preview-retry.ts`). */
+  readonly previewRetry?: Pick<PreviewRetry, "settle">;
   /** Notes each project a frame was prepared for (`retireClosedLooks`: it opens sources warm, as a look). */
   readonly looked?: { note(projectId: string): void };
 }
@@ -135,14 +135,17 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         }
         // #238: a template skipped for its size class has that class checked, unwaited.
         yield* Effect.promise(() => noteTemplateSizeSkips(join(jobDirs(root, ctx.job.id).job, "in"), ctx.result.skipped, deps.templateChecks).catch(() => undefined));
-        // A frame drawn with a retryable skip is committed (this request serves it) but drawn
-        // again when next asked for, once its check may have passed (`preview-retry.ts`).
-        const retry = retryableAt(ctx.result.skipped);
-        const again = frames.filter((f) => retry.has(JSON.stringify(f.at))).map((f) => f.key);
-        if (again.length > 0 && deps.previewRetry !== undefined) yield* Effect.promise(() => deps.previewRetry?.mark(again) ?? Promise.resolve());
         const out = join(jobDirs(root, ctx.job.id).job, "out");
         const projects = p.projectId == null ? [] : [p.projectId];
         for (const key of p.keys) yield* Effect.tryPromise({ try: () => cache.commit(out, key, projects), catch: toFinError });
+        // Once committed (this request serves it), the entry of a frame whose template waits for a
+        // check is marked to be drawn again once the check is decided; any other's mark is cleared
+        // (`preview-retry.ts`).
+        const retry = deps.previewRetry;
+        if (retry !== undefined) {
+          const marks = marksByAt(ctx.result.skipped);
+          for (const f of frames) yield* Effect.promise(() => retry.settle(f.key, marks.get(JSON.stringify(f.at))).catch(() => undefined));
+        }
         return ctx.result;
       }),
   };

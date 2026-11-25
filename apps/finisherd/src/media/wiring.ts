@@ -326,7 +326,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         void assetUrls.sweep();
       }
       // 6F Task 19: server-rendered preview frames (Decision 22).
-      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache, ...(previewRetry === undefined ? {} : { retry: previewRetry }) });
+      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache, ...(previewRetry === undefined ? {} : { retry: previewRetry, passing: templateChecks.passing }) });
       // Arch-schema9 Tasks 11 and 15: the hash fill and the conversion of `legacy` assets.
       hashFill = new HashFill({
         registry: projects,

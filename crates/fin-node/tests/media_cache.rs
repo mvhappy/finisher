@@ -300,16 +300,16 @@ fn discard_removes_unless_a_job_or_response_holds_it() {
     c.commit(&out, &key, &["p1".to_string()]).unwrap();
     for holder in ["job:01j", "http:r1"] {
         assert!(c.pin(&key, holder).unwrap());
-        assert!(!c.discard(&key).unwrap(), "{holder}");
+        assert_eq!(c.discard(&key).unwrap(), "held", "{holder}");
         assert!(c.lookup(&key).unwrap().is_some());
         assert!(c.unpin(&key, holder).unwrap());
     }
-    assert!(c.discard(&key).unwrap());
+    assert_eq!(c.discard(&key).unwrap(), "removed");
     assert_eq!(c.lookup(&key).unwrap(), None);
     assert!(!entry_dir(&fx.root(), &key_of(&key)).exists());
-    // Nothing left, or no such key: nothing to hold.
-    assert!(c.discard(&key).unwrap());
-    assert!(c.discard("not a key").unwrap());
+    // Nothing left, or no such key: absent, never taken for removed.
+    assert_eq!(c.discard(&key).unwrap(), "absent");
+    assert_eq!(c.discard("not a key").unwrap(), "absent");
     let (out, again) = fx.job("j2", &input("fp1"), FILES);
     assert_eq!(again, key);
     c.commit(&out, &key, &[]).unwrap();

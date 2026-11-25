@@ -10,7 +10,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
-import { type PreviewFramesParams, SCHEMA_VERSION } from "@finisher/core-types";
+import { type PreviewFramesParams, SCHEMA_VERSION, type TemplateChecked } from "@finisher/core-types";
 import { Engine, type MediaCache, mediaPreviewFramesPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -52,8 +52,9 @@ interface FakeJob {
   readonly noCache?: boolean;
   /** The service's whole wait (`waitMs`). */
   readonly waitMs?: number;
-  /** The retry markers the RPC reads (#238 review B1). */
+  /** The retry markers the RPC reads, and the passes they wait for (#238 review B1, F5). */
   readonly retry?: PreviewRetry;
+  readonly passing?: (fingerprint: string) => Promise<TemplateChecked | undefined>;
   /** Runs at each submit (a clock that moves while a job is prepared). */
   readonly onSubmit?: () => void;
 }
@@ -90,7 +91,7 @@ function fakes(fake: FakeJob = {}) {
   const cache = {
     lookup: async (key: string) => (made.has(key) ? { key, files: [{ name: made.get(key), bytes: 1, blake3: "0".repeat(64) }] } : null),
     serve: async () => true,
-    discard: async (key: string) => (made.delete(key), true),
+    discard: async (key: string) => (made.delete(key) ? "removed" : "absent"),
   } as unknown as MediaCache;
   const registry = {
     ensure: () => Effect.void,
@@ -99,7 +100,7 @@ function fakes(fake: FakeJob = {}) {
   };
   const evalFrame = (_p: string, _b: string, _tl: string, at: string) => Effect.succeed(planJson(at));
   const capabilities = () => Effect.sync(() => (order.push("caps"), {}));
-  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => (fake.noCache === true ? undefined : cache), ...(fake.waitMs === undefined ? {} : { waitMs: fake.waitMs }), ...(fake.retry === undefined ? {} : { retry: fake.retry }) });
+  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => (fake.noCache === true ? undefined : cache), ...(fake.waitMs === undefined ? {} : { waitMs: fake.waitMs }), ...(fake.retry === undefined ? {} : { retry: fake.retry }), ...(fake.passing === undefined ? {} : { passing: fake.passing }) });
   const ask = (over: Record<string, unknown> = {}) => service.request(OWNER, { projectId: "p1", timeline: "tl1", at: ["0", "1/2"], ...over });
   return { order, submitted, ask, made, waits, jobs: () => jobs };
 }
@@ -247,35 +248,67 @@ describe("the RPC on fakes", () => {
     expect(committed).toEqual(keys);
   });
 
-  test("a frame drawn with a retryable skip is marked, committed, and drawn again when next asked for (#238 review B1)", async () => {
-    const committed: string[] = [];
-    const marked: string[] = [];
-    const cache = { commit: async (_out: string, key: string) => (committed.push(key), {}) } as unknown as MediaCache;
-    const previewRetry = { mark: async (keys: ReadonlyArray<string>) => void marked.push(...keys) };
+  test("a frame whose template waits for a check is committed, then marked; any other's mark is cleared (#238 review B1, F3)", async () => {
+    const events: string[] = [];
+    const cache = { commit: async (_out: string, key: string) => (events.push(`commit ${key}`), {}) } as unknown as MediaCache;
+    const previewRetry = { settle: async (key: string, mark: unknown) => void events.push(`settle ${key} ${JSON.stringify(mark ?? null)}`) };
     const kind = mediaPreviewFramesKind({ serverData: "/sd", projects: { prepareMediaJob: () => Effect.die(0) }, cache: () => cache, previewRetry });
     const keys = ["a".repeat(64), "b".repeat(64)];
     const params = { timeline: "tl1", at: ["0", "1"], maxSide: 640, keys, planSamples: [], projectId: "p1" } as unknown as PreviewFramesParams;
-    const skipped = [
-      { at: "0", item: "g", kind: "graphic", code: "TEMPLATE_UNCHECKED", details: { reason: "sizeUnchecked", side: 1024, retryable: true } },
-      { at: "1", item: "c", kind: "clip", code: "ORIGINALS_MISSING", details: { reason: "missing" } },
-    ];
+    const sized = { at: "0", item: "g", kind: "graphic", code: "TEMPLATE_UNCHECKED", details: { reason: "sizeUnchecked", side: 1024, fingerprint: "fp1", retryable: true } };
+    const skipped = [sized, { at: "1", item: "c", kind: "clip", code: "ORIGINALS_MISSING", details: { reason: "missing" } }];
     const frames = [{ key: keys[0], at: "0" }, { key: keys[1], at: "1" }];
     const ctx = { job: { id: "j1", params }, result: { frames, skipped }, extra: undefined, rerun: false, items: new Map() } as never;
     await Effect.runPromise(kind.onSucceeded!(ctx) as Effect.Effect<unknown, FinError>);
-    expect([marked, committed]).toEqual([[keys[0]], keys]);
+    expect(events).toEqual([
+      `commit ${keys[0]}`,
+      `commit ${keys[1]}`,
+      `settle ${keys[0]} ${JSON.stringify({ waits: [{ fingerprint: "fp1", side: 1024 }], skipped: [sized] })}`,
+      `settle ${keys[1]} null`,
+    ]);
+  });
 
-    // The RPC: the marked entry is removed and drawn again once; the other is served as it is.
+  test("a marked frame is served, its skip reported, until its check is decided; then drawn again once (#238 review F5)", async () => {
     const retry = makePreviewRetry(realpathSync(mkdtempSync(join(tmpdir(), "fin-preview-retry-"))));
-    const f = fakes({ retry });
+    let pass: TemplateChecked = { fingerprint: "fp1", blake3: "b".repeat(64) };
+    const f = fakes({ retry, passing: async () => pass });
     const first = await run(f.ask());
     expect(first.frames.map((x) => x.cached)).toEqual([false, false]);
-    await retry.mark([first.frames[0]!.key]);
+    const key = first.frames[0]!.key;
+    const skip = { at: "0", code: "TEMPLATE_UNCHECKED", details: { reason: "sizeUnchecked", side: 1024, fingerprint: "fp1", retryable: true } };
+    await retry.settle(key, { waits: [{ fingerprint: "fp1", side: 1024 }], skipped: [skip] });
+    // The check is not decided: served as it is, the skip reported again, nothing drawn.
+    const waiting = await run(f.ask());
+    expect(waiting.frames.map((x) => x.cached)).toEqual([true, true]);
+    expect(waiting.skipped).toEqual([skip]);
+    expect(f.jobs()).toBe(1);
+    // Decided: removed and drawn again, once; the mark is cleared with the entry.
+    pass = { ...pass, side: 2048 };
     const second = await run(f.ask());
     expect(second.frames.map((x) => x.cached)).toEqual([false, true]);
-    expect(f.submitted[1]?.keys).toEqual([first.frames[0]!.key]);
+    expect(f.submitted[1]?.keys).toEqual([key]);
     const third = await run(f.ask());
     expect(third.frames.map((x) => x.cached)).toEqual([true, true]);
+    expect(third.skipped ?? []).toEqual([]);
     expect(f.jobs()).toBe(2);
+  });
+
+  test("a mark is cleared only with its entry removed: absent or held keeps it (#238 review F3)", async () => {
+    const retry = makePreviewRetry(realpathSync(mkdtempSync(join(tmpdir(), "fin-preview-retry-"))));
+    const passing = async () => ({ fingerprint: "fp1", blake3: "b".repeat(64) });
+    const mark = { waits: [{ fingerprint: "fp1" }], skipped: ["s"] };
+    const k = "c".repeat(64);
+    await retry.settle(k, mark);
+    const discard = (r: "removed" | "absent" | "held") => ({ discard: async () => r });
+    expect(await retry.redraw(discard("held"), k, passing)).toEqual({ redraw: false, skipped: ["s"] });
+    // Not committed yet (or evicted): drawn, and the mark stays for that draw to settle.
+    expect(await retry.redraw(discard("absent"), k, passing)).toEqual({ redraw: true });
+    expect(await retry.redraw(discard("removed"), k, passing)).toEqual({ redraw: true });
+    expect(await retry.redraw(discard("removed"), k, passing)).toEqual({ redraw: false });
+    // A draw without the skip clears a mark; one with it marks again.
+    await retry.settle(k, mark);
+    await retry.settle(k, undefined);
+    expect(await retry.redraw(discard("removed"), k, passing)).toEqual({ redraw: false });
   });
 
   test("waits_for_the_adapter_pin", async () => {
