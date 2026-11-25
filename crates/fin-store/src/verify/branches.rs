@@ -59,8 +59,9 @@ pub(super) fn check(s: &Subject, f: &Folder) -> Result<(bool, Value), StoreError
     ))
 }
 
-/// The `branches` table against [`derived::compute`]; index rows without any state (the
-/// branch cannot be read); branches with rows but no index row (they refuse writes).
+/// The `branches` table against [`derived::compute`], and the authority rows beside it against
+/// a fresh derivation; index rows without any state (the branch cannot be read); branches with
+/// rows but no index row (they refuse writes).
 fn index(s: &Subject, d: &Derived, count: &mut u64) -> Result<Lists, StoreError> {
     let want: BTreeMap<String, BranchInfo> = d
         .index
@@ -83,6 +84,14 @@ fn index(s: &Subject, d: &Derived, count: &mut u64) -> Result<Lists, StoreError>
                 json!({ "branch": id, "fromLog": w, "stored": h }),
             ),
         }
+    }
+    // The authority rows kept beside the index (`branch::authority`), against the log.
+    for (id, from_log, stored) in branch::authority::drift(s.conn)? {
+        push(
+            &mut drift,
+            count,
+            json!({ "branch": id, "authority": { "fromLog": from_log, "stored": stored } }),
+        );
     }
     let mut stateless = vec![];
     for (id, _) in have.iter().filter(|(_, i)| i.parent.is_some()) {

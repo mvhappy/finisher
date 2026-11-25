@@ -27,6 +27,7 @@ use fin_core::Link;
 use fin_core::record::LogPos;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{MAIN, ReadOnlyReason, StoreError};
 
@@ -115,8 +116,9 @@ struct State {
 }
 
 const PREFIX: &str = "authority:";
-/// Set once the rows are derived for this database ([`ensure`]).
-const READY: &str = "authorityReady";
+/// Set once the rows are derived for this database ([`ensure`]; a new database at its
+/// creation, `crate::db::init`, having nothing to derive).
+pub(crate) const READY: &str = "authorityReady";
 
 fn state(conn: &Connection, branch: &str) -> Result<Option<State>, StoreError> {
     let raw: Option<String> = conn
@@ -155,6 +157,52 @@ pub(crate) fn ensure(conn: &Connection) -> Result<(), StoreError> {
 pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
     #[cfg(any(test, feature = "test-hooks"))]
     SCANS.with(|c| c.set(c.get() + 1));
+    let out = derive(conn)?;
+    conn.execute(
+        "DELETE FROM meta WHERE substr(key, 1, ?1) = ?2",
+        params![PREFIX.len() as i64, PREFIX],
+    )?;
+    for (b, st) in &out {
+        save(conn, b, st)?;
+    }
+    crate::db::set_meta(conn, READY, "1")
+}
+
+/// One branch whose kept row differs: `(branch, from the log, stored)`.
+pub(crate) type Drift = (String, Option<Value>, Option<Value>);
+
+/// Verify's check of the kept rows (`crate::verify`): each branch whose stored `authority:`
+/// row differs from a fresh derivation, as `(branch, from the log, stored)` (`None`: no row).
+/// A path that changed the log without [`refresh`] (a removal that skipped
+/// `crate::derived::recompute`) shows here. Nothing to compare before the first derivation.
+pub(crate) fn drift(conn: &Connection) -> Result<Vec<Drift>, StoreError> {
+    if crate::db::meta(conn, READY)?.is_none() {
+        return Ok(vec![]);
+    }
+    let want: BTreeMap<String, Value> = derive(conn)?
+        .into_iter()
+        .map(|(b, st)| (b, serde_json::to_value(st).unwrap_or(Value::Null)))
+        .collect();
+    let mut have: BTreeMap<String, Value> = BTreeMap::new();
+    let mut stmt = conn.prepare("SELECT key, value FROM meta WHERE substr(key, 1, ?1) = ?2")?;
+    let rows = stmt.query_map(params![PREFIX.len() as i64, PREFIX], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (key, raw) = row?;
+        let v = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+        have.insert(key[PREFIX.len()..].to_string(), v);
+    }
+    let ids: BTreeSet<&String> = want.keys().chain(have.keys()).collect();
+    Ok(ids
+        .into_iter()
+        .filter(|b| want.get(*b) != have.get(*b))
+        .map(|b| (b.clone(), want.get(b).cloned(), have.get(b).cloned()))
+        .collect())
+}
+
+/// Every branch's [`State`] as the log gives it ([`refresh`] keeps it).
+fn derive(conn: &Connection) -> Result<BTreeMap<String, State>, StoreError> {
     let mut out: BTreeMap<String, State> = BTreeMap::new();
     let ix = super::index::load(conn)?;
     let mut records: HashMap<String, Vec<u8>> = HashMap::new();
@@ -211,14 +259,7 @@ pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
             _ => {}
         }
     }
-    conn.execute(
-        "DELETE FROM meta WHERE substr(key, 1, ?1) = ?2",
-        params![PREFIX.len() as i64, PREFIX],
-    )?;
-    for (b, st) in &out {
-        save(conn, b, st)?;
-    }
-    crate::db::set_meta(conn, READY, "1")
+    Ok(out)
 }
 
 /// A write's new branch `id`, made by a `branch` record naming `appender`.

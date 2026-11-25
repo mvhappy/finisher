@@ -685,3 +685,59 @@ fn resolves_and_status_never_scan_the_log() {
         "a branchSet derives it once"
     );
 }
+
+/// The `branch_index` check's entries that name the authority rows.
+fn authority_findings(s: &Store) -> Vec<serde_json::Value> {
+    let r = s.verify();
+    let c = r.checks.iter().find(|c| c.name == "branch_index").unwrap();
+    c.details["index"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v.get("authority").is_some())
+        .cloned()
+        .collect()
+}
+
+/// Batch B fix round (plan owner): the authority rows (`meta` `authority:<branch>`) are derived
+/// state, so `verify` compares them with a fresh derivation and reports a mismatch with the
+/// other `branch_index` drift: a changed, a missing and a stale row.
+#[test]
+fn verify_checks_the_authority_rows_against_the_log() {
+    let e = env();
+    let (a, one) = two_folders(&e);
+    assert!(a.verify().ok, "{:#?}", a.verify());
+    assert!(authority_findings(&a).is_empty());
+    let db = a.db_path().to_path_buf();
+    let key = format!("authority:{one}");
+    let kept: String = Connection::open(&db)
+        .unwrap()
+        .query_row("SELECT value FROM meta WHERE key = ?1", [&key], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let tamper = |sql: &str| Connection::open(&db).unwrap().execute_batch(sql).unwrap();
+    tamper(&format!(
+        "UPDATE meta SET value = '{{\"appender\":\"{}\"}}' WHERE key = '{key}'",
+        "cd".repeat(32)
+    ));
+    tamper("INSERT INTO meta VALUES ('authority:br9_zzzz', '{\"appender\":\"x\"}')");
+    let found = authority_findings(&a);
+    assert!(!a.verify().ok);
+    let named: Vec<&str> = found
+        .iter()
+        .map(|v| v["branch"].as_str().unwrap())
+        .collect();
+    assert_eq!(named, [one.as_str(), "br9_zzzz"], "{found:#?}");
+    assert_eq!(
+        found[0]["authority"]["fromLog"],
+        serde_json::from_str::<serde_json::Value>(&kept).unwrap()
+    );
+    assert_eq!(found[1]["authority"]["fromLog"], serde_json::Value::Null);
+    tamper(&format!(
+        "DELETE FROM meta WHERE key IN ('{key}', 'authority:br9_zzzz')"
+    ));
+    let found = authority_findings(&a);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["authority"]["stored"], serde_json::Value::Null);
+}
