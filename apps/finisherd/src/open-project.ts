@@ -23,6 +23,35 @@ export interface OpenProject {
   lastUsed: number;
   /** Set once the registry closed it (idle, `project.close`, moved; not an eviction): a call that raced it reopens. */
   retired: boolean;
+  /** While its exclusive call (`locked`: the matte sweep at open, #363) runs: settles when it has. */
+  exclusive?: Promise<void> | undefined;
+}
+
+/** The long call `locked` makes (`Engine.sweepMattes`); one it makes `ENGINE_BUSY` is run again after it. */
+const EXCLUSIVE_OPERATION = "sweepMattes";
+
+const busyByExclusive = (e: unknown): boolean => {
+  const { code, details } = (e ?? {}) as { code?: unknown; details?: { operation?: unknown } };
+  return code === "ENGINE_BUSY" && details?.operation === EXCLUSIVE_OPERATION;
+};
+
+/**
+ * `run` on `p`'s engine, run again once `p`'s exclusive call has settled whenever that call
+ * made it `ENGINE_BUSY` (the engine refuses a short call during a long one before doing
+ * anything, so running it again is safe): no call fails because of the matte sweep at open, and
+ * the wait is a promise, never a parked thread (NODE-3). Any other `ENGINE_BUSY` (verify,
+ * rebuild, compact, takeover, recover) stays the caller's to retry, as before.
+ */
+export async function pastExclusive<T>(p: Pick<OpenProject, "exclusive">, run: () => Promise<T>): Promise<T> {
+  for (;;) {
+    try {
+      return await run();
+    } catch (e) {
+      if (!busyByExclusive(e)) throw e;
+      // Settled already (its answer came first): the store is back, run again at once.
+      await (p.exclusive ?? Promise.resolve());
+    }
+  }
 }
 
 const MAIN = "main";
@@ -83,7 +112,7 @@ export function holdLibraries(
   use: (libraryIds: ReadonlyArray<string>, projectId: string) => { release(): void },
   dirs?: () => RootDirs,
 ): void {
-  void p.engine.snapshot(MAIN).then(
+  void pastExclusive(p, () => p.engine.snapshot(MAIN)).then(
     (json) => {
       const assets = (JSON.parse(json) as { project?: { assets?: unknown } }).project?.assets;
       const held = use(libraryIdsOf(assets, dirs?.().libraries, p.dir), p.engine.projectId);

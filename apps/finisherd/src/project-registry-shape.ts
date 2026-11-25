@@ -127,7 +127,8 @@ export interface ProjectRegistryShape {
   /**
    * `f` on the engine open now, under its commit lock (no commit or history write in flight),
    * its JSON answer parsed: the orphan matte sweep at open (#363). Never reopens the project:
-   * one closed or evicted meanwhile is `ENGINE_CLOSED`.
+   * one closed or evicted meanwhile is `ENGINE_CLOSED`. Other calls it makes `ENGINE_BUSY` run again
+   * once it has settled (`pastExclusive`): none fails because of it.
    */
   readonly locked: <A>(projectId: string, f: (engine: Engine) => Promise<string>) => Effect.Effect<A, FinError>;
   /** @internal Tests only (no production caller: it skips call accounting, the reopen retry and eviction): the engine registered for `projectId`. */

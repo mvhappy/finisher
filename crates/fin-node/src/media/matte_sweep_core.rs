@@ -26,8 +26,7 @@
 //! 7. The folder is fsynced and one outcome line per file with an intent line appended:
 //!    `removed`, `kept` or `error`.
 //!
-//! The sweep runs as one engine call that holds the store throughout: other calls and
-//! maintenance ticks wait for it (`worker::in_place`).
+//! The sweep runs as one long engine call: maintenance ticks skip meanwhile.
 
 #[path = "matte_sweep_fs.rs"]
 mod fs;

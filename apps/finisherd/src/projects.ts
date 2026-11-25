@@ -12,7 +12,7 @@ import { Hubs } from "./hubs.ts";
 import { routeEngineEvent } from "./engine-events.ts";
 import { engineEvicted, opStream } from "./op-stream.ts";
 import { projectIdIn } from "./chain/resolve.ts";
-import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
+import { holdLibraries, type MediaJobPrepared, movedFrom, type OpenExpect, type OpenProject, pastExclusive, type ProjectRef, pushRoots, rootsFor } from "./open-project.ts";
 import { projectEvents, type StatusAt } from "./project-events.ts";
 import { OpenShare } from "./open-share.ts";
 import { ProjectIndex } from "./project-index.ts";
@@ -193,12 +193,34 @@ export function makeProjectRegistry(
         Effect.sync(() => void ((p.active -= 1), (p.lastUsed = Date.now()))),
       );
 
-    /** An engine call on `p`; a panic or a dead engine evicts `p`. */
-    const call = <A>(p: OpenProject, f: (engine: Engine, roots: string) => Promise<string>): Effect.Effect<A, FinError> =>
+    /**
+     * An engine call on `p`; a panic or a dead engine evicts `p`. One the exclusive call (`locked`)
+     * makes `ENGINE_BUSY` runs again after it (`pastExclusive`); the exclusive call itself is `own`.
+     */
+    const call = <A>(p: OpenProject, f: (engine: Engine, roots: string) => Promise<string>, own = false): Effect.Effect<A, FinError> =>
       using(
         p,
-        Effect.tapError(attemptJson<A>(() => f(p.engine, JSON.stringify(rootsFor(p.dir, rootDirs)))), (e) => Effect.sync(() => (isEngineDead(e) ? evict(p) : undefined))),
+        Effect.tapError(
+          attemptJson<A>(() => {
+            const run = () => f(p.engine, JSON.stringify(rootsFor(p.dir, rootDirs)));
+            return own ? run() : pastExclusive(p, run);
+          }),
+          (e) => Effect.sync(() => (isEngineDead(e) ? evict(p) : undefined)),
+        ),
       );
+
+    /** `f`, the exclusive call: `p.exclusive` from its start on the engine until it settles. */
+    const exclusive = (p: OpenProject, f: (engine: Engine) => Promise<string>) => (engine: Engine): Promise<string> => {
+      const run = f(engine);
+      const mark: Promise<void> = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      p.exclusive = mark;
+      return run.finally(() => {
+        if (p.exclusive === mark) p.exclusive = undefined;
+      });
+    };
 
     /**
      * `f` on the open project; when the registry closed the engine under it (between `get` and
@@ -455,7 +477,7 @@ export function makeProjectRegistry(
         Effect.suspend(() => {
           const p = byId.get(projectId);
           if (p === undefined) return Effect.fail(engineEvicted(projectId, closedHere.has(projectId) ? "closed" : "evicted"));
-          return using(p, p.commitLock.withPermits(1)(Effect.uninterruptible(call(p, (e) => f(e)))));
+          return using(p, p.commitLock.withPermits(1)(Effect.uninterruptible(call(p, exclusive(p, f), true))));
         }),
       ...branchReads(resolveBranch, on),
 

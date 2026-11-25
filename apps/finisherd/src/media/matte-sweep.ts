@@ -13,6 +13,11 @@
 // - On the engine open now: a project closed before its turn is not reopened for a sweep (its
 //   next load sweeps).
 // - A failure is logged and never fails the open (the call is fire-and-forget from `onOpened`).
+// - Never ENGINE_BUSY for anyone else: `sweepMattes` is a long call, so a call reaching the engine
+//   meanwhile is refused at once, and the registry runs it again once the sweep has settled
+//   (`pastExclusive`, `open-project.ts`): a promise awaited, never a parked thread (NODE-3). The
+//   sweep starts a macrotask after `onOpened`, behind the open's own head read, so the open
+//   never waits for it.
 import type { MatteSweepReport } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { FinError } from "@finisher/contracts";
@@ -49,7 +54,8 @@ export function makeMatteSweep(deps: MatteSweepDeps): MatteSweep {
   return {
     atOpen: (projectId) =>
       Effect.runPromise(
-        matteTurn(projectId, deps.projects.locked<MatteSweepReport>(projectId, (engine) => engine.sweepMattes(minAgeS))).pipe(
+        // After the open's own answer (its head read) is on its way: the open never waits for the sweep.
+        Effect.andThen(Effect.promise(() => new Promise<void>((res) => setImmediate(res))), matteTurn(projectId, deps.projects.locked<MatteSweepReport>(projectId, (engine) => engine.sweepMattes(minAgeS)))).pipe(
           Effect.tap((r) => Effect.sync(() => told(projectId, r))),
           Effect.catch((e: FinError) =>
             Effect.sync(() => {

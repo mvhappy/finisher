@@ -175,14 +175,6 @@ impl Engine {
         worker::offload(env, &self.worker, f)
     }
 
-    pub(crate) fn in_place<'e>(
-        &self,
-        env: &'e Env,
-        f: impl FnOnce(&mut Store) -> Result<String> + Send + 'static,
-    ) -> Result<Object<'e>> {
-        worker::in_place(env, &self.inner, &self.worker, f)
-    }
-
     pub(crate) fn long<'e>(
         &self,
         env: &'e Env,
