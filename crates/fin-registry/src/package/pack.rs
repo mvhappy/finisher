@@ -130,7 +130,6 @@ fn write_archive(
         );
     }
     let file = zip.finish().map_err(|e| PackageError::io("zip", tmp, e))?;
-    file.sync_all()
-        .map_err(|e| PackageError::io("fsync", tmp, e))?;
+    crate::atomic::sync_file(&file).map_err(|e| PackageError::io("fsync", tmp, e))?;
     Ok(records)
 }

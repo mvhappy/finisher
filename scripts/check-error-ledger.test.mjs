@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { compare, parseBreaks } from "./check-error-ledger.mjs";
+import { compare, parseBreaks, uncatalogued } from "./check-error-ledger.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
 const classes = (...rows) => rows.map((r) => `${r}\n`).join("");
@@ -63,6 +63,25 @@ test("a typed-to-untyped break excuses only a code of the base ledger, never a b
   const breaks = [{ code: "NEW_CODE", from: "typed", to: "untyped", issue: "#999" }];
   assert.deepEqual(codes(compare(base, head, breaks)), ["ERROR_NEWLY_UNTYPED"]);
   assert.match(compare(base, head, breaks)[0], /NEW_CODE/);
+});
+
+test("an uncatalogued-to-untyped break admits a code the base raised but did not list", () => {
+  const head = { classes: classes("CONFLICT\tconflict", "OLD_RAISED\tinternal", "SCOPE_DENIED\tdenied"), untyped: "CONFLICT\nOLD_RAISED\nSCOPE_DENIED\n" };
+  const breaks = [{ code: "OLD_RAISED", from: "uncatalogued", to: "untyped", issue: "#323" }];
+  assert.deepEqual(compare({ ...base, raised: new Set(["OLD_RAISED"]) }, head, breaks), [], "honoured");
+  assert.deepEqual(codes(compare({ ...base, raised: new Set() }, head, breaks)), ["ERROR_NEWLY_UNTYPED"], "refused: no base source holds it");
+  assert.match(compare({ ...base, raised: new Set() }, head, breaks)[0], /OLD_RAISED.*no base source/);
+  assert.deepEqual(codes(compare(base, head, breaks)), ["ERROR_NEWLY_UNTYPED"], "refused: nothing was asked of the base sources");
+  assert.deepEqual(codes(compare({ ...base, raised: new Set(["OLD_RAISED"]) }, head, [])), ["ERROR_NEWLY_UNTYPED"], "refused: no entry");
+});
+
+test("an uncatalogued-to-untyped break is refused for a code the base ledger already has", () => {
+  const typedBefore = { classes: classes("CONFLICT\tconflict", "SCOPE_DENIED\tdenied"), untyped: "SCOPE_DENIED\n", raised: new Set(["CONFLICT"]) };
+  const breaks = [{ code: "CONFLICT", from: "uncatalogued", to: "untyped", issue: "#323" }];
+  assert.deepEqual(codes(compare(typedBefore, base, breaks)), ["ERROR_NEWLY_UNTYPED"]);
+  assert.match(compare(typedBefore, base, breaks)[0], /CONFLICT.*already has it/);
+  assert.deepEqual(uncatalogued(breaks), ["CONFLICT"]);
+  assert.throws(() => parseBreaks('{"breaks": [{"code": "X", "from": "uncatalogued", "to": "internal", "issue": "#1"}]}'), /ERROR_LEDGER_BREAKS_INVALID.*to/);
 });
 
 test("a code on two head ledger lines is ERROR_LEDGER_DUPLICATE, in either order and as an identical line", () => {
@@ -129,4 +148,31 @@ test("the gate reports a malformed breaks file as ERROR_LEDGER_BREAKS_INVALID, w
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^ERROR_LEDGER_BREAKS_INVALID: scripts\/error-ledger-breaks\.json breaks\[0\]: "from"/);
   assert.doesNotMatch(r.stderr, /\n\s+at /);
+});
+
+test("the gate greps the merge base for an uncatalogued code's literal", () => {
+  const UNTYPED = "crates/fin-errors/tests/data/untyped.txt";
+  const BREAKS = "scripts/error-ledger-breaks.json";
+  const root = fixtureRoot({ [LEDGER]: base.classes, [UNTYPED]: base.untyped, [BREAKS]: '{"breaks": []}\n', "apps/server/src/raise.ts": 'throw finError("OLD_RAISED", "x");\n', "docs/notes.md": '"DOCS_ONLY"\n', "apps/server/test/x.test.ts": '"TEST_ONLY"\n', "crates/c/tests/t.rs": '"RS_TEST_ONLY"\n' });
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "test: base");
+  const env = { ...process.env, FIN_GATE_BASE: git(root, "rev-parse", "HEAD"), FIN_GATE_HEAD: "" };
+  const run = () => spawnSync(process.execPath, [join(import.meta.dirname, "check-error-ledger.mjs"), "--root", root], { encoding: "utf8", env });
+  const admit = (code) => {
+    writeFileSync(join(root, LEDGER), classes("CONFLICT\tconflict", `${code}\tinternal`, "SCOPE_DENIED\tdenied"));
+    writeFileSync(join(root, UNTYPED), `CONFLICT\n${code}\nSCOPE_DENIED\n`);
+    writeFileSync(join(root, BREAKS), JSON.stringify({ breaks: [{ code, from: "uncatalogued", to: "untyped", issue: "#323" }] }));
+    git(root, "commit", "-q", "-am", `test: admit ${code}`);
+    return run();
+  };
+  const ok = admit("OLD_RAISED");
+  assert.equal(ok.status, 0, ok.stderr);
+  git(root, "reset", "-q", "--hard", "HEAD~1");
+  for (const code of ["INVENTED", "DOCS_ONLY", "TEST_ONLY", "RS_TEST_ONLY"]) {
+    const r = admit(code);
+    assert.equal(r.status, 1, code);
+    assert.match(r.stderr, new RegExp(`ERROR_NEWLY_UNTYPED: ${code} .*no base source`));
+    git(root, "reset", "-q", "--hard", "HEAD~1");
+  }
 });

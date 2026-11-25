@@ -24,7 +24,7 @@ test("each_feature_module_loads_first", LOAD, async () => {
   const modules = readdirSync(here("./rpc")).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"));
   expect(modules.length).toBeGreaterThan(1);
   // The feature modules, and the files that spread them (each may be what a process loads first).
-  const entries = [...modules.map((f) => `./rpc/${f}`), "./scopes.ts", "./rpc.ts", "./diagnostics.ts", "./auth.ts", "./generated/rpc-index.ts"];
+  const entries = [...modules.map((f) => `./rpc/${f}`), "./scopes.ts", "./rpc.ts", "./diagnostics.ts", "./stream-rpcs.ts", "./auth.ts", "./credentials.ts", "./generated/rpc-index.ts"];
   const results = await Promise.all(entries.map(async (f) => ({ f, ...(await loads(here(f))) })));
   expect(results).toEqual(entries.map((f) => ({ f, code: 0, err: "" })));
 });

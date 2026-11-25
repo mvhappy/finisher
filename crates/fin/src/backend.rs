@@ -42,10 +42,12 @@ pub struct Snapshot {
 }
 
 /// How a commit is sent, beyond the tx: `expect_rev`, the branch head the edits were written
-/// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`); `seen_generation`, the
+/// generation `tx.seenRev` was read at (`seenGeneration`, arch D41, `seen::write`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommitOpts {
     pub expect_rev: Option<u64>,
+    pub seen_generation: Option<Value>,
 }
 
 /// What became of a tx id (`tx.get`).
@@ -162,6 +164,10 @@ pub trait Backend {
     /// The project's id on the server (`fonts.fetch {pinned}`).
     fn project_id(&self) -> Result<String, CoreError> {
         Err(offline_only("project.open"))
+    }
+    /// Whether the server announced `feature` in `server.hello` (`tx.seenRev`, arch D41).
+    fn has_feature(&self, _feature: &str) -> bool {
+        false
     }
     /// `fonts.fetch`: blocks until done, with progress on stderr (`client_fonts`).
     fn fonts_fetch(&self, _payload: Value) -> Result<Value, CoreError> {
@@ -394,17 +400,11 @@ impl Backend for Online {
         generation: Option<&Value>,
         opts: &CommitOpts,
     ) -> Result<CommittedTx, CoreError> {
-        let project_id = self.project_ref()?;
+        let payload = plan::commit_payload(&self.project_ref()?, tx, generation, opts);
         commit_gate()?;
         crate::diag::note_tx(&tx.tx_id);
-        let mut payload = json!({ "projectId": project_id, "tx": tx });
-        if let Some(g) = generation {
-            payload["generation"] = g.clone();
-        }
-        if let Some(rev) = opts.expect_rev {
-            payload["expectRev"] = json!(rev);
-        }
         let value = self.with_client(|c| c.commit(payload, &tx.tx_id))?;
+        crate::seen::write::answered(&tx.tx_id, &value);
         serde_json::from_value(value.clone()).map_err(|e| unexpected("tx.commit", e, &value))
     }
 
@@ -415,14 +415,8 @@ impl Backend for Online {
         opts: &CommitOpts,
     ) -> Result<Option<ServerPlan>, CoreError> {
         commit_gate()?;
-        let project_id = self.project_ref()?;
-        let mut payload = json!({ "projectId": project_id, "tx": tx, "dryRun": true });
-        if let Some(g) = generation {
-            payload["generation"] = g.clone();
-        }
-        if let Some(rev) = opts.expect_rev {
-            payload["expectRev"] = json!(rev);
-        }
+        let mut payload = plan::commit_payload(&self.project_ref()?, tx, generation, opts);
+        payload["dryRun"] = json!(true);
         // Sent only to a server that announces it: an older one would commit for real.
         let answer = self.with_client(|c| {
             let marks = c.has_capability(DEDUPED_CAPABILITY);
@@ -527,6 +521,11 @@ impl Backend for Online {
 
     fn project_id(&self) -> Result<String, CoreError> {
         self.project_ref()
+    }
+
+    fn has_feature(&self, feature: &str) -> bool {
+        self.with_client(|c| Ok(c.has_capability(feature)))
+            .unwrap_or(false)
     }
 
     fn fonts_fetch(&self, payload: Value) -> Result<Value, CoreError> {

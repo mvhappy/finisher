@@ -30,7 +30,7 @@ pub use blocks::{BlockDraft, blocks};
 pub use check::{LayoutInputs, is_layout_path, is_restore, to_check, to_check_at};
 pub use file::parse_style_file;
 pub use overflow::{caption_request, check_overflow, measure_caption};
-pub use presets::{SafeZone, safe_box};
+pub use presets::{SafeZone, area_box, safe_box};
 pub use shown::{hidden_after_end, hidden_before_start, is_shown, shown_words};
 pub use srt::{Srt, SrtWarning, parse_srt};
 
@@ -62,7 +62,8 @@ pub fn find_style<'a>(
 }
 
 /// The style a caption is laid out with: its style with its `overrides` applied, in path
-/// order. `NOT_FOUND` for a missing style; `PARAM_UNKNOWN`/`PARAM_TYPE` for an override the
+/// order (an override of `safeZone` drops the style's copied area in the result, as a
+/// `style.set` of it does: `params::set_style`). `NOT_FOUND` for a missing style; `PARAM_UNKNOWN`/`PARAM_TYPE` for an override the
 /// style scope does not take (the ops refuse those before they are stored).
 pub fn resolve_style(project: &Project, block: &CaptionBlock) -> Result<CaptionStyle, CoreError> {
     let mut style = find_style(project, &block.style)?.clone();

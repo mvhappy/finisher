@@ -1,7 +1,7 @@
 // `media.look` and `media.capabilities` (6A plan Task 13): the handlers over a real project
 // engine and a real job engine with a real `fin-workers media` (lavapipe with
 // `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the rendering tests skip unless `FIN_REQUIRE_GPU=1`).
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
@@ -25,7 +25,9 @@ const engines: Engine[] = [];
 
 beforeAll(() => {
   if (process.platform === "linux") process.env.FIN_GPU ??= "software";
-  work = mkdtempSync(join(tmpdir(), "fin-media-rpc-"));
+  // Resolved, as finisherd resolves its server data (macOS: `/tmp` and `/var` are links, and a
+  // worker's outputs refuse a path through a link, SHM_REFUSED).
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-media-rpc-")));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media);
 }, 600_000);

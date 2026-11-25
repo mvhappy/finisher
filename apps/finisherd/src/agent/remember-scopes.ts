@@ -1,0 +1,86 @@
+// The scopes a card offers to remember at (`approvals.ts` module docs, owner decisions 2026-11-24,
+// #592 and #672): pure, so the store can fill them in on cards it serves (`store-rows.ts` `toApproval`).
+import type { Approval, FinError, RememberScope } from "@finisher/contracts";
+import { finError } from "../errors.ts";
+import { hostPathOf, hostPathsIn, inSessionWorkspace } from "./host-paths.ts";
+import { SHELL_TOOLS } from "./shell-tools.ts";
+
+/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
+export const rememberable = (a: Pick<Approval, "subject">): boolean => (a.subject as { remember?: unknown } | null)?.remember !== false;
+
+/** Every scope a card may offer, in the order a client shows them. */
+export const REMEMBER_SCOPES: readonly RememberScope[] = ["session", "projectLocal", "project"];
+
+/** Whether a card is a built-in workspace card (its command relative to the session's workspace, `subject.workspace`). */
+export const isWorkspaceCard = (a: Pick<Approval, "subject">): boolean => {
+  const root = (a.subject as { workspace?: unknown } | null)?.workspace;
+  return root === "real" || root === "given";
+};
+
+/** Why a card offers fewer than every scope (`INVALID_REQUEST {field: remember, reason}`). */
+export type ScopeLimit = "workspaceCard" | "hostPath" | "shellCard";
+
+const SESSION_ONLY: readonly RememberScope[] = ["session"];
+const LOCAL_ONLY: readonly RememberScope[] = ["session", "projectLocal"];
+const SHELL_CARD = new RegExp(`^tool:(?:${SHELL_TOOLS.join("|")})\\(`);
+
+/** A card's command as the server wrote it. */
+const commandOf = (a: { readonly subject: unknown }): string | undefined => {
+  const c = (a.subject as { command?: unknown } | null)?.command;
+  return typeof c === "string" ? c : undefined;
+};
+
+/**
+ * What a card offers and why (module docs), from its command, never from a stored marker (a card
+ * written before this rule is judged the same), in order: a built-in workspace card, `session`
+ * (#592); a shell text card (`tool:Bash(…)`, `tool:shell(…)`: its text may hold a host path no
+ * rule can see), `session` and `projectLocal` (#672); a host-absolute path card
+ * (`host-paths.ts`), or any other `tool:` card whose text holds a host-path token (an MCP
+ * tool's command, a `file:` URL, a prompt naming a file), `session` alone when every path is
+ * inside the session's workspace (`/workspace/<session>/`, as #592), else `session` and
+ * `projectLocal` (#672); any other card, every scope.
+ */
+export function limitOf(a: { readonly subject: unknown; readonly sessionId?: string }): { readonly scopes: readonly RememberScope[]; readonly reason?: ScopeLimit } {
+  if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
+  const command = commandOf(a);
+  if (command === undefined) return { scopes: REMEMBER_SCOPES };
+  if (SHELL_CARD.test(command)) return { scopes: LOCAL_ONLY, reason: "shellCard" };
+  const whole = hostPathOf(command);
+  const paths = whole !== undefined ? [whole] : command.startsWith("tool:") ? hostPathsIn(command) : [];
+  if (paths.length === 0) return { scopes: REMEMBER_SCOPES };
+  const sid = a.sessionId;
+  return { scopes: sid !== undefined && paths.every((p) => inSessionWorkspace(p, sid)) ? SESSION_ONLY : LOCAL_ONLY, reason: "hostPath" };
+}
+
+/**
+ * The scopes a card offers (module docs, `limitOf`): none under `remember: false`. `sessionId`
+ * is the card's session; without it a path in the session's workspace is not recognised (only a
+ * card about to be stored lacks it, and the store narrows what it serves, `withScopes`).
+ */
+export function scopesOf(a: { readonly subject: unknown; readonly sessionId?: string }): readonly RememberScope[] {
+  return rememberable(a) ? limitOf(a).scopes : [];
+}
+
+/** `INVALID_REQUEST {field: remember, reason}`: a card remembered at a scope it does not offer (`limitOf`). */
+export function scopeRefused(a: Pick<Approval, "id" | "subject" | "sessionId">, scope: RememberScope): FinError {
+  const { scopes, reason = "workspaceCard" } = limitOf(a);
+  const what = reason === "workspaceCard" ? "names a file of this session's workspace"
+    : reason === "shellCard" ? "is a shell command, whose text may hold this machine's paths"
+    : scopes.length === 1 ? "names a file of this session's workspace by its host path" : "names a file by this machine's absolute path, which a shared rule cannot hold";
+  return finError("INVALID_REQUEST", `approval ${a.id} ${what}: it can be remembered for ${scopes.join(" or ")} only, not ${scope}`, { field: "remember", reason, approval: a.id, scope }, `answer with remember ${scopes.join(" or ")}, or without remember`);
+}
+
+/**
+ * `subject` as served (review O3): a rule or provider card's subject with its `rememberScopes`
+ * filled in from what the server wrote when it has none (a card stored before them, or reused by
+ * the identical-ask dedupe), and narrowed to what `scopesOf` offers when it has (one stored
+ * before #672, or written without its session); any other subject as it is.
+ */
+export function withScopes(kind: string, subject: unknown, sessionId?: string): unknown {
+  if ((kind !== "rule" && kind !== "provider") || subject === null || typeof subject !== "object" || Array.isArray(subject)) return subject;
+  const offered = scopesOf({ subject, ...(sessionId === undefined ? {} : { sessionId }) });
+  const stored = (subject as { rememberScopes?: unknown }).rememberScopes;
+  if (!Array.isArray(stored)) return { ...subject, rememberScopes: offered };
+  const kept = stored.filter((s) => offered.includes(s as RememberScope));
+  return kept.length === stored.length ? subject : { ...subject, rememberScopes: kept };
+}

@@ -168,7 +168,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, cmd: &DiagnosticsCmd) -> Result<V
 // ---- show -------------------------------------------------------------------------------
 
 fn show(backend: &dyn Backend, _: &ShowArgs) -> Result<Value, CoreError> {
-    let mut report = backend.server_call("diagnostics.status", json!({}))?;
+    let report = backend.server_call("diagnostics.status", json!({}))?;
     if report["state"] == "suspended" {
         return Err(suspended(&report));
     }

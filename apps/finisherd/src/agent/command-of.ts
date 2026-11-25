@@ -52,6 +52,10 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "media.frames",
   // Every edit command fetches a snapshot for its base, so `view` names no RPC.
   "snapshot.get",
+  // Arch D41 (#303): every `fin` read will call these around its output (`branch.seen`, then
+  // `branch.seen.ack`; seen-rev plan Task 7), so no single command owns them.
+  "branch.seen",
+  "branch.seen.ack",
   "fonts.plan",
   "plugin.content.get",
   "plugin.discard",
@@ -59,6 +63,9 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",
   "project.events",
+  // Arch D50 (#321): the editor's presence; an agent's is server-authored, `fin` has no command.
+  "presence.subscribe",
+  "presence.update",
   // Server housekeeping: the engine reopens on the next call (review #11).
   "project.close",
   "diagnostics.record",
@@ -111,6 +118,7 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "agent.account.confirm",
   // 5E: `review.watch` is a stream and `review.policy*` is the console's; the rest are `fin review`.
   "review.watch",
+  "workspace.watch", // 7G Task 12: the drafts bin, the UI's stream (people only)
   "review.policy",
   "review.policy.get",
   // 5B: pairing, devices, the environment and settings, reached through the console and apps.

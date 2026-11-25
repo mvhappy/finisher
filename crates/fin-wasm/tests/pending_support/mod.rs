@@ -462,6 +462,8 @@ pub fn with_captions(s: &mut Server) {
                 name: "Mine".into(),
                 from: None,
                 set: BTreeMap::new(),
+                safe_area: None,
+                origin: None,
             }
             .into(),
             FontPinOp {

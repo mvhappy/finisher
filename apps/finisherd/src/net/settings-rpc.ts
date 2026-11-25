@@ -28,10 +28,11 @@ import { chainOf } from "../chain/chain.ts";
 import { readFileSync } from "node:fs";
 import { ServerStartError, settingsPath } from "../config.ts";
 import type { Audit } from "../control/audit.ts";
-import { finError, toFinError } from "../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import { patchSection } from "../settings-write.ts";
 import { filesPair, RemoteListener } from "./remote.ts";
 import { checkSetting, readServerSettings, type RemoteSettings, remoteConfigOf } from "./server-settings.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 
@@ -52,7 +53,7 @@ function readSection(serverData: string, key: string): unknown {
 }
 
 const asFinError = (e: unknown): FinError =>
-  e instanceof ServerStartError ? finError(e.code, e.message, e.details, e.fix) : toFinError(e);
+  e instanceof ServerStartError ? finErrorRaw(e.code, e.message, e.details, e.fix) : toFinError(e);
 
 /** Writes `path` (checked) into `settings.json` and audits it; the stored value. */
 export function patchSettings(serverData: string, path: SettingsPath, value: unknown): unknown {
@@ -161,3 +162,17 @@ export function settingsHandlers(d: SettingsDeps) {
     },
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) =>
+  settingsHandlers({
+    guard: ctx.guard,
+    serverData: ctx.admin.control.serverData ?? "",
+    remote: ctx.remoteListener,
+    audit: ctx.audit,
+    transport: ctx.connections.transport,
+    afterReply: (clientId, requestId) => {
+      const link = ctx.connections.link(clientId);
+      return link?.afterReply === undefined ? undefined : (f) => link.afterReply!(f, requestId);
+    },
+  });

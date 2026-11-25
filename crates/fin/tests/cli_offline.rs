@@ -108,9 +108,21 @@ impl Env {
             1,
             "exactly one JSON document for {args:?}: {stdout}"
         );
-        let json =
+        let json: Value =
             serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{args:?}: {e}: {stdout}"));
         let code = out.status.code().unwrap();
+        // Every error document's details are what its catalogue row declares (#323 Task 3), as
+        // `support::finish` checks for the other integration tests.
+        if let Some(e) = json.get("error")
+            && let Some(row) = json["error"]["code"].as_str().and_then(fin_errors::find)
+        {
+            let details = e.get("details").cloned().unwrap_or(Value::Null);
+            if let Err(reason) = (row.check)(&details) {
+                panic!(
+                    "{args:?}: error.details are not what the catalogue row declares: {reason}: {stdout}"
+                );
+            }
+        }
         if code == 0 {
             assert!(
                 stderr.is_empty(),

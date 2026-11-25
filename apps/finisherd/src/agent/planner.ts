@@ -25,7 +25,7 @@
 //   at the call (`options.personPresent`, #624) may name any. Its budget here is the role's,
 //   lowered by the request; the runtime carves it from the parent's (Task 7, `carve.ts`).
 import type { Harness, Mode, Principal, Session, Weights } from "@finisher/contracts";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import type { Catalogue } from "./catalogue/catalogue.ts";
 import { OPENROUTER_ID } from "./catalogue/prices.ts";
 import { accountChanged } from "./cli/account.ts";
@@ -180,7 +180,7 @@ async function codexModel(deps: PlannerDeps, named: string | undefined): Promise
     throw finError("PROVIDER_VERSION", `Codex${version === undefined ? "" : ` ${version}`} is not the version this Finisher bundles`, { harness: "codex", ...(version === undefined ? {} : { version }) }, "reinstall Finisher to restore the bundled Codex");
   }
   if ("accountChanged" in access) throw accountChanged(access.accountChanged.accountHash, "codex");
-  if ("refused" in access) throw finError(access.refused.code as never, access.refused.message, { harness: "codex" }, access.refused.fix);
+  if ("refused" in access) throw finErrorRaw(access.refused.code, access.refused.message, { harness: "codex" }, access.refused.fix);
   if ("signedOut" in access) {
     throw finError("PROVIDER_AUTH", "Codex is not signed in (or its account could not be read), so no session can start", { harness: "codex", reason: "signedOut" }, "sign in with the commands `finisherd provider signin codex` prints");
   }

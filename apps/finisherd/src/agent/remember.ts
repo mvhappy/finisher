@@ -7,7 +7,15 @@
 // `sandbox.notEnforced` rule: no rule could lift it) is refused `notRememberable`. A built-in
 // workspace card names its path relative to the workspace (`subject.workspace`, no host path
 // reaches the session): the rule written is the decided name it was made from
-// (`builtin/workspace-names.ts` `decidedName`), so it lifts the next identical call. Where it is written (owner decision 2026-11-08):
+// (`builtin/workspace-names.ts` `decidedName`), so it lifts the next identical call. That name
+// holds `<project>/workspace/<session>/`, so it lifts nothing in another session: such a card
+// is remembered at `session` scope only, `project` and `projectLocal` refused (`INVALID_REQUEST
+// {reason: workspaceCard}`, `approvals.ts` `scopesOf`; owner decision 2026-11-24, #592). A card
+// naming a host-absolute path (`host-paths.ts`; a text card holding a host-path token too) or a
+// shell text card is never written to the shared file: `project` is refused (`reason: hostPath | shellCard`; a host path in the session's
+// workspace offers `session` alone, as #592), so the file never holds one machine's paths, which
+// lift nothing elsewhere (owner decision 2026-11-24, #672; a portable form follows it). Both
+// amend the shared-file default below. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
 // - `projectLocal`: the `local` layer, for the session's project;
@@ -41,7 +49,7 @@ import { Schema } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
-import { notRememberable, type Remembered, rememberable } from "./approvals.ts";
+import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals.ts";
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
@@ -161,6 +169,8 @@ function commandOf(d: RememberDeps, a: Approval): string | undefined {
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
   if (!rememberable(a)) throw notRememberable(a);
+  // Only the scopes the card offers (module docs, #592, #672): `approvals.ts` refuses first.
+  if (!scopesOf(a).includes(scope)) throw scopeRefused(a, scope);
   const command = commandOf(d, a);
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
   // Exactly the card's command: one a rule cannot hold, holding a `*` (a rule would read it as a

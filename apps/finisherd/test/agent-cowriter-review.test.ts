@@ -21,7 +21,7 @@ import { LOCAL } from "../src/principal.ts";
 import { SESSION_AUTHOR } from "../src/reviews/plan.ts";
 import { rpcBranchOps } from "./support/agent-open.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 /** The asset `boot` added, as minted (ids carry the device tag). */
 let asset = "";
@@ -113,7 +113,7 @@ async function writers(b: Booted) {
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
+  ok(await commitAtHead(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 

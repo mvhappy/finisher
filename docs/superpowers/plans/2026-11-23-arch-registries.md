@@ -146,7 +146,7 @@ So that no two plans rewrite the same file:
 | Files | Owner | What the other plan does |
 |---|---|---|
 | `scripts/gen-registries.mjs`, `scripts/registries/*.mjs` (one emitter per registry), `scripts/check-registries.mjs`, `scripts/regen.mjs`, `.gitattributes` | this plan (Tasks 1, 2) | D51 and D54 each add one emitter file (discovered by directory listing) and edit none of these files; see the integration matrix below |
-| `packages/contracts/src/rpc.ts`, `scopes.ts`, `scopes-*.ts`, `*-rpcs.ts`, `diagnostics.ts` (`STREAM_RPCS`), `index.test.ts` (tag snapshot), `crates/fin-core/src/events/names_rpc.rs` | this plan (Tasks 2–4) | – |
+| `packages/contracts/src/rpc.ts`, `scopes.ts`, `scopes-*.ts`, `*-rpcs.ts`, `stream-rpcs.ts` (`STREAM_RPCS`, out of `diagnostics.ts` since 4a), `index.test.ts` (tag snapshot), `crates/fin-core/src/events/names_rpc.rs` | this plan (Tasks 2–4) | – |
 | `apps/finisherd/src/handlers.ts` and the `*rpc.ts` handler modules' export shape | this plan (Task 6) | – |
 | `crates/fin-media/src/jobs/mod.rs`, `crates/fin-node/src/jobhost/params.rs` (`MEDIA`), `crates/fin-workers/src/media/mod.rs` (dispatch), `crates/fin-core/src/events/names_jobs.rs`, `apps/finisherd/src/jobs/kinds/media.look.ts` (`registerMediaKinds`) | this plan (Tasks 7, 8) | – |
 | `crates/fin/src/output.rs`, `output_codes*.rs`, `apps/finisherd/src/console/exit-codes.ts`, `packages/contracts/src/errors.ts`, the code half of `apps/finisherd/test/console.test.ts` | **D51** | this plan fixes only the module shape (table above) and provides the generator; it edits none of these files |
@@ -272,7 +272,7 @@ The pin is deleted in this PR's last commit. Task 4's PRs each carry their own, 
 
 **Problem.** After Task 3, 132 RPCs (`rpc.ts:383-578`) and their rules (`scopes.ts:229-443`) are still inline, so a new `auth.*`, `project.*`, `history.*`, `jobs.*`, `library.*`, `plugins.*` or `agent.*` RPC still edits both central files.
 
-**Files, per PR.** One new `packages/contracts/src/rpc/<feature>.ts`; a leaf module for the feature's schemas (Step 0); deletions in `rpc.ts`, `scopes.ts`, `diagnostics.ts`; the regenerated index. **A feature module never imports a value from `rpc.ts`, `scopes.ts` or the barrel**: `rpc.ts` imports the generated index, which imports the feature module, and `rpc.ts` initialises its schemas (`ProjectCreatePayload`, `rpc.ts:244`) before `FinRpcs` (`:382`), so a feature calling `Rpc.make` on a value imported back from `rpc.ts` would read an uninitialised binding at load.
+**Files, per PR.** One new `packages/contracts/src/rpc/<feature>.ts`; a leaf module for the feature's schemas (Step 0); deletions in `rpc.ts`, `scopes.ts`, `stream-rpcs.ts`; the regenerated index. **A feature module never imports a value from `rpc.ts`, `scopes.ts` or the barrel**: `rpc.ts` imports the generated index, which imports the feature module, and `rpc.ts` initialises its schemas (`ProjectCreatePayload`, `rpc.ts:244`) before `FinRpcs` (`:382`), so a feature calling `Rpc.make` on a value imported back from `rpc.ts` would read an uninitialised binding at load.
 
 **Order and when "streams are quiet" is required.** A drain PR conflicts only with a branch that adds or edits an RPC of the same feature while it is open; the fix on that branch is to move its line into the new file. So each feature needs only its own streams to be between merges, not the whole repository:
 
@@ -282,8 +282,8 @@ The pin is deleted in this PR's last commit. Task 4's PRs each carry their own, 
 | 4b | `project`, `snapshot`, `tx`, `ops`, `patches`, `asset`, `fonts` | A1 schema 9 (`arch-d40-schema9`) if it adds or changes an `asset.*` or `project.*` RPC; `2026-11-23-arch-client-gates.md` and `2026-11-23-arch-client-additions.md` (D50: `project.list`, patch stream, presence) |
 | 4c | `history`, `branch` | `2026-11-23-arch-seen-rev.md` (D41) if it changes history payloads |
 | 4d | `jobs`, `library` | P3b (`p3-448-pcm-import`) merged |
-| 4e | `plugins`, `registry` | P4 (`plug-451-artifact-schema`, `arch-186-plugin-command-identity`, `arch-313-artifact-kinds`) merged |
-| 4f | `agent` (every `agent.*` RPC and all of `scopes-agent.ts`, in one PR, or two PRs each moving a named set of tags with exactly their rules), `training`, `rules`, `hooks`, `prompts` | 7G, 7H and 7E-2 between task merges; `2026-11-23-arch-subject.md` (D53/D44) |
+| 4e | `plugins`, `registry` | P4 (`plug-451-artifact-schema`, `arch-186-plugin-command-identity`, `arch-313-artifact-kinds`) merged. As built: `arch-186` is a plan change only (no contract change), so 4e went first; one module, `rpc/plugins.ts` |
+| 4f | `agent` (every `agent.*` RPC, including `agent.rules.*`, `agent.hooks.list` and `agent.savedPrompt.*`, and all of `scopes-agent.ts`, in one PR, or two PRs each moving a named set of tags with exactly their rules), `training`. As built: one PR; `scopes-agent.ts` is deleted, so a later task that names it edits `rpc/agent.ts` | 7G, 7H and 7E-2 between task merges; `2026-11-23-arch-subject.md` (D53/D44) |
 
 The exact prefix list per PR comes from `[...FinRpcs.requests.keys()]` grouped by first segment when the PR starts.
 
@@ -298,7 +298,7 @@ The exact prefix list per PR comes from `[...FinRpcs.requests.keys()]` grouped b
 **Review fixes (Codex, 2026-11-23).**
 - Finding 3: Step 0 moves a feature's schemas to a leaf module before its RPCs move, with the barrel's exports preserved; a feature module imports no value from `rpc.ts`; Task 3's cold-import tests run in every drain PR; the agent RPCs and rules move together in 4f.
 - Finding 4: no pin spans PRs; the red test checks the tags actually moved, for a new module or an addition to an existing one; discovery is tested on a fixture.
-- [ ] Last PR only: delete the one-line re-export shims nobody imports; `FinRpcs` becomes `RpcGroup.make(...FEATURE_RPCS)`.
+- [x] Last PR only: delete the one-line re-export shims nobody imports; `FinRpcs` becomes `RpcGroup.make(...FEATURE_RPCS)`. As built (4e): no shim was left unused; `INLINE_RPCS` stays empty until `index.test.ts` drops its import (#677).
 
 ---
 

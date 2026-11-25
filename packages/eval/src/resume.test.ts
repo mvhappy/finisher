@@ -63,7 +63,8 @@ function setup(scripts?: Record<string, FakeScriptJson>): ScriptedRun & { cleanu
     ...(scripts ? { scripts } : {}),
     cleanup: () => {
       killLeft(runDir);
-      rmSync(root, { recursive: true, force: true });
+      // Windows releases a stopped server's files a moment after its pid is gone (#488).
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
   };
 }

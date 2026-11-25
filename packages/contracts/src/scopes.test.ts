@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { defaultScopes, type Principal, PrincipalKind, PrincipalSchema } from "./auth.ts";
 import { Schema } from "effect";
 import { RPCS as DEVICE_RPCS } from "./rpc/device.ts";
-import { STREAM_RPCS } from "./diagnostics.ts";
+import { STREAM_RPCS } from "./stream-rpcs.ts";
 import { RPCS as REVIEW_RPCS } from "./rpc/review.ts";
 import { FinRpcs } from "./rpc.ts";
 import { RULE_WHO } from "./principal-is.ts";
@@ -215,8 +215,10 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
 test("targets_name_the_branch_of_the_calls_that_act_on_one_without_a_record", () => {
   // Arch D40 review N1: the server's own commit of a hash or a relink still acts on the
   // caller's branch, so the policy stage checks it as `project.acknowledgeRewind`'s.
-  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "project.acknowledgeRewind"]);
-  for (const t of TARGET_RPCS) {
+  // A presence drag (arch D50, #321) names its branch inside the state: `state.drag.branch`.
+  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "presence.update", "project.acknowledgeRewind"]);
+  expect(ruleOf("presence.update").targets).toEqual(["state.drag.branch"]);
+  for (const t of [...TARGET_RPCS].filter((t) => t !== "presence.update")) {
     expect(ruleOf(t).targets, t).toEqual(["branch"]);
     expect(WRITE_RPCS.has(t), t).toBe(false);
   }
@@ -420,7 +422,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(18);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(19);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */

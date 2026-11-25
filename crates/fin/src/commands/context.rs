@@ -22,7 +22,7 @@ use clap::Args;
 use fin_core::CoreError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::backend::Backend;
 use crate::commands::{Globals, branch, configured_branch};

@@ -327,6 +327,26 @@ describe("agent store", () => {
     expect(store.openApproval({ sessionId: idle.id, kind: "rule", subject: {}, argsHash: "h", expiresAt: 1 }).approval.status).toBe("expired");
   });
 
+  test("cards_served_carry_their_remember_scopes: one stored without them gets them from what the server wrote (#592 review O3)", async () => {
+    const idle = await store.createSession(session());
+    store.apply(idle.id, { kind: "ready" });
+    const open = (kind: "rule" | "provider" | "budget", subject: unknown) => store.openApproval({ sessionId: idle.id, kind, subject, argsHash: "h", expiresAt: 1 }).approval.id;
+    const plain = open("provider", { command: "tool:Read(a.txt)" });
+    const ws = open("provider", { command: "tool:workspace_read(./a.txt)", workspace: "real" });
+    const never = open("rule", { command: "x", remember: false });
+    const kept = open("provider", { command: "tool:Read(/p/b.txt)", rememberScopes: ["session"] });
+    const budget = open("budget", { kind: "money" });
+    expect(store.approval(plain)!.subject).toMatchObject({ rememberScopes: ["session", "projectLocal", "project"] });
+    expect(store.approval(ws)!.subject).toMatchObject({ rememberScopes: ["session"] });
+    expect(store.approval(never)!.subject).toMatchObject({ rememberScopes: [] });
+    // What the server wrote stays as written (only narrowed to what it offers, #672); a budget card has no remember.
+    expect(store.approval(kept)!.subject).toMatchObject({ rememberScopes: ["session"] });
+    expect(store.approval(budget)!.subject).toEqual({ kind: "money" });
+    // A listing serves them too.
+    const listed = new Map(store.approvals(idle.id).map((a) => [a.id, (a.subject as { rememberScopes?: unknown }).rememberScopes]));
+    expect([plain, ws, never, kept, budget].map((id) => listed.get(id))).toEqual([["session", "projectLocal", "project"], ["session"], [], ["session"], undefined]);
+  });
+
   test("ledger_matches_the_memory_ledger", async () => {
     const s = await store.createSession(session());
     const db = store.ledger();

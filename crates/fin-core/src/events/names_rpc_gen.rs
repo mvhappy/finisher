@@ -151,6 +151,8 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "plugin.remove",
     "plugin.search",
     "plugin.suggest",
+    "presence.subscribe",
+    "presence.update",
     "project.acknowledgeRewind",
     "project.acknowledgeSalvage",
     "project.close",
@@ -192,4 +194,5 @@ pub(super) const RPC_METHOD_NAMES: &[&str] = &[
     "tx.get",
     "workspace.gc",
     "workspace.list",
+    "workspace.watch",
 ];

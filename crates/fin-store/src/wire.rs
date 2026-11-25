@@ -103,6 +103,14 @@ pub struct CommitAnswer {
     pub committed: CommittedTx,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deduped: bool,
+    /// A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
+    /// in `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's
+    /// cursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below
+    /// the first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the
+    /// next write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId
+    /// and a tx without `seenRev`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_through: Option<u64>,
 }
 
 /// A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:

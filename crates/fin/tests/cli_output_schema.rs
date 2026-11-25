@@ -223,6 +223,9 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ),
     // read (`render --check` needs a source this machine decodes: `cli_render.rs` has one)
     ("render", By::Person, &["render", "--list-templates"]),
+    // A write after `project rebuild` is judged from a read since (arch D41: the cursor read
+    // before it names a history the rebuilt database may not hold, `HISTORY_REWOUND`).
+    ("status", By::Person, &["status"]),
     ("clip.insert", By::Setup, insert!("--idem-key", "e1")),
     ("view", By::Person, &["view"]),
     ("look", By::Person, &["look", "--at", "0s"]),

@@ -6,7 +6,7 @@
 // through the `fin` binary, and asserts the subscriber saw every committed rev in order and
 // that its last rev equals `snapshot.get`'s. The server and the temp dir are always cleaned up.
 //
-// Usage: node scripts/e2e.mjs [--skip-build] [basic|storage|history|reel|diagnostics|plugins|plugin-code|auth|look|listen|agent|library|sandbox|remote|review|subagents|hooks|claude|proxy|render|layers|eval ...]  (default: every scenario)
+// Usage: node scripts/e2e.mjs [--skip-build] [basic|storage|history|reel|diagnostics|plugins|plugin-code|auth|look|listen|agent|library|sandbox|remote|review|subagents|hooks|claude|proxy|render|layers|eval|workspace ...]  (default: every scenario)
 //
 // Builds go to `CARGO_TARGET_DIR` when it is set (else `target/`), and so does the run's
 // `fin` and `fin-plugin`. Scenario temp dirs fall back to `/tmp` when `TMPDIR` is so deep that the
@@ -156,6 +156,16 @@
 // says `broke`, then `fixed`), an `openrouter` variant refused, a runner SIGKILLed and resumed (no key
 // twice, one ledger count each, no server left), `pnpm eval clean`, and the leak grep over the run folders.
 //
+// The "workspace" scenario (scripts/e2e/workspace*.mjs) runs `fake` sessions whose turns run `fin` from
+// the session's workspace (7G Task 15): `fin context` and `fin guide`, a written file placed into
+// `assets/` and a project file linked in place, `fin asset update` and `fin undo`, `fin apply`
+// with `expect.rev` (a second run is `headMoved`), `fin batch`, `fin note`, `fin look` and renders
+// (a 12-minute one asks and a person approves), the drafts bin stream registering the placed
+// logo once merged, and a second session's `fin workspace gc` (a person approves the list; the
+// ended session's drafts go, `assets/` and the linked file stay); D54's registry ids and output
+// schemas. The drawing steps need a GPU adapter (`FIN_GPU`) and are skipped without one unless
+// `FIN_REQUIRE_GPU=1`; the paper edit step is skipped until 8C's `compose::paper_edit` lands.
+//
 // After the builds, each scenario has a deadline (E2E_DEADLINE_MS, default 180 s): when it passes,
 // the server is killed and the script exits non-zero. Test hooks (scripts/e2e.test.mjs):
 // E2E_SERVER_CMD (a JSON array, `{serverData}` substituted) replaces the finisherd command,
@@ -188,9 +198,13 @@ import { run as runProxy } from "./e2e/proxy.mjs";
 import { run as runRender } from "./e2e/render.mjs";
 import { run as runLayers } from "./e2e/layers.mjs";
 import { run as runEval } from "./e2e/eval.mjs";
+import { run as runWorkspace } from "./e2e/workspace.mjs";
 
 // The servers of every scenario keep their secrets in files, never in the OS keychain (5B Decision 4).
 process.env.FIN_SECRETS ??= "file";
+// Writers are strict in the scenarios too (arch D51, #323): the server checks every error it
+// sends against the error catalogue (`apps/finisherd/src/protocol.ts` `strictFrame`).
+process.env.FIN_STRICT_ERRORS ??= "1";
 
 // Both agent CLIs are on by default (owner 2026-11-16 "ship"), so a scenario's `agent.providers`
 // runs a `claude` or `codex` it finds. Each scenario gets fresh CLI homes of its own, as the unit
@@ -211,7 +225,7 @@ export { parseFrames } from "./e2e/lib.mjs";
 export { checkRevs };
 
 const DEADLINE_MS = Number(process.env.E2E_DEADLINE_MS ?? 180_000);
-const SCENARIOS = { basic: runBasic, storage: runStorage, history: runHistory, reel: runReel, diagnostics: runDiagnostics, plugins: runPlugins, "plugin-code": runPluginCode, auth: runAuth, look: runLook, listen: runListen, agent: runAgent, library: runLibrary, sandbox: runSandbox, remote: runRemote, review: runReview, subagents: runSubagents, hooks: runHooks, claude: runClaude, proxy: runProxy, render: runRender, layers: runLayers, eval: runEval };
+const SCENARIOS = { basic: runBasic, storage: runStorage, history: runHistory, reel: runReel, diagnostics: runDiagnostics, plugins: runPlugins, "plugin-code": runPluginCode, auth: runAuth, look: runLook, listen: runListen, agent: runAgent, library: runLibrary, sandbox: runSandbox, remote: runRemote, review: runReview, subagents: runSubagents, hooks: runHooks, claude: runClaude, proxy: runProxy, render: runRender, layers: runLayers, eval: runEval, workspace: runWorkspace };
 
 async function main(argv) {
   const names = argv.filter((a) => !a.startsWith("--"));

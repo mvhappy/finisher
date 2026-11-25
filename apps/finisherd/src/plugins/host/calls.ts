@@ -27,7 +27,7 @@ import { FinError, type JobView } from "@finisher/contracts";
 import type { NetFetch, NetRead } from "@finisher/core-types";
 import { decodePluginCall, pluginProjectView, pluginRedactProject } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError, toFinError } from "../../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { scrubbedMessage } from "../scrub.ts";
 import { type CallCtx, type OnCall, projectOfJob } from "../../jobs/kinds.ts";
 import { bareKey } from "./keys.ts";
@@ -105,7 +105,7 @@ export function opaque(e: FinError): FinError {
   const d = e.details !== null && typeof e.details === "object" ? (e.details as Record<string, unknown>) : {};
   const ok = (v: unknown) => typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && LITERAL.test(v));
   const kept = Object.fromEntries(OPAQUE_KEYS.flatMap((k) => (ok(d[k]) ? [[k, d[k]]] : [])));
-  return finError(e.code, scrubbedMessage(e.code), kept);
+  return finErrorRaw(e.code, scrubbedMessage(e.code), kept);
 }
 
 /**

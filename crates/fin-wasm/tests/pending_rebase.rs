@@ -475,11 +475,12 @@ fn server_only_refusal_drops() {
     drain(&mut sess, &mut s);
 }
 
-/// D41 follow-up (seen-rev plan Tasks 1–3): once the server refuses a position another author
+/// D41 follow-up (#599 item 2): the client's judgment is unwritten; it waits for the server to
+/// judge `seenRev` (#634). Once the server refuses a position another author
 /// moved since the proposing rev (`MOVED_SINCE_SEEN`), the core runs the same judgment on every
 /// foreign record and drops such a tx before it is sent.
 #[test]
-#[ignore = "seen-rev judgment (seen-rev plan Tasks 1–3)"]
+#[ignore = "client judgment unwritten; waits for the server's seenRev (#634)"]
 fn foreign_ripple_drops_when_stamped() {
     unimplemented!("drop a queued tx whose position a stamped foreign record moved");
 }
@@ -541,6 +542,26 @@ fn own_record_after_failed_prediction_resolves() {
     // The held clip is released and drawn.
     assert_eq!(states(&sess), json!([["p2", "queued"]]));
     assert_eq!(pending_span(&sess, "p2", "$c"), span("12", "1"));
+    drain(&mut sess, &mut s);
+}
+
+/// #599: a held queue (the sent tx's prediction failed under the measurer) that a new measurer
+/// predicts again is drawn again, each tx reported `rebased` once; its record then resolves it.
+/// Beyond `new_measurer_recomputes_the_queue`: the events (each `rebased` once, none dropped),
+/// the successor's drawn span, and the resolve after.
+#[test]
+fn remeasure_releases_a_held_queue() {
+    let (mut s, mut sess, _) = held();
+    sess.take_events();
+    sess.set_measurer(None);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "rebased"), ["p1", "p2"], "{ev}");
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new(), "{ev}");
+    assert!(sess.sent_prediction().is_some());
+    assert_eq!(pending_span(&sess, "p2", "$c"), span("12", "1"));
+    catch_up(&mut sess, &s);
+    assert_eq!(of_type(&events(&mut sess), "resolved"), ["p1"]);
     drain(&mut sess, &mut s);
 }
 

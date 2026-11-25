@@ -73,10 +73,10 @@ function isKey(b: Buffer): boolean {
   return true;
 }
 
-const corrupt = (message: string, details: unknown = {}) =>
+const corrupt = (message: string, details: Record<string, unknown> = {}) =>
   finError("SECRET_CORRUPT", message, details, "remove the entry with `finisherd provider key rm` and set it again");
 
-const unsafe = (message: string, details: unknown = {}) =>
+const unsafe = (message: string, details: Record<string, unknown> = {}) =>
   finError("SECRET_STORE_UNSAFE", message, details, "make the server-data directory private to the user finisherd runs as (chmod 700, chown)");
 
 export interface StoreOptions {

@@ -1,8 +1,8 @@
 //! The settings edits' `resolved` parts and `style ls` (arch D54 outputs, #325 Task 4b):
 //! `param`, `keyframe`, `effect`, `mask`, `caption` and `style`. A caption's or a style's
 //! write carries `fonts`, the pins the server planned for it (plan 4C Decision 35). Values of
-//! the project model that take unknown keys (`fin_core`'s `ParamValue`, `Interp` and `Mask`)
-//! are `Value`, named in the docs.
+//! the project model that take unknown keys (`fin_core`'s `ParamValue`, `Interp`, `Mask` and
+//! `SafeArea`) are `Value`, named in the docs.
 
 use std::collections::BTreeMap;
 
@@ -177,7 +177,8 @@ resolved! {
         pub fonts: Option<FontsEcho>,
     }
 
-    /// `style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.
+    /// `style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset
+    /// or pack style a copy records, with its copied `safeArea`, #316) and its font key.
     StyleAdd {
         pub style: String,
         pub name: String,
@@ -185,6 +186,10 @@ resolved! {
         #[schemars(required)]
         pub from: Option<String>,
         pub set: BTreeMap<String, Value>,
+        #[serde(default)]
+        pub safe_area: Option<Value>,
+        #[serde(default)]
+        pub origin: Option<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
         pub font: Option<String>,
@@ -201,11 +206,14 @@ resolved! {
         pub name: Value,
     }
 
-    /// `style.set`: `value` a `ParamValue`, `font` the style's font key after it.
+    /// `style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied
+    /// `safeArea` and `font` key after it.
     StyleSet {
         pub style: String,
         pub path: String,
         pub value: Value,
+        #[serde(default)]
+        pub safe_area: Option<Value>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
         pub font: Option<String>,
@@ -238,6 +246,10 @@ resolved! {
         pub safe_zone: String,
         pub max_chars: u32,
         pub max_lines: u32,
+        #[serde(default)]
+        pub safe_area: Option<Value>,
+        #[serde(default)]
+        pub origin: Option<String>,
         #[serde(default)]
         pub captions: Option<Vec<String>>,
     }

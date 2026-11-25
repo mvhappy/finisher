@@ -19,7 +19,7 @@ import type { FinError, JobView } from "@finisher/contracts";
 import type { LookFrame, LookParams, LookResult, LookSource } from "@finisher/core-types";
 import { commitJobOutput, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError, toFinError } from "../../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../api.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
@@ -46,7 +46,7 @@ import { type ProxyKindDeps, mediaProxyKind } from "./media.proxy.ts";
 import { mediaFramesKind } from "./media.frames.ts";
 import { mediaThumbsKind } from "./media.thumbs.ts";
 import { mediaWaveformKind } from "./media.waveform.ts";
-import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser } from "../materialiser.ts";
+import { bindInputs, INPUT_FILES, type JobInputMaterialiser, localJobInputMaterialiser, rootsJsonOf } from "../materialiser.ts";
 
 export const MEDIA_FAMILY = "media";
 export const MEDIA_LOOK = "media.look";
@@ -138,7 +138,7 @@ function refusal(e: unknown, jobDir: string): FinError {
   const file = (err.details as { file?: unknown } | undefined)?.file;
   if (typeof file !== "string") return err;
   const rel = inside(file, jobDir) ? relative(jobDir, file).split(sep).join("/") : "<outside the job directory>";
-  return finError(err.code, err.message.split(file).join(rel), { ...(err.details as object), file: rel }, err.fix);
+  return finErrorRaw(err.code, err.message.split(file).join(rel), { ...(err.details as object), file: rel }, err.fix);
 }
 
 const exists = (path: string): Promise<boolean> =>
@@ -284,10 +284,11 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachProxies(join(dirs.job, "in"), `job:${ctx.job.id}`, [projectId]), catch: toFinError });
         // The originals, font files, proxies and the font cache, bound where they are and granted
         // to the worker per file (plan 7C Task 7; #327).
-        const rootsJson = deps.projects.rootsOf?.(projectId);
+        // Under the roots the prepare resolved under (#654); a registry without them: its current ones.
+        const roots = done.roots ?? rootsJsonOf(deps.projects.rootsOf?.(projectId));
         yield* bindInputs(ctx, {
           projectId,
-          ...(rootsJson === undefined ? {} : { roots: JSON.stringify(rootsJson) }),
+          ...(roots === undefined ? {} : { roots }),
           legacy: done.legacy ?? {},
           fontCache: join(deps.serverData, "fonts"),
           ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }),

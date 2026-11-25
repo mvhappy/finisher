@@ -10,12 +10,14 @@ mod audio;
 mod captions;
 mod overwrite;
 mod split;
+mod style_apply;
 mod transition;
 
 pub use audio::clip_with_audio;
 pub use captions::caption_import;
 pub use overwrite::overwrite;
 pub use split::split_linked;
+pub use style_apply::{PresetStyle, StyleCopy, apply_preset, apply_zone, copy_of, copy_of_style};
 pub use transition::transition_with_links;
 
 /// What a builder sends: the ops, in order, and echo data saying what it decided (for `fin`'s

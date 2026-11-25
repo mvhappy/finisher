@@ -195,7 +195,13 @@ fn junction(link: &str, target: &str) -> io::Result<Value> {
 /// Runs escape op `op` (`None`: not one of these).
 pub fn run(op: &str, a: &dyn Fn(usize) -> String) -> Option<Value> {
     Some(match op {
-        "connect" => result(op, connect(&a(1))),
+        "connect" => {
+            // How long the attempt took (#441: a closed port must not answer sooner than an open one).
+            let t = std::time::Instant::now();
+            let mut v = result(op, connect(&a(1)));
+            v["ms"] = json!(t.elapsed().as_millis() as u64);
+            v
+        }
         "cred-read" => result(op, cred_read(&a(1))),
         "cred-write" => result(op, cred_write(&a(1))),
         "cred-list" => result(op, cred_list()),

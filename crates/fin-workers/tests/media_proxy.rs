@@ -33,7 +33,7 @@ use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, worker_env};
 use serde_json::json;
 use support::{
     End, Job, Proc, Run, bind_library, binding, bound_file, expect_of, no_calls, rel, spawn_with,
-    write_manifest,
+    write_inputs, write_manifest,
 };
 
 const PROXY_FILE: &str = "proxy.mp4";
@@ -465,10 +465,41 @@ fn library_params(c: &Clip, size_off: u64) -> ProxyParams {
             input: InputName::library("l1").unwrap(),
             root: None,
             rel: serde_json::to_value(rel(&["clip.mp4"])).unwrap(),
-            expect,
+            expect: Some(expect),
             hydrate: false,
         }),
         ..params("fp", ProxyTier::Scrub)
+    }
+}
+
+/// A library with no folder on this machine (the host bound it absent, `unmapped`) is
+/// `FILE_NOT_FOUND {library, reason: unmapped}` with the way back in `fix` (#674).
+#[test]
+fn an_unmapped_library_is_file_not_found_with_its_fix() {
+    let c = clip(&spec(2, Size::new(320, 180)));
+    let job = Job::new();
+    let mut p = library_params(&c, 0);
+    let f = p.file.as_mut().unwrap();
+    f.expect = None;
+    let absent = fin_media::jobs::Bound::absent(Some("unmapped"));
+    write_inputs(&job, None, &binding([(f.input.clone(), absent)]));
+    let run = run(&job, &p);
+    assert_eq!(outcome(&run, "fp").unwrap_err(), "FILE_NOT_FOUND");
+    let (item, e) = &run.item_errors[0];
+    assert_eq!(item, "fp");
+    assert_eq!(e.details["library"], "l1");
+    assert_eq!(e.details["reason"], "unmapped");
+    let fix = e.details["fix"].as_str().expect("a fix");
+    assert!(fix.starts_with("map the library"), "{fix}");
+    assert!(e.message.contains("l1"), "{}", e.message);
+}
+
+/// `p` bound in `job` below `root`, as its worker gets it: the file without the catalogue's
+/// facts, which only the binding carries (#654).
+fn bound_params(job: &Job, p: &ProxyParams, root: &Path) -> ProxyParams {
+    ProxyParams {
+        file: Some(bind_library(job, p.file.as_ref().unwrap(), root)),
+        ..p.clone()
     }
 }
 
@@ -478,8 +509,7 @@ fn library_files_open_through_the_catalogue_s_expectations() {
     let job = Job::new();
     let root = c.path.parent().unwrap();
     // A file that is not what the catalogue says is FILE_CHANGED (the stage rescans it).
-    let changed = library_params(&c, 1);
-    bind_library(&job, changed.file.as_ref().unwrap(), root);
+    let changed = bound_params(&job, &library_params(&c, 1), root);
     assert_eq!(
         outcome(&run(&job, &changed), "fp").unwrap_err(),
         "FILE_CHANGED"
@@ -487,8 +517,7 @@ fn library_files_open_through_the_catalogue_s_expectations() {
     if !gpu_or_skip("library_files_open_through_the_catalogue_s_expectations") {
         return;
     }
-    let same = library_params(&c, 0);
-    bind_library(&job, same.file.as_ref().unwrap(), root);
+    let same = bound_params(&job, &library_params(&c, 0), root);
     let r = outcome(&run(&job, &same), "fp").unwrap();
     assert_eq!(r.frames, 3);
     assert_eq!(ids(&entry(&job, &r.key).join(PROXY_FILE)), ids(&c.path));

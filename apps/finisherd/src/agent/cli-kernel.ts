@@ -145,6 +145,15 @@ export const foldFor = (platform: NodeJS.Platform): ((x: string) => string) =>
       ? (x) => x.toLowerCase()
       : (x) => x;
 
+/**
+ * How the deny and ask path rules compare a rule's pattern with a request's path (`path-rules.ts`
+ * "Case"): as `foldFor`, and on Linux NFC and lower case too (owner, 2026-11-24, #589; NFC as
+ * ext4 `casefold` treats both forms alike, review O1), whatever the volume, so a rule only ever
+ * matches more. Lower-casing is not full Unicode case folding.
+ * Never used for workspace naming or the CLI-home guard, which stay `foldFor`'s.
+ */
+export const ruleFoldFor = (platform: NodeJS.Platform): ((x: string) => string) => (platform === "darwin" || platform === "win32" ? foldFor(platform) : (x) => x.normalize("NFC").toLowerCase());
+
 export const envOf = (e: NodeJS.Platform | PathEnv | undefined): PathEnv => (e === undefined || typeof e === "string" ? hostEnv(e) : e);
 
 const ONE_CHECK = Symbol("oneCheck");

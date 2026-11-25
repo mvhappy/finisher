@@ -23,6 +23,7 @@ use crate::ops::marker_set::MarkerSet;
 use crate::ops::mask_remove::MaskRemove;
 use crate::ops::mask_set::MaskSet;
 use crate::ops::param_set::ParamSet;
+use crate::ops::style_set_safe_area::StyleSetSafeArea;
 use crate::ops::timeline_add::TimelineAdd;
 use crate::ops::timeline_remove::TimelineRemove;
 use crate::ops::timeline_restore::TimelineRestore;
@@ -191,6 +192,9 @@ pub enum Op {
     /// Takes an unused project caption style off the project.
     #[serde(rename = "style.remove")]
     StyleRemove(StyleRemove),
+    /// Sets (or, with no `area`, clears) a project caption style's copied safe area.
+    #[serde(rename = "style.setSafeArea")]
+    StyleSetSafeArea(StyleSetSafeArea),
     /// Pins a font face to an exact file by SHA-256.
     #[serde(rename = "font.pin")]
     FontPin(FontPinOp),

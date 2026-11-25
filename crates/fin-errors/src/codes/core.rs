@@ -98,6 +98,9 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "NEIGHBOURS_GONE", Conflict),
     // Anything a row does not name, and every bug (spec §19).
     Entry::open(F, "INTERNAL", Internal),
+    // A file or folder the server or a crate reads or writes failed underneath (a staged asset,
+    // a job directory, media I/O). Raised before the catalogue knew it; admitted untyped (#323).
+    Entry::open(F, "IO_ERROR", Internal),
     Entry::typed::<PendingFull>(F, Unavailable),
     Entry::typed::<RevGap>(F, Conflict),
 ];

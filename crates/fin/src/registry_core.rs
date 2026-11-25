@@ -5,7 +5,7 @@ use crate::commands::{
     branch, drop, history, listen, log, look, project, render, review, try_cmd, view,
 };
 use crate::registry::{Command, one_of, schema_of};
-use crate::registry_output::output_of;
+use crate::registry_output::{output_of, read_output_of};
 
 pub const CORE_COMMANDS: &[Command] = &[
     Command {
@@ -155,7 +155,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<view::StatusArgs>("status"),
         id: None,
         aliases: &[],
-        output: output_of::<view::StatusOutput>(),
+        output: read_output_of::<view::StatusOutput>(),
     },
     Command {
         name: "look",
@@ -207,7 +207,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         schema: || schema_of::<view::ViewArgs>("view"),
         id: None,
         aliases: &[],
-        output: output_of::<look::out::ViewOutput>(),
+        output: read_output_of::<look::out::ViewOutput>(),
     },
     Command {
         name: "branch.new",

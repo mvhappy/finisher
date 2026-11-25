@@ -440,3 +440,33 @@ fn keyed_single_retry_answers_commit_despite_usage() {
     assert_eq!(again["resolved"], first["resolved"], "{again}");
     assert_eq!(t.rev(), head, "a retry commits nothing");
 }
+
+/// #316 review: a keyed retry of `style set … safeZone` echoes the area the commit left (read
+/// from the state after it, as the font key is), and the retry changes nothing.
+#[test]
+fn keyed_style_zone_retry_echoes_the_committed_area() {
+    let (server, dir, tag) = setup!("keyed_style_zone_retry_echoes_the_committed_area");
+    let t = T(&server, &dir, &tag);
+    let added = t.run(&["style", "add", "--name", "Mine"]);
+    let st = added["bindings"]["$style"].as_str().unwrap().to_string();
+    let args = [
+        "--idem-key",
+        "zone-key",
+        "style",
+        "set",
+        &st,
+        "safeZone",
+        "tiktok",
+    ];
+    let mut first = t.run(&args);
+    let rev = t.rev();
+    let again = t.run(&args);
+    assert_eq!(t.rev(), rev, "a retry commits nothing");
+    assert_eq!(again["resolved"]["safeArea"]["zone"], "tiktok", "{again}");
+    assert_eq!(again["resolved"]["safeArea"]["width"], 720, "{again}");
+    // The retry echoes the commit but for `fonts`: a keyed retry of any font-planning write
+    // plans no pins and leaves `resolved.fonts` out (`builder_fonts::plan_fonts`; `style set
+    // … text.size` alike), so it is not compared here.
+    first["resolved"].as_object_mut().unwrap().remove("fonts");
+    assert_eq!(again, first, "a retry echoes the commit");
+}

@@ -81,6 +81,7 @@ mod plugin_calls;
 mod plugin_outcome;
 mod private_dir;
 mod private_file;
+mod proc_env;
 mod qr;
 mod read_beneath;
 mod registry;
@@ -337,5 +338,39 @@ pub fn process_info(pid: u32) -> Option<ProcessFacts> {
     peer::process_info(pid).map(|p| ProcessFacts {
         ppid: p.ppid,
         start: p.start.to_string(),
+    })
+}
+
+/// The environment of process `pid`, its entries only, never its arguments (`proc_env`, issue
+/// #527: the marked sweep on macOS); `null` for a process that is not ours to read (another
+/// user's, gone, a zombie). macOS only: an error elsewhere, and for any other failure.
+#[napi]
+pub fn process_environment(pid: u32) -> Result<Option<Vec<String>>> {
+    proc_env::process_environment(pid)
+        .map(|env| {
+            env.map(|entries| {
+                entries
+                    .iter()
+                    .map(|e| String::from_utf8_lossy(e).into_owned())
+                    .collect()
+            })
+        })
+        .map_err(|e| {
+            Error::new(
+                Status::GenericFailure,
+                format!("the process environment cannot be read: {e}"),
+            )
+        })
+}
+
+/// Every process's pid (`proc_env::process_ids`, `proc_listallpids`); macOS only: an error
+/// elsewhere.
+#[napi]
+pub fn process_ids() -> Result<Vec<u32>> {
+    proc_env::process_ids().map_err(|e| {
+        Error::new(
+            Status::GenericFailure,
+            format!("the processes cannot be listed: {e}"),
+        )
     })
 }

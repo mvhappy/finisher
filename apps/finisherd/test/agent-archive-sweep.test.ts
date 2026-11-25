@@ -17,7 +17,7 @@ import { finError } from "../src/errors.ts";
 import { LOCAL } from "../src/principal.ts";
 import { open, rpcBranchOps } from "./support/agent-open.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 let tmp: string;
 let serverData: string;
@@ -106,7 +106,7 @@ describe("a joiner's failed open (#367)", () => {
     // Both write the root, and a person merges all of it with both live: the merge defers the archive.
     for (const [s, at] of [[parent, 0], [co, 2]] as const) {
       const c = await server.agent(credentialPath(core.store.root, s.id));
-      ok(await commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: root }));
+      ok(await commitAtHead(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: root }));
     }
     const { item } = await request(local, projectId, root);
     const merged = ok<{ archived: boolean }>(await local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
@@ -154,7 +154,7 @@ describe("a review merged while its root was archived (#367 review)", () => {
     const s = (await open(core, local, projectId)).session;
     const root = s.rootBranch!;
     const c = await server.agent(credentialPath(core.store.root, s.id));
-    ok(await commit(c, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch: root }));
+    ok(await commitAtHead(c, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch: root }));
     const { item } = await request(local, projectId, root);
     core.store.apply(s.id, { kind: "ended", reason: "briefDone" });
     core.credentials.drain(s.id);
@@ -170,7 +170,7 @@ describe("a review merged while its root was archived (#367 review)", () => {
     const co = (await open(core, local, projectId, { root: control, parent: parent.id, role: "fixer" })).session;
     for (const [s, at] of [[parent, 0], [co, 2]] as const) {
       const c = await server.agent(credentialPath(core.store.root, s.id));
-      ok(await commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: control }));
+      ok(await commitAtHead(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch: control }));
     }
     const first = await request(local, projectId, control);
     expect(ok<{ archived: boolean }>(await local.call("review.merge", { itemId: first.item.id, expect: first.item.snapshot, idemKey: id(), acceptPending: true })).archived).toBe(false);

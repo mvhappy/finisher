@@ -85,7 +85,8 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &EvalCmd) -> Result<Va
     }
     let plan = backend.project_call(tag, payload)?;
     // The plan names its timeline (`plan.timeline`, #571 item 25).
-    Ok(json!({ "plan": plan }))
+    let doc = json!({ "rev": snap.rev, "plan": plan });
+    Ok(crate::seen::saw(backend, &branch, &snap, doc))
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ import type { CommittedTx } from "@finisher/core-types";
 import { RpcSchema } from "effect/rpc";
 import { expect, test } from "vitest";
 import { FEATURE_RPCS } from "./generated/rpc-index.ts";
-import { FinError, FinRpcs, INLINE_RPCS, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
+import { checkDetails, type DetailsArgs, detailsOf, type ErrorCode, type ErrorDetails, FinError, FinRpcs, INLINE_RPCS, MERGE_INCLUDE_MAX, PROTOCOL_VERSION, ruleOf, SEEN_IDS_MAX, SEEN_NOTICES_MAX, SERVER_FEATURES, STREAM_RPCS, TX_COMMIT_DEDUPED_CAPABILITY, TX_COMMIT_DRY_RUN_CAPABILITY, TX_SEEN_REV_CAPABILITY, TxCommitSuccess } from "./index.ts";
 
 test("protocol version is 2 (5A: the handshake, tickets, asset.probe {projectId})", () => {
   expect(PROTOCOL_VERSION).toBe(2);
@@ -55,7 +55,7 @@ test("branch_seen_payloads (arch D41, #303): a receipt, never a bare rev, moves 
   for (const tag of ["branch.seen", "branch.seen.ack"] as const) expect(ruleOf(tag)).toMatchObject({ scopes: ["project.read"], resolve: ["project", "branch"] });
   // Announced once the store judges it (schema 9, plan Task 3), not before.
   expect(TX_SEEN_REV_CAPABILITY).toBe("tx.seenRev");
-  expect(SERVER_FEATURES).not.toContain(TX_SEEN_REV_CAPABILITY);
+  expect(SERVER_FEATURES).toContain(TX_SEEN_REV_CAPABILITY);
 });
 
 test("snapshot_generation_is_required (NODE-8): protocol 2 commits and subscribes with it", () => {
@@ -82,7 +82,7 @@ test("the group exposes exactly the tags of fin-core's generated RPC_METHODS mir
 });
 
 test("ops.subscribe, project.events, the watches and auth.pair.pending are streaming rpcs and the others are not", () => {
-  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch", "models.watch"]);
+  const streams = new Set(["ops.subscribe", "patches.subscribe", "project.events", "jobs.watch", "library.watch", "agent.watch", "auth.pair.pending", "auth.devices.watch", "review.watch", "models.watch", "workspace.watch", "presence.subscribe"]);
   for (const [tag, rpc] of FinRpcs.requests) {
     expect(RpcSchema.isStreamSchema(rpc.successSchema), tag).toBe(streams.has(tag));
   }
@@ -187,4 +187,56 @@ test("FinError round-trips through encode/decode", async () => {
   expect(decoded).toBeInstanceOf(FinError);
   expect(decoded.code).toBe("ASSET_NOT_FOUND");
   expect(decoded.fix).toBe("check the path");
+});
+
+// Typed details by code (arch D51, #323 Task 3): `code` stays an open string (an older reader
+// takes a newer server's code, D39), `details` stays unknown on the wire, typed access narrows.
+const typed = <C extends ErrorCode>(code: C, message: string, ...rest: DetailsArgs<C>) => new FinError({ code, message, details: rest[0] ?? {} });
+
+test("an unknown code decodes: the code is an open string", () => {
+  const decode = Schema.decodeUnknownExit(FinError);
+  const newer = decode({ _tag: "FinError", code: "A_CODE_FROM_A_NEWER_SERVER", message: "m", details: { any: 1 } });
+  expect(newer._tag).toBe("Success");
+  const e = new FinError({ code: "A_CODE_FROM_A_NEWER_SERVER", message: "m", details: {} });
+  expect(detailsOf(e, "LIBRARY_ID_TAKEN")).toBeUndefined();
+});
+
+test("detailsOf: typed details for a known code, undefined for another code or a mismatch", () => {
+  const taken = typed("LIBRARY_ID_TAKEN", "taken", { id: "lib-1" });
+  const d: ErrorDetails["LIBRARY_ID_TAKEN"] | undefined = detailsOf(taken, "LIBRARY_ID_TAKEN");
+  expect(d).toEqual({ id: "lib-1" });
+  // Readers are tolerant: a field they do not know is ignored, not refused.
+  expect(detailsOf(new FinError({ code: "LIBRARY_ID_TAKEN", message: "m", details: { id: "x", later: true } }), "LIBRARY_ID_TAKEN")).toEqual({ id: "x" });
+  expect(detailsOf(taken, "REV_GAP")).toBeUndefined();
+  expect(detailsOf(new FinError({ code: "LIBRARY_ID_TAKEN", message: "m", details: { id: 4 } }), "LIBRARY_ID_TAKEN")).toBeUndefined();
+  expect(detailsOf(new FinError({ code: "LIBRARY_ID_TAKEN", message: "m", details: null }), "LIBRARY_ID_TAKEN")).toBeUndefined();
+  // An untyped (`Open`) code's details are any object.
+  expect(detailsOf(new FinError({ code: "CONFLICT", message: "m", details: { reason: "x" } }), "CONFLICT")).toEqual({ reason: "x" });
+  expect(detailsOf(new FinError({ code: "CONFLICT", message: "m", details: [1] }), "CONFLICT")).toBeUndefined();
+  expect(detailsOf({ code: "REV_GAP", details: { have: 3, got: 5 } }, "REV_GAP")).toEqual({ have: 3, got: 5 });
+});
+
+test("checkDetails: writers are strict (an undeclared field is refused), unknown codes unchecked", () => {
+  expect(checkDetails("LIBRARY_ID_TAKEN", { id: "x" })).toBeUndefined();
+  expect(checkDetails("LIBRARY_ID_TAKEN", { id: "x", extra: 1 })).toMatch(/extra/);
+  expect(checkDetails("LIBRARY_ID_TAKEN", {})).toMatch(/id/);
+  expect(checkDetails("REV_GAP", { have: 1.5, got: 2 })).toBeDefined();
+  expect(checkDetails("CONFLICT", { anything: [1] })).toBeUndefined();
+  expect(checkDetails("CONFLICT", null)).toMatch(/object/);
+  expect(checkDetails("CONFLICT", [1])).toMatch(/object/);
+  expect(checkDetails("A_CODE_FROM_A_NEWER_SERVER", { any: 1 })).toBeUndefined();
+});
+
+test("finError's details are optional only where the code's schema admits {} (a type test)", () => {
+  expect(typed("NOT_FOUND", "gone").details).toEqual({});
+  expect(typed("NOT_FOUND", "gone", { path: "x" }).details).toEqual({ path: "x" });
+  expect(typed("LIBRARY_ID_TAKEN", "taken", { id: "x" }).code).toBe("LIBRARY_ID_TAKEN");
+  // @ts-expect-error LIBRARY_ID_TAKEN's details have a required field.
+  typed("LIBRARY_ID_TAKEN", "taken");
+  // @ts-expect-error a writer may not send a field the code does not declare.
+  typed("LIBRARY_ID_TAKEN", "taken", { id: "x", extra: 1 });
+  // @ts-expect-error a code the catalogue does not list goes through `finErrorRaw`.
+  typed("NO_SUCH_CODE_EVER", "m");
+  const code: FinError["code"] = "ANY_STRING_STILL_FITS";
+  expect(code).toBe("ANY_STRING_STILL_FITS");
 });

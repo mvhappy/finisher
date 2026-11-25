@@ -54,6 +54,8 @@ export interface PathAnswer {
 
 /** The answer when a job cannot be answered (a deadline, a dead worker, an error): the guard denies, the write is outside. */
 export const DENIED: PathAnswer = Object.freeze({ verdict: "unresolvable", inside: false });
+/** The same answer for a job past a bound (a deadline, a full queue, a stuck worker; `path-worker.ts`), told from a failure's by identity (`permissions.ts`, `Explained.late`). */
+export const LATE: PathAnswer = Object.freeze({ verdict: "unresolvable", inside: false });
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
 /** A value as it may cross (module docs): a scalar as it is, anything else `{}`. */

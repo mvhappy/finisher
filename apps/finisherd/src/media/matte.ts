@@ -13,7 +13,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { MatteEncodeParams, TestMatteProducerParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_MATTE_ENCODE, MEDIA_TEST_MATTE_PRODUCER, type MatteHost, TX_ID, matteArgsHash, matteFromLog } from "../jobs/kinds/media.matteEncode.ts";
 import { anotherBranch } from "./idem-author.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
@@ -55,7 +55,7 @@ export function matteSize(width: number, height: number, max = TEST_MATTE_MAX_SI
 function resultOf(job: JobView, what: string): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
   const e = job.error;
-  return Effect.fail(e === undefined ? finError("JOB_FAILED", `the ${what} ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix));
+  return Effect.fail(e === undefined ? finError("JOB_FAILED", `the ${what} ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }
 
 function waitFor(deps: MatteDeps, job: JobView, what: string): Effect.Effect<unknown, FinError> {

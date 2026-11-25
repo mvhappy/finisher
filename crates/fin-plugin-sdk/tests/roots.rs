@@ -331,6 +331,21 @@ fn files_open_by_handle_and_refusals_follow_the_table() {
             op("list", "tmp", ""),
             ok(json!(["deep:dir", "rw.txt:file"])),
         ),
+        // A directory opened for writing is not a regular file, as a read (#513).
+        (
+            write("tmp", "deep", "x", "write"),
+            err(
+                "PLUGIN_COMMAND_FAILED",
+                json!({ "reason": "notRegular", "handle": "tmp", "path": "deep" }),
+            ),
+        ),
+        (
+            write("tmp", "deep", "x", "readWrite"),
+            err(
+                "PLUGIN_COMMAND_FAILED",
+                json!({ "reason": "notRegular", "handle": "tmp", "path": "deep" }),
+            ),
+        ),
         // An open file is held to its mode.
         (
             op("readBack", "tmp", "rw.txt"),
@@ -461,6 +476,12 @@ fn a_link_at_any_segment_under_in_and_out_is_refused() {
             json!({ "reason": "link", "handle": handle, "path": path }),
         )
     };
+    let not_regular = |handle: &str, path: &str| {
+        err(
+            "PLUGIN_PROTOCOL",
+            json!({ "reason": "notRegular", "handle": handle, "path": path }),
+        )
+    };
     let cases = [
         (op("read", "in", "via/x.txt"), link("in", "via/x.txt")),
         (op("list", "in", "via/sub"), link("in", "via/sub")),
@@ -476,6 +497,9 @@ fn a_link_at_any_segment_under_in_and_out_is_refused() {
         (op("read", "tmp", "via/x.txt"), ok(json!("away"))),
         // A real path still opens, its parents made; `""` lists the (linked) root.
         (write("made/new.txt", "write"), ok(json!(1))),
+        // Under `out` a directory opened for writing is the host's fault (#513).
+        (write("made", "write"), not_regular("out", "made")),
+        (write("made", "readWrite"), not_regular("out", "made")),
         (op("list", "in", ""), ok(json!(["via:link"]))),
         (op("remove", "out", "tree"), ok(Value::Null)),
         // The final link itself is removed, not what it points to.

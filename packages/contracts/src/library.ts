@@ -376,3 +376,6 @@ export const LibraryWatchEventSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("files"), events: Schema.Array(FileEventSchema), dropped: Schema.Number }),
 ]);
 export type LibraryWatchEvent = typeof LibraryWatchEventSchema.Type;
+
+/** The `library.set` fields only a person changes (`library.admin`; the only ones audited). */
+export const LIBRARY_ADMIN_FIELDS = ["hydrate", "bandwidthMiBs", "acceptVolume", "acceptUnmounted", "acceptEmptyRoot", "aliases"] as const;

@@ -99,26 +99,27 @@
 // - A layer that cannot be read denies (its synthetic `deny **`, `trust.ts`), so a broken file
 //   never opens a tool.
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { FinError, Harness, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { canonicalJson } from "./approvals.ts";
 import { type CliHomeRule, ruleFor } from "./cli-home-rule.ts";
-import type { PathEnv } from "./cli-kernel.ts";
+import { envOf, type PathEnv } from "./cli-kernel.ts";
 import { patchPaths } from "./cli-paths.ts";
 import { globMatch } from "./glob.ts";
-import { guardJob, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
+import { guardJob, LATE, type PathAnswer, type PathJob, writeJob } from "./path-job.ts";
+import type { Decided, Late } from "./path-identity.ts";
 import { pathRuleHit, RequestPaths } from "./path-rules.ts";
 import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { exactlyRememberable } from "./remember.ts";
 import type { SessionWorkspace } from "./session-workspace.ts";
+import { SHELL_TOOLS } from "./shell-tools.ts";
 import { HARNESS_ASK_RULE, harnessLift, type Layer, NOTHING_RESOLVED, type RuleSource, RuleSet } from "./rules.ts";
 
 /** The file tools that write (Claude Code's, Codex's patch, the built-in loop's). */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "workspace_write"]);
-/** The shell's names (AM-7, 7D Task 20): Claude Code's `Bash` and Codex's `shell`. */
-export const SHELL_TOOLS: readonly string[] = ["Bash", "shell"];
+export { SHELL_TOOLS } from "./shell-tools.ts";
 /**
  * The shell tools a harness's own CLI runs commands with, by its tool name, whose commands
  * `cli/attribution.ts` matches (inferred attribution): Claude Code's `Bash`; Codex's own `shell`
@@ -168,6 +169,8 @@ export interface ProviderRequest {
   readonly finalAsk?: boolean;
   /** The CLI's own shell (`shellToolsOf`): `unconfined: "cli"` reads as unconfined (module docs; set by the runtime). */
   readonly nativeShell?: boolean;
+  /** Take what each target resolved to as the rules spell it (`Explained.opened`; the built-in workspace tools). */
+  readonly bind?: boolean;
 }
 
 /** A decision and why: the rule and layer that decided, or the mode. */
@@ -182,6 +185,21 @@ export interface Explained {
   readonly folder?: string;
   /** An ask no remembered allow can lift (a search, a path that does not normalise or walks elsewhere): its card offers no remember. */
   readonly remember?: false;
+  /** What the decision resolved each target to, for a request that binds (`RequestPaths.opened`): the built-in tools open exactly that. */
+  readonly opened?: readonly Decided[];
+  /**
+   * What did not answer in time, when the decision failed closed for it: a deny so caused is the
+   * retryable `decisionLate` (first decision or one taken again after a card, `builtin/workspace-rules.ts`,
+   * `provider-requests.ts`); never on a deny a rule or check gave on its own.
+   */
+  readonly late?: Late;
+}
+
+/** What one decision learnt beside its answer (`Explained.opened`, `late`); `certain`: a deny that waited on nothing. */
+interface Facts {
+  paths?: RequestPaths;
+  late?: Late;
+  certain?: boolean;
 }
 
 const field = (input: unknown, key: string): unknown => (input !== null && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>)[key] : undefined);
@@ -258,7 +276,7 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
   // The path worker loads now, so a first decision rarely waits for it (`path-worker.ts`); a test's
   // `PathEnv` runs its jobs in-process and needs none.
   if (typeof d.platform !== "object") void (d.paths ?? pathWorker()).prewarm();
-  const explain = (s: Session, req: ProviderRequest) =>
+  const decide = (s: Session, req: ProviderRequest, facts: Facts) =>
     Effect.gen(function* () {
       const layered = yield* Effect.try({ try: () => d.rules.layers({ session: s }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
       const text = textOf(req.input);
@@ -266,8 +284,9 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const names = namesOf(req.tool, big ? "" : text);
       const dirOfSession = d.dirOf(s.projectId);
       // The captured workspace, else its spelling, resolved per request (`session-workspace.ts`);
-      // the fallback's project folder is looked up again where each check runs (after the waits).
-      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : join(dir, "workspace", s.id));
+      // the fallback's project folder is looked up again where each check runs (after the waits),
+      // joined as the session's platform joins (a test's virtual POSIX env on a Windows host, #546).
+      const fallback = (dir = d.dirOf(s.projectId)) => (dir === undefined ? undefined : envOf(d.platform).path.join(dir, "workspace", s.id));
       const workspace = req.workspace ?? fallback(dirOfSession);
       const pathCtx = {
         workspace,
@@ -275,24 +294,30 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         requestHome: req.cliHome?.home ?? d.home ?? homedir(),
         platform: d.platform ?? process.platform,
         writeTools: WRITE_TOOLS,
+        ...(req.bind === true ? { bind: true } : {}),
         text,
         ...(layered.lifts === undefined ? {} : { lifts: layered.lifts }),
       };
       // A file tool's cards and lifts name its targets' resolved paths (module docs), resolved once
       // and only when an ask needs them (`path-rules.ts` "Cost"): until then it is never lifted.
       const paths = new RequestPaths(req.tool, req.input, pathCtx, big);
+      facts.paths = paths;
       const targets = Effect.tryPromise({ try: () => paths.targets(), catch: (e) => finError("INTERNAL", `file paths cannot be resolved: ${String(e)}`) });
       const specific = specificOf(names);
       // The lifts are the layers' own (a big input's renamed rules match no remembered allow).
       const set = new RuleSet(big ? naming(layered.rules, req.tool) : layered.rules, layered.lifts);
       let o = set.decide(names, s, NOTHING_RESOLVED, specific, paths.class === "text" ? undefined : null);
       const command = o.command ?? names[0]!;
-      if (o.effect === "deny") return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      if (o.effect === "deny") {
+        facts.certain = true;
+        return { decision: "deny", reason: "rule", rule: o.rule.id, layer: o.layer, command } satisfies Explained;
+      }
       // A file tool's path rules, matched on its normalised path (`path-rules.ts`, AGENT-5).
       const p = yield* Effect.tryPromise({
         try: () => pathRuleHit(layered.rules, s, req.tool, pathCtx, paths),
         catch: (e) => finError("INTERNAL", `path rules cannot be decided: ${String(e)}`),
       });
+      facts.certain = p?.effect === "deny" && p.unsure !== true;
       if (p?.effect === "deny") return { decision: "deny", reason: "rule", rule: p.rule.id, layer: p.rule.layer, command: p.command } satisfies Explained;
       const unconfined = req.unconfined === true || req.unconfined === "cli";
       const guarded = req.cliHome !== undefined && CLI_HOME_TOOLS.has(req.tool);
@@ -301,7 +326,11 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
       const judged = req.workspace ?? fallback();
       // An unknown workspace would judge the path against `/` and fail open (review 7D opt2 S3):
       // deny instead, since the CLI still resolves against its workspace.
-      if (guarded && judged === undefined) return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+      // A check's own deny (as the write check's below, when no worker ran): never late (#676 review).
+      if (guarded && judged === undefined) {
+        facts.certain = true;
+        return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.unresolvable`, layer: "managed", command } satisfies Explained;
+      }
       // `plan`: the path as the CLI opens it (`insideAsOpened`), textually (7C's sandbox is the
       // real bound). Unconfined (either way, the CLI process holds its file tools' writes to the
       // workspace): its kernel path too, since nothing else stops a link. A shell command is
@@ -325,13 +354,20 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         };
         // An interrupted decision (its turn ended) takes its job out of the queue (`signal`, #576 review).
         answer = yield* Effect.promise((signal) => (d.paths ?? pathWorker()).run(job, d.platform, signal));
+        // A job past a bound is `LATE` itself (a failure is `DENIED`: its own deny, never late).
+        if (answer === LATE) facts.late = { what: "pathWorker" };
+        facts.certain = answer !== LATE;
       }
       if (guarded) {
         const verdict = answer.verdict ?? "unresolvable";
         if (verdict === "inventoryWritable") return { decision: "deny", reason: "cliHome", rule: `${CLI_HOME_RULE}.inventoryWritable`, layer: "managed", command, ...(answer.folder === undefined ? {} : { folder: answer.folder }) } satisfies Explained;
         if (verdict !== false) return { decision: "deny", reason: "cliHome", rule: verdict === "home" ? CLI_HOME_RULE : `${CLI_HOME_RULE}.${verdict}`, layer: "managed", command } satisfies Explained;
       }
-      if (writeChecked && !(named && answer.inside === true)) return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
+      if (writeChecked && !(named && answer.inside === true)) {
+        // Late only when the worker that judged it was (`LATE`); otherwise the check's own deny.
+        facts.certain = answer !== LATE;
+        return { decision: "deny", reason: s.mode === "plan" ? "mode" : "unconfined", command } satisfies Explained;
+      }
       // A CLI's own shell is its child: under "cli" it is unconfined too (AM-7), and nothing lifts
       // its managed ask, so it is decided there before any other ask (AM-2).
       const shell = SHELL_TOOLS.includes(req.tool);
@@ -356,6 +392,16 @@ export function providerPermissions(d: PermissionsDeps): ProviderPermissions {
         return { decision: "allow", reason: "remembered", rule: lifted[0]!.id, layer: lifted[0]!.layer, command: all[0]!.name } satisfies Explained;
       }
       return { decision: "allow", reason: "sandbox", command } satisfies Explained;
+    });
+  // The decision, with what it resolved and whether it failed closed for want of time (`Explained`).
+  const explain = (s: Session, req: ProviderRequest) =>
+    Effect.gen(function* () {
+      const facts: Facts = {};
+      const x: Explained = yield* decide(s, req, facts);
+      const opened = facts.paths?.opened();
+      // A deny that waited on nothing late (a matching rule, a check answered in time) stands as it is.
+      const late = x.decision === "deny" && facts.certain === true ? undefined : (facts.late ?? facts.paths?.late);
+      return { ...x, ...(opened === undefined ? {} : { opened }), ...(late === undefined ? {} : { late }) } satisfies Explained;
     });
   return {
     explain,

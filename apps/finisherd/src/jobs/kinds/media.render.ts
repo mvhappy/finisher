@@ -32,7 +32,7 @@ import type { FinError } from "@finisher/contracts";
 import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
 import { checkExportOutput, CommitCancel, commitJobOutput, exportCommitBound, exportFileMatches, exportVideoHardware } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError, toFinError } from "../../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { explainChecking } from "../../media/encoder-quality.ts";
 import { exportDestination, inside, readExportRecord, recordExport } from "../../media/destination.ts";
 import { avoidExtra } from "../../media/avoid.ts";
@@ -190,7 +190,7 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
   }
   if (typeof d.file !== "string") return err;
   const rel = inside(d.file, jobDir) ? relative(jobDir, d.file).split(sep).join("/") : "<the destination>";
-  return finError(err.code, err.message.split(d.file).join(rel), { ...(err.details as object), file: rel }, err.fix);
+  return finErrorRaw(err.code, err.message.split(d.file).join(rel), { ...(err.details as object), file: rel }, err.fix);
 }
 
 /** Windows, an agent's export with `--overwrite` and a file there: refused until Batch G runs the confined commit on a host. */
@@ -265,7 +265,8 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           }),
         ).pipe(Effect.mapError((e) => (deps.checking === undefined ? e : explainChecking(e, deps.checking))));
         // The originals and font files, bound (no font cache: an export draws no caption yet). An
-        // original not there fails here, never in the worker (the local prepare refused it already).
+        // original not there fails here, never in the worker: the prepare's preflight refuses one
+        // already gone when it re-reads the facts; the binding catches one gone since (#654).
         const bound = yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
         const gone = bound.absent.filter((a) => a.input.startsWith("asset:")).map((a) => ({ asset: a.input.slice("asset:".length), reason: "missing" }));
         if (gone.length > 0) return yield* Effect.fail(originalsMissing(gone));

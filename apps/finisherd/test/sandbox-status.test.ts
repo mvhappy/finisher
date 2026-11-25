@@ -12,7 +12,9 @@ import type { Audit } from "../src/control/audit.ts";
 import { exitVerdict } from "../src/jobs/host.ts";
 import {
   LANDLOCK_FIX,
+  NETWORK_FILTER_FIX,
   NOT_READY_FIX,
+  networkWarning,
   type SandboxMechanism,
   SandboxReporter,
   type SandboxNamespaces,
@@ -40,7 +42,7 @@ const deps = (status: SandboxStatus, reporter?: SandboxReporter) => ({
 });
 
 /** fin-sandbox's `READY` per OS (`crates/fin-sandbox/src/status.rs`, mirrored by its `tests/status.rs`). */
-const READY: Record<string, readonly string[]> = { linux: ["plugin", "worker", "hook"], macos: ["plugin"], windows: ["plugin"] };
+const READY: Record<string, readonly string[]> = { linux: ["plugin", "worker", "hook"], macos: ["plugin", "hook"], windows: ["plugin"] };
 const STUB = "FIN_TEST_SANDBOX_STATUS";
 const READY_STUB = "FIN_TEST_SANDBOX_READY";
 const NS_STUB = "FIN_TEST_SANDBOX_NAMESPACES";
@@ -218,3 +220,40 @@ describe("plugins unconfined (sp8b Decision 17)", () => {
     expect(await pluginWarnings(all(ENFORCED), 1)).toEqual([expect.objectContaining({ code: "PLUGINS_UNCONFINED", details: expect.objectContaining({ reason: "spawnerUnconfined", enabled: 1 }) })]);
   });
 });
+
+describe("#441: the Windows no-network filter", () => {
+  const win = (network: SandboxStatus["network"], m: SandboxMechanism = { kind: "enforced", detail: "appcontainer" }): SandboxStatus => ({ ...all(m, "windows"), network });
+
+  test("a missing or unreadable filter warns where a profile without network is confined", () => {
+    expect(networkWarning(win({ kind: "missing" }))).toEqual({
+      code: "SANDBOX_NETWORK_UNFILTERED",
+      message: expect.stringContaining("can tell which ports of this computer are open"),
+      details: { os: "windows", reason: "filterMissing" },
+      fix: NETWORK_FILTER_FIX,
+    });
+    expect(networkWarning(win({ kind: "unreadable", reason: "FwpmFilterGetByKey0: 0x00000005" }))?.details).toEqual({ os: "windows", reason: "statusUnreadable", error: "FwpmFilterGetByKey0: 0x00000005" });
+    expect(NETWORK_FILTER_FIX).toContain("finisherd sandbox network install");
+  });
+
+  test("no warning with the filter, off Windows, or where nothing without network is confined", () => {
+    expect(networkWarning(win({ kind: "installed" }))).toBeUndefined();
+    expect(networkWarning({ ...all(ENFORCED), network: { kind: "notApplicable" } })).toBeUndefined();
+    expect(networkWarning(win({ kind: "missing" }, NOT_READY))).toBeUndefined();
+    // A status without the field (a stub) is not a missing filter.
+    expect(networkWarning(all(ENFORCED))).toBeUndefined();
+  });
+
+  test("server.status carries it", async () => {
+    const s = await Effect.runPromise(serverStatus(deps(win({ kind: "missing" }))));
+    expect(s.warnings).toContainEqual(expect.objectContaining({ code: "SANDBOX_NETWORK_UNFILTERED", details: { os: "windows", reason: "filterMissing" } }));
+    const filtered = await Effect.runPromise(serverStatus(deps(win({ kind: "installed" }))));
+    expect(filtered.warnings.map((w) => w.code)).not.toContain("SANDBOX_NETWORK_UNFILTERED");
+  });
+
+  test("this host's status names the filter (off Windows: not applicable)", () => {
+    const n = sandboxStatus().network;
+    if (process.platform === "win32") expect(["installed", "missing", "unreadable"]).toContain(n.kind);
+    else expect(n).toEqual({ kind: "notApplicable" });
+  });
+});
+

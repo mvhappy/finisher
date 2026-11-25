@@ -3443,7 +3443,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.",
+              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset\nor pack style a copy records, with its copied `safeArea`, #316) and its font key.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -3465,6 +3465,13 @@
                 "name": {
                   "type": "string"
                 },
+                "origin": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "pack": {
                   "anyOf": [
                     {
@@ -3474,6 +3481,9 @@
                       "type": "null"
                     }
                   ],
+                  "default": null
+                },
+                "safeArea": {
                   "default": null
                 },
                 "set": {
@@ -3577,7 +3587,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`style.set`: `value` a `ParamValue`, `font` the style's font key after it.",
+              "description": "`style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied\n`safeArea` and `font` key after it.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -3595,6 +3605,9 @@
                 },
                 "path": {
                   "type": "string"
+                },
+                "safeArea": {
+                  "default": null
                 },
                 "style": {
                   "type": "string"
@@ -5390,6 +5403,42 @@
             "duration"
           ],
           "type": "object"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5431,6 +5480,51 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         },
         "total": {
           "format": "uint",
@@ -9222,7 +9316,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.",
+              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset\nor pack style a copy records, with its copied `safeArea`, #316) and its font key.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -9244,6 +9338,13 @@
                 "name": {
                   "type": "string"
                 },
+                "origin": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "pack": {
                   "anyOf": [
                     {
@@ -9253,6 +9354,9 @@
                       "type": "null"
                     }
                   ],
+                  "default": null
+                },
+                "safeArea": {
                   "default": null
                 },
                 "set": {
@@ -9356,7 +9460,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`style.set`: `value` a `ParamValue`, `font` the style's font key after it.",
+              "description": "`style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied\n`safeArea` and `font` key after it.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -9374,6 +9478,9 @@
                 },
                 "path": {
                   "type": "string"
+                },
+                "safeArea": {
+                  "default": null
                 },
                 "style": {
                   "type": "string"
@@ -10539,6 +10646,42 @@
             "assets"
           ],
           "type": "object"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10580,6 +10723,51 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         },
         "topLevelAssets": {
           "format": "uint",
@@ -15029,6 +15217,42 @@
             "animated"
           ],
           "type": "object"
+        },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -15070,6 +15294,51 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         },
         "total": {
           "format": "uint",
@@ -15426,6 +15695,44 @@
       "title": "effect.remove"
     },
     "eval.audio": {
+      "$defs": {
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`fin eval audio`: the audio plan over `--range`.",
       "properties": {
@@ -15449,15 +15756,104 @@
         },
         "plan": {
           "description": "`fin_core`'s `AudioPlan`, which names its timeline."
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         }
       },
       "required": [
-        "plan"
+        "plan",
+        "rev"
       ],
       "title": "eval.audio",
       "type": "object"
     },
     "eval.frame": {
+      "$defs": {
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`fin eval frame`: the frame plan at `--at`.",
       "properties": {
@@ -15481,10 +15877,61 @@
         },
         "plan": {
           "description": "`fin_core`'s `FramePlan`, which names its timeline."
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         }
       },
       "required": [
-        "plan"
+        "plan",
+        "rev"
       ],
       "title": "eval.frame",
       "type": "object"
@@ -36613,6 +37060,42 @@
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
         },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        },
         "StatusWarning": {
           "description": "One of the server's status warnings.",
           "properties": {
@@ -36838,6 +37321,51 @@
             "null"
           ]
         },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
+        },
         "timelines": {
           "items": {
             "$ref": "#/$defs/TimelineSummary"
@@ -37032,7 +37560,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.",
+              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset\nor pack style a copy records, with its copied `safeArea`, #316) and its font key.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -37054,6 +37582,13 @@
                 "name": {
                   "type": "string"
                 },
+                "origin": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "pack": {
                   "anyOf": [
                     {
@@ -37063,6 +37598,9 @@
                       "type": "null"
                     }
                   ],
+                  "default": null
+                },
+                "safeArea": {
                   "default": null
                 },
                 "set": {
@@ -37139,7 +37677,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's) and its font key.",
+              "description": "`style.add`: the style, what it was copied from (`pack`, a pack's; `origin`, the preset\nor pack style a copy records, with its copied `safeArea`, #316) and its font key.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -37161,6 +37699,13 @@
                 "name": {
                   "type": "string"
                 },
+                "origin": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "pack": {
                   "anyOf": [
                     {
@@ -37170,6 +37715,9 @@
                       "type": "null"
                     }
                   ],
+                  "default": null
+                },
+                "safeArea": {
                   "default": null
                 },
                 "set": {
@@ -37208,6 +37756,42 @@
     },
     "style.ls": {
       "$defs": {
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        },
         "StyleLine": {
           "description": "One style: its font key (and whether the project pins it), size, safe zone and line\nlimits; `captions` using it, for a project style.",
           "properties": {
@@ -37240,8 +37824,18 @@
             "name": {
               "type": "string"
             },
+            "origin": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "pinned": {
               "type": "boolean"
+            },
+            "safeArea": {
+              "default": null
             },
             "safeZone": {
               "type": "string"
@@ -37295,6 +37889,51 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         },
         "styles": {
           "items": {
@@ -37643,7 +38282,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`style.set`: `value` a `ParamValue`, `font` the style's font key after it.",
+              "description": "`style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied\n`safeArea` and `font` key after it.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -37661,6 +38300,9 @@
                 },
                 "path": {
                   "type": "string"
+                },
+                "safeArea": {
+                  "default": null
                 },
                 "style": {
                   "type": "string"
@@ -37732,7 +38374,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`style.set`: `value` a `ParamValue`, `font` the style's font key after it.",
+              "description": "`style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied\n`safeArea` and `font` key after it.",
               "properties": {
                 "font": {
                   "type": "string"
@@ -37750,6 +38392,9 @@
                 },
                 "path": {
                   "type": "string"
+                },
+                "safeArea": {
+                  "default": null
                 },
                 "style": {
                   "type": "string"
@@ -38489,6 +39134,42 @@
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
         },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        },
         "TrackRow": {
           "description": "One track, in compositing order: its items, end and flags.",
           "properties": {
@@ -38580,6 +39261,51 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         },
         "total": {
           "format": "uint",
@@ -40186,6 +40912,42 @@
           "pattern": "^(0|-?[1-9]\\d*(/([2-9]\\d*|1\\d+))?)$",
           "type": "string"
         },
+        "SeenNotice": {
+          "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
+          "properties": {
+            "author": {
+              "type": "string"
+            },
+            "ids": {
+              "description": "At most 16 of the entity ids its diff names.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "idsTotal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rev",
+            "author",
+            "txId",
+            "ids",
+            "idsTotal"
+          ],
+          "type": "object"
+        },
         "ViewRange": {
           "description": "`--range` resolved; an open end is `null`.",
           "properties": {
@@ -40321,6 +41083,51 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "since": {
+          "description": "What other authors committed on the branch since the reader's read cursor, on a read's\nanswer (`crate::seen`). Present only when there is something to tell.",
+          "properties": {
+            "fromRev": {
+              "description": "The reader's cursor: what came after it is told.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "description": "One line per record, and one saying what is left untold.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "others": {
+              "description": "The records of other authors in `(fromRev, throughRev]`, oldest first.",
+              "items": {
+                "$ref": "#/$defs/SeenNotice"
+              },
+              "type": "array"
+            },
+            "othersTotal": {
+              "description": "The records the server found: `others` and those past the list (for a person, the\nserver lists every author's, so those past the list may include the person's own).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "throughRev": {
+              "description": "The last rev told; below the answer's `rev` when the list or the server's scan was cut\n(read again to hear the rest).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "fromRev",
+            "throughRev",
+            "others",
+            "othersTotal",
+            "lines"
+          ],
+          "type": "object"
         },
         "timeline": {
           "description": "`--timeline` as given (`null`: every timeline).",

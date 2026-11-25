@@ -10,7 +10,7 @@
 // explains.
 import type { FinError } from "@finisher/contracts";
 import type { Retry } from "@finisher/core-types";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import type { JobHostExitInfo } from "./host.ts";
 import type { FailureCause } from "./runner.ts";
 
@@ -57,7 +57,7 @@ export function isResourceFault(info: JobHostExitInfo): boolean {
 }
 
 const withDetails = (e: FinError, more: Record<string, unknown>): FinError =>
-  finError(e.code, e.message, { ...(e.details as Record<string, unknown>), ...more }, e.fix);
+  finErrorRaw(e.code, e.message, { ...(e.details as Record<string, unknown>), ...more }, e.fix);
 
 /**
  * Decision 31's class of a failure, decided in the table's order: a resource fault (`SIGBUS`

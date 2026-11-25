@@ -3,7 +3,10 @@
 //
 // - **Policy first.** `permissions.ts` decides: `allow` and `deny` are answered at once through
 //   `ProviderSession.respond` and recorded as an `approval` node with `by: policy` (the rule,
-//   layer or mode that decided).
+//   layer or mode that decided). A deny only for want of time (`Explained.late`: a path, a rule
+//   folder or the path worker did not answer in time; never a deny a rule matched for certain)
+//   is denied `decisionLate`, whose message tells the model to retry (#676); the CLI protocol has
+//   no retry flag, so the message is all that says it.
 // - **Ask.** A request a rule marks `ask` opens a `provider` approval (the card's subject is
 //   the tool's name and input, written by the server; the same quotas and one-card-per-identical
 //   request as a rule's, `approvals.ts`), its node, and the session waits (`waitingApproval`);
@@ -15,6 +18,14 @@
 //   (`Runtime.expireApprovals`), so a request waits at most the card's 30 minutes; the hourly
 //   sweep stays as a backstop. A request that cannot get a card (the
 //   run ended, `APPROVAL_LIMIT`) is denied by policy.
+// - **Decided again** (owner decision 2026-11-24, #589 gap 3): an allowed card's requests are
+//   each decided again before the answer goes out, so a deny added during the wait wins: a deny
+//   answers the rule's deny; an allow, or an ask naming the same file as the card, is allowed;
+//   an ask naming another file (a link moved meanwhile) is denied `targetMoved`, a decision that
+//   failed closed for want of time (`Explained.late`) `decisionLate`, both saying the call may
+//   be retried (its retry asks afresh); rules that cannot be read deny `rulesUnreadable`. The
+//   node says the policy denied it and who allowed the card. The CLI opens the file itself
+//   after the answer, so a link swapped after this second decision stays a residual (spec §7.4).
 // - **Withdrawn.** A provider may take back a request it still waits on (Claude Code's
 //   `control_cancel_request`, the `requestCancelled` event): `withdraw` drops it with an
 //   `approval` node `{status: expired, reason: withdrawn}` and sends no answer; the card, once no
@@ -59,7 +70,7 @@ import type { RuntimeAnswer } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { argsHash, type AgentApprovals, requestArgs, subjectOf } from "./approvals.ts";
 import type { CliHomeRule } from "./cli-home.ts";
-import { type ProviderPermissions, shellToolsOf, UNCONFINED_SHELL_RULE } from "./permissions.ts";
+import { type Explained, type ProviderPermissions, shellToolsOf, UNCONFINED_SHELL_RULE } from "./permissions.ts";
 import { exactlyRememberable } from "./remember.ts";
 
 /** The harnesses whose requests get the CLI policy (module docs): Codex, and Claude Code since 7D Task 20. */
@@ -137,6 +148,10 @@ export function denyMessage(why: { readonly reason: string; readonly rule?: stri
       return "Finisher refuses a file tool on a CLI's own configuration and sign-in folder. Do not retry it.";
     case "expired":
       return "No one answered this request in time: it is denied.";
+    case "targetMoved":
+      return "A person allowed this call, but its path now leads to another file than the one they were asked about (a link moved). Retry the call to ask about the file it reaches now.";
+    case "decisionLate":
+      return "Finisher could not resolve this call's path or a rule's folder in time (a slow or hung mount), so it refused the call. Retry the call; while that stays slow, Finisher refuses it, even after a person allows it.";
     case "user":
       return "A person denied this call.";
     default:
@@ -160,6 +175,24 @@ interface Pending {
   readonly input: unknown;
   /** The call it asks about (`request.providerId`), when the provider names it. */
   readonly providerId?: string | undefined;
+  /** The name the card was asked about, and the request decided again (module docs, "Decided again"). */
+  readonly command: string;
+  readonly decide: () => Promise<Exit.Exit<Explained, FinError>>;
+}
+
+/** Why a request allowed by a person is denied when decided again (module docs), or undefined: it runs. */
+async function deniedAgain(p: Pending): Promise<{ readonly reason: string; readonly rule?: string; readonly layer?: string; readonly folder?: string } | undefined> {
+  const decided = await p.decide();
+  if (Exit.isFailure(decided)) return { reason: "rulesUnreadable" };
+  const x = decided.value;
+  if (x.late !== undefined && x.decision !== "allow") {
+    // The person's log names what was late (a mount to fix); the model's message does not.
+    p.ctx.log("agent runtime: an allowed request could not be decided again in time", { ...x.late, tool: p.tool });
+    return { reason: "decisionLate" };
+  }
+  if (x.decision === "deny") return { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }), ...(x.folder === undefined ? {} : { folder: x.folder }) };
+  if (x.decision === "ask" && x.command !== p.command) return { reason: "targetMoved" };
+  return undefined;
 }
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromiseExit(e);
@@ -233,16 +266,22 @@ export class ProviderRequests {
     // Finisher's policy for the session's harness, never the event's word (module docs).
     const cli = HARNESS_POLICY.has(ctx.session.harness);
     const policy = cli ? { finalAsk: true, ...(shellToolsOf(ctx.session.harness).has(tool) ? { nativeShell: true } : {}) } : {};
-    const decided = await run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }), ...(ctx.workspace === undefined ? {} : { workspace: ctx.workspace }), ...policy }));
+    const decide = () => run(this.#d.permissions.explain(ctx.session, { tool, input, ...(ctx.unconfined === true || ctx.unconfined === "cli" ? { unconfined: ctx.unconfined } : {}), ...(ctx.cliHome === undefined ? {} : { cliHome: ctx.cliHome }), ...(ctx.workspace === undefined ? {} : { workspace: ctx.workspace }), ...policy }));
+    const decided = await decide();
     if (Exit.isFailure(decided)) return answer(false, { reason: "rulesUnreadable" });
     const x = decided.value;
     const why = { reason: x.reason, ...(x.rule === undefined ? {} : { rule: x.rule }), ...(x.layer === undefined ? {} : { layer: x.layer }) };
     // The folder an overlap names, for the person who must fix it (review 7D codexo-13).
     if (x.folder !== undefined) ctx.log("agent runtime: a CLI-home folder reaches where a session can write", { folder: x.folder, rule: x.rule });
+    // A deny only for want of time is no rule's answer: `decisionLate`, which says retry (#676).
+    if (x.decision === "deny" && x.late !== undefined) {
+      ctx.log("agent runtime: a request could not be decided in time", { ...x.late, tool });
+      return answer(false, { reason: "decisionLate" });
+    }
     if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
-    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE || x.remember === false || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
+    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, sessionId: ctx.session.id, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE || x.remember === false || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
     const hash = argsHash(this.#d.key, { command: x.command, rpc: "provider.request", args: requestArgs("provider.request", input), branches: [] });
     const asked = await run(approvals.ask(ctx.session, "provider", subject, hash));
     if (Exit.isFailure(asked)) {
@@ -251,7 +290,7 @@ export class ProviderRequests {
     }
     if (asked.value === undefined) return answer(false, { reason: "noRun" });
     const list = this.#pending.get(asked.value.id) ?? [];
-    list.push({ ctx, requestId: e.id, tool, input, providerId: e.providerId });
+    list.push({ ctx, requestId: e.id, tool, input, providerId: e.providerId, command: x.command, decide });
     this.#pending.set(asked.value.id, list);
     if (!this.#timers.has(asked.value.id)) this.#arm(asked.value.id, asked.value.approval.expiresAt);
   }
@@ -286,11 +325,15 @@ export class ProviderRequests {
     const allow = a.status === "answered" && a.decision === "allow";
     if (allow) this.#d.consume(a.id);
     for (const p of list) {
-      const node = a.status === "answered" ? { decision: a.decision, by: "user", answeredBy: a.by } : { decision: "deny", by: "policy", reason: "expired" };
+      // Allowed by a person: decided again before it runs (module docs, "Decided again").
+      const again = allow ? await deniedAgain(p) : undefined;
+      const runs = allow && again === undefined;
+      const node = again !== undefined ? { decision: "deny", by: "policy", ...again, answeredBy: a.by } : a.status === "answered" ? { decision: a.decision, by: "user", answeredBy: a.by } : { decision: "deny", by: "policy", reason: "expired" };
       await p.ctx.node({ approvalId: a.id, requestId: p.requestId, kind: "provider", tool: p.tool, ...node });
-      if (allow) await this.#opened(p.ctx, p.tool, p.input, p.providerId);
+      if (runs) await this.#opened(p.ctx, p.tool, p.input, p.providerId);
       else this.#denied(p.ctx, p.providerId);
-      const err = await p.ctx.respond(allow ? { kind: "approval", allow, ...callOf(p.ctx) } : { kind: "approval", allow, message: denyMessage({ reason: a.status === "answered" ? "user" : "expired" }) });
+      const why = again ?? { reason: a.status === "answered" ? "user" : "expired" };
+      const err = await p.ctx.respond(runs ? { kind: "approval", allow: true, ...callOf(p.ctx) } : { kind: "approval", allow: false, message: denyMessage(why) });
       if (err) p.ctx.log("agent runtime: the provider refused an answer", { code: err.code });
     }
   }

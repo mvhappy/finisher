@@ -1,5 +1,5 @@
-// `branch.seen` and `branch.seen.ack` (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 4),
-// spread into `FinRpcs` (`rpc.ts`) so that file stays small. Their rules are in `scopes.ts`.
+// The schemas of `branch.seen` and `branch.seen.ack` (arch D41, #303; plan
+// `2026-11-23-arch-seen-rev.md` Task 4). The RPCs and their rules are in `rpc/history.ts`.
 //
 // The server keeps a read cursor for each `agent` and `mcp` author per project and branch id: the
 // rev the author last read there, and the generation it was read at. `fin` asks `branch.seen`
@@ -9,8 +9,6 @@
 // `through`, under the ack rule. A principal whose cursor is not kept (a person's `fin`) gets
 // the same answer from its own `from`, and its ack moves nothing.
 import { Schema } from "effect";
-import { Rpc } from "effect/rpc";
-import { FinError } from "./errors.ts";
 
 /** The notices one `branch.seen` answer lists at most; `more` counts the rest. */
 export const SEEN_NOTICES_MAX = 20;
@@ -41,8 +39,12 @@ export const SeenNoticeSchema = Schema.Struct({
 
 /**
  * `kept`: the server keeps this principal's cursor. `others`: the other authors' records in
- * `(from, through]`, oldest first; `through` is `upTo` when the list is complete, else the rev
- * of its last notice (`more` counts the rest; the next read continues from `through`).
+ * `(from, through]`, oldest first. One answer reads at most 1024 revs past `from` (fin-store
+ * `SEEN_SCAN_MAX`, #634): `through` is `upTo` when that part held the whole window and the list
+ * is complete; the rev of the last notice when the list was cut at `SEEN_NOTICES_MAX`; else
+ * where the scan stopped (`from + 1024`, with fewer notices listed, none possibly). `through <
+ * upTo` always means "read again from `through`". `more` counts the other authors' records past
+ * the list in the part read, not in the rest of the window (0 does not mean the window is done).
  * `generation`: the branch's, read together. `receipt`: opaque, for `branch.seen.ack`.
  */
 export const BranchSeenSuccess = Schema.Struct({
@@ -72,11 +74,6 @@ export const BranchSeenAckPayload = Schema.Struct({
  * moved, which only makes a later write's window longer. `rev`: the kept cursor after the ack.
  */
 export const BranchSeenAckSuccess = Schema.Struct({ moved: Schema.Boolean, rev: Schema.optional(Rev) });
-
-export const BRANCH_SEEN_RPCS = [
-  Rpc.make("branch.seen", { payload: BranchSeenPayload, success: BranchSeenSuccess, error: FinError }),
-  Rpc.make("branch.seen.ack", { payload: BranchSeenAckPayload, success: BranchSeenAckSuccess, error: FinError }),
-] as const;
 
 export type BranchSeenResult = typeof BranchSeenSuccess.Type;
 export type SeenNotice = typeof SeenNoticeSchema.Type;

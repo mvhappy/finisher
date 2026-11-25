@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use clap::{Args, Subcommand};
 use fin_core::captions::parse_srt;
-use fin_core::compose::caption_import;
+use fin_core::compose::{apply_preset, caption_import};
 use fin_core::params::ScopeOf;
 use fin_core::{
     CaptionMerge, CaptionSetStyle, CaptionSetText, CaptionSplit, CoreError, Op, Rational, Word,
@@ -96,7 +96,8 @@ pub struct MergeArgs {
     pub with: String,
 }
 
-/// Give a caption another style; `set` replaces its per-caption overrides, `clear` drops them.
+/// Give a caption another style (a preset is copied into the project first, or names the copy
+/// made before); `set` replaces its per-caption overrides, `clear` drops them.
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StyleArgs {
@@ -238,8 +239,9 @@ fn plan_import(b: &mut Builder<'_>, a: &ImportArgs, suffix: &str) -> Result<Valu
                 .unwrap_or(format!("$cap{n}"))
         })
         .collect();
+    // The style the captions name: a preset's copy (#316), else the style as given.
     let mut resolved = json!({
-        "track": a.track, "at": at, "style": a.style, "words": words.len(), "items": caps,
+        "track": a.track, "at": at, "style": echo["style"], "words": words.len(), "items": caps,
     });
     if a.srt.is_some() {
         resolved["warnings"] = json!(warnings);
@@ -282,12 +284,20 @@ pub fn plan(b: &mut Builder<'_>, cmd: &CaptionCmd, suffix: &str) -> Result<Value
             } else {
                 Some(parse_sets(&ScopeOf::Style, &a.set, b.work.rate)?)
             };
-            b.push(Op::CaptionSetStyle(CaptionSetStyle {
-                item: a.item.clone(),
-                style: a.style.clone(),
+            // A preset is copied into the project first, or names the copy an earlier command
+            // made (arch D48, #316); the caption names the project style. Planned against the
+            // working copy and pushed as a composed step, so a copy an earlier line of the
+            // batch made goes back to its placeholder, never its working id (#316 review).
+            let named = apply_preset(&b.work, &b.id(&a.style), "$copy")?;
+            let mut ops: Vec<Op> = named.op.into_iter().collect();
+            ops.push(Op::CaptionSetStyle(CaptionSetStyle {
+                item: b.id(&a.item),
+                style: named.style.clone(),
                 overrides: overrides.clone(),
-            }))?;
-            Ok(json!({ "item": a.item, "style": a.style, "overrides": overrides }))
+            }));
+            let names = b.push_composed(ops, suffix)?;
+            let style = names.get(&named.style).cloned().unwrap_or(named.style);
+            Ok(json!({ "item": a.item, "style": style, "overrides": overrides }))
         }
     }
 }

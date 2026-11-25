@@ -97,7 +97,9 @@ export function asLocation(v: unknown): AssetLocation | undefined {
 export function locationPath(roots: Roots, loc: unknown): string | undefined {
   const l = asLocation(loc);
   if (l === undefined) return undefined;
-  if (l.root.kind === "legacy") return l.path === "" ? undefined : isAbsolute(l.path) ? l.path : join(roots.project, l.path);
+  // A Windows drive-relative path (`C:foo`, #619) names the drive's own working folder: it leads
+  // nowhere (joined under the project it would read as a file there).
+  if (l.root.kind === "legacy") return l.path === "" || (WIN && /^[A-Za-z]:(?![\\/])/.test(l.path)) ? undefined : isAbsolute(l.path) ? l.path : join(roots.project, l.path);
   if (locationPathProblem(l.path) !== undefined) return undefined;
   const id = (l.root as { id?: unknown }).id;
   const kind: string = l.root.kind;

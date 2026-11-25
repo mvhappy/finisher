@@ -11,7 +11,7 @@
 //    `<project>/.finisher/tmp/place/<random>` while hashed, then synced (fin-probe's `stage`);
 // 3. the staged copy is probed, sanitised and checked (never the workspace file again);
 // 4. it is made read-only and placed (`assetPlace`: a hard link, else a no-replace rename, else a
-//    copy, fin-store's write-once chain), the staging file gone either way;
+//    check-then-rename; Windows: `MoveFileExW` without replace; fin-store's write-once chain), the staging file gone either way;
 // 5. the placement is recorded (`asset_placements`) and the answer carries `placed`, its path
 //    relative to the project folder (`assets/…`, the path the asset records).
 //
@@ -29,7 +29,7 @@ import { assetPlace, assetStage } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { inside, opFilePath, opFiles, projectIdIn } from "../../chain/resolve.ts";
 import { projectRoots } from "../../media/roots.ts";
-import { attempt, finError } from "../../errors.ts";
+import { attempt, finError, finErrorRaw } from "../../errors.ts";
 import { mkdirSafe } from "../../jobs/fsafe.ts";
 import { placedExt } from "./ext.ts";
 import type { WorkspaceLock } from "./lock.ts";
@@ -109,7 +109,7 @@ export function stemOf(path: string): string {
 function renamed(e: FinError, staged: string, path: string): FinError {
   const d = e.details as Record<string, unknown> | null;
   if (d === null || typeof d !== "object" || d.path !== staged) return e;
-  return finError(e.code, e.message.replaceAll(staged, path), { ...d, path }, e.fix);
+  return finErrorRaw(e.code, e.message.replaceAll(staged, path), { ...d, path }, e.fix);
 }
 
 /** `<dir>/assets`, made when missing; a link or file there is refused, never followed. */
