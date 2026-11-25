@@ -5,6 +5,7 @@
 
 mod cases;
 mod cases_723;
+mod cases_726;
 mod reads;
 
 use crate::common::gen4c::{G, World};
