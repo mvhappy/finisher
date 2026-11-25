@@ -37,4 +37,8 @@ const PB: &[&str] = &["projectId", "branch"];
 
 /// The rows: the reads take a snapshot (`snapshot.get`, a helper, as for `view`); `log` sends
 /// `history.log` (`tx.get` for one record, a helper).
-pub const INSPECT_ROWS: &[Row] = &[row!("bin.ls", rpc!(), PB), row!("effect.ls", rpc!(), PB)];
+pub const INSPECT_ROWS: &[Row] = &[
+    // One row per line until the rows move (arch D54 Task 6).
+    row!("bin.ls", rpc!(), PB),
+    row!("effect.ls", rpc!(), PB),
+];
