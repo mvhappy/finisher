@@ -2,7 +2,7 @@
 
 Goal: #731 owner decisions: (a) workspace tombstones + `agent.session.delete {gcWorkspace}`; (b) built-in managed ask on non-person gc deletions.
 
-Status: built, review fixes committed; not merged.
+Status: built, review fixes committed, integration merged in (tombstones renumbered to agent 0019, format 19); not merged.
 
 Next step: review, then merge into the integration branch (the merge deletes this file; close #731 citing it).
 

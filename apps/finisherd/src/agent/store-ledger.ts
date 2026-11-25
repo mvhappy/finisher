@@ -31,7 +31,7 @@ export async function purgeTxRows(cs: ControlStore, of: { readonly projectId: st
 
 /**
  * A session's product state, its author's read cursors (agent 0016) too; its `session_txs` rows
- * stay (`purgeTxRows`). The row's removal writes its workspace tombstone (#731, agent 0018) in the
+ * stay (`purgeTxRows`). The row's removal writes its workspace tombstone (#731, agent 0019) in the
  * same transaction: both happen or neither (`now`: the end time of a row not ended).
  */
 export async function removeSessionRows(cs: ControlStore, sessionId: string, now: number): Promise<void> {

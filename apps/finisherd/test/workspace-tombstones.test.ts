@@ -2,7 +2,7 @@
 // retention sweep) leaves a tombstone `{projectId, sessionId, endedAt}` written in the same
 // transaction, so gc can still collect that session's folder: its files are candidates as an
 // ended session's, and its root folder may go once emptied; the tombstone goes with the folder.
-// Agent migration 0018 backfills tombstones from `session_txs` rows that outlived their session.
+// Agent migration 0019 backfills tombstones from `session_txs` rows that outlived their session.
 // A folder with neither a session record nor a tombstone (another server's through a sync folder,
 // a person's own, a mistyped `--session`) stays `unknown`: `workspace.list` marks it and gc never
 // lists it. The delete flag on a server is `workspace-server.test.ts`'s.
@@ -149,10 +149,10 @@ describe("written with the row's removal", () => {
   });
 });
 
-describe("agent migration 0018", () => {
+describe("agent migration 0019", () => {
   test("backfills a tombstone for each session_txs session whose row is gone, at the backfill time; none for a live row or no project", () => {
     const db = new DatabaseSync(":memory:");
-    for (const m of AGENT_MIGRATIONS.filter((m) => m.n < 18)) m.up(db);
+    for (const m of AGENT_MIGRATIONS.filter((m) => m.n < 19)) m.up(db);
     db.prepare(
       "INSERT INTO sessions (id, projectId, harness, provider, model, weights, role, mode, baseBranch, baseSeq, status, credentialId, budget, usage, createdBy, createdAt) VALUES ('KEPT', 'P', 'builtin', 'x', 'm', 'closed', 'editor', 'draft', 'main', 0, 'ended', 'KEPT', '{}', '{}', 'local', 1)",
     ).run();
@@ -163,14 +163,14 @@ describe("agent migration 0018", () => {
     tx.run("T4", "OLD", null);
     tx.run("T5", "OTHER", "Q");
     const before = Date.now();
-    AGENT_MIGRATIONS.find((m) => m.n === 18)!.up(db);
+    AGENT_MIGRATIONS.find((m) => m.n === 19)!.up(db);
     const rows = db.prepare("SELECT projectId, sessionId, endedAt FROM workspace_tombstones ORDER BY sessionId").all() as Array<{ projectId: string; sessionId: string; endedAt: number }>;
     expect(rows.map((r) => [r.projectId, r.sessionId])).toEqual([
       ["P", "GONE"],
       ["Q", "OTHER"],
     ]);
     for (const r of rows) expect(r.endedAt).toBeGreaterThanOrEqual(before);
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 18, minReaderVersion: 15 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 19, minReaderVersion: 15 });
     db.close();
   });
 });

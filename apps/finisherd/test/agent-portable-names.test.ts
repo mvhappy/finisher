@@ -77,6 +77,12 @@ describe("portableName", () => {
   test("none for a name a rule cannot hold exactly: a `*`, a character outside the charset, too long, nothing to name", () => {
     for (const p of ["/p/a*.md", "/p/ä.md", "/p/a$b", "/p/a{b}", `/p/${"a".repeat(200)}`, "/q/a.md"]) expect(portableName("Read", p, "/p", "linux"), p).toBeUndefined();
   });
+  test("none for a file whose name holds a `:` (a Linux or macOS name; a Windows stream elsewhere, #717)", () => {
+    for (const [p, root, platform] of [["/p/a:b", "/p", "linux"], ["/p/x:y/a.md", "/p", "linux"], ["/Users/me/p/C:", "/Users/me/p", "darwin"]] as const) {
+      expect(portablePath(p, root, platform), p).toBeUndefined();
+      expect(portableName("Read", p, root, platform), p).toBeUndefined();
+    }
+  });
 });
 
 describe("portableAt: the name recomputed from a card's host path at answer time", () => {
@@ -92,18 +98,22 @@ describe("portableAt: the name recomputed from a card's host path at answer time
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  test("an existing file, and a new one (its folder's real path), are named", () => {
-    expect(portableAt(`tool:Read(${join(proj, "docs", "a.md")})`, proj)).toBe("tool:Read(${project}/docs/a.md)");
-    expect(portableAt(`tool:Write(${join(proj, "docs", "new.md")})`, proj)).toBe("tool:Write(${project}/docs/new.md)");
+  test("an existing file, and a new one (its folder's real path), are named", async () => {
+    expect(await portableAt(`tool:Read(${join(proj, "docs", "a.md")})`, proj)).toBe("tool:Read(${project}/docs/a.md)");
+    expect(await portableAt(`tool:Write(${join(proj, "docs", "new.md")})`, proj)).toBe("tool:Write(${project}/docs/new.md)");
   });
-  test("a link inside the project to a file outside it has no name; a project folder behind a link is named by its real path", () => {
+  test("a link inside the project to a file outside it has no name; a project folder behind a link is named by its real path", async () => {
     symlinkOrSkip(join(dir, "outside", "o.md"), join(proj, "docs", "out.md"), false);
-    expect(portableAt(`tool:Read(${join(proj, "docs", "out.md")})`, proj)).toBeUndefined();
+    expect(await portableAt(`tool:Read(${join(proj, "docs", "out.md")})`, proj)).toBeUndefined();
     symlinkOrSkip(proj, join(dir, "alias"), true);
-    expect(portableAt(`tool:Read(${join(proj, "docs", "a.md")})`, join(dir, "alias"))).toBe("tool:Read(${project}/docs/a.md)");
+    expect(await portableAt(`tool:Read(${join(proj, "docs", "a.md")})`, join(dir, "alias"))).toBe("tool:Read(${project}/docs/a.md)");
   });
-  test("a command that is no host-path file rule has none", () => {
-    for (const c of ["tool:Read(docs/a.md)", "tool:Bash(cat /p/a)", "render", "tool:Read(/p/*.md)"]) expect(portableAt(c, proj), c).toBeUndefined();
+  test("a command that is no host-path file rule has none", async () => {
+    for (const c of ["tool:Read(docs/a.md)", "tool:Bash(cat /p/a)", "render", "tool:Read(/p/*.md)"]) expect(await portableAt(c, proj), c).toBeUndefined();
+  });
+  test.runIf(process.platform !== "win32")("a real file whose name holds a `:` has none (#717)", async () => {
+    writeFileSync(join(proj, "docs", "a:b.md"), "x");
+    expect(await portableAt(`tool:Read(${join(proj, "docs", "a:b.md")})`, proj)).toBeUndefined();
   });
 });
 

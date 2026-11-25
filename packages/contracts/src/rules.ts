@@ -39,16 +39,17 @@ export const PORTABLE_PROJECT = "${project}";
  * `tool:<Tool>(${project}/<relative path>)`, `RuleCommand`'s charset plus exactly one leading
  * `${project}` root token in the path argument, which each server reads as its own folder of the
  * project; every path segment is named (none empty, none only dots and spaces, none ending in a
- * dot or a space, no trailing `/`), so an entry never names the project folder itself, anything
- * above it, or (on Windows) another file. `RuleCommand`, `finisher.rules.json` and `agent.rules.add` never take it.
+ * dot or a space, no trailing `/`, no `:`), so an entry never names the project folder itself,
+ * anything above it, or (on Windows) another file, a stream or a drive. `RuleCommand`, `finisher.rules.json` and `agent.rules.add` never take it.
  */
 export const PortableCommand = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(200),
   // Each segment named: never only dots and spaces (`.`, `..`, `. `, `...`), never ending in a dot or
   // a space (Windows drops those, and a rule's text is trimmed), none empty, no trailing `/`: an
-  // entry names a path below the project, never it, above it, or another file.
-  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.:@*() -]*[A-Za-z0-9_:@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one" }),
+  // entry names a path below the project, never it, above it, or another file. No `:` in a
+  // segment (#717): on Windows `a:b` is a stream of `a` and `C:` a drive, never a portable name.
+  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.@*() -]*[A-Za-z0-9_@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one, none holding a ':'" }),
 );
 
 const RuleWhereFields = Schema.Struct({
@@ -119,6 +120,16 @@ export const ListedRule = Schema.Struct({
    * one edited by hand). Such a rule lifts nothing on another machine and leaks this one's layout.
    */
   hostPath: Schema.optionalKey(Schema.Literals(["own", "foreign"])),
+  /**
+   * An allow of `finisher.remembered.json` this server would adopt at the project's next trust
+   * (#687 P2): another person remembered it, this server holds no record of it, no one here
+   * declined it, and it names no host path or shell text. It lifts nothing until then.
+   */
+  adoptable: Schema.optionalKey(Schema.Literal(true)),
+  /** With `remembered`: this server's record was adopted at a trust (#687 P2), not written by its own `remember`. */
+  origin: Schema.optionalKey(Schema.Literal("adopt")),
+  /** An adopted allow a person took back on this server (`agent rules rm <id>`): no trust adopts it again while the file holds the line. */
+  declined: Schema.optionalKey(Schema.Literal(true)),
   ...CommandRenameFields,
 });
 export type ListedRule = typeof ListedRule.Type;
@@ -152,6 +163,11 @@ export const AgentRulesListSuccess = Schema.Struct({
   rememberedSkipped: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: Schema.optionalKey(Schema.String), reason: Schema.Literals(["unreadable", "notRules", "unknownVersion", "conflicted", "invalid", "notExact"]) })),
   ),
+  /**
+   * `finisher.remembered.json`'s hash, of the bytes listed (`none`: no file; absent when it cannot
+   * be read, a link included), what `agent.project.trust`'s `expectedRememberedHash` binds (#687 P2).
+   */
+  rememberedHash: Schema.optionalKey(RulesHash),
 });
 
 /** `agent.rules.add`: a `local` rule for every agent call, one project's or one session's. */
@@ -168,11 +184,17 @@ export const AgentRulesAddSuccess = Schema.Struct({ rule: ListedRule });
 /**
  * `agent.rules.remove`: a `local` rule by id, or a rule of a project's `finisher.remembered.json`
  * (#678 review): this server's remembered allow found by its record, any rule there with
- * `projectId`; taken out of the file with its record (`removed: false` when there is none).
+ * `projectId`; taken out of the file with its record (`removed: false` when there is none). An
+ * allow adopted at trust (#687 P2) named without `projectId` is declined on this server instead:
+ * its record goes, the file is left for everyone else (`declined`).
  */
 export const AgentRulesRemovePayload = Schema.Struct({ id: Schema.String, projectId: Schema.optionalKey(Schema.String), challenge: ChallengeField });
-/** `forgotten`: the remembered file could not be read whole, so it was left alone and only this server's record of the rule forgotten (#678 review). */
-export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean, forgotten: Schema.optionalKey(Schema.Literal(true)) });
+/**
+ * `forgotten`: the remembered file could not be read whole, so it was left alone and only this
+ * server's record of the rule forgotten (#678 review). `declined`: an adopted allow no longer lifts
+ * on this server and is not adopted again; the line stays in the file (#687 P2).
+ */
+export const AgentRulesRemoveSuccess = Schema.Struct({ removed: Schema.Boolean, forgotten: Schema.optionalKey(Schema.Literal(true)), declined: Schema.optionalKey(Schema.Literal(true)) });
 
 /**
  * `agent.rules.localize` (`finisherd agent rules localize <dir|id> [--dry-run]`; #672): moves the
@@ -215,6 +237,8 @@ export const AgentRulesLocalizeSuccess = Schema.Struct({
  * and a file changed since is `INVALID_REQUEST {field: expectedHash, reason: changed}` (a later
  * change stops it applying again).
  */
+/** At most this many ids in `expectedAdopt`: more than a 256 KiB remembered file can hold. */
+export const EXPECTED_ADOPT_MAX = 8192;
 export const AgentProjectTrustPayload = Schema.Struct({
   projectId: Schema.String,
   expectedHash: RulesHash,
@@ -222,6 +246,19 @@ export const AgentProjectTrustPayload = Schema.Struct({
   expectedPromptsHash: Schema.optionalKey(RulesHash),
   /** Also trust `finisher.hooks.json` as the person saw it (`agent.hooks.list`'s `hooksHash`); absent: its hooks stay as they are. */
   expectedHooksHash: Schema.optionalKey(RulesHash),
+  /**
+   * Binds adoption to `finisher.remembered.json` as the person saw it (`agent.rules.list`'s
+   * `rememberedHash`, #687 P2; the lines adopted are `expectedAdopt`'s): a file changed since is `INVALID_REQUEST
+   * {field: expectedRememberedHash, reason: changed}` and nothing changes, the trust included.
+   * Absent (an older client): nothing is adopted.
+   */
+  expectedRememberedHash: Schema.optionalKey(RulesHash),
+  /**
+   * The ids of the `adoptable` allows the person was shown (#687 P2 re-check): the trust adopts
+   * only those still adoptable, never one it did not show (a listing taken before another trust can
+   * be stale while both hashes hold). Absent: nothing is adopted.
+   */
+  expectedAdopt: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))).check(Schema.isMaxLength(EXPECTED_ADOPT_MAX))),
   challenge: ChallengeField,
 });
 export const AgentProjectTrustSuccess = Schema.Struct({
@@ -233,5 +270,9 @@ export const AgentProjectTrustSuccess = Schema.Struct({
   promptsHash: Schema.optionalKey(Schema.String),
   /** The hooks file's hash, when `expectedHooksHash` trusted it. */
   hooksHash: Schema.optionalKey(Schema.String),
+  /** How many remembered allows the trust adopted (#687 P2; 0 without `expectedRememberedHash`); absent from an older server. */
+  adopted: Schema.optionalKey(Count),
+  /** `finisher.remembered.json`'s hash as read by the trust (`none`: no file); absent when it cannot be read, or from an older server. */
+  rememberedHash: Schema.optionalKey(RulesHash),
   trustedAt: Count,
 });

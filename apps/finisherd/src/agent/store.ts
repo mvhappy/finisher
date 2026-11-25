@@ -37,7 +37,7 @@ import { storedForm, ToolCallSource } from "./tool-call.ts";
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
 
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 18, minReaderVersion: 15 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 19, minReaderVersion: 15 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */

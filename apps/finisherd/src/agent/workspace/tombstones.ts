@@ -1,4 +1,4 @@
-// The `workspace_tombstones` rows (agent 0018; #731 (a)): a session whose row was removed
+// The `workspace_tombstones` rows (agent 0019; #731 (a)): a session whose row was removed
 // (`agent.session.delete`, the retention sweep) by `(projectId, sessionId)`, with the time it
 // ended. Written only in the transaction that removes the session's row (`TOMBSTONE_SQL`, run by
 // `store-ledger.ts` `removeSessionRows`), so a removed row always leaves one; `workspace gc` reads

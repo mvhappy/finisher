@@ -75,3 +75,29 @@ export function readCachedBytes<T>(path: string, slot: string, parse: (bytes: Bu
     closeSync(fd);
   }
 }
+
+/**
+ * `path`'s bytes read once, with no cache (what a person binds, such as a trust's remembered
+ * file, #687 P2): never through a link (`O_NOFOLLOW`) or into a blocking FIFO, a regular file of
+ * at most `max` bytes, else an error.
+ */
+export function readBytesOnce(path: string, max = CONFIG_FILE_MAX): { readonly absent: true } | { readonly error: string } | { readonly bytes: Buffer } {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? { absent: true } : { error: String(code ?? e) };
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { error: "not a regular file" };
+    if (st.size > max) return { error: `larger than ${max} bytes` };
+    const bytes = readFileSync(fd);
+    return bytes.length > max ? { error: `larger than ${max} bytes` } : { bytes };
+  } catch (e) {
+    return { error: String((e as { code?: unknown }).code ?? e) };
+  } finally {
+    closeSync(fd);
+  }
+}
