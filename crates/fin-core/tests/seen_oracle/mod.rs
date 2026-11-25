@@ -6,6 +6,7 @@
 mod cases;
 mod cases_723;
 mod cases_726;
+mod cases_746;
 mod reads;
 mod ripple;
 
@@ -457,9 +458,9 @@ pub fn take_carried() -> usize {
 }
 
 /// Whether record `c` is one the real system never judges (#703): an undo (`mixed`'s `u{i}`)
-/// or an internal apply.
+/// or an internal apply, which [`Log::commit_in`] stores without `seenRev` (#746).
 fn unjudged(c: &fin_core::CommittedTx) -> bool {
-    c.tx.tx_id.starts_with('u') || mode_of(&c.tx) == fin_core::ApplyMode::Internal
+    c.tx.seen_rev.is_none()
 }
 
 /// Whether alice's record `r` passes the judge at `seen`: judged as her write planned at its

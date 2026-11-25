@@ -50,12 +50,16 @@ impl Log {
     }
 
     /// [`Log::commit`] in `mode`: an undo or redo is an internal apply, as the history plans
-    /// it (#703, #729), whatever its ops.
+    /// it (#703, #729), whatever its ops. A record the judge checked carries `seenRev` (its
+    /// base, as stored: only its presence is read, #746); an undo (`u…`) or an internal apply,
+    /// which the judge never checks, carries none.
     pub fn commit_in(&mut self, author: &str, tx_id: &str, ops: Vec<Op>, mode: ApplyMode) {
         let rev = self.records.len() as u64 + 1;
         let p = self.states.last().unwrap();
         // Stored canonical, as a store does: time-form keys in their key form.
-        let t = mine(author, tx_id, rev - 1, ops);
+        let mut t = mine(author, tx_id, rev - 1, ops);
+        let judged = mode == ApplyMode::Client && !tx_id.starts_with('u');
+        t.seen_rev = judged.then_some(rev - 1);
         let t = fin_core::canonicalize(p, &t).unwrap_or(t);
         let a =
             apply_tx_mode(p, &t, &mut self.ids, mode).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
