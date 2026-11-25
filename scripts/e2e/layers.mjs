@@ -239,7 +239,7 @@ export async function run() {
     let result;
     let jobDir;
     let lookStarted = 0;
-    const inputs = ["snapshot.json", "manifest.json", "params.json", "svg-checks.json", "template-checks.json"];
+    const inputs = ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json", "svg-checks.json", "template-checks.json"];
     for (let attempt = 1; attempt <= 3 && !jobDir; attempt++) {
       rmSync(asideDir, { recursive: true, force: true });
       let done = false;

@@ -58,7 +58,7 @@ const engines: Engine[] = [];
 const savedReady = process.env.FIN_TEST_SANDBOX_READY;
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-shader-cache-")));
 });
 

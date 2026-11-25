@@ -101,7 +101,9 @@ export async function run() {
     const state = () => branchState(ws, projectId, branch, clip);
     const afterFirst = await state();
     need(afterFirst !== beforeFirst, "the first trim changed neither the revision nor the clip");
-    const mainBefore = JSON.stringify(fin(sd, project, ["view"]));
+    // `since` (other authors' records since fin's seen cursor, arch D41) is in the first read only.
+    const mainView = () => JSON.stringify({ ...fin(sd, project, ["view"]), since: undefined });
+    const mainBefore = mainView();
 
     step(2);
     const { listed, trusted } = await trustProject(server, projectId);
@@ -142,7 +144,7 @@ export async function run() {
     step(5);
     const merge = finRaw(sd, project, ["merge", branch]);
     assertEqual([merge.status, merge.json?.error?.code], [7, "HOOK_BLOCKED"], `fin merge: ${merge.text}`);
-    assertEqual(JSON.stringify(fin(sd, project, ["view"])), mainBefore, "main is untouched");
+    assertEqual(mainView(), mainBefore, "main is untouched");
     assertEqual((await auditOf(server, "hook.block")).filter((r) => r.details.event === "PreMerge").length, 1, "one PreMerge hook.block row");
 
     step(6);

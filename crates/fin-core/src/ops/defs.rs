@@ -249,6 +249,10 @@ pub enum Op {
     /// Client alias of `item.delete` in ripple mode.
     #[serde(rename = "clip.delete")]
     ClipDelete { clip: String },
+    /// Sets the project's `skewProbe` (test-only, #317: the synthetic model step).
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    #[serde(rename = "skew.probe")]
+    SkewProbe(crate::ops::skew_probe::SkewProbeOp),
 }
 
 /// `asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own

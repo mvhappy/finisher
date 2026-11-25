@@ -37,6 +37,9 @@
 //   remembered id or claiming a source matches no record of its layer and project. A project
 //   file's remembered rule lifts only while the file is trusted, as all its rules apply; one of
 //   `finisher.remembered.json` while the project has a trust row on this server (#678, `trust.ts`).
+//   **A portable one** (`tool:<Tool>(${project}/<relative>)`, #687 P1, `portable-names.ts`) lifts
+//   only by a file target's portable name (`FileTargets`, `harnessLift`), computed under the
+//   session's project, and only when it is that project's own; never by any other name.
 // - **`where`** conditions hold only on values the server resolved at stage 5; all present must
 //   hold. Active now: `branch` (a reference resolved per project, against the branches the call
 //   writes, acts on, forks from or reads, or the one its RPC defaults to when the call omits it:
@@ -67,6 +70,7 @@ import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/
 import { projectRoots } from "../media/roots.ts";
 import { finError } from "../errors.ts";
 import { type GrantPort, isDryRun } from "./approvals.ts";
+import { bindPortable, isPortable } from "./portable-names.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
 import type { Role } from "./roles.ts";
@@ -134,9 +138,10 @@ const NO_LIFTS: Lifts = { remembered: new Map(), projectIds: [] };
  * each one's name, `tool:<Tool>(<resolved path>)` (on Windows spelled with `/`), and whether a
  * remembered allow of it may lift an ask (not when its `..` walk reaches another file). Null:
  * never lifted (a search, a path that does not normalise or is not resolved, more than
- * `MAX_TARGETS`, an oversized input).
+ * `MAX_TARGETS`, an oversized input). `portable`: its portable name under the session's project
+ * (`portable-names.ts`), which a portable remembered allow of that project lifts too (module docs).
  */
-export type FileTargets = readonly { readonly name: string; readonly liftable: boolean }[] | null;
+export type FileTargets = readonly { readonly name: string; readonly liftable: boolean; readonly portable?: string }[] | null;
 
 /** Whether `rule` can decide a call named `command`: an `allow` never does (only a remembered one lifts an ask, and it has no `where`). */
 const decides = (rule: Rule, command: string): boolean => rule.effect !== "allow" && globMatch(rule.command, command);
@@ -224,9 +229,14 @@ export class RuleSet {
    * one). A name is a command's current name or no registry spelling; the allow's own spelling
    * is resolved first (module docs: a live alias stands for its command, a retired one for none).
    */
-  #covered(names: readonly string[], session: Session | undefined): Set<string> {
+  #covered(names: readonly string[], session: Session | undefined, portable?: string): Set<string> {
     const covered = new Set<string>();
     for (const [rule, scope] of this.#remembered(session)) {
+      // A portable allow: only by the target's portable name, for the session's own project (module docs).
+      if (isPortable(rule.command)) {
+        if (portable === rule.command && scope.projectId === session?.projectId) covered.add(scope.projectId);
+        continue;
+      }
       const lifts = this.#liftsFor(rule.command);
       if (lifts !== undefined && names.includes(lifts)) covered.add(scope.projectId);
     }
@@ -247,19 +257,19 @@ export class RuleSet {
    * Only the remembered rule's spelling is resolved, not `command`'s: pass a current name or a non-registry target
    * (its one caller, `path-rules.ts`, passes `tool:` names).
    */
-  lifts(ask: Rule, command: string, session: Session | undefined): boolean {
-    return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session));
+  lifts(ask: Rule, command: string, session: Session | undefined, portable?: string): boolean {
+    return ask.effect === "ask" && this.#lifted(ask, this.#covered([command], session, portable));
   }
 
   /** A file tool's ask is lifted when each target is liftable and lifts it by its own resolved name. */
   #filesLift(ask: Rule, files: FileTargets, session: Session | undefined): boolean {
-    return files !== null && files.length > 0 && files.every((t) => t.liftable && this.#lifted(ask, this.#covered([t.name], session)));
+    return files !== null && files.length > 0 && files.every((t) => t.liftable && this.#lifted(ask, this.#covered([t.name], session, t.portable)));
   }
 
   /** The name a file tool's card for `ask` names: its first target not lifted, else its first; undefined when it does not normalise. */
   #cardOf(ask: Rule, files: FileTargets, session: Session | undefined): string | undefined {
     if (files === null || files.length === 0) return undefined;
-    return (files.find((t) => !(t.liftable && this.#lifted(ask, this.#covered([t.name], session)))) ?? files[0]!).name;
+    return (files.find((t) => !(t.liftable && this.#lifted(ask, this.#covered([t.name], session, t.portable)))) ?? files[0]!).name;
   }
 
   /** An ask is lifted when every project it applies to in this call is covered; a managed one never is. */
@@ -310,12 +320,13 @@ export const HARNESS_ASK_RULE = "harness.ask";
  * `RuleStore.proves`) whose command is exactly `name` (the request's most specific name), with no
  * `where`, given in the session's project and, when session-scoped, in this session. An exact
  * lookup, never a glob match (review B-1: a name is the request's whole input, up to 1 MiB, and
- * matching it as a pattern was quadratic). Answers the remembered rule, else undefined (ask).
+ * matching it as a pattern was quadratic). A file target's `portable` name is looked up too (a
+ * portable remembered allow, #687 P1). Answers the remembered rule, else undefined (ask).
  */
-export function harnessLift(name: string, s: Session, rules: readonly Rule[], lifts: Lifts | undefined): Rule | undefined {
+export function harnessLift(name: string, s: Session, rules: readonly Rule[], lifts: Lifts | undefined, portable?: string): Rule | undefined {
   if (lifts === undefined) return undefined;
   for (const rule of rules) {
-    if (rule.effect !== "allow" || rule.where !== undefined || rule.command !== name) continue;
+    if (rule.effect !== "allow" || rule.where !== undefined || (rule.command !== name && rule.command !== portable)) continue;
     const scope = lifts.remembered.get(rule);
     if (scope !== undefined && scope.projectId === s.projectId && (scope.sessionId === undefined || scope.sessionId === s.id)) return rule;
   }
@@ -384,8 +395,10 @@ export class LayeredRules implements RuleSource {
       if (bound !== undefined) projectOf.set(r, bound);
       if (r.projectId !== undefined && this.#d.store.proves(r, undefined)) remembered.set(r, { projectId: r.projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) });
     }
-    for (const [id, p] of projects) {
-      for (const r of projectLayer(p)) {
+    // A project's rules as they apply here: its remembered portable denies bound to its folder (#687 P1).
+    const applied = new Map([...projects].map(([id, p]) => [id, projectRulesHere(projectLayer(p), this.#d.dirOf(id))]));
+    for (const [id, rules] of applied) {
+      for (const r of rules) {
         projectOf.set(r, id);
         if (this.#d.store.proves(r, id)) remembered.set(r, { projectId: id });
       }
@@ -395,7 +408,7 @@ export class LayeredRules implements RuleSource {
       rules: [
         ...managedRules(this.#d.serverData),
         ...local.values(),
-        ...[...projects.values()].flatMap(projectLayer),
+        ...[...applied.values()].flat(),
         ...userRules(this.#d.serverData),
         ...role,
       ],
@@ -403,6 +416,10 @@ export class LayeredRules implements RuleSource {
     };
   }
 }
+
+/** A project's rules with its portable denies bound to its folder (`path-rules.ts` resolves it); with no folder here they match nothing (dropped). */
+const projectRulesHere = (rules: readonly Rule[], dir: string | undefined): readonly Rule[] =>
+  rules.flatMap((r) => (r.effect !== "deny" || !isPortable(r.command) ? [r] : dir === undefined ? [] : [bindPortable(r, dir)]));
 
 /** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
 export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string): FinError {

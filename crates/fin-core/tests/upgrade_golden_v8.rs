@@ -2,6 +2,12 @@
 //! schema-8 shapes in (`upgrade_golden/{snapshot,record}_v8*.json`), the expected schema-9
 //! shapes out (`…_v9*.json`). An asset's `path` becomes a `legacy` location, verbatim; nothing
 //! else changes.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 use fin_core::upgrade::{MIN_READER_SCHEMA, StepClass, step_class};
 use fin_core::{AssetRoot, SCHEMA_VERSION, upcast_diff, upcast_record, upcast_snapshot};
@@ -12,6 +18,7 @@ fn golden(name: &str) -> Value {
     serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_step_to_9_is_breaking() {
     assert_eq!(SCHEMA_VERSION, 10);
@@ -22,6 +29,7 @@ fn the_step_to_9_is_breaking() {
 /// A schema-8 snapshot with an absolute-path asset (in a bin), a relative one, a Windows path
 /// and a font: each `path` becomes `location: {root: legacy, path}` as it was, the `fp1:`
 /// fingerprints stay, no `contentHash` is made.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn snapshot_v8_upcasts_to_the_v9_golden() {
     let v8 = golden("snapshot_v8.json");
@@ -54,6 +62,7 @@ fn snapshot_v8_upcasts_to_the_v9_golden() {
 /// A schema-8 record with `asset.add`, one with `asset.update` (and their inverses, an
 /// update's internal `pins` included), and one with neither: each comes out as its v9 golden,
 /// ids, times and bindings untouched.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn records_v8_upcast_to_the_v9_goldens() {
     for name in ["add", "update", "other"] {
