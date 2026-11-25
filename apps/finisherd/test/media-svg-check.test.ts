@@ -96,14 +96,18 @@ describe("the kind", () => {
       defaultPriority: "normal",
       timeoutS: 10,
       maxAttempts: 1,
-      memory: { fixedMiB: 512, sampledMiB: 1024 },
+      memory: { fixedMiB: 512, sampledMiB: 1024, commitMiB: 1024 },
     });
     expect(typeof k.files === "function" && k.files({ fingerprint: "fp1:a", blake3: "b".repeat(64) })).toEqual([{ name: "in/svg.svg", mode: "read" }]);
     expect(SVG_CHECK_TIMEOUT_S).toBe(10);
-    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512, sampledMiB: 1024 });
-    // The kernel's limit where it has one; else the sampler's backstop, above the worst accepted mapping.
-    expect(hostMemoryRule(SVG_CHECK_MEMORY, true)).toEqual({ fixedMiB: 512 });
-    expect(hostMemoryRule(SVG_CHECK_MEMORY, false)).toEqual({ fixedMiB: 1024 });
+    expect(SVG_CHECK_MEMORY).toEqual({ fixedMiB: 512, sampledMiB: 1024, commitMiB: 1024 });
+    // The kernel's limit where it has one (a Windows job object's on commit charge, #462); else
+    // the sampler's backstop, above the worst accepted mapping.
+    expect(hostMemoryRule(SVG_CHECK_MEMORY, true, "linux")).toEqual({ fixedMiB: 512 });
+    expect(hostMemoryRule(SVG_CHECK_MEMORY, true, "win32")).toEqual({ fixedMiB: 1024 });
+    expect(hostMemoryRule(SVG_CHECK_MEMORY, false, "linux")).toEqual({ fixedMiB: 1024 });
+    expect(hostMemoryRule(SVG_CHECK_MEMORY, false, "win32")).toEqual({ fixedMiB: 1024 });
+    expect(hostMemoryRule({ fixedMiB: 256 }, true, "win32")).toEqual({ fixedMiB: 256 });
     expect(hostMemoryRule({ ramFraction: 0.5, capMiB: 4096 }, false)).toEqual({ ramFraction: 0.5, capMiB: 4096 });
     // By the staged bytes' BLAKE3, never the fingerprint (6D Decision 29, owner 2026-11-17).
     const blake3 = "b".repeat(64);
@@ -171,7 +175,7 @@ describe("verdictOf", () => {
     expect(kept(passed(SAMPLED_KEEP_PEAK_BYTES), "sampled")).toEqual([true, true, false]);
     expect(kept(passed(SAMPLED_KEEP_PEAK_BYTES + 1), "sampled")).toEqual([true, false, true]);
     expect(kept(passed(), "sampled")).toEqual([true, false, true]);
-    for (const policy of ["cgroup", "jobObject", "addressSpace", undefined]) {
+    for (const policy of ["cgroup", "jobObjectCommit", "addressSpace", undefined]) {
       expect(kept(passed(4 * SAMPLED_KEEP_PEAK_BYTES), policy)).toEqual([true, true, false]);
       expect(kept(passed(), policy)).toEqual([true, true, false]);
     }
@@ -266,8 +270,10 @@ describe("the check in a real worker", () => {
     expect(s.submitted()).toBe(2);
   }, 60_000);
 
-  test("the sampler's limit is SVG_UNSAFE {reason: memory}, not kept (S2)", async () => {
+  test("the sampler's limit is SVG_UNSAFE {reason: memory}, not kept (S2)", async (ctx) => {
     const s = await setup({ memory: { fixedMiB: 96 }, rssSampleMs: 50, timeoutS: 20 });
+    // Where the kernel enforces the limit (a Windows job object, delegated cgroups) no sampler decides.
+    if (s.t.engine.workers().caps.cgroupMemory) ctx.skip();
     const path = write(svg("<!--fin-test:svgCheck:grow-->"));
     const e = await s.fail(path);
     expect([e.code, (e.details as { reason: string; cause: string }).reason, (e.details as { cause: string }).cause], JSON.stringify(e)).toEqual(["SVG_UNSAFE", "memory", "WORKER_OOM"]);
@@ -609,7 +615,7 @@ describe("the verdict store", () => {
     expect(key[0]).toMatch(/^[0-9a-f]{64}$/);
     const v = mediaVersions();
     // The host's memory policy too: the test engine has no cgroups (follow-up review of 6b3cffbb).
-    const policy = process.platform === "linux" ? "addressSpace" : process.platform === "win32" ? "jobObject" : "sampled";
+    const policy = process.platform === "linux" ? "addressSpace" : process.platform === "win32" ? "jobObjectCommit" : "sampled";
     expect(key.slice(1)).toEqual([v.renderVersion, v.svgStack, MEDIA_SVG_CHECK, 2, v.svgPrepass, policy]);
     // 4: the follow-up review of 6b3cffbb's rules (bare `@`, prefixed `style` and `id`, the cost model).
     expect(v.svgPrepass).toBeGreaterThanOrEqual(5);
@@ -617,7 +623,7 @@ describe("the verdict store", () => {
 
   test("the memory policy is the host's: cgroups, a job object, the address space, or a sampler", () => {
     expect(memoryPolicy({ cgroupMemory: true }, "linux")).toBe("cgroup");
-    expect(memoryPolicy({ cgroupMemory: true }, "win32")).toBe("jobObject");
+    expect(memoryPolicy({ cgroupMemory: true }, "win32")).toBe("jobObjectCommit");
     expect(memoryPolicy({ cgroupMemory: false }, "linux")).toBe("addressSpace");
     expect(memoryPolicy({ cgroupMemory: false }, "darwin")).toBe("sampled");
   }, 60_000);

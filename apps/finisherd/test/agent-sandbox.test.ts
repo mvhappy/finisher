@@ -816,9 +816,13 @@ describe("the sandbox's scope", () => {
             // A write that failed (say a non-blocking fd) would read as this bug's 0 bytes.
             expect([marker("error-1"), marker("error-2")]).toEqual([undefined, undefined]);
             const written = [Number(marker("written-1") ?? 0), Number(marker("written-2") ?? 0)];
-            // More than a pipe holds reached each stream before the kill…
-            expect(written[0]).toBeGreaterThan(65536);
-            expect(written[1]).toBeGreaterThan(65536);
+            // More than a pipe holds reached each stream before the kill (not on Windows, where a
+            // write to a pipe completes only once the parent has read it, so the kept stream's
+            // backpressure holds the first one, #710)…
+            if (process.platform !== "win32") {
+              expect(written[0]).toBeGreaterThan(65536);
+              expect(written[1]).toBeGreaterThan(65536);
+            }
             // …and a late reader got all of it.
             expect(out).toBeGreaterThanOrEqual(written[0]!);
             expect(err).toBeGreaterThanOrEqual(written[1]!);

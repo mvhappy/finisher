@@ -188,6 +188,15 @@ fn locked<T>(sd: &Path, f: impl FnOnce() -> Result<T, CoreError>) -> Result<T, C
                     std::thread::sleep(Duration::from_millis(10));
                 }
             }
+            // Windows refuses to open a file another fin is deleting (delete pending, error 5):
+            // the lock is being released, so wait for it as for a held one (#719).
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && Instant::now() <= deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             Err(e) => return Err(unreadable(&path, e)),
         }
     }

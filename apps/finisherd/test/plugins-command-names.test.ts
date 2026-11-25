@@ -1,6 +1,8 @@
 // The plugin host's record of command names through the lifecycle (#550; migration plugins
 // 0008): an install, update or downgrade records the placed version's command names and aliases
-// with its row (sets merged, spellings never removed, `live` from the installed manifest); an
+// with its row (sets never merged or split, #727; spellings never removed, `live` from the
+// installed manifest); a plan re-pointing a spelling, or an update breaking the alias window, is
+// refused even from a registry that skipped the publish gate (#727); an
 // uninstall keeps them, none live (owner question (e), recommended); two plugins keep apart; a
 // start records plugins installed before the table; a plan warns `commandsRemoved` for a running
 // spelling the planned version lacks. Over verified registry targets and a real `control.db`.
@@ -68,8 +70,9 @@ async function setup(packages: object[], options: MakePluginsOptions = {}) {
   const plugins = makePlugins(serverData, Registry.open(serverData), tables, Date.now, options);
   await run(plugins.add({ cfg: { id: "team", path: dir }, root: { kind: "sha256", sha256: rootSha256 } }, CONSOLE));
   await run(plugins.refresh("team", CONSOLE));
-  const publish = async (more: object[]) => {
-    hooks.publishToRegistry(dir, keys, JSON.stringify({ packages: more }));
+  /** Publishes `more`; `ungated`: as a registry that skips the publish gate (#727). */
+  const publish = async (more: object[], ungated = false) => {
+    hooks.publishToRegistry(dir, keys, JSON.stringify({ packages: more, ...(ungated ? { ungated } : {}) }));
     await run(plugins.refresh("team", CONSOLE));
   };
   /** Plans (an update when installed; a downgrade to `version` when asked) and installs as the owner. */
@@ -88,7 +91,7 @@ const retiredIn = (plan: { warnings?: ReadonlyArray<{ code: string; details?: Re
 const removed = (plan: { warnings?: ReadonlyArray<{ code: string; details?: Record<string, unknown> }> }) => plan.warnings?.find((w) => w.code === "commandsRemoved")?.details?.names;
 
 describe("the record through the lifecycle", () => {
-  test("an install records names and aliases; an update dropping an alias keeps it, not live, and its plan says so", async () => {
+  test("an install records names and aliases; a major update retiring one and removing a command keeps their names, not live, and its plan says so", async () => {
     const s = await setup([tool("1.0.0", [["tidy", [["clean", "live"], ["neat", "retired"]]], ["sort"]])]);
     const first = await s.install(TOOL);
     expect(removed(first)).toBeUndefined();
@@ -98,15 +101,16 @@ describe("the record through the lifecycle", () => {
       ["tidy", 1, "tidy"],
       ["sort", 2, "sort"],
     ]);
-    await s.publish([tool("1.1.0", [["tidy"], ["sort"]])]);
+    await s.publish([tool("2.0.0", [["tidy", [["clean", "retired"], ["neat", "retired"]]]])]);
     const plan = await s.install(TOOL);
     expect(plan.action).toBe("update");
-    expect(removed(plan)).toEqual(["clean"]);
+    expect(removed(plan)).toEqual(["sort"]);
+    expect(retiredIn(plan)).toEqual(["clean"]);
     expect(rows()).toEqual([
       ["clean", 1, null],
       ["neat", 1, null],
       ["tidy", 1, "tidy"],
-      ["sort", 2, "sort"],
+      ["sort", 2, null],
     ]);
   });
 
@@ -145,22 +149,41 @@ describe("the record through the lifecycle", () => {
     ]);
   });
 
-  test("a spelling reused by another command merges the sets, never splits them", async () => {
+  test("a spelling of one set offered for another command is refused: by the publish gate, and by the host's plan also after an uninstall", async () => {
     const s = await setup([tool("1.0.0", [["tidy"], ["sort"]])]);
     await s.install(TOOL);
-    await s.publish([tool("2.0.0", [["tidy", [["sort", "retired"]]]])]);
-    const plan = await s.install(TOOL);
-    expect(removed(plan)).toBeUndefined();
+    const folded = tool("2.0.0", [["tidy", [["sort", "retired"]]]]);
+    await expect(s.publish([folded])).rejects.toThrow(/PLUGIN_COMMAND_REPOINTED/);
+    await s.publish([folded], true);
+    const refusal = { code: "PLUGIN_COMMAND_REPOINTED", details: { id: TOOL, version: "2.0.0", names: [{ name: "sort", command: "tidy", was: "sort" }] } };
+    await expect(s.install(TOOL)).rejects.toMatchObject(refusal);
+    await run(s.plugins.lifecycle.remove(TOOL, false));
+    await expect(s.install(TOOL)).rejects.toMatchObject(refusal);
     expect(rows()).toEqual([
-      ["sort", 1, null],
-      ["tidy", 1, "tidy"],
+      ["tidy", 1, null],
+      ["sort", 2, null],
     ]);
-    await s.publish([tool("3.0.0", [["tidy"], ["sort"]])]);
-    await s.install(TOOL);
-    expect(rows()).toEqual([
-      ["sort", 1, "sort"],
-      ["tidy", 1, "tidy"],
+  });
+
+  test("the commit checks the record again: a set never merges, whatever the plan said", () => {
+    const names = commandNamesOf(control);
+    control.tx(() => names.record(TOOL, [{ name: "a", aliases: [{ name: "z", state: "live" }] }, { name: "c" }]));
+    const moved = () => control.tx(() => names.record(TOOL, [{ name: "a" }, { name: "c", aliases: [{ name: "z", state: "live" }] }], "2.0.0"));
+    expect(moved).toThrow(expect.objectContaining({ code: "PLUGIN_COMMAND_REPOINTED", details: { id: TOOL, version: "2.0.0", names: [{ name: "z", command: "c", was: "a" }] } }));
+    // Split too: `z` as a command of its own.
+    expect(() => control.tx(() => names.record(TOOL, [{ name: "a" }, { name: "z" }]))).toThrow(expect.objectContaining({ code: "PLUGIN_COMMAND_REPOINTED" }));
+    expect(names.sets(TOOL)).toEqual([
+      { command: "a", spellings: ["a", "z"] },
+      { command: "c", spellings: ["c"] },
     ]);
+  });
+
+  test("a set is named for the command that runs it, never a dropped old name", () => {
+    const names = commandNamesOf(control);
+    control.tx(() => names.record(TOOL, [{ name: "tidy" }]));
+    control.tx(() => names.record(TOOL, [{ name: "sweep", aliases: [{ name: "tidy", state: "live" }] }]));
+    control.tx(() => names.record(TOOL, [{ name: "sweep" }]));
+    expect(names.sets(TOOL)).toEqual([{ command: "sweep", spellings: ["sweep", "tidy"] }]);
   });
 
   test("two plugins keep their names apart", async () => {
@@ -196,11 +219,13 @@ describe("the record through the lifecycle", () => {
     expect(rows()).toHaveLength(2);
   });
 
-  test("a live alias the next version retires: the plan says so and it stops running", async () => {
+  test("a live alias retired in the next major: the plan says so and it stops running; in a minor the update is refused", async () => {
     const s = await setup([tool("1.0.0", [["tidy", [["clean", "live"]]]])]);
     await s.install(TOOL);
-    await s.publish([tool("1.1.0", [["tidy", [["clean", "retired"]]]])]);
-    const plan = await s.install(TOOL);
+    await s.publish([tool("1.1.0", [["tidy", [["clean", "retired"]]]])], true);
+    await expect(s.install(TOOL)).rejects.toMatchObject({ code: "PLUGIN_COMMAND_RENAMED", details: { from: "1.0.0", changes: [{ reason: "retiredEarly", name: "clean", command: "tidy" }] } });
+    await s.publish([tool("2.0.0", [["tidy", [["clean", "retired"]]]])]);
+    const plan = await s.install(TOOL, { version: "2.0.0" });
     expect(removed(plan)).toBeUndefined();
     expect(retiredIn(plan)).toEqual(["clean"]);
     expect(rows()).toEqual([

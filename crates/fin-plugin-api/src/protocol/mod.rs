@@ -54,8 +54,8 @@ pub use hook::{
 };
 pub use rights::{JobRights, PluginScope, Reach, ReachAll, RightsBranch, RightsPrincipal};
 pub use rpc::{
-    CommandOutcome, PluginCommandInfo, PluginCommandList, PluginCommandRunRequest,
-    PluginCommandRunResult, SeenGeneration,
+    CommandDeprecated, CommandOutcome, PluginCommandInfo, PluginCommandList,
+    PluginCommandRunRequest, PluginCommandRunResult, SeenGeneration,
 };
 
 /// The job kind of a command run (Decision 7).

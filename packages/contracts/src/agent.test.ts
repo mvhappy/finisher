@@ -426,7 +426,7 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
   it("a listing names what of finisher.remembered.json is skipped: an entry, or the whole file (#678)", () => {
     const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
     expect(list({ rules: [], rememberedSkipped: [{ id: "g", reason: "notExact" }, { id: "#3", reason: "invalid" }, { reason: "unknownVersion" }] })._tag).toBe("Success");
-    for (const reason of ["unreadable", "notRules"]) expect(list({ rules: [], rememberedSkipped: [{ reason }] })._tag, reason).toBe("Success");
+    for (const reason of ["unreadable", "notRules", "conflicted"]) expect(list({ rules: [], rememberedSkipped: [{ reason }] })._tag, reason).toBe("Success");
     expect(list({ rules: [], rememberedSkipped: [{ id: "g", reason: "glob" }] })._tag).toBe("Failure");
   });
   it("a localize is confirmed, except a dry run (it changes nothing)", () => {

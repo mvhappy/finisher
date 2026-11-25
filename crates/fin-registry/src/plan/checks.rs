@@ -46,8 +46,8 @@ pub(super) fn custom_matches(
     bytes: u64,
 ) -> Result<(), RegistryError> {
     let host_api_same = VersionReq::parse(&c.host_api).is_ok_and(|r| r == m.host_api);
-    let mut want_platforms = c.platforms.clone();
-    let mut have_platforms = m.platforms.clone();
+    let mut want_platforms: Vec<&str> = c.platforms.iter().map(|p| p.as_str()).collect();
+    let mut have_platforms: Vec<&str> = m.platforms.iter().map(|p| p.as_str()).collect();
     want_platforms.sort();
     have_platforms.sort();
     let sha = crate::package::hex(&sha2::Sha256::digest(manifest_bytes));
@@ -63,7 +63,7 @@ pub(super) fn custom_matches(
             "version",
             Version::parse(&c.version).is_ok_and(|v| v == m.version),
         ),
-        ("kind", c.kind == m.kind),
+        ("kind", c.kind == fin_plugin_api::Lenient::Known(m.kind)),
         ("hostApi", host_api_same),
         ("platforms", want_platforms == have_platforms),
         ("license", c.license == m.license),

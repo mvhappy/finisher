@@ -252,6 +252,7 @@ describe("the remembered file (#678)", () => {
   });
 
   test("a file of another version, one that is not rules, a link or a FIFO is skipped whole: listed, never a deny of everything", async () => {
+    const CONFLICTED = '{"version":1,"rules":[\n<<<<<<< ours\n{"id":"d","effect":"deny","command":"checkpoint"}\n=======\n>>>>>>> theirs\n],"portable":[\n]\n}\n';
     const { owner, projectId, dir, session, a } = await setUp();
     ok(await trust(owner, projectId));
     const skipped = async () => (await listing(owner, projectId)).rememberedSkipped;
@@ -260,6 +261,8 @@ describe("the remembered file (#678)", () => {
       [() => writeRemembered(dir, { rules: [{ id: "d", effect: "deny", command: "checkpoint" }] }), "unknownVersion"],
       [() => writeRemembered(dir, "{ not json"), "notRules"],
       [() => writeRemembered(dir, { version: 1, rules: {} }), "notRules"],
+      // Git conflict markers (#687 Q9): never parsed, never resolved.
+      [() => writeRemembered(dir, CONFLICTED), "conflicted"],
     ];
     const target = join(tmp, "elsewhere.json");
     writeFileSync(target, JSON.stringify({ version: 1, rules: [{ id: "d", effect: "deny", command: "checkpoint" }] }));
@@ -273,6 +276,12 @@ describe("the remembered file (#678)", () => {
       expect(await skipped(), reason).toEqual([{ reason }]);
       expect(code(await checkpoint(a, projectId, session.rootBranch!)), reason).toBeUndefined();
     }
+    // The console says how to fix a conflicted file.
+    rmSync(join(dir, REMEMBERED_FILE), { force: true });
+    writeRemembered(dir, CONFLICTED);
+    expect((await run(["agent", "rules", "ls", "--project", projectId])).out).toContain(
+      "skipped in finisher.remembered.json: the whole file (conflicted: resolve the merge keeping both sides' lines)",
+    );
     rmSync(join(dir, REMEMBERED_FILE), { force: true });
     expect(await skipped()).toBeUndefined();
   });

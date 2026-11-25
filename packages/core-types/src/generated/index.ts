@@ -7330,7 +7330,7 @@ export interface CommandAlias {
  */
 export interface CommandContribution {
   /**
-   * Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.
+   * Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
    */
   aliases?: CommandAlias[];
   args: SchemaSubset;
@@ -7350,6 +7350,23 @@ export interface CommandContribution {
    * Whether the command returns a transaction (`project.write` for the invoker).
    */
   writes?: boolean;
+}
+/**
+ * A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full
+ * spelling the call used, `use` the command's current full name.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandDeprecated".
+ */
+export interface CommandDeprecated {
+  /**
+   * The spelling the call used.
+   */
+  command: string;
+  /**
+   * The command's current name.
+   */
+  use: string;
 }
 /**
  * A command run: the host has checked `args` against the command's schema and pinned `rev`
@@ -10978,9 +10995,14 @@ export interface Listing {
    * would not. Nothing is hidden for it (#428).
    */
   incompatible?: Incompatible;
-  kind: PluginKind;
+  kind: PluginKind | string;
   latest: string;
   license: string;
+  /**
+   * Why this host cannot use `latest` at all (#652): install refuses it
+   * `PLUGIN_HOST_TOO_OLD` with these keys. Nothing is hidden for it.
+   */
+  needsNewerHost?: NeedsNewerHost;
   /**
    * Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details, #535); absent
    * when it would not, or when this host's Node is unknown.
@@ -10996,6 +11018,17 @@ export interface Listing {
    * Versions offered to new installs (not yanked), oldest first.
    */
   versions: string[];
+}
+/**
+ * Why this host cannot use a version: the signed `custom` keys it does not understand
+ * (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know,
+ * `platforms` for a platform it does not know.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "NeedsNewerHost".
+ */
+export interface NeedsNewerHost {
+  keys: string[];
 }
 /**
  * Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.
@@ -11025,9 +11058,10 @@ export interface PlatformExcluded {
    */
   platform: Platform;
   /**
-   * The package's platforms, sorted by spelling, once each.
+   * The package's platforms, sorted by spelling, once each; a registry's may hold one this
+   * host does not know (#652).
    */
-  platforms: Platform[];
+  platforms: (Platform | string)[];
 }
 /**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never
@@ -11995,6 +12029,11 @@ export interface PcmResult {
  * via the `definition` "PluginCommandInfo".
  */
 export interface PluginCommandInfo {
+  /**
+   * The manifest's old names of the command (#550), bare: a live one runs it with a
+   * `deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.
+   */
+  aliases?: CommandAlias[];
   args: SchemaSubset;
   /**
    * The command's name in its manifest.
@@ -12086,6 +12125,11 @@ export interface PluginCommandRunResult {
    * A data command's value as the plugin returned it.
    */
   data?: unknown;
+  /**
+   * The host's notice when the call named the command by a live alias (#727, arch D54, as
+   * `fin`'s own answers say it): the spelling used and the current name. Never the plugin's.
+   */
+  deprecated?: CommandDeprecated;
   /**
    * A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
    * judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),
@@ -12269,16 +12313,20 @@ export interface SignedAdvisory {
 export interface VersionInfo {
   bytesUnpacked: number;
   hostApi: string;
-  kind: PluginKind;
+  kind: PluginKind | string;
   length: number;
   license: string;
   manifestSha256: string;
+  /**
+   * Set when this host cannot use the version (#652); install refuses it.
+   */
+  needsNewerHost?: NeedsNewerHost;
   /**
    * The signed Node range of a node plugin, absent for any other runtime (#535).
    */
   node?: string;
   permissionsDigest: string;
-  platforms: Platform[];
+  platforms: (Platform | string)[];
   /**
    * The signed `requires` (sorted), absent for a legacy package (#428).
    */
@@ -13909,15 +13957,27 @@ export interface SvgChecks {
 /**
  * A package target's signed custom metadata (`custom` in its publisher's delegated role): one
  * type for the editor that signs it, the TUF client that reads it and the plan that checks it.
+ * The reader is tolerant (#652): a key this host does not know is ignored unless `critical`
+ * lists it, and a `kind` or platform it does not know is kept by its spelling.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TargetCustom".
  */
 export interface TargetCustom {
   bytesUnpacked: number;
+  /**
+   * The keys a host must understand to use this version (#652; JWS `crit`): a listed key
+   * this host does not know, present in the map, marks the version `needsNewerHost` and
+   * install refuses it `PLUGIN_HOST_TOO_OLD`. Never lists a `BASELINE_KEYS` key. Anything
+   * but a list of strings is not valid metadata.
+   */
+  critical?: string[];
   hostApi: string;
   id: string;
-  kind: PluginKind;
+  /**
+   * An unknown kind reads as needing a newer host ([`TargetCustom::needs_newer_host`]).
+   */
+  kind: PluginKind | string;
   license: string;
   /**
    * Lowercase hex SHA-256 of `finisher-plugin.json`.
@@ -13934,7 +13994,10 @@ export interface TargetCustom {
    * [`permissions_digest`] of the manifest's permissions.
    */
   permissionsDigest: string;
-  platforms?: Platform[];
+  /**
+   * An unknown platform matches no host and needs a newer host.
+   */
+  platforms?: (Platform | string)[];
   /**
    * The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;
    * absent for a legacy manifest, present even when empty (#428). Search says from it what
