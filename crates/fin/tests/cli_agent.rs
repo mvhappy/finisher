@@ -57,7 +57,7 @@ fn spawn_returns_at_once_on_a_child_branch() {
     // At once: the child's brief is still running.
     let listed = ok(host.agent(&p, &ws, &["agent", "ls"]));
     assert_eq!(
-        listed["children"],
+        listed["sessions"],
         json!([{ "session": child, "role": "fixer", "mode": "draft", "status": "running", "branch": branch, "parent": p.id }]),
         "{listed}"
     );
@@ -161,11 +161,11 @@ fn wait_any_send_stop_and_timeout() {
         &ws,
         &["agent", "wait", &a, &b, "--any", "--timeout", "30"],
     ));
-    assert_eq!(any["children"].as_array().unwrap().len(), 1, "{any}");
-    assert_eq!(any["children"][0]["child"], b.as_str());
-    assert_eq!(any["children"][0]["status"], "ended");
-    assert_eq!(any["children"][0]["reason"], "briefDone");
-    assert_eq!(any["children"][0]["summary"], "b done");
+    assert_eq!(any["sessions"].as_array().unwrap().len(), 1, "{any}");
+    assert_eq!(any["sessions"][0]["session"], b.as_str());
+    assert_eq!(any["sessions"][0]["status"], "ended");
+    assert_eq!(any["sessions"][0]["reason"], "briefDone");
+    assert_eq!(any["sessions"][0]["summary"], "b done");
     // send steers the running one; stop ends it; then the wait for both answers.
     assert_eq!(
         ok(host.agent(&p, &ws, &["agent", "send", &a, "and the outro"])),
@@ -174,7 +174,7 @@ fn wait_any_send_stop_and_timeout() {
     let stopped = ok(host.agent(&p, &ws, &["agent", "stop", &a]));
     assert_eq!(stopped["status"], "ended", "{stopped}");
     let all = ok(host.agent(&p, &ws, &["agent", "wait", &a, &b]));
-    let statuses: Vec<&str> = all["children"]
+    let statuses: Vec<&str> = all["sessions"]
         .as_array()
         .unwrap()
         .iter()
@@ -218,7 +218,7 @@ fn a_session_reaches_its_own_children_only() {
         "SESSION_NOT_FOUND",
     );
     assert_eq!(
-        ok(host.agent(&q, &wq, &["agent", "ls"]))["children"],
+        ok(host.agent(&q, &wq, &["agent", "ls"]))["sessions"],
         json!([])
     );
     // 7B Task 8: a rollback too, a direct child's only; a running child is busy.

@@ -94,7 +94,7 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
     );
 
   const verifyFailures = (by: Asker, results: ReadonlyArray<RegistryRefreshResult["results"][number]>): void => {
-    for (const r of results) if (!r.ok && isVerifyFailure(r.error.code)) record(by, "registry.verifyFail", "failed", { registryId: r.id }, r.error.code);
+    for (const r of results) if (r.kind === "failed" && isVerifyFailure(r.error.code)) record(by, "registry.verifyFail", "failed", { registryId: r.id }, r.error.code);
   };
 
   const revocations = (by: Asker, revoked: ReadonlyArray<Revoked>, registryId: string | undefined): void => {
@@ -173,13 +173,13 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
           Effect.tap((r) =>
             Effect.sync(() => {
               verifyFailures(by, r.results);
-              revocations(by, r.applied.revoked, undefined);
+              revocations(by, r.applied.revocations, undefined);
               for (const u of r.updates) installs(by, u, true);
             }),
           ),
           Effect.map(({ updates: _updates, ...r }) => ({
             ...r,
-            results: r.results.map((x) => (x.ok ? { ...x, status: entryFor(by, x.status) } : seesPaths(by) ? x : { ...x, error: scrubParts(x.error) })),
+            results: r.results.map((x) => (x.kind === "refreshed" ? { ...x, registryView: entryFor(by, x.registryView) } : seesPaths(by) ? x : { ...x, error: scrubParts(x.error) })),
           })),
         ),
       );

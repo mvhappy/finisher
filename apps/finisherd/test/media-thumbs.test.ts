@@ -254,7 +254,7 @@ describe("the job and the RPC", () => {
     const a = made.success;
     const planned = livePlan(report, fakeFp2("a1"), THUMBS_MODE);
     expect(a).toMatchObject({ asset: ids.a1, mode: "thumbs", state: "ready", key: planned.key });
-    expect(a.files?.map((f) => f.name)).toEqual(["t0.png", "t1.png", "t2.png"]);
+    expect(a.result?.files.map((f) => f.name)).toEqual(["t0.png", "t1.png", "t2.png"]);
     const meta = (await cache.lookup(a.key)) as EntryMeta;
     expect(meta).toMatchObject({ recipe: "thumbs", fingerprint: fakeFp2("a1"), decoderClass: planned.decoderClass });
     expect(meta.files.map((f) => f.name)).toEqual(["t0.png", "t1.png", "t2.png"]);
@@ -265,7 +265,7 @@ describe("the job and the RPC", () => {
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 72]);
     // Asked again: answered from the cache, no job.
     const again = await run(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0", "1/10", "1/5"], maxSide: 128 }));
-    expect(again).toEqual({ asset: ids.a1, mode: "thumbs", key: a.key, state: "ready", cached: true, files: a.files });
+    expect(again).toEqual({ asset: ids.a1, mode: "thumbs", key: a.key, state: "ready", cached: true, job: null, result: a.result });
     // Other times are another entry.
     const other = await run(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0"], maxSide: 64, wait: false }));
     expect(other.key).not.toBe(a.key);
@@ -279,7 +279,7 @@ describe("the job and the RPC", () => {
     if (made._tag === "Failure") throw made.failure;
     const a = made.success;
     expect(a).toMatchObject({ mode: "strip", state: "ready" });
-    expect(a.files?.map((f) => f.name)).toEqual(["s0.png", "strip.json"]);
+    expect(a.result?.files.map((f) => f.name)).toEqual(["s0.png", "strip.json"]);
     const index = JSON.parse(readFileSync(join(cache.entryDir(a.key)!, "strip.json"), "utf8")) as StripIndex;
     expect(index).toMatchObject({ version: 1, tileWidth: 160, tileHeight: 90, tileSeconds: 1, spriteSeconds: 10 });
     expect(index.sprites).toEqual([{ file: "s0.png", tiles: [{ at: "0", frame: 0 }] }]);
@@ -300,7 +300,7 @@ describe("the job and the RPC", () => {
     // answer is the same shape.
     const made = await run(thumbs.request(OWNER, { projectId: pid, asset: ids.a1, at: ["0", "1/10"], maxSide: 64 }));
     expect(made.state).toBe("ready");
-    expect(made.files?.map((f) => f.name)).toEqual(["t0.png", "t1.png"]);
+    expect(made.result?.files.map((f) => f.name)).toEqual(["t0.png", "t1.png"]);
     const job = await t.engine.get(made.job!).pipe(Effect.runPromise);
     expect(job.params).not.toHaveProperty("proxy");
     const manifest = manifests.get(job.id)!;
@@ -342,7 +342,7 @@ describe("the job and the RPC", () => {
     renameSync(s.original, `${s.original}.away`);
     const after = s.services();
     const hit = await run(after.thumbs.request(OWNER, req));
-    expect(hit).toEqual({ ...made, cached: true, job: undefined, files: made.files });
+    expect(hit).toEqual({ ...made, cached: true, job: null, result: made.result });
     // Thumbnails never made before: planned from the proxy's meta.json, read from the proxy.
     const fresh = await run(after.thumbs.request(OWNER, { ...req, at: ["1/5"] }));
     expect(fresh.state).toBe("ready");

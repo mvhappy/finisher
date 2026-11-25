@@ -112,7 +112,7 @@ export function listing(dir) {
 /** The session's approval cards with this status (`undefined`: all), oldest first. */
 export async function cardsOf(server, sessionId, status) {
   const r = await rpc(server, "agent.approval.list", status === undefined ? {} : { status }, { confirm: false });
-  return r.approvals.filter((a) => a.sessionId === sessionId);
+  return r.approvals.filter((a) => a.session === sessionId);
 }
 
 /** The text a card's subject names (`tool:Bash(...)` for a provider's permission prompt), whatever its kind. */

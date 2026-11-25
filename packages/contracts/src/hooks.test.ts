@@ -179,9 +179,13 @@ describe("event classes and the listing (7F plan Task 2)", () => {
       fin: true,
       timeoutS: 30,
       onTimeout: "block",
-    };
-    const answer = { hooks: [listed], projectHooks: "changed", hooksHash: "none", projectHooksReason: "deleted", projectHooksFiles: ["hooks/x.mjs"] };
-    expect(Schema.decodeUnknownSync(AgentHooksListSuccess)(answer)).toEqual(answer);
+    } as const;
+    const answer = { hooks: [listed], projectHooks: "changed", hooksHash: "none", projectHooksReason: "deleted", projectHooksFiles: ["hooks/x.mjs"] } as const;
+    // On the wire (#571) the hook's `run`, `file` and `fin` are `argv`, `path` and `finCredential`.
+    const { run, file, fin, ...rest } = listed;
+    const wire = { ...answer, hooks: [{ ...rest, argv: run, path: file, finCredential: fin }] };
+    expect(Schema.decodeUnknownSync(AgentHooksListSuccess)(wire)).toEqual(answer);
+    expect(Schema.encodeSync(AgentHooksListSuccess)(answer)).toEqual(wire);
     expect(() => Schema.decodeUnknownSync(AgentHooksListSuccess)({ hooks: [], hooksHash: "sha256:nope" })).toThrow();
     expect(Schema.decodeUnknownSync(AgentHooksListPayload)({})).toEqual({});
   });

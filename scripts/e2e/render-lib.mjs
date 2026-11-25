@@ -25,7 +25,8 @@ export function blessing(env = process.env) {
  * The fields of an export report a golden pins: everything the plans, the template and the
  * range decide. Left out: the file's place and bytes' hash (`file`, `blake3`), the encoded frames'
  * digest (`digests.render`: equal run to run on one adapter only) and the mix's (`digests.mix`:
- * pinned per machine class beside the view, as Task 17 pins it).
+ * pinned per machine class beside the view, as Task 17 pins it). The view keeps the report's
+ * pre-#571 names `size` and `template` (the answer's `dimensions` and `templateRef`), as the golden does.
  */
 export function reportView(r) {
   const loud = (m) => ({ integrated: m.integrated ?? null, range: m.range, truePeak: m.truePeak ?? null, samplePeak: m.samplePeak ?? null });
@@ -38,9 +39,9 @@ export function reportView(r) {
     duration: r.duration,
     frames: r.frames,
     rate: r.rate,
-    size: r.size,
+    size: r.dimensions,
     range: r.range,
-    template: { name: r.template.name, version: r.template.version },
+    template: { name: r.templateRef.name, version: r.templateRef.version },
     purpose: r.purpose,
     video: { codec: r.video.codec, profile: r.video.profile, encoder: r.video.encoder, class: r.video.class, hw: r.video.hw, bitrate: r.video.bitrate },
     audio: {

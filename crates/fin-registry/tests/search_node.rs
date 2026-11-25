@@ -234,7 +234,7 @@ fn search_marks_a_node_range_the_plan_refuses_with_its_details() {
     assert_eq!(e.code, "PLUGIN_NODE_VERSION");
     assert_eq!(
         Value::Object(e.details.clone()),
-        json!({ "range": ">=99.0", "node": "24.22.2" })
+        json!({ "wanted": ">=99.0", "node": "24.22.2" })
     );
     let (mut r, acme) = with_legacy();
     forge(&mut r, &acme, "glue", "1.0.0", signed(&m));
@@ -276,7 +276,7 @@ fn search_marks_a_node_range_the_plan_refuses_with_its_details() {
     // still gives the plan's details, the range spelled as the parsed range prints it.
     assert_eq!(
         serde_json::to_value(by_id(&all, "@acme/spaced").node_excluded.as_ref().unwrap()).unwrap(),
-        json!({ "range": ">=99.0", "node": "24.22.2" })
+        json!({ "wanted": ">=99.0", "node": "24.22.2" })
     );
     // A host whose Node is unknown marks nothing.
     let unknown = reg.search(&SearchQuery::default(), &this_host());

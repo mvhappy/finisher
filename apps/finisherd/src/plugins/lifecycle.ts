@@ -33,7 +33,7 @@ import type { CommandsOf, ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
 
 /** A version a refresh revoked. */
-export type Revoked = RefreshApplied["revoked"][number];
+export type Revoked = RefreshApplied["revocations"][number];
 
 /** What an approval did, for the audit log. */
 export interface Installed {

@@ -49,12 +49,12 @@ export interface SearchHit {
   readonly fileId: number;
   readonly relKey: string;
   readonly display: string;
-  readonly kind?: string;
+  readonly kind: string | null;
   readonly size: number;
-  readonly durationMs?: number;
-  readonly width?: number;
-  readonly height?: number;
-  readonly fp?: string;
+  readonly durationMs: number | null;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly fp: string | null;
   readonly state: string;
   readonly collision: boolean;
   readonly score: number;
@@ -78,7 +78,15 @@ function checkRange(field: string, r: Range | undefined): Effect.Effect<void, Fi
   return Effect.void;
 }
 
-const shape = ({ lastChange: _t, ...hit }: Hit): SearchHit => hit;
+/** A hit names every key a file has, `null` when unknown (#571 item 24). */
+const shape = ({ lastChange: _t, ...hit }: Hit): SearchHit => ({
+  ...hit,
+  kind: hit.kind ?? null,
+  durationMs: hit.durationMs ?? null,
+  width: hit.width ?? null,
+  height: hit.height ?? null,
+  fp: hit.fp ?? null,
+});
 
 /** One page of a name search across `req.libraries` (Decision 43). */
 export function searchLibraries(reader: ReaderClient, req: SearchRequest): Effect.Effect<SearchResult, FinError> {

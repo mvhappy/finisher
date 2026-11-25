@@ -5,7 +5,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ReviewItem, ReviewView } from "@finisher/contracts";
+import type { WireReviewItem, WireReviewView } from "./support/review-wire.ts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -62,8 +62,8 @@ async function commitOn(projectId: string, branchId: string, txId: string, ops: 
 /** `feature` (by `ann`) deletes `clip`, and so does `main`: merging `feature` conflicts. */
 async function conflicting(): Promise<{ projectId: string; feature: string }> {
   const projectId = await project();
-  const made = await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-feature", author: "ann", name: "feature", from: "main" });
-  const feature = made.branch.id;
+  const made = await call<{ branchInfo: BranchView }>("branch.create", { projectId, txId: "b-feature", author: "ann", name: "feature", from: "main" });
+  const feature = made.branchInfo.id;
   ok(await commitOn(projectId, feature, "f1", [del()]));
   ok(await commitOn(projectId, "main", "m2", [del()]));
   return { projectId, feature };
@@ -72,7 +72,7 @@ async function conflicting(): Promise<{ projectId: string; feature: string }> {
 let n = 0;
 const merge = (projectId: string, extra: object = {}) =>
   local.call("history.merge", { projectId, txId: `merge-${++n}`, author: "ann", from: "feature", into: "main", ...extra });
-const conflictItems = async (projectId: string) => (await call<{ items: ReviewItem[] }>("review.list", { projectId, kind: "mergeConflict" })).items;
+const conflictItems = async (projectId: string) => (await call<{ reviews: WireReviewItem[] }>("review.list", { projectId, kind: "mergeConflict" })).reviews;
 
 describe("merge conflicts", () => {
   test("conflict_opens_item", async () => {
@@ -80,7 +80,7 @@ describe("merge conflicts", () => {
     expect(code(await merge(projectId))).toBe("CONFLICT");
     const items = await conflictItems(projectId);
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ kind: "mergeConflict", state: "open", source: feature, target: "main", rederived: false, requestedBy: { principal: "local:local" } });
+    expect(items[0]).toMatchObject({ kind: "mergeConflict", state: "open", source: feature, target: "main", rederived: false, requestedBy: { principalId: "local:local" } });
     expect(JSON.stringify(items[0]!.subject)).toContain("f1");
     // A dry run writes nothing and changes nothing.
     expect(code(await merge(projectId, { dryRun: true }))).toBe("CONFLICT");
@@ -121,9 +121,9 @@ describe("merge conflicts", () => {
   test("archive_by_a_name_an_older_archived_branch_shares_supersedes_the_right_item", async () => {
     const projectId = await project();
     // An older branch named `feature` is archived first; the live one gets the name afterwards.
-    const old = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-old", author: "ann", name: "feature", from: "main" })).branch.id;
+    const old = (await call<{ branchInfo: BranchView }>("branch.create", { projectId, txId: "b-old", author: "ann", name: "feature", from: "main" })).branchInfo.id;
     ok(await local.call("branch.set", { projectId, txId: "arch-old", author: "ann", branch: old, archived: true }));
-    const live = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-live", author: "ann", name: "feature", from: "main" })).branch.id;
+    const live = (await call<{ branchInfo: BranchView }>("branch.create", { projectId, txId: "b-live", author: "ann", name: "feature", from: "main" })).branchInfo.id;
     ok(await commitOn(projectId, live, "f1", [del()]));
     ok(await commitOn(projectId, "main", "m2", [del()]));
     await merge(projectId);
@@ -140,32 +140,32 @@ describe("merge conflicts", () => {
     clients.push(console);
     const agent = await credentialClient(running!, console, "agent");
     clients.push(agent.client);
-    const made = ok<{ branch: BranchView }>(await agent.client.call("branch.create", { projectId, txId: "b-work", author: agent.author, name: "work", from: "main" }));
-    const work = made.branch.id;
-    ok(await commit(agent.client, projectId, { ...tx("w1", made.branch.head, [edit("w1")]), branch: work, author: agent.author }));
+    const made = ok<{ branchInfo: BranchView }>(await agent.client.call("branch.create", { projectId, txId: "b-work", author: agent.author, name: "work", from: "main" }));
+    const work = made.branchInfo.id;
+    ok(await commit(agent.client, projectId, { ...tx("w1", made.branchInfo.head, [edit("w1")]), branch: work, author: agent.author }));
     // A conflict item for the pair (work -> other) that the review merge's archive must end.
-    const other = (await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branch.id;
+    const other = (await call<{ branchInfo: BranchView }>("branch.create", { projectId, txId: "b-other", author: "ann", name: "other", from: "main" })).branchInfo.id;
     ok(await commitOn(projectId, other, "o1", [del()]));
     ok(await commitOn(projectId, work, "w2", [del()]));
     // `w2` is on `work` before the review: leave it out by rejecting it, so nothing is left to merge.
     expect(code(await local.call("history.merge", { projectId, txId: "mc", author: "ann", from: work, into: other }))).toBe("CONFLICT");
     expect(await conflictItems(projectId)).toMatchObject([{ source: work, target: other, state: "open" }]);
-    const item = (await call<{ item: ReviewItem }>("review.request", { projectId, source: work, title: "Look" })).item;
-    const decided = ok<ReviewView>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "w1", decision: "accept" }, { txId: "w2", decision: "reject" }] }));
-    ok(await local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: "rm-ok" }));
+    const item = (await call<{ review: WireReviewItem }>("review.request", { projectId, source: work, title: "Look" })).review;
+    const decided = ok<WireReviewView>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "w1", decision: "accept" }, { txId: "w2", decision: "reject" }] }));
+    ok(await local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: "rm-ok" }));
     expect((await branches(projectId)).find((b) => b.id === work)?.state).toBe("archived");
     expect((await conflictItems(projectId)).filter((i) => i.state === "open")).toEqual([]);
   });
 
   test("review_merge_conflict_goes_through_observer", async () => {
     const { projectId, feature } = await conflicting();
-    const item = (await call<{ item: ReviewItem }>("review.request", { projectId, source: feature, title: "Please look" })).item;
-    const decided = ok<ReviewView>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "f1", decision: "accept" }] }));
-    const refused = await local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: "rm-1" });
+    const item = (await call<{ review: WireReviewItem }>("review.request", { projectId, source: feature, title: "Please look" })).review;
+    const decided = ok<WireReviewView>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "f1", decision: "accept" }] }));
+    const refused = await local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: "rm-1" });
     expect(code(refused)).toBe("REVIEW_HAS_CONFLICTS");
     expect(await conflictItems(projectId)).toMatchObject([{ state: "open", source: feature, target: "main" }]);
     // The review itself is still open.
-    expect(ok<ReviewView>(await local.call("review.get", { itemId: item.id })).item.state).toBe("open");
+    expect(ok<WireReviewView>(await local.call("review.get", { itemId: item.id })).review.state).toBe("open");
   });
 
   test("tx_commit_rebase_conflict_opens_nothing", async () => {
@@ -184,7 +184,7 @@ describe("items of other kinds", () => {
     const { projectId } = await conflicting();
     ok(await local.call("plugin.suggest", { id: "@acme/pack", reason: "captions", projectId }));
     await merge(projectId);
-    const items = (await call<{ items: ReviewItem[] }>("review.list", { projectId })).items;
+    const items = (await call<{ reviews: WireReviewItem[] }>("review.list", { projectId })).reviews;
     expect(items.map((i) => i.kind).sort()).toEqual(["mergeConflict", "pluginSuggestion"]);
     const snapshot = { sourceSeq: 0, targetSeq: 0, plannedAt: 0 };
     for (const item of items) {
@@ -201,6 +201,6 @@ describe("items of other kinds", () => {
     // A person closes a suggestion.
     const suggestion = items.find((i) => i.kind === "pluginSuggestion")!;
     expect(suggestion).toMatchObject({ title: "@acme/pack", summary: "captions", subject: { pluginId: "@acme/pack" } });
-    expect(ok<{ item: ReviewItem }>(await local.call("review.close", { itemId: suggestion.id, state: "dismissed" })).item.state).toBe("dismissed");
+    expect(ok<{ review: WireReviewItem }>(await local.call("review.close", { itemId: suggestion.id, state: "dismissed" })).review.state).toBe("dismissed");
   });
 });

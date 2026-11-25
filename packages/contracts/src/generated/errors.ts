@@ -142,6 +142,7 @@ export const ERROR_CLASS = {
   IO_ERROR: "internal",
   JOBHOST_STATE: "validation",
   JOB_CANCELLED: "conflict",
+  JOB_ENDED: "conflict",
   JOB_FAILED: "conflict",
   JOB_INPUT_INVALID: "internal",
   JOB_INTERRUPTED: "conflict",
@@ -285,6 +286,7 @@ export const ERROR_CLASS = {
   REV_UNAVAILABLE: "validation",
   ROLE_INVALID: "validation",
   ROLE_UNKNOWN: "validation",
+  ROLLBACK_INCOMPLETE: "unavailable",
   ROOT_EMPTY_SUSPECT: "unavailable",
   ROOT_TIMEOUT: "unavailable",
   ROOT_UNMOUNTED: "unavailable",
@@ -798,6 +800,7 @@ export interface ErrorDetails {
   JOB_CANCELLED: {
     [k: string]: unknown;
   };
+  JOB_ENDED: JobEnded;
   JOB_FAILED: {
     [k: string]: unknown;
   };
@@ -1215,6 +1218,7 @@ export interface ErrorDetails {
   ROLE_UNKNOWN: {
     [k: string]: unknown;
   };
+  ROLLBACK_INCOMPLETE: RollbackIncomplete;
   ROOT_EMPTY_SUSPECT: {
     [k: string]: unknown;
   };
@@ -1572,6 +1576,17 @@ export interface FontMissing {
   sha256: string;
 }
 /**
+ * `JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended
+ * (or `running` past its last cancellable phase, the hooks).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobEnded".
+ */
+export interface JobEnded {
+  job: string;
+  state: string;
+}
+/**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -1727,6 +1742,23 @@ export interface RevGap {
   have: number;
 }
 /**
+ * `ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but
+ * what follows them failed after a retry; a warning in the rollback's answer.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RollbackIncomplete".
+ */
+export interface RollbackIncomplete {
+  /**
+   * Each write that failed, with its error.
+   */
+  failed: string[];
+  /**
+   * The session rolled back.
+   */
+  session: string;
+}
+/**
  * `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
  * (a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused
  * before the process starts.
@@ -1793,6 +1825,11 @@ export const FontMissingSchema = Schema.Struct({
   sha256: Schema.String,
 });
 export const fontMissingMatches: Same<typeof FontMissingSchema.Type, FontMissing> = true;
+export const JobEndedSchema = Schema.Struct({
+  job: Schema.String,
+  state: Schema.String,
+});
+export const jobEndedMatches: Same<typeof JobEndedSchema.Type, JobEnded> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
@@ -1845,6 +1882,11 @@ export const RevGapSchema = Schema.Struct({
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const revGapMatches: Same<typeof RevGapSchema.Type, RevGap> = true;
+export const RollbackIncompleteSchema = Schema.Struct({
+  failed: Schema.mutable(Schema.Array(Schema.String)),
+  session: Schema.String,
+});
+export const rollbackIncompleteMatches: Same<typeof RollbackIncompleteSchema.Type, RollbackIncomplete> = true;
 export const SandboxEnvSchema = Schema.Struct({
   name: Schema.String,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1864,12 +1906,14 @@ export const ERROR_DETAILS_SCHEMA = {
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
   FONT_MISSING: FontMissingSchema,
+  JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   PENDING_FULL: PendingFullSchema,
   PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
   PLUGIN_COMMAND_REPOINTED: PluginCommandRepointedSchema,
   PLUGIN_HOST_TOO_OLD: PluginHostTooOldSchema,
   REV_GAP: RevGapSchema,
+  ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
 } as const;

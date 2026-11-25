@@ -130,7 +130,7 @@ describe("project trust adopts what it lists", () => {
     const ruleId = "01ADOPTED0000000000000000A";
     writeRemembered(dir, [allow(ruleId, "checkpoint")]);
     const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await owner.call("agent.rules.list", { projectId }));
-    expect(ok<{ adopted: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) })).adopted).toBe(1);
+    expect(ok<{ adoptedTotal: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) })).adoptedTotal).toBe(1);
     ok(await confirmed(owner, "agent.rules.remove", { id: ruleId }));
     const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
     const of = (kind: string) => entries.find((x) => x.kind === kind)?.details;

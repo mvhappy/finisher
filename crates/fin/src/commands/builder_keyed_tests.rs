@@ -276,7 +276,7 @@ fn keyed_fonts_plan_or_dry_plan_error_looks_again() {
         let case = format!("dry {dry_run}, fonts {fonts_fail}, batch {batch}: {doc}");
         assert!(doc.get("fonts").is_none(), "{case}");
         let resolved = match batch {
-            true => &doc["resolved"][0]["resolved"],
+            true => &doc["steps"][0]["resolved"],
             false => &doc["resolved"],
         };
         assert!(resolved.get("fonts").is_none(), "{case}");
@@ -436,7 +436,7 @@ fn keyed_dry_run_whose_plan_answers_the_commit_replays_it() {
             assert_eq!(doc["bindings"], json!(committed.bindings), "{case}");
             assert!(doc.get("fonts").is_none(), "{case}");
             let resolved = match batch {
-                true => &doc["resolved"][0]["resolved"],
+                true => &doc["steps"][0]["resolved"],
                 false => &doc["resolved"],
             };
             assert!(resolved.get("fonts").is_none(), "{case}");

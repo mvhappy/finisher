@@ -4,12 +4,12 @@
 //! [`crate::commands::guide`] and [`crate::commands::note`] pass them on, and `fin agent`'s own view
 //! of a session ([`SessionBrief`]: what a parent needs, no budgets or usage).
 //!
-//! `Value` is left only for an approval's `subject` (`Approval.subject` is `Schema.Unknown`:
-//! a command and its arguments, or a budget kind and amount).
+//! An approval's `subject` is an object of the card's own members (a command and its
+//! arguments, or a budget kind and amount).
 
+use crate::registry_output::UnixMs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// `fin agent spawn`: the child at once, and its root branch (the caller's own with
 /// `--co-writer`; absent in `plan`).
@@ -21,18 +21,19 @@ pub struct SpawnOutput {
     pub branch: Option<String>,
 }
 
-/// `fin agent wait`: what became of each child waited on (`AgentSessionWaitSuccess`).
+/// `fin agent wait`: what became of each child waited on (`AgentSessionWaitSuccess`'s
+/// `children`, each id under `session`, #571 item 27).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitOutput {
-    pub children: Vec<ChildResult>,
+    pub sessions: Vec<ChildResult>,
 }
 
-/// A child's status, root branch and summary (`ChildResult`).
+/// A child's status, root branch and summary (`ChildResult`, its `child` as `session`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChildResult {
-    pub child: String,
+    pub session: String,
     pub status: SessionStatus,
     /// Why it ended or was interrupted (`briefDone`, …).
     #[serde(default)]
@@ -44,11 +45,12 @@ pub struct ChildResult {
     pub summary: Option<String>,
 }
 
-/// `fin agent ls`: the caller's children (a person's: every session of the project).
+/// `fin agent ls`: the caller's children (a person's: every session of the project), under
+/// `sessions` (#571 item 30).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LsOutput {
-    pub children: Vec<SessionBrief>,
+    pub sessions: Vec<SessionBrief>,
 }
 
 /// `fin agent stop|interrupt`, and each entry of `fin agent ls`: a session as `fin agent`
@@ -96,7 +98,7 @@ pub struct ResumeOutput {
 /// `fin agent rollback`: the child after the rollback ([`SessionBrief`]'s fields) and
 /// `AgentSessionRollbackSuccess`'s report.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RollbackOutput {
     pub session: String,
     pub role: String,
@@ -120,10 +122,10 @@ pub struct RollbackOutput {
     pub restored: Option<Vec<String>>,
     /// Branches with later-run transactions left as they were.
     #[serde(default)]
-    pub archived: Option<Vec<String>>,
-    /// What failed after the undos landed.
+    pub archived_branches: Option<Vec<String>>,
+    /// What failed after the undos landed (`ROLLBACK_INCOMPLETE`).
     #[serde(default)]
-    pub warning: Option<String>,
+    pub warnings: Option<Vec<crate::registry_output::Warning>>,
 }
 
 /// What a rollback did to the conversation: `rolledBack`, or `kept` by a provider without the
@@ -183,24 +185,25 @@ pub struct ApprovalWaitOutput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Approval {
     pub id: String,
-    pub session_id: String,
+    /// The card's session (`Approval`'s `session` on the wire).
+    pub session: String,
     pub kind: ApprovalKind,
     pub status: ApprovalStatus,
-    /// What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its
-    /// resolved arguments, or the budget kind and amount.
-    pub subject: Value,
+    /// What the card shows: the command and its resolved arguments, or the budget kind and
+    /// amount.
+    pub subject: crate::registry_output::Object,
     pub args_hash: String,
-    pub requested_at: u64,
-    pub expires_at: u64,
+    pub requested_at: UnixMs,
+    pub expires_at: UnixMs,
     #[serde(default)]
     pub decision: Option<ApprovalDecision>,
     /// The principal that answered (`kind:id`), or `policy`.
     #[serde(default)]
     pub by: Option<String>,
     #[serde(default)]
-    pub answered_at: Option<u64>,
+    pub answered_at: Option<UnixMs>,
     #[serde(default)]
-    pub consumed_at: Option<u64>,
+    pub consumed_at: Option<UnixMs>,
 }
 
 /// What an approval is about (`ApprovalKind`).
@@ -230,10 +233,10 @@ pub enum ApprovalDecision {
     Deny,
 }
 
-/// `fin guide [<topic>]`: the caller's topics, or one topic's text; both carry `serverVersion`
-/// (`AgentGuideSuccess`).
+/// `fin guide [<topic>]`: the caller's topics, or one topic's text; both carry `serverVersion`,
+/// and `kind` says which (`AgentGuideSuccess`, #571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum GuideOutput {
     List(GuideList),
     Topic(GuideTopicOutput),
@@ -263,21 +266,21 @@ pub struct GuideTopicOutput {
     pub topic: GuideTopic,
 }
 
-/// A topic's text and its version (a positive integer).
+/// A topic's text and its revision (the topic file's `version`, a positive integer).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GuideTopic {
     pub slug: String,
     pub title: String,
-    pub version: u32,
+    pub revision: u32,
     pub text: String,
 }
 
-/// `fin note`: the note node's id and its file, relative to the project folder
+/// `fin note`: the note node's id and its file's path, relative to the project folder
 /// (`AgentNoteSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NoteOutput {
     pub node: String,
-    pub file: String,
+    pub path: String,
 }

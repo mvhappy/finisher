@@ -264,7 +264,7 @@ export class ReviewWorkflow {
     if (p.kind === "policy") return Effect.succeed(false);
     const mine = new Set([authorOf(p), ...(c.session === undefined ? [] : [c.session.author])]);
     return Effect.map(this.engine.branches(item.projectId), (bs) => {
-      const by = bs.find((b) => b.id === item.source)?.createdBy;
+      const by = bs.find((b) => b.id === item.source)?.author;
       return by !== undefined && mine.has(by);
     });
   }
@@ -451,7 +451,7 @@ export class ReviewWorkflow {
       // Drops someone else made that these accepts cancel: only a reviewer of the target may (owner, 2026-11-12).
       const cancelled = yield* othersDrops(c, item, index, own, undropped);
       // One transaction (#375): all the records or none, so the cancellations are audited after it.
-      const written = yield* self.writeDrops(c, item, drops, undrops, standing?.plan.source.generation);
+      const written = yield* self.writeDrops(c, item, drops, undrops, standing?.plan.sourceHead.branchGeneration);
       auditCancelled(self, c, item, cancelled);
       // The records the review wrote, so a later decision can tell its own drop from a newer one.
       const dropTxs = ownDropTxs(written);
@@ -522,13 +522,13 @@ export class ReviewWorkflow {
       }
       // What a merge of the item could still copy: the plan now, up to the snapshot's source seq.
       const now = yield* self.planner.now(item.projectId, item.source!, item.target!);
-      const plan = restrict(now, item.snapshot?.sourceSeq ?? now.source.seq);
+      const plan = restrict(now, item.snapshot?.sourceSeq ?? now.sourceHead.seq);
       const scope = self.planner.scope(item, plan);
       const origins = openOrigins(plan).filter((o) => scope.origins.has(o));
       yield* self.planner.ownOrigins(item, scope, plan, origins);
       yield* authorUnchanged(self, item);
       // Pinned to the plan the origins were chosen from (#355).
-      const written = yield* self.writeDrops(c, item, origins, [], now.source.generation);
+      const written = yield* self.writeDrops(c, item, origins, [], now.sourceHead.branchGeneration);
       // The review's own drop records, as a decision's (`reviewDrops` reads every event's).
       const closed = yield* sync(() => self.store.setState(item.id, "rejected", by, { dropTxs: ownDropTxs(written) }));
       self.emit(c, closed, "rejected", origins, "rejected");

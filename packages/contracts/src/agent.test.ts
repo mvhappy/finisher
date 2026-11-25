@@ -215,7 +215,11 @@ describe("the group", () => {
     const success = FinRpcs.requests.get("agent.watch")!.successSchema;
     const item = RpcSchema.isStreamSchema(success) ? success.success : success;
     const encode = (v: unknown) => Effect.runPromise(Schema.encodeUnknownEffect(item as Schema.Codec<unknown, unknown, never, never>)(v));
-    for (const w of watchSamples) expect(await encode(w)).toEqual(JSON.parse(JSON.stringify(w)));
+    // The wire's names (#571): a node is `nodeInfo` with its session as `session`, the session's
+    // usage `sessionUsage`; the rest is as stored.
+    for (const w of watchSamples) expect(await encode(w)).toEqual(JSON.parse(JSON.stringify(Schema.encodeSync(WatchItem as Schema.Codec<unknown, unknown, never, never>)(w))));
+    const added = (await encode(watchSamples[0])) as { nodeInfo: { session: string } };
+    expect(added.nodeInfo.session).toBe("s1");
   });
 });
 
@@ -397,20 +401,20 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     for (const bad of [{}, { projectId: "p", dryRun: "yes" }, { projectId: "p", expectedHash: "abc" }]) expect(payload(bad)._tag, JSON.stringify(bad)).toBe("Failure");
     const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
     const none = { untrusted: [], relocated: [] };
-    expect(success({ moved: [{ ...rule, hostPath: "own" }], foreign: [], ...none, rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
-    expect(success({ moved: [], untrusted: [{ ...rule, applies: false, hostPath: "own" }], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Success");
-    expect(success({ moved: [], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Failure");
-    expect(success({ moved: [], foreign: [], ...none, rulesHash: "abc" })._tag).toBe("Failure");
+    expect(success({ movedRules: [{ ...rule, hostPath: "own" }], foreign: [], ...none, rulesHash: `sha256:${"0".repeat(64)}` })._tag).toBe("Success");
+    expect(success({ movedRules: [], untrusted: [{ ...rule, applies: false, hostPath: "own" }], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ movedRules: [], foreign: [], relocated: [], rulesHash: "none" })._tag).toBe("Failure");
+    expect(success({ movedRules: [], foreign: [], ...none, rulesHash: "abc" })._tag).toBe("Failure");
   });
   it("a localize answers the remembered allows it relocated to finisher.remembered.json (#678)", () => {
     const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
     const relocated = [{ ...rule, command: "checkpoint", remembered: true }];
-    expect(success({ moved: [], untrusted: [], foreign: [], relocated, rulesHash: "none" })._tag).toBe("Success");
-    expect(success({ moved: [], untrusted: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
+    expect(success({ movedRules: [], untrusted: [], foreign: [], relocated, rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ movedRules: [], untrusted: [], foreign: [], rulesHash: "none" })._tag).toBe("Failure");
   });
   it("a localize may name its conflicts; a remove may name the project whose remembered file holds the rule (#678 review)", () => {
     const success = Schema.decodeUnknownExit(AgentRulesLocalizeSuccess);
-    expect(success({ moved: [], untrusted: [], foreign: [], relocated: [], conflicted: [{ ...rule, command: "checkpoint" }], rulesHash: "none" })._tag).toBe("Success");
+    expect(success({ movedRules: [], untrusted: [], foreign: [], relocated: [], conflicted: [{ ...rule, command: "checkpoint" }], rulesHash: "none" })._tag).toBe("Success");
     const remove = Schema.decodeUnknownExit(AgentRulesRemovePayload);
     expect(remove({ id: "r1" })._tag).toBe("Success");
     expect(remove({ id: "r1", projectId: "p", challenge: "ABC123" })._tag).toBe("Success");
@@ -421,7 +425,7 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     const payload = Schema.decodeUnknownExit(AgentRulesLocalizePayload);
     expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: `sha256:${"0".repeat(64)}`, challenge: "ABC123" })._tag).toBe("Success");
     expect(payload({ projectId: "p", expectedRememberedHash: "abc" })._tag).toBe("Failure");
-    expect(success({ moved: [], untrusted: [], foreign: [], relocated: [], rulesHash: "none", rememberedHash: "none" })._tag).toBe("Success");
+    expect(success({ movedRules: [], untrusted: [], foreign: [], relocated: [], rulesHash: "none", rememberedHash: "none" })._tag).toBe("Success");
   });
   it("a listing names what of finisher.remembered.json is skipped: an entry, or the whole file (#678)", () => {
     const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
@@ -461,10 +465,10 @@ describe("adoption at trust (#687 P2)", () => {
     expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX), challenge: "ABC123" })._tag).toBe("Success");
     expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX + 1), challenge: "ABC123" })._tag).toBe("Failure");
     const success = Schema.decodeUnknownExit(AgentProjectTrustSuccess);
-    expect(success({ projectId: "p", rulesHash: "none", rules: 0, trustedAt: 1, adopted: 2, rememberedHash: H })._tag).toBe("Success");
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1, adoptedTotal: 2, rememberedHash: H })._tag).toBe("Success");
     // An older server's answer: neither.
-    expect(success({ projectId: "p", rulesHash: "none", rules: 0, trustedAt: 1 })._tag).toBe("Success");
-    expect(success({ projectId: "p", rulesHash: "none", rules: 0, trustedAt: 1, adopted: -1 })._tag).toBe("Failure");
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1 })._tag).toBe("Success");
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1, adoptedTotal: -1 })._tag).toBe("Failure");
   });
   it("removing an adopted rule without its project declines it on this server", () => {
     const removed = Schema.decodeUnknownExit(AgentRulesRemoveSuccess);

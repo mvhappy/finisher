@@ -18,6 +18,8 @@ pub trait Details: Serialize {
 pub struct CoreError {
     pub code: String,
     pub message: String,
+    /// An object (arch §19; the output conventions type it so, #571).
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub details: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,

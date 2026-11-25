@@ -125,8 +125,15 @@ function checkRequest(r: LookRequest): FinError | undefined {
 }
 
 /** A finished job's result, or its error. */
+/** The job's `LookResult` as the answer names it: its drawn `frames` as `stills` (#571). */
+function answerOf(result: unknown): unknown {
+  if (result === null || typeof result !== "object" || !("frames" in result)) return result;
+  const { frames, ...rest } = result as { frames: unknown };
+  return { stills: frames, ...rest };
+}
+
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
-  if (job.state === "succeeded") return Effect.succeed(job.result);
+  if (job.state === "succeeded") return Effect.succeed(answerOf(job.result));
   const e = job.error;
   return Effect.fail(
     e === undefined
@@ -190,7 +197,8 @@ export function look(deps: LookDeps, owner: JobOwner, req: LookRequest): Effect.
     const deadline = deadlineIn(deps.waitMs ?? LOOK_WAIT_MS);
     yield* within(beforeGpuJob(deps.capabilities, owner), deadline, () => Effect.void);
     const job = yield* deps.engine.submit(owner, { kind: MEDIA_LOOK, params, project: req.projectId });
-    if (req.wait === false) return { job };
+    // The job by its id, as every answer names a job (#571 item 4): `jobs.get` has its view.
+    if (req.wait === false) return { job: job.id };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: waitLeft(deadline) }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the look keeps running: ask for its result with its job id") : e)),
     );

@@ -81,8 +81,7 @@ describe("sandbox status", () => {
     const s = await Effect.runPromise(serverStatus(deps(all(DISABLED))));
     expect(s.warnings[0]).toMatchObject({
       code: "SANDBOX_DISABLED",
-      sandbox: "none",
-      details: { profile: "worker", os: "linux", reason: "landlockDisabled" },
+      details: { profile: "worker", os: "linux", reason: "landlockDisabled", sandbox: "none" },
       fix: LANDLOCK_FIX,
     });
     expect(LANDLOCK_FIX).toContain("lsm=");
@@ -98,7 +97,7 @@ describe("sandbox status", () => {
     expect(sandboxWarnings(all(ENFORCED))).toEqual([]);
     // Enforced, but the job host's spawner applies nothing yet: workers still warn.
     const s = await Effect.runPromise(serverStatus(deps(all(ENFORCED))));
-    expect(s.warnings).toEqual([expect.objectContaining({ code: "SANDBOX_DISABLED", sandbox: "none", details: expect.objectContaining({ profile: "worker", reason: "spawnerUnconfined" }) })]);
+    expect(s.warnings).toEqual([expect.objectContaining({ code: "SANDBOX_DISABLED", details: expect.objectContaining({ profile: "worker", reason: "spawnerUnconfined", sandbox: "none" }) })]);
     const unavailable = sandboxWarnings(all({ kind: "unavailable", need: "kernel ≥ 6.2" }), ["worker"]);
     expect(unavailable).toEqual([expect.objectContaining({ code: "SANDBOX_UNAVAILABLE", details: { profile: "worker", os: "linux", need: "kernel ≥ 6.2" } })]);
   });

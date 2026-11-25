@@ -168,16 +168,19 @@ function textList(field: string, v: unknown, max: number, each: number): string[
 }
 
 function cleanKinds(v: unknown): string[] | "all" {
-  if (v === "all") return "all";
+  // `["*"]` is every kind, as answers show it (#571); `"all"` stays accepted.
+  if (v === "all" || (Array.isArray(v) && v.length === 1 && v[0] === "*")) return "all";
   const list = textList("kinds", v, KIND_GROUPS.length, 32);
   const unknown = list.find((k) => !(KIND_GROUPS as ReadonlyArray<string>).includes(k));
-  if (unknown !== undefined || list.length === 0) throw invalid("kinds", `must be "all" or some of ${KIND_GROUPS.join(", ")}`);
+  if (unknown !== undefined || list.length === 0) throw invalid("kinds", `must be ["*"] (or "all") or some of ${KIND_GROUPS.join(", ")}`);
   return list;
 }
 
 function cleanScan(v: unknown, base: LibraryScan): LibraryScan {
   if (typeof v !== "object" || v === null) throw invalid("scan", "must be an object");
-  const { poll = base.poll, full = base.full } = v as Partial<LibraryScan>;
+  // `fullScan` is the answers' name for `full` (#571); either is taken, `fullScan` first.
+  const { poll = base.poll, full: given, fullScan } = v as Partial<LibraryScan> & { readonly fullScan?: LibraryScan["full"] };
+  const full = fullScan ?? given ?? base.full;
   if (poll !== "demand" && !(Number.isInteger(poll) && (poll as number) >= 30 && (poll as number) <= 604_800)) {
     throw invalid("scan.poll", 'must be "demand" or 30–604800 seconds');
   }

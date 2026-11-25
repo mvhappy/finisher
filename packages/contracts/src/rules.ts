@@ -100,11 +100,13 @@ export type Rule = typeof Rule.Type;
 export const ProjectRulesStatus = Schema.Literals(["none", "trusted", "untrusted", "changed"]);
 export type ProjectRulesStatus = typeof ProjectRulesStatus.Type;
 
-/** A rule as listed: where it applies (`local` rules) and whether it applies now. */
+/** A rule as listed: where it applies (`local` rules; its session is `session` on the wire, #571) and whether it applies now. */
 export const ListedRule = Schema.Struct({
   ...Rule.fields,
   /** A rule's command, or the portable form of `finisher.remembered.json`'s `portable` list (#687). */
   command: Schema.Union([RuleCommand, PortableCommand]),
+  /** Its conditions by name (an answer: the strict decode of `RuleWhere` is for what is read in). */
+  where: Schema.optionalKey(RuleWhereFields),
   projectId: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
   /** False for a project rule while the project is untrusted or its file changed. */
@@ -131,7 +133,7 @@ export const ListedRule = Schema.Struct({
   /** An adopted allow a person took back on this server (`agent rules rm <id>`): no trust adopts it again while the file holds the line. */
   declined: Schema.optionalKey(Schema.Literal(true)),
   ...CommandRenameFields,
-});
+}).pipe(Schema.encodeKeys({ sessionId: "session" }));
 export type ListedRule = typeof ListedRule.Type;
 
 /**
@@ -229,7 +231,8 @@ export const AgentRulesLocalizeSuccess = Schema.Struct({
   rulesHash: RulesHash,
   /** `finisher.remembered.json`'s hash afterwards (`none`: no file); absent from an older server. */
   rememberedHash: Schema.optionalKey(RulesHash),
-});
+  // On the wire `moved` is `movedRules` (#571: `moved` is a yes/no in `branch.seen.ack`).
+}).pipe(Schema.encodeKeys({ moved: "movedRules" }));
 
 /**
  * `agent.project.trust` (`finisherd project trust <id>`): trusts the project's
@@ -265,13 +268,13 @@ export const AgentProjectTrustSuccess = Schema.Struct({
   projectId: Schema.String,
   rulesHash: Schema.String,
   /** How many rules the file holds. */
-  rules: Count,
+  rulesTotal: Count,
   /** The prompt files' combined hash, when `expectedPromptsHash` trusted them. */
   promptsHash: Schema.optionalKey(Schema.String),
   /** The hooks file's hash, when `expectedHooksHash` trusted it. */
   hooksHash: Schema.optionalKey(Schema.String),
   /** How many remembered allows the trust adopted (#687 P2; 0 without `expectedRememberedHash`); absent from an older server. */
-  adopted: Schema.optionalKey(Count),
+  adoptedTotal: Schema.optionalKey(Count),
   /** `finisher.remembered.json`'s hash as read by the trust (`none`: no file); absent when it cannot be read, or from an older server. */
   rememberedHash: Schema.optionalKey(RulesHash),
   trustedAt: Count,

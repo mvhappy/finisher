@@ -152,7 +152,7 @@ export async function run() {
 
     step(1, "a fake session from the console; its turn runs the children through the session sandbox");
     const start = await consoleRpc(server, "agent.session.start", { projectId, harness: "fake", prompt: "go" });
-    const id = start.session.id;
+    const id = start.sessionInfo.id;
     const codes = (start.warnings ?? []).map((w) => w.code);
     assertEqual(codes, [], "the session's sandbox warnings");
     const s = await waitSession(server, id, ["idle", "interrupted", "ended"]);

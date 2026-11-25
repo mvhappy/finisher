@@ -7,7 +7,7 @@
 //   only and upcasts a stored v1 `{tool, input}` when it reads one; results carry v2 only.
 // - **Open lists:** a result's kind list takes any string (`open`), so a client one version
 //   behind reads a value a newer server sends; a request's list stays closed.
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 
 /** A known value of a list, or a newer one this build does not know (D39). */
 export type Open<K extends string> = K | (string & {});
@@ -15,6 +15,13 @@ export type Open<K extends string> = K | (string & {});
 /** A result's schema of the list `known`: any string, typed `Known | (string & {})`. */
 export const open = <const L extends ReadonlyArray<string>>(_known: Schema.Literals<L>): Schema.Codec<Open<L[number]>> =>
   Schema.String as unknown as Schema.Codec<Open<L[number]>>;
+
+/**
+ * An object of its producer's own members (a job's params, an error's details, a card's subject):
+ * `type: object` on the wire (#571: a key has one JSON type across outputs), `unknown` to code,
+ * which narrows it where it reads it.
+ */
+export const anyObject: Schema.Codec<unknown, { readonly [k: string]: unknown }> = Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.decodeTo(Schema.Unknown, SchemaTransformation.passthrough({ strict: false })));
 
 /**
  * A union's last member in results (D39): an object whose `type` is none of `known`, kept whole.

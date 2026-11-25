@@ -61,7 +61,7 @@ async function project(local: NdjsonClient, name = "P"): Promise<string> {
   return projectId;
 }
 
-type Branch = { id: string; name: string; parent?: string | null; forkSeq: number; createdBy: string };
+type Branch = { id: string; name: string; parent?: string | null; forkSeq: number; author: string };
 const branchesOf = async (c: NdjsonClient, projectId: string) =>
   ok<{ branches: Branch[] }>(await c.call("branch.list", { projectId, all: true })).branches;
 
@@ -73,7 +73,7 @@ describe("sessions on a server", () => {
     const { session, credentialPath } = await open(server.core, local, projectId);
     expect(session).toMatchObject({ status: "idle", mode: "draft", credentialId: session.id, base: { branch: "main", seq: 1 } });
     const root = (await branchesOf(local, projectId)).find((b) => b.id === session.rootBranch);
-    expect(root).toMatchObject({ name: "agent.editor-1", parent: "main", forkSeq: 1, createdBy: `agent:editor:${session.id}` });
+    expect(root).toMatchObject({ name: "agent.editor-1", parent: "main", forkSeq: 1, author: `agent:editor:${session.id}` });
     // The 5A credential file, 0600, named for the session.
     expect(credentialPath).toBe(join(server.core.store.root, session.id, "credential.json"));
     if (process.platform !== "win32") expect(statSync(credentialPath).mode & 0o777).toBe(0o600);
@@ -108,7 +108,7 @@ describe("sessions on a server", () => {
     const a = await server.agent(credentialPath);
     const who = ok<{ author?: string }>(await a.call("auth.whoami", {}));
     ok(await commit(a, projectId, { ...tx("01aaaaaaaaaaaaaaaaaaaaaaa9", 1, [insert(0, 1, asset)]), author: "agent", branch: session.rootBranch }));
-    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: "01aaaaaaaaaaaaaaaaaaaaaaa9" }));
+    const { record } = ok<{ kind: "committed"; record: { tx: { author: string } } }>(await local.call("tx.get", { projectId, txId: "01aaaaaaaaaaaaaaaaaaaaaaa9" }));
     expect(who.author).toBe(record.tx.author);
     expect(who.author).toBe(`agent:editor:${session.id}`);
     expect(ok<{ author?: string }>(await local.call("auth.whoami", {})).author).toBeUndefined();

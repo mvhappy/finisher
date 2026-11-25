@@ -143,9 +143,9 @@ describe("the RPC and the job", () => {
     const prep = (from: string, to: string) => Effect.runPromise(Effect.flip(Effect.tryPromise({ try: () => engines[0]!.prepareListenJob("main", "tl1", from, to, inDir), catch: toFinError })));
     expect((await prep("0", "1000000000")).code).toBe("INVALID_RANGE");
     expect((await prep("0", "4")).code).toBe("INVALID_RANGE");
-    // `wait: false` answers the job at once.
-    const { job } = (await run(listen(deps, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: { id: string } };
-    expect((await t.wait(job.id, 120_000)).state).toBe("succeeded");
+    // `wait: false` answers the job's id at once (#571 item 4).
+    const { job } = (await run(listen(deps, OWNER, { projectId: pid, from: "1", to: "2", wait: false }))) as { job: string };
+    expect((await t.wait(job, 120_000)).state).toBe("succeeded");
   }, 180_000);
 
   test("listen_decodes_when_missing, then listen_uses_pcm48_when_present", async () => {

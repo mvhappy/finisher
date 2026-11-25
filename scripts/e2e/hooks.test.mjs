@@ -8,7 +8,7 @@ test("the scenario has the plan's seven steps, in order", () => {
   assert.match(STEPS[0], /untrusted/);
   assert.match(STEPS[2], /HOOK_BLOCKED/);
   assert.match(STEPS[4], /merge/);
-  assert.match(STEPS[6], /server\.status\.hooks/);
+  assert.match(STEPS[6], /server\.status\.hookStats/);
 });
 
 test("the project hooks match item.trim and name a project-local script", () => {

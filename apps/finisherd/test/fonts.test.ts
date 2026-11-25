@@ -32,7 +32,7 @@ afterEach(async () => {
 interface FileStatus {
   sha256: string;
   entry?: string;
-  state: { state: string; reason?: string };
+  cache: { kind: string; reason?: string };
 }
 interface Status {
   catalogVersion: string;
@@ -63,10 +63,10 @@ describe("fonts RPCs", () => {
     expect(catalog.entries.map((e) => e.id)).toEqual(["sans"]);
     const before = ok<Status>(await c.call("fonts.status", {}));
     expect(before).toMatchObject({ catalogVersion: "2026.11.1", autoFetch: true, damaged: null });
-    expect(before.files.map((f) => [f.entry, f.state.state])).toEqual([["sans", "missing"]]);
+    expect(before.files.map((f) => [f.entry, f.cache.kind])).toEqual([["sans", "missing"]]);
 
     const after = ok<Status>(await c.call("fonts.fetch", { entries: ["sans"] }));
-    expect(after.files[0]?.state.state).toBe("cached");
+    expect(after.files[0]?.cache.kind).toBe("cached");
     expect(existsSync(join(serverData, "fonts", sha256(bytes)))).toBe(true);
     expect(fonts.hitsOf("sans.ttf")).toBe(1);
     // Cached: a second fetch downloads nothing.
@@ -84,7 +84,7 @@ describe("fonts RPCs", () => {
     expect(failed.error.details).toMatchObject({ key: "Test sans|400|normal", entry: "sans", style: "regular", reason: "http500" });
     expect(failed.error.fix).toContain("HTTPS_PROXY");
     const status = ok<Status>(await c.call("fonts.status", {}));
-    expect(status.files[0]?.state).toMatchObject({ state: "failed", reason: "http500" });
+    expect(status.files[0]?.cache).toMatchObject({ kind: "failed", reason: "http500" });
     const unknown = await c.call("fonts.fetch", { entries: ["nope"] });
     expect(unknown.ok ? undefined : unknown.error.code).toBe("FONT_NOT_IN_CATALOG");
     const project = await c.call("fonts.fetch", { pinned: "01nope" });

@@ -124,7 +124,7 @@ pub struct DecideArgs {
     #[arg(long = "request-changes")]
     #[serde(default, rename = "requestChanges")]
     pub request_changes: bool,
-    /// The snapshot the decisions are about, as `item.snapshot` of `fin review show` (JSON);
+    /// The snapshot the decisions are about, as `review.snapshot` of `fin review show` (JSON);
     /// default: the item's snapshot, read now.
     #[arg(long, value_name = "json")]
     #[serde(default)]
@@ -176,14 +176,14 @@ fn expect(backend: &dyn Backend, id: &str, given: &Option<String>) -> Result<Val
                 usage(
                     "--expect is not a snapshot",
                     json!({ "field": "expect" }),
-                    "pass item.snapshot of `fin review show` as JSON, or leave --expect out to use the current one",
+                    "pass review.snapshot of `fin review show` as JSON, or leave --expect out to use the current one",
                 )
             });
     }
     let view = backend.server_call("review.get", json!({ "itemId": id }))?;
     // An item with no snapshot (not a branchReview) gets a placeholder: the server checks the
     // item's kind and state before the snapshot and answers with its own error.
-    Ok(match view["item"].get("snapshot") {
+    Ok(match view["review"].get("snapshot") {
         Some(s) if s.is_object() => s.clone(),
         _ => json!({ "sourceSeq": 0, "targetSeq": 0, "plannedAt": 0 }),
     })

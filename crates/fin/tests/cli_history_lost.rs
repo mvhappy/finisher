@@ -49,6 +49,7 @@ fn answer(frame: &Value) -> Value {
             frame,
             json!({ "branches": [{ "name": "main", "branchId": "01main", "archived": false }] }),
         ),
+        "tx.get" => ok(frame, json!({ "kind": "unseen" })),
         _ => ok(frame, Value::Null),
     }
 }
@@ -62,8 +63,8 @@ fn written(frame: &Value) -> Value {
     match frame["tag"].as_str().unwrap_or("") {
         "history.checkpoint" | "branch.set" => record,
         "branch.create" => json!({
-            "branch": { "id": "01feature", "name": "feature", "display": "feature",
-                "parent": "main", "forkSeq": 0, "head": 0, "state": "active", "createdBy": "local" },
+            "branchInfo": { "id": "01feature", "name": "feature", "display": "feature",
+                "parent": "main", "forkSeq": 0, "head": 0, "state": "active", "author": "local" },
             "record": record, "dryRun": false,
         }),
         "history.merge" => json!({

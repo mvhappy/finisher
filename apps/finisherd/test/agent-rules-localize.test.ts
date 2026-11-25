@@ -29,6 +29,8 @@ const P = "P1";
 const OWNER: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
 type Entry = { id: string; effect: string; command: string; where?: unknown; note?: string };
 type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string; rememberedHash?: string };
+/** The RPC's answer as sent (#571: `moved` is `movedRules` on the wire). */
+type WireLocalized = Omit<Localized, "moved"> & { movedRules: ListedRule[] };
 
 describe("localize over a real control.db", () => {
   let dir: string;
@@ -443,14 +445,14 @@ describe("over a running server", () => {
     // A person's: without the code it is refused, a dry run needs none.
     expect(code(await owner.call("agent.rules.localize", { projectId }))).toBe("CONFIRMATION_REQUIRED");
     // Untrusted: nothing moves; the own rule is reported, and the console says to trust first.
-    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).untrusted.map((m) => m.id)).toEqual([OWN]);
+    expect(ok<WireLocalized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).untrusted.map((m) => m.id)).toEqual([OWN]);
     const first = await run(["agent", "rules", "localize", projectId], person());
     expect(first.exit).toBe(0);
     expect(first.out).toContain("trust the project first, then run localize");
     expect(first.out).toContain("Nothing to move");
     const { rulesHash } = ok<{ rulesHash: string }>(await owner.call("agent.rules.list", { projectId }));
     ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: rulesHash }));
-    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).moved.map((m) => m.id)).toEqual([OWN]);
+    expect(ok<WireLocalized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).movedRules.map((m) => m.id)).toEqual([OWN]);
     // The console: ls shows the flags; a dry run runs anywhere; the move needs a terminal and the project id typed back.
     const ls = await run(["agent", "rules", "ls", "--project", projectId]);
     expect(ls.out).toContain(`${OWN}  project  allow tool:Read(/data/notes.md)`);
@@ -484,6 +486,6 @@ describe("over a running server", () => {
     // Nothing left to move: the console says so and asks nothing.
     const none = await run(["agent", "rules", "localize", projectId], person());
     expect(none.out).toContain("Nothing to move");
-    expect(ok<Localized>(await confirmed(owner, "agent.rules.localize", { projectId })).moved).toEqual([]);
+    expect(ok<WireLocalized>(await confirmed(owner, "agent.rules.localize", { projectId })).movedRules).toEqual([]);
   });
 });

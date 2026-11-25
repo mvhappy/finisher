@@ -21,12 +21,12 @@ describe("media.templates", () => {
     const names = out.templates.map((t) => t.name);
     expect(names).toEqual(["social-9x16-1080p", "master-16x9-1080p", "master-16x9-2160p", "av1-web", "@acme/pack:reel"]);
     const by = (n: string) => out.templates.find((t) => t.name === n)!;
-    expect(by("av1-web")).toMatchObject({ supported: true, video: "av1", audio: "opus", version: 1 });
+    expect(by("av1-web")).toMatchObject({ supported: true, videoCodec: "av1", audioCodec: "opus", templateVersion: 1 });
     expect(by("av1-web").note).toBeUndefined();
-    expect(by("@acme/pack:reel")).toMatchObject({ supported: true, title: "Reel", version: 2, pack: { id: "@acme/pack", version: "1.0.0" } });
+    expect(by("@acme/pack:reel")).toMatchObject({ supported: true, title: "Reel", templateVersion: 2, pack: { id: "@acme/pack", version: "1.0.0" } });
     if (process.platform === "linux") {
       for (const n of ["social-9x16-1080p", "master-16x9-1080p", "master-16x9-2160p"]) {
-        expect(by(n)).toMatchObject({ supported: false, video: "h264", note: "needs the codec plugin; try av1-web" });
+        expect(by(n)).toMatchObject({ supported: false, videoCodec: "h264", note: "needs the codec plugin; try av1-web" });
         expect(by(n).unsupported?.code).toBe("EXPORT_TEMPLATE_UNSUPPORTED");
       }
     }

@@ -165,7 +165,8 @@ export const PENDING_END_STATES = ["approved", "rejected", "expired"] as const;
 /** `auth.pair.pending` (stream): the snapshot first, then each request added or ended. */
 export const PairPendingItem = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("snapshot"), pending: Schema.Array(PendingViewSchema) }),
-  Schema.Struct({ kind: Schema.Literal("added"), pending: PendingViewSchema }),
+  /** `pairing` on the wire (#571: `pending` is the list of them). */
+  Schema.Struct({ kind: Schema.Literal("added"), pending: PendingViewSchema }).pipe(Schema.encodeKeys({ pending: "pairing" })),
   Schema.Struct({ kind: Schema.Literal("ended"), pendingId: Schema.String, state: Schema.Literals(PENDING_END_STATES) }),
 ]);
 export type PairPendingItem = typeof PairPendingItem.Type;
@@ -186,7 +187,8 @@ export const DevicesWatchItem = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("added"), device: DeviceSchema }),
   Schema.Struct({ kind: Schema.Literal("renamed"), device: DeviceSchema }),
   Schema.Struct({ kind: Schema.Literal("revoked"), id: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("seen"), id: Schema.String, at: Schema.Number, route: RouteKindSchema }),
+  /** `seenAt` on the wire (#571: a time ends in `At`). */
+  Schema.Struct({ kind: Schema.Literal("seen"), id: Schema.String, at: Schema.Number, route: RouteKindSchema }).pipe(Schema.encodeKeys({ at: "seenAt" })),
 ]);
 export type DevicesWatchItem = typeof DevicesWatchItem.Type;
 
@@ -194,8 +196,9 @@ export type DevicesWatchItem = typeof DevicesWatchItem.Type;
 
 export const EnvNamePayload = Schema.Struct({ name: Schema.String, challenge: ChallengeField });
 export const EnvConfirmPayload = Schema.Struct({ challenge: ChallengeField });
-export const EnvResetSuccess = Schema.Struct({ envId: Schema.String, devices: Schema.Number, credentials: Schema.Number });
-export const EnvRotateIdentitySuccess = Schema.Struct({ spki: Schema.String, revoked: Schema.Number });
+/** Counts are `<list>Total` (#571). */
+export const EnvResetSuccess = Schema.Struct({ envId: Schema.String, devicesTotal: Schema.Number, credentialsTotal: Schema.Number });
+export const EnvRotateIdentitySuccess = Schema.Struct({ spki: Schema.String, revokedTotal: Schema.Number });
 
 // ---- Settings (Decisions 26, 27) ----
 

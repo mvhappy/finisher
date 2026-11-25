@@ -58,14 +58,14 @@ pub fn empty_snapshot() -> Value {
 }
 
 /// The answers every project command needs first: `project.open` (the fake project's id),
-/// `snapshot.get` ([`empty_snapshot`]) and `tx.get` (nothing under the key). `None` otherwise.
+/// `snapshot.get` ([`empty_snapshot`]) and `tx.get` (nothing under the key: `{kind: unseen}`, #571). `None` otherwise.
 pub fn basics(tag: &str) -> Option<Reply> {
     match tag {
         "project.open" => Some(Reply::Ok(
             json!({ "projectId": "01fakeproject0000000000000" }),
         )),
         "snapshot.get" => Some(Reply::Ok(empty_snapshot())),
-        "tx.get" => Some(Reply::Ok(Value::Null)),
+        "tx.get" => Some(Reply::Ok(json!({ "kind": "unseen" }))),
         _ => None,
     }
 }

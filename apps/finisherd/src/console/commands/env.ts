@@ -68,7 +68,7 @@ async function reset(ctx: CommandContext): Promise<number> {
   requireTty(ctx.prompt, "env reset");
   const r = await withConnection(ctx, async (c) => {
     const e = valueOf<Environment>(await c.call("env.describe", {}));
-    return confirmed<{ envId: string; devices: number; credentials: number }>(
+    return confirmed<{ envId: string; devicesTotal: number; credentialsTotal: number }>(
       c,
       ctx.prompt,
       `This makes "${safe(e.name)}" a new environment with a new identity: every paired device is deleted and must pair again, and every agent and MCP credential is revoked.`,
@@ -77,6 +77,6 @@ async function reset(ctx: CommandContext): Promise<number> {
       {},
     );
   });
-  ctx.output.out(`New environment ${safe(r.envId)}: deleted ${r.devices} device(s), revoked ${r.credentials} credential(s).`);
+  ctx.output.out(`New environment ${safe(r.envId)}: deleted ${r.devicesTotal} device(s), revoked ${r.credentialsTotal} credential(s).`);
   return 0;
 }

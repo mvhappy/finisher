@@ -403,8 +403,8 @@ pub fn checkpoint(
     Ok(record_doc(&r, dry))
 }
 
-/// `{merge: {...report, rev, records}}`: every report field but the committed records, which
-/// are summarised (`records`, `rev` of the last).
+/// `{merge: {...report, rev, recordsTotal}}`: every report field but the committed records,
+/// which are summarised (`recordsTotal`, `rev` of the last).
 pub fn merge_doc(report: &Value) -> Value {
     let mut merge = report.clone();
     if let Some(map) = merge.as_object_mut() {
@@ -412,7 +412,7 @@ pub fn merge_doc(report: &Value) -> Value {
         let (rev, _) = last_of(&committed);
         map.insert("rev".into(), rev);
         map.insert(
-            "records".into(),
+            "recordsTotal".into(),
             json!(committed.as_array().map_or(0, Vec::len)),
         );
     }

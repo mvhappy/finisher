@@ -46,30 +46,27 @@ fn note_appends_node_and_file() {
     let ws = host.workspace(&dir, &s);
     let a = ok(host.agent(&s, &ws, &["note", "the intro is the weak spot"]));
     assert_eq!(
-        a["file"],
+        a["path"],
         format!("workspace/{}/notes/0001.md", s.id),
         "{a}"
     );
     assert!(a["node"].is_string(), "{a}");
     assert_eq!(
-        std::fs::read_to_string(dir.join(a["file"].as_str().unwrap())).unwrap(),
+        std::fs::read_to_string(dir.join(a["path"].as_str().unwrap())).unwrap(),
         "the intro is the weak spot"
     );
     let b = ok(host.agent(&s, &ws, &["note", "second"]));
     assert_eq!(
-        b["file"],
+        b["path"],
         format!("workspace/{}/notes/0002.md", s.id),
         "{b}"
     );
     // The notes are in `fin context`, newest first.
     let c = ok(host.agent(&s, &ws, &["context"]));
-    assert_eq!(c["notes"]["count"], 2, "{c}");
-    assert_eq!(c["notes"]["newest"][0]["node"], b["node"], "{c}");
-    assert_eq!(c["notes"]["newest"][0]["text"], "second", "{c}");
-    assert_eq!(
-        c["notes"]["newest"][1]["text"], "the intro is the weak spot",
-        "{c}"
-    );
+    assert_eq!(c["notesTotal"], 2, "{c}");
+    assert_eq!(c["notes"][0]["node"], b["node"], "{c}");
+    assert_eq!(c["notes"][0]["text"], "second", "{c}");
+    assert_eq!(c["notes"][1]["text"], "the intro is the weak spot", "{c}");
 }
 
 #[test]
@@ -82,7 +79,7 @@ fn note_reads_stdin() {
     let ws = host.workspace(&dir, &s);
     let a = ok(note_stdin(&host, &s, &ws, "two\nlines é\n".as_bytes()));
     assert_eq!(
-        std::fs::read_to_string(dir.join(a["file"].as_str().unwrap())).unwrap(),
+        std::fs::read_to_string(dir.join(a["path"].as_str().unwrap())).unwrap(),
         "two\nlines é\n"
     );
 }
@@ -149,7 +146,7 @@ fn note_in_plan_mode_allowed() {
     let ws = host.workspace(&dir, &s);
     let a = ok(host.agent(&s, &ws, &["note", "plan: trim, then colour"]));
     assert_eq!(
-        std::fs::read_to_string(dir.join(a["file"].as_str().unwrap())).unwrap(),
+        std::fs::read_to_string(dir.join(a["path"].as_str().unwrap())).unwrap(),
         "plan: trim, then colour"
     );
 }

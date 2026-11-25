@@ -127,6 +127,9 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "what",
         "with",
         "word",
+        "job",
+        "session",
+        "state",
         "other",
     ],
 );

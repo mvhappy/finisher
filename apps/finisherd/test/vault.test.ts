@@ -6,9 +6,12 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkPrivateDir, spkiPin, Vault } from "@finisher/fin-node";
-import { Effect, Exit, Fiber } from "effect";
+import { ServerStatusSuccess } from "@finisher/contracts";
+import { Effect, Exit, Fiber, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock } from "../src/agent/clock.ts";
+import { warningLine } from "../src/console/commands/status.ts";
+import { serverStatus } from "../src/server-admin.ts";
 import { DeviceStore } from "../src/auth/devices.ts";
 import { Audit } from "../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -16,7 +19,7 @@ import { serve, StderrLogger } from "../src/main.ts";
 import { identityBox } from "../src/secrets/box.ts";
 import { FileSecretStore } from "../src/secrets/store.ts";
 import { DEK_NAME, vaultBox } from "../src/secrets/vault-box.ts";
-import { effectiveMode, IDENTITY_SPKI_META, keychainMissing, loadIdentity, openSecrets, openVault, SECRETS_BACKEND_META, secretsWarnings } from "../src/secrets/vault.ts";
+import { effectiveMode, IDENTITY_SPKI_META, keychainMissing, keychainWarning, loadIdentity, openSecrets, openVault, SECRETS_BACKEND_META, secretsWarnings } from "../src/secrets/vault.ts";
 import { connectProved, ok, type ServerInfo } from "./support/ndjson-client.ts";
 
 const ENV = "01envenvenvenvenvenvenvenv";
@@ -236,8 +239,25 @@ describe("server.status", () => {
   test("warnings say where secrets are kept", () => {
     expect(secretsWarnings({ kind: "keychain" })).toEqual([]);
     expect(secretsWarnings({ kind: "fileWrapped" })).toEqual([]);
-    expect(secretsWarnings({ kind: "file", reason: "keychainLocked" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", reason: "keychainLocked", wrapped: false });
-    expect(secretsWarnings({ kind: "file" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", reason: "requested" });
+    expect(secretsWarnings({ kind: "file", reason: "keychainLocked" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", details: { reason: "keychainLocked", wrapped: false } });
+    expect(secretsWarnings({ kind: "file" })[0]).toMatchObject({ code: "SECRETS_FILE_STORE", details: { reason: "requested" } });
+  });
+
+  test("a silent keychain: server.status encodes its warning with details.reason, and the console prints it (#571)", async () => {
+    const caps = { killTree: "processGroup", watchdog: true, cgroupMemory: false, leafLimits: false, sandbox: "none", sandboxed: false, profiles: { worker: "disabled", plugin: "disabled" }, perJobGrants: false };
+    const deps = {
+      control: { envId: "env", listeners: () => [], stop: () => {}, warnings: () => [keychainWarning("keychainLocked")] },
+      audit: { failures: () => 0 } as unknown as Audit,
+      connections: { count: () => ({}) } as never,
+      journalEnabled: () => false,
+      jobCaps: () => caps as never,
+    };
+    const s = await Effect.runPromise(serverStatus(deps));
+    const wire = Schema.encodeUnknownSync(ServerStatusSuccess)(s) as unknown as { warnings: Array<Record<string, unknown>> };
+    const w = wire.warnings.find((x) => x.code === "SECRETS_KEYCHAIN_UNAVAILABLE")!;
+    expect(w).toEqual({ code: "SECRETS_KEYCHAIN_UNAVAILABLE", details: { reason: "keychainLocked" }, message: expect.any(String), fix: "Unlock the system keychain, then restart the server." });
+    expect(w).not.toHaveProperty("reason");
+    expect(warningLine(w)).toMatch(/^Warning: SECRETS_KEYCHAIN_UNAVAILABLE \(keychainLocked\): the system keychain .* Fix: Unlock the system keychain, then restart the server\.$/);
   });
 
   test("a started server reports its file store and keeps the identity", async () => {
@@ -247,7 +267,7 @@ describe("server.status", () => {
     try {
       const c = await connectProved({ info: await info, serverData }, "console");
       const status = ok<{ warnings: Array<Record<string, unknown>> }>(await c.call("server.status", {}));
-      expect(status.warnings.find((w) => w.code === "SECRETS_FILE_STORE")).toMatchObject({ reason: "requested" });
+      expect(status.warnings.find((w) => w.code === "SECRETS_FILE_STORE")).toMatchObject({ details: { reason: "requested" } });
       await c.close();
     } finally {
       await Effect.runPromise(Fiber.interrupt(fiber));

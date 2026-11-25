@@ -52,7 +52,7 @@ export type RegistryEntry = Omit<RegistryStatus, "path"> & {
   readonly addedAt: number;
   /** The last refresh this server made of it, whoever asked. */
   readonly lastRefresh?: {
-    readonly at: number;
+    readonly endedAt: number;
     readonly by: string;
     readonly byHuman: boolean;
     readonly ok: boolean;
@@ -66,10 +66,11 @@ export interface RegistryListResult {
 export const RegistryListSuccess = Schema.Unknown;
 export const RegistryStatusSuccess = RegistryEntrySchema;
 
-/** One registry's refresh: its status now and what the refresh found, or why it failed. */
+/** One registry's refresh, tagged by `kind` (#571 item 31): the registry now and what the
+ * refresh found, or why it failed. */
 export type RefreshResult =
-  | { readonly id: string; readonly ok: true; readonly status: RegistryEntry; readonly report: RefreshReport }
-  | { readonly id: string; readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly details: unknown; readonly fix?: string } };
+  | { readonly id: string; readonly kind: "refreshed"; readonly registryView: RegistryEntry; readonly report: RefreshReport }
+  | { readonly id: string; readonly kind: "failed"; readonly error: { readonly code: string; readonly message: string; readonly details: unknown; readonly fix?: string } };
 export interface RegistryRefreshResult {
   /** A person asked: only then may anything install from what was found (Task 9b). */
   readonly byHuman: boolean;
