@@ -117,8 +117,9 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 /// cases ([`measure_shares`]; #721, re-measured with undos committed as internal applies,
 /// #729, with a rippling write of ours checked exactly, #726, and with an unjudged record of
 /// alice's above bob's compared, #746, at 4096 cases only, and with undos planned as the store
-/// plans them, #745, which moved linked moves' checked by 0.1‰ and no other): its mean and
-/// standard deviation. In the comments by each, the least of those runs
+/// plans them, #745, which moved linked moves' checked by 0.1‰ and no other; then over seeds
+/// 1-300 with alice's own copies in the histories, #760, which moved no share past a
+/// deviation): its mean and standard deviation. In the comments by each, the least of those runs
 /// (2.4-3.1 deviations below the mean), and the deviation measured over seeds 1-400 of 512
 /// cases, which the 4096 one predicts (times √8) within 10%, but for placements' checked
 /// (17%), whose larger one is kept.
@@ -132,30 +133,31 @@ const fn share(mean: f64, sd: f64) -> Share {
     Share { mean, sd }
 }
 
-/// Mixed histories ([`run_mixed`]) reaching the check: least 247.8‰; 18.6‰ at 512.
-const MIXED_CHECKED: Share = share(268.4, 6.5);
-/// Mixed histories hoisting alice's records: least 47.6‰; 9.9‰ at 512.
-const MIXED_HOISTED: Share = share(57.5, 3.6);
-/// Placements ([`run_places`]) reaching the check: least 186.5‰; 18.8‰ at 512, kept (√8 x
-/// 6.6), not the 5.8‰ measured at 4096.
-const PLACED_CHECKED: Share = share(202.6, 6.6);
-/// Placements hoisting alice's records: least 28.3‰; 8.4‰ at 512.
-const PLACED_HOISTED: Share = share(36.2, 2.8);
+/// Mixed histories ([`run_mixed`]) reaching the check: least 247.3‰; 18.6‰ at 512.
+const MIXED_CHECKED: Share = share(268.7, 7.1);
+/// Mixed histories hoisting alice's records: least 46.1‰; 9.9‰ at 512.
+const MIXED_HOISTED: Share = share(57.9, 3.4);
+/// Placements ([`run_places`]) reaching the check: least 181.6‰; 18.8‰ at 512, kept (√8 x
+/// 6.6), not the 6.4‰ measured at 4096.
+const PLACED_CHECKED: Share = share(201.2, 6.6);
+/// Placements hoisting alice's records: least 26.9‰; 8.4‰ at 512.
+const PLACED_HOISTED: Share = share(34.9, 3.0);
 /// Placements checking a write of ours that ripples against a record of bob's its ripples
-/// moved (`seen_oracle::take_carried`, #726): least 3.2‰. Its floor is 0 at 512 cases; it
+/// moved (`seen_oracle::take_carried`, #726): least 4.2‰. Its floor is 0 at 512 cases; it
 /// binds at 4096 ([`measure_shares`]).
-const PLACED_CARRIED: Share = share(6.9, 1.3);
-/// Linked moves ([`run_linked`]) reaching the check: least 72.3‰; 13.1‰ at 512.
-const LINKED_CHECKED: Share = share(86.4, 4.4);
+const PLACED_CARRIED: Share = share(7.0, 1.2);
+/// Linked moves ([`run_linked`]) reaching the check: least 74.2‰; 13.1‰ at 512.
+const LINKED_CHECKED: Share = share(85.2, 4.3);
 /// Linked-move histories hoisting alice's records: least 6.1‰; 4.6‰ at 512.
-const LINKED_HOISTED: Share = share(10.8, 1.6);
-/// Linked moves the judge passes, compared with a record of bob's: least 7.3‰; 4.9‰ at 512.
-const LINKED_PASSED: Share = share(11.1, 1.6);
-/// Put-backs ([`run_put_back`]) reaching the check: least 135.0‰. The deviation is the
-/// binomial one (5.5‰ at 146.3‰), not the 5.1‰ these 200 runs gave. #746 moved it from
-/// 228.4‰: alice's undo there lies above bob's record, so it is compared as his, and ours
-/// meeting what it put back is refused (refused 192.7‰).
-const PUT_BACK_CHECKED: Share = share(146.3, 5.5);
+const LINKED_HOISTED: Share = share(10.2, 1.5);
+/// Linked moves the judge passes, compared with a record of bob's: least 6.8‰; 4.9‰ at 512.
+const LINKED_PASSED: Share = share(11.0, 1.7);
+/// Put-backs ([`run_put_back`]) reaching the check: least 132.3‰. The deviation is the
+/// binomial one (5.5‰ at 145.9‰), as these 300 runs gave. #746 moved it from 228.4‰:
+/// alice's undo there lies above bob's record, so it is compared as his, and ours meeting what
+/// it put back is refused (refused 192.7‰; 193.2‰ with #760, whose own copy there lies above
+/// bob's record too, and is compared).
+const PUT_BACK_CHECKED: Share = share(145.9, 5.5);
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
 /// reindexed, renamed, copied, met, rippled): more means the oracle checks less than it claims.
