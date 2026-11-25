@@ -10,8 +10,9 @@ mod common;
 use common::*;
 use fin_core::rebase::{anchors::anchors, places::places};
 use fin_core::{
-    ApplyMode, DeleteMode, EffectAdd, EffectMove, InsertMode, ItemMove, ItemSplit, Op, Project,
-    TrackAdd, TrackKind, Tx,
+    ApplyMode, DeleteMode, EffectAdd, EffectMove, EffectRemove, FontFormat, FontPin, FontPinOp,
+    FontSource, FontUnpin, InsertMode, ItemMove, ItemSplit, Op, Project, Resolution, TimelineAdd,
+    TimelineRemove, TrackAdd, TrackKind, TrackMove, TrackRemove, Tx, font_key,
 };
 
 fn effect(item: &str, id: &str, kind: &str, at: Option<u32>) -> Op {
@@ -50,6 +51,39 @@ fn track(id: &str, kind: TrackKind, index: Option<u32>) -> Op {
         kind,
         index,
         name: None,
+    }
+    .into()
+}
+
+fn track_move(track: &str, index: u32) -> Op {
+    TrackMove {
+        track: track.into(),
+        index,
+    }
+    .into()
+}
+
+/// A catalog pin of `family` at weight 400 (its key [`font_key`]`(family, 400, false)`), into
+/// the fallback order at `fallback`.
+fn font_pin(family: &str, sha: char, fallback: Option<u32>) -> Op {
+    FontPinOp {
+        key: font_key(family, 400, false),
+        pin: FontPin {
+            family: family.into(),
+            weight: 400,
+            italic: false,
+            face: 0,
+            sha256: std::iter::repeat_n(sha, 64).collect(),
+            size: 1000,
+            format: FontFormat::Ttf,
+            scripts: vec!["Latn".into()],
+            source: FontSource::Catalog {
+                entry: "noto".into(),
+                style: "regular".into(),
+                catalog: "2026.11.1".into(),
+            },
+        },
+        fallback,
     }
     .into()
 }
@@ -133,11 +167,96 @@ fn client_txs() -> Vec<Vec<Op>> {
             effect("c2", "$a", "blur", None),
             effect("c2", "$p", "@acme/fx:glow", Some(0)),
         ],
+        vec![
+            track("$v", TrackKind::Video, Some(0)),
+            track_move("t2", 0),
+            track_move("$v", 2),
+        ],
+        vec![track_move("t1", 5)],
+        vec![
+            font_pin("Noto Sans", 'a', Some(0)),
+            font_pin("Noto Serif", 'b', Some(0)),
+            font_pin("Noto Mono", 'c', Some(1)),
+        ],
+        vec![font_pin("Noto Sans", 'a', Some(3))],
+    ]
+}
+
+/// Edits on `frame` after `setup` whose inverses restore a member at an index: a track (with
+/// its items), a timeline, an effect, a pin into the fallback order.
+fn restoring_edits(frame: &Project) -> Vec<(Project, Vec<Op>)> {
+    let timeline = TimelineAdd {
+        id: "$tl".into(),
+        name: "B".into(),
+        rate: secs(30),
+        resolution: Resolution {
+            width: 1920,
+            height: 1080,
+        },
+    };
+    let with = |setup: Vec<Op>| apply(frame, setup);
+    let tracks = with(vec![
+        track("$v", TrackKind::Video, Some(0)),
+        clip_at("$n", "$v", 1, InsertMode::Ripple),
+    ]);
+    let timelines = with(vec![timeline.into()]);
+    let effects = with(vec![
+        effect("c1", "$a", "blur", None),
+        effect("c1", "$b", "colorAdjust", None),
+        effect("c1", "$c", "lut", None),
+    ]);
+    let fonts = with(vec![
+        font_pin("Noto Sans", 'a', Some(0)),
+        font_pin("Noto Serif", 'b', Some(1)),
+        font_pin("Noto Mono", 'c', Some(2)),
+    ]);
+    vec![
+        (
+            tracks.project.clone(),
+            vec![
+                TrackRemove {
+                    track: tracks.bindings["$v"].clone(),
+                    with_items: true,
+                }
+                .into(),
+            ],
+        ),
+        (
+            timelines.project.clone(),
+            vec![
+                TimelineRemove {
+                    timeline: timelines.bindings["$tl"].clone(),
+                }
+                .into(),
+            ],
+        ),
+        (
+            effects.project.clone(),
+            vec![
+                EffectRemove {
+                    item: "c1".into(),
+                    effect: effects.bindings["$b"].clone(),
+                }
+                .into(),
+                EffectRemove {
+                    item: "c1".into(),
+                    effect: effects.bindings["$a"].clone(),
+                }
+                .into(),
+            ],
+        ),
+        (
+            fonts.project,
+            vec![
+                FontUnpin::new(font_key("Noto Serif", 400, false)).into(),
+                FontUnpin::new(font_key("Noto Sans", 400, false)).into(),
+            ],
+        ),
     ]
 }
 
 /// Internal transactions (the inverses an undo or a revert copies): the inverse of each
-/// client edit that names a position, run on that edit's result.
+/// client edit that names a position or an index, run on that edit's result.
 fn internal_txs(frame: &Project) -> Vec<(Project, Vec<Op>)> {
     let edits = vec![
         vec![delete("c2")],
@@ -160,8 +279,10 @@ fn internal_txs(frame: &Project) -> Vec<(Project, Vec<Op>)> {
     ];
     edits
         .into_iter()
-        .map(|ops| {
-            let a = apply(frame, ops);
+        .map(|ops| (frame.clone(), ops))
+        .chain(restoring_edits(frame))
+        .map(|(base, ops)| {
+            let a = apply(&base, ops);
             (a.project, a.inverse)
         })
         .collect()
@@ -216,7 +337,7 @@ fn places_and_anchors_read_in_replay_are_the_client_s() {
     }
     assert!(read_some, "some transaction reads a place or an anchor");
     assert!(
-        accepted >= 2 * 15,
+        accepted >= 2 * 17,
         "{accepted} accepted: a fixture is refused"
     );
     assert!(refused > 0, "the refusals (policy, notYet) are set aside");
@@ -236,6 +357,21 @@ fn places_and_anchors_read_in_replay_are_an_inverse_s() {
         internal_txs(&frame).len(),
         "every inverse applies"
     );
+    // The index restores the inverses cover (#706 review).
+    let names: Vec<&str> = internal_txs(&frame)
+        .iter()
+        .flat_map(|(_, ops)| ops.iter())
+        .filter(|op| !matches!(op, Op::FontPin(p) if p.fallback.is_none()))
+        .map(Op::name)
+        .collect();
+    for want in [
+        "track.restore",
+        "timeline.restore",
+        "effect.restore",
+        "font.pin",
+    ] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
 }
 
 /// What the switch to replay changes: a refusal for want of a spec (a generator insert, a pack

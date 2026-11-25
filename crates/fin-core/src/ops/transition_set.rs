@@ -13,8 +13,10 @@
 //! exists). Policy: the lock; from a client, a built-in kind (`INVALID_OP {reason:
 //! "notYet"}` for any other until 8H pins packs: there is no spec to check `params` against)
 //! with no parameters, and at most [`MAX_TRANSITION_PARAMS`] (`INVALID_OP {reason:
-//! "notYet"}`, path `params`), judged before the track's kind; a built-in kind fits the track
-//! (`dissolve` on video, `crossfade` on audio; `TRACK_KIND_MISMATCH`), while a pack's kind is
+//! "notYet"}`, path `params`), judged after the built-in track fit, the duration fit and the
+//! handles (#757: `notYet` comes after every check that needs no spec); a built-in kind fits
+//! the track (`dissolve` on video, `crossfade` on audio; `TRACK_KIND_MISMATCH`), while a pack's
+//! kind is
 //! the client's rule alone (internal applies and replay take one on any track); internal
 //! applies and replay take parameters on a built-in, which draws as the built-in and ignores
 //! them; the duration is at least one frame
@@ -178,15 +180,9 @@ fn policy(
     if !fits {
         return Ok(());
     }
-    // A client's kind and params first (`notYet`: a later step may lift either), then the
-    // track's kind. Which tracks a pack's kind fits is its pack's to say (8H): replay and
-    // internal applies (a redo, a merge's internal copy) take one on any track.
-    if !bindings.internal() {
-        if s.kind.builtin().is_none() {
-            return Err(not_yet(&s.kind));
-        }
-        client_params(&s.kind, &s.params)?;
-    }
+    // A built-in's track kind is the model's; which tracks a pack's kind fits is its pack's to
+    // say (8H): replay and internal applies (a redo, a merge's internal copy) take one on any
+    // track.
     if s.kind.builtin().is_some() {
         check_kind(track, &s.kind)?;
     }
@@ -206,7 +202,16 @@ fn policy(
     }
     let half = s.duration.checked_div(Rational::from_int(2))?;
     check_handles(project, track, a, half, true)?;
-    check_handles(project, track, b, half, false)
+    check_handles(project, track, b, half, false)?;
+    // A client's kind and params last (`notYet`: a later step may lift either), after every
+    // check that needs no spec (owner ruling 2026-11-25, #706, #757).
+    if !bindings.internal() {
+        if s.kind.builtin().is_none() {
+            return Err(not_yet(&s.kind));
+        }
+        client_params(&s.kind, &s.params)?;
+    }
+    Ok(())
 }
 
 /// A built-in's track-kind fit is the model's contract, not D47's extension point: it binds
