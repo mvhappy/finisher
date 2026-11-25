@@ -1415,9 +1415,10 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
   });
 
   withFake("frames_withheld_per_instance (#365): settings.json withholds frames: Read of images denied, the note, the notice", async () => {
-    const off = (d: string) => writeFileSync(join(d, "settings.json"), JSON.stringify({ agents: { frames: { send: false } } }));
+    // One server folder for both: each writes its own settings.json.
+    const frames = (send: boolean) => (d: string) => writeFileSync(join(d, "settings.json"), JSON.stringify({ agents: { frames: { send } } }));
     for (const withheld of [true, false]) {
-      const w = await openWatched(oneTurn, { autoMode: true, ...(withheld ? { before: off } : {}) });
+      const w = await openWatched(oneTurn, { autoMode: true, before: frames(!withheld) });
       await run(w.provider.startTurn({ runId: "r1", text: "go" }));
       await waitFor(w, "turnCompleted");
       const argv = w.spawns.at(-1)!.argv;

@@ -11,10 +11,12 @@ model why, drop the start warning, tests for withheld/sent on both CLIs, spec §
   agent-claude-session.test.ts and agent-codex-session.test.ts.
 
 ## Next step
-- Run the affected test files; fix failures; push; report to the L4 coordinator.
+- Coordinator review and landing into sp4c-edit-breadth (merges cleanly as of 2026-11-25).
 
 ## Blockers/questions
 - Owner call (not built): OS-sandbox read denial of the frame folders for withheld sessions.
 
 ## Last verification
 - pnpm typecheck (apps/finisherd): pass.
+- vitest, 13 affected files: 395 passed, 3 skipped (the claude-session frames case fixed after
+  the run, rerun alone with the codex one: 2 passed).
