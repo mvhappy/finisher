@@ -66,6 +66,22 @@ test("index_lists_every_feature_by_order_then_name", () => {
   assertRustfmt(text);
 });
 
+test("mod_lines_are_by_name_and_lists_by_order_as_rustfmt_keeps_them", () => {
+  // rustfmt sorts `mod` items by name; the lists keep `(ORDER, feature)`.
+  const r = root({ "zoo.rs": feature(10), "asset.rs": feature(390), "meta.rs": feature(20) });
+  assert.equal(gen(r).code, 0);
+  const text = read(r, INDEX);
+  assert.deepEqual(
+    text.split("\n").filter((l) => l.startsWith("pub mod ")),
+    ["pub mod asset;", "pub mod meta;", "pub mod zoo;"],
+  );
+  assert.deepEqual(
+    text.split("\n").filter((l) => l.trim().endsWith("::ROWS,")),
+    ["    zoo::ROWS,", "    meta::ROWS,", "    asset::ROWS,"],
+  );
+  assertRustfmt(text);
+});
+
 test("an_index_of_one_feature_is_what_rustfmt_writes", () => {
   const r = root({ "meta.rs": feature(1710) });
   assert.equal(gen(r).code, 0);

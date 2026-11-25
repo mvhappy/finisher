@@ -61,7 +61,8 @@ export function renderIndex(features) {
     "use crate::registry::Command;",
     "use crate::registry_rpcs::Row;",
     "",
-    ...mods.flatMap((m) => [`#[path = "${m}.rs"]`, `pub mod ${m};`]),
+    // rustfmt sorts `mod` items by name, whatever the lists' order.
+    ...[...mods].sort(byText).flatMap((m) => [`#[path = "${m}.rs"]`, `pub mod ${m};`]),
     ...(mods.length ? [""] : []),
     "/// Every feature's `ORDER` and command rows, by `(ORDER, feature)`. Registry order is each",
     "/// row's `ord` (`registry::commands`), so this order decides nothing.",
