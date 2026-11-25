@@ -112,6 +112,11 @@ describe("scopesOf", () => {
     expect(offered("tool:workspace_read(./a.txt)", { workspace: "real", portable: B })).toEqual(["session", "project"]);
     expect(offered("tool:workspace_read(./a.txt)", { workspace: "given", portable: B })).toEqual(SESSION);
     expect(offered("tool:workspace_read(./b.txt)", { workspace: "real", portable: B })).toEqual(SESSION);
+    // A built-in card whose decided host path no rule can hold is marked so (#763): project alone, session refused portableOnly.
+    expect(offered("tool:workspace_read(./a.txt)", { workspace: "real", portable: B, portableOnly: true })).toEqual(["project"]);
+    expect(limitOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "real", portable: B, portableOnly: true } })).toEqual({ scopes: ["project"], reason: "portableOnly" });
+    // The marker narrows only a card that carries a portable name.
+    expect(offered("tool:workspace_read(./a.txt)", { workspace: "real", portableOnly: true })).toEqual(SESSION);
     // Without its name, as before.
     expect(offered("tool:Read(/p/workspace/S1/a.txt)")).toEqual(SESSION);
   });

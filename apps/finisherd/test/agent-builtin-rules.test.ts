@@ -369,6 +369,29 @@ describe("built-in workspace tools under the path rules", () => {
     expect(await Effect.runPromise(h.permissions.explain(other, { tool: "workspace_read", input: { path: join(proj, "workspace", "OTHER", "f2.txt") } }))).toMatchObject({ decision: "ask", rule: "txt" });
   });
 
+  test("a workspace card whose host path no rule can hold offers project alone, and the server refuses session as it lists: portableOnly, not notExact (#763)", async () => {
+    // iCloud's folder name: a `~` no rule can hold, so only the `${workspace}` name is remembered.
+    proj = join(dir, "com~apple~CloudDocs", "proj");
+    const ruleStore = new RuleStore(control.db);
+    ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
+    const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    const h = await builtinRun(rules, [], [result([["c1", "workspace_read", { path: "f1.txt" }]]), result([])]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    expect(card.subject).toMatchObject({ command: "tool:workspace_read(./f1.txt)", workspace: "real", portable: "tool:workspace_read(${workspace}/f1.txt)", rememberScopes: ["project"] });
+    expect(scopesOf(card)).toEqual(["project"]);
+    for (const scope of ["session", "projectLocal"] as const) {
+      const e = await Effect.runPromise(Effect.flip(h.approvals.answer(card.id, "allow", PERSON, scope)));
+      expect(e, scope).toMatchObject({ code: "INVALID_REQUEST", message: `approval ${card.id} names its file by a host path no rule can hold, only by its portable name: it can be remembered for project only, not ${scope}`, details: { field: "remember", reason: "portableOnly", scope } });
+    }
+    expect(store.approval(card.id)!.status).toBe("open");
+    await Effect.runPromise(h.approvals.answer(card.id, "allow", PERSON, "project"));
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    const file = JSON.parse(readFileSync(join(proj, "finisher.remembered.json"), "utf8")) as { portable: { command: string }[] };
+    expect(file.portable.map((e) => e.command)).toEqual(["tool:workspace_read(${workspace}/f1.txt)"]);
+  });
+
   test("other cards offer their scopes (a host path no project, #672); a card no rule could lift offers none (#592 item 5)", () => {
     const base = { tag: "provider.request", payload: { file_path: "/p/a.txt" }, rule: "r", layer: "local" as const };
     expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)" }).rememberScopes).toEqual(["session", "projectLocal"]);

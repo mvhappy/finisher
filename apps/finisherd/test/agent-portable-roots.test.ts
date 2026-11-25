@@ -318,11 +318,16 @@ describe("a remembered root deny follows the mapping", () => {
     expect(y.late).toBeUndefined();
     expect(await explain(read(join(dirs.get("P1")!, "media", "m.mov")), S1, fail)).toMatchObject(HARNESS_ASK);
   });
-  test.runIf(NOT_WIN)("a root whose real path holds a `*` is unmapped: the deny matches nothing", async () => {
+  test.runIf(NOT_WIN)("a root whose real path holds a `*` names nothing; its deny holds the family late, never matching nothing (#770, as #763 O3)", async () => {
     mkdirSync(at("n*s"));
     writeFileSync(at("n*s", "secret.mov"), "s");
+    writeFileSync(at("n*s", "a.mov"), "a");
     mapped = [folder(F1, "n*s")];
-    expect(await explain(read(at("n*s", "secret.mov")))).toMatchObject(HARNESS_ASK);
+    const x = await explain(read(at("n*s", "a.mov")));
+    expect(x).toMatchObject({ decision: "deny", reason: "rule", rule: "d1" });
+    expect(x.late).toMatchObject({ what: "ruleFolder", rule: "d1" });
+    expect(x.portable).toBeUndefined();
+    expect(await explain(cli("Write", { file_path: at("n*s", "a.mov"), content: "x" }))).toMatchObject(HARNESS_ASK);
   });
 });
 
