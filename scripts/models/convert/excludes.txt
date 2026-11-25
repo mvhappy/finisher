@@ -1,4 +1,7 @@
-# Packages removed from the resolution for licence reasons (README.md, "Licences").
+# Packages removed from the resolution (README.md, "Licences" and "Security overrides").
 # Neither is used by the export: they decode and resample audio files.
 soxr        # LGPL-2.1-or-later (python-soxr and the libsoxr it bundles)
 soundfile   # BSD-3-Clause, but its wheels bundle libsndfile (LGPL-2.1-or-later)
+# NeMo's Lightning training telemetry: 2.3.1 (the newest) fails at import with lightning >= 2.6.6
+# (overrides.txt); the export never trains, and convert.py stands in for the one class NeMo uses.
+nv-one-logger-pytorch-lightning-integration

@@ -4,7 +4,7 @@ The exports themselves need the upstream weights and are checked by the run's ow
 
     ~/models-cache/venv-8c/bin/python -I scripts/models/convert/convert_test.py
 """
-import email.message, hashlib, importlib.util, io, json, os, shutil, stat, sys, tempfile, unittest, urllib.error
+import email.message, hashlib, importlib.util, io, json, os, shutil, stat, subprocess, sys, tempfile, unittest, urllib.error
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -258,6 +258,16 @@ class StandIns(unittest.TestCase):
                     sys.modules.pop(n, None)
                 else:
                     sys.modules[n] = m
+
+    def test_nemo_loads_with_the_locked_lightning(self):
+        # NeMo 3.0.0 caps lightning below the locked (overridden) version (#458); it must load
+        # with the stand-ins. A child process keeps NeMo out of this one.
+        code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('c', sys.argv[1]); "
+                "c = importlib.util.module_from_spec(s); s.loader.exec_module(c); "
+                "c.stand_in_excluded_modules(); c.stand_in_for_nemo(); import nemo.collections.asr")
+        run = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(HERE, "convert.py")],
+                             capture_output=True, text=True, timeout=900)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
 
 
 if __name__ == "__main__":
