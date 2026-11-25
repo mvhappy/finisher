@@ -746,8 +746,7 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     const b = await boot(spec);
     const { session, a } = await started(b);
     const root = session.rootBranch!;
-    ok(await merge(b));
-    ok(await edit(a, b.projectId, root));
+    // Before any handler ran: no process is warm from the folder that goes (a reinstall stops those, plugins-review).
     const away = join(tmp, "probe-away");
     cpSync(storeDir(), away, { recursive: true });
     rmSync(storeDir(), { recursive: true });

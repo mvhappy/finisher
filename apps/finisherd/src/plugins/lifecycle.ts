@@ -231,7 +231,9 @@ export function makeLifecycle(deps: LifecycleDeps) {
       // An installed plugin is no longer a suggestion (5E Decision 11).
       yield* Effect.ignore(Effect.try({ try: () => deps.suggestions.installed(placed.id), catch: toFinError }));
       // The old version's processes drain and stop: new jobs name the new version, so its key (sp8b Task 5).
-      if (prev !== undefined && prev.kind === "code" && (prev.version !== placed.version || revokedNow)) yield* stopCode(prev.id, { version: prev.version, drain: !revokedNow });
+      // A refill (the installed version planned as an install: its store folder was gone, #192) stops processes started from the old folder too.
+      const refill = prev !== undefined && staged.action === "install";
+      if (prev !== undefined && prev.kind === "code" && (prev.version !== placed.version || revokedNow || refill)) yield* stopCode(prev.id, { version: prev.version, drain: !revokedNow && !refill });
       // The version it replaced stays until the switch is recorded; its data stays too.
       if (prev !== undefined && prev.dir !== placed.dir) yield* Effect.ignore(attempt(() => native.removePlugin(prev.id, prev.version, false)));
       const third = staged.warnings?.find((w) => w.code === "thirdPartyCode");

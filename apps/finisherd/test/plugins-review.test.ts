@@ -314,11 +314,16 @@ describe("L3 and L4: the store and the rows agree", () => {
   const WATCH = code("@acme/watch", "1.0.0", [{ perm: "project:read" }, { perm: "hooks:observe", hooks: ["SessionEnd", "PostCommand"] }]);
   const enable = (s: Setup, id: string) => s.tables.setState(id, true, "active", f.now);
   const storeOf = (id: string) => join(f.serverData, "plugins", "store", ...id.split("/"));
+  /** Plans `id` (at `version`) as the owner and installs it, its third-party code accepted. */
+  const installCode = async (s: Setup, id: string, version?: string) => {
+    const plan = (await run(s.life.plan({ id, ...(version === undefined ? {} : { version }) }, CONSOLE))).plan;
+    return run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));
+  };
 
   test("store_missing_guard_plugin_stays_enabled_and_listed (#192): a plugin granted a blocking event stays enabled; one without is disabled; each is listed and noticed", async () => {
     const s = await f.setup({ packages: [GUARD, WATCH] });
     for (const id of ["@acme/guard", "@acme/watch"]) {
-      await install(s, id);
+      await installCode(s, id);
       enable(s, id);
       rmSync(storeOf(id), { recursive: true });
     }
@@ -343,8 +348,10 @@ describe("L3 and L4: the store and the rows agree", () => {
   });
 
   test("reinstall_restores_a_missing_store_folder (#192): the same version installs again, kept enabled, and the problem goes", async () => {
-    const s = await f.setup({ packages: [GUARD] });
-    await install(s, "@acme/guard");
+    const stops: Array<[string, unknown]> = [];
+    const host = { stop: (id: string, o?: unknown) => Effect.sync(() => void stops.push([id, o])), enabled: () => {}, confined: () => false };
+    const s = await f.setup({ packages: [GUARD] }, { host });
+    await installCode(s, "@acme/guard");
     enable(s, "@acme/guard");
     // With its folder in place, the same version is installed already.
     expect(await codeOf(s.life.plan({ id: "@acme/guard", version: "1.0.0" }, CONSOLE))).toBe("PLUGIN_ALREADY_INSTALLED");
@@ -352,8 +359,9 @@ describe("L3 and L4: the store and the rows agree", () => {
     await run(s.plugins.reconcileStore());
     // Without a version named, nothing changes: the fix names the exact one.
     expect(await codeOf(s.life.plan({ id: "@acme/guard" }, CONSOLE))).toBe("PLUGIN_ALREADY_INSTALLED");
-    const plan = (await run(s.life.plan({ id: "@acme/guard", version: "1.0.0" }, CONSOLE))).plan;
-    await run(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    await installCode(s, "@acme/guard", "1.0.0");
+    // Processes started from the folder that went are stopped, not drained.
+    expect(stops).toEqual([["@acme/guard", { version: "1.0.0", drain: false }]]);
     expect(f.storeDirs("@acme/guard")).toHaveLength(1);
     expect(s.tables.installedOne("@acme/guard")).toMatchObject({ version: "1.0.0", enabled: true, state: "active" });
     expect(s.tables.grants("@acme/guard")).toHaveLength(2);
