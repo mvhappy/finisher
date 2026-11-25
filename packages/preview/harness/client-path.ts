@@ -79,6 +79,8 @@ export interface CommitReport extends Seen {
   readonly bindings: Readonly<Record<string, string>>;
   /** The schema version the server stored the record's tx at (the guarded commit reports it). */
   readonly schemaVersion?: number;
+  /** The record's reader floor as served (`minSchemaVersion`; absent until the wire carries it, #637). */
+  readonly minSchemaVersion?: number | undefined;
 }
 
 export interface StateReport {
@@ -123,6 +125,8 @@ export interface ProbeReport {
   readonly snapshotGets: number;
   /** `tx.commit` request frames written to the socket so far. */
   readonly txCommitFrames: number;
+  /** The `tx.schemaVersion` each of those frames carried, in order. */
+  readonly txCommitSchemas: readonly number[];
   /** The current handle's rev, when it has one. */
   readonly rev?: number | undefined;
   /** The current handle's `writable()` (absent from a build without it). */
@@ -200,6 +204,7 @@ let run: Run | undefined;
 let held: { promise: Promise<void>; release(): void } | undefined;
 /** `tx.commit` request frames written by any socket of the page. */
 let txCommitFrames = 0;
+let txCommitSchemas: number[] = [];
 let failure: (Failure & { step: string }) | undefined;
 
 /** Counts the `tx.commit` requests among the frames of `data` (one JSON document a line). */
@@ -208,8 +213,10 @@ function countFrames(data: unknown): void {
   for (const line of data.split("\n")) {
     if (line.trim() === "") continue;
     try {
-      const f = JSON.parse(line) as { _tag?: unknown; tag?: unknown };
-      if (f._tag === "Request" && f.tag === "tx.commit") txCommitFrames++;
+      const f = JSON.parse(line) as { _tag?: unknown; tag?: unknown; payload?: { tx?: { schemaVersion?: unknown } } };
+      if (f._tag !== "Request" || f.tag !== "tx.commit") continue;
+      txCommitFrames++;
+      txCommitSchemas.push(Number(f.payload?.tx?.schemaVersion));
     } catch {
       // not a frame of ours
     }
@@ -378,7 +385,8 @@ async function guardedStep(ops: readonly unknown[], schemaVersion: number): Prom
   const tx = { txId: crypto.randomUUID(), author: "client-path", branch: BRANCH, baseRev: session.current().rev, schemaVersion, ops };
   const record: CommittedTx = await commitGuarded(session, r.client, { projectId: need(r.projectId, "project"), tx: tx as never });
   const s = (await seen(record.rev, false)) as Seen;
-  return { rev: record.rev, bindings: { ...record.bindings }, schemaVersion: record.tx.schemaVersion, ...s };
+  const floor = (record as { minSchemaVersion?: number }).minSchemaVersion;
+  return { rev: record.rev, bindings: { ...record.bindings }, schemaVersion: record.tx.schemaVersion, minSchemaVersion: floor, ...s };
 }
 
 const failureOf = (e: unknown): Failure => {
@@ -423,6 +431,7 @@ async function probeStep(): Promise<ProbeReport> {
     failure,
     snapshotGets: r?.snapshotGets ?? 0,
     txCommitFrames,
+    txCommitSchemas: [...txCommitSchemas],
     rev: handle?.rev,
     writable,
     framesDrawn: 0,
@@ -480,6 +489,7 @@ async function closeStep(): Promise<CloseReport> {
   patches.length = 0;
   errors.length = 0;
   txCommitFrames = 0;
+  txCommitSchemas = [];
   failure = undefined;
   return out;
 }

@@ -11,6 +11,9 @@
 //
 // S1 asserts codes and behaviour only, never wording or details newer than the pin (a frozen
 // client); S2 and S3 assert the details too. The drawn-frame halves of S2 come with Task 3.
+// S1's expectation follows the pin: one from before the tolerant client read (the schema-9 pin)
+// is told "update needed" through any step; one with it keeps working through an additive step.
+// An older client's tx is committed at the server's version, floor unchanged (S2).
 // Builds: `skew.ts` names the command of any that is missing.
 import { SCHEMA_VERSION } from "@finisher/core-types";
 import type { Page } from "@playwright/test";
@@ -104,15 +107,23 @@ test.describe("skew", () => {
     // The pin is one step behind the tree (check-skew-pin.mjs keeps it so).
     expect(pin.schemaVersion).toBe(last.version - 1);
     const previous = previousClientDist();
+    // A pin from before the tolerant client read (`Session.writable`) reads any newer model as
+    // a breaking step's: through an additive step too it is told "update needed", once, final.
+    // check-skew-pin.mjs keeps every pin at schema 10 or later on the tolerant read.
+    const tolerant = readsNewerModels(previous);
     await withRow(shell, { previous }, async (row) => {
       const { page, writer, projectId, timeline } = row;
       const before = await writer.head(projectId);
-      if (last.cls === "breaking") {
+      if (last.cls === "breaking" || !tolerant) {
         expect(await subscribe(page, projectId, PREVIOUS)).toContain("NEWER_FORMAT");
-        await assertUpdateNeededOnce(page);
-        // A commit it sends, at its own schema, is refused by the server's step.
-        const sent = await page.evaluate((o) => window.__harness.clientPath.send(o), { ops: edits(pin.schemaVersion, "plain", timeline), schemaVersion: pin.schemaVersion, baseRev: before.rev, generation: before.generation });
-        expect("error" in sent ? sent.error.code : "accepted").toBe("SCHEMA_VERSION");
+        const p = await assertUpdateNeededOnce(page);
+        expect(DAMAGE).not.toContain(p.failure?.code);
+        if (last.cls === "breaking") {
+          // A commit it sends, at its own schema, is refused by the server's step.
+          const sent = await page.evaluate((o) => window.__harness.clientPath.send(o), { ops: edits(pin.schemaVersion, "plain", timeline), schemaVersion: pin.schemaVersion, baseRev: before.rev, generation: before.generation });
+          expect("error" in sent ? sent.error.code : "accepted").toBe("SCHEMA_VERSION");
+        }
+        expect((await probe(page)).txCommitSchemas, "its own session sent nothing").toEqual(last.cls === "breaking" ? [pin.schemaVersion] : []);
         await assertUnharmed(row.server, projectId, before.rev);
         // A current client opened afterwards on the same project works.
         await page.evaluate(() => window.__harness.clientPath.close());
@@ -121,17 +132,19 @@ test.describe("skew", () => {
         expect(await subscribe(page, projectId)).toBe("subscribed");
         const edit = await guarded(page, edits(SCHEMA_VERSION, "plain", timeline));
         expect(edit.rev).toBe(before.rev + 1);
+        await assertUnharmed(row.server, projectId, edit.rev);
       } else {
-        // The real last step is additive: the previous client keeps working through it.
-        test.fail(!(await floorOnTheWire(row)) || !readsNewerModels(previous), `${NO_FLOOR}; or the pinned client predates the tolerant client read (fin-wasm writable(), #317)`);
+        // The real last step is additive and the pin reads it: it keeps working through it.
+        test.fail(!(await floorOnTheWire(row)), NO_FLOOR);
         await writer.commit(projectId, last.version, edits(last.version, "plain", timeline));
         expect(await subscribe(page, projectId, PREVIOUS)).toBe("subscribed");
         const streamed = await writer.commit(projectId, last.version, edits(last.version, "plain", timeline));
         await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
-        // It writes at its own version, and the server takes it.
+        // It sends at its own version; the server commits it at its own, floor unchanged.
         const at = await writer.head(projectId);
         const plain = await page.evaluate((o) => window.__harness.clientPath.send(o), { ops: edits(pin.schemaVersion, "plain", timeline), schemaVersion: pin.schemaVersion, baseRev: at.rev, generation: at.generation });
         expect("record" in plain, JSON.stringify(plain)).toBe(true);
+        if ("record" in plain) expect(plain.record.tx.schemaVersion).toBe(last.version);
         // The first record that uses the new step: it still follows, with no damage and no loop.
         const used = await writer.commit(projectId, last.version, edits(last.version, "new", timeline));
         await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), used.rev);
@@ -141,6 +154,21 @@ test.describe("skew", () => {
         expect(p.events.snapshot).toBe(1);
         await assertUnharmed(row.server, projectId, used.rev);
       }
+    });
+  });
+
+  test("s2_older_write_committed_at_server_version", async ({ shell }) => {
+    await withRow(shell, { cls: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
+      // The older client's frame carries its own version; the server accepts it and commits the
+      // record at the server's (its envelope, bindings and diff are that version's output).
+      const at = await writer.head(projectId);
+      const sent = await page.evaluate((o) => window.__harness.clientPath.send(o), { ops: edits(SCHEMA_VERSION, "plain", timeline), schemaVersion: SCHEMA_VERSION, baseRev: at.rev, generation: at.generation });
+      expect("record" in sent, JSON.stringify(sent)).toBe(true);
+      expect((await probe(page)).txCommitSchemas).toEqual([SCHEMA_VERSION]);
+      if (!("record" in sent)) return;
+      expect(sent.record.rev).toBe(at.rev + 1);
+      expect(sent.record.tx.schemaVersion).toBe(NEXT);
+      await assertUnharmed(server, projectId, sent.record.rev);
     });
   });
 
@@ -154,10 +182,14 @@ test.describe("skew", () => {
       const streamed = await writer.commit(projectId, NEXT, edits(NEXT, "plain", timeline));
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
       expect((await probe(page)).writable).toEqual({ ok: true });
-      // The older client writes at its own version, and the server stores it so.
+      // The older client sends at its own version; the server commits it at its own, floor unchanged.
       const own = await guarded(page, edits(SCHEMA_VERSION, "plain", timeline));
+      expect((await probe(page)).txCommitSchemas).toEqual([SCHEMA_VERSION]);
       expect(own.rev).toBe(streamed.rev + 1);
-      expect(own.schemaVersion).toBe(SCHEMA_VERSION);
+      expect(own.schemaVersion).toBe(NEXT);
+      expect(own.minSchemaVersion ?? own.schemaVersion, "the record's reader floor").toBeLessThanOrEqual(SCHEMA_VERSION);
+      // It read its own echo and stays writable.
+      expect((await probe(page)).writable).toEqual({ ok: true });
       const state = await page.evaluate(() => window.__harness.clientPath.state());
       expect(state.hash).toBe(state.freshHash);
       const p = await probe(page);
