@@ -79,12 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("approval.wait", rpc!("agent.approval.wait"), &["id"]),
-    row!(
-        "approval.ls",
-        rpc!("agent.approval.list"),
-        &["sessionId", "status"]
-    ),
     // 7B Task 6: `send` is a steer, which prompts an idle child itself; `ls` lists children.
     row!("agent.spawn", rpc!("agent.session.start"), &["role"]),
     row!("agent.wait", rpc!("agent.session.wait"), &["ids"]),

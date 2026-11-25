@@ -4,6 +4,8 @@
 use crate::registry::Command;
 use crate::registry_rpcs::Row;
 
+#[path = "approval.rs"]
+pub mod approval;
 #[path = "asset.rs"]
 pub mod asset;
 #[path = "bin.rs"]
@@ -102,6 +104,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (registry::ORDER, registry::COMMANDS),
     (job::ORDER, job::COMMANDS),
     (library::ORDER, library::COMMANDS),
+    (approval::ORDER, approval::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -138,4 +141,5 @@ pub const ROWS: &[&[Row]] = &[
     registry::ROWS,
     job::ROWS,
     library::ROWS,
+    approval::ROWS,
 ];

@@ -3,7 +3,7 @@
 //! `fin` sends them and the server refuses them with `HUMAN_ONLY` (exit 7). Then the 5C-2 `job`
 //! commands and `wait`, then the 7B `approval` and `agent` commands.
 
-use crate::commands::{agent, approval};
+use crate::commands::agent;
 use crate::registry::{Command, act, read, schema_of};
 use crate::registry_output::output_of;
 
@@ -17,28 +17,6 @@ pub const JOB_COMMANDS: &[Command] = &[
 
 pub const APPROVAL_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    Command {
-        output: output_of::<agent::out::ApprovalWaitOutput>(),
-        ..read(
-            1480,
-            "approval.wait",
-            "approval",
-            "<id> [--timeout <s>]",
-            "wait <=90 s for a person's answer: exit 0 allowed, 7 APPROVAL_DENIED, 8 still pending",
-            || schema_of::<approval::WaitArgs>("approval.wait"),
-        )
-    },
-    Command {
-        output: output_of::<agent::out::ApprovalLsOutput>(),
-        ..read(
-            1490,
-            "approval.ls",
-            "approval",
-            "[--status open|answered|expired] [--session <id>]",
-            "this session's approvals, newest first",
-            || schema_of::<approval::LsArgs>("approval.ls"),
-        )
-    },
 ];
 
 pub const AGENT_COMMANDS: &[Command] = &[
