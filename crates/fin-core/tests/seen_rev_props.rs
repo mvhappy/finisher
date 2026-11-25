@@ -140,8 +140,13 @@ struct Tally {
 impl Tally {
     /// Checks a run of `cases`: enough reached the check, few were excused without it.
     fn check(&self, what: &str, cases: usize) {
+        self.check_min(what, cases, CHECKED_MIN);
+    }
+
+    /// [`Tally::check`] with `min` percent to reach the check.
+    fn check_min(&self, what: &str, cases: usize, min: usize) {
         assert!(
-            self.checked * 100 >= cases * CHECKED_MIN,
+            self.checked * 100 >= cases * min,
             "only {} of {cases} {what} cases reached the check",
             self.checked
         );
@@ -246,6 +251,71 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
     Ok(t.into_inner())
 }
 
+/// Runs the commutation property over linked moves with `runner`: the first clips of `t1` and
+/// `t2` linked, bob's records (and his undos) edits on those tracks that shift nothing (lifts,
+/// roll, overwrite and strict trims, overwrite inserts and moves), and ours an overwrite move
+/// of one of their first items. None of alice's: her records below bob's are the hoisting
+/// residual (`seen_oracle::cases`, the two ignored cases). A member then often lands where bob changed what alice read,
+/// with no shift of his on a track the move places on: the oracle reads it as any place
+/// ([`seen_oracle`]'s `shifted_linked`), which the general runners seldom reach (#702).
+fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
+    let lens = || prop::collection::vec(12i64..60, 1..4);
+    let shape = (lens(), lens(), any::<bool>()).prop_map(|(a, b, transitions)| Shape {
+        lens: vec![a, b, vec![]],
+        linked: true,
+        transitions,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    });
+    let t = || prop_oneof![Just(0usize), Just(1)];
+    let k = || 0usize..3;
+    let off = || -12i64..30;
+    let edit = prop_oneof![
+        3 => (t(), k()).prop_map(|(t, k)| G::Delete { t, k, lift: true }),
+        2 => (t(), k(), any::<bool>(), prop_oneof![-12i64..=-1, 1i64..=12], 1u8..4)
+            .prop_map(|(t, k, start, n, mode)| G::Trim { t, k, start, n, mode }),
+        2 => (t(), prop::option::of(k()), off(), 3i64..30).prop_map(|(t, k, off, len)| {
+            G::Insert { t, k, off, len, overwrite: true, kind: 0 }
+        }),
+        1 => (t(), k(), t(), prop::option::of(k()), off()).prop_map(|(t, k, to, at, off)| {
+            G::Move { t, k, to, at, off, overwrite: true }
+        }),
+    ];
+    let ours =
+        (t(), 0usize..2, t(), prop::option::of(k()), off()).prop_map(|(t, k, to, at, off)| {
+            G::Move {
+                t,
+                k,
+                to,
+                at,
+                off,
+                overwrite: true,
+            }
+        });
+    let strategy = (
+        shape,
+        prop::collection::vec(edit, 1..5),
+        prop::collection::vec(prop::bool::weighted(0.15), 1..5),
+        ours,
+        (any::<usize>(), any::<usize>()),
+    );
+    let t = std::cell::RefCell::new(Tally::default());
+    runner
+        .run(&strategy, |(s, gs, undo, ours, (w, b))| {
+            let log = mixed(&base4c(&s), &gs, &[false], &undo);
+            let n = log.records.len();
+            if n == 0 {
+                return Ok(());
+            }
+            let base = n.saturating_sub(b % 2);
+            tally(&t, commutes(&log, (w % (base / 2 + 1), base), &[ours])?);
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(t.into_inner())
+}
+
 /// Runs the targeted put-back case with `runner`: bob changes something, alice writes and
 /// undoes it (her put-back may bring back what bob changed), then ours, from before bob's
 /// record, writes.
@@ -306,6 +376,19 @@ fn a_passed_placement_commutes_with_the_window() {
     let t = run_places(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} placement cases: {t:?}");
     t.check("placement", cases);
+}
+
+/// A passed linked move commutes with the window, over [`run_linked`] histories. Most cases
+/// are skipped (ours does not realise) or refused: 8.5-11% reach the check (#702). 4096 cases:
+/// with the judge's linked members' legs dropped, 16 of 16 seeds fail on the oracle's own
+/// assertion (13 at 2048, 10 at 512).
+#[test]
+fn a_passed_linked_move_commutes_with_the_window() {
+    let config = quiet(prop_config(4096));
+    let cases = config.cases as usize;
+    let t = run_linked(&mut TestRunner::new(config)).unwrap();
+    eprintln!("{cases} linked cases: {t:?}");
+    t.check_min("linked", cases, 6);
 }
 
 /// Bob's record below alice's own put-back is judged: a write from before bob's record that

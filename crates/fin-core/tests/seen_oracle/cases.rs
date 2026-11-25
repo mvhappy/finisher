@@ -457,3 +457,111 @@ fn bobs_slide_replayed_after_ours_moves_ours_new_edge() {
     let got = commutes(&log, (0, 2), &ours);
     assert!(matches!(got, Ok(Case::Met)), "{got:?}");
 }
+
+/// A shape whose first clips of `t1` and `t2` are linked, with these clip lengths in frames.
+fn linked_pair(t1: Vec<i64>, t2: Vec<i64>) -> Shape {
+    Shape {
+        lens: vec![t1, t2, vec![]],
+        linked: true,
+        transitions: false,
+        captions: 0,
+        effects: false,
+        pinned: false,
+    }
+}
+
+/// Hoisting residual (#702, open): bob overwrites c1's first 3 frames, then alice's own
+/// overwrite covers the rest of c1, removing it and dissolving its group with c2; bob lifts his
+/// item. Ours (seen 0) moves c2 to the end of `t2`, overwriting. The judge passes it; the
+/// oracle, hoisting alice's record below bob's, applies ours where c1 is still linked to c2,
+/// so ours carries c1, and the sides differ on `t1` and on c2's link. Which is right, the
+/// judge reading at `seen` (her own records followed by their shifts only) or the oracle's
+/// "seen plus her records", is the owner's call.
+#[test]
+#[ignore = "#702 residual: judge reads at seen, oracle hoists her records"]
+fn hoisted_record_of_ours_dissolves_the_group_ours_moves() {
+    use G::*;
+    let gs = [
+        Insert {
+            t: 0,
+            k: Some(0),
+            off: 0,
+            len: 3,
+            overwrite: true,
+            kind: 0,
+        },
+        Insert {
+            t: 0,
+            k: Some(1),
+            off: 0,
+            len: 10,
+            overwrite: true,
+            kind: 0,
+        },
+        Delete {
+            t: 0,
+            k: 0,
+            lift: true,
+        },
+    ];
+    let ours = [Move {
+        t: 1,
+        k: 0,
+        to: 1,
+        at: None,
+        off: 0,
+        overwrite: true,
+    }];
+    let log = mixed(
+        &base4c(&linked_pair(vec![13], vec![12])),
+        &gs,
+        &[false, true],
+        &[false],
+    );
+    let got = commutes(&log, (0, 3), &ours);
+    assert!(got.is_ok(), "{got:?}");
+}
+
+/// Hoisting residual (#702, open), no linked move: alice lifts c1, bob trims c4's end by 2
+/// frames (overwrite mode), alice moves c4 to the end of `t2`. Ours (seen 0) moves c2 to where
+/// c4 now ends, overwriting: at the base it abuts c4; hoisted, alice's move puts c4 there whole
+/// before bob's trim, so ours covers its last 2 frames and his trim then cuts 2 more.
+#[test]
+#[ignore = "#702 residual: judge reads at seen, oracle hoists her records"]
+fn hoisted_move_of_ours_brings_bobs_trimmed_item_under_ours() {
+    use G::*;
+    let gs = [
+        Delete {
+            t: 0,
+            k: 0,
+            lift: true,
+        },
+        Trim {
+            t: 1,
+            k: 2,
+            start: false,
+            n: -2,
+            mode: 2,
+        },
+        Move {
+            t: 1,
+            k: 2,
+            to: 1,
+            at: None,
+            off: 0,
+            overwrite: true,
+        },
+    ];
+    let ours = [Move {
+        t: 0,
+        k: 0,
+        to: 1,
+        at: None,
+        off: 0,
+        overwrite: true,
+    }];
+    let shape = linked_pair(vec![12, 12], vec![12, 13, 12]);
+    let log = mixed(&base4c(&shape), &gs, &[true, false], &[false]);
+    let got = commutes(&log, (0, 3), &ours);
+    assert!(got.is_ok(), "{got:?}");
+}
