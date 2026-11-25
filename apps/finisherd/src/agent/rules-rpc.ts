@@ -197,7 +197,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
       { projectId, dryRun, expectedHash, expectedRememberedHash }: { projectId: string; dryRun?: boolean; expectedHash?: string; expectedRememberedHash?: string },
       options: object,
     ) =>
-      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock }, projectId, by(options), {
+      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock, ...(deps.naming === undefined ? {} : { naming: deps.naming }) }, projectId, by(options), {
         dryRun: dryRun === true,
         ...(expectedHash === undefined ? {} : { expectedHash }),
         ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
