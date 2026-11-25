@@ -92,13 +92,14 @@ async function assertUpdateNeededOnce(page: Page): Promise<ProbeReport> {
 }
 
 /**
- * Whether `snapshot.get` carries the reader floor beside the project (`minModelSchemaVersion`):
- * without it a client one step behind reads an additive server's data as a breaking step's.
+ * The reader floor `snapshot.get` serves beside the project (`minModelSchemaVersion`, #637;
+ * absent: the project's `schemaVersion`). An older client tells an additive step from a
+ * breaking one by it.
  */
-async function floorOnTheWire(row: Row): Promise<boolean> {
-  return (await row.writer.head(row.projectId)).project.minModelSchemaVersion !== undefined;
+async function servedFloor(row: Row): Promise<number> {
+  const { project } = await row.writer.head(row.projectId);
+  return (project.minModelSchemaVersion ?? project.schemaVersion) as number;
 }
-const NO_FLOOR = "the wire carries no reader floor (snapshot.get's project, ops.subscribe items): an older client cannot tell an additive step from a breaking one (#317 blocker)";
 
 test.describe("skew", () => {
   test("s1_real_previous_client", async ({ shell }) => {
@@ -135,7 +136,7 @@ test.describe("skew", () => {
         await assertUnharmed(row.server, projectId, edit.rev);
       } else {
         // The real last step is additive and the pin reads it: it keeps working through it.
-        test.fail(!(await floorOnTheWire(row)), NO_FLOOR);
+        expect(await servedFloor(row), "the served floor: one the pin meets").toBeLessThanOrEqual(pin.schemaVersion);
         await writer.commit(projectId, last.version, edits(last.version, "plain", timeline));
         expect(await subscribe(page, projectId, PREVIOUS)).toBe("subscribed");
         const streamed = await writer.commit(projectId, last.version, edits(last.version, "plain", timeline));
@@ -175,7 +176,7 @@ test.describe("skew", () => {
   test("s2_additive_keeps_working", async ({ shell }) => {
     await withRow(shell, { cls: "additive" }, async (row) => {
       const { page, writer, projectId, timeline } = row;
-      test.fail(!(await floorOnTheWire(row)), NO_FLOOR);
+      expect(await servedFloor(row), "the served floor: one this client meets").toBeLessThanOrEqual(SCHEMA_VERSION);
       // A record the newer server writes that uses nothing new, before and after the client reads.
       await writer.commit(projectId, NEXT, edits(NEXT, "plain", timeline));
       expect(await subscribe(page, projectId)).toBe("subscribed");
@@ -201,7 +202,7 @@ test.describe("skew", () => {
   test("s2_partial_after_unknown_op", async ({ shell }) => {
     await withRow(shell, { cls: "additive" }, async (row) => {
       const { page, writer, projectId, timeline } = row;
-      test.fail(!(await floorOnTheWire(row)), NO_FLOOR);
+      expect(await servedFloor(row), "the served floor: one this client meets").toBeLessThanOrEqual(SCHEMA_VERSION);
       expect(await subscribe(page, projectId)).toBe("subscribed");
       const probed = await writer.commit(projectId, NEXT, edits(NEXT, "new", timeline));
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), probed.rev);

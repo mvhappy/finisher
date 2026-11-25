@@ -49,9 +49,9 @@ fn open(s: &Server, project: &Value) -> Result<Session, CoreError> {
     Session::from_snapshot(&project.to_string(), s.rev(), Some(GENERATION))
 }
 
-/// The server commits `ops`; its item as a newer writer would serve it: `tx.schemaVersion` the
-/// next version, the floor beside it when given, and `extra` ops (unknown to this build)
-/// appended to the intent.
+/// The server commits `ops`; its item as a newer writer would serve it (#637): `tx.schemaVersion`
+/// the next version, the floor in the served `CommittedTx` field (`None`: absent, so the
+/// version), and `extra` ops (unknown to this build) appended to the intent.
 fn next_item(
     s: &mut Server,
     tx_id: &str,
@@ -59,12 +59,10 @@ fn next_item(
     floor: Option<u32>,
     extra: &[Value],
 ) -> String {
-    let c = s.foreign(tx_id, ops);
+    let mut c = s.foreign(tx_id, ops);
+    c.min_schema_version = floor;
     let mut v = serde_json::to_value(&c).unwrap();
     v["tx"]["schemaVersion"] = json!(NEXT);
-    if let Some(f) = floor {
-        v[RECORD_FLOOR_KEY] = json!(f);
-    }
     for op in extra {
         v["tx"]["ops"].as_array_mut().unwrap().push(op.clone());
     }
@@ -179,4 +177,35 @@ fn breaking_record_is_newer_format_and_changes_nothing() {
     assert_newer(&e, "breaking");
     assert_eq!(sess.rev(), s.rev() - 1);
     assert_eq!(sess.project(), &before);
+}
+
+/// The served shape (#637): the floor is the top-level `minSchemaVersion` beside `rev`, absent
+/// when it equals `tx.schemaVersion`; this build reads exactly that key.
+#[test]
+fn served_record_floor_is_the_key_the_client_reads() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let item: Value = serde_json::from_str(&next_item(
+        &mut s,
+        "n1",
+        vec![op],
+        Some(SCHEMA_VERSION),
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(item[RECORD_FLOOR_KEY], json!(SCHEMA_VERSION));
+    assert!(item.get("rev").is_some());
+    sess.apply(&item.to_string()).unwrap();
+    sess.writable().unwrap();
+    // A record at this build's version as served now: its floor, when present, read strictly.
+    let op = marker(&s, "$n", 2);
+    let own = serde_json::to_value(s.foreign("n2", vec![op])).unwrap();
+    assert_eq!(own["tx"]["schemaVersion"], json!(SCHEMA_VERSION));
+    assert!(
+        own.get(RECORD_FLOOR_KEY)
+            .is_none_or(|f| f.as_u64() <= Some(u64::from(SCHEMA_VERSION)))
+    );
+    assert_eq!(sess.apply(&own.to_string()).unwrap(), s.rev());
+    assert_eq!(sess.project(), &s.head());
 }
