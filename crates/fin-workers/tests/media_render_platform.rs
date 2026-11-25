@@ -10,6 +10,9 @@
 //!   only H.264 candidate) and AudioToolbox for the social template; an iPhone's portrait HEVC
 //!   HLG clip from `FIN_MEDIA_FIXTURES` (`FIN_REQUIRE_MEDIA=1` makes its absence fail) is
 //!   tone-mapped by the OS decode path (`toneMapped: os`) and exported as H.264 SDR BT.709.
+//! - **macOS** (Task 34, OD4): unqualified VideoToolbox hardware is never chosen, by the
+//!   preflight or the worker; a `software` H.264 template is refused with `softwareOnly` where
+//!   VideoToolbox gives no software session (Apple silicon).
 // Tests build fixtures and read outputs by path (`scripts/clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 #![cfg(any(windows, target_os = "macos"))]
@@ -129,25 +132,60 @@ fn social_chooses_videotoolbox_and_audiotoolbox() {
     assert_eq!(e.audio.candidates[0].backend, "audiotoolbox");
 }
 
-/// Before VideoToolbox's hardware encoder passed this machine's check (OD4), the social
-/// template is refused with `notQualified` and the requalify fix; the worker plan would hold
-/// nothing for it. A machine whose VideoToolbox session is software (`hw: false`, a VM) needs no
-/// check, so the row does not apply there.
+/// A one-second 320 × 180 project (an SVT-AV1 source of the frame-id pattern) for the rows
+/// that only need the worker to plan its encoder; the temp dir lives as long as the project.
 #[cfg(target_os = "macos")]
-#[test]
-fn unqualified_videotoolbox_refused_not_qualified() {
-    let caps = render_support::answer(fin_media::VideoCodec::H264, false);
+fn small_project() -> (tempfile::TempDir, fin_core::Project) {
+    use fin_media::Size;
+    use render_support::{Media, av1_clip, clip, project, q};
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::fs::canonicalize(dir.path()).unwrap().join("a.mp4");
+    let (size, rate) = (Size::new(320, 180), q("30"));
+    av1_clip(&path, size, rate, 30, |i| {
+        fin_media::frame_id::pattern(i, size.width, size.height, 34)
+    });
+    let media = Media {
+        handle: "$a",
+        path: &path,
+        duration: q("1"),
+        video: Some((size, rate, None)),
+        audio: false,
+    };
+    let ops = vec![media.op(), clip("$c", "t1", q("0"), q("1"), "$a", q("0"))];
+    (dir, project(rate, size, ops))
+}
+
+/// VideoToolbox's hardware H.264 row of this machine's answer, or `None` (skipped: a notice, a
+/// failure under `FIN_REQUIRE_PLATFORM_CODECS=1`).
+#[cfg(target_os = "macos")]
+fn vt_hardware_or_skip(caps: &fin_media::jobs::MediaCapabilities) -> Option<bool> {
     let vt = (caps.encoders.iter())
         .find(|e| e.backend == "videotoolbox" && e.codec == fin_media::VideoCodec::H264);
-    let Some(vt) = vt.filter(|e| e.hw) else {
-        assert!(
-            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
-            "FIN_REQUIRE_PLATFORM_CODECS=1 but VideoToolbox encodes no H.264 on hardware here"
-        );
-        eprintln!("notice: no hardware VideoToolbox H.264 encoder here; skipped");
+    if vt.is_some_and(|e| e.hw) {
+        return Some(true);
+    }
+    assert!(
+        std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+        "FIN_REQUIRE_PLATFORM_CODECS=1 but VideoToolbox encodes no H.264 on hardware here"
+    );
+    eprintln!("notice: no hardware VideoToolbox H.264 encoder here; skipped");
+    None
+}
+
+/// 6E Task 34 (OD4): VideoToolbox's hardware encoder that has not passed this machine's check
+/// is never chosen. Preflight refuses the social template with `notQualified` and the requalify
+/// fix; and a plan that lists it neither qualified nor as software (what `prepare` hands the
+/// worker for it) leaves the worker no H.264 encoder (`CODEC_UNAVAILABLE`), so nothing is written. A
+/// machine whose VideoToolbox session is software (`hw: false`, a VM) needs no check, so the
+/// row does not apply there.
+#[cfg(target_os = "macos")]
+#[test]
+fn unqualified_vt_hardware_not_chosen() {
+    use render_support::{job, params, q, run};
+    let caps = render_support::answer(fin_media::VideoCodec::H264, false);
+    if vt_hardware_or_skip(&caps).is_none() {
         return;
-    };
-    assert!(vt.export_quality.is_none());
+    }
     let social = find("social-9x16-1080p").unwrap();
     let e = choose::encoders(social, &CapsView::V2(&caps), Os::MacOs).unwrap_err();
     assert_eq!(e.code, "EXPORT_TEMPLATE_UNSUPPORTED", "{e:?}");
@@ -160,6 +198,82 @@ fn unqualified_videotoolbox_refused_not_qualified() {
         (e.fix.as_deref().unwrap_or("")).contains("fin media caps --requalify"),
         "{e:?}"
     );
+    // The worker's backstop: VideoToolbox in no list of the plan is never opened.
+    let (_dir, p) = small_project();
+    let mut params = params(&p, "social-9x16-1080p", q("0"), q("1"));
+    params.qualified = Vec::new();
+    params.software = Some(Vec::new());
+    let job = job(&p);
+    let e = run(&job, &params).error().clone();
+    // VideoToolbox is dropped from the worker's encoders, so it has none for H.264.
+    assert_eq!(
+        (e.code.as_str(), &e.details["codec"]),
+        ("CODEC_UNAVAILABLE", &serde_json::json!("h264")),
+        "{e:?}"
+    );
+    assert!(!job.out().join("export.mp4").exists());
+}
+
+/// 6E Task 34 (OD4, Task 32): a `video.encoder: "software"` H.264 template on macOS. VideoToolbox
+/// gives no software H.264 session on Apple silicon (`vt_software_encoder_found_or_recorded`),
+/// so the answer lists no software H.264 encoder and the template is refused, qualified hardware
+/// or not: `EXPORT_TEMPLATE_UNSUPPORTED {reason: softwareOnly}` with the `av1-web` offer. A plan
+/// that takes VideoToolbox as software anyway fails in the worker (its software-held session
+/// refuses the hardware one, `ENCODE_FAILED {reason: hardwareSession}`) and writes nothing. On a
+/// Mac whose answer lists a software VideoToolbox row, the template exports through it instead.
+#[cfg(target_os = "macos")]
+#[test]
+fn software_template_on_macos() {
+    use fin_media::export::template::EncoderChoice;
+    use render_support::{job, params, q, render, run};
+    let caps = render_support::answer(fin_media::VideoCodec::H264, true);
+    let mut social = find("social-9x16-1080p").unwrap().clone();
+    social.video.encoder = EncoderChoice::Software;
+    let software_vt = (caps.encoders.iter())
+        .any(|e| e.backend == "videotoolbox" && e.codec == fin_media::VideoCodec::H264 && !e.hw);
+    let (_dir, p) = small_project();
+    let mut params = params(&p, "social-9x16-1080p", q("0"), q("1"));
+    params.template = social.clone();
+    if software_vt {
+        // The OS gives a software session here: the template takes it.
+        let e = choose::encoders(&social, &CapsView::V2(&caps), Os::MacOs).unwrap();
+        assert_eq!(e.video.software(), ["videotoolbox"]);
+        params.qualified = e.video.qualified();
+        params.software = Some(e.video.software());
+        let (_job, report) = render(&p, &params);
+        assert_eq!(
+            (report.video.encoder.as_str(), report.video.hw),
+            ("videotoolbox", false)
+        );
+        return;
+    }
+    if vt_hardware_or_skip(&caps).is_none() {
+        return;
+    }
+    let e = choose::encoders(&social, &CapsView::V2(&caps), Os::MacOs).unwrap_err();
+    assert_eq!(e.code, "EXPORT_TEMPLATE_UNSUPPORTED", "{e:?}");
+    assert_eq!(e.details["reason"], "softwareOnly", "{e:?}");
+    assert_eq!(e.details["offer"], "av1-web", "{e:?}");
+    let missing = e.details["missing"].as_array().unwrap();
+    let h264 = (missing.iter())
+        .find(|m| m["codec"] == "h264")
+        .expect("H.264");
+    assert_eq!(h264["reason"], "softwareOnly", "{e:?}");
+    assert!(
+        (e.fix.as_deref().unwrap_or("")).contains("av1-web"),
+        "{e:?}"
+    );
+    // A plan that takes VideoToolbox as software anyway: refused in the worker, nothing written.
+    params.qualified = Vec::new();
+    params.software = Some(vec!["videotoolbox".into()]);
+    let job = job(&p);
+    let e = run(&job, &params).error().clone();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("ENCODE_FAILED", &serde_json::json!("hardwareSession")),
+        "{e:?}"
+    );
+    assert!(!job.out().join("export.mp4").exists());
 }
 
 /// An iPhone's portrait HEVC HLG clip (Dolby Vision 8.4, rotation 90; spec §13.3's real-footage

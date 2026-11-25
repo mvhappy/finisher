@@ -124,6 +124,35 @@ fn output_layout(report: Option<&[u8]>, channels: usize) -> ChannelLayout {
         })
 }
 
+/// `CODEC_UNAVAILABLE {reason: channels, outputLayout}` when `output_layout` gives `channels`
+/// (3 or more) no order: the converter reported none (`outputLayout: null`), or a tag without a
+/// rule here for that count (the raw tag: 0 is channel descriptions, 65536 a bitmap). Multichannel AAC needs the converter's
+/// report; its order is never guessed (#468: a wrong guess swaps speakers silently).
+fn layout_refusal(report: Option<&[u8]>, layout: &ChannelLayout) -> Option<CoreError> {
+    if !layout.0.contains(&ChannelPos::Unknown) {
+        return None;
+    }
+    let channels = layout.channels();
+    let tag = report
+        .and_then(|b| b.first_chunk::<4>())
+        .map(|t| u32::from_ne_bytes(*t));
+    Some(
+        CoreError::new(
+            "CODEC_UNAVAILABLE",
+            format!(
+                "AudioToolbox did not report the order of this AAC track's {channels} channels"
+            ),
+        )
+        .with_details(json!({
+            "reason": "channels", "backend": BACKEND.0, "codec": "aac", "direction": "decode",
+            "channels": channels, "outputLayout": tag,
+        }))
+        .with_fix(
+            "convert the audio to stereo, or to a multichannel codec other than AAC (FLAC or PCM)",
+        ),
+    )
+}
+
 /// A decoder for an AAC track (LC, HE-AAC, HE-AAC v2): `MEDIA_CORRUPT` for a configuration
 /// that does not parse, `CODEC_UNAVAILABLE {status}` for one AudioToolbox does not decode.
 pub(crate) fn open_decoder(
@@ -161,6 +190,9 @@ struct ToolboxDecoder {
     /// Output frames a packet decodes to (1,024; 2,048 for HE-AAC).
     frames: u32,
     layout: ChannelLayout,
+    /// Set when `layout` has no order (`layout_refusal`): every decode fails with it, so the
+    /// track opens (and probes) but never yields unplaced channels.
+    refusal: Option<CoreError>,
     buf: Vec<u8>,
     out: VecDeque<DecodedAudio>,
     next_pts: Option<i64>,
@@ -189,6 +221,7 @@ impl ToolboxDecoder {
         // The whole property: a layout of channel descriptions is longer than its header.
         let report = conv.get_bytes(kAudioConverterOutputChannelLayout).ok();
         let layout = output_layout(report.as_deref(), channels as usize);
+        let refusal = layout_refusal(report.as_deref(), &layout);
         Ok(ToolboxDecoder {
             conv,
             input: Input::new(0, channels),
@@ -196,6 +229,7 @@ impl ToolboxDecoder {
             channels,
             frames,
             layout,
+            refusal,
             buf: vec![0; (frames * 2 * channels * 4) as usize],
             out: VecDeque::new(),
             next_pts: None,
@@ -204,6 +238,9 @@ impl ToolboxDecoder {
 
     /// Converts until the input runs dry (or, at the end, until nothing is left).
     fn drain(&mut self) -> Result<(), CoreError> {
+        if let Some(e) = &self.refusal {
+            return Err(e.clone());
+        }
         let cap = self.frames * 2;
         loop {
             let (n, bytes, status) =
