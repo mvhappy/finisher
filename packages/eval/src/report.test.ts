@@ -189,7 +189,7 @@ describe("content", () => {
     db.close();
     return recordOf(
       {
-        session: { id: "s1", harness: "fake", provider: "fake", status: "idle", createdAt: 1, endedAt: 9, usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 0, costBasis: "free" } },
+        sessionInfo: { id: "s1", harness: "fake", provider: "fake", status: "idle", createdAt: 1, endedAt: 9, usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 0, costBasis: "free" } },
         runs: [{ seq: 1, trigger: "prompt", status: "completed", startedAt: 1, endedAt: 9, stopReason: "endTurn" }],
       },
       dir,

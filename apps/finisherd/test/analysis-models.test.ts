@@ -199,7 +199,7 @@ describe("models", () => {
     expect(e.details).toMatchObject({ stage: "analyze:@finisher/speech:speech", model: "vad" });
     expect(store.modelJson(vad.sha256)).not.toBeNull();
     release();
-    expect(await run(manager.remove(["vad"]))).toEqual({ removed: ["vad"] });
+    expect(await run(manager.remove(["vad"]))).toEqual({ removedModels: ["vad"] });
     expect(store.modelJson(vad.sha256)).toBeNull();
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM models").get()).toEqual({ n: 0 });
   });
@@ -381,7 +381,7 @@ describe("start-up checks", () => {
     manager.register("@finisher/speech", "bundled", [vad]);
     await run(manager.fetch(["vad"]));
     await until(() => stateOf("vad") === "ready");
-    expect(await run(manager.remove(["vad"]))).toEqual({ removed: ["vad"] });
+    expect(await run(manager.remove(["vad"]))).toEqual({ removedModels: ["vad"] });
     // A late end of a check or fetch of the model, after the row went.
     emit({ sha256: vad.sha256, id: "vad", bytes: 8000, state: "failed", received: 0, error: { code: "IO_ERROR", message: "late", details: {} } });
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM models").get()).toEqual({ n: 0 });

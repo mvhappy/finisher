@@ -308,6 +308,6 @@ describe("watched libraries", () => {
     expect(await exec(rig.catalogs.indexer.watchFault(library.id))).toEqual({ faulted: true });
     await until(() => rig.svc.status(library.id).watch === "degraded");
     expect(rig.svc.status(library.id).watchReason).toBe("WATCH_OVERFLOW");
-    expect(rig.svc.view(rig.svc.registry.get(library.id)!).warnings).toContainEqual({ code: "WATCH_DEGRADED" });
+    expect(rig.svc.view(rig.svc.registry.get(library.id)!).warnings).toContainEqual(expect.objectContaining({ code: "WATCH_DEGRADED", message: expect.any(String) }));
   });
 });

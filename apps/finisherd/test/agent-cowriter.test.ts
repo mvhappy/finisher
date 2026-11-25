@@ -104,7 +104,7 @@ const clientOf = (sessionId: string) => server.agent(credentialPath(server.core.
 
 /** A root session started by a person, in its first run (or idle without a prompt); its credential's client. */
 async function root(local: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
-  const { session } = ok<{ session: Session }>(await local.call("agent.session.start", JSON.parse(JSON.stringify({ projectId, harness: "fake", prompt: "go", ...more }))));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", JSON.parse(JSON.stringify({ projectId, harness: "fake", prompt: "go", ...more }))));
   await until(() => get(session.id).status === "running" || get(session.id).status === "idle", `${session.id} started`);
   return { session, client: await clientOf(session.id) };
 }
@@ -114,8 +114,8 @@ const spawnRaw = (parent: NdjsonClient, projectId: string, role: string, more: R
 
 /** A child of `parent` (`coWriter` unless `more` says otherwise): its session and credential's client. */
 async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", more: Record<string, unknown> = { coWriter: true }) {
-  const r = ok<{ session: Session; run?: Run }>(await spawnRaw(parent, projectId, role, more));
-  return { session: r.session, client: await clientOf(r.session.id) };
+  const r = ok<{ sessionInfo: Session; runInfo?: Run }>(await spawnRaw(parent, projectId, role, more));
+  return { session: r.sessionInfo, client: await clientOf(r.sessionInfo.id) };
 }
 
 type Branch = { id: string; name: string; parent?: string; head: number; state?: string };
@@ -130,13 +130,13 @@ async function edit(c: NdjsonClient, projectId: string, branch: string, at = 0):
 }
 const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commitAtHead(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
-const authorOf = async (c: NdjsonClient, projectId: string, txId: string) => ok<{ tx: { author: string } }>(await c.call("tx.get", { projectId, txId })).tx.author;
+const authorOf = async (c: NdjsonClient, projectId: string, txId: string) => ok<{ record: { tx: { author: string } } }>(await c.call("tx.get", { projectId, txId })).record.tx.author;
 
 /** A branch beneath `from` made by `c` and recorded as its try; its id. */
 async function tryBranch(c: NdjsonClient, projectId: string, from: string, name: string): Promise<string> {
-  const made = ok<{ branch: { id: string } }>(await c.call("branch.create", { projectId, txId: id(), author: "x", from, name }));
-  ok(await c.call("agent.self.try", { action: "record", branch: made.branch.id }));
-  return made.branch.id;
+  const made = ok<{ branchInfo: { id: string } }>(await c.call("branch.create", { projectId, txId: id(), author: "x", from, name }));
+  ok(await c.call("agent.self.try", { action: "record", branch: made.branchInfo.id }));
+  return made.branchInfo.id;
 }
 
 /** A person's start on an existing branch (`OpenSession.root`: no RPC carries it). */
@@ -163,8 +163,9 @@ describe("joining the parent's root", () => {
     expect(server.core.store.txsOfSession(c.session.id).map((t) => t.txId)).toEqual([theirs]);
     // A wait answers the root as the child's branch.
     ok(await p.client.call("agent.session.end", { sessionId: c.session.id }));
-    const { children } = ok<{ children: ChildResult[] }>(await p.client.call("agent.session.wait", { ids: [c.session.id], timeoutMs: 2000 }));
-    expect(children).toEqual([expect.objectContaining({ child: c.session.id, status: "ended", branch: r })]);
+    // On the wire a child's id is `session` (#571).
+    const { children } = ok<{ children: Array<Omit<ChildResult, "child"> & { session: string }> }>(await p.client.call("agent.session.wait", { ids: [c.session.id], timeoutMs: 2000 }));
+    expect(children).toEqual([expect.objectContaining({ session: c.session.id, status: "ended", branch: r })]);
     // The parent still writes its root once the co-writer ended.
     await edit(p.client, projectId, r, 2);
   });
@@ -368,7 +369,7 @@ describe("rollback per author", () => {
 
   test("each writer's rollback undoes only its own units; the parent's with a live co-writer is SESSION_BUSY {liveChildren}", async () => {
     const { local, projectId } = await boot([WORKER, CHILD]);
-    const { session: ps } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
+    const { sessionInfo: ps } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
     await status(ps.id, "idle");
     const p = await clientOf(ps.id);
     const r = ps.rootBranch!;
@@ -378,7 +379,7 @@ describe("rollback per author", () => {
     let cs = "";
     firstWork.push(async (sid) => void (t.c1 = await edit(await clientOf(sid), projectId, r, 10)));
     await runWith(local, ps.id, async () => {
-      cs = ok<{ session: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true })).session.id;
+      cs = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true })).sessionInfo.id;
       t.a2 = await edit(p, projectId, r, 20);
     });
     await settled(cs, 1);

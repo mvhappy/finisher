@@ -18,8 +18,10 @@
 // `portable-names.ts`): a file-tool card naming a file of the session's project carries its
 // portable name (`subject.portable`, `tool:<Tool>(${project}/<relative>)`) and offers `project`
 // again; there the portable name is written, to the file's `portable` list, never the host path.
-// The name is recomputed from the card's host path at answer time; a file moved or linked since
-// (another name, or none) is refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
+// The name is recomputed from the card's host path at answer time, off the event loop
+// (`portableNowOf`, `portable-names.ts` `portableAt`; #717); a file moved or linked since
+// (another name, or none), or one whose path or project folder does not answer in time, is
+// refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
 // portable card whose host path no rule can hold offers `project` alone (`portableOnly`).
 // These amend the shared-file default below. Where it is written (owner decision 2026-11-08):
 //
@@ -97,8 +99,30 @@ function commandOf(d: RememberDeps, a: Approval): string | undefined {
   return dir === undefined ? undefined : decidedName(command, root, join(dir, "workspace", a.sessionId));
 }
 
-/** The rule a `remember` asks for, written where its scope says (module docs). */
-export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Remembered {
+/**
+ * The answer-time lookup a portable card needs at `project` (module docs), off the event loop: its
+ * portable name now, for `remember`'s `portableNow`. It writes nothing, so `agent.approval.answer`
+ * runs it interruptibly and then writes and records the answer in one uninterruptible step
+ * (`approvals.ts`; #717 review B1: an answer interrupted mid-lookup writes no rule).
+ */
+export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<string | undefined> {
+  const command = scope === "project" ? commandOf(d, a) : undefined;
+  const s = command === undefined || cardPortable(a.subject, command) === undefined ? undefined : d.sessions.get(a.sessionId);
+  const dir = s === undefined ? undefined : d.dirOf(s.projectId);
+  return command === undefined || dir === undefined ? undefined : portableAt(command, dir, d.platform);
+}
+
+/** `portableNowOf`, then `remember`: a test helper (the answer path splits the two, `approvals.ts`). */
+export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
+  return remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
+}
+
+/**
+ * The rule a `remember` asks for, written where its scope says (module docs). `portableNow`: the
+ * card's portable name at answer time (`portableNowOf`); without it a portable card is refused
+ * `project`, never looked up here on the event loop.
+ */
+export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: string): Remembered {
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
   if (!rememberable(a)) throw notRememberable(a);
   // Only the scopes the card offers (module docs, #592, #672): `approvals.ts` refuses first.
@@ -140,12 +164,12 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   const dir = d.dirOf(s.projectId);
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not on this server", { projectId: s.projectId }, "open the project, or remember with projectLocal");
   // A portable card writes its portable name, still the one it was asked with (module docs).
-  if (portable !== undefined && portableAt(command, dir, d.platform) !== portable) {
+  if (portable !== undefined && portableNow !== portable) {
     // The other scopes only where the card offers them (a portable-only card offers none: its host path no rule can hold).
     const other = exactlyRememberable(command) ? "session or projectLocal" : undefined;
     throw finError(
       "INVALID_REQUEST",
-      `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked): ${other === undefined ? "it cannot be remembered now" : `it can be remembered for ${other} only, not project`}`,
+      `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked, or it or the project folder did not answer in time): ${other === undefined ? "it cannot be remembered now" : `it can be remembered for ${other} only, not project`}`,
       { field: "remember", reason: "portableChanged", approval: a.id, scope },
       other === undefined ? "answer without remember" : `answer with remember ${other}, or without remember`,
     );

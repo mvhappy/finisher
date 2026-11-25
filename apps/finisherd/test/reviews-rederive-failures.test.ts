@@ -31,7 +31,7 @@ interface Opts {
 }
 
 function fake(o: Opts) {
-  const branches = Array.from({ length: o.branches }, (_, i) => ({ id: `b${i + 1}`, name: `w${i + 1}`, state: "active", parent: "main", createdBy: "agent:x" }));
+  const branches = Array.from({ length: o.branches }, (_, i) => ({ id: `b${i + 1}`, name: `w${i + 1}`, state: "active", parent: "main", author: "agent:x" }));
   const items: ReviewItem[] = [];
   const warnings: string[] = [];
   const planCalls: string[] = [];
@@ -63,7 +63,7 @@ function fake(o: Opts) {
         const f = o.planFails?.[id];
         if (f === "defect") return Effect.sync(() => { throw new Error("plan blew up"); });
         if (f === "fail") return Effect.fail(finError("INTERNAL", "plan failed"));
-        return Effect.succeed({ source: { seq: 1 }, target: { seq: 1 }, entries: [{ branch: id, status: "pending", origin: `o-${id}` }] });
+        return Effect.succeed({ sourceHead: { seq: 1 }, targetHead: { seq: 1 }, entries: [{ branch: id, status: "pending", origin: `o-${id}` }] });
       },
       scope: () => ({ origins: new Set<string>(), whole: true }),
       remember: () => {

@@ -3,16 +3,16 @@
 //! `reviews.ts`), `review comment --at` adding `resolved`. A change list is `fin-store`'s
 //! `ReviewPlan`; a merge stays `Value` (see [`MergeOutput`]).
 
+use crate::registry_output::UnixMs;
 use fin_store::wire::ReviewPlan;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-/// `fin review request`: the item, `existing` when the pair already had an open one.
+/// `fin review request`: the review, `existing` when the pair already had an open one.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RequestOutput {
-    pub item: ReviewItem,
+    pub review: ReviewItem,
     pub existing: bool,
 }
 
@@ -20,16 +20,16 @@ pub struct RequestOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LsOutput {
-    pub items: Vec<ReviewItem>,
+    pub reviews: Vec<ReviewItem>,
 }
 
-/// `fin review show`, `refresh` and `decide`: the item, its change list (`plan`), the
+/// `fin review show`, `refresh` and `decide`: the review, its change list (`plan`), the
 /// decisions and comments so far; `stale`: either head moved since the snapshot. `undropped`
 /// (`decide` only): the drops its accepts cancelled.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ViewOutput {
-    pub item: ReviewItem,
+    pub review: ReviewItem,
     pub stale: bool,
     #[serde(default)]
     pub plan: Option<ReviewPlan>,
@@ -54,15 +54,15 @@ pub struct CommentResolved {
     pub at: String,
 }
 
-/// `fin review merge`: the item, the merge, whether the target
+/// `fin review merge`: the review, the merge, whether the target
 /// moved since the snapshot and whether the source was archived.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MergeOutput {
-    pub item: ReviewItem,
+    pub review: ReviewItem,
     /// `fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold
     /// `fin-core`'s ops, which take them, so it stays `Value`.
-    pub merge: Value,
+    pub merge: crate::registry_output::Object,
     pub target_moved: bool,
     pub archived: bool,
 }
@@ -71,7 +71,7 @@ pub struct MergeOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CloseOutput {
-    pub item: ReviewItem,
+    pub review: ReviewItem,
 }
 
 /// One review item (`ReviewItemSchema`). `kind`: `branchReview`, `mergeConflict`,
@@ -94,10 +94,10 @@ pub struct ReviewItem {
     #[serde(default)]
     pub summary: Option<String>,
     pub requested_by: RequestedBy,
-    pub created_at: i64,
-    pub updated_at: i64,
+    pub created_at: UnixMs,
+    pub updated_at: UnixMs,
     #[serde(default)]
-    pub closed_at: Option<i64>,
+    pub closed_at: Option<UnixMs>,
     #[serde(default)]
     pub closed_by: Option<String>,
     #[serde(default)]
@@ -105,7 +105,7 @@ pub struct ReviewItem {
     pub rederived: bool,
     /// A conflict list or `{pluginId}`.
     #[serde(default)]
-    pub subject: Option<Value>,
+    pub subject: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub author: Option<String>,
 }
@@ -120,16 +120,16 @@ pub struct Snapshot {
     pub target_seq: u64,
     #[serde(default)]
     pub target_hash: Option<String>,
-    pub planned_at: i64,
+    pub planned_at: UnixMs,
 }
 
-/// Who asked: the principal (`kind:id`) and the actor the call carried.
+/// Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RequestedBy {
-    pub principal: String,
+    pub principal_id: String,
     #[serde(default)]
-    pub actor: Option<Value>,
+    pub actor: Option<crate::registry_output::Object>,
 }
 
 /// A decision on one origin transaction (`accept` or `reject`).
@@ -141,7 +141,7 @@ pub struct Decision {
     pub decided_by: String,
     #[serde(default)]
     pub reason: Option<String>,
-    pub at: i64,
+    pub decided_at: UnixMs,
 }
 
 /// A comment; `at`: a rational time on the timeline.
@@ -150,15 +150,16 @@ pub struct Decision {
 pub struct Comment {
     pub id: String,
     pub item_id: String,
-    pub principal: String,
+    /// The principal (`kind:id`).
+    pub principal_id: String,
     #[serde(default)]
-    pub actor: Option<Value>,
+    pub actor: Option<crate::registry_output::Object>,
     pub body: String,
     #[serde(default)]
     pub at: Option<String>,
     #[serde(default)]
     pub tx_id: Option<String>,
-    pub created_at: i64,
+    pub created_at: UnixMs,
 }
 
 /// A drop another principal made that an accept cancelled.

@@ -17,7 +17,7 @@ import { type CommandContext, withConnection } from "./context.ts";
 
 type PendingItem =
   | { kind: "snapshot"; pending: PendingView[] }
-  | { kind: "added"; pending: PendingView }
+  | { kind: "added"; pairing: PendingView }
   | { kind: "ended"; pendingId: string; state: "approved" | "rejected" | "expired" };
 
 interface Offer {
@@ -90,7 +90,7 @@ export class Requests {
     if (item.kind === "snapshot") {
       for (const p of item.pending) this.#push(p, false);
       this.#snapshot();
-    } else if (item.kind === "added") this.#push(item.pending, true);
+    } else if (item.kind === "added") this.#push(item.pairing, true);
     else if (item.kind === "ended") this.#ended.add(item.pendingId);
     // Any other kind is a member this console does not know: skipped (arch D39).
     this.#wake?.();

@@ -115,7 +115,8 @@ fn fin_listen_text_and_json() {
 
     // `--no-wait` answers the job; waiting for it gives the result.
     let doc = run(&["listen", "--no-wait"]);
-    let job = doc["job"]["id"].as_str().unwrap().to_string();
+    // `job` is the job's id (#571 item 4).
+    let job = doc["job"].as_str().unwrap().to_string();
     let waited = run(&["wait", &job]);
     assert!(waited.to_string().contains("integrated"), "{waited}");
 }

@@ -54,23 +54,26 @@ pub struct JournalStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub code: Option<String>,
+    /// The `j-*` files (`filesTotal`).
+    #[serde(rename = "filesTotal")]
     pub files: u64,
     /// The `j-*` files' bytes (blobs not included).
     pub bytes: u64,
     /// Blobs on disk and their bytes (they count against `maxMiB` too).
     pub blobs: u64,
     pub blob_bytes: u64,
-    /// Entries dropped since the journal opened.
+    /// Entries dropped since the journal opened (`droppedTotal`).
+    #[serde(rename = "droppedTotal")]
     pub dropped: u64,
     /// Entries not written since the journal opened because their project's flag was not
     /// known (not open here): not drops, but a sign a caller forgot to open a project.
     #[serde(default)]
     pub skipped_unknown_project: u64,
-    /// The oldest entry's `ts` and the newest's (ms since the epoch).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.
+    #[serde(rename = "oldestAt", default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "u64")]
     pub oldest: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "newestAt", default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "u64")]
     pub newest: Option<u64>,
 }

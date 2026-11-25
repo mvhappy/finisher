@@ -146,7 +146,7 @@ describe("Journal", () => {
     const j = open();
     for (let i = 0; i < 5; i++) j.record("cli.command", 1, null, JSON.stringify(cli(String(i))), "fin");
     const report = JSON.parse(await j.status()) as DiagnosticsReport;
-    expect(report.kinds["cli.command"]).toBe(5);
+    expect(report.byKind["cli.command"]).toBe(5);
     expect(report.consent.diagnostics).toBe("on");
     const page = JSON.parse(await j.export("{}", null, 2)) as ExportPage;
     expect(page.lines).toHaveLength(2);
@@ -155,7 +155,7 @@ describe("Journal", () => {
     const now = JSON.parse(j.statusNow()) as JournalStatus;
     expect(now.state).toBe("on");
     const purged = JSON.parse(await j.purge(JSON.stringify("all")));
-    expect(purged.removed).toBe(5);
+    expect(purged.removedTotal).toBe(5);
     expect(await all(j)).toHaveLength(0);
     const bad = await j.export('{"since":"soon"}', null, 2).catch((e: FinNodeError) => e);
     expect((bad as FinNodeError).code).toBe("INVALID_ARGS");
@@ -185,7 +185,7 @@ describe("Journal", () => {
     expect(JSON.parse(j.projectPolicies())).toEqual({ [id]: "default" });
     j.record("cli.command", 1, JSON.stringify({ project: id }), JSON.stringify(cli()), "fin");
     expect((await all(j, { project: id })).length).toBe(1);
-    expect(JSON.parse(await engine.setCollect("never"))).toEqual({ project: id, collect: "never" });
+    expect(JSON.parse(await engine.setCollect("never"))).toEqual({ projectId: id, collect: "never" });
     // The policy reaches the writer on its control channel; `status` waits for it to catch up
     // (`projectPolicies` is a snapshot that does not).
     await j.status();

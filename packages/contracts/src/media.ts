@@ -52,13 +52,13 @@ export const MediaLookPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
   originals: Schema.optional(Schema.Boolean),
 });
-/** The generated `LookResult` (`wait`), or `{job}` (the job's view: `wait: false`). */
+/** The generated `LookResult` (`wait`) with its `frames` as `stills` (#571), or `{job}` (the job's id: `wait: false`, #571 item 4). */
 export const MediaLookSuccess = Schema.Unknown;
-/** The generated `MediaCapabilities` (v2): `{codecs, audio, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
+/** The generated `MediaCapabilities` (v2), its `audio` rows as `audioCodecs` (#571): `{codecs, audioCodecs, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
 export const MediaCapabilitiesSuccess = Schema.Unknown;
 /**
  * 6B-1 Task 13: the media cache (spec §7.2). `media.cache.status` (`server.read`) answers the
- * generated `CacheStatus` (`{bytes, entries, capBytes, pinned, byRecipe}`); `media.cache.gc`
+ * generated `CacheStatus` (`{bytes, entriesTotal, capBytes, pinnedTotal, byRecipe}`); `media.cache.gc`
  * (`settings.admin`, the owner's) evicts unpinned entries, least recently used first, down to
  * the cap (`media.cacheMaxGiB` in `settings.json`, default `min(50 GiB, 15 % of the volume)`)
  * or to `toGiB` when lower, and answers the generated `CacheGcResult` (`{evicted, freedBytes,
@@ -177,7 +177,7 @@ export const FontCatalogSchema = Schema.Unknown;
 export type FontCatalogPayload = FontCatalog;
 /**
  * fin-fonts' `FontsStatus`: every font file's state in this server (`cached | missing |
- * queued | fetching {bytes, total} | failed {reason, retryAtMs}`), `autoFetch` and
+ * queued | fetching {bytes, total} | failed {reason, retryAt}`), `autoFetch` and
  * `damaged`. A project's own font summary is in `project.status` (`fonts {missing, fetching,
  * failed}`, warnings `FONT_MISSING`, `FONT_FETCH_FAILED`, `FONTS_DAMAGED`).
  */
@@ -363,5 +363,6 @@ export const MediaFolderMapPayload = Schema.Struct({
   challenge: ChallengeField,
 });
 export type MediaFolderMapRequest = typeof MediaFolderMapPayload.Type;
-export const MediaFolderMapSuccess = Schema.Struct({ folder: Schema.Struct({ id: Schema.String, root: Schema.String }) });
+/** The mapped folder; its path is `rootPath` on the wire (#571: `root` is an asset location's root object). */
+export const MediaFolderMapSuccess = Schema.Struct({ folder: Schema.Struct({ id: Schema.String, root: Schema.String }).pipe(Schema.encodeKeys({ root: "rootPath" })) });
 export type MediaFolderMapResult = typeof MediaFolderMapSuccess.Type;

@@ -77,8 +77,8 @@ describe("project trust", () => {
     expect(listed.rules.find((r) => r.id === "p1")).toMatchObject({ layer: "project", applies: false });
     // Trusted by a person with the typed code: the deny applies.
     expect(code(await owner.call("agent.project.trust", { projectId, expectedHash: listed.rulesHash }))).toBe("CONFIRMATION_REQUIRED");
-    const trusted = ok<{ rulesHash: string; rules: number }>(await trust(owner, projectId));
-    expect(trusted).toMatchObject({ rules: 1, rulesHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) });
+    const trusted = ok<{ rulesHash: string; rulesTotal: number }>(await trust(owner, projectId));
+    expect(trusted).toMatchObject({ rulesTotal: 1, rulesHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) });
     expect(await projectRulesOf(local, session.id)).toBe("trusted");
     const e = await checkpoint(a, projectId, root);
     expect(e.ok ? undefined : [e.error.code, (e.error.details as { rule: string; layer: string }).rule, (e.error.details as { layer: string }).layer]).toEqual(["RULE_DENIED", "p1", "project"]);
@@ -149,7 +149,7 @@ describe("project trust", () => {
     const of = (kind: string) => entries.find((x) => x.kind === kind)?.details;
     expect(of("agent.rule.add")).toEqual({ rpc: "agent.rules.add", ruleId: rule.id, layer: "local", value: "deny", projectId, sessionId: session.id });
     expect(of("agent.rule.remove")).toEqual({ rpc: "agent.rules.remove", ruleId: rule.id, layer: "local", value: "deny", projectId, sessionId: session.id });
-    expect(of("agent.project.trust")).toEqual({ rpc: "agent.project.trust", projectId, rulesHash });
+    expect(of("agent.project.trust")).toEqual({ rpc: "agent.project.trust", projectId, rulesHash, rememberedHash: "none", adopted: 0 });
   });
 
   test("a session's own local rules go with the session", async () => {
@@ -324,7 +324,7 @@ describe("the console", () => {
 
 describe("agent migration 0004", () => {
   test("a server before 0004 refuses the database (it would enforce no rules)", () => {
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 17, minReaderVersion: 15 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 19, minReaderVersion: 15 });
   });
 
   test("rootSession and depth: rows before it are their own root at depth 0; new rows too", () => {

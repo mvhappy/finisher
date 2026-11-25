@@ -118,7 +118,9 @@ pub enum WaveFrom {
     Decode,
 }
 
-/// What `media.waveform` v1 answers for its item (the fingerprint).
+/// What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The
+/// stored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a
+/// media answer leaves the server (the answer's `levels` lists them).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaveResult {

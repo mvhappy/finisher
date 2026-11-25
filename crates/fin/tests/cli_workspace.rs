@@ -1,6 +1,6 @@
 //! `fin workspace ls|gc` (plan 7G Task 11, Decisions 12 and 13) against a real `finisherd`
 //! (`support::agent_host`): a session lists its own folder and `shared/` by default and the
-//! project's with `--all`; `gc` lists first, the role's `default.workspace-gc` rule asks a
+//! project's with `--all`; `gc` lists first, the server's built-in `builtin.workspace-gc` asks a
 //! person (exit 8, the fix naming `fin workspace gc --list <hash>`), and once approved that list
 //! is deleted, a file added since kept; `--dry-run` only lists; a `plan` session's gc is
 //! `MODE_FORBIDS`; neither command takes `--idem-key`. The server's rules, races and history are
@@ -94,7 +94,7 @@ fn gc_asks_then_deletes_exact_list() {
     assert_eq!(dry["dryRun"], true, "{dry}");
     assert_eq!(dry["list"]["count"], 2, "{dry}");
     assert!(dir.join(format!("workspace/{}/a.png", gone.id)).exists());
-    // The role's rule asks: exit 8, the card's id and the list to delete once approved.
+    // The built-in gc ask (#731) asks: exit 8, the card's id and the list to delete once approved.
     let asked = host.agent(&s, &ws, &["workspace", "gc"]);
     assert_error(&asked, 8, "APPROVAL_PENDING");
     let hash = dry["list"]["hash"].as_str().unwrap();
@@ -108,7 +108,7 @@ fn gc_asks_then_deletes_exact_list() {
     host.answer(card, "allow");
     let done = ok(host.agent(&s, &ws, &["workspace", "gc", "--list", hash]));
     assert_eq!(
-        paths(&done, "deleted"),
+        paths(&done, "deletedFiles"),
         [
             format!("workspace/{}/a.png", gone.id),
             format!("workspace/{}/b.png", gone.id)
@@ -180,7 +180,7 @@ fn gc_repeat_after_older_matches_the_card() {
         .unwrap();
     host.answer(card, "allow");
     let done = ok(host.agent(&s, &ws, &["workspace", "gc", "--list", hash]));
-    assert_eq!(paths(&done, "deleted").len(), 2, "{done}");
+    assert_eq!(paths(&done, "deletedFiles").len(), 2, "{done}");
     assert!(!dir.join(format!("workspace/{}/a.png", gone.id)).exists());
 }
 
@@ -205,7 +205,7 @@ fn gc_by_a_person_lists_first() {
     );
     assert!(dir.join(format!("workspace/{}/a.png", gone.id)).exists());
     let done = ok(host.fin(&dir, &["workspace", "gc", "--list", hash]));
-    assert_eq!(paths(&done, "deleted").len(), 2, "{done}");
+    assert_eq!(paths(&done, "deletedFiles").len(), 2, "{done}");
     for bad in ["7", "90s", "1:30"] {
         assert_error(
             &host.fin(&dir, &["workspace", "gc", "--older", bad]),
@@ -213,4 +213,37 @@ fn gc_by_a_person_lists_first() {
             "USAGE",
         );
     }
+}
+
+/// #731 review: a deleted session's folder left empty lists no file, yet `fin workspace gc`
+/// offers it (`foldersTotal`) and `--list` removes it.
+#[test]
+fn gc_removes_an_emptied_deleted_session_folder() {
+    let Some(host) = AgentHost::start("gc_removes_an_emptied_deleted_session_folder") else {
+        return;
+    };
+    let (dir, project) = host.project();
+    let gone = ended(&host, &dir, &project);
+    let folder = dir.join(format!("workspace/{}", gone.id));
+    for f in ["a.png", "b.png"] {
+        std::fs::remove_file(folder.join(f)).unwrap();
+    }
+    std::fs::create_dir(folder.join("sub")).unwrap();
+    host.delete(&gone);
+    let listed = ok(host.fin(&dir, &["workspace", "gc"]));
+    assert_eq!(listed["list"]["count"], 0, "{listed}");
+    // The dry run names the session's folder; the deletion removes it and its emptied `sub/`.
+    assert_eq!(listed["foldersTotal"], 1, "{listed}");
+    let hash = listed["list"]["hash"].as_str().unwrap();
+    assert!(
+        listed["fix"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("fin workspace gc --list {hash}")),
+        "{listed}"
+    );
+    assert!(folder.exists());
+    let done = ok(host.fin(&dir, &["workspace", "gc", "--list", hash]));
+    assert_eq!(done["foldersTotal"], 2, "{done}");
+    assert!(!folder.exists(), "{done}");
 }

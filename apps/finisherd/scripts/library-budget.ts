@@ -195,14 +195,14 @@ export async function measureLibraryBudget(opts: BudgetOptions = {}): Promise<Bu
     /** Submits a scan and waits until the service has noted its end; answers the milliseconds. */
     const scan = async (id: string, mode: "full" | "poll"): Promise<number> => {
       const t0 = performance.now();
-      const before = svc.view(svc.registry.get(id)!).lastScan?.at ?? 0;
+      const before = svc.view(svc.registry.get(id)!).lastScan?.endedAt ?? 0;
       const job = await svc.submitScan(id, { mode, trigger: "schedule" });
       if (job === undefined) throw new Error(`the ${mode} scan of ${id} was not submitted`);
       const [done] = await run(t.engine.wait([job.id], { timeoutMs: 600_000 }));
       if (done?.state !== "succeeded") throw new Error(`the ${mode} scan ended ${JSON.stringify(done)}`);
       for (;;) {
         const last = svc.view(svc.registry.get(id)!).lastScan;
-        if (last !== undefined && last.at > before && last.mode === mode) return ms(t0);
+        if (last !== undefined && last.endedAt > before && last.mode === mode) return ms(t0);
         await sleep(2);
       }
     };

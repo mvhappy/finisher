@@ -41,12 +41,41 @@ export async function cancelJob(e: Engine, id: string): Promise<JobView> {
     await e.end(id, "cancelled", { error: data(finError("JOB_CANCELLED", "the job was cancelled")), pausedFrom: null });
     return view();
   }
+  const grace = row.priority === "interactive" ? CANCEL_GRACE_INTERACTIVE_MS : CANCEL_GRACE_MS;
   const control = e.runs.get(id);
   if (control !== undefined) {
-    control.request("cancel", row.priority === "interactive" ? CANCEL_GRACE_INTERACTIVE_MS : CANCEL_GRACE_MS);
+    control.request("cancel", grace);
     await e.settled(id);
+  } else if (row.state === "running") {
+    // Shown `running` before its run control registered (dispatch publishes the state first):
+    // the cancel is asked of the run as it registers, as a queued job's is at once, and the
+    // answer waits for the run to end, never `JOB_ENDED` for a run that was not stopped.
+    // A run that ended meanwhile and left the job queued again (a retry) is cancelled as queued.
+    e.cancelAsked.set(id, grace);
+    try {
+      await registeredOrEnded(e, id);
+      if (e.runs.has(id)) await e.settled(id);
+    } finally {
+      e.cancelAsked.delete(id);
+    }
+    const now = e.d.store.row(id);
+    if (now !== undefined && (now.state === "queued" || now.state === "paused")) return cancelJob(e, id);
   }
   return view();
+}
+
+/** Resolves once `id` has a run control (`dispatch` wakes the waiters of an asked cancel) or ended. */
+function registeredOrEnded(e: Engine, id: string): Promise<void> {
+  return new Promise((resolve) => {
+    const on = (): void => {
+      const v = e.d.store.get(id);
+      if (v !== undefined && !finished(v) && v.state === "running" && !e.runs.has(id)) return;
+      e.unwait(id, on);
+      resolve();
+    };
+    e.addWaiter(id, on);
+    on();
+  });
 }
 
 /**

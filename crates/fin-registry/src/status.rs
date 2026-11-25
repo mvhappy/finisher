@@ -13,16 +13,16 @@ use crate::tuf::Clock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustedVersions {
-    pub root: u64,
+    pub root_version: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "u64")]
-    pub timestamp: Option<u64>,
+    pub timestamp_version: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "u64")]
-    pub snapshot: Option<u64>,
+    pub snapshot_version: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "u64")]
-    pub targets: Option<u64>,
+    pub targets_version: Option<u64>,
 }
 
 /// One added registry (spec §5.1: `registry.json` and the trusted set).
@@ -39,16 +39,17 @@ pub struct RegistryStatus {
     pub freshness: String,
     pub trusted: TrustedVersions,
     /// Plugins listed (with at least one version), yanked-only ones included.
-    pub plugins: u32,
+    pub plugins_total: u32,
     /// Advisories in scope of the trusted set.
-    pub advisories: u32,
+    pub advisories_total: u32,
     /// Whole days past the trusted metadata's earliest expiry, `None` while fresh.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "u16")]
     pub stale_days: Option<u16>,
     /// `maxStaleDays` from the signed root (default 7, at most 90).
     pub max_stale_days: u16,
-    /// Seconds since the epoch of the last successful refresh, `None` before the first.
+    /// Milliseconds since the epoch of the last successful refresh, `None` before the first
+    /// (`state.json` keeps seconds; converted here, the output conventions, #571).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "i64")]
     pub last_refresh_at: Option<i64>,
@@ -85,16 +86,20 @@ impl Registry {
             root_sha256: cfg.root_sha256.clone(),
             freshness: self.freshness_name().into(),
             trusted: TrustedVersions {
-                root,
-                timestamp,
-                snapshot,
-                targets,
+                root_version: root,
+                timestamp_version: timestamp,
+                snapshot_version: snapshot,
+                targets_version: targets,
             },
-            plugins: u32::try_from(search::packages(repo).len()).unwrap_or(u32::MAX),
-            advisories: u32::try_from(self.advisories().len()).unwrap_or(u32::MAX),
+            plugins_total: u32::try_from(search::packages(repo).len()).unwrap_or(u32::MAX),
+            advisories_total: u32::try_from(self.advisories().len()).unwrap_or(u32::MAX),
             stale_days: repo.stale_days(clock),
             max_stale_days: repo.max_stale_days(),
-            last_refresh_at: repo.last_refresh_at().ok().flatten(),
+            last_refresh_at: repo
+                .last_refresh_at()
+                .ok()
+                .flatten()
+                .map(|s| s.saturating_mul(1000)),
         }
     }
 }

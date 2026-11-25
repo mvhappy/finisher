@@ -148,11 +148,11 @@ fn search_marks_what_this_host_would_refuse() {
     }
     assert_eq!(
         json_of("@acme/absent")["incompatible"],
-        json!({ "range": "^1.0", "host": host, "missing": ["call:media.pcm"] })
+        json!({ "wanted": "^1.0", "host": host, "missing": ["call:media.pcm"] })
     );
     assert_eq!(
         json_of("@acme/future")["incompatible"],
-        json!({ "range": "^2.0", "host": host })
+        json!({ "wanted": "^2.0", "host": host })
     );
     // An older host, announcing less: `call:log` is missing there.
     let old = HostCaps {
@@ -166,7 +166,7 @@ fn search_marks_what_this_host_would_refuse() {
     let older = reg.search(&SearchQuery::default(), &old);
     assert_eq!(
         serde_json::to_value(by_id(&older, "@acme/present")).unwrap()["incompatible"],
-        json!({ "range": "^1.0", "host": "1.2.0", "missing": ["call:log"] })
+        json!({ "wanted": "^1.0", "host": "1.2.0", "missing": ["call:log"] })
     );
     // `latest`, `versions` and `--kind` are unchanged by the mark.
     let absent = by_id(&all, "@acme/absent");

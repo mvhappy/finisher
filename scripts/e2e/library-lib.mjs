@@ -76,7 +76,7 @@ export function showFails(sd, cwd, lib, path, code) {
 /** Runs a scan with `fin library scan` and waits for it with `fin wait`. */
 export function scanAndWait(sd, cwd, lib, args = ["--full"]) {
   const job = fin(sd, cwd, ["library", "scan", lib, ...args]).job;
-  const waited = fin(sd, cwd, ["wait", job.id, "--timeout", "120"]);
-  if (waited.jobs[0].state !== "succeeded") throw new Error(`scan ${job.id} ended ${JSON.stringify(waited.jobs[0])}`);
+  const waited = fin(sd, cwd, ["wait", job, "--timeout", "120"]);
+  if (waited.jobs[0].state !== "succeeded") throw new Error(`scan ${job} ended ${JSON.stringify(waited.jobs[0])}`);
   return job;
 }

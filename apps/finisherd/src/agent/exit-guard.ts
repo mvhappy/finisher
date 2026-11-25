@@ -10,17 +10,51 @@
 // Linux and macOS; Windows: `TerminateProcess`, status 1): only a native `_exit(code)` could keep
 // it (not built). A thread in an uninterruptible kernel wait (Linux `TASK_UNINTERRUPTIBLE`, a hard
 // NFS mount) can still delay the process's end until the kernel lets it go.
+// A graceful exit (finisherd's teardown, `run-serve.ts`) first quiesces (`quiesce`, #615): each
+// source that can close is closed (the path worker: nothing new starts, its live thread, loading
+// or running, is told to stop), then it waits up to `CLOSE_MS` for every source to report none.
+// A healthy thread stops in milliseconds, so a stop right after a start (the path worker's
+// prewarm still loading) exits with its code; one blocked in a syscall never stops, and the
+// guard ends the process by `SIGKILL` as before.
 import { writeSync } from "node:fs";
 
+/** How long a graceful exit waits for the running calls to stop (ms; `quiesce`). */
+export const CLOSE_MS = 2_000;
+
 const sources = new Set<() => number>();
+const closers = new Set<() => void>();
 let hooked = false;
 
-/** Registers `f`, asked at exit how many of its calls are running (module docs). */
-export function stuckSource(f: () => number): void {
+/**
+ * Registers `f`, asked at exit how many of its calls are running (module docs), and `close`, run
+ * by `quiesce`: no call starts after it, and the running ones are told to stop.
+ */
+export function stuckSource(f: () => number, close?: () => void): void {
   sources.add(f);
+  if (close !== undefined) closers.add(close);
   if (hooked) return;
   hooked = true;
   process.on("exit", onExit);
+}
+
+/**
+ * A graceful exit's last step (module docs): closes every source that can close, then waits until
+ * none reports a running call, for at most `ms`. True when none does. Never rejects.
+ */
+export async function quiesce(ms: number = CLOSE_MS): Promise<boolean> {
+  for (const close of closers) {
+    try {
+      close();
+    } catch {
+      // A source that fails to close is still counted, and waited for.
+    }
+  }
+  const end = performance.now() + ms;
+  while (stuckThreads() > 0) {
+    if (performance.now() >= end) return false;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return true;
 }
 
 /** The running calls every source reports now. */

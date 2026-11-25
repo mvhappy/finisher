@@ -59,10 +59,10 @@ async function writers() {
   const asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
   const get = (s: string) => server.core.store.get(s)!;
   const clientOf = (s: string) => server.agent(credentialPath(server.core.store.root, s));
-  const { session: a } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+  const { sessionInfo: a } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
   await until(() => get(a.id).status === "running" || get(a.id).status === "idle", "A started");
   const ca = await clientOf(a.id);
-  const { session: b } = ok<{ session: Session }>(await ca.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true }));
+  const { sessionInfo: b } = ok<{ sessionInfo: Session }>(await ca.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true }));
   const cb = await clientOf(b.id);
   return { local, projectId, asset, root: a.rootBranch!, a: { session: a, client: ca }, b: { session: b, client: cb } };
 }
@@ -70,7 +70,8 @@ async function writers() {
 const headOf = async (c: NdjsonClient, projectId: string, branch: string) => ok<{ rev: number }>(await c.call("snapshot.get", { projectId, branch })).rev;
 const seen = async (c: NdjsonClient, projectId: string, branch: string) => {
   const upTo = await headOf(c, projectId, branch);
-  return ok<BranchSeenResult>(await c.call("branch.seen", { projectId, branch, upTo }));
+  // On the wire `from` is `fromRev` and `more` `moreTotal` (#571).
+  return ok<Omit<BranchSeenResult, "from" | "more"> & { fromRev: number; moreTotal: number }>(await c.call("branch.seen", { projectId, branch, upTo }));
 };
 const trim = (clip: string, delta: string) => ({ op: "clip.trim", clip, edge: "end", delta });
 
@@ -87,7 +88,7 @@ describe("read cursors end to end", () => {
     expect(cursorOf(w.a.session)?.rev).toBe(base + 1);
     // A reads the branch (`fin` sends `branch.seen`, then acks once it has shown the answer).
     const read = await seen(w.a.client, projectId, root);
-    expect(read).toMatchObject({ kept: true, from: base + 1, others: [] });
+    expect(read).toMatchObject({ kept: true, fromRev: base + 1, others: [] });
     ok(await w.a.client.call("branch.seen.ack", { projectId, branch: root, receipt: read.receipt }));
     const readAt = read.through;
     expect(cursorOf(w.a.session)?.rev).toBe(readAt);
@@ -104,7 +105,7 @@ describe("read cursors end to end", () => {
     expect(cursorOf(w.a.session)?.rev).toBe(readAt);
     // A reads again: B's record is named, and only the ack moves A's cursor.
     const again = await seen(w.a.client, projectId, root);
-    expect(again.from).toBe(readAt);
+    expect(again.fromRev).toBe(readAt);
     expect(again.others).toEqual([expect.objectContaining({ rev: readAt + 1, author: sessionAuthor(w.b.session), ids: expect.arrayContaining([clip]) })]);
     expect(cursorOf(w.a.session)?.rev).toBe(readAt);
     ok(await w.a.client.call("branch.seen.ack", { projectId, branch: root, receipt: again.receipt }));

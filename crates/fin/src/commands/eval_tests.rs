@@ -83,7 +83,8 @@ fn the_default_timeline_is_sent_with_the_snapshot_rev() {
     let b = recording(Ok(json!({ "timeline": "tl1" })));
     let frame = EvalCmd::Frame(FrameArgs { at: "f30".into() });
     let out = run(&b, &globals(None), &frame).unwrap();
-    assert_eq!(out["timeline"], "tl1");
+    assert_eq!(out["plan"]["timeline"], "tl1");
+    assert!(out.get("timeline").is_none(), "{out}");
     let audio = EvalCmd::Audio(AudioArgs {
         range: "0..1s".into(),
     });
@@ -106,7 +107,7 @@ fn a_named_timeline_counts_frames_at_its_rate() {
     let b = recording(Ok(json!({ "timeline": "tl2" })));
     let frame = EvalCmd::Frame(FrameArgs { at: "f30".into() });
     let out = run(&b, &globals(Some("tl2")), &frame).unwrap();
-    assert_eq!(out["timeline"], "tl2");
+    assert_eq!(out["plan"]["timeline"], "tl2");
     let calls = b.calls.borrow();
     assert_eq!(
         calls[0].1,

@@ -103,7 +103,7 @@ async function claudeServer(script: Record<string, unknown>, opts: { rules?: { e
   return { local, owner, projectId, serverData };
 }
 
-const start = async (r: Running) => ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" })).session;
+const start = async (r: Running) => ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go" })).sessionInfo;
 
 async function until<T>(f: () => T | undefined, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;

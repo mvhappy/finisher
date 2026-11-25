@@ -58,6 +58,13 @@ describe("PortableCommand", () => {
       expect(is(c), c).toBe(false);
     }
   });
+  test("a `:` in a path segment is refused (Windows stream and drive spellings, #717); the tool name and RuleCommand keep it", () => {
+    for (const c of ["tool:Read(${project}/a:b)", "tool:Read(${project}/C:)", "tool:Read(${project}/x/C:/y)", "tool:Read(${project}/a.md:zone)", "tool:Read(${project}/:)", "tool:Read(${project}/x/:y)"]) {
+      expect(is(c), c).toBe(false);
+    }
+    expect(is("tool:mcp:x(${project}/a.md)")).toBe(true);
+    expect(Schema.is(RuleCommand)("tool:Read(/data/a:b)")).toBe(true);
+  });
   test("RuleCommand still refuses the token: finisher.rules.json and agent.rules.add are unchanged", () => {
     expect(Schema.is(RuleCommand)("tool:Read(${project}/a.md)")).toBe(false);
   });

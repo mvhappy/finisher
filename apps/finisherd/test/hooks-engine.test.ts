@@ -771,10 +771,11 @@ describe("server.status (Decision 21)", () => {
       const out = await Effect.runPromise(server.agents.hookWiring.engine.fire("PreCommand", { projectId: "p0", principal: agent }, {}));
       // No such project: its hooks fail (Decision 3) and fail open.
       expect(out.blocked).toBeUndefined();
-      const status = ok<{ hooks: { events: Record<string, unknown>; dropped: number; unreadable: string[] } }>(await (await server.local()).call("server.status", {}));
-      expect(status.hooks.events.PreCommand).toEqual({ runs: 0, blocks: 0, timeouts: 0, failures: 1 });
-      expect(status.hooks.dropped).toBe(0);
-      expect(status.hooks.unreadable).toEqual([]);
+      // The wire's names (#571): `hookStats`, per event `byEvent`, counts `<name>Total`.
+      const status = ok<{ hookStats: { byEvent: Record<string, unknown>; droppedTotal: number; unreadable: string[] } }>(await (await server.local()).call("server.status", {}));
+      expect(status.hookStats.byEvent.PreCommand).toEqual({ runsTotal: 0, blocksTotal: 0, timeoutsTotal: 0, failuresTotal: 1 });
+      expect(status.hookStats.droppedTotal).toBe(0);
+      expect(status.hookStats.unreadable).toEqual([]);
       expect(readFileSync(join(serverData, "settings.json"), "utf8")).toContain("guard");
     } finally {
       await server.stop();

@@ -814,7 +814,7 @@ describe("on a running server", () => {
     // `local` reaches every project (`"*"`), the stranger's entry included.
     expect(ok<{ url: string }>(await c.call("media.url", { key: stranger, file: "proxy.mp4" })).url).toMatch(/^\/media\/cap\//);
     // The cache's pin of an entry served leaves nothing behind.
-    expect(ok<{ pinned: number }>(await c.call("media.cache.status", {})).pinned).toBe(0);
+    expect(ok<{ pinnedTotal: number }>(await c.call("media.cache.status", {})).pinnedTotal).toBe(0);
     await c.close();
   });
 

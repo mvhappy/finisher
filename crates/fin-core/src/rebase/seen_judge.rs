@@ -7,12 +7,13 @@
 //! - another entity difference, or an entity it writes that the record's diff names (changed
 //!   even where its value came back) → `SAME_EDGE`/`SAME_PARAM` when the rebase's rules
 //!   (`entity_conflict_in`, `overwrite_conflict`) name one (they label, never pass), else
-//!   `CHANGED_SINCE_SEEN`;
-//! - a position → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on the position's
-//!   track; `since.changes`: its item changes there, and its transition changes there when
-//!   the transition at the position's cut differs); the neighbours of an item
-//!   a trim, slide or merge writes → `CHANGED_SINCE_SEEN`; a list slot → `SAME_PARAM`, as the
-//!   engine's slot rule.
+//!   `CHANGED_SINCE_SEEN` (an item's value holds the transitions at its cuts: their changes
+//!   are named with it, #726);
+//! - a position → `MOVED_SINCE_SEEN` (`since.shifts`: the record's shifts on the tracks of
+//!   every position that differs; `since.changes`: its item changes there, and its transition
+//!   changes on a track where the transition at a position's cut differs); the neighbours of
+//!   an item a trim, slide or merge writes → `CHANGED_SINCE_SEEN`; a list slot →
+//!   `SAME_PARAM`, as the engine's slot rule.
 //!
 //! Before the base, `(w, baseRev]`, everything is compared; after it, `(baseRev, head]`, the
 //! entities and the neighbours of what a trim, slide or merge writes, not the positions, list
@@ -305,18 +306,23 @@ impl<'a> Judge<'a> {
             shifts,
         };
         let mut out = Vec::new();
-        // A position first: within one record, what moved names it best.
-        let moved = plan
+        // A position first: within one record, what moved names it best; what met each that
+        // differs is named.
+        let moved: Vec<(&str, bool)> = plan
             .positions
             .iter()
             .zip(b.positions.iter().zip(&a.positions))
             .zip(exempt)
-            .find(|((_, (x, y)), old)| old.is_none() && x != y);
-        if let Some((((t, _), (x, y)), _)) = moved {
-            let (changes, shifts) = geometry(c, t, x.cut != y.cut);
+            .filter(|((_, (x, y)), old)| old.is_none() && x != y)
+            .map(|(((t, _), (x, y)), _)| (t.as_str(), x.cut != y.cut))
+            .collect();
+        if !moved.is_empty() {
+            let (changes, shifts) = geometry(c, &moved);
             out.push(hit(reasons::MOVED_SINCE_SEEN, changes, shifts));
         }
         let (mut removed, mut changed, mut whole) = (Vec::new(), Vec::new(), false);
+        // The transitions at a changed item's cuts, which its value holds.
+        let mut cuts: Vec<String> = Vec::new();
         // The containers of what changed: a change of theirs may be what moved it.
         let mut chain: Vec<String> = Vec::new();
         for (((id, role), eb), ea) in plan.entities.iter().zip(&b.entities).zip(&a.entities) {
@@ -331,11 +337,11 @@ impl<'a> Judge<'a> {
             match (role, eb.is_some(), ea.is_some()) {
                 // A followed entity's removal is no conflict; one made or changed since is.
                 (Role::Follows, true, false) => {}
-                (Role::Follows, _, _) => changed.push(id.clone()),
                 (_, true, false) => removed.push(id.clone()),
                 (r, _, _) => {
                     whole |= *r == Role::Whole;
                     changed.push(id.clone());
+                    cuts.extend([eb, ea].into_iter().flatten().flat_map(|e| e.cuts.clone()));
                 }
             }
             for x in [eb, ea].into_iter().flatten().flat_map(|e| &e.chain) {
@@ -357,7 +363,8 @@ impl<'a> Judge<'a> {
             ));
         }
         if !changed.is_empty() {
-            let (reason, changes) = label(c, (fp, created), theirs, (&changed, &chain), whole);
+            let names = [changed, cuts].concat();
+            let (reason, changes) = label(c, (fp, created), theirs, (&names, &chain), whole);
             // A ripple moves an item with a shift only.
             let shifts = c
                 .diff
@@ -382,7 +389,8 @@ impl<'a> Judge<'a> {
                 .find_map(|(e, (id, _))| {
                     (id == item).then(|| e.as_ref()?.chain.first().cloned())?
                 });
-            let (changes, shifts) = track.map(|t| geometry(c, &t, false)).unwrap_or_default();
+            let geo = |t: String| geometry(c, &[(&t, false)]);
+            let (changes, shifts) = track.map(geo).unwrap_or_default();
             out.push(hit(reasons::CHANGED_SINCE_SEEN, changes, shifts));
         }
         if let (Some(list), true) = (&plan.slot, b.slot != a.slot) {

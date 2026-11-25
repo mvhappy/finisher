@@ -134,7 +134,7 @@ export function scopeOf(item: { readonly author?: string | undefined }, plan: Re
   const strict =
     author !== undefined &&
     (plan.truncated ||
-      plan.entries.some((e) => e.branch === plan.source.branch && ownerOf(e) !== author && SESSION_AUTHOR.test(ownerOf(e))) ||
+      plan.entries.some((e) => e.branch === plan.sourceHead.branch && ownerOf(e) !== author && SESSION_AUTHOR.test(ownerOf(e))) ||
       recorded.some((id) => id !== own));
   const covers = strict ? (e: ReviewEntry) => ownerOf(e) === author : () => true;
   const all = new Map<string, boolean>();
@@ -155,15 +155,15 @@ export interface PlanTarget {
 }
 
 const sameHeads = (a: ReviewPlan, b: ReviewPlan) =>
-  a.source.seq === b.source.seq && (a.source.hash ?? null) === (b.source.hash ?? null) && a.target.seq === b.target.seq && (a.target.hash ?? null) === (b.target.hash ?? null);
+  a.sourceHead.seq === b.sourceHead.seq && (a.sourceHead.hash ?? null) === (b.sourceHead.hash ?? null) && a.targetHead.seq === b.targetHead.seq && (a.targetHead.hash ?? null) === (b.targetHead.hash ?? null);
 
 /** The snapshot a plan was made at. */
 export function snapshotOf(plan: ReviewPlan, plannedAt: number): Snapshot {
   return {
-    sourceSeq: plan.source.seq,
-    ...(plan.source.hash == null ? {} : { sourceHash: plan.source.hash }),
-    targetSeq: plan.target.seq,
-    ...(plan.target.hash == null ? {} : { targetHash: plan.target.hash }),
+    sourceSeq: plan.sourceHead.seq,
+    ...(plan.sourceHead.hash == null ? {} : { sourceHash: plan.sourceHead.hash }),
+    targetSeq: plan.targetHead.seq,
+    ...(plan.targetHead.hash == null ? {} : { targetHash: plan.targetHead.hash }),
     plannedAt,
   };
 }
@@ -209,7 +209,7 @@ export const whenRewound =
 
 /** The plan without the source branch's records above `sourceSeq` (the merge's `sourceUpTo`). */
 export function restrict(plan: ReviewPlan, sourceSeq: number): ReviewPlan {
-  const source = plan.source.branch;
+  const source = plan.sourceHead.branch;
   return { ...plan, entries: plan.entries.filter((e) => e.branch !== source || e.seq <= sourceSeq) };
 }
 
@@ -287,7 +287,7 @@ export class Planner {
 
   /** `item`'s scope in `plan`, with the root's recorded writers: the one every reader uses. */
   scope(item: { readonly projectId: string; readonly author?: string | undefined }, plan: ReviewPlan): Scope {
-    return scopeOf(item, plan, item.author === undefined ? [] : this.recorded(item.projectId, plan.source.branch));
+    return scopeOf(item, plan, item.author === undefined ? [] : this.recorded(item.projectId, plan.sourceHead.branch));
   }
 
   /**

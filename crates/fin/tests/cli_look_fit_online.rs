@@ -45,7 +45,7 @@ fn a_default_look_on_a_4k_timeline_fits_both_caps_keeping_the_aspect() {
     let Some(doc) = rendered(fin(sd, &dir, &["look", "--at", "0"])) else {
         return;
     };
-    let frame = &doc["frames"][0];
+    let frame = &doc["stills"][0];
     assert_eq!(
         (&frame["width"], &frame["height"]),
         (&1500.into(), &844.into()),
@@ -60,7 +60,7 @@ fn a_default_look_on_a_4k_timeline_fits_both_caps_keeping_the_aspect() {
 
     // `--no-wait` submits the same fitted size: the job's frames are 1500x844 too.
     let job = ok(fin(sd, &dir, &["look", "--at", "0", "--no-wait"]));
-    let id = job["job"]["id"].as_str().expect("a job id").to_string();
+    let id = job["job"].as_str().expect("a job id").to_string();
     let waited = ok(fin(sd, &dir, &["wait", &id]));
     let frame = &waited["jobs"][0]["result"]["frames"][0];
     assert_eq!(
@@ -70,7 +70,7 @@ fn a_default_look_on_a_4k_timeline_fits_both_caps_keeping_the_aspect() {
     );
 
     let doc = ok(fin(sd, &dir, &["look", "--at", "0", "--size", "64x36"]));
-    let frame = &doc["frames"][0];
+    let frame = &doc["stills"][0];
     assert_eq!(
         (&frame["width"], &frame["height"]),
         (&64.into(), &36.into()),

@@ -89,7 +89,7 @@ fn a_drop_keeps_a_default_selected_while_it_ran() {
         tag: "branch.set",
     };
     let doc = finish(&backend, &globals(), false).unwrap();
-    assert_eq!(doc["branch"]["state"], "archived", "{doc}");
+    assert_eq!(doc["branchInfo"]["state"], "archived", "{doc}");
     // The answer says where the default is, not where it would have gone.
     assert_eq!(doc["switchedTo"], "br2", "{doc}");
     assert_eq!(doc["defaultKept"], true, "{doc}");

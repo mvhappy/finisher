@@ -185,7 +185,7 @@ export async function run() {
     const moved = await new RemoteDevice(twin.info.wsPort, null, key2).call("/auth/token", {});
     assertEqual([moved.status, moved.body.error?.code], [403, "ENV_MOVED"], "a device at the copy");
     const reset = await consoleRpc(twin, "env.reset", {});
-    assertEqual(reset.envId !== envId && reset.devices === 1, true, `env reset (${JSON.stringify({ ...reset, envId: "…" })})`);
+    assertEqual(reset.envId !== envId && reset.devicesTotal === 1, true, `env reset (${JSON.stringify({ ...reset, envId: "…" })})`);
     ({ port, pin } = await remoteOf(server));
     assertEqual((await new RemoteDevice(port, pin, key2).token()).length > 20, true, "the original still serves its device");
 

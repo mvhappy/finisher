@@ -142,6 +142,7 @@ export const ERROR_CLASS = {
   IO_ERROR: "internal",
   JOBHOST_STATE: "validation",
   JOB_CANCELLED: "conflict",
+  JOB_ENDED: "conflict",
   JOB_FAILED: "conflict",
   JOB_INPUT_INVALID: "internal",
   JOB_INTERRUPTED: "conflict",
@@ -219,6 +220,8 @@ export const ERROR_CLASS = {
   PLUGIN_BUNDLED_MISMATCH: "denied",
   PLUGIN_COMMAND_ARGS: "validation",
   PLUGIN_COMMAND_FAILED: "conflict",
+  PLUGIN_COMMAND_RENAMED: "validation",
+  PLUGIN_COMMAND_REPOINTED: "validation",
   PLUGIN_CONTRIBUTION_UNSUPPORTED: "validation",
   PLUGIN_CRASHED: "conflict",
   PLUGIN_CRASH_LOOP: "unavailable",
@@ -283,6 +286,7 @@ export const ERROR_CLASS = {
   REV_UNAVAILABLE: "validation",
   ROLE_INVALID: "validation",
   ROLE_UNKNOWN: "validation",
+  ROLLBACK_INCOMPLETE: "unavailable",
   ROOT_EMPTY_SUSPECT: "unavailable",
   ROOT_TIMEOUT: "unavailable",
   ROOT_UNMOUNTED: "unavailable",
@@ -383,6 +387,15 @@ export const ERROR_CLASS = {
 /** Every code of the catalogue. */
 export type ErrorCode = keyof typeof ERROR_CLASS;
 
+/**
+ * `dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live
+ * alias turned retired without a higher major version (0.x: minor); `revived`: a retired
+ * alias runs again; `noAlias`: a command went with all its names while a new one came.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NameChangeReason".
+ */
+export type NameChangeReason = "dropped" | "retiredEarly" | "revived" | "noAlias";
 /**
  * Why `SANDBOX_NETWORK_UNFILTERED` was raised.
  *
@@ -787,6 +800,7 @@ export interface ErrorDetails {
   JOB_CANCELLED: {
     [k: string]: unknown;
   };
+  JOB_ENDED: JobEnded;
   JOB_FAILED: {
     [k: string]: unknown;
   };
@@ -1014,6 +1028,8 @@ export interface ErrorDetails {
   PLUGIN_COMMAND_FAILED: {
     [k: string]: unknown;
   };
+  PLUGIN_COMMAND_RENAMED: PluginCommandRenamed;
+  PLUGIN_COMMAND_REPOINTED: PluginCommandRepointed;
   PLUGIN_CONTRIBUTION_UNSUPPORTED: {
     [k: string]: unknown;
   };
@@ -1202,6 +1218,7 @@ export interface ErrorDetails {
   ROLE_UNKNOWN: {
     [k: string]: unknown;
   };
+  ROLLBACK_INCOMPLETE: RollbackIncomplete;
   ROOT_EMPTY_SUSPECT: {
     [k: string]: unknown;
   };
@@ -1515,7 +1532,9 @@ export interface AssetRootUnmapped {
 }
 /**
  * `COMMAND_RETIRED` (arch D54, #325): a retired command alias, on the command line, in a
- * `batch` line or in an `apply` edit (there inside `APPLY_INVALID`).
+ * `batch` line or in an `apply` edit (there inside `APPLY_INVALID`), or a retired alias of a
+ * plugin command in `plugin.command.run` (#727; `command` and `use` its full
+ * `plugin:<id>/<command>` names).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "CommandRetired".
@@ -1557,6 +1576,17 @@ export interface FontMissing {
   sha256: string;
 }
 /**
+ * `JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended
+ * (or `running` past its last cancellable phase, the hooks).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "JobEnded".
+ */
+export interface JobEnded {
+  job: string;
+  state: string;
+}
+/**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -1591,6 +1621,85 @@ export interface PendingFull {
    * since the frame of a held queue.
    */
   what: "transactions" | "bytes" | "records";
+}
+/**
+ * `PLUGIN_COMMAND_RENAMED` (#727, owner decision (a) on #550): a version breaks the alias
+ * window against the version before it, refused by the publish gate and by an update's plan.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginCommandRenamed".
+ */
+export interface PluginCommandRenamed {
+  changes: NameChange[];
+  /**
+   * The version it was compared with.
+   */
+  from: string;
+  /**
+   * The plugin's id.
+   */
+  id: string;
+  /**
+   * The version refused.
+   */
+  version: string;
+}
+/**
+ * One change the window refuses.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NameChange".
+ */
+export interface NameChange {
+  /**
+   * The command of the version that names it (for `noAlias`, the new command).
+   */
+  command: string;
+  /**
+   * The spelling (for `noAlias`, the removed command's name).
+   */
+  name: string;
+  reason: NameChangeReason;
+}
+/**
+ * `PLUGIN_COMMAND_REPOINTED` (#727, owner decision (b) on #550): a version offers a command
+ * spelling that names another command of the plugin (a name set split or joined), refused by
+ * the registry's publish gate against every published version and by the host's install plan
+ * and commit against its record of names. Sets never merge.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginCommandRepointed".
+ */
+export interface PluginCommandRepointed {
+  /**
+   * The plugin's id.
+   */
+  id: string;
+  names: RepointedName[];
+  /**
+   * The version refused; absent when the host's commit refuses it.
+   */
+  version?: string | null;
+}
+/**
+ * One spelling offered for another command's set.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RepointedName".
+ */
+export interface RepointedName {
+  /**
+   * The command the version offers it for.
+   */
+  command: string;
+  /**
+   * The spelling, bare (`tidy`).
+   */
+  name: string;
+  /**
+   * The command its set names.
+   */
+  was: string;
 }
 /**
  * `PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host
@@ -1631,6 +1740,23 @@ export interface RevGap {
    * The session's rev.
    */
   have: number;
+}
+/**
+ * `ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but
+ * what follows them failed after a retry; a warning in the rollback's answer.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "RollbackIncomplete".
+ */
+export interface RollbackIncomplete {
+  /**
+   * Each write that failed, with its error.
+   */
+  failed: string[];
+  /**
+   * The session rolled back.
+   */
+  session: string;
 }
 /**
  * `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
@@ -1699,10 +1825,23 @@ export const FontMissingSchema = Schema.Struct({
   sha256: Schema.String,
 });
 export const fontMissingMatches: Same<typeof FontMissingSchema.Type, FontMissing> = true;
+export const JobEndedSchema = Schema.Struct({
+  job: Schema.String,
+  state: Schema.String,
+});
+export const jobEndedMatches: Same<typeof JobEndedSchema.Type, JobEnded> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
+export const NameChangeReasonSchema = Schema.Literals(["dropped", "retiredEarly", "revived", "noAlias"]);
+export const nameChangeReasonMatches: Same<typeof NameChangeReasonSchema.Type, NameChangeReason> = true;
+export const NameChangeSchema = Schema.Struct({
+  command: Schema.String,
+  name: Schema.String,
+  reason: NameChangeReasonSchema,
+});
+export const nameChangeMatches: Same<typeof NameChangeSchema.Type, NameChange> = true;
 export const NetworkUnfilteredReasonSchema = Schema.Literals(["filterMissing", "statusUnreadable"]);
 export const networkUnfilteredReasonMatches: Same<typeof NetworkUnfilteredReasonSchema.Type, NetworkUnfilteredReason> = true;
 export const PendingFullWhatSchema = Schema.Literals(["transactions", "bytes", "records"]);
@@ -1713,6 +1852,25 @@ export const PendingFullSchema = Schema.Struct({
   what: PendingFullWhatSchema,
 });
 export const pendingFullMatches: Same<typeof PendingFullSchema.Type, PendingFull> = true;
+export const PluginCommandRenamedSchema = Schema.Struct({
+  changes: Schema.mutable(Schema.Array(NameChangeSchema)),
+  from: Schema.String,
+  id: Schema.String,
+  version: Schema.String,
+});
+export const pluginCommandRenamedMatches: Same<typeof PluginCommandRenamedSchema.Type, PluginCommandRenamed> = true;
+export const RepointedNameSchema = Schema.Struct({
+  command: Schema.String,
+  name: Schema.String,
+  was: Schema.String,
+});
+export const repointedNameMatches: Same<typeof RepointedNameSchema.Type, RepointedName> = true;
+export const PluginCommandRepointedSchema = Schema.Struct({
+  id: Schema.String,
+  names: Schema.mutable(Schema.Array(RepointedNameSchema)),
+  version: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const pluginCommandRepointedMatches: Same<typeof PluginCommandRepointedSchema.Type, PluginCommandRepointed> = true;
 export const PluginHostTooOldSchema = Schema.Struct({
   id: Schema.String,
   keys: Schema.mutable(Schema.Array(Schema.String)),
@@ -1724,6 +1882,11 @@ export const RevGapSchema = Schema.Struct({
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const revGapMatches: Same<typeof RevGapSchema.Type, RevGap> = true;
+export const RollbackIncompleteSchema = Schema.Struct({
+  failed: Schema.mutable(Schema.Array(Schema.String)),
+  session: Schema.String,
+});
+export const rollbackIncompleteMatches: Same<typeof RollbackIncompleteSchema.Type, RollbackIncomplete> = true;
 export const SandboxEnvSchema = Schema.Struct({
   name: Schema.String,
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1743,10 +1906,14 @@ export const ERROR_DETAILS_SCHEMA = {
   ASSET_ROOT_UNMAPPED: AssetRootUnmappedSchema,
   COMMAND_RETIRED: CommandRetiredSchema,
   FONT_MISSING: FontMissingSchema,
+  JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   PENDING_FULL: PendingFullSchema,
+  PLUGIN_COMMAND_RENAMED: PluginCommandRenamedSchema,
+  PLUGIN_COMMAND_REPOINTED: PluginCommandRepointedSchema,
   PLUGIN_HOST_TOO_OLD: PluginHostTooOldSchema,
   REV_GAP: RevGapSchema,
+  ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
   SANDBOX_ENV: SandboxEnvSchema,
   SANDBOX_NETWORK_UNFILTERED: SandboxNetworkUnfilteredSchema,
 } as const;

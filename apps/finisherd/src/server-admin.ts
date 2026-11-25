@@ -48,17 +48,18 @@ export interface AdminDeps {
 
 /**
  * The standing warning while job workers run unconfined (5C-2 Decision 9, spec §6.2; plan 7C
- * Decision 23): the `worker` profile's status, with the job host's spawner (`sandbox`). A host
+ * Decision 23): the `worker` profile's status, with the job host's spawner (`details.sandbox`,
+ * the one warning shape, #571). A host
  * whose spawner does not apply the profile (`caps.profiles.worker`, plan 7C Task 7) warns even
  * where the profile could be enforced.
  */
 export function sandboxWarning(caps: JobHostCaps, status: SandboxStatus = currentSandboxStatus()): Record<string, unknown> | undefined {
   const w = profileWarning("worker", status.os, status.worker);
   if (w === undefined && caps.profiles.worker === "enforced") return undefined;
-  if (w !== undefined) return { ...w, sandbox: caps.sandbox };
+  if (w !== undefined) return { ...w, details: { ...w.details, sandbox: caps.sandbox } };
   // The profile could be enforced, but the job host's spawner does not apply it.
   const base = profileWarning("worker", status.os, { kind: "disabled", reason: "profileNotReady" });
-  return { ...base, details: { ...base?.details, reason: "spawnerUnconfined" }, sandbox: caps.sandbox };
+  return { ...base, details: { ...base?.details, reason: "spawnerUnconfined", sandbox: caps.sandbox } };
 }
 
 /**
@@ -82,6 +83,9 @@ export interface AuditPurgeRequest {
   readonly all?: boolean | undefined;
   readonly before?: number | undefined;
 }
+
+/** A standing warning of `server.status`. */
+type StatusWarning = { readonly code: string; readonly message: string; readonly details?: Record<string, unknown>; readonly fix?: string };
 
 /** `server.status`: no secret, no key, no ticket; counts, endpoints and the job host's caps only. */
 export function serverStatus(deps: AdminDeps) {
@@ -128,7 +132,9 @@ export function serverStatus(deps: AdminDeps) {
         ...(deps.control.environment?.().state === "moved"
           ? [{ code: "ENV_MOVED", message: "this server data was copied or moved: paired devices wait until its owner adopts or resets it" }]
           : []),
-      ],
+        // Each is the one warning shape (#571), `{code, message, details?, fix?}`: the answer's
+        // encoding refuses one that is not.
+      ] as unknown as StatusWarning[],
     };
   });
 }
@@ -168,7 +174,7 @@ export function auditPurge(
   req: AuditPurgeRequest,
   by: { readonly kind: string; readonly id: string },
   transport: Transport,
-): Effect.Effect<{ removed: number }, FinError> {
+): Effect.Effect<{ removedTotal: number }, FinError> {
   return Effect.suspend(() => {
     const all = req.all === true;
     const before = req.before;
@@ -184,7 +190,7 @@ export function auditPurge(
       );
     }
     return Effect.try({
-      try: () => ({ removed: deps.audit.ownerPurge(all ? { all: true } : { before: Math.floor(before!) }, by, transport) }),
+      try: () => ({ removedTotal: deps.audit.ownerPurge(all ? { all: true } : { before: Math.floor(before!) }, by, transport) }),
       catch: toFinError,
     });
   });

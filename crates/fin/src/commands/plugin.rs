@@ -190,9 +190,11 @@ fn ls(backend: &dyn Backend) -> Result<Value, CoreError> {
             let days = p.get("registryStaleDays")?.as_u64()?;
             Some(json!({
                 "code": "REGISTRY_STALE",
-                "plugin": p["id"],
-                "registry": p["registryId"],
-                "days": days,
+                "message": format!(
+                    "plugin {}'s registry metadata is {days} days past its expiry",
+                    p["id"].as_str().unwrap_or("?")
+                ),
+                "details": { "plugin": p["id"], "registry": p["registryId"], "days": days },
                 "fix": "ask the owner to refresh the registry or fix its publisher's metadata",
             }))
         })

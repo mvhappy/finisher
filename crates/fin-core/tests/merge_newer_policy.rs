@@ -90,20 +90,13 @@ fn copying_a_newer_record_this_policy_refuses_is_newer_format() {
 }
 
 /// A copy whose ops name a position or an index reads its source frame first (`rebase::anchors`
-/// for an insert, `rebase::places` for an `effect.add` with `at`), re-running the record there
-/// as the copy would: a refusal raised in that read maps the same way.
+/// for an insert, `rebase::places` for an `effect.add` with `at`). That read raises no policy
+/// (#706): the head re-run refuses for want of a spec, and that refusal maps the same way.
 #[test]
-fn a_refusal_in_the_source_frame_read_maps_the_same_way() {
+fn a_frame_reading_newer_record_maps_at_the_head() {
     let newer = fin_core::SCHEMA_VERSION + 1;
     let generator = generator_insert("$g", "t1", secs(4), secs(4), InsertMode::Ripple);
-    let indexed = {
-        let mut op = pack_effect();
-        if let Op::EffectAdd(a) = &mut op {
-            a.at = Some(0);
-        }
-        op
-    };
-    for op in [generator, indexed] {
+    for op in [generator, indexed_pack_effect()] {
         let genesis = with_clips(&[4]);
         let mut log = log_with(&genesis, op.clone(), newer);
         newer_additive(&log.merge("br", "main", "bob", "m1", false).unwrap_err());
@@ -294,11 +287,11 @@ fn a_newer_record_on_a_locked_track_is_a_lock_conflict() {
     }
 }
 
-/// The control: the same records, and generator inserts, on an unlocked track still wait for
-/// an update.
+/// The control: the same records, and the frame-reading ones, on an unlocked track still wait
+/// for an update.
 #[test]
 fn the_same_newer_records_unlocked_stay_newer_format() {
-    for (genesis, op, _) in not_yet_edits().into_iter().chain(generator_inserts()) {
+    for (genesis, op, _) in not_yet_edits().into_iter().chain(frame_reading_not_yet()) {
         let mut log = log_with(&genesis, op, fin_core::SCHEMA_VERSION + 1);
         newer_additive(&log.merge("br", "main", "bob", "m1", false).unwrap_err());
         newer_additive(&log.merge("br", "main", "bob", "m2", true).unwrap_err());
@@ -327,19 +320,138 @@ fn a_generator_insert_on_a_locked_track_is_locked_before_not_yet() {
     }
 }
 
-/// Residual of #706: a copy of a newer generator insert reads its source frame first
-/// (`history::source_frame`, for the insert's anchors), re-running the record there as a
-/// client's; the track is unlocked there, so its `notYet` is `NEWER_FORMAT` before the head,
-/// where the lock would be judged first. Flip to the lock conflict once that read defers a
-/// `notYet` to the head re-run.
+fn indexed_pack_effect() -> Op {
+    let mut op = pack_effect();
+    if let Op::EffectAdd(a) = &mut op {
+        a.at = Some(0);
+    }
+    op
+}
+
+/// Newer records whose copy reads a source frame (`history::source_frame`: an insert's anchors,
+/// an indexed `effect.add`'s place) and that this policy refuses for want of a spec: generator
+/// inserts on a video and an audio track, and a pack effect added at an index.
+fn frame_reading_not_yet() -> Vec<(Project, Op, &'static str)> {
+    let mut v = generator_inserts();
+    v.push((with_clips(&[4]), indexed_pack_effect(), "t1"));
+    v
+}
+
+/// Client policy is judged only at the target head (#706): the source-frame read never raises
+/// a `notYet`, so a newer record reading one, on a track the target locked, is the
+/// `TRACK_LOCKED` conflict the head re-run raises first, and a merge skipping conflicts skips it.
 #[test]
-fn a_newer_generator_insert_on_a_locked_track_still_reads_newer_format() {
-    for (genesis, op, track) in generator_inserts() {
+fn a_newer_frame_reading_record_on_a_locked_track_is_a_lock_conflict() {
+    for (genesis, op, track) in frame_reading_not_yet() {
         let mut log = log_with(&genesis, op, fin_core::SCHEMA_VERSION + 1);
         log.commit("main", "tx-l", "ann", vec![lock(track)]);
         let head = log.state("main");
-        newer_additive(&log.merge("br", "main", "bob", "m1", true).unwrap_err());
-        newer_additive(&log.pick("tx-e", "main", "bob", "p1").unwrap_err());
+        for e in [
+            log.merge("br", "main", "bob", "m1", false).unwrap_err(),
+            log.pick("tx-e", "main", "bob", "p1").unwrap_err(),
+        ] {
+            assert_eq!(e.code, "CONFLICT", "{track}: {e:?}");
+            assert_eq!(
+                e.details["conflicts"][0]["reason"],
+                json!("TRACK_LOCKED"),
+                "{e:?}"
+            );
+        }
         assert_eq!(log.state("main"), head, "nothing copied");
+        let plan = log
+            .merge("br", "main", "bob", "m2", true)
+            .unwrap_or_else(|e| panic!("{track}: {e:?}"));
+        assert_eq!(plan.conflicts.len(), 1, "{:?}", plan.conflicts);
+        assert_eq!(log.state("main"), head, "the record is skipped");
     }
+}
+
+/// `item.move` judges the track locks before the moved body (#706, as `item.insert`): a
+/// client's move of a generator onto a locked audio track is `TRACK_LOCKED`, not the
+/// generator's `TRACK_KIND_MISMATCH {reason: notYet}`, which it stays on that track unlocked.
+#[test]
+fn a_generator_move_onto_a_locked_track_is_locked_before_not_yet() {
+    let genesis = with_generator();
+    let generator = genesis.timelines[0].tracks[0]
+        .items
+        .iter()
+        .find(|i| matches!(i.body, fin_core::ItemBody::Generator { .. }))
+        .expect("the generator")
+        .id
+        .clone();
+    let moved: Op = fin_core::ItemMove {
+        item: generator,
+        track: "t2".into(),
+        at: secs(20),
+        mode: InsertMode::Ripple,
+    }
+    .into();
+    let run = |p: &Project| {
+        apply_tx_mode(
+            p,
+            &tx(vec![moved.clone()]),
+            &mut MemIds::after(p),
+            ApplyMode::Client,
+        )
+    };
+    let e = run(&apply(&genesis, vec![lock("t2")]).project).unwrap_err();
+    assert_eq!(e.code, "TRACK_LOCKED", "{e:?}");
+    let e = run(&genesis).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("TRACK_KIND_MISMATCH", &json!("notYet"))
+    );
+}
+
+/// `item.restore` judges the track lock before the restored body (#706, as `item.insert`): an
+/// adjustment item restored onto a locked audio track is `TRACK_LOCKED`, the lock a person
+/// resolves, before its `TRACK_KIND_MISMATCH`.
+#[test]
+fn a_restore_onto_a_locked_track_is_locked_before_its_body() {
+    let adjustment: Op = fin_core::ItemInsert {
+        id: "$x".into(),
+        track: "t1".into(),
+        at: secs(4),
+        duration: secs(2),
+        mode: InsertMode::Ripple,
+        body: fin_core::ItemBody::Adjustment {},
+    }
+    .into();
+    let added = apply(&with_clips(&[4]), vec![adjustment]);
+    let id = added.bindings["$x"].clone();
+    let item = added.project.timelines[0].tracks[0]
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("the adjustment")
+        .clone();
+    let gone = apply(
+        &added.project,
+        vec![
+            fin_core::ItemDelete {
+                item: id,
+                mode: fin_core::DeleteMode::Lift,
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let restore: Op = fin_core::ItemRestore {
+        item,
+        track: "t2".into(),
+        mode: fin_core::DeleteMode::Lift,
+    }
+    .into();
+    let run = |p: &Project| {
+        apply_tx_mode(
+            p,
+            &tx(vec![restore.clone()]),
+            &mut MemIds::after(p),
+            ApplyMode::Internal,
+        )
+    };
+    let e = run(&apply(&gone, vec![lock("t2")]).project).unwrap_err();
+    assert_eq!(e.code, "TRACK_LOCKED", "{e:?}");
+    let e = run(&gone).unwrap_err();
+    assert_eq!(e.code, "TRACK_KIND_MISMATCH", "{e:?}");
 }

@@ -348,7 +348,7 @@ describe("over RPC", () => {
     expect(server.agents.ruleStore.trustOf(projectId)?.hooksHash).toBe(seen.hooksHash);
     expect(await list(owner, projectId)).toMatchObject({ projectHooks: "trusted", hooks: [{ id: "p1", applies: true }] });
     const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
-    expect(entries.find((x) => x.kind === "agent.project.trust")?.details).toEqual({ rpc: "agent.project.trust", projectId, rulesHash: "none", hooksHash: seen.hooksHash });
+    expect(entries.find((x) => x.kind === "agent.project.trust")?.details).toEqual({ rpc: "agent.project.trust", projectId, rulesHash: "none", hooksHash: seen.hooksHash, rememberedHash: "none", adopted: 0 });
   });
 
   test("trust_binds_what_was_shown: a stale expectedHooksHash changes nothing (rules and prompts untouched)", async () => {

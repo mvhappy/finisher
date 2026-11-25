@@ -137,16 +137,16 @@ describe("registries", () => {
     expect(tables.registry("team")?.lastRefresh).toBeUndefined();
     const human = await run(plugins.refresh("team", CONSOLE));
     expect(human.byHuman).toBe(true);
-    expect(human.results[0]).toMatchObject({ id: "team", ok: true });
-    expect(tables.registry("team")?.lastRefresh).toEqual({ at: now, by: "console:console", byHuman: true, ok: true });
+    expect(human.results[0]).toMatchObject({ id: "team", kind: "refreshed" });
+    expect(tables.registry("team")?.lastRefresh).toEqual({ endedAt: now, by: "console:console", byHuman: true, ok: true });
     // A script on this machine is not a person: recorded as such.
     now += 5000;
     const script = await run(plugins.refresh(undefined, LOCAL));
     expect(script.byHuman).toBe(false);
-    expect(tables.registry("team")?.lastRefresh).toEqual({ at: now, by: "local:local", byHuman: false, ok: true });
+    expect(tables.registry("team")?.lastRefresh).toEqual({ endedAt: now, by: "local:local", byHuman: false, ok: true });
     const status = await run(plugins.status("team"));
-    expect(status.plugins).toBe(1);
-    expect(status.trusted.timestamp).toBeGreaterThan(0);
+    expect(status.pluginsTotal).toBe(1);
+    expect(status.trusted.timestampVersion).toBeGreaterThan(0);
     expect(status.lastRefresh?.byHuman).toBe(false);
   });
 
@@ -160,8 +160,8 @@ describe("registries", () => {
     // Every registry: the broken one is a result, the other still refreshes.
     const all = await run(plugins.refresh(undefined, CONSOLE));
     const bad = all.results.find((x) => x.id === "gone")!;
-    expect(bad.ok).toBe(false);
-    expect(all.results.find((x) => x.id === "good")?.ok).toBe(true);
+    expect(bad.kind).toBe("failed");
+    expect(all.results.find((x) => x.id === "good")?.kind).toBe("refreshed");
     const failedCode = tables.registry("gone")?.lastRefresh?.code;
     expect(failedCode).toBeTypeOf("string");
     expect(tables.registry("gone")?.lastRefresh?.ok).toBe(false);
@@ -178,8 +178,8 @@ describe("registries", () => {
     await run(plugins.add(addReq(stale, "stale"), CONSOLE));
     const refreshed = await run(plugins.refresh("stale", CONSOLE));
     const r = refreshed.results[0];
-    expect(r?.ok && r.report.staleDays).toBeGreaterThanOrEqual(9);
-    expect(r?.ok && r.report.warnings.map((w) => w.code)).toContain("REGISTRY_STALE");
+    expect(r?.kind === "refreshed" && r.report.staleDays).toBeGreaterThanOrEqual(9);
+    expect(r?.kind === "refreshed" && r.report.warnings.map((w) => w.code)).toContain("REGISTRY_STALE");
     await run(plugins.refresh("fresh", CONSOLE));
     const seed = (id: string, source: "registry" | "bundled", registryId?: string) =>
       tables.addPlugin({ id, version: "1.0.0", source, ...(registryId === undefined ? {} : { registryId }), treeHash: "h", dir: `store/${id}`, kind: "content", installedBy: "console:console", installedAt: now });
@@ -227,10 +227,10 @@ describe("registries", () => {
     expect(await code(plugins.remove("team"))).toBe("REGISTRY_NOT_FOUND");
     // Re-adding the same root resumes from the trusted versions.
     const again = await run(plugins.add(addReq(r), CONSOLE));
-    expect(again.trusted.timestamp).toBeGreaterThan(0);
+    expect(again.trusted.timestampVersion).toBeGreaterThan(0);
     await run(plugins.remove("team"));
     await run(plugins.forget(r.rootSha256));
-    expect((await run(plugins.add(addReq(r), CONSOLE))).trusted.timestamp).toBeUndefined();
+    expect((await run(plugins.add(addReq(r), CONSOLE))).trusted.timestampVersion).toBeUndefined();
   });
 
   test("a_damaged_registry_does_not_hide_the_others", async () => {

@@ -288,7 +288,7 @@ pub fn plan_trim(b: &mut Builder<'_>, a: &TrimArgs) -> Result<Value, CoreError> 
         "edge": edge,
         "delta": delta,
         "mode": trim_name(mode),
-        "edgeAt": edge_at(&b.work, &item, edge)?,
+        "edgePosition": edge_at(&b.work, &item, edge)?,
     }))
 }
 

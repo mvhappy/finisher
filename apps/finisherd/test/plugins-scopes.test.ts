@@ -150,8 +150,8 @@ describe("on a server", () => {
     expect(await owner.call("registry.add", add)).toMatchObject({ ok: false, error: { code: "CONFIRMATION_REQUIRED" } });
     expect(await confirmed(owner, "registry.add", add)).toMatchObject({ ok: true, value: { id: "team", addedBy: "console:console" } });
     const refreshed = await local.call("registry.refresh", {});
-    expect(refreshed).toMatchObject({ ok: true, value: { byHuman: false, results: [{ id: "team", ok: true }] } });
-    expect(await local.call("registry.status", { id: "team" })).toMatchObject({ ok: true, value: { plugins: 1, lastRefresh: { byHuman: false, by: "local:local", ok: true } } });
+    expect(refreshed).toMatchObject({ ok: true, value: { byHuman: false, results: [{ id: "team", kind: "refreshed" }] } });
+    expect(await local.call("registry.status", { id: "team" })).toMatchObject({ ok: true, value: { pluginsTotal: 1, lastRefresh: { byHuman: false, by: "local:local", ok: true } } });
     expect(await local.call("plugin.search", { text: "pack" })).toMatchObject({ ok: true, value: [{ id: "@acme/pack", registryId: "team" }] });
     expect(await local.call("plugin.info", { id: "@acme/pack" })).toMatchObject({ ok: true, value: { id: "@acme/pack", registries: [{ registryId: "team" }] } });
     expect(await local.call("plugin.info", { id: "@acme/none" })).toMatchObject({ ok: false, error: { code: "PLUGIN_NOT_FOUND" } });
