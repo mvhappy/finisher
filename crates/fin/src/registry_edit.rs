@@ -2,26 +2,10 @@
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
 use crate::commands::item::out as i;
-use crate::commands::{bin, marker, timeline, track, transition};
+use crate::commands::{bin, marker, timeline, track};
 use crate::registry::{Command, edit, one_of, schema_of};
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    edit::<i::TransitionSet>(
-        540,
-        "transition.set",
-        "transition",
-        "--between <a> <b> --dur <time> [--kind dissolve|crossfade] [--curve linear|equalPower] [--no-linked]",
-        "set the transition at a cut (and its link partners' cuts); binds $transition",
-        || schema_of::<transition::SetArgs>("transition.set"),
-    ),
-    edit::<i::TransitionRemove>(
-        550,
-        "transition.remove",
-        "transition",
-        "<trN>",
-        "take a transition off",
-        || schema_of::<transition::RemoveArgs>("transition.remove"),
-    ),
     edit::<i::TrackAdd>(
         560,
         "track.add",

@@ -24,6 +24,8 @@ pub mod project;
 pub mod read;
 #[path = "review.rs"]
 pub mod review;
+#[path = "transition.rs"]
+pub mod transition;
 #[path = "try_cmd.rs"]
 pub mod try_cmd;
 
@@ -42,6 +44,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (image::ORDER, image::COMMANDS),
     (graphic::ORDER, graphic::COMMANDS),
     (item::ORDER, item::COMMANDS),
+    (transition::ORDER, transition::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -58,4 +61,5 @@ pub const ROWS: &[&[Row]] = &[
     image::ROWS,
     graphic::ROWS,
     item::ROWS,
+    transition::ROWS,
 ];
