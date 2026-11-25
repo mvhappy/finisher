@@ -12,8 +12,8 @@
 //! - **Entities it uses**: existence only. One it follows (changes only while it exists): its
 //!   value while it exists, never its removal.
 //! - **Addresses**: a position `(track, p)` reads the item covering `p` (and where in it), the
-//!   items starting and ending at `p`, the track's end when `p` is at or past it, and the items
-//!   an overwrite from it covers ([`at`], `seen_legs`); an op that places reads where its own
+//!   items starting and ending at `p`, the transition at a cut there, the track's end when `p`
+//!   is at or past it, and the items an overwrite from it covers ([`at`], `seen_legs`); an op that places reads where its own
 //!   shifts start too (a linked move's other members). A list slot reads the list's members
 //!   ([`list`]). A trim, slide or caption merge reads the neighbours of the items it writes
 //!   ([`around`]), which its edit meets; a style made from another reads that one's value.
@@ -186,6 +186,9 @@ pub(super) struct At {
     pub inside: Option<(String, Rational)>,
     pub start: Option<String>,
     pub end: Option<String>,
+    /// The transition at a cut there: the one whose first item ends at it. A write there
+    /// separates the cut and prunes it (#723).
+    pub cut: Option<String>,
     /// The track's end, when the position is at or past it.
     pub past_end: Option<Rational>,
     /// The items the span from it covers (an overwrite's), with their extents.
@@ -430,6 +433,7 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rat
             inside: None,
             start: None,
             end: None,
+            cut: None,
             past_end: None,
             covered: Vec::new(),
         };
@@ -450,6 +454,11 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rat
             .iter()
             .find(|i| ends(i) == Some(p))
             .map(|i| i.id.clone()),
+        cut: t
+            .transitions
+            .iter()
+            .find(|x| t.items.iter().find(|i| i.id == x.between[0]).and_then(ends) == Some(p))
+            .map(|x| x.id.clone()),
         past_end: (p >= end).then_some(end),
         covered: to.map_or_else(Vec::new, |to| {
             t.items
