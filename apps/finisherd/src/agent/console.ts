@@ -427,21 +427,25 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
 }
 
 async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
-  onlyFlags(ctx.args, "agent delete", []);
+  onlyFlags(ctx.args, "agent delete", ["gc-workspace"]);
   const id = idOf("delete", rest);
+  const gc = has(ctx.args, "gc-workspace");
   requireTty(ctx.prompt, "agent delete");
-  await withConnection(ctx, async (c) => {
+  const r = await withConnection(ctx, async (c) => {
     const { sessionInfo: session } = await call<{ sessionInfo: Session }>(c, "agent.session.get", { sessionId: id });
-    return confirmed(
+    return confirmed<{ gc?: { deletedFiles: readonly string[]; bytes: number; skipped: readonly unknown[]; more?: true }; gcError?: { code: string; message: string; fix?: string } }>(
       c,
       ctx.prompt,
-      `This deletes agent session ${id} (${session.role}, ${session.status}): it ends now and its conversation, runs and approvals are removed. ${session.rootBranch === undefined ? "" : `Its branch ${session.rootBranch} stays. `}What the journal recorded under your consent stays too.`,
+      `This deletes agent session ${id} (${session.role}, ${session.status}): it ends now and its conversation, runs and approvals are removed. ${session.rootBranch === undefined ? "" : `Its branch ${session.rootBranch} stays. `}${gc ? `Its unregistered files in workspace/${id}/, and the copies it placed in assets/ that no commit ever named and that are 24 h old or more, are deleted too. ` : ""}What the journal recorded under your consent stays too.`,
       typeName("session id's first 8 characters", id.slice(0, 8)),
       "agent.session.delete",
-      { sessionId: id },
+      { sessionId: id, ...(gc ? { gcWorkspace: true } : {}) },
     );
   });
   ctx.output.out(`Deleted agent session ${id}.`);
+  // #731: the folder's files went with it; one the gc could not reach stays for `workspace gc`.
+  if (r.gc !== undefined) ctx.output.out(`Deleted ${r.gc.deletedFiles.length} workspace files (${r.gc.bytes} bytes)${r.gc.skipped.length > 0 ? `, ${r.gc.skipped.length} skipped` : ""}${r.gc.more === true ? "; more remain: run finisherd workspace gc" : ""}.`);
+  if (r.gcError !== undefined) ctx.output.err(`The workspace files stay (${r.gcError.code}: ${r.gcError.message}); finisherd workspace gc collects them later.`);
   return 0;
 }
 

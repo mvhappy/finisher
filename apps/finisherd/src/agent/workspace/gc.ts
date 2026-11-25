@@ -4,7 +4,9 @@
 // **Candidates** (each rule's age raised, never lowered, by `olderMs`; no file any commit on any
 // branch named, in `workspace/` or `assets/`, is ever one):
 // - `session`: the files of an **ended** session's folder `workspace/<s>/` that are not
-//   registered (no committed placement has their BLAKE3);
+//   registered (no committed placement has their BLAKE3); a session whose row was removed
+//   (delete, the 90-day sweep) counts as ended while its tombstone stands (#731, `tombstones.ts`);
+//   a folder that is neither (`unknown`: a sync peer's, a person's own) never has a candidate;
 // - `shared`: `workspace/shared/look/` and `workspace/shared/qa/` files older than 7 days;
 // - `placement`: placements under `assets/` that **no commit ever named** (no `committedAt`, and
 //   no `asset.add`/`asset.update` of any commit on any branch names the path: the commit lands
@@ -25,7 +27,7 @@
 // (SHA-256 of the project and each file's kind, path, identity and placement row time),
 // answering `{hash, count, bytes, paths: the first 50}`. A deletion sends that list back whole and
 // nothing else (the list carries its scope): it is what an agent's card shows (the
-// `default.workspace-gc` rule asks; the card's arguments, and so the grant, are the list). The
+// built-in `builtin.workspace-gc` ask, `rules-gc.ts`; the card's arguments, and so the grant, are the list). The
 // list is checked at stage 4, after the scope checks (`gcListRefusal`, before any rule: `listRequired`, `listExpired`,
 // `listMismatch`), so a card only ever shows a list the server made, and again here; the server
 // deletes exactly the kept list, never a fresh listing: a file added since stays.
@@ -39,10 +41,17 @@
 // listed, inode change time included (`changed`; `busy` on Windows for a file another process
 // holds open; `failed` for any other I/O error, that file only). A folder swapped for a link
 // meanwhile deletes nothing outside it. A removed placement's row goes. Then the folders the
-// deletion emptied go, deepest first, each only while empty (`gc-folders.ts`, #668). One audit row
-// per deletion: count, bytes, skipped, folders (no paths).
+// deletion emptied go, deepest first, each only while empty (`gc-folders.ts`, #668; a tombstoned
+// session's own folder too, #731; and a tombstoned folder that held no file at the listing, with
+// its empty subfolders, which a dry run counts in `folders`), and each tombstone of the project whose folder is gone is
+// dropped. One audit row per deletion: count, bytes, skipped, folders (no paths).
+//
+// **At a delete** (`agent.session.delete {gcWorkspace}`, #731): `sessionWorkspaceGc` lists the
+// deleted session's folder (`session`) and deletes that list in the same call, through the same
+// candidates, lock, re-checks, removal and audit; a person asked for it in that call, so no
+// separate list-first step (the RPC is a session driver's only).
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { GC_LIST_PATHS, type GcList, type GcSkipReason, type Principal, WORKSPACE_DIR, WORKSPACE_LIST_MAX, type WorkspaceGcPayload, type WorkspaceGcSuccess } from "@finisher/contracts";
 import { type TreeFile, type TreeIdentity, workspaceRemove, workspaceScan } from "@finisher/fin-node";
@@ -50,8 +59,8 @@ import { Effect } from "effect";
 import type { FinError } from "@finisher/contracts";
 import { attempt, finError } from "../../errors.ts";
 import type { TrustedRoot } from "../../project-root.ts";
-import { callerSession, checkSession, mtimeMs, placementsAt, rootFor, type WorkspaceDeps } from "./list.ts";
-import { foldersBefore, removeEmptied, SHARED_GC } from "./gc-folders.ts";
+import { callerSession, checkSession, folderState, mtimeMs, placementsAt, rootFor, type WorkspaceDeps } from "./list.ts";
+import { foldersBefore, removeBareRoots, removeEmptied, SHARED_GC } from "./gc-folders.ts";
 import { PLACED_NAME, STAGING_DIR } from "./place.ts";
 
 const HOUR = 3_600_000;
@@ -87,6 +96,8 @@ export interface Listing {
   readonly list: FullList;
   readonly entries: readonly GcEntry[];
   readonly more: boolean;
+  /** The tombstoned session folders that held no file at the listing (#731 review): a deletion removes them. */
+  readonly empty: readonly string[];
   /** The request's `olderMs` (the shared folders' age rule at deletion, #668). */
   readonly olderMs?: number;
   /** When it was made, or last read (a hash-only dry run, a deletion's check: review 12). */
@@ -162,7 +173,7 @@ async function workspaceFolders(root: TrustedRoot): Promise<string[]> {
 }
 
 /** The candidates of the project now (module docs), sorted by path. */
-export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcRequest): Effect.Effect<{ entries: GcEntry[]; more: boolean }, FinError> {
+export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcRequest): Effect.Effect<{ entries: GcEntry[]; more: boolean; empty: string[] }, FinError> {
   return Effect.gen(function* () {
     const now = deps.now();
     const older = Math.max(0, req.olderMs ?? 0);
@@ -179,6 +190,7 @@ export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcReques
     const named = new Set(placements.filter((p) => isCommitted(p.path)).map((p) => p.path));
     const { hashes, sizes } = yield* attempt(() => placementsAt(root, placements, named));
     const out: GcEntry[] = [];
+    const empty: string[] = [];
     let truncated = false;
     // One read budget for the whole listing (re-review 3): each tree reads what is left of it.
     let budget = deps.scanMax ?? GC_SCAN_MAX;
@@ -198,11 +210,14 @@ export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcReques
     // Only the trees that may hold candidates are read (a live session's never).
     const folders = only === undefined ? yield* Effect.promise(() => workspaceFolders(root)) : [only];
     for (const name of folders) {
-      const s = name === "shared" ? undefined : deps.session(name);
-      if (s === undefined || s.projectId !== req.projectId || s.status !== "ended") continue;
-      for (const f of (yield* scan(`${WORKSPACE_DIR}/${name}`, { sizes })).files) {
+      // An ended or tombstoned session's folder only; never a live or unknown one (#731).
+      const state = name === "shared" ? "unknown" : folderState(deps, req.projectId, name);
+      if (state !== "ended" && state !== "tombstoned") continue;
+      const tree = yield* scan(`${WORKSPACE_DIR}/${name}`, { sizes });
+      if (state === "tombstoned" && tree.files.length === 0 && !tree.truncated) empty.push(name);
+      for (const f of tree.files) {
         if (committed.has(f.path) || (f.blake3 !== undefined && hashes.has(f.blake3))) continue;
-        if (old("session", mtimeMs(f))) out.push({ kind: "session", id: identity(f), session: s.id });
+        if (old("session", mtimeMs(f))) out.push({ kind: "session", id: identity(f), session: name });
       }
     }
     if (only === undefined) {
@@ -236,20 +251,20 @@ export function candidates(deps: WorkspaceDeps, root: TrustedRoot, req: GcReques
       for (const f of (yield* scan(STAGING_DIR)).files) if (!inFlight.has(f.path.slice(STAGING_DIR.length + 1)) && old("staging", mtimeMs(f))) out.push({ kind: "staging", id: identity(f) });
     }
     out.sort((a, b) => (a.id.path < b.id.path ? -1 : a.id.path > b.id.path ? 1 : 0));
-    return { entries: out.slice(0, WORKSPACE_LIST_MAX), more: out.length > WORKSPACE_LIST_MAX || truncated };
+    return { entries: out.slice(0, WORKSPACE_LIST_MAX), more: out.length > WORKSPACE_LIST_MAX || truncated, empty };
   });
 }
 
 /** A new list of the project's candidates, kept for a deletion. */
 function listNow(deps: GcDeps, root: TrustedRoot, req: GcRequest): Effect.Effect<Listing, FinError> {
-  return Effect.map(candidates(deps, root, req), ({ entries, more }) => {
+  return Effect.map(candidates(deps, root, req), ({ entries, more, empty }) => {
     const list = {
       hash: hashOf(req.projectId, entries),
       count: entries.length,
       bytes: entries.reduce((n, e) => n + e.id.size, 0),
       paths: entries.slice(0, GC_LIST_PATHS).map((e) => e.id.path),
     };
-    const listing: Listing = { projectId: req.projectId, list, entries, more, ...(req.olderMs === undefined ? {} : { olderMs: req.olderMs }), at: deps.now() };
+    const listing: Listing = { projectId: req.projectId, list, entries, more, empty, ...(req.olderMs === undefined ? {} : { olderMs: req.olderMs }), at: deps.now() };
     deps.lists.put(listing);
     return listing;
   });
@@ -290,7 +305,7 @@ function deleteList(deps: GcDeps, p: Principal, root: TrustedRoot, l: Listing): 
       for (const e of l.entries) {
         const row = e.kind === "placement" ? deps.placements.get(l.projectId, e.id.path) : undefined;
         const reason: GcSkipReason | undefined =
-          e.kind === "session" && deps.session(e.session!)?.status !== "ended"
+          e.kind === "session" && !ended(folderState(deps, l.projectId, e.session!))
             ? "resumed"
             : committed.has(e.id.path) || row?.committedAt !== undefined
               ? "committed"
@@ -318,13 +333,44 @@ function deleteList(deps: GcDeps, p: Principal, root: TrustedRoot, l: Listing): 
         } else skipped.push({ path: e.id.path, reason: r === "busy" || r === "failed" ? r : "changed" });
       });
       // A folder's removal failing is no file's: the answer stands with what went.
-      const folders = yield* Effect.promise(() => removeEmptied(root, removed, allowed, deps.session).catch(() => 0));
+      const emptied = yield* Effect.promise(() => removeEmptied(root, removed, allowed, (s) => folderState(deps, l.projectId, s)).catch(() => 0));
+      // The tombstoned folders that held no file (#731 review): still tombstoned, each with its empty subfolders.
+      const bare = l.empty.filter((s) => folderState(deps, l.projectId, s) === "tombstoned");
+      const folders = emptied + (yield* Effect.promise(() => removeBareRoots(root, bare).catch(() => 0)));
+      yield* Effect.promise(() => dropGone(deps, root, l.projectId).catch(() => undefined));
       deps.lists.drop(l.projectId, l.list.hash);
       deps.audited?.(p, { projectId: l.projectId, count: deleted.length, bytes, skipped: skipped.length, folders });
       skipped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       return answer(l, deleted, skipped, bytes, false, folders);
     }),
   );
+}
+
+const ended = (s: string) => s === "ended" || s === "tombstoned";
+
+/** Drops each tombstone of the project whose folder is gone (#731): nothing left to collect. */
+async function dropGone(deps: WorkspaceDeps, root: TrustedRoot, projectId: string): Promise<void> {
+  const t = deps.tombstones;
+  if (t === undefined) return;
+  for (const s of t.list(projectId)) {
+    const gone = await lstat(join(root.real, WORKSPACE_DIR, s)).then(
+      () => false,
+      (e: NodeJS.ErrnoException) => e.code === "ENOENT",
+    );
+    if (gone) t.drop(projectId, s);
+  }
+}
+
+/**
+ * `agent.session.delete {gcWorkspace}` (#731, module docs): the deleted session `session`'s
+ * folder listed and that list deleted at once, for the person `p` who asked in the same call.
+ */
+export function sessionWorkspaceGc(deps: GcDeps, p: Principal, projectId: string, session: string): Effect.Effect<WorkspaceGcSuccess, FinError> {
+  return Effect.gen(function* () {
+    const root = yield* attempt(() => rootFor(deps, projectId));
+    const l = yield* listNow(deps, root, { projectId, session });
+    return yield* deleteList(deps, p, root, l);
+  });
 }
 
 /**
@@ -351,7 +397,8 @@ export function workspaceGc(deps: GcDeps, p: Principal, req: GcRequest): Effect.
       // A hash alone shows a kept list again; anything else lists anew.
       const kept = req.list === undefined ? undefined : deps.lists.get(req.list.hash, req.projectId, deps.now());
       const l = kept ?? (yield* listNow(deps, root, req));
-      return answer(l, l.entries.map((e) => e.id.path), [], l.list.bytes, true);
+      // `folders`: the emptied tombstoned session folders a deletion of this list removes (#731 review).
+      return answer(l, l.entries.map((e) => e.id.path), [], l.list.bytes, true, l.empty.length);
     }
     return yield* deleteList(deps, p, root, deps.lists.get(req.list!.hash, req.projectId, deps.now())!);
   });

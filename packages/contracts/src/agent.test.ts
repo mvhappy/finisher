@@ -20,7 +20,7 @@ import {
   WATCH_ITEM_TYPES,
   WatchItem,
 } from "./agent.ts";
-import { AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess, ListedRule } from "./rules.ts";
+import { AgentProjectTrustPayload, AgentProjectTrustSuccess, EXPECTED_ADOPT_MAX, AgentRulesListSuccess, AgentRulesLocalizePayload, AgentRulesLocalizeSuccess, AgentRulesRemovePayload, AgentRulesRemoveSuccess, ListedRule } from "./rules.ts";
 import { AgentSavedPromptRunPayload, SavedPrompt } from "./saved-prompts.ts";
 import { ProviderKey } from "./agent-admin.ts";
 import { defaultScopes, PrincipalKind } from "./auth.ts";
@@ -438,5 +438,41 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     expect(needsConfirmation("agent.rules.localize", { projectId: "p", dryRun: false })).toBe(true);
     expect(needsConfirmation("agent.rules.localize", { projectId: "p", dryRun: true })).toBe(false);
     expect(requiredScopes("agent.rules.localize", { projectId: "p", dryRun: true })).toEqual(["agent.admin"]);
+  });
+});
+
+describe("adoption at trust (#687 P2)", () => {
+  const rule = { id: "r1", effect: "allow", command: "checkpoint", layer: "project", source: "finisher.remembered.json", createdAt: 0, applies: true };
+  const H = `sha256:${"0".repeat(64)}`;
+  it("a listed rule may be adoptable, adopted (with remembered) or declined; the listing gives the remembered file's hash", () => {
+    const decode = Schema.decodeUnknownExit(ListedRule);
+    for (const extra of [{ adoptable: true }, { remembered: true, origin: "adopt" }, { declined: true }, { command: "tool:Read(${project}/a.md)", adoptable: true }]) expect(decode({ ...rule, ...extra })._tag, JSON.stringify(extra)).toBe("Success");
+    for (const bad of [{ adoptable: false }, { origin: "remember" }, { origin: "other" }, { declined: false }]) expect(decode({ ...rule, ...bad })._tag, JSON.stringify(bad)).toBe("Failure");
+    const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
+    for (const rememberedHash of [H, "none"]) expect(list({ rules: [], rememberedHash })._tag).toBe("Success");
+    expect(list({ rules: [], rememberedHash: "abc" })._tag).toBe("Failure");
+  });
+  it("a trust may bind the remembered file; an old client's payload (no hash) still decodes; the answer counts what it adopted", () => {
+    const payload = Schema.decodeUnknownExit(AgentProjectTrustPayload);
+    expect(payload({ projectId: "p", expectedHash: "none", challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: "abc" })._tag).toBe("Failure");
+    // The ids shown as adopted: each a rule id, at most EXPECTED_ADOPT_MAX of them.
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ["a", "b"], challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: [""], challenge: "ABC123" })._tag).toBe("Failure");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ["x".repeat(129)], challenge: "ABC123" })._tag).toBe("Failure");
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX), challenge: "ABC123" })._tag).toBe("Success");
+    expect(payload({ projectId: "p", expectedHash: "none", expectedRememberedHash: H, expectedAdopt: ids(EXPECTED_ADOPT_MAX + 1), challenge: "ABC123" })._tag).toBe("Failure");
+    const success = Schema.decodeUnknownExit(AgentProjectTrustSuccess);
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1, adoptedTotal: 2, rememberedHash: H })._tag).toBe("Success");
+    // An older server's answer: neither.
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1 })._tag).toBe("Success");
+    expect(success({ projectId: "p", rulesHash: "none", rulesTotal: 0, trustedAt: 1, adoptedTotal: -1 })._tag).toBe("Failure");
+  });
+  it("removing an adopted rule without its project declines it on this server", () => {
+    const removed = Schema.decodeUnknownExit(AgentRulesRemoveSuccess);
+    expect(removed({ removed: false, declined: true })._tag).toBe("Success");
+    expect(removed({ removed: false, declined: false })._tag).toBe("Failure");
   });
 });

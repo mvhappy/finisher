@@ -27,6 +27,7 @@ import { sessionInsertArgs, sessionListQuery, toApproval, toNode, toRun, toSessi
 import { outboxItems, purgeTxRows, removeSessionRows } from "./store-ledger.ts";
 import { SessionNotes } from "./notes.ts";
 import { Placements } from "./workspace/placements.ts";
+import { Tombstones } from "./workspace/tombstones.ts";
 import { ReadCursors } from "./read-cursors.ts";
 import { SessionTxOutcomes } from "./store-outcomes.ts";
 import { SessionRollbacks } from "./store-rollback.ts";
@@ -36,7 +37,7 @@ import { storedForm, ToolCallSource } from "./tool-call.ts";
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
 
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 17, minReaderVersion: 15 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 19, minReaderVersion: 15 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */
@@ -63,6 +64,7 @@ export class AgentStore {
   readonly reviews: SessionReviews; // the review items each session asked for (7B Task 11)
   readonly notes: SessionNotes; // `fin note`'s nodes (7G Task 7)
   readonly placements: Placements; // `asset.probe {place}`'s copies (7G Task 10)
+  readonly tombstones: Tombstones; // removed sessions' workspace folders (#731)
   readonly cursors: ReadCursors; // agent and MCP authors' read cursors (arch D41, #303)
   toolCalls = new ToolCallSource(); // where `toolCall` nodes are derived and upcast with `fin`'s index (#322; set by `wiring.ts`)
   #closed = 0; // synthetic results written since the store opened
@@ -81,7 +83,7 @@ export class AgentStore {
     this.rollbacks = new SessionRollbacks(control);
     this.reviews = new SessionReviews(control);
     this.notes = new SessionNotes(control);
-    this.placements = new Placements(control);
+    [this.placements, this.tombstones] = [new Placements(control), new Tombstones(control)];
     this.cursors = new ReadCursors(control, () => clock.now());
     this.#s = Object.fromEntries(Object.entries(STORE_SQL).map(([k, sql]) => [k, control.db.prepare(sql)]));
   }
@@ -592,8 +594,7 @@ export class AgentStore {
     return { effects };
   }
 
-  /** A session's product state; its `session_txs` rows stay (`purgeTxs`). */
-  #removeRows(sessionId: string): Promise<void> {
-    return removeSessionRows(this.#cs, sessionId);
+  #removeRows(sessionId: string): Promise<void> { // its product state and tombstone (#731); `session_txs` stay (`purgeTxs`)
+    return removeSessionRows(this.#cs, sessionId, this.#clock.now());
   }
 }

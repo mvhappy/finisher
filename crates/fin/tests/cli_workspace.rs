@@ -1,6 +1,6 @@
 //! `fin workspace ls|gc` (plan 7G Task 11, Decisions 12 and 13) against a real `finisherd`
 //! (`support::agent_host`): a session lists its own folder and `shared/` by default and the
-//! project's with `--all`; `gc` lists first, the role's `default.workspace-gc` rule asks a
+//! project's with `--all`; `gc` lists first, the server's built-in `builtin.workspace-gc` asks a
 //! person (exit 8, the fix naming `fin workspace gc --list <hash>`), and once approved that list
 //! is deleted, a file added since kept; `--dry-run` only lists; a `plan` session's gc is
 //! `MODE_FORBIDS`; neither command takes `--idem-key`. The server's rules, races and history are
@@ -94,7 +94,7 @@ fn gc_asks_then_deletes_exact_list() {
     assert_eq!(dry["dryRun"], true, "{dry}");
     assert_eq!(dry["list"]["count"], 2, "{dry}");
     assert!(dir.join(format!("workspace/{}/a.png", gone.id)).exists());
-    // The role's rule asks: exit 8, the card's id and the list to delete once approved.
+    // The built-in gc ask (#731) asks: exit 8, the card's id and the list to delete once approved.
     let asked = host.agent(&s, &ws, &["workspace", "gc"]);
     assert_error(&asked, 8, "APPROVAL_PENDING");
     let hash = dry["list"]["hash"].as_str().unwrap();

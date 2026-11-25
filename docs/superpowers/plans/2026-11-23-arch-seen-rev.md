@@ -823,7 +823,7 @@ never move the session's read cursor.
   (line 430): "Design (2026-11-23, #303): built", each with one sentence and the pointer to
   sub-project 4 §4.3.
 - [x] 10.2 Sub-project 7 §19 table row "arch D41" (line 1197): built, with the task commits.
-- [ ] 10.3 *(1–3 and 5 applied; 4 and 6 wait on the owner, #303)* The corrections of "Spec corrections" below.
+- [x] 10.3 The corrections of "Spec corrections" below (1–3 and 5 applied; 4 and 6 decided by the owner 2026-11-25, #703, and applied).
 - [ ] 10.4 Close #303 and #350 citing the merge commits; file what Batch reviews left open.
 - [ ] 10.5 Verify: `pnpm gates`; commit `docs(specs): D41 as built (#303, #350)`.
 
@@ -920,7 +920,9 @@ never move the session's read cursor.
    The base is set in `crates/fin/src/commands/builder.rs` (`Builder::tx`); `backend.rs` only
    sends the tx. Proposed: cite both.
 4. Arch §2 row D41 and sub-project 4 §4.3: "the rev its author last read" does not say per
-   what. Proposed addition: "per branch".
+   what. Proposed addition: "per branch". *Decided (owner, 2026-11-25, #703):* a watermark per
+   author and branch, "the rev through which its author has seen every other author's record";
+   #688 decides which reads move it. Applied.
 5. Sub-project 7 §11.2 lists `fin context` among the reads that return a rev. Under Task 7
    point 1 it answers the head's rev but is not a read that moves the cursor. Proposed: "every
    read returns its rev; the reads that show project state move the cursor".
@@ -932,7 +934,9 @@ never move the session's read cursor.
    over every record since their frame, whoever wrote it (§4.3's rules). **Stated residual:** an
    undo, redo, cherry-pick, merge or revert, and a reprobe or matte result, meets another author's
    unseen change under the rebase's rules (same edge, same parameter, removal), not the entity
-   rule. Owner to confirm; tracked in #703.
+   rule. *Decided (owner, 2026-11-25, #703):* accepted as a rule, not a gap: the server-planned
+   kinds are a closed, kernel-only list, and a plugin command's commit always carries the
+   invoking agent's `seenRev`. Applied; the own-record gap (P1–P3) is #746.
 
 ## Owner questions
 

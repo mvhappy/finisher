@@ -220,7 +220,8 @@ describe("units", () => {
   test("bundled_role_defaults_are_the_role_layer", () => {
     const editor = BUNDLED_ROLES.get("editor")!;
     expect(effect(editor.rules, "plugin.install")).toBe("deny");
-    expect(effect(editor.rules, "workspace.gc")).toBe("ask");
+    // The role carries no gc rule (#731): the built-in managed ask asks (`agent-rules-gc.test.ts`).
+    expect(effect(editor.rules, "workspace.gc")).toBe("allow");
     // No rule on asset.add (7G OD2 removed `default.asset-add`).
     expect(effect(editor.rules, "asset.add")).toBe("allow");
     // `ask render` holds over 10 minutes in draft only.

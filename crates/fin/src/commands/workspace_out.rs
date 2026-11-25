@@ -14,8 +14,9 @@ resolved! {
     }
 
     /// A file under `workspace/`: its path from the project folder, the session whose folder
-    /// holds it (none under `shared/`), size, modification time (ms) and whether its content is
-    /// placed and used by the edit.
+    /// holds it (none under `shared/`), size, modification time (ms), whether its content is
+    /// placed and used by the edit, and `unknown` when its folder is no session's of the project
+    /// on this server, live, ended or removed (#731: gc never collects it).
     WorkspaceFile {
         pub path: String,
         #[serde(default)]
@@ -23,6 +24,8 @@ resolved! {
         pub size: u64,
         pub mtime: f64,
         pub registered: bool,
+        #[serde(default)]
+        pub unknown: Option<bool>,
     }
 
     /// `fin workspace gc`: the list (its hash, count, bytes and first 50 paths), the files

@@ -206,15 +206,20 @@ const PLUGIN_FIELDS = {
 const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer) };
 /**
  * What `agent.rule.*` and `agent.project.trust` rows may say: the rule's id and layer, the
- * session it is scoped to, the approval it was remembered from, and a trusted file's hash.
- * Never the command pattern or a path (the effect is `value`, the project `projectId`).
+ * session it is scoped to, the approval it was remembered from (`adopt`: adopted at a trust,
+ * #687 P2), a trusted file's hash, the remembered file's hash and how many allows a trust adopted,
+ * and whether a removal declined an adopted allow. Never the command pattern or a path (the
+ * effect is `value`, the project `projectId`).
  */
 const RULE_FIELDS = {
   ruleId: Schema.optional(Id),
   layer: Schema.optional(Schema.Literals(["managed", "local", "project", "user", "role"])),
   sessionId: Schema.optional(Id),
-  from: Schema.optional(Id),
+  from: Schema.optional(Schema.Union([Id, Schema.Literal("adopt")])),
   rulesHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  rememberedHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  adopted: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  declined: Schema.optional(Schema.Literal(true)),
   promptsHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
   hooksHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
 };

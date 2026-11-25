@@ -9,7 +9,10 @@
 // project id's first 8 characters typed back, the run bound to the file as listed
 // (`expectedHash`), and this server's other remembered allows there to `finisher.remembered.json`
 // (#678); `--dry-run` only lists, and needs no terminal. Own rules of a file not trusted as it is
-// are listed, not moved: trust the project first.
+// are listed, not moved: trust the project first. `project trust` also adopts the remembered
+// allows other people wrote (#687 P2, `adopt.ts`), each listed in full before the confirmation,
+// bound to the remembered file as listed (`expectedRememberedHash`, sent only when it was shown);
+// `agent rules rm <id>` of an adopted one declines it on this server, the file left as it is.
 import type { WireListedHook as ListedHook, WireListedRule as ListedRule, WireSavedPrompt as ListedSavedPrompt } from "./console-wire.ts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
@@ -18,17 +21,47 @@ import { has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
 import { HOOKS_FILE } from "../hooks/config.ts";
 import { projectArg } from "./console.ts";
+import { projectScopeWritable } from "./adopt.ts";
 import { promptLine } from "./console-prompts.ts";
-import { CONFLICTED_FIX } from "./remembered-file.ts";
+import { CONFLICTED_FIX, REMEMBERED_FILE } from "./remembered-file.ts";
 
 const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => valueOf<A>(await c.call(tag, payload));
 
 const HOST_PATH_NOTE = { own: "  [host path: this server's, agent rules localize moves it]", foreign: "  [host path: not this server's]", none: "" } as const;
 
+/** What adoption says of a remembered line (#687 P2). */
+const adoptionNote = (r: ListedRule) =>
+  r.remembered === true ? (r.origin === "adopt" ? "  [adopted: lifts a matching ask]" : "  [remembered: lifts a matching ask]")
+  : r.adoptable === true ? "  [not adopted: run finisherd project trust]"
+  : r.declined === true ? "  [declined on this server]"
+  : "";
+
 export function ruleLine(r: ListedRule): string {
   const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`;
   const scope = r.session !== undefined ? `  session ${r.session}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
-  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${r.remembered === true ? "  [remembered: lifts a matching ask]" : ""}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
+  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
+}
+
+/**
+ * The adoption block of `project trust` (#687 P2): every remembered allow the trust adopts, line by
+ * line (never a count alone), and the counts of those it does not (host paths or shell text; declined
+ * here). Empty when there is nothing to say.
+ */
+export function adoptionBlock(rules: readonly ListedRule[]): { readonly text?: string; readonly adopting: number; readonly ids: readonly string[] } {
+  const own = rules.filter((r) => r.source === REMEMBERED_FILE && r.effect === "allow");
+  const adopting = own.filter((r) => r.adoptable === true);
+  const declined = own.filter((r) => r.declined === true).length;
+  const foreign = own.filter((r) => r.remembered !== true && r.adoptable !== true && r.declined !== true && !projectScopeWritable(r.command)).length;
+  const ids = adopting.map((r) => r.id);
+  if (adopting.length + declined + foreign === 0) return { adopting: 0, ids };
+  const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier.`;
+  if (adopting.length === 0) return { text: `Adopted with this trust: none.\n${not}`, adopting: 0, ids };
+  const lines = adopting.map((r) => {
+    const { adoptable: _, ...shown } = r;
+    return `  ${ruleLine(shown)}`;
+  });
+  const head = [`Adopted with this trust: ${adopting.length} allows other people remembered (${REMEMBERED_FILE}).`, "Agents of this project then run exactly these without asking:"];
+  return { text: [...head, ...lines, ...(declined + foreign === 0 ? [] : [not])].join("\n"), adopting: adopting.length, ids };
 }
 
 /** What an old command name in a rule or hook means now (arch D54). */
@@ -129,10 +162,12 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   const projectId = project === undefined ? undefined : await projectArg(project);
   requireTty(ctx.prompt, "agent rules rm");
   const what = projectId === undefined ? `rule ${id} (a local rule, or this server's remembered rule)` : `rule ${id} of project ${projectId}`;
-  const { removed, forgotten } = await withConnection(ctx, (c) =>
-    confirmed<{ removed: boolean; forgotten?: boolean }>(c, ctx.prompt, `This removes ${what}.`, typeName("rule id's first 8 characters", id.slice(0, 8)), "agent.rules.remove", { id, ...(projectId === undefined ? {} : { projectId }) }),
+  const { removed, forgotten, declined } = await withConnection(ctx, (c) =>
+    confirmed<{ removed: boolean; forgotten?: boolean; declined?: boolean }>(c, ctx.prompt, `This removes ${what}.`, typeName("rule id's first 8 characters", id.slice(0, 8)), "agent.rules.remove", { id, ...(projectId === undefined ? {} : { projectId }) }),
   );
-  if (forgotten === true) ctx.output.out(`Rule ${id} lifts nothing on this server any more; finisher.remembered.json cannot be read whole here and was left as it is (fix it to take the line out).`);
+  // An adopted allow (#687 P2): declined here, the line left for everyone else.
+  if (declined === true) ctx.output.out(`Rule ${id} no longer lifts on this server; stays in the file for others (\`rm ${id} --project <p>\` removes it for everyone).`);
+  else if (forgotten === true) ctx.output.out(`Rule ${id} lifts nothing on this server any more; finisher.remembered.json cannot be read whole here and was left as it is (fix it to take the line out).`);
   else ctx.output.out(removed ? `Removed rule ${id}.` : `No such rule ${id}: nothing changed (a rule of finisher.remembered.json needs --project; other files are edited by hand).`);
   return 0;
 }
@@ -199,12 +234,16 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
   const projectId = await projectArg(target);
   requireTty(ctx.prompt, "project trust");
   const r = await withConnection(ctx, async (c) => {
-    const { rules, rulesHash } = await call<{ rules: ListedRule[]; rulesHash?: string }>(c, "agent.rules.list", { projectId });
+    const { rules, rulesHash, rememberedHash } = await call<{ rules: ListedRule[]; rulesHash?: string; rememberedHash?: string }>(c, "agent.rules.list", { projectId });
     if (rulesHash === undefined) {
       throw consoleError("INVALID_REQUEST", `project ${projectId}'s finisher.rules.json cannot be read`, { projectId, reason: "unreadable" }, "fix or remove it, then trust the project again");
     }
-    const file = rules.filter((x) => x.layer === "project");
+    // The project's rules, then the remembered allows the trust adopts (#687 P2), each once.
+    const file = rules.filter((x) => x.layer === "project" && x.adoptable !== true);
     for (const rule of file) ctx.prompt.show(ruleLine(rule));
+    // Shown only with the remembered file's hash (an older server gives none): the trust binds what was shown.
+    const adoption = rememberedHash === undefined ? { adopting: 0, ids: [] } : adoptionBlock(rules);
+    if (adoption.text !== undefined) ctx.prompt.show(adoption.text);
     // The project's saved prompts (prompts/*.json) are trusted as shown too, when every file loads.
     const saved = await call<{ prompts: ListedSavedPrompt[]; ignored?: ListedSavedPrompt[]; invalid?: unknown[]; promptsHash?: string }>(c, "agent.savedPrompt.list", { projectId });
     const own = [...saved.prompts.filter((p) => p.source === "project"), ...(saved.ignored ?? [])];
@@ -226,17 +265,26 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     // Hooks run their programs on agents' calls, and on people's too for `PreMerge`/`PostMerge` and `principals: all`.
     const people = ownHooks.some((h) => h.principals === "all" || h.event === "PreMerge" || h.event === "PostMerge") ? ", and some on people's calls too (PreMerge, PostMerge or principals all)" : "";
     const alsoHooks = hooksHash === undefined || ownHooks.length === 0 ? "" : ` and its ${ownHooks.length} hooks (${HOOKS_FILE} and the files it names, above: each runs its program on its event in agent sessions${people})`;
-    return confirmed<{ rulesHash: string; rulesTotal: number; promptsHash?: string; hooksHash?: string }>(
+    const adopts = adoption.adopting === 0 ? "" : `, and this adopts the ${adoption.adopting} remembered allows above; remove one later with \`finisherd agent rules rm <id>\``;
+    return confirmed<{ rulesHash: string; rulesTotal: number; promptsHash?: string; hooksHash?: string; adoptedTotal?: number }>(
       c,
       ctx.prompt,
-      `This trusts project ${projectId}'s finisher.rules.json as it is now (${file.length} rules above)${alsoPrompts}${alsoHooks}: they apply until a file changes.`,
+      `This trusts project ${projectId}'s finisher.rules.json as it is now (${file.length} rules above)${alsoPrompts}${alsoHooks}: they apply until a file changes${adopts}.`,
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "agent.project.trust",
       // What was shown: a file changed since is refused.
-      { projectId, expectedHash: rulesHash, ...(promptsHash === undefined ? {} : { expectedPromptsHash: promptsHash }), ...(hooksHash === undefined ? {} : { expectedHooksHash: hooksHash }) },
+      {
+        projectId,
+        expectedHash: rulesHash,
+        ...(promptsHash === undefined ? {} : { expectedPromptsHash: promptsHash }),
+        ...(hooksHash === undefined ? {} : { expectedHooksHash: hooksHash }),
+        // The lines it showed as adopted: the trust adopts no other (#687 P2 re-check).
+        ...(rememberedHash === undefined ? {} : { expectedRememberedHash: rememberedHash, expectedAdopt: adoption.ids }),
+      },
     );
   });
   const extra = (label: string, hash: string | undefined) => (hash === undefined || hash === "none" ? "" : `, ${label} ${hash}`);
-  ctx.output.out(`Trusted project ${projectId}: ${r.rulesTotal} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}.`);
+  const adopted = r.adoptedTotal === undefined ? "" : `, adopted ${r.adoptedTotal}`;
+  ctx.output.out(`Trusted project ${projectId}: ${r.rulesTotal} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}${adopted}.`);
   return 0;
 }

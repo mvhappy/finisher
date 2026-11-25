@@ -148,7 +148,7 @@ These change something (each needs an interactive terminal and your confirmation
                                            --add raises a budget: USD, tokens (200k) or time (30m);
                                            --kind picks which (default: the card's own; the server's
                                            daily money is never raised: it clears at 00:00 UTC)
-  agent delete <id>                        removes a session's conversation; its branch stays
+  agent delete <id> [--gc-workspace]       removes a session's conversation; its branch stays
   agent rules add allow|ask|deny <command> [--project <dir|id>] [--session <id>] [--branch <ref>]
               [--mode plan|draft|auto] [--preset <p>] [--bytes-over <n>] [--minutes-over <n>]
   agent rules rm <id> [--project <dir|id>]

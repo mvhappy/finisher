@@ -10,6 +10,7 @@ import { anyObject, open, otherTyped } from "./agent-nodes.ts";
 import { ChallengeField, PrincipalKind } from "./auth.ts";
 import { ListedRule, ProjectRulesStatus } from "./rules.ts";
 import { ClientContext } from "./client-context.ts";
+import { WorkspaceGcSuccess } from "./workspace.ts";
 
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const Id = Schema.String;
@@ -365,9 +366,19 @@ export const AgentSessionGetSuccess = Schema.Struct({
   warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
 }).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
-/** `agent.session.delete` (owner, challenge code): removes the session's product state at once. */
-export const AgentSessionDeletePayload = Schema.Struct({ sessionId: Id, challenge: ChallengeField });
-export const AgentSessionDeleteSuccess = Schema.Struct({ deleted: Schema.Literal(true) });
+/**
+ * `agent.session.delete` (owner, challenge code): removes the session's product state at once.
+ * `gcWorkspace` (#731): then collects the session's folder `workspace/<session>/` as `workspace gc
+ * --session` would, listing and deleting in this call (`gc`); the session is deleted whatever the
+ * gc does, and a gc that fails is `gcError`, as `{code, message, fix?}` (an embedded error, as
+ * `ProviderInfo`'s; its folder stays tombstoned for a later gc).
+ */
+export const AgentSessionDeletePayload = Schema.Struct({ sessionId: Id, challenge: ChallengeField, gcWorkspace: Schema.optionalKey(Schema.Boolean) });
+export const AgentSessionDeleteSuccess = Schema.Struct({
+  deleted: Schema.Literal(true),
+  gc: Schema.optionalKey(WorkspaceGcSuccess),
+  gcError: Schema.optionalKey(Schema.Struct({ code: Schema.String, message: Schema.String, fix: Schema.optionalKey(Schema.String) })),
+});
 
 /** `agent.watch` (stream): the nodes after `fromNode` (a node id; default: all), then live items. */
 export const AgentWatchPayload = Schema.Struct({ sessionId: Id, fromNode: Schema.optionalKey(Id) });
