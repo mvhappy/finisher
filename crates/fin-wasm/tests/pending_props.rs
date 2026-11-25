@@ -24,7 +24,10 @@
 //!   size changes, for a session that measures captions where the server does not, so a sent tx
 //!   carrying one is held and its record differs from what the rest were written over; no tx is
 //!   dropped because of, or in conflict with, an own tx the store committed (save one naming a
-//!   placeholder that tx did not bind). `queued_equals_serial` runs such a session too.
+//!   placeholder that tx did not bind, and the accepted degradation past an own record that
+//!   removes a range another author moved). Every drop's `because` is judged, also one with no
+//!   record to blame. `queued_equals_serial` runs such a session too, one proposal held by
+//!   another author's caption record committed just before it is sent.
 //!
 //! Throughout, no pending form names another tx's entity without a reference to it, and no send
 //! form fails closed on one (#623).
@@ -54,7 +57,8 @@ fn config(default: u32) -> proptest::test_runner::Config {
 /// `pick`-th item there is; kinds 4–7 are their overwrite or lift forms and a move to `at`;
 /// kind 8 adds a blur to the `pick`-th item, 9 and 10 set (`param.set`) or key (`keyframe.set`
 /// at `at`) the radius of the `pick`-th effect there is, a pending one's by a path reference
-/// (#572).
+/// (#572); kind 11 is two ops, a ripple insert at `at` and a trim of the `pick`-th item, so a
+/// head has two shifts on `t1` (#599).
 #[derive(Debug, Clone)]
 struct Edit {
     kind: u8,
@@ -80,7 +84,7 @@ enum Act {
 
 fn edit() -> impl Strategy<Value = Edit> {
     (
-        0u8..11,
+        0u8..12,
         0i64..16,
         1i64..4,
         0usize..8,
@@ -96,8 +100,10 @@ fn edit() -> impl Strategy<Value = Edit> {
 }
 
 /// An own script for `queued_equals_serial`: a blur first, then mostly keys and sets of its
-/// radius (keys at four times, so a later key often meets an earlier pending one, #623).
-fn keyed_script() -> impl Strategy<Value = Vec<Edit>> {
+/// radius (keys at four times, so a later key often meets an earlier pending one, #623); and
+/// which proposal another author's caption record holds in the measuring session (modulo the
+/// script's length, [`script_run`]).
+fn keyed_script() -> impl Strategy<Value = (Vec<Edit>, usize)> {
     let keyed = prop_oneof![
         4 => edit().prop_map(|e| Edit { kind: 10, ..e }),
         1 => edit().prop_map(|e| Edit { kind: 9, ..e }),
@@ -107,8 +113,13 @@ fn keyed_script() -> impl Strategy<Value = Vec<Edit>> {
     (
         edit().prop_map(|e| Edit { kind: 8, ..e }),
         prop::collection::vec(keyed, 1..12),
+        0usize..12,
     )
-        .prop_map(|(first, rest)| std::iter::once(first).chain(rest).collect())
+        .prop_map(|(first, rest, held)| {
+            let script: Vec<Edit> = std::iter::once(first).chain(rest).collect();
+            let held = held % script.len();
+            (script, held)
+        })
 }
 
 /// [`act`] with another author's caption size changes, which hold a sent tx carrying a caption
@@ -139,6 +150,16 @@ fn items(p: &Project) -> Vec<(String, i64)> {
         .collect()
 }
 
+/// The ops `e` stands for, naming its item as `name`.
+fn edit_ops(e: &Edit, asset: &str, name: Value, len: i64) -> Option<Vec<Value>> {
+    if e.kind == 11 && !name.is_null() {
+        let mut t = op(trim("x", e.by));
+        t["item"] = name;
+        return Some(vec![op(clip(asset, "$n", e.at, e.dur)), t]);
+    }
+    edit_op(e, asset, name, len).map(|o| vec![o])
+}
+
 /// The op `e` stands for, naming its item as `name`.
 fn edit_op(e: &Edit, asset: &str, name: Value, len: i64) -> Option<Value> {
     let mut v = match e.kind {
@@ -163,7 +184,7 @@ fn edit_op(e: &Edit, asset: &str, name: Value, len: i64) -> Option<Value> {
         }
         7 => op(move_to("x", "t1", e.at, InsertMode::Overwrite)),
         8 => serde_json::json!({"op": "effect.add", "item": "x", "id": "$f", "kind": "blur"}),
-        9 | 10 => return None,
+        9..=11 => return None,
         _ => op(delete("x")),
     };
     v["item"] = name;
@@ -193,8 +214,8 @@ fn proposal_of(sess: &Session, s: &Server, e: &Edit, n: usize) -> Option<String>
     } else {
         names[e.pick % names.len()].clone()
     };
-    let o = edit_op(e, &s.id("a1"), name, len)?;
-    Some(proposal(&format!("p{n}"), &[o]))
+    let ops = edit_ops(e, &s.id("a1"), name, len)?;
+    Some(proposal(&format!("p{n}"), &ops))
 }
 
 /// `(effect, item)` ids of every effect of the items on `t1` of `p`.
@@ -267,9 +288,9 @@ fn foreign_as(s: &mut Server, e: &Edit, n: usize, author: &str) {
         let (id, d) = head[e.pick % head.len()].clone();
         (Value::String(id), d)
     };
-    if let Some(o) = edit_op(e, &s.id("a1"), name, len) {
-        let o = serde_json::from_value(o).unwrap();
-        let _ = s.try_foreign_as(author, &format!("f{n}"), vec![o]);
+    if let Some(ops) = edit_ops(e, &s.id("a1"), name, len) {
+        let ops = ops.into_iter().map(|o| serde_json::from_value(o).unwrap());
+        let _ = s.try_foreign_as(author, &format!("f{n}"), ops.collect());
     }
 }
 
@@ -484,27 +505,37 @@ fn own_run(acts: &[Act]) {
         {
             continue;
         }
-        // The record a conflict is with names the blame. `because` does not: it is the head
-        // whose answer recomputed the queue, also for a conflict with another author's record
-        // or with the head of the state, which the server's serial commit refuses as well.
         let details = &d["error"]["details"];
         let conflicts = match details["conflicts"].as_array() {
             Some(all) => all.clone(),
             None => vec![details.clone()],
         };
-        for c in &conflicts {
-            let Some(name) = c["againstTx"].as_str() else {
-                continue;
-            };
-            // Residual (#599): an own record that removes a range another author moved since
-            // the frame. Its inverse re-inserts the range where the frame had it, and a mirror
-            // recovers only what the earlier step of the pair removed, so a position inside
-            // the range the record removes is still `REMOVED` (unchanged by the mirror).
-            let residual = c["reason"] == "REMOVED" && own.get(name) == Some(&true);
+        // Accepted degradation (#599, fin-core's `Mapping`): an own record that removes a range
+        // another author moved since the frame. Its inverse re-inserts the range where the
+        // frame had it, and a mirror recovers only what the earlier step of the pair removed,
+        // so a position the move carried the range over is `REMOVED` against the record
+        // (`own_record_removing_a_moved_range_drops_what_lies_there`).
+        let residual = |name: &str| {
+            own.get(name) == Some(&true)
+                && conflicts
+                    .iter()
+                    .any(|c| c["reason"] == "REMOVED" && c["againstTx"] == name)
+        };
+        // `because` is the tx the drop follows from: never an own one the store committed. A
+        // conflict with no record to blame (the state at the head) is judged by it too.
+        if let Some(b) = d["because"].as_str() {
             assert!(
-                !own.contains_key(name) || residual,
-                "dropped against own committed {name}: {d}"
+                !own.contains_key(b) || residual(b),
+                "dropped because of own committed {b}: {d}"
             );
+        }
+        for c in &conflicts {
+            if let Some(name) = c["againstTx"].as_str() {
+                assert!(
+                    !own.contains_key(name) || residual(name),
+                    "dropped against own committed {name}: {d}"
+                );
+            }
         }
     }
 }
@@ -532,11 +563,19 @@ fn shape(s: &Server) -> String {
         .replace(&format!("_{}", s.tag), "_TAG")
 }
 
-/// Sends and commits until nothing is pending, a refusal rejected; the drops.
-fn settle(sess: &mut Session, s: &mut Server, dropped: &mut Vec<String>) {
+/// Sends and commits until nothing is pending, a refusal rejected; the drops. Before `hold` is
+/// sent (once), another author's [`holding`] record is committed; with `strict`, every sent tx
+/// the store commits must have been predicted.
+fn settle(
+    sess: &mut Session,
+    s: &mut Server,
+    dropped: &mut Vec<String>,
+    hold: &mut Option<String>,
+    strict: bool,
+) {
     let mut flight: Flight = None;
     for _ in 0..200 {
-        catch_up_some(sess, s, u64::MAX / 2, true);
+        catch_up_some(sess, s, u64::MAX / 2, strict);
         for e in serde_json::to_value(sess.take_events())
             .unwrap()
             .as_array()
@@ -549,15 +588,36 @@ fn settle(sess: &mut Session, s: &mut Server, dropped: &mut Vec<String>) {
         if sess.pending().is_empty() {
             return;
         }
+        if let Some(head) = sess.pending().first()
+            && hold.as_ref() == Some(&head.tx_id)
+        {
+            *hold = None;
+            holding(s);
+        }
         send_head(sess, s, &mut flight, true);
     }
     panic!("not settled: {:?}", sess.pending());
 }
 
+/// Another author's record that holds a sent tx carrying [`bait`] for a client that measures:
+/// the caption size [`TOO_BIG`], and a ripple caption at 0, which moves the bait (so the held
+/// tx's record differs from its form) and nothing on `t1` (so the own script means the same
+/// whether it is written before the record or after it).
+fn holding(s: &mut Server) {
+    let mut cap = op(caption(s, "$z", 0, "ab"));
+    cap["mode"] = "ripple".into();
+    let ops = vec![text_size(s, TOO_BIG), serde_json::from_value(cap).unwrap()];
+    s.foreign("fz", ops);
+}
+
 /// Proposes `script` (own edits only) all at once (`queued`), or each once the one before it
-/// committed; the head and the proposals' fates. `measuring`: in a [`mismeasuring`] session,
-/// the proposals [`baited`].
-fn script_run(script: &[Edit], queued: bool, measuring: bool) -> (String, Fates) {
+/// committed; the head and the proposals' fates. `held`: in a [`mismeasuring`] session, the
+/// `held`-th proposal carries [`bait`] and another author's [`holding`] record is committed
+/// just before it is sent, so it is held and the rest (when queued) are rebased past its
+/// record, which differs from its form (#599).
+fn script_run(script: &[Edit], queued: bool, held: Option<usize>) -> (String, Fates) {
+    let measuring = held.is_some();
+    let mut hold = held.map(|k| format!("p{k}"));
     let (mut s, mut sess) = if measuring {
         mismeasuring()
     } else {
@@ -569,10 +629,16 @@ fn script_run(script: &[Edit], queued: bool, measuring: bool) -> (String, Fates)
     let mut dropped = Vec::new();
     for (n, e) in script.iter().enumerate() {
         let before = sess.pending().len();
-        if let Some(p) = proposal_of(&sess, &s, e, n).filter(|_| measuring) {
-            let _ = sess.propose(&baited(p, &s, e));
-        } else if !measuring {
-            propose(&mut sess, &s, e, n);
+        match proposal_of(&sess, &s, e, n) {
+            Some(p) if held == Some(n) => {
+                let mut v: Value = serde_json::from_str(&p).unwrap();
+                v["ops"].as_array_mut().unwrap().insert(0, bait(&s));
+                let _ = sess.propose(&v.to_string());
+            }
+            Some(p) => {
+                let _ = sess.propose(&p);
+            }
+            None => {}
         }
         let tx_id = format!("p{n}");
         if sess.pending().len() == before && sess.pending().iter().all(|r| r.tx_id != tx_id) {
@@ -584,10 +650,10 @@ fn script_run(script: &[Edit], queued: bool, measuring: bool) -> (String, Fates)
             "names without a reference: {untracked:?}"
         );
         if !queued {
-            settle(&mut sess, &mut s, &mut dropped);
+            settle(&mut sess, &mut s, &mut dropped, &mut hold, !measuring);
         }
     }
-    settle(&mut sess, &mut s, &mut dropped);
+    settle(&mut sess, &mut s, &mut dropped, &mut hold, !measuring);
     assert_converged(&sess, &s);
     let committed = s
         .store
@@ -771,11 +837,11 @@ proptest! {
     }
 
     #[test]
-    fn queued_equals_serial(script in keyed_script()) {
-        for measuring in [false, true] {
-            let serial = script_run(&script, false, measuring);
-            let queued = script_run(&script, true, measuring);
-            prop_assert_eq!(queued, serial, "measuring: {}", measuring);
+    fn queued_equals_serial((script, held) in keyed_script()) {
+        for held in [None, Some(held)] {
+            let serial = script_run(&script, false, held);
+            let queued = script_run(&script, true, held);
+            prop_assert_eq!(queued, serial, "held: {:?}", held);
         }
     }
 

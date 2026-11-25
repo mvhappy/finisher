@@ -283,4 +283,16 @@ fn own_record_removing_a_moved_range_drops_what_lies_there() {
     assert_eq!(dropped(&ev), expect, "{ev}");
     s.try_at("test", "p1", base, vec![moved])
         .expect("the store commits p1 written at its base");
+    // The store's own rebase of the two as one transaction refuses p1's op the same way, so no
+    // choice of steps on this side keeps it: the fix is fin-core's (lane C).
+    let mut s = server();
+    let (c1, c2) = (s.id("c1"), s.id("c2"));
+    let base = s.rev();
+    s.foreign("f1", vec![move_to(&c1, "t1", 12, InsertMode::Overwrite)]);
+    let moved = move_to(&c2, "t1", 11, InsertMode::Overwrite);
+    let e = s
+        .try_at("test", "q", base, vec![delete(&c1), moved])
+        .expect_err("the store refuses the pair as one tx");
+    assert_eq!(e.details["conflicts"][0]["reason"], "REMOVED", "{e:?}");
+    assert_eq!(e.details["conflicts"][0]["opIndex"], 1, "{e:?}");
 }

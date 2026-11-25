@@ -8,9 +8,12 @@
 //! head applied there under the record's ids, whatever the record's ops (#599): a held or
 //! mispredicted head's record is the same edit redone past the records, so what the rest do
 //! inside its range, or to an edge it moved, is kept as the server's serial commit keeps it. A
-//! genuinely different record (shifts of other sizes, or the `apply_in` fallback, mirrored only
-//! by equal ops) still drops what it removes (`REMOVED`). So does an own record removing a range
-//! another author moved since the frame: a mirror recovers only what the earlier step removed.
+//! genuinely different record (shifts of other sizes or another number of them, or the
+//! `apply_in` fallback, mirrored only by equal ops) still drops what it removes (`REMOVED`).
+//! Accepted degradation (fin-core's `Mapping`): an own record removing a range another author
+//! moved since the frame drops a later tx whose position the move carried that range over
+//! (`REMOVED` against the record), though the store commits it: a mirror recovers only what its
+//! earlier step removed, not what its later one does.
 
 use std::collections::BTreeMap;
 
@@ -108,9 +111,10 @@ impl Pending {
     /// those ids, the step of its own txId (its record, or its exact prediction) mirrors the
     /// inverse whatever its ops (#599): it is the same edit, redone past the records, as the
     /// server's serial commit has it, so a later tx inside its range, or of an edge it moved, is
-    /// not judged against it. Positions are recovered through the pair when the two have shifts
-    /// of one size on the same track; otherwise (a genuinely different record) one the inverse
-    /// removed is still `REMOVED`. A head that applied only under fresh ids (the fallback) is
+    /// not judged against it. Positions are recovered through the pair when the two have the
+    /// same number of shifts, the paired ones of one size on the same track (fin-core's
+    /// `Mapping::recover`); otherwise (a genuinely different record) one the inverse removed is
+    /// still `REMOVED`. A head that applied only under fresh ids (the fallback) is
     /// mirrored only by a step holding the inverse's ops; a refused one (`named` `None`), never.
     pub(crate) fn past_head(
         &self,

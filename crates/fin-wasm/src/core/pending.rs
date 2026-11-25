@@ -35,8 +35,8 @@
 //!   step 4.0 spike, #321). An own record replaces its prediction whatever it says
 //!   (`resolved {txId, rev, bindings}`), and the rest continue from it: past its inverse in the
 //!   frame, mirrored by it whenever it applied there under its ids (#599); a genuinely
-//!   different record (other step sizes, or the `apply_in` fallback) still drops what it
-//!   removes ([`crate::core::pending_resolve`]). Every record recomputes
+//!   different record (other step sizes or another number of steps, or the `apply_in`
+//!   fallback) still drops what it removes ([`crate::core::pending_resolve`]). Every record recomputes
 //!   the queue (`rebased {txId}`). Each tx keeps `proposedRev`, the committed rev it was proposed
 //!   at: the `seenRev` of arch D41 a stamped session sends, and judges as the store does
 //!   ([`crate::core::pending_seen`]).
@@ -161,7 +161,12 @@ pub enum Event {
     },
     /// The committed state under the tx changed; it was recomputed (see `pending()`).
     Rebased { tx_id: String },
-    /// The tx was removed: `error` is why, `because` the tx whose loss caused it.
+    /// The tx was removed: `error` is why. `because`, when present, is the tx the drop follows
+    /// from: an earlier one dropped, withdrawn or refused (whose entities it names, or past
+    /// whose removal it conflicts), or the answered sent one when the conflict names it
+    /// (`againstTx`) or its entities, its record binds no placeholder the tx names, or it holds
+    /// the queue past the record window. Absent for a conflict with another author's record or
+    /// with the state at the head, and for the seen-rev judgment (#599).
     Dropped {
         tx_id: String,
         error: CoreError,
