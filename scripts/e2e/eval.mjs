@@ -80,6 +80,8 @@ export async function run() {
     outputs.push({ name: `eval ${args[0]}`, text: `${r.stdout}${r.stderr}` });
     return { status: r.status, signal: r.signal, out: `${r.stdout}${r.stderr}` };
   };
+  /** Whether a runner killed itself (`FIN_EVAL_TEST_CRASH`): SIGKILL on POSIX; on Windows no signal and a non-zero exit code (#488, #689). */
+  const killedItself = (r) => (process.platform === "win32" ? r.signal === null && r.status !== null && r.status !== 0 : r.signal === "SIGKILL");
   /** `pnpm eval report`, in this process: the command has no `--root` (it reads the checkout's `archive/`), so `main` takes the temp checkout as its context. */
   const reportCmd = async (root, args) => {
     const { main } = await import(pathToFileURL(CLI).href);
@@ -205,7 +207,7 @@ export async function run() {
     const deep = makeRoot(tmp, "d".repeat(72));
     const crash = { FIN_TEST_HOOKS: "1", FIN_EVAL_TEST_CRASH: "running" };
     const killed = evalCmd(deep, ["run", "--cli", "fake", "--tasks", tasksA, "--run-id", "kill", "--yes"], crash);
-    assertEqual(killed.signal, "SIGKILL", `the runner was not killed: ${killed.out}`);
+    assertEqual(killedItself(killed), true, `the runner was not killed: ${killed.out}`);
     const killDir = runDirOf(deep, "kill");
     runs.push([killDir, deep]);
     const firstPid = serverPid(killDir);
@@ -239,7 +241,7 @@ export async function run() {
 
     step(6, "pnpm eval clean removes a deep run's server data and stops its server");
     const gone = evalCmd(deep, ["run", "--cli", "fake", "--tasks", tasksA, "--only", "title-card", "--run-id", "gone", "--yes"], crash);
-    assertEqual(gone.signal, "SIGKILL", `the second runner was not killed: ${gone.out}`);
+    assertEqual(killedItself(gone), true, `the second runner was not killed: ${gone.out}`);
     const goneDir = runDirOf(deep, "gone");
     runs.push([goneDir, deep]);
     const gonePid = serverPid(goneDir);
