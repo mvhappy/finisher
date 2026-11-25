@@ -172,6 +172,9 @@ pub(super) struct Plan {
     /// Items the neighbour read passes over: off their place in ours' author's frame
     /// (`seen_frame`).
     pub skip: Vec<String>,
+    /// Per item of `neighbours`, its neighbours' ids in ours' author's frame: never passed
+    /// over on that side.
+    pub beside: Vec<(Option<String>, Option<String>)>,
 }
 
 /// An entity as an op reads it ([`entity`]).
@@ -238,7 +241,11 @@ impl Reads {
             neighbours: plan
                 .neighbours
                 .iter()
-                .map(|i| around(project, i, &plan.skip))
+                .enumerate()
+                .map(|(n, i)| {
+                    let beside = plan.beside.get(n).cloned().unwrap_or_default();
+                    around(project, i, &plan.skip, &beside)
+                })
                 .collect(),
         }
     }
@@ -496,20 +503,27 @@ pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Optio
     (kept && !new.is_empty() && new.iter().all(|x| x.start >= old)).then_some(old)
 }
 
-/// Item `id`'s neighbours ([`Around`]), passing over the items of `skip`; `None` when it does
-/// not exist.
-pub(super) fn around(project: &Project, id: &str, skip: &[String]) -> Option<Around> {
+/// Item `id`'s neighbours ([`Around`]), passing over the items of `skip`, but never over
+/// `beside.0` before it nor `beside.1` after it; `None` when it does not exist.
+pub(super) fn around(
+    project: &Project,
+    id: &str,
+    skip: &[String],
+    beside: &(Option<String>, Option<String>),
+) -> Option<Around> {
     let (at, i) = find_item(project, id)?;
     let items = &at.get(project).items;
-    let here = |x: &&Item| !skip.contains(&x.id);
+    let here = |x: &Item, own: &Option<String>| {
+        !skip.contains(&x.id) || own.as_deref() == Some(x.id.as_str())
+    };
     let prev = items[..i]
         .iter()
         .rev()
-        .find(here)
+        .find(|x| here(x, &beside.0))
         .and_then(|x| Some((x.id.clone(), x.end().ok()?)));
     let next = items[i + 1..]
         .iter()
-        .find(here)
+        .find(|x| here(x, &beside.1))
         .map(|x| (x.id.clone(), x.start));
     Some((prev, next))
 }

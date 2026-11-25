@@ -6,32 +6,27 @@
 //!   `Assoc::Before` through her records and ours' earlier ops (`seen_pos::back_as`), so a
 //!   ripple of hers that closed a range inside the span widens it below her record; an end
 //!   exactly at the range she closed stays before it.
-//! - **The neighbours of what ours trims or slides:** the read passes over an item ([`Plan`]'s
-//!   `skip`) only when such a record or op took it off its place: its diff has the item
-//!   `removed`, or moved (`updated`, path `start`), and the item is not on the same track at
-//!   the same start after it; and no later record or op of hers put it back (`added`). A
-//!   plain "pass over what her later records took off the track" would read past an item her
-//!   undo restored where another author had changed it (#714).
+//! - **The neighbours of what ours trims or slides:** below such a record or op, the read
+//!   passes over an item on one side of ours' item ([`Plan`]'s `skip`, [`pass`]) only when
+//!   (1) its diff has the item `removed` or moved (`updated`, path `start`); (2) in the state
+//!   before it, the item lies beside ours' item on that side, with nothing between them but
+//!   items the read already passes over; and (3) it is not ours' item's neighbour on that side
+//!   in her frame (`Plan::beside`: the base with ours' earlier ops applied). So an item she
+//!   only slid, moved within its place, put back, or moved away and back is still read where
+//!   another author changed it (#714), and one she removed or moved past ours' item is not.
 
 use std::collections::BTreeSet;
 
 use crate::apply::{Applier, ApplyEnv, ApplyMode};
 use crate::error::CoreError;
 use crate::ids::MemIds;
-use crate::model::Project;
+use crate::model::{Item, Project};
 use crate::ops::util::find_item;
 use crate::time::Rational;
 use crate::tx::{Change, ChangeKind, CommittedTx, Diff, EntityKind, Tx};
 
 use super::map::{Assoc, Mapping, Unmapped};
-use super::seen_reads::Plan;
-
-/// Where an item is: its track and start; `None` when it does not exist.
-fn place(project: &Project, id: &str) -> Option<(String, Rational)> {
-    let (at, i) = find_item(project, id)?;
-    let t = at.get(project);
-    Some((t.id.clone(), t.items[i].start))
-}
+use super::seen_reads::{Plan, around};
 
 /// The items `changes` take out of their place: removed, or moved (`updated`, path `start`).
 fn taken(changes: &[Change]) -> BTreeSet<&str> {
@@ -46,108 +41,110 @@ fn taken(changes: &[Change]) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The items `changes` put back (`added`).
-fn put_back(changes: &[Change]) -> impl Iterator<Item = String> + '_ {
-    changes
-        .iter()
-        .filter(|ch| ch.kind == EntityKind::Item && ch.change == ChangeKind::Added)
-        .map(|ch| ch.id.clone())
+/// Whether `changes` move an item's place: added, removed or moved (path `start`).
+fn places(changes: &[Change]) -> bool {
+    changes.iter().any(|ch| {
+        ch.kind == EntityKind::Item
+            && (matches!(ch.change, ChangeKind::Added | ChangeKind::Removed)
+                || ch.path.as_deref() == Some("start"))
+    })
 }
 
-/// The items of `taken` off their place from `before` to `after`.
-fn off(taken: BTreeSet<&str>, before: &Project, after: &Project) -> Vec<String> {
-    taken
-        .into_iter()
-        .filter(|id| place(before, id) != place(after, id))
-        .map(str::to_string)
+/// The neighbours' ids of each item `plan` reads the neighbours of, in `project`.
+fn beside(project: &Project, plan: &Plan) -> Vec<(Option<String>, Option<String>)> {
+    let none = (None, None);
+    plan.neighbours
+        .iter()
+        .map(|x| {
+            let (prev, next) = around(project, x, &[], &none).unwrap_or_default();
+            (prev.map(|n| n.0), next.map(|n| n.0))
+        })
         .collect()
 }
 
-/// Per op of ours, the items its later records and ops put back so far: the neighbour read
-/// below a record of hers that took one off still meets it.
-#[derive(Debug, Default)]
-pub(super) struct Frame {
-    kept: Vec<BTreeSet<String>>,
+/// Below a record or op with `changes`, applied to `before`: `plan`'s neighbour read passes
+/// over each item it took that lies beside an item read, walking outwards on both sides in
+/// `before` over items already passed over, until the first item it left alone or that is
+/// that item's neighbour on that side in ours' author's frame (`plan.beside`).
+fn pass(plan: &mut Plan, changes: &[Change], before: &Project) {
+    let taken = taken(changes);
+    if taken.is_empty() {
+        return;
+    }
+    let mut more: Vec<String> = Vec::new();
+    for (n, x) in plan.neighbours.iter().enumerate() {
+        let Some((at, i)) = find_item(before, x) else {
+            continue;
+        };
+        let items = &at.get(before).items;
+        let (prev, next) = plan.beside.get(n).cloned().unwrap_or_default();
+        let mut walk = |side: &mut dyn Iterator<Item = &Item>, own: Option<String>| {
+            for z in side {
+                if own.as_deref() == Some(z.id.as_str()) {
+                    break;
+                }
+                if plan.skip.contains(&z.id) || more.contains(&z.id) {
+                    continue;
+                }
+                if !taken.contains(z.id.as_str()) {
+                    break;
+                }
+                more.push(z.id.clone());
+            }
+        };
+        walk(&mut items[..i].iter().rev(), prev);
+        walk(&mut items[i + 1..].iter(), next);
+    }
+    plan.skip.extend(more);
 }
 
-impl Frame {
-    /// The frame of ours' ops (`own`: their diffs, in order) at `base` (`tx`, applied in
-    /// `mode`): each plan that reads neighbours passes over what ours' earlier ops took off
-    /// their place and did not put back. The ops are replayed only when an earlier one moved
-    /// an item (a removed one is off its place without it).
-    pub fn new(
-        base: &Project,
-        tx: &Tx,
-        mode: ApplyMode,
-        own: &[Diff],
-        plans: &mut [Plan],
-    ) -> Result<Frame, CoreError> {
-        let n = plans.len();
-        let mut kept = vec![BTreeSet::new(); n];
-        let last = plans.iter().rposition(|p| !p.neighbours.is_empty());
-        let Some(last) = last.filter(|&k| k > 0) else {
-            return Ok(Frame { kept });
-        };
-        let moves = own[..last].iter().any(|d| {
-            d.changes
-                .iter()
-                .any(|ch| ch.kind == EntityKind::Item && ch.path.as_deref() == Some("start"))
-        });
-        // The state before each op up to `last`, when a move needs it.
-        let mut states: Vec<Project> = Vec::new();
-        if moves {
-            let mut run = Applier::new(base, tx.schema_version, mode, ApplyEnv::default())?;
-            run.reserve(&tx.ops);
-            let ids = &mut MemIds::after(base);
-            states.push(base.clone());
-            for (j, op) in tx.ops[..last].iter().enumerate() {
-                run.op(j, op, ids)?;
-                states.push(run.project().clone());
-            }
+/// Ours' ops in her frame at `base` (`tx`, applied in `mode`; `own`: their diffs, in order):
+/// each plan that reads neighbours reads `beside` in the state before its op, and passes over
+/// what ours' earlier ops took ([`pass`], the latest first, each in the state before it). The
+/// ops are replayed only when an earlier one adds, removes or moves an item; otherwise the
+/// base's neighbours hold.
+pub(super) fn earlier(
+    base: &Project,
+    tx: &Tx,
+    mode: ApplyMode,
+    own: &[Diff],
+    plans: &mut [Plan],
+) -> Result<(), CoreError> {
+    let Some(last) = plans.iter().rposition(|p| !p.neighbours.is_empty()) else {
+        return Ok(());
+    };
+    if !own[..last].iter().any(|d| places(&d.changes)) {
+        for plan in plans.iter_mut().filter(|p| !p.neighbours.is_empty()) {
+            plan.beside = beside(base, plan);
         }
-        let mut skip: BTreeSet<String> = BTreeSet::new();
-        for (j, d) in own[..last].iter().enumerate() {
-            let taken = taken(&d.changes);
-            match states.get(j..j + 2) {
-                Some([before, after]) => skip.extend(off(taken, before, after)),
-                // Removals only: each is off its place after its op.
-                _ => skip.extend(taken.into_iter().map(str::to_string)),
-            }
-            for id in put_back(&d.changes) {
-                skip.remove(&id);
-            }
-            let k = j + 1;
-            if !plans[k].neighbours.is_empty() {
-                plans[k].skip = skip.iter().cloned().collect();
-            }
-        }
-        for (k, set) in kept.iter_mut().enumerate() {
-            set.extend(own[..k].iter().flat_map(|d| put_back(&d.changes)));
-        }
-        Ok(Frame { kept })
+        return Ok(());
     }
-
-    /// Steps a record `c` of ours' author (`before` → `after`) before the base: each plan
-    /// that reads neighbours passes over what it took off their place, unless a later record
-    /// or op of hers put it back.
-    pub fn own_record(
-        &mut self,
-        c: &CommittedTx,
-        before: &Project,
-        after: &Project,
-        plans: &mut [Plan],
-    ) {
-        let off = off(taken(&c.diff.changes), before, after);
-        for (plan, kept) in plans.iter_mut().zip(&mut self.kept) {
-            if !plan.neighbours.is_empty() {
-                for id in off.iter().filter(|id| !kept.contains(*id)) {
-                    if !plan.skip.contains(id) {
-                        plan.skip.push(id.clone());
-                    }
-                }
-            }
-            kept.extend(put_back(&c.diff.changes));
+    // The state before each op up to `last`.
+    let mut states = vec![base.clone()];
+    let mut run = Applier::new(base, tx.schema_version, mode, ApplyEnv::default())?;
+    run.reserve(&tx.ops);
+    let ids = &mut MemIds::after(base);
+    for (j, op) in tx.ops[..last].iter().enumerate() {
+        run.op(j, op, ids)?;
+        states.push(run.project().clone());
+    }
+    for (k, plan) in plans[..=last].iter_mut().enumerate() {
+        if plan.neighbours.is_empty() {
+            continue;
         }
+        plan.beside = beside(&states[k], plan);
+        for j in (0..k).rev() {
+            pass(plan, &own[j].changes, &states[j]);
+        }
+    }
+    Ok(())
+}
+
+/// Steps a record `c` of ours' author before the base (`before`: the state before it): each
+/// plan that reads neighbours passes over what it took ([`pass`]).
+pub(super) fn own_record(c: &CommittedTx, before: &Project, plans: &mut [Plan]) {
+    for plan in plans.iter_mut().filter(|p| !p.neighbours.is_empty()) {
+        pass(plan, &c.diff.changes, before);
     }
 }
 
