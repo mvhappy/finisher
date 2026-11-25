@@ -386,7 +386,9 @@ fn no_subject_in_any_intent() {
     let schema = (kind("log.commit", 3).unwrap().schema)();
     let props = &schema["$defs"]["IntentTx"]["properties"];
     assert!(props.get("subject").is_none(), "{props}");
-    assert_eq!(props["stack"]["$ref"], json!("#/$defs/Hashed"));
+    let stack = &props["stack"];
+    let r = stack.get("$ref").unwrap_or(&stack["allOf"][0]["$ref"]);
+    assert_eq!(r, &json!("#/$defs/Hashed"), "{stack}");
     assert!(props.get("seenRev").is_some(), "{props}");
     // A stored intent naming one reads without it.
     let mut v = serde_json::to_value(IntentTx::from_tx(seen_tx(), &key)).unwrap();

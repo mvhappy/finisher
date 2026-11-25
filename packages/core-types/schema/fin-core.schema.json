@@ -10344,7 +10344,12 @@
           "type": "integer"
         },
         "stack": {
-          "$ref": "#/$defs/Hashed"
+          "allOf": [
+            {
+              "$ref": "#/$defs/Hashed"
+            }
+          ],
+          "description": "The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author\nis. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes\nas that author does; the owner's stack hashes as its name, `owner`."
         },
         "txId": {
           "$ref": "#/$defs/IdRef"

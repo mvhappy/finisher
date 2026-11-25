@@ -1,7 +1,7 @@
 //! Edit intents (plan D, Decision 22; content `txIntent`): a [`Tx`] as the journal keeps it.
 //! Content is still "never raw" (Decision 4): [`IntentTx::from_tx`] keys the free-text author,
 //! a txId that is not a ULID (an idempotency key), the unkeyed `argsHash`, a rollback's
-//! `stack` (the same keyed hash as that stack's author, #645) and every `asset.add` and
+//! `stack` (keyed as an author is, #645) and every `asset.add` and
 //! `asset.update` `location.path` (the op fields that hold a file path; the other `path`s of
 //! ops are parameter paths), and keeps the ops otherwise as they are (captions, names and
 //! labels are the user's content; a location's root and its library or folder id stay).
@@ -52,8 +52,9 @@ pub struct IntentTx {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "u64")]
     seen_rev: Option<u64>,
-    // The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
-    // is: the same hash as that stack's author.
+    /// The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
+    /// is. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes
+    /// as that author does; the owner's stack hashes as its name, `owner`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Hashed")]
     stack: Option<Hashed>,
