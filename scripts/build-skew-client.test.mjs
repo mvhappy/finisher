@@ -106,7 +106,7 @@ function env(extra = {}) {
   writeFileSync(log, "");
   mkdirSync(bin);
   // The script runs `pnpm` through the shell on Windows, which finds `pnpm.cmd` (#719).
-  if (WIN) writeFileSync(join(bin, "pnpm.cmd"), `@echo pnpm %*>>"${log}"\r\n`);
+  if (WIN) writeFileSync(join(bin, "pnpm.cmd"), `@>>"${log}" echo pnpm %*\r\n`); // redirect first: a final digit argument is not a handle
   else writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "${log}"\n`);
   if (!WIN) chmodSync(join(bin, "pnpm"), 0o755);
   const target = join(dir, "target");
