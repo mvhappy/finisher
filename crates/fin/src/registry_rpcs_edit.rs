@@ -56,10 +56,9 @@ macro_rules! insert {
         )
     };
 }
+pub(crate) use op;
 
 pub const EDIT_ROWS: &[Row] = &[
-    row!("asset.add", op!("asset.add"), TX),
-    row!("asset.update", op!("asset.update"), TX),
     row!(
         "clip.insert",
         &[
@@ -110,40 +109,6 @@ pub const EDIT_ROWS: &[Row] = &[
     row!("bin.add", op!("bin.add"), TX),
     row!("bin.move", op!("bin.move"), TX),
     row!("bin.remove", op!("bin.remove"), TX),
-    row!("asset.move", op!("asset.move"), TX),
-    row!("asset.remove", op!("asset.remove"), TX),
-    // The server probes and commits the op itself; a client may also send it in a tx.
-    row!(
-        "asset.reprobe",
-        &[
-            RpcUse {
-                method: "asset.reprobe",
-                matches: &[]
-            },
-            RpcUse {
-                method: "tx.commit",
-                matches: &[(OP, Match::Eq("asset.reprobe"))]
-            },
-        ],
-        &["projectId", "branch", "asset"]
-    ),
-    // Arch D40: the server records what it read (`asset.hash`, `asset.update`) as its own author.
-    row!(
-        "asset.hash",
-        &[RpcUse {
-            method: "asset.hash",
-            matches: &[]
-        }],
-        &["projectId", "branch", "asset"]
-    ),
-    row!(
-        "asset.relink",
-        &[RpcUse {
-            method: "asset.relink",
-            matches: &[]
-        }],
-        &["projectId", "branch", "asset"]
-    ),
     row!("param.set", op!("param.set"), TX),
     row!("keyframe.set", op!("keyframe.set"), TX),
     row!("keyframe.remove", op!("keyframe.remove"), TX),

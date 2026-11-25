@@ -20,18 +20,6 @@ pub const INSPECT_COMMANDS: &[Command] = &[
         )
     },
     Command {
-        output: read_output_of::<inspect::out::AssetLsOutput>(),
-        marks: &[Mark::Sees],
-        ..read(
-            1140,
-            "asset.ls",
-            "asset",
-            "[--bin <bN>] [--offset <n>] [--limit <n>]",
-            "assets: id, kind, path, bin, duration",
-            || schema_of::<inspect::AssetLsArgs>("asset.ls"),
-        )
-    },
-    Command {
         output: read_output_of::<inspect::out::BinLsOutput>(),
         marks: &[Mark::Sees],
         ..read(
@@ -63,7 +51,6 @@ const PB: &[&str] = &["projectId", "branch"];
 /// `history.log` (`tx.get` for one record, a helper).
 pub const INSPECT_ROWS: &[Row] = &[
     row!("track.ls", rpc!(), PB),
-    row!("asset.ls", rpc!(), PB),
     row!("bin.ls", rpc!(), PB),
     row!("effect.ls", rpc!(), PB),
 ];

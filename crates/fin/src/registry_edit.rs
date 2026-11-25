@@ -1,24 +1,11 @@
 //! The composable commands' registry entries: `asset.add`, `clip.*` (4B) and the 4C edits (plan
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
-use crate::commands::edit::out::{HashOutput, RelinkOutput, ReprobeOutput};
 use crate::commands::item::out as i;
-use crate::commands::{asset, bin, clip, item, marker, media, timeline, track, transition};
-use crate::registry::{Command, Mark, edit, one_of, schema_of};
-use crate::registry_output::output_of;
+use crate::commands::{bin, clip, item, marker, media, timeline, track, transition};
+use crate::registry::{Command, edit, one_of, schema_of};
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    Command {
-        marks: &[Mark::Path("path")],
-        ..edit::<i::AssetAdd>(
-            390,
-            "asset.add",
-            "asset",
-            "<path> [--matte]",
-            "probe a file (media, image, SVG, dotLottie, font, LUT; a video as a matte) and add it; binds $asset",
-            || schema_of::<asset::AddArgs>("asset.add"),
-        )
-    },
     edit::<i::ClipInsert>(
         400,
         "clip.insert",
@@ -257,65 +244,4 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "remove an empty bin",
         || schema_of::<bin::RemoveArgs>("bin.remove"),
     ),
-    edit::<i::AssetMove>(
-        690,
-        "asset.move",
-        "asset",
-        "<aN> [--bin <bN>]",
-        "file an asset in a bin (top level without --bin)",
-        || schema_of::<asset::MoveArgs>("asset.move"),
-    ),
-    edit::<i::AssetRemove>(
-        700,
-        "asset.remove",
-        "asset",
-        "<aN>",
-        "remove an unused asset (ASSET_IN_USE lists its users)",
-        || schema_of::<asset::RemoveArgs>("asset.remove"),
-    ),
-    // The server probes and commits it: no `Write` holds it, so a line cannot.
-    Command {
-        composable: false,
-        output: output_of::<ReprobeOutput>(),
-        ..edit::<serde_json::Value>(
-            710,
-            "asset.reprobe",
-            "asset",
-            "<aN> [--deep]",
-            "probe a media asset's unchanged file again and record its display size, rotation and pixel aspect (server only)",
-            || schema_of::<asset::ReprobeArgs>("asset.reprobe"),
-        )
-    },
-    // Arch D40: the server hashes the file and commits `asset.hash` as its system author.
-    Command {
-        // The server commits as its own author, with no key or dry run of the caller's: a
-        // mutation (`--dry-run` and `--idem-key` refused), not a project write.
-        write: false,
-        composable: false,
-        output: output_of::<HashOutput>(),
-        ..edit::<serde_json::Value>(
-            720,
-            "asset.hash",
-            "asset",
-            "<aN> [--wait]",
-            "hash an asset's file whole now; --wait waits for the hash to be recorded (server only)",
-            || schema_of::<asset::HashArgs>("asset.hash"),
-        )
-    },
-    // Arch D40: the server converts a schema-8 `legacy` asset to a root (one `asset.update`).
-    Command {
-        // The server commits as its own author, with no key or dry run of the caller's: a
-        // mutation (`--dry-run` and `--idem-key` refused), not a project write.
-        write: false,
-        composable: false,
-        output: output_of::<RelinkOutput>(),
-        ..edit::<serde_json::Value>(
-            730,
-            "asset.relink",
-            "asset",
-            "<aN>",
-            "convert a legacy asset (a schema-8 project's path) to a root the server chooses (server only)",
-            || schema_of::<asset::RelinkArgs>("asset.relink"),
-        )
-    },
 ];
