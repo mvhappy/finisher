@@ -5,17 +5,15 @@
 (judge ruling 2026-11-25) moves her frame like her undo; oracle proof.
 
 ## Status
-- Rule built (fin-core `own_frames` + `Window::own_copies`, store `own_copy`, wasm none).
-- Oracle cases_760, mixed_with own copies in all four runners, store seen_history green.
-- Specs D41 and sp4 §4.3 updated.
+- Built, tested, specs updated; ready to push and merge into sp4c-edit-breadth.
 
 ## Next step
-- Finish the release sweep (seeds 1-300 x 4096), re-measure floors in seen_rev_props.
-- Targeted verification list, clippy, fmt, gates; e2e history scenario.
+- Coordinator: push to Gitea, merge.
 
 ## Blockers/questions
-- None.
+- Sweep placement seed 96 (seeds 1-300 x 4096) fails on a history of bob's records only
+  (a linked move over his appends): pre-existing, independent of #760; needs an issue.
 
 ## Last verification
-- fin-core seen_rev_props (debug, test-hooks): 106 passed. fin-store seen_history: 5 passed;
-  lib own_copy: passed.
+- e2e history PASS; gates 57/57; fin-core test-hooks, fin-store seen_rev/tx_seen_rev/
+  recover/seen_history/merge/pick/lib, fin-wasm pending, fin cli_seen_write: green.
