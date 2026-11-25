@@ -144,10 +144,14 @@ impl Store {
     /// have, the newest kept copy returns), then the shared lock and a new connection.
     ///
     /// Should that fail, the store stays on [`Store::disconnect`]'s refusing stand-in, without
-    /// the lock, and its ticks fail with `DB_ERROR` saying so (#762): like a failed open, the
-    /// project has to be opened again (no empty database that answers or takes writes).
+    /// the lock, and its ticks fail with `DB_ERROR {reason: DISCONNECTED}` (#762): like a
+    /// failed open, the project has to be opened again (fin-node's maintenance makes that error
+    /// fatal, so the server does). No empty database answers or takes writes meanwhile.
     pub(super) fn reconnect(&mut self, dir: &Path, db_path: &Path) -> Result<(), StoreError> {
         let reconnected = self.try_reconnect(dir, db_path);
+        if reconnected.is_err() {
+            self.db_lock = None;
+        }
         self.phase.disconnected = reconnected.as_ref().err().map(ToString::to_string);
         reconnected
     }
@@ -195,6 +199,7 @@ impl Store {
                 "DB_ERROR",
                 format!("the project database could not be reopened after a rebuild: {why}"),
             )
+            .with_details(serde_json::json!({ "reason": "DISCONNECTED" }))
             .with_fix("close the project and open it again")
             .into(),
         )

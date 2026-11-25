@@ -6,8 +6,8 @@
 // or target dir) is built in debug in the first target dir, where the tests look first: without it
 // the eval suites cannot load and `fin` hooks spawn nothing (#507). With `CARGO_TARGET_DIR` set, a
 // binary found only in the checkout's `target/` is built anew under it too, never rebuilt in the
-// checkout (#762, AGENTS.md); its copy there is searched first, so the checkout's is not run. A `vitest run` therefore
-// compiles whatever is stale or missing. One cargo call per package, with the arguments e2e uses: a
+// checkout (#762, AGENTS.md); its copy there is searched first, so the checkout's is not run. A
+// `vitest run` therefore compiles whatever is stale or missing. One cargo call per package, with the arguments e2e uses: a
 // combined `-p` selection would unify features and rebuild shared crates. Not under `CI`: CI builds
 // the binaries itself, with the workspace's features, just before the run. Runs after fin-node's
 // setup (they share the cargo lock); bounded at 10 minutes each.

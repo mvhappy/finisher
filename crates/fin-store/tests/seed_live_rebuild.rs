@@ -287,6 +287,13 @@ fn a_failed_reconnect_after_a_swap_refuses_every_call() {
     let err = s.tick(std::time::Instant::now()).unwrap_err();
     assert_eq!(err.code(), "DB_ERROR", "{err}");
     assert!(err.to_string().contains("reopen"), "{err}");
+    let err = CoreError::from(err);
+    assert_eq!(err.details["reason"], "DISCONNECTED", "{err:?}");
     assert!(s.project_at(MAIN, 4).is_err());
     assert!(try_commit(&mut s, "late", vec![asset("/m/late.mov")]).is_err());
+    // It holds no lock: `fin project rebuild` runs beside it, and the project opens again.
+    fin_store::rebuild_project(&e.data("lied"), &e.dir).unwrap();
+    drop(s);
+    let s = e.open("lied");
+    assert_eq!(s.head(MAIN), 6);
 }
