@@ -797,7 +797,7 @@ fn equal_epoch_lines_fork_and_block_commits() {
     let fork = r.fork.expect("a fork");
     assert_eq!(fork.reason, ForkReason::EqualEpoch);
     assert!(r.applied.is_empty());
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     let t = tx(&f, "f1", vec![asset("/m/f.mov")]);
     let err = code(f.commit(t).unwrap_err());
     assert_eq!(
@@ -865,7 +865,7 @@ fn conflict_copy_duplicates_are_harmless_and_unknown_records_are_quarantined() {
     assert_eq!(q.iter().map(|r| r.3.clone()).collect::<Vec<_>>(), recs);
     let ff = r.foreign.iter().find(|f| f.path == other).unwrap();
     assert_eq!((ff.known, ff.quarantined), (0, 2));
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ConflictCopy));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ConflictCopy));
     // Dedupe across polls.
     assert_eq!(f.import().unwrap().quarantined, 2);
     assert_eq!(quarantine(&f).len(), 2);
@@ -875,7 +875,7 @@ fn conflict_copy_duplicates_are_harmless_and_unknown_records_are_quarantined() {
     let r = f.import().unwrap();
     assert_eq!(r.quarantined, 0);
     assert_eq!(
-        f.read_only(),
+        f.read_only_for(MAIN),
         Some(ReadOnlyReason::ConflictCopy),
         "the Dropbox copy is still there"
     );

@@ -59,6 +59,10 @@ fn cannot_run(store: &mut Store) -> Option<String> {
 
 /// Whether phase 1 should plan `branch` now.
 fn branch_due(store: &Store, branch: &str, now: Instant, force: bool) -> bool {
+    // A branch read-only by its subtree is left as it is (`crate::scope`).
+    if store.import.scopes.contains_key(branch) {
+        return false;
+    }
     let pending = store.compact.seen.values().any(|s| s.blocks(branch));
     let due = force
         || (unpacked(store, branch) > TRIGGER

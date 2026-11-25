@@ -44,6 +44,7 @@
 //! - `PROJECT_FILE_CONFLICT`: a sync conflict copy of `finisher.project.json` sits in the
 //!   project folder (warning only: the copy is never read).
 
+mod branches;
 mod warnings;
 
 pub(crate) use warnings::missing_after;
@@ -52,7 +53,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
-use rusqlite::params;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
@@ -62,7 +62,7 @@ use crate::lease::LeaseState;
 use crate::scan::NotArrivedWhy;
 use crate::storage_kind::StorageKind;
 use crate::tick::Gate;
-use crate::{Store, StoreError, db};
+use crate::{Store, StoreError};
 use warnings::quarantine_summary;
 
 /// Polls a file may stay incomplete on a non-sync root before it is a warning.
@@ -124,6 +124,10 @@ pub struct BranchStatus {
     pub exported_through: u64,
     /// Bumped whenever an import takes records out of this branch's history (a rewind).
     pub generation: u64,
+    /// Read-only by its subtree (U2 stage 2: a fork or a conflict copy on it or an ancestor),
+    /// with the branch that caused it; absent when writable by subtree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<crate::BranchReadOnly>,
 }
 
 /// Records set aside now (`current` quarantine rows).
@@ -318,16 +322,42 @@ impl Follow {
 }
 
 impl Store {
-    /// Why the project is read-only, if it is (precedence in [`ReadOnlyReason`]).
+    /// Why the project is read-only, if it is (precedence in [`ReadOnlyReason`]): the
+    /// project's reasons, then the lease's. A branch's subtree reason is not among them
+    /// ([`Store::read_only_for`], U2 stage 2).
     pub fn read_only(&self) -> Option<ReadOnlyReason> {
+        self.project_read_only().or_else(|| self.lease_read_only())
+    }
+
+    /// Why a write on `branch` is refused, if it is: the project's reason, else its
+    /// subtree's (`CHAIN_FORK`, `CONFLICT_COPY` on it or an ancestor, [`crate::scope`]), else
+    /// the lease's (spec 4 §4.9.3 precedence).
+    pub fn read_only_for(&self, branch: &str) -> Option<ReadOnlyReason> {
+        self.project_read_only()
+            .or_else(|| self.branch_read_only(branch).map(|s| s.reason))
+            .or_else(|| self.lease_read_only())
+    }
+
+    /// The subtree reason of `branch` (an id or a name), if it has one.
+    pub fn branch_read_only(&self, branch: &str) -> Option<crate::BranchReadOnly> {
+        let scopes = &self.import.scopes;
+        if scopes.is_empty() {
+            return None;
+        }
+        scopes
+            .get(branch)
+            .or_else(|| scopes.get(&self.branch_or_raw(branch)))
+            .cloned()
+    }
+
+    /// The project's own reasons: the folder's content (import) and the project file.
+    pub(crate) fn project_read_only(&self) -> Option<ReadOnlyReason> {
         if let Some(r) = self.import.read_only() {
-            // `ChainFork` and `ConflictCopy` outrank the project file's reasons, and a newer
-            // segment or record (`NewerFormat`) an old project file.
+            // `ConflictCopy` outranks the project file's reasons, and a newer segment or
+            // record (`NewerFormat`) an old project file.
             if matches!(
                 r,
-                ReadOnlyReason::ChainFork
-                    | ReadOnlyReason::ConflictCopy
-                    | ReadOnlyReason::NewerFormat
+                ReadOnlyReason::ConflictCopy | ReadOnlyReason::NewerFormat
             ) || !(self.file_newer || self.file_old)
             {
                 return Some(r);
@@ -339,6 +369,11 @@ impl Store {
         if self.file_old {
             return Some(ReadOnlyReason::OldLayout);
         }
+        None
+    }
+
+    /// The lease's reason (stage 2: per project).
+    pub(crate) fn lease_read_only(&self) -> Option<ReadOnlyReason> {
         if self.holding() {
             return match self.ctl.gate {
                 Gate::Open => None,
@@ -410,41 +445,6 @@ impl Store {
         generation: u64,
     ) -> Result<bool, StoreError> {
         crate::history::acknowledge(&self.conn, branch, generation)
-    }
-
-    fn branch_status(&self) -> Result<Vec<BranchStatus>, StoreError> {
-        let mut out = vec![];
-        let ix = crate::branch::index::load(&self.conn)?;
-        // `main` first, then by numeric id (the index's order), then branches without an
-        // index row, by name.
-        let mut all = db::branches(&self.conn)?;
-        let mut ordered: Vec<String> = ix
-            .list()
-            .into_iter()
-            .map(|(_, i)| i.id.clone())
-            .filter(|id| all.contains(id))
-            .collect();
-        all.retain(|b| !ordered.contains(b));
-        ordered.append(&mut all);
-        for branch in ordered {
-            let info = ix.get(&branch);
-            let through: Option<i64> = self.conn.query_row(
-                "SELECT MAX(seq) FROM txs WHERE branch = ?1 AND exported = 1",
-                params![branch],
-                |r| r.get(0),
-            )?;
-            out.push(BranchStatus {
-                name: info.map_or_else(|| branch.clone(), |i| i.name.clone()),
-                parent: info.and_then(|i| i.parent.clone()),
-                fork_seq: info.map_or(0, |i| i.fork_seq),
-                state: info.map_or(fin_core::branch::BranchState::Active, |i| i.state()),
-                head: self.head_of(&branch),
-                generation: crate::history::current(&self.conn, &branch)?,
-                exported_through: through.map_or(Ok(0), db::to_u64)?,
-                branch,
-            });
-        }
-        Ok(out)
     }
 }
 

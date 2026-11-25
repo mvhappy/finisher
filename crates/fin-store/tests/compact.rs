@@ -758,7 +758,7 @@ fn a_conflict_copy_of_a_manifest_makes_the_project_read_only() {
     let other = compaction_dir(&e.dir).join("notes.txt");
     fs::write(&other, b"x").unwrap();
     e.poll(&mut a);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::ConflictCopy));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::ConflictCopy));
     assert_eq!(a.status().foreign.len(), 2);
     fs::remove_file(&copy).unwrap();
     e.poll(&mut a);

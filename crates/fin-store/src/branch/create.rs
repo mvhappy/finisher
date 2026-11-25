@@ -299,6 +299,8 @@ pub(crate) fn plan_create_with(
     crate::history_ops::merge_id_taken(txn, &r.tx_id)?;
     // The parent is only read (the fork): not a target of the guard (`crate::guard`).
     let parent = writable(txn, &r.from)?.id;
+    // The child joins the parent's subtree: read-only with it (`crate::scope`).
+    ctx.refuse_scoped(&parent)?;
     // Only read (its head never moves), but a partial head has no state to fork from.
     ctx.refuse_partial(&parent)?;
     let head = ctx.head(&parent)?;

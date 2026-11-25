@@ -70,6 +70,13 @@ export const BranchCreatedSchema = Schema.Struct({
   record: CommittedTxSchema,
 });
 export const branchCreatedMatches: Same<typeof BranchCreatedSchema.Type, T.BranchCreated> = true;
+export const ReadOnlyReasonSchema = Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "OLD_LAYOUT", "IMPORT_ERROR", "CATCHING_UP"]);
+export const readOnlyReasonMatches: Same<typeof ReadOnlyReasonSchema.Type, T.ReadOnlyReason> = true;
+export const BranchReadOnlySchema = Schema.Struct({
+  reason: ReadOnlyReasonSchema,
+  scope: Schema.String,
+});
+export const branchReadOnlyMatches: Same<typeof BranchReadOnlySchema.Type, T.BranchReadOnly> = true;
 export const BranchStatusSchema = Schema.Struct({
   branch: Schema.String,
   exportedThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -78,6 +85,7 @@ export const BranchStatusSchema = Schema.Struct({
   head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   name: Schema.String,
   parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  readOnly: Schema.optionalKey(BranchReadOnlySchema),
   state: BranchStateSchema,
 });
 export const branchStatusMatches: Same<typeof BranchStatusSchema.Type, T.BranchStatus> = true;
@@ -444,8 +452,6 @@ export const QuarantineSummarySchema = Schema.Struct({
   reasons: Schema.Record(Schema.String, Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
 });
 export const quarantineSummaryMatches: Same<typeof QuarantineSummarySchema.Type, T.QuarantineSummary> = true;
-export const ReadOnlyReasonSchema = Schema.Literals(["LEASE_HELD", "LEASE_LOST", "CHAIN_FORK", "CONFLICT_COPY", "NEWER_FORMAT", "OLD_LAYOUT", "IMPORT_ERROR", "CATCHING_UP"]);
-export const readOnlyReasonMatches: Same<typeof ReadOnlyReasonSchema.Type, T.ReadOnlyReason> = true;
 export const ReadOnlySchema = Schema.Struct({
   fix: Schema.String,
   reason: ReadOnlyReasonSchema,

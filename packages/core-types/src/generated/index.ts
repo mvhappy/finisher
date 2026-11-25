@@ -1464,6 +1464,44 @@ export type Link =
       undrops?: string[];
     };
 /**
+ * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
+ * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
+ * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
+ * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
+ *
+ * Not in the spec's table (Task 20 adds them):
+ * - `ImportError`: a record on the resolved chain cannot be applied
+ *   ([`ImportReport::error`]). Writing past it would build a line that servers able to
+ *   replay it see as a fork, so commits and export wait until a later pass no longer
+ *   reports it.
+ * - `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet
+ *   resolved every branch with nothing waiting (after waiting out the directory-cache
+ *   window when another server wrote before). Until then a commit or an export could extend
+ *   a line the folder has already moved past (plan Task 11, ordering rule).
+ *
+ * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
+ * `ImportError` (the folder's content: a person or an update must act, whoever holds the
+ * lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
+ * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
+ *
+ * Scopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own
+ * file, make only that branch's subtree read-only (`BranchStatus::read_only`); any other
+ * conflict copy, `NewerFormat`, `OldLayout` and `ImportError` are the project's. A write's
+ * reason is the project's, else its subtree's, else the lease's (`Store::read_only_for`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ReadOnlyReason".
+ */
+export type ReadOnlyReason =
+  | "LEASE_HELD"
+  | "LEASE_LOST"
+  | "CHAIN_FORK"
+  | "CONFLICT_COPY"
+  | "NEWER_FORMAT"
+  | "OLD_LAYOUT"
+  | "IMPORT_ERROR"
+  | "CATCHING_UP";
+/**
  * A built-in artifact kind. `transcript` is made in 8C; the others are reserved by name for
  * 8D–8F (they parse, and the host refuses them `ANALYZER_NOT_FOUND` until their batch).
  *
@@ -1847,39 +1885,6 @@ export type LeaseState =
       reason: string;
       state: "lost";
     };
-/**
- * Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,
- * `NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`
- * (spec §4.9.5: a folder below this code's format, never converted); the lease sets
- * `LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).
- *
- * Not in the spec's table (Task 20 adds them):
- * - `ImportError`: a record on the resolved chain cannot be applied
- *   ([`ImportReport::error`]). Writing past it would build a line that servers able to
- *   replay it see as a fork, so commits and export wait until a later pass no longer
- *   reports it.
- * - `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet
- *   resolved every branch with nothing waiting (after waiting out the directory-cache
- *   window when another server wrote before). Until then a commit or an export could extend
- *   a line the folder has already moved past (plan Task 11, ordering rule).
- *
- * Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
- * `ImportError` (the folder's content: a person or an update must act, whoever holds the
- * lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
- * `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ReadOnlyReason".
- */
-export type ReadOnlyReason =
-  | "LEASE_HELD"
-  | "LEASE_LOST"
-  | "CHAIN_FORK"
-  | "CONFLICT_COPY"
-  | "NEWER_FORMAT"
-  | "OLD_LAYOUT"
-  | "IMPORT_ERROR"
-  | "CATCHING_UP";
 /**
  * The project folder's storage kind: `local`, `network` or `sync:<provider>`.
  *
@@ -6812,6 +6817,22 @@ export interface Via {
   plugin: string;
 }
 /**
+ * Why a branch is read-only by its subtree (`branches[].readOnly` in `project.status`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BranchReadOnly".
+ */
+export interface BranchReadOnly {
+  /**
+   * `CHAIN_FORK` or `CONFLICT_COPY` (stage 2: also `REMOTE_OWNER`).
+   */
+  reason: ReadOnlyReason;
+  /**
+   * The branch whose fork or conflict copy caused it: this one or an ancestor.
+   */
+  scope: string;
+}
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchStatus".
  */
@@ -6841,6 +6862,11 @@ export interface BranchStatus {
    * The parent's id (`None` for `main`).
    */
   parent?: string | null;
+  /**
+   * Read-only by its subtree (U2 stage 2: a fork or a conflict copy on it or an ancestor),
+   * with the branch that caused it; absent when writable by subtree.
+   */
+  readOnly?: BranchReadOnly;
   state: BranchState;
 }
 /**

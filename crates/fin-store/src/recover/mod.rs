@@ -303,7 +303,11 @@ impl Store {
     pub fn recover(&mut self, r: RecoverReq) -> Result<RecoverReport, StoreError> {
         // It may move folder files and set records aside: an import read before is stale.
         self.phase.io_gen += 1;
-        let manual = manual(self.read_only());
+        // The project's reason, else a subtree's (`crate::scope`).
+        let manual = manual(
+            self.project_read_only()
+                .or_else(|| self.import.scopes.values().next().map(|s| s.reason)),
+        );
         if r.create.is_some() {
             check_key(&r.tx_id)?;
         }

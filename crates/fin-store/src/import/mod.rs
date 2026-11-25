@@ -148,6 +148,8 @@ pub(crate) struct ImportState {
     /// The `current` set last written to `quarantine`; `None` before the first pass.
     flagged: Option<BTreeSet<String>>,
     read_only: Option<ReadOnlyReason>,
+    /// The branches read-only by their subtree (`crate::scope`), as the last pass found.
+    pub(crate) scopes: crate::scope::Scopes,
     /// The last pass found a file or record that needs a newer Finisher.
     newer: bool,
     /// The last placeholder read: the next pass starts after it (hydration takes turns).
@@ -303,6 +305,7 @@ impl Store {
             import,
             server_id,
             project_dir,
+            folder: store_folder,
             ..
         } = self;
         let heads = heads.get_mut();
@@ -395,8 +398,13 @@ impl Store {
         branches.sort();
         let mut waiting = BTreeSet::new();
         let mut pending = BTreeSet::new();
+        // Read-only by subtree (U2 stage 2, `crate::scope`): forks and branch conflict copies.
+        let mut causes: Vec<(String, ReadOnlyReason)> = vec![];
         for b in branches {
             let v = &cache[b].1;
+            if v.fork.is_some() {
+                causes.push((b.clone(), ReadOnlyReason::ChainFork));
+            }
             if report.fork.is_none() {
                 report.fork = v.fork.clone();
             }
@@ -428,17 +436,24 @@ impl Store {
                 foreign_genesis,
             ));
         }
-        let conflict_copy = report.foreign.iter().any(|f| {
-            f.conflict_copy.is_some()
-                && !f
-                    .path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(crate::conflict_names::is_probe_copy)
-        });
-        import.read_only = if report.fork.is_some() {
-            Some(ReadOnlyReason::ChainFork)
-        } else if conflict_copy {
+        let mut conflict_copy = false;
+        for f in &report.foreign {
+            let Some(provider) = f.conflict_copy else {
+                continue;
+            };
+            let name = f.path.file_name().and_then(|n| n.to_str());
+            if name.is_some_and(crate::conflict_names::is_probe_copy) {
+                continue;
+            }
+            match crate::scope::copy_scope(store_folder.as_ref(), &f.path, provider) {
+                crate::scope::CopyScope::Branch(b) => {
+                    causes.push((b, ReadOnlyReason::ConflictCopy));
+                }
+                crate::scope::CopyScope::Project => conflict_copy = true,
+            }
+        }
+        import.scopes = crate::scope::compute(conn, &causes)?;
+        import.read_only = if conflict_copy {
             Some(ReadOnlyReason::ConflictCopy)
         } else if newer {
             Some(ReadOnlyReason::NewerFormat)

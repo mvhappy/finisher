@@ -350,7 +350,7 @@ fn rewind_orphans_child() {
         r.events
     );
     assert_eq!(applied(&r.events), ["u1"]);
-    assert_ne!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_ne!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
     assert_eq!(names(&f), [(MAIN.to_string(), MAIN.to_string())]);
     assert_eq!(
@@ -572,7 +572,11 @@ fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
         }
         let seen: Vec<&PathBuf> = order.iter().map(|&i| rest[i]).collect();
         assert_eq!(want(&x), target, "order {seen:?}");
-        assert_ne!(x.read_only(), Some(ReadOnlyReason::ChainFork), "{seen:?}");
+        assert_ne!(
+            x.read_only_for(MAIN),
+            Some(ReadOnlyReason::ChainFork),
+            "{seen:?}"
+        );
         assert!(x.status().unknown_branches.is_empty(), "{seen:?}");
     }
 }
@@ -764,7 +768,7 @@ fn holder_with_own_edits_on_a_lost_child_does_not_rewind() {
     }
     let r = e.poll(&mut f);
     assert!(rewound(&r.events).is_empty(), "{:?}", r.events);
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert_eq!(f.head(&br1), 5, "nothing taken out");
     assert_eq!(f.generation(&br1), 0);
 }
@@ -783,7 +787,7 @@ fn child_beyond_an_unsettled_fork_is_pending() {
         fin_store::conflict_names::Provider::Dropbox,
     ));
     e.poll(&mut g);
-    assert_eq!(g.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(g.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert!(off_main(&g).is_empty(), "{:?}", quarantine(&g));
     let child: Vec<String> = all_segments(&e.dir)
         .into_iter()

@@ -857,7 +857,7 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     commit(&mut d, "z", vec![asset("/m/z.mov")]);
     d.close().unwrap();
     e.poll(&mut f);
-    assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_eq!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     let r = f.recover(req("list", None)).unwrap();
     assert!(r.manual.as_deref().unwrap().contains("--import"), "{r:?}");
 
@@ -869,7 +869,8 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     }
     e.poll(&mut f);
     assert_eq!(
-        f.read_only().filter(|r| *r == ReadOnlyReason::ChainFork),
+        f.read_only_for(MAIN)
+            .filter(|r| *r == ReadOnlyReason::ChainFork),
         None
     );
 
@@ -922,7 +923,7 @@ fn import_dir_reads_moved_segments_into_quarantine() {
     );
     assert_eq!(clips(&p).len(), 1);
     assert_eq!(counted(&f), 0);
-    assert_ne!(f.read_only(), Some(ReadOnlyReason::ChainFork));
+    assert_ne!(f.read_only_for(MAIN), Some(ReadOnlyReason::ChainFork));
     assert_verifies(&f);
     drop(a);
 }

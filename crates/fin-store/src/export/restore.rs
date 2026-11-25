@@ -143,6 +143,12 @@ fn plan(
     let mut jobs = vec![];
     for hash in waiting {
         match reproduce(store, &hash)? {
+            // A branch read-only by its subtree writes nothing (`crate::scope`).
+            Found::Job(job)
+                if job
+                    .dir
+                    .name()
+                    .is_some_and(|b| store.import.scopes.contains_key(b)) => {}
             Found::Job(job) => jobs.push(job),
             Found::Tried(ids) => {
                 let r = &mut store.export.restore;

@@ -135,7 +135,7 @@ fn conflict_copy_makes_read_only() {
     ));
     fs::copy(&path, &copy).unwrap();
     e.poll(&mut a);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::ConflictCopy));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::ConflictCopy));
     assert_eq!(refused(&mut a, "t2"), "CONFLICT_COPY");
     let st = a.status();
     assert_eq!(st.foreign.len(), 1, "{st:?}");
@@ -321,7 +321,7 @@ fn a_conflicted_branch_directory_makes_read_only() {
         &seg.join("main (conflicted copy 2026-11-04)"),
     );
     e.poll(&mut a);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::ConflictCopy));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::ConflictCopy));
 }
 
 /// Gitea #50 (spec §3.6.1): a conflicted branch directory is entered, so the records of its
@@ -358,7 +358,7 @@ fn a_conflicted_branch_directory_quarantines_the_records_of_its_segments() {
     .unwrap();
     fs::write(copy.join(name.to_string()), bytes).unwrap();
     e.poll(&mut a);
-    assert_eq!(a.read_only(), Some(ReadOnlyReason::ConflictCopy));
+    assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::ConflictCopy));
     let st = a.status();
     assert_eq!(
         st.quarantine.reasons.get("CONFLICT_COPY"),

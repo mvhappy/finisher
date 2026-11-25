@@ -343,7 +343,11 @@ fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
         }
         let seen: Vec<&PathBuf> = order.iter().map(|&i| rest[i]).collect();
         assert_eq!(want(&x), target, "order {seen:?}");
-        assert_ne!(x.read_only(), Some(ReadOnlyReason::ChainFork), "{seen:?}");
+        assert_ne!(
+            x.read_only_for(MAIN),
+            Some(ReadOnlyReason::ChainFork),
+            "{seen:?}"
+        );
         assert!(x.status().unknown_branches.is_empty(), "{seen:?}");
         assert_verifies(&x);
     });

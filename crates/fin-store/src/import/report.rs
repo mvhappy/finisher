@@ -104,6 +104,11 @@ pub struct ForeignFile {
 /// `ImportError` (the folder's content: a person or an update must act, whoever holds the
 /// lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
 /// `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
+///
+/// Scopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own
+/// file, make only that branch's subtree read-only (`BranchStatus::read_only`); any other
+/// conflict copy, `NewerFormat`, `OldLayout` and `ImportError` are the project's. A write's
+/// reason is the project's, else its subtree's, else the lease's (`Store::read_only_for`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReadOnlyReason {

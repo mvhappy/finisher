@@ -95,6 +95,13 @@ pub(crate) struct WriteCtx<'a> {
     /// This server's device hash in the project (`devices::device_hash`): a new branch's
     /// `appender` (spec 4 §4.9.4).
     pub device: String,
+    project_id: &'a str,
+    /// The branches read-only by their subtree (`crate::scope`).
+    scopes: &'a crate::scope::Scopes,
+    /// The lease's refusal, held back while a subtree reason may outrank it (spec 4 §4.9.3):
+    /// answered at the first branch this write changes that has none ([`Self::refuse_scoped`]),
+    /// or once `f` is done. The write runs rolled back then (`epoch: None`).
+    deferred: Option<StoreError>,
 }
 
 impl WriteCtx<'_> {
@@ -112,8 +119,25 @@ impl WriteCtx<'_> {
     /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
     /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
     pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
+        self.refuse_scoped(&info.id)?;
         crate::guard::check(&self.guard, info)?;
         self.refuse_partial(&info.id)
+    }
+
+    /// `PROJECT_READ_ONLY` when branch `id` is read-only by its subtree (`crate::scope`,
+    /// `details {reason, projectId, branch, scope}`); else the lease's refusal held back for
+    /// it, if any. Dry runs are never refused.
+    pub(crate) fn refuse_scoped(&mut self, id: &str) -> Result<(), StoreError> {
+        if self.dry_run {
+            return Ok(());
+        }
+        if let Some(s) = self.scopes.get(id) {
+            return Err(crate::scope::error(self.project_id, id, s));
+        }
+        match self.deferred.take() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 
     /// `NEWER_FORMAT` `{class: "additive"}` when branch `id` is partial (`crate::partial`):
@@ -332,6 +356,7 @@ impl Store {
             self.write_outcome = Some(WriteOutcome::Deduped);
             return Ok(None);
         }
+        let mut deferred = None;
         let fenced = if dry_run {
             None
         } else {
@@ -339,20 +364,34 @@ impl Store {
             if let Some(e) = self.shared_refusal() {
                 return Err(e);
             }
-            if let Some(reason) = self.read_only() {
+            if let Some(reason) = self.project_read_only() {
                 return Err(crate::import::read_only_error(&self.project_id, reason));
             }
-            // A device claims its id namespace before its first id (spec 4 §4.9.1).
-            if self.namespace.is_none() {
-                self.ensure_namespace()?;
+            if let Some(reason) = self.lease_read_only() {
+                let e = crate::import::read_only_error(&self.project_id, reason);
+                if self.import.scopes.is_empty() {
+                    return Err(e);
+                }
+                // A subtree reason outranks the lease's (spec 4 §4.9.3), and which branch
+                // this write changes is known only inside `f`: it runs rolled back.
+                deferred = Some(e);
             }
-            // The full fence reads the folder (seconds on a slow share), so it runs before
-            // the database write lock is taken; its answer is applied after the dedupe below.
-            Some(self.export.lease.check_recent(TRUSTS_CHECK))
+            if deferred.is_none() {
+                // A device claims its id namespace before its first id (spec 4 §4.9.1).
+                if self.namespace.is_none() {
+                    self.ensure_namespace()?;
+                }
+                // The full fence reads the folder (seconds on a slow share), so it runs
+                // before the database write lock is taken; its answer is applied after the
+                // dedupe below.
+                Some(self.export.lease.check_recent(TRUSTS_CHECK))
+            } else {
+                None
+            }
         };
         // A plan on a device that has claimed nothing (a follower) mints under the tag its
         // claim would take (spec 4 §4.9.1), set in its rolled-back transaction only.
-        let planned = if dry_run && self.namespace.is_none() {
+        let planned = if (dry_run || deferred.is_some()) && self.namespace.is_none() {
             Some(crate::devices::planned_tag(&self.conn, &self.device())?)
         } else {
             None
@@ -387,8 +426,16 @@ impl Store {
             touched: crate::derived::Touched::default(),
             seen_through: None,
             device: crate::devices::device_hash(&self.project_id, &self.server_id),
+            project_id: &self.project_id,
+            scopes: &self.import.scopes,
+            deferred,
         };
         let out = f(&mut ctx)?;
+        if let Some(e) = ctx.deferred.take() {
+            drop(ctx);
+            txn.rollback()?;
+            return Err(e);
+        }
         ctx.settle()?;
         let WriteCtx {
             staged,

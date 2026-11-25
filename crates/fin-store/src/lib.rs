@@ -52,6 +52,7 @@ mod rebuild;
 mod recover;
 mod reserved;
 pub mod scan;
+mod scope;
 pub mod segment;
 mod served;
 pub mod server_id;
@@ -123,6 +124,7 @@ pub use recover::{RecoverReq, RecoverSel};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use reserved::fail_link_checks_for_test;
+pub use scope::BranchReadOnly;
 pub use served::ServedTx;
 pub use server_id::{ServerIdentity, server_id, server_identity};
 pub use status::{

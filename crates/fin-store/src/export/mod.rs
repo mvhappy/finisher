@@ -360,6 +360,10 @@ fn after_sweep(
     }
     let mut out = Vec::with_capacity(branches.len());
     for b in branches {
+        // A branch read-only by its subtree stops; the rest export (`crate::scope`).
+        if store.import.scopes.contains_key(&b) {
+            continue;
+        }
         if let Some(last) = last_pending(&store.conn, &b)? {
             out.push((b, last));
         }

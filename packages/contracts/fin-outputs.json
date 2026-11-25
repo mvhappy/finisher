@@ -37790,7 +37790,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,\nlast export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry\nrun): `server: false` and only the snapshot's parts. A list cut to\n[`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.\n`lease`, `readOnly` and the font entries are the server's `project.status` parts as it\nsends them (`ProjectStatusView` in `@finisher/contracts`).",
+      "description": "`fin status`'s answer (arch D54 output, #325). With a server: the lease, read-only state,\nlast export, unmerged branches and warnings too; offline (`FIN_OFFLINE_SNAPSHOT`, a dry\nrun): `server: false` and only the snapshot's parts. A list cut to\n[`inspect::SUMMARY_CAP`] says `<key>Total` and, where a command lists the rest, `<key>Next`.\n`lease`, `readOnly` and the font entries are the server's `project.status` parts as it\nsends them (`ProjectStatusView` in `@finisher/contracts`); `readOnly` is the project's, else\nthe branch's own `branches[].readOnly` (`{reason, scope}`, a fork or conflict copy in its\nsubtree).",
       "properties": {
         "assets": {
           "items": {
