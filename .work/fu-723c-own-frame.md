@@ -23,6 +23,7 @@ Review; merge into `sp4c-edit-breadth`. Then close #723 citing the merges.
   neighbour whose far edge bob trimmed (its length changes, its facing edge does not).
 
 ## Last verification
-- 2026-11-25 (re-check 3): `cargo test -p fin-core`, `cargo test -p fin-store --test seen_rev`, clippy
-  `-D warnings` on fin-core, `node scripts/gates.mjs` (56 of 56) pass; seen_rev_bench
-  unchanged (1024 records ~37 ms, 4096 ~150 ms).
+- 2026-11-25 (re-check 3): `cargo test -p fin-core`, `cargo test -p fin-store --test
+  seen_rev`, clippy `-D warnings` on fin-core, `node scripts/gates.mjs` (56 of 56) pass;
+  sweep seeds 1-200 at 4096, four runners: 0 failures. seen_rev_bench last run at
+  a3d4a67b3 (~37 ms at 1024 records).
