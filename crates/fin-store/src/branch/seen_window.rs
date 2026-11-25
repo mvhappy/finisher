@@ -21,7 +21,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::branch::lineage;
-use crate::{Generation, StoreError, db, history};
+use crate::{Generation, StoreError, history};
 
 #[cfg(feature = "test-hooks")]
 thread_local! {
@@ -39,7 +39,7 @@ fn reads(n: usize) {
 #[cfg(feature = "test-hooks")]
 impl crate::Store {
     /// The records the seen-rev windows of this thread's commits decoded since the last call
-    /// (each record counts once per read: its committed form and its inverse), reset to 0.
+    /// (each once: its committed form and its inverse come from one read), reset to 0.
     #[doc(hidden)]
     pub fn seen_window_reads_for_test() -> u64 {
         READS.with(|r| r.replace(0))
@@ -48,7 +48,12 @@ impl crate::Store {
 
 /// `seenRev` without the generation it was read at: `INVALID_OP {field: seenGeneration}`;
 /// then the cursor's generation, checked as a base's is ([`history::check`]), against
-/// `seenRev`. A tx without `seenRev` is not checked.
+/// `seenRev`. A tx without `seenRev` is not checked, and a `seenGeneration` beside none is
+/// ignored, not refused (#661): the server drops an agent's or MCP client's own `seenRev`
+/// (`chain/seen.ts`: it stamps the window itself; without cursors configured,
+/// `chain.ts`'s `dropSeenRev`, it sends the write unjudged) and leaves the payload's `seenGeneration` in the
+/// commit's meta, so a refusal would refuse a write for a field the server removed. With no
+/// `seenRev` there is no window, so the generation judges nothing.
 pub(crate) fn check_cursor(
     conn: &Connection,
     tx: &Tx,
@@ -107,7 +112,8 @@ pub(crate) struct SeenRead {
 impl SeenRead {
     /// The window of `tx` (its `seenRev` checked: at most the head) on its branch, whose head
     /// is at `head`. Refused `SEEN_TOO_OLD` before any record is read when it is longer than
-    /// [`SEEN_WINDOW_MAX`]. Pending diffs are filled first, as `records_since` does.
+    /// [`SEEN_WINDOW_MAX`]. Pending diffs are filled first, as `records_since` does; each
+    /// record is decoded once.
     pub(crate) fn read(
         conn: &Connection,
         tx: &Tx,
@@ -125,13 +131,13 @@ impl SeenRead {
             let c = Conflicts::one(Conflict::new(&tx.tx_id, 0, reasons::SEEN_TOO_OLD, None));
             return Err(with_seen(c.into(), &seen).into());
         }
-        let records = lineage::records_since(conn, &tx.branch, w)?;
-        let rows = lineage::rows_between(conn, &tx.branch, w, head)?;
-        reads(records.len() + rows.len());
-        let inverses = rows
-            .into_iter()
-            .map(|(_, (seq, _, bytes))| db::parse_record(Some(seq), &bytes).map(|r| r.inverse))
-            .collect::<Result<Vec<_>, _>>()?;
+        // Under the write lock the window's end is the head: each record and its inverse from
+        // one read of its bytes.
+        let (records, inverses): (Vec<_>, Vec<_>) =
+            lineage::records_with_inverses_since(conn, &tx.branch, w)?
+                .into_iter()
+                .unzip();
+        reads(records.len());
         let before = records.iter().take_while(|c| c.rev <= tx.base_rev).count();
         Ok(SeenRead {
             seen,
