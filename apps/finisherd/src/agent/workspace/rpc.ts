@@ -1,8 +1,8 @@
 // `workspace.list` and `workspace.gc` (plan 7G Task 11): the handlers (`list.ts`, `gc.ts`) and
 // their wiring over the project registry and the agent store. The chain has checked the project's
 // reach and scopes (`workspace.gc`'s `project.write` an escalation, after a `plan` session's
-// `MODE_FORBIDS`), and the command rules (`default.workspace-gc` asks an agent session) before
-// either runs.
+// `MODE_FORBIDS`), and the command rules (the built-in `builtin.workspace-gc` asks every principal
+// that is no person, `rules.ts`, #731) before either runs.
 import type { BranchView } from "@finisher/core-types";
 import type { FinError, Principal, WorkspaceGcSuccess, WorkspaceListPayload, WorkspaceListSuccess, WorkspaceWatchEvent } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
@@ -42,6 +42,7 @@ export function workspaceDeps(w: WorkspaceWiring): GcDeps & WatchDeps {
   return {
     rootOf: (projectId) => Effect.runPromise(registry.rootOf(projectId)),
     session: (id) => store.get(id),
+    tombstones: store.tombstones,
     defaultBranchOf: (id) => {
       try {
         return store.state(id).defaultBranch;

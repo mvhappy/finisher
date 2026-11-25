@@ -4,12 +4,13 @@
 //! - `ls [--session <id>|--all] [--registered|--unregistered]` answers `workspace.list`: a
 //!   session's own folder and `shared/` by default (a person's whole workspace), each file with
 //!   its size, modification time, session and `registered` (its content is placed and used on
-//!   the project's main branch or the caller's).
+//!   the project's main branch or the caller's); `unknown` marks a folder that is no session's
+//!   of the project on this server (#731: `gc` never collects it).
 //! - `gc [--session <id>] [--older <n>d|h|m]` lists first (`workspace.gc {dryRun}`). A person
 //!   (or a credential with no session) only sees the list, with the fix `fin workspace gc --list
 //!   <hash>`, which deletes exactly that list. An agent session asks the server to delete it at
-//!   once (`{list}` alone: the list carries its scope); the role's `default.workspace-gc` rule
-//!   asks a person: the card shows the list (count, bytes, the first 50 paths and its hash) and
+//!   once (`{list}` alone: the list carries its scope); the server's built-in
+//!   `builtin.workspace-gc` ask (#731, every principal that is no person) asks a person: the card shows the list (count, bytes, the first 50 paths and its hash) and
 //!   the answer is `APPROVAL_PENDING` (exit 8). Once a person approves, `fin workspace gc --list
 //!   <hash>` deletes that very list (a file added since stays; one changed since is
 //!   `skipped {reason: changed}`). `--dry-run` only lists. Not a project write: no `--idem-key`.
@@ -163,7 +164,10 @@ fn gc(backend: &dyn Backend, g: &Globals, a: &GcArgs) -> Result<Value, CoreError
         }
     }
     let mut listed = backend.project_call("workspace.gc", Value::Object(listing))?;
-    if g.dry_run || listed["list"]["count"].as_u64() == Some(0) {
+    // A removed session's folder left empty lists no file but is removed (#731 review).
+    let nothing =
+        listed["list"]["count"].as_u64() == Some(0) && listed["folders"].as_u64().unwrap_or(0) == 0;
+    if g.dry_run || nothing {
         return Ok(listed);
     }
     let hash = listed["list"]["hash"]

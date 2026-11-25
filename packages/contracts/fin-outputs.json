@@ -42668,7 +42668,7 @@
     "workspace.ls": {
       "$defs": {
         "WorkspaceFile": {
-          "description": "A file under `workspace/`: its path from the project folder, the session whose folder\nholds it (none under `shared/`), size, modification time (ms) and whether its content is\nplaced and used by the edit.",
+          "description": "A file under `workspace/`: its path from the project folder, the session whose folder\nholds it (none under `shared/`), size, modification time (ms), whether its content is\nplaced and used by the edit, and `unknown` when its folder is no session's of the project\non this server, live, ended or removed (#731: gc never collects it).",
           "properties": {
             "mtime": {
               "format": "double",
@@ -42691,6 +42691,13 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "unknown": {
+              "default": null,
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [

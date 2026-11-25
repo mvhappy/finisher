@@ -246,7 +246,7 @@ export async function run() {
     const second = (await start([{ argv: ["workspace", "gc"] }, { wait: gate("gc") }, { argv: ["workspace", "gc", "--list", hash] }])).session.id;
     await waitSession(server, second, ["waitingApproval"]);
     const [gcPending, ...gcMore] = (await cardsOf(second)).filter((c) => c.status === "open");
-    assertEqual([gcMore.length, gcPending.subject?.rule, gcPending.subject?.command], [0, "default.workspace-gc", "workspace.gc"], "the gc card");
+    assertEqual([gcMore.length, gcPending.subject?.rule, gcPending.subject?.command], [0, "builtin.workspace-gc", "workspace.gc"], "the gc card");
     assertEqual(gcPending.subject?.args?.list?.hash, hash, "the card's list is the one a person listed");
     await consoleRpc(server, "agent.approval.answer", { id: gcPending.id, decision: "allow" });
     writeFileSync(gate("gc"), "go");

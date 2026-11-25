@@ -44,7 +44,10 @@ const write = (rel: string, bytes: string | Buffer = rel, ageMs = 0) => {
   const p = join(dir, rel);
   mkdirSync(join(p, ".."), { recursive: true });
   writeFileSync(p, bytes);
-  if (ageMs > 0) utimesSync(p, (now - ageMs) / 1000, (now - ageMs) / 1000);
+  // At least a second old against the test's `now`, whatever the wall clock did meanwhile (a
+  // loaded host can take longer than `now`'s lead to get here: #731 review).
+  const at = (now - Math.max(ageMs, 1000)) / 1000;
+  utimesSync(p, at, at);
   return p;
 };
 /** A placement row for `rel` (its file written), placed `ageMs` ago. */
@@ -444,7 +447,7 @@ describe("review fixes", () => {
     const l = await dry();
     // Another project's dry runs do not evict this one's.
     for (let i = 0; i < 100; i++) {
-      deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: `sha256:${i}`, count: 0, bytes: 0, paths: [] }, entries: [], more: false, at: now });
+      deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: `sha256:${i}`, count: 0, bytes: 0, paths: [] }, entries: [], more: false, empty: [], at: now });
     }
     // A read 30 minutes on refreshes it: 30 more minutes later it is still kept.
     now += 30 * 60_000;
@@ -524,7 +527,7 @@ describe("re-review fixes", () => {
     await dry();
     expect(deps.lists.size()).toBe(1);
     now += LIST_TTL_MS + 1;
-    deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: "sha256:1", count: 0, bytes: 0, paths: [] }, entries: [], more: false, at: now });
+    deps.lists.put({ projectId: "01OTHER0000000000000000000", list: { hash: "sha256:1", count: 0, bytes: 0, paths: [] }, entries: [], more: false, empty: [], at: now });
     expect([deps.lists.size(), deps.lists.size(P)]).toEqual([1, 0]);
   });
 

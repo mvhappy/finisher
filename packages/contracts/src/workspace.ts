@@ -78,6 +78,8 @@ export const WorkspaceFileSchema = Schema.Struct({
   size: Schema.Number,
   mtime: Schema.Number,
   registered: Schema.Boolean,
+  /** In a folder that is no session's of this project on this server, live, ended or removed (#731): gc never lists it. */
+  unknown: Schema.optional(Schema.Literal(true)),
 });
 export type WorkspaceFile = typeof WorkspaceFileSchema.Type;
 

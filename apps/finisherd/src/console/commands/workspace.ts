@@ -62,10 +62,13 @@ async function gc(ctx: CommandContext): Promise<number> {
   const r = await withConnection(ctx, async (c) => {
     const listed = valueOf<WorkspaceGcSuccess>(await c.call("workspace.gc", { ...scope, dryRun: true }));
     const count = listed.list.count ?? 0;
-    if (count === 0) return listed;
+    // A removed session's folder left empty is removed too (#731 review): it lists no file.
+    const bare = listed.folders;
+    if (count === 0 && bare === 0) return listed;
     const shown = (listed.list.paths ?? []).map((p) => `  ${safe(p)}`).join("\n");
     const rest = count > (listed.list.paths?.length ?? 0) ? `\n  … and ${count - (listed.list.paths?.length ?? 0)} more` : "";
-    await ask(ctx.prompt, `This deletes ${count} files (${size(listed.list.bytes ?? 0)}) from project ${projectId}'s workspace and assets; no edit uses them:\n${shown}${rest}`, proceed, "workspace.gc");
+    const folders = bare === 0 ? "" : `${count === 0 ? "" : "\n"}It also removes ${bare} emptied session folder${bare === 1 ? "" : "s"} of deleted sessions.`;
+    await ask(ctx.prompt, `${count === 0 ? "" : `This deletes ${count} files (${size(listed.list.bytes ?? 0)}) from project ${projectId}'s workspace and assets; no edit uses them:\n${shown}${rest}`}${folders}`, proceed, "workspace.gc");
     // The list carries its scope: the deletion names only it (review 6).
     return valueOf<WorkspaceGcSuccess>(await c.call("workspace.gc", { projectId, list: listed.list }));
   });
@@ -77,6 +80,6 @@ async function gc(ctx: CommandContext): Promise<number> {
     ctx.output.out("Nothing to delete.");
     return 0;
   }
-  ctx.output.out(`Deleted ${r.deleted.length} files (${size(r.bytes)})${r.skipped.length === 0 ? "" : `; ${r.skipped.length} skipped (changed or in use since the listing)`}.`);
+  ctx.output.out(`Deleted ${r.deleted.length} files (${size(r.bytes)})${r.folders === 0 ? "" : ` and ${r.folders} folders`}${r.skipped.length === 0 ? "" : `; ${r.skipped.length} skipped (changed or in use since the listing)`}.`);
   return 0;
 }
