@@ -1,27 +1,36 @@
-// The output conventions (#571, owner 2026-11-24; agent spec §11.2): every output `fin`
-// declares (`packages/contracts/fin-outputs.json`), and every RPC result `fin` relays
-// (`packages/contracts/src/output-conventions.test.ts`), keeps five rules. Each finding names
-// the output and the key:
+// The output conventions (#571, owner 2026-11-24; scope decided 2026-11-25; agent spec §11.2):
+// every output `fin` declares (`packages/contracts/fin-outputs.json`), every RPC result and every
+// stream element (`packages/contracts/src/output-conventions.test.ts`, which checks the three
+// together: one key-type map across them) keeps five rules. Each finding names the output and
+// the key:
 //
 // - OUTPUT_TIMESTAMP: a timestamp is integer milliseconds since the epoch under a key ending in
-//   `At` (or a bare `at`); an object there is a timeline position (a `Rational`). In fin's own outputs it is a `UnixMs` (`format: "unix-ms"`), which
-//   also refuses a value in seconds when a test runs the command; a `UnixMs` under any other
-//   key, or a key naming another unit (`retryAtMs`), fails too.
+//   `At` (or a bare `at`); an object there is a timeline position (a `Rational`). In fin's own
+//   outputs it is a `UnixMs` (`format: "unix-ms"`), which also refuses a value in seconds when a
+//   test runs the command; a `UnixMs` under any other key, or a key naming another unit
+//   (`retryAtMs`), fails too.
 // - OUTPUT_WARNING: a warning is `{code, message, details?, fix?}` (the error document's
 //   shape), always in a list named `warnings`; a key named `warning` fails.
-// - OUTPUT_UNION_TAG: a union of objects has a tag, a key every branch requires with a
-//   distinct string literal (D39 readers tell an unknown member by it; a boolean cannot grow a
-//   third value).
+// - OUTPUT_UNION_TAG: a union of objects has a tag, a key every branch requires with string
+//   literals no other branch has (one literal or a set of them per branch; D39 readers tell an
+//   unknown member by it; a boolean cannot grow a third value). One branch may take any other
+//   string there: D39's open last member (`otherTyped`).
 // - OUTPUT_KEY_TYPE: a key has one JSON type across all outputs (integer and number are one;
-//   `null` and untyped values aside; a map's keys are data, not keys).
+//   `null` aside; a map's keys are data, not keys). An untyped value (`{}`, `Value`) under a key
+//   that has a type elsewhere is a finding too: it hides the second type.
 // - OUTPUT_SESSION_KEY: a session id is `session` (another's `<role>Session`), never `child`,
 //   `childId` or `sessionId`.
 //
-// `exceptions` ([{rule, key, scope, reason}]) lists what may still break a rule, in fin's
-// outputs (`scope: "fin"`) or the relayed RPC results (`"rpc"`); it only shrinks
-// (`exceptionsAdded`, checked against the merge base by `check-registry.mjs`). An exception of
-// the scope checked that matches no finding is stale and fails (OUTPUT_EXCEPTION_STALE), as
-// does one without a scope (OUTPUT_EXCEPTION_SCOPE), so the list cannot outlive its fixes.
+// Every property is walked: objects, `anyOf`/`oneOf`/`allOf`, lists, tuples (`prefixItems`, an
+// `items` list), maps (`additionalProperties`, `patternProperties`).
+//
+// `exceptions` ([{rule, key, at, reason}]) lists what may still break a rule, each for the
+// outputs it names: `at` holds output ids (`fin` command ids, `rpc:<method>`,
+// `stream:<method>`), or `"<id> <path>"` for one place in it, so a new output cannot use it. It
+// only shrinks (`exceptionsAdded`, checked against the merge base by `check-registry.mjs`). An
+// `at` entry whose output is checked but has no such finding is stale and fails
+// (OUTPUT_EXCEPTION_STALE), as does an exception without `at` (OUTPUT_EXCEPTION_SCOPE), so the
+// list cannot outlive its fixes; an entry for an output not in this run is not judged.
 
 const TIMESTAMP_KEY = /^(at|[a-z][A-Za-z0-9]*At)$/;
 const UNIT_SUFFIX = /At(Ms|S|Secs|Seconds|Us|Ns)$/;
@@ -71,6 +80,14 @@ function jsonType(v) {
   return typeof v === "number" ? "number" : typeof v;
 }
 
+/** Whether `s` says nothing of its value (`{}`, `true`, `Value`): not `null` alone. */
+function isUntyped(s, res) {
+  s = res(s);
+  if (s === true) return true;
+  if (!s || typeof s !== "object") return false;
+  return !["type", "const", "enum", "anyOf", "oneOf", "allOf", "properties", "items", "prefixItems", "additionalProperties", "patternProperties", "$ref", "not"].some((k) => k in s);
+}
+
 /** The non-null schemas `s` may be (one for a plain or nullable value). */
 function variants(s, res) {
   s = res(s);
@@ -87,29 +104,55 @@ function isUnixMs(s, res) {
   return v.length > 0 && v.every((x) => x.format === "unix-ms" && typesOf(x, res).every((t) => t === "number"));
 }
 
+/** The string literals a tag property allows (`[]`: not a literal set). */
+function literals(p) {
+  if (p.const !== undefined) return typeof p.const === "string" ? [p.const] : [];
+  if (Array.isArray(p.enum) && p.enum.length > 0 && p.enum.every((v) => typeof v === "string")) return p.enum;
+  return [];
+}
+
+/** A tag property taking any string: D39's open last member (`otherTyped`), the one allowed. */
+const anyString = (p) => p.type === "string" && p.const === undefined && p.enum === undefined;
+
+/** Whether `k` tags the branches `br`: each requires it with literals no other has, one may take any other string. */
+function tags(br, k, res) {
+  let open = 0;
+  const seen = new Set();
+  for (const b of br) {
+    const p = b.properties?.[k] && res(b.properties[k]);
+    if (!p || !(b.required ?? []).includes(k)) return false;
+    const lits = literals(p);
+    if (lits.length === 0) {
+      if (!anyString(p) || ++open > 1) return false;
+      continue;
+    }
+    for (const l of lits) {
+      if (seen.has(l)) return false;
+      seen.add(l);
+    }
+  }
+  return seen.size > 0;
+}
+
 function checkUnion(s, res, where, out) {
   const br = variants(s, res);
   if (br.length < 2 || !br.some(isObject)) return;
   if (!br.every(isObject)) {
-    out.push(["OUTPUT_UNION_TAG", where.key, `${where.id}: ${where.path}: a union mixes objects and other values; give it one type`]);
+    out.push(finding("OUTPUT_UNION_TAG", where.key, where, `${where.id}: ${where.path}: a union mixes objects and other values; give it one type`));
     return;
   }
-  const first = br[0].properties ?? {};
-  const tag = Object.keys(first).find((k) => {
-    const lits = br.map((b) => {
-      const p = b.properties?.[k];
-      return p && (b.required ?? []).includes(k) ? literal(res(p)) : undefined;
-    });
-    return lits.every((l) => typeof l === "string") && new Set(lits).size === lits.length;
-  });
-  if (tag === undefined) {
-    out.push(["OUTPUT_UNION_TAG", where.key, `${where.id}: ${where.path}: a union of ${br.length} objects has no tag (a key every branch requires, with a distinct string literal)`]);
+  const keys = new Set(br.flatMap((b) => Object.keys(b.properties ?? {})));
+  if (![...keys].some((k) => tags(br, k, res))) {
+    out.push(finding("OUTPUT_UNION_TAG", where.key, where, `${where.id}: ${where.path}: a union of ${br.length} objects has no tag (a key every branch requires, with string literals no other branch has)`));
   }
 }
 
+/** A finding at `where` (`id`, `path`); `null` for one across outputs. */
+const finding = (rule, key, where, msg) => ({ rule, key, id: where?.id ?? null, path: where?.path ?? null, msg });
+
 function checkWarnings(key, s, res, where, out) {
   if (key === "warning") {
-    out.push(["OUTPUT_WARNING", key, `${where.id}: ${where.path}: a warning goes in \`warnings\`, a list of {code, message, details?, fix?}`]);
+    out.push(finding("OUTPUT_WARNING", key, where, `${where.id}: ${where.path}: a warning goes in \`warnings\`, a list of {code, message, details?, fix?}`));
     return;
   }
   const v = variants(s, res);
@@ -124,7 +167,7 @@ function checkWarnings(key, s, res, where, out) {
       const p = items[0].properties?.[k];
       return p === undefined || typesOf(p, res).every((t) => t === "string");
     });
-  if (!ok) out.push(["OUTPUT_WARNING", key, `${where.id}: ${where.path}: warnings are a list of {code, message, details?, fix?}`]);
+  if (!ok) out.push(finding("OUTPUT_WARNING", key, where, `${where.id}: ${where.path}: warnings are a list of {code, message, details?, fix?}`));
 }
 
 function checkTimestamp(key, s, res, where, fin, out) {
@@ -132,18 +175,18 @@ function checkTimestamp(key, s, res, where, fin, out) {
   const named = TIMESTAMP_KEY.test(key);
   const ms = isUnixMs(s, res);
   if (UNIT_SUFFIX.test(key)) {
-    out.push(["OUTPUT_TIMESTAMP", key, `${where.id}: ${where.path}: a timestamp's key ends in \`At\`; its unit is always milliseconds`]);
+    out.push(finding("OUTPUT_TIMESTAMP", key, where, `${where.id}: ${where.path}: a timestamp's key ends in \`At\`; its unit is always milliseconds`));
   } else if (ms && !named) {
-    out.push(["OUTPUT_TIMESTAMP", key, `${where.id}: ${where.path}: a timestamp's key ends in \`At\``]);
+    out.push(finding("OUTPUT_TIMESTAMP", key, where, `${where.id}: ${where.path}: a timestamp's key ends in \`At\``));
   } else if (named && types.every((t) => t === "object")) {
     // a timeline position (a `Rational`), not a wall-clock time
   } else if (named && key !== "at" && !types.every((t) => t === "number")) {
-    out.push(["OUTPUT_TIMESTAMP", key, `${where.id}: ${where.path}: a key ending in \`At\` is a timestamp, integer milliseconds since the epoch`]);
+    out.push(finding("OUTPUT_TIMESTAMP", key, where, `${where.id}: ${where.path}: a key ending in \`At\` is a timestamp, integer milliseconds since the epoch`));
   } else if (named && types.length > 0 && types.every((t) => t === "number")) {
     // Outside fin's own outputs a schema cannot say the unit; fin's `UnixMs` checks every value
     // it relays, so a number passes here.
     if (fin && !ms) {
-      out.push(["OUTPUT_TIMESTAMP", key, `${where.id}: ${where.path}: a timestamp is integer milliseconds since the epoch${fin ? " (`UnixMs`, format unix-ms)" : ""}`]);
+      out.push(finding("OUTPUT_TIMESTAMP", key, where, `${where.id}: ${where.path}: a timestamp is integer milliseconds since the epoch${fin ? " (`UnixMs`, format unix-ms)" : ""}`));
     }
   }
 }
@@ -159,63 +202,72 @@ function walk(s, res, where, ctx, seen) {
   for (const [key, p] of Object.entries(s.properties ?? {})) {
     const at = { id: where.id, key, path: where.path === "(root)" ? key : `${where.path}.${key}` };
     const types = typesOf(p, res);
+    const loc = `${at.id} (${at.path})`;
     if (types.length > 0) {
       const byType = (ctx.keys[key] ??= {});
-      for (const t of types) (byType[t] ??= []).push(`${at.id} (${at.path})`);
+      for (const t of types) (byType[t] ??= []).push(loc);
+    } else if (isUntyped(p, res)) {
+      (ctx.untyped[key] ??= []).push(loc);
     }
-    checkTimestamp(key, p, res, at, ctx.fin, ctx.out);
+    checkTimestamp(key, p, res, at, ctx.fin(where.id), ctx.out);
     if (key === "warnings" || key === "warning") checkWarnings(key, p, res, at, ctx.out);
-    if (SESSION_KEY.test(key)) ctx.out.push(["OUTPUT_SESSION_KEY", key, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`]);
+    if (SESSION_KEY.test(key)) ctx.out.push(finding("OUTPUT_SESSION_KEY", key, at, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`));
     walk(p, res, at, ctx, new Set(seen));
   }
-  if (s.items && typeof s.items === "object") walk(s.items, res, { ...where, path: `${where.path}[]` }, ctx, seen);
-  if (s.additionalProperties && typeof s.additionalProperties === "object") walk(s.additionalProperties, res, { ...where, path: `${where.path}{}` }, ctx, seen);
+  const list = { ...where, path: `${where.path}[]` };
+  if (Array.isArray(s.items)) s.items.forEach((b) => walk(b, res, list, ctx, seen));
+  else if (s.items && typeof s.items === "object") walk(s.items, res, list, ctx, seen);
+  for (const b of s.prefixItems ?? []) walk(b, res, list, ctx, seen);
+  const map = { ...where, path: `${where.path}{}` };
+  if (s.additionalProperties && typeof s.additionalProperties === "object") walk(s.additionalProperties, res, map, ctx, seen);
+  for (const b of Object.values(s.patternProperties ?? {})) walk(b, res, map, ctx, seen);
 }
+
+const sample = (locs) => `${[...new Set(locs)].slice(0, 3).join(", ")}${new Set(locs).size > 3 ? ", …" : ""}`;
 
 /**
  * The findings for `outputs` ({id: JSON Schema}), each `RULE: <id>: <path>: why` (or, for a
- * key's types, `OUTPUT_KEY_TYPE: <key> is …`). `fin`: fin's own outputs (a timestamp is a
- * `UnixMs`). `exceptions`: [{rule, key, scope}] still allowed; those of this scope (`fin` or
- * `rpc`) that match no finding are findings too, as is (in the `fin` check) one with no scope.
+ * key's types, `OUTPUT_KEY_TYPE: <key> is …`). `fin`: which outputs are fin's own (a timestamp
+ * is a `UnixMs`): true, false, or a function of the output id. `exceptions`: [{rule, key, at}]
+ * still allowed where `at` says; an `at` entry of a checked output that matches no finding is a
+ * finding, as is an exception without `at`.
  */
 export function conventions(outputs, { fin = false, exceptions = [] } = {}) {
-  const ctx = { out: [], keys: {}, fin };
+  const ctx = { out: [], keys: {}, untyped: {}, fin: typeof fin === "function" ? fin : () => fin };
   for (const id of Object.keys(outputs).sort()) {
     const root = outputs[id];
     walk(root, resolver(root), { id, key: "", path: "(root)" }, ctx, new Set());
   }
   for (const [key, byType] of Object.entries(ctx.keys)) {
     const types = Object.keys(byType);
-    if (types.length < 2) continue;
     const where = types
       .sort((a, b) => byType[a].length - byType[b].length || a.localeCompare(b))
-      .map((t) => `${t} in ${[...new Set(byType[t])].slice(0, 3).join(", ")}${byType[t].length > 3 ? ", …" : ""}`)
+      .map((t) => `${t} in ${sample(byType[t])}`)
       .join("; ");
-    ctx.out.push(["OUTPUT_KEY_TYPE", key, `${key} is ${where}`]);
+    if (types.length > 1) ctx.out.push(finding("OUTPUT_KEY_TYPE", key, null, `${key} is ${where}`));
+    const untyped = ctx.untyped[key];
+    if (untyped !== undefined) ctx.out.push(finding("OUTPUT_KEY_TYPE", key, null, `${key} is untyped in ${sample(untyped)}; ${where} elsewhere (type it)`));
   }
-  const scope = fin ? "fin" : "rpc";
-  const id = (e) => `${e.rule} ${e.key}`;
-  const mine = exceptions.filter((e) => e.scope === scope);
-  const allowed = new Set(mine.map(id));
-  const found = new Set(ctx.out.map(([rule, key]) => `${rule} ${key}`));
-  const out = ctx.out.filter(([rule, key]) => !allowed.has(`${rule} ${key}`)).map(([rule, , msg]) => `${rule}: ${msg}`);
-  for (const e of mine) {
-    if (!found.has(id(e))) out.push(`OUTPUT_EXCEPTION_STALE: ${id(e)} (${scope}) matches no finding; remove it from the allow-list`);
-  }
-  if (fin) {
-    for (const e of exceptions) {
-      if (e.scope !== "fin" && e.scope !== "rpc") out.push(`OUTPUT_EXCEPTION_SCOPE: ${id(e)} has no scope; give it \`scope: "fin"\` or \`"rpc"\``);
+  const checked = new Set(Object.keys(outputs));
+  const allows = (e, f) => e.rule === f.rule && e.key === f.key && f.id !== null && (e.at ?? []).some((a) => a === f.id || a === `${f.id} ${f.path}`);
+  const out = ctx.out.filter((f) => !exceptions.some((e) => allows(e, f))).map((f) => `${f.rule}: ${f.msg}`);
+  for (const e of exceptions) {
+    if (!Array.isArray(e.at) || e.at.length === 0) {
+      out.push(`OUTPUT_EXCEPTION_SCOPE: ${e.rule} ${e.key} names no output; give it \`at\`: the output ids (or "<id> <path>") it holds for`);
+      continue;
+    }
+    for (const a of e.at) {
+      if (!checked.has(a.split(" ")[0])) continue;
+      if (!ctx.out.some((f) => allows({ ...e, at: [a] }, f))) out.push(`OUTPUT_EXCEPTION_STALE: ${e.rule} ${e.key} at ${a} matches no finding; remove it from the allow-list`);
     }
   }
   return [...new Set(out)];
 }
 
-/** The exceptions `after` lists that `before` did not (`undefined`: no such file). */
+/** The exception entries (`rule key at`) `after` lists that `before` did not (`undefined`: no such file). */
 export function exceptionsAdded(before, after) {
   if (before === undefined || after === undefined) return [];
-  const id = (e) => `${e.rule} ${e.key}${e.scope === undefined ? "" : ` (${e.scope})`}`;
-  const had = new Set(JSON.parse(before).map(id));
-  return JSON.parse(after)
-    .map(id)
-    .filter((k) => !had.has(k));
+  const ids = (text) => JSON.parse(text).flatMap((e) => (Array.isArray(e.at) && e.at.length > 0 ? e.at.map((a) => `${e.rule} ${e.key} at ${a}`) : [`${e.rule} ${e.key}`]));
+  const had = new Set(ids(before));
+  return ids(after).filter((k) => !had.has(k));
 }

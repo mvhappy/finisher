@@ -302,7 +302,7 @@ export class ModelManager {
   }
 
   /** `models.rm` (a person's): deletes the named models' files and rows. */
-  remove(names: ReadonlyArray<string>): Effect.Effect<{ removed: string[] }, FinError> {
+  remove(names: ReadonlyArray<string>): Effect.Effect<{ removedModels: string[] }, FinError> {
     return Effect.suspend(() => {
       const rows = this.#q.all.all() as unknown as Row[];
       const targets: Array<{ sha256: string; id: string }> = [];
@@ -327,7 +327,7 @@ export class ModelManager {
         this.#deps.store.remove(t.sha256);
         this.#q.del.run(t.sha256);
       }
-      return Effect.succeed({ removed: targets.map((t) => t.id) });
+      return Effect.succeed({ removedModels: targets.map((t) => t.id) });
     });
   }
 

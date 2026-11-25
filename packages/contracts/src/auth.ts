@@ -149,7 +149,9 @@ export const ConsoleChallengeSuccess = Schema.Struct({ code: Schema.String, expi
  * environment, its listeners, live connections per principal kind, whether the journal
  * records, audit writes that failed since start, what the job host enforces (5C-2: `jobs.caps`,
  * `JobEngine.workers().caps`) and standing warnings (`{code, …}`; `SANDBOX_DISABLED` while job
- * workers run unconfined).
+ * workers run unconfined). On the wire (#571: one type per key) the protocol is
+ * `protocolVersion`, the environment `envInfo`, the job host `jobHost`, the hook counts
+ * `hookStats` (per event `byEvent`, counts `<name>Total`).
  */
 export const JobHostProfileState = Schema.Literals(["enforced", "disabled", "unavailable"]);
 export const JobHostCapsSchema = Schema.Struct({
@@ -188,13 +190,26 @@ export const ServerStatusSuccess = Schema.Struct({
   /** 7F: hook runs per event since start, events dropped from the full observe queue, layers that cannot be read. */
   hooks: Schema.optional(
     Schema.Struct({
-      events: Schema.Record(HookEvent, Schema.Struct({ runs: Schema.Number, blocks: Schema.Number, timeouts: Schema.Number, failures: Schema.Number })),
+      events: Schema.Record(
+        HookEvent,
+        Schema.Struct({ runs: Schema.Number, blocks: Schema.Number, timeouts: Schema.Number, failures: Schema.Number }).pipe(
+          Schema.encodeKeys({ runs: "runsTotal", blocks: "blocksTotal", timeouts: "timeoutsTotal", failures: "failuresTotal" }),
+        ),
+      ),
       dropped: Schema.Number,
       unreadable: Schema.Array(HookLayer),
+    }).pipe(Schema.encodeKeys({ events: "byEvent", dropped: "droppedTotal" })),
+  ),
+  /** Standing warnings, the one warning shape (#571). */
+  warnings: Schema.Array(
+    Schema.Struct({
+      code: Schema.String,
+      message: Schema.String,
+      details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+      fix: Schema.optionalKey(Schema.String),
     }),
   ),
-  warnings: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-});
+}).pipe(Schema.encodeKeys({ protocol: "protocolVersion", env: "envInfo", jobs: "jobHost", hooks: "hookStats" }));
 
 /**
  * `server.stop {challenge?}` (`auth.admin`; a service command, spec §4.7): answers, then stops
@@ -228,7 +243,8 @@ export const AuditPurgePayload = Schema.Struct({
   before: Schema.optional(Schema.Number),
   challenge: ChallengeField,
 });
-export const AuditPurgeSuccess = Schema.Struct({ removed: Schema.Number });
+/** How many entries were removed (#571: a count is `<list>Total`). */
+export const AuditPurgeSuccess = Schema.Struct({ removedTotal: Schema.Number });
 
 /**
  * The WebSocket subprotocols (spec §4.3): a client offers one `finisher.v<n>` per version of its

@@ -264,26 +264,10 @@ pub fn spawn_payload(a: &SpawnArgs, brief: String) -> Result<Value, CoreError> {
     Ok(p)
 }
 
-/// `fin agent wait`'s answer: `agent.session.wait`'s `{children: [{child, …}]}` as
+/// `fin agent wait`'s answer: `agent.session.wait`'s `{children: [{session, …}]}` as
 /// `{sessions: [{session, …}]}` (#571 items 27 and 30).
 fn wait_view(answer: Value) -> Value {
-    let sessions: Vec<Value> = answer["children"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|c| {
-                    let mut c = c.clone();
-                    if let Some(m) = c.as_object_mut()
-                        && let Some(id) = m.remove("child")
-                    {
-                        m.insert("session".into(), id);
-                    }
-                    c
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    json!({ "sessions": sessions })
+    json!({ "sessions": answer["children"].as_array().cloned().unwrap_or_default() })
 }
 
 /// The `agent.session.wait` payload: the wait in ms, 1 s to 90 s (the budget table).
@@ -388,7 +372,7 @@ pub fn run(
         AgentCmd::Resume(a) => {
             let r = backend.server_call("agent.session.resume", resume_payload(a))?;
             let mut out = brief_view(&r["sessionInfo"]);
-            if let Some(run) = r.get("run").filter(|x| !x.is_null()) {
+            if let Some(run) = r.get("runInfo").filter(|x| !x.is_null()) {
                 out["run"] = run["id"].clone();
             }
             Ok(out)

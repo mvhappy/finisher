@@ -34,4 +34,5 @@ export type ModelWatchEvent = Omit<ModelEvent, "verified">;
  */
 // `auth.ts`'s `ChallengeField`, spelled out: `scopes.ts` imports this file, and `auth.ts` it.
 export const ModelsRmPayload = Schema.Struct({ models: Models, challenge: Schema.optional(Schema.String) });
-export const ModelsRmSuccess = Schema.Struct({ removed: Schema.Array(Schema.String) });
+/** `removedModels`: the ids removed (#571: `removed` is a yes/no elsewhere). */
+export const ModelsRmSuccess = Schema.Struct({ removedModels: Schema.Array(Schema.String) });

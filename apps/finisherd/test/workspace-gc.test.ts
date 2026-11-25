@@ -131,7 +131,7 @@ describe("what gc lists", () => {
     write(`${STAGING_DIR}/fresh`, "s", 60_000);
     write("media/linked.mov", "m", 30 * DAY);
     const l = await dry();
-    expect(l.deleted).toEqual([
+    expect(l.deletedFiles).toEqual([
       ".finisher/tmp/place/0123abcd",
       "assets/a-1111111111111111.png",
       `assets/e-${E5}.png`,
@@ -140,25 +140,25 @@ describe("what gc lists", () => {
       "workspace/shared/look/old.png",
       "workspace/shared/qa/old.json",
     ]);
-    expect(l).toMatchObject({ dryRun: true, skipped: [], list: { count: 7, paths: l.deleted } });
+    expect(l).toMatchObject({ dryRun: true, skipped: [], list: { count: 7, paths: l.deletedFiles } });
     expect(l.list.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(l.bytes).toBe(l.list.bytes);
     // `olderMs` raises every rule's age; one under a rule's never lowers it.
-    expect((await dry({ olderMs: 9 * DAY })).deleted).toEqual([]);
-    expect((await dry({ olderMs: 1 })).deleted).toEqual(l.deleted);
-    expect((await dry({ olderMs: 7.5 * DAY })).deleted).toEqual(["workspace/shared/look/old.png", "workspace/shared/qa/old.json"]);
+    expect((await dry({ olderMs: 9 * DAY })).deletedFiles).toEqual([]);
+    expect((await dry({ olderMs: 1 })).deletedFiles).toEqual(l.deletedFiles);
+    expect((await dry({ olderMs: 7.5 * DAY })).deletedFiles).toEqual(["workspace/shared/look/old.png", "workspace/shared/qa/old.json"]);
     // `session`: that ended session's files and its own placements only.
     placed("assets/g-7777777777777777.png", { ageMs: 2 * DAY, session: "S1" });
-    expect((await dry({ session: "S1" })).deleted).toEqual(["assets/g-7777777777777777.png", "workspace/S1/draft.png", "workspace/S1/sub/b.txt"]);
-    expect((await dry({ session: "S2" })).deleted).toEqual([]);
+    expect((await dry({ session: "S1" })).deletedFiles).toEqual(["assets/g-7777777777777777.png", "workspace/S1/draft.png", "workspace/S1/sub/b.txt"]);
+    expect((await dry({ session: "S2" })).deletedFiles).toEqual([]);
     expect((await fail(workspaceGc(deps, LOCAL, { projectId: P, session: "../assets", dryRun: true }))).details).toMatchObject({ field: "session" });
   });
 
   test("gc_candidates_rules: a placement that a commit named once is never listed, even once no head uses it", async () => {
     placed("assets/old-1111111111111111.png", { ageMs: 40 * DAY });
-    expect((await dry()).deleted).toEqual(["assets/old-1111111111111111.png"]);
+    expect((await dry()).deletedFiles).toEqual(["assets/old-1111111111111111.png"]);
     committed.add("assets/old-1111111111111111.png");
-    expect((await dry({ olderMs: 1 })).deleted).toEqual([]);
+    expect((await dry({ olderMs: 1 })).deletedFiles).toEqual([]);
   });
 
   test("gc_never_touches_referenced_or_live", async () => {
@@ -175,7 +175,7 @@ describe("what gc lists", () => {
     sessions.set("S9", { id: "S9", projectId: "01OTHER0000000000000000000", status: "ended" } as Session);
     write("workspace/S9/f.png", "9", 30 * DAY);
     write("workspace/nobody/f.png", "n", 30 * DAY);
-    expect((await dry({ olderMs: 1 })).deleted).toEqual([]);
+    expect((await dry({ olderMs: 1 })).deletedFiles).toEqual([]);
   });
 
   test("gc_dry_run_lists: nothing is deleted; the hash alone shows the kept list again", async () => {
@@ -186,7 +186,7 @@ describe("what gc lists", () => {
     write("workspace/S1/b.png", "b");
     // The kept list, not a new listing.
     expect(await dry({ list: { hash: l.list.hash } })).toEqual(l);
-    expect((await dry()).deleted).toEqual(["workspace/S1/a.png", "workspace/S1/b.png"]);
+    expect((await dry()).deletedFiles).toEqual(["workspace/S1/a.png", "workspace/S1/b.png"]);
     now += LIST_TTL_MS + 1;
     expect((await fail(workspaceGc(deps, LOCAL, { projectId: P, dryRun: true, list: { hash: l.list.hash } }))).details).toMatchObject({ reason: "listExpired" });
   });
@@ -204,7 +204,7 @@ describe("what gc deletes", () => {
     const r = await gc({ list: l.list });
     expect(r).toEqual<WorkspaceGcSuccess>({
       list: l.list,
-      deleted: ["assets/p-1111111111111111.png", "workspace/S1/a.png"],
+      deletedFiles: ["assets/p-1111111111111111.png", "workspace/S1/a.png"],
       skipped: [{ path: "workspace/S1/b.png", reason: "changed" }],
       bytes: "assets/p-1111111111111111.png".length + 1,
     });
@@ -245,7 +245,7 @@ describe("what gc deletes", () => {
   test("gc_concurrent_commit_wins: a commit naming a listed placement lands while gc waits for the lock", async () => {
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
     const l = await dry();
-    expect(l.deleted).toEqual(["assets/p-1111111111111111.png"]);
+    expect(l.deletedFiles).toEqual(["assets/p-1111111111111111.png"]);
     // A commit naming it holds the lock (the commit handler's `placingCommit`) until released.
     const release = Effect.runSync(Deferred.make<void>());
     const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock: store.placements.lock };
@@ -308,7 +308,7 @@ describe("what gc deletes", () => {
 describe("review fixes", () => {
   test("a_commit_after_gc_deleted_its_placement_is_refused (review 1: gc first, then the commit)", async () => {
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
-    expect((await listThenDelete()).done.deleted).toEqual(["assets/p-1111111111111111.png"]);
+    expect((await listThenDelete()).done.deletedFiles).toEqual(["assets/p-1111111111111111.png"]);
     let ran = false;
     const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock: store.placements.lock };
     const tx = { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "assets/p-1111111111111111.png" } }] };
@@ -321,12 +321,12 @@ describe("review fixes", () => {
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
     write(`assets/e-${E5}.png`, "e5", 2 * DAY);
     const l = await dry();
-    expect(l.deleted).toEqual([`assets/e-${E5}.png`, "assets/p-1111111111111111.png"]);
+    expect(l.deletedFiles).toEqual([`assets/e-${E5}.png`, "assets/p-1111111111111111.png"]);
     // The same bytes placed again (its `at` moves), and a row written for the row-less copy.
     store.placements.record({ projectId: P, path: "assets/p-1111111111111111.png", blake3: blake3Hex(Buffer.from("assets/p-1111111111111111.png")), at: now });
     store.placements.record({ projectId: P, path: `assets/e-${E5}.png`, blake3: blake3Hex(Buffer.from("e5")), at: now });
     const r = await gc({ list: l.list });
-    expect(r.deleted).toEqual([]);
+    expect(r.deletedFiles).toEqual([]);
     expect(r.skipped).toEqual([
       { path: `assets/e-${E5}.png`, reason: "changed" },
       { path: "assets/p-1111111111111111.png", reason: "changed" },
@@ -341,7 +341,7 @@ describe("review fixes", () => {
     committed.add("workspace/S1/named.png");
     committed.add("workspace/shared/look/named.png");
     const l = await dry();
-    expect(l.deleted).toEqual(["workspace/S1/later.png"]);
+    expect(l.deletedFiles).toEqual(["workspace/S1/later.png"]);
     // Named by a commit after the listing: kept.
     committed.add("workspace/S1/later.png");
     expect((await gc({ list: l.list })).skipped).toEqual([{ path: "workspace/S1/later.png", reason: "committed" }]);
@@ -359,7 +359,7 @@ describe("review fixes", () => {
     write("workspace/S1/z.png", "z");
     placed("assets/z-1111111111111111.png", { ageMs: 2 * DAY });
     const l = await dry();
-    expect(l.deleted).toEqual(["assets/z-1111111111111111.png", "workspace/S1/z.png"]);
+    expect(l.deletedFiles).toEqual(["assets/z-1111111111111111.png", "workspace/S1/z.png"]);
     expect(l.more).toBeUndefined();
   });
 
@@ -375,7 +375,7 @@ describe("review fixes", () => {
     now += 30 * 60_000;
     expect((await dry({ list: { hash: l.list.hash } })).list).toEqual(l.list);
     now += 30 * 60_000;
-    expect((await gc({ list: l.list })).deleted).toEqual(["workspace/S1/a.png"]);
+    expect((await gc({ list: l.list })).deletedFiles).toEqual(["workspace/S1/a.png"]);
   });
 });
 
@@ -429,7 +429,7 @@ describe("re-review fixes", () => {
     for (let i = 0; i < 10; i++) write(`assets/seq/frame-${i}.png`, "f", 30 * DAY);
     placed("assets/z-1111111111111111.png", { ageMs: 2 * DAY });
     const l = await dry();
-    expect(l.deleted).toEqual(["assets/z-1111111111111111.png"]);
+    expect(l.deletedFiles).toEqual(["assets/z-1111111111111111.png"]);
     expect(l.more).toBeUndefined();
   });
 
@@ -439,7 +439,7 @@ describe("re-review fixes", () => {
     session("S2", "ended");
     for (const s of ["S1", "S2"]) for (let i = 0; i < 2; i++) write(`workspace/${s}/f${i}.png`, `${s}${i}`);
     const l = await dry();
-    expect(l.deleted.length).toBeLessThanOrEqual(3);
+    expect(l.deletedFiles.length).toBeLessThanOrEqual(3);
     expect(l.more).toBe(true);
   });
 
@@ -522,6 +522,6 @@ test("gc_dry_run_lists works for an agent session too (the card's list comes fro
   session("S1", "running");
   session("S2", "ended");
   write("workspace/S2/a.png", "a");
-  expect((await dry({}, agent("S1"))).deleted).toEqual(["workspace/S2/a.png"]);
+  expect((await dry({}, agent("S1"))).deletedFiles).toEqual(["workspace/S2/a.png"]);
   expect(GC_AGES.placement).toBe(DAY);
 });

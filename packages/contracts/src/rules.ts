@@ -79,7 +79,7 @@ export type Rule = typeof Rule.Type;
 export const ProjectRulesStatus = Schema.Literals(["none", "trusted", "untrusted", "changed"]);
 export type ProjectRulesStatus = typeof ProjectRulesStatus.Type;
 
-/** A rule as listed: where it applies (`local` rules) and whether it applies now. */
+/** A rule as listed: where it applies (`local` rules; its session is `session` on the wire, #571) and whether it applies now. */
 export const ListedRule = Schema.Struct({
   ...Rule.fields,
   projectId: Schema.optionalKey(Schema.String),
@@ -91,7 +91,7 @@ export const ListedRule = Schema.Struct({
   /** A stored row standing as a deny of everything, and why (`whereInvalid`: it names a condition that is not one now, 7G Task 13). */
   refused: Schema.optionalKey(Schema.Literal("whereInvalid")),
   ...CommandRenameFields,
-});
+}).pipe(Schema.encodeKeys({ sessionId: "session" }));
 export type ListedRule = typeof ListedRule.Type;
 
 /**
@@ -149,7 +149,7 @@ export const AgentProjectTrustSuccess = Schema.Struct({
   projectId: Schema.String,
   rulesHash: Schema.String,
   /** How many rules the file holds. */
-  rules: Count,
+  rulesTotal: Count,
   /** The prompt files' combined hash, when `expectedPromptsHash` trusted them. */
   promptsHash: Schema.optionalKey(Schema.String),
   /** The hooks file's hash, when `expectedHooksHash` trusted it. */

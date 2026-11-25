@@ -25,12 +25,12 @@ resolved! {
         pub registered: bool,
     }
 
-    /// `fin workspace gc`: the list (its hash, count, bytes and first 50 paths), what was
+    /// `fin workspace gc`: the list (its hash, count, bytes and first 50 paths), the files
     /// deleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, and
     /// `more` when candidates are left for another run.
     GcOutput {
         pub list: GcList,
-        pub deleted: Vec<String>,
+        pub deleted_files: Vec<String>,
         pub skipped: Vec<Skipped>,
         pub bytes: u64,
         #[serde(default)]

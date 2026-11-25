@@ -264,7 +264,7 @@ const sameSummary = (sent: GcList, kept: FullList) =>
 
 const answer = (l: Listing, deleted: string[], skipped: WorkspaceGcSuccess["skipped"], bytes: number, dryRun: boolean): WorkspaceGcSuccess => ({
   list: l.list,
-  deleted,
+  deletedFiles: deleted,
   skipped,
   bytes,
   ...(dryRun ? { dryRun: true as const } : {}),

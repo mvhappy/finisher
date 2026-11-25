@@ -142,14 +142,14 @@ export const PresenceSubscribePayload = Schema.Struct({ projectId: Schema.String
 
 /**
  * Who sent a state: the principal's kind and id, its person (`subject`, arch D53), and the
- * session of an agent (server-authored).
+ * session of an agent (server-authored; `session` on the wire, #571).
  */
 export const PresenceSender = Schema.Struct({
   kind: Schema.String,
   id: Schema.String,
   subject: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
-});
+}).pipe(Schema.encodeKeys({ sessionId: "session" }));
 export type PresenceSender = typeof PresenceSender.Type;
 
 /**

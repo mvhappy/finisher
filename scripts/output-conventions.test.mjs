@@ -54,15 +54,43 @@ test("every union of objects has a string literal tag", () => {
   assert.deepEqual(run({ u: obj({ r: { anyOf: [obj({ n: { type: "integer" } }), { type: "null" }] } }) }), []);
 });
 
+test("a branch may be tagged by a set of literals, and one may take any other string (D39)", () => {
+  const set = { anyOf: [obj({ type: { type: "string", enum: ["state", "progress"] } }), obj({ type: { const: "item", type: "string" }, item: { type: "string" } })] };
+  assert.deepEqual(run({ u: set }), []);
+  const other = { anyOf: [obj({ type: { const: "a", type: "string" } }), obj({ type: { const: "b", type: "string" } }), obj({ type: { type: "string" } })] };
+  assert.deepEqual(run({ u: other }), []);
+  // two branches sharing a literal, or two open branches, tag nothing
+  const shared = { anyOf: [obj({ type: { enum: ["a", "b"], type: "string" } }), obj({ type: { const: "b", type: "string" } })] };
+  assert.match(run({ u: shared })[0], /^OUTPUT_UNION_TAG: u: \(root\): /);
+  const twoOpen = { anyOf: [obj({ type: { const: "a", type: "string" } }), obj({ type: { type: "string" } }), obj({ type: { type: "string" }, x: { type: "integer" } })] };
+  assert.match(run({ u: twoOpen })[0], /^OUTPUT_UNION_TAG: u: \(root\): /);
+});
+
 test("one type per key across outputs, map keys aside", () => {
   const f = run({ a: obj({ job: { type: "string" } }), b: obj({ job: obj({ id: { type: "string" } }) }) });
   assert.equal(f.length, 1);
   assert.match(f[0], /^OUTPUT_KEY_TYPE: job is object in b \(job\); string in a \(job\)/);
   assert.match(run({ a: obj({ n: { anyOf: [{ type: "integer" }, { type: "array" }] } }) })[0], /^OUTPUT_KEY_TYPE: n is /);
   assert.deepEqual(run({ a: obj({ m: { type: "object", additionalProperties: { type: "integer" } } }), b: obj({ x: { type: "string" } }) }), []);
-  // an untyped value has no type to disagree with
-  assert.deepEqual(run({ a: obj({ job: {} }), b: obj({ job: { type: "string" } }) }), []);
-  assert.deepEqual(run({ a: obj({ job: { type: "string" } }), b: obj({ job: { type: "integer" } }) }, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "job", scope: "fin" }] }), []);
+  assert.deepEqual(run({ a: obj({ job: { type: "string" } }), b: obj({ job: { type: "integer" } }) }, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "job", at: ["a"] }] }).length, 2, "a key's types are not an exception");
+});
+
+test("an untyped value under a key typed elsewhere is a finding", () => {
+  const f = run({ a: obj({ job: {} }), b: obj({ job: { type: "string" } }) });
+  assert.equal(f.length, 1, f.join("\n"));
+  assert.match(f[0], /^OUTPUT_KEY_TYPE: job is untyped in a \(job\); string in b \(job\) elsewhere/);
+  // untyped everywhere, or null only, says nothing either way
+  assert.deepEqual(run({ a: obj({ v: {} }), b: obj({ v: true }) }), []);
+  assert.deepEqual(run({ a: obj({ v: { type: "null" } }), b: obj({ v: { type: "string" } }) }), []);
+});
+
+test("tuples and pattern maps are walked", () => {
+  const tuple = { type: "array", prefixItems: [obj({ sessionId: { type: "string" } })] };
+  assert.match(run({ t: obj({ pair: tuple }) })[0], /^OUTPUT_SESSION_KEY: t: pair\[\]\.sessionId: /);
+  const listed = { type: "array", items: [{ type: "string" }, obj({ child: { type: "string" } })] };
+  assert.match(run({ t: obj({ pair: listed }) })[0], /^OUTPUT_SESSION_KEY: t: pair\[\]\.child: /);
+  const pattern = { type: "object", patternProperties: { "^x": obj({ warning: { type: "string" } }) } };
+  assert.match(run({ t: obj({ m: pattern }) })[0], /^OUTPUT_WARNING: t: m\{\}\.warning: /);
 });
 
 test("session ids go under session", () => {
@@ -71,34 +99,31 @@ test("session ids go under session", () => {
   }
 });
 
-test("an exception may hold for fin's outputs or the RPC results only", () => {
-  const out = { a: obj({ sessionId: { type: "string" } }) };
-  const rpc = [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", scope: "rpc" }];
-  assert.equal(run(out, { exceptions: rpc }).length, 1);
-  // the fin check does not judge an rpc exception stale, nor the rpc check a fin one
-  assert.deepEqual(run({ a: obj({ x: { type: "string" } }) }, { exceptions: rpc }), []);
-  assert.deepEqual(conventions({ a: obj({ x: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "x", scope: "fin" }] }), []);
-  assert.deepEqual(conventions(out, { exceptions: rpc }), []);
-  assert.deepEqual(exceptionsAdded("[]", JSON.stringify(rpc)), ["OUTPUT_SESSION_KEY sessionId (rpc)"]);
+test("an exception holds only for the outputs (or places) it names", () => {
+  const out = { a: obj({ sessionId: { type: "string" } }), b: obj({ sessionId: { type: "string" } }) };
+  const onA = [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a"] }];
+  const f = run(out, { exceptions: onA });
+  assert.equal(f.length, 1, f.join("\n"));
+  assert.match(f[0], /^OUTPUT_SESSION_KEY: b: sessionId: /);
+  assert.deepEqual(run(out, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a sessionId", "b"] }] }), []);
+  assert.equal(run(out, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", at: ["a other", "b"] }] }).length, 2);
+  // an output this run does not check is not judged stale
+  assert.deepEqual(run({ c: obj({ x: { type: "string" } }) }, { exceptions: onA }), []);
 });
 
-test("an exception names its rule and key; the list only shrinks", () => {
-  const f = run({ a: obj({ child: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child", scope: "fin" }] });
-  assert.deepEqual(f, []);
-  const before = JSON.stringify([{ rule: "OUTPUT_KEY_TYPE", key: "a" }]);
-  const after = JSON.stringify([{ rule: "OUTPUT_KEY_TYPE", key: "a" }, { rule: "OUTPUT_KEY_TYPE", key: "b" }]);
-  assert.deepEqual(exceptionsAdded(before, after), ["OUTPUT_KEY_TYPE b"]);
+test("an exception names its rule, key and outputs; the list only shrinks", () => {
+  const before = JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["a"] }]);
+  const after = JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["a", "b"] }, { rule: "OUTPUT_KEY_TYPE", key: "b", at: ["c"] }]);
+  assert.deepEqual(exceptionsAdded(before, after), ["OUTPUT_SESSION_KEY child at b", "OUTPUT_KEY_TYPE b at c"]);
   assert.deepEqual(exceptionsAdded(undefined, after), []);
 });
 
-test("an exception that matches no finding is stale; one without a scope fails", () => {
+test("an exception that matches no finding is stale; one without outputs fails", () => {
   const clean = { a: obj({ session: { type: "string" } }) };
-  const stale = run(clean, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "job", scope: "fin" }] });
-  assert.deepEqual(stale, ["OUTPUT_EXCEPTION_STALE: OUTPUT_KEY_TYPE job (fin) matches no finding; remove it from the allow-list"]);
-  const rpcStale = conventions(clean, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child", scope: "rpc" }] });
-  assert.match(rpcStale[0], /^OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY child \(rpc\) /);
+  const stale = run(clean, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["a"] }] });
+  assert.deepEqual(stale, ["OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY child at a matches no finding; remove it from the allow-list"]);
   const unscoped = run({ a: obj({ child: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child" }] });
-  assert.ok(unscoped.some((f) => f.startsWith("OUTPUT_EXCEPTION_SCOPE: OUTPUT_SESSION_KEY child has no scope")), unscoped.join("\n"));
+  assert.ok(unscoped.some((f) => f.startsWith("OUTPUT_EXCEPTION_SCOPE: OUTPUT_SESSION_KEY child names no output")), unscoped.join("\n"));
   // an unscoped entry allows nothing
   assert.ok(unscoped.some((f) => f.startsWith("OUTPUT_SESSION_KEY: a: child: ")), unscoped.join("\n"));
 });

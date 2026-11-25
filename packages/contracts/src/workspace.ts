@@ -139,7 +139,8 @@ export const WorkspaceGcPayload = Schema.Struct({
  */
 export const WorkspaceGcSuccess = Schema.Struct({
   list: GcListSchema,
-  deleted: Schema.Array(Schema.String),
+  /** The files deleted (#571: `deleted` is a yes/no elsewhere). */
+  deletedFiles: Schema.Array(Schema.String),
   skipped: Schema.Array(Schema.Struct({ path: Schema.String, reason: GcSkipReason })),
   bytes: Schema.Number,
   dryRun: Schema.optional(Schema.Literal(true)),

@@ -160,7 +160,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         if (hooksHash !== undefined) ruleStore.trustHooks(projectId, hooksHash);
         const hashes = { ...(promptsHash === undefined ? {} : { promptsHash }), ...(hooksHash === undefined ? {} : { hooksHash }) };
         audited("agent.project.trust", p, { rpc: "agent.project.trust", projectId, rulesHash: trust.rulesHash, ...hashes });
-        return { projectId, rulesHash: trust.rulesHash, rules: count, ...hashes, trustedAt: trust.trustedAt };
+        return { projectId, rulesHash: trust.rulesHash, rulesTotal: count, ...hashes, trustedAt: trust.trustedAt };
       })),
   };
 }

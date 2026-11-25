@@ -5,7 +5,7 @@
 //!
 //! - `fin approval wait <id> [--timeout <dur>]` (default and most: 90 s, below every CLI tool
 //!   timeout; a duration in the time grammar, a longer one is `USAGE`): `{approval}` (its
-//!   `sessionId` as `session`, in `ls` too, #571) and exit 0 when a person allowed
+//!   session is `session`, in `ls` too, #571) and exit 0 when a person allowed
 //!   it; `APPROVAL_DENIED` (exit 7: do not retry) when denied or expired; `APPROVAL_PENDING`
 //!   (exit 8) when no one answered in time, so the agent runs it again.
 //! - `fin approval ls [--status open|answered|expired] [--session <id>]`: newest first; under a
@@ -96,11 +96,7 @@ pub fn run(backend: &dyn Backend, c: &ApprovalCmd) -> Result<Value, CoreError> {
             if backend.dry_run_only() {
                 return Err(offline("agent.approval.list"));
             }
-            let mut listed = backend.server_call("agent.approval.list", payload)?;
-            for a in listed["approvals"].as_array_mut().into_iter().flatten() {
-                session_key(a);
-            }
-            Ok(listed)
+            backend.server_call("agent.approval.list", payload)
         }
         ApprovalCmd::Wait(a) => {
             if backend.dry_run_only() {
@@ -111,20 +107,8 @@ pub fn run(backend: &dyn Backend, c: &ApprovalCmd) -> Result<Value, CoreError> {
             // A long call with its own timeout: outside the overall deadline, as `fin wait` is.
             let mut client = Client::connect(&endpoint::resolve()?, wait + crate::budget::slack())?
                 .without_deadline();
-            let mut waited = client.call("agent.approval.wait", payload)?;
-            session_key(&mut waited["approval"]);
-            Ok(waited)
+            client.call("agent.approval.wait", payload)
         }
-    }
-}
-
-/// An approval card's `sessionId` (the server's record field) as `session`, the key every `fin`
-/// output gives a session id (#571).
-fn session_key(approval: &mut Value) {
-    if let Some(m) = approval.as_object_mut()
-        && let Some(id) = m.remove("sessionId")
-    {
-        m.insert("session".into(), id);
     }
 }
 

@@ -108,7 +108,7 @@ fn gc_asks_then_deletes_exact_list() {
     host.answer(card, "allow");
     let done = ok(host.agent(&s, &ws, &["workspace", "gc", "--list", hash]));
     assert_eq!(
-        paths(&done, "deleted"),
+        paths(&done, "deletedFiles"),
         [
             format!("workspace/{}/a.png", gone.id),
             format!("workspace/{}/b.png", gone.id)
@@ -180,7 +180,7 @@ fn gc_repeat_after_older_matches_the_card() {
         .unwrap();
     host.answer(card, "allow");
     let done = ok(host.agent(&s, &ws, &["workspace", "gc", "--list", hash]));
-    assert_eq!(paths(&done, "deleted").len(), 2, "{done}");
+    assert_eq!(paths(&done, "deletedFiles").len(), 2, "{done}");
     assert!(!dir.join(format!("workspace/{}/a.png", gone.id)).exists());
 }
 
@@ -205,7 +205,7 @@ fn gc_by_a_person_lists_first() {
     );
     assert!(dir.join(format!("workspace/{}/a.png", gone.id)).exists());
     let done = ok(host.fin(&dir, &["workspace", "gc", "--list", hash]));
-    assert_eq!(paths(&done, "deleted").len(), 2, "{done}");
+    assert_eq!(paths(&done, "deletedFiles").len(), 2, "{done}");
     for bad in ["7", "90s", "1:30"] {
         assert_error(
             &host.fin(&dir, &["workspace", "gc", "--older", bad]),

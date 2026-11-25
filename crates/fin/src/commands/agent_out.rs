@@ -186,7 +186,7 @@ pub struct ApprovalWaitOutput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Approval {
     pub id: String,
-    /// The card's session (`Approval.sessionId`).
+    /// The card's session (`Approval`'s `session` on the wire).
     pub session: String,
     pub kind: ApprovalKind,
     pub status: ApprovalStatus,

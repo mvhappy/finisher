@@ -1,6 +1,7 @@
 // Stream readers skip union and enum members they do not know (arch D39, #299): a newer server
 // may send them on any stream, and an older reader must keep working.
-import { AgentSessionPromptPayload, ContentBlockOut, FinRpcs, type Node, type PendingView, type WatchItem } from "@finisher/contracts";
+import { AgentSessionPromptPayload, ContentBlockOut, FinRpcs, type Node, type PendingView } from "@finisher/contracts";
+import type { WireWatchItem as WatchItem } from "../src/agent/console-wire.ts";
 import { Schema } from "effect";
 import { RpcSchema } from "effect/rpc";
 import { describe, expect, test } from "vitest";

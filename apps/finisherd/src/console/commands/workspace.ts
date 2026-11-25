@@ -77,6 +77,6 @@ async function gc(ctx: CommandContext): Promise<number> {
     ctx.output.out("Nothing to delete.");
     return 0;
   }
-  ctx.output.out(`Deleted ${r.deleted.length} files (${size(r.bytes)})${r.skipped.length === 0 ? "" : `; ${r.skipped.length} skipped (changed or in use since the listing)`}.`);
+  ctx.output.out(`Deleted ${r.deletedFiles.length} files (${size(r.bytes)})${r.skipped.length === 0 ? "" : `; ${r.skipped.length} skipped (changed or in use since the listing)`}.`);
   return 0;
 }

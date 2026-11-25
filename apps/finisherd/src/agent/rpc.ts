@@ -79,7 +79,7 @@ function selfOf(store: AgentStore, options: object): Effect.Effect<Session, FinE
 function selfView(store: AgentStore, s: Session) {
   const st = store.state(s.id);
   return {
-    sessionId: s.id,
+    session: s.id,
     projectId: s.projectId,
     ...(s.rootBranch === undefined ? {} : { rootBranch: s.rootBranch }),
     defaultBranch: st.defaultBranch,

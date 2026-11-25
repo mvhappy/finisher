@@ -194,8 +194,9 @@ export type DevicesWatchItem = typeof DevicesWatchItem.Type;
 
 export const EnvNamePayload = Schema.Struct({ name: Schema.String, challenge: ChallengeField });
 export const EnvConfirmPayload = Schema.Struct({ challenge: ChallengeField });
-export const EnvResetSuccess = Schema.Struct({ envId: Schema.String, devices: Schema.Number, credentials: Schema.Number });
-export const EnvRotateIdentitySuccess = Schema.Struct({ spki: Schema.String, revoked: Schema.Number });
+/** Counts are `<list>Total` (#571). */
+export const EnvResetSuccess = Schema.Struct({ envId: Schema.String, devicesTotal: Schema.Number, credentialsTotal: Schema.Number });
+export const EnvRotateIdentitySuccess = Schema.Struct({ spki: Schema.String, revokedTotal: Schema.Number });
 
 // ---- Settings (Decisions 26, 27) ----
 

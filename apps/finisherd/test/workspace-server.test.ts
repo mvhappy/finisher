@@ -62,7 +62,7 @@ describe("workspace gc from an agent", () => {
     const owner = await server.console();
     // The dry run lists and opens no card.
     const listed = ok<WorkspaceGcSuccess>(await a.call("workspace.gc", { projectId, dryRun: true }));
-    expect(listed.deleted).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
+    expect(listed.deletedFiles).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
     expect(server.core.store.approvals(live.id)).toEqual([]);
     // The deletion asks: the card's arguments are the list.
     const asked = await a.call("workspace.gc", { projectId, list: listed.list });
@@ -100,7 +100,7 @@ describe("workspace gc from an agent", () => {
     const long = await a.call("workspace.gc", { projectId, list: { ...listed.list, paths: Array.from({ length: 51 }, (_, i) => `p${i}`) } });
     expect(code(long)).toBe("INVALID_REQUEST");
     expect(server.core.store.approvals(live.id)).toEqual([]);
-    expect(listed.deleted.every((p) => existsSync(join(dir, p)))).toBe(true);
+    expect(listed.deletedFiles.every((p) => existsSync(join(dir, p)))).toBe(true);
   });
 
   test("a reader is SCOPE_DENIED before its list is checked, and cannot refresh a kept list (re-review 5)", async () => {
@@ -141,7 +141,7 @@ describe("history", () => {
     expect(server.core.store.placements.list(projectId).every((p) => p.committedAt === undefined)).toBe(true);
     // Neither is used by the head, and neither is a candidate.
     const listed = ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, dryRun: true, olderMs: 1 }));
-    expect(listed.deleted).toEqual([]);
+    expect(listed.deletedFiles).toEqual([]);
     // Undo both: the asset points at the first copy again, which is still there.
     ok(await local.call("history.undo", { projectId, branch: "main", txId: "01GCH00000000000000000000D", author: "test" }));
     ok(await local.call("history.undo", { projectId, branch: "main", txId: "01GCH00000000000000000000E", author: "test" }));

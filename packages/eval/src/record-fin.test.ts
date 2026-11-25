@@ -92,7 +92,7 @@ describe("recordOf reads only READ_NODE_KINDS", () => {
     d.prepare("INSERT INTO nodes (sessionId, seq, kind, callId, payload, blobRef) VALUES ('s2', 1, 'usage', NULL, '{}', NULL)").run();
     d.close();
     const view: SessionView = {
-      session: { id: "s1", harness: "fake", provider: "fake", status: "idle", createdAt: 1, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 0 } },
+      sessionInfo: { id: "s1", harness: "fake", provider: "fake", status: "idle", createdAt: 1, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 0 } },
       runs: [],
     };
     const r = recordOf(view, dir);

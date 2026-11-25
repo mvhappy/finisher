@@ -5,7 +5,7 @@
 // rule, the rule id's first 8 characters typed back to remove one, the project id's first 8
 // characters to trust a project's files (what its rules allow, its agents may do; what its
 // hooks run, runs on their events).
-import type { ListedHook, ListedRule, ListedSavedPrompt } from "@finisher/contracts";
+import type { WireListedHook as ListedHook, WireListedRule as ListedRule, WireSavedPrompt as ListedSavedPrompt } from "./console-wire.ts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
@@ -19,7 +19,7 @@ const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => v
 
 export function ruleLine(r: ListedRule): string {
   const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`;
-  const scope = r.sessionId !== undefined ? `  session ${r.sessionId}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
+  const scope = r.session !== undefined ? `  session ${r.session}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
   return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${r.remembered === true ? "  [remembered: lifts a matching ask]" : ""}${renameNote(r)}`;
 }
 
@@ -36,8 +36,8 @@ export function renameNote(r: Pick<ListedRule, "renamed" | "oldNamesOnly">): str
  */
 export function hookLine(h: ListedHook): string {
   const opt = (label: string, v: unknown) => (v === undefined ? "" : `  ${label} ${safe(String(v))}`);
-  const extra = `${opt("file", h.file)}${opt("principals", h.principals)}${h.fin === true ? "  fin" : ""}${opt("timeout", h.timeoutS === undefined ? undefined : `${h.timeoutS}s`)}${opt("onTimeout", h.onTimeout)}`;
-  return `${safe(h.id)}  ${h.event}${opt("match", h.match)}  run ${safe(JSON.stringify(h.run ?? []))}${extra}  (${safe(h.source)})${h.applies ? "" : "  [not trusted]"}${renameNote(h)}`;
+  const extra = `${opt("file", h.path)}${opt("principals", h.principals)}${h.finCredential === true ? "  fin" : ""}${opt("timeout", h.timeoutS === undefined ? undefined : `${h.timeoutS}s`)}${opt("onTimeout", h.onTimeout)}`;
+  return `${safe(h.id)}  ${h.event}${opt("match", h.match)}  run ${safe(JSON.stringify(h.argv ?? []))}${extra}  (${safe(h.source)})${h.applies ? "" : "  [not trusted]"}${renameNote(h)}`;
 }
 
 export async function agentRules(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
@@ -148,7 +148,7 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     // Hooks run their programs on agents' calls, and on people's too for `PreMerge`/`PostMerge` and `principals: all`.
     const people = ownHooks.some((h) => h.principals === "all" || h.event === "PreMerge" || h.event === "PostMerge") ? ", and some on people's calls too (PreMerge, PostMerge or principals all)" : "";
     const alsoHooks = hooksHash === undefined || ownHooks.length === 0 ? "" : ` and its ${ownHooks.length} hooks (${HOOKS_FILE} and the files it names, above: each runs its program on its event in agent sessions${people})`;
-    return confirmed<{ rulesHash: string; rules: number; promptsHash?: string; hooksHash?: string }>(
+    return confirmed<{ rulesHash: string; rulesTotal: number; promptsHash?: string; hooksHash?: string }>(
       c,
       ctx.prompt,
       `This trusts project ${projectId}'s finisher.rules.json as it is now (${file.length} rules above)${alsoPrompts}${alsoHooks}: they apply until a file changes.`,
@@ -159,6 +159,6 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     );
   });
   const extra = (label: string, hash: string | undefined) => (hash === undefined || hash === "none" ? "" : `, ${label} ${hash}`);
-  ctx.output.out(`Trusted project ${projectId}: ${r.rules} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}.`);
+  ctx.output.out(`Trusted project ${projectId}: ${r.rulesTotal} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}.`);
   return 0;
 }
