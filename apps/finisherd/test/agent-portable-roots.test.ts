@@ -325,3 +325,15 @@ describe("a remembered root deny follows the mapping", () => {
     expect(await explain(read(at("n*s", "secret.mov")))).toMatchObject(HARNESS_ASK);
   });
 });
+
+describe("the binding names the mapping, not only its key (P5 review)", () => {
+  test("two folders whose keys collide (NFC vs NFD, case-folded) bind differently; the same mapping binds the same", () => {
+    const id = "01kaaaaaaaaaaaaaaaaaaaaaaa";
+    const nfc = folderRoot({ id, root: "/srv/caf\u00e9", rootKey: "/srv/caf\u00e9" });
+    const nfd = folderRoot({ id, root: "/srv/cafe\u0301", rootKey: "/srv/caf\u00e9" });
+    expect(rootBinding(nfc)).not.toBe(rootBinding(nfd));
+    expect(rootBinding(folderRoot({ id, root: "/srv/caf\u00e9", rootKey: "/srv/caf\u00e9" }))).toBe(rootBinding(nfc));
+    const lib = (root: string) => libraryRoot({ id, root, rootKey: "/mnt/share/a", volume: { key: "v1" }, state: "online" });
+    expect(rootBinding(lib("/mnt/share/a"))).not.toBe(rootBinding(lib("/mnt/share/A")));
+  });
+});

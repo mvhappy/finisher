@@ -15,9 +15,9 @@
 //   path is not its registered one (no shallower root stands in), or it holds a `*`; every segment
 //   check of `portablePath` stays.
 // - **Bindings**: a record of a root allow (an own remember's or an adopted one) keeps
-//   `rootBinding`, sha256 of `kind \0 id \0 rootKey` (and `\0 <volume key>` for a library): a
-//   digest, no path (agent migration 0020). The mapping changed when the id's row here has another
-//   root key, another accepted volume, or is gone; such a record lifts nothing (listed `changed`)
+//   `rootBinding`, sha256 of `kind \0 id \0 root \0 rootKey` (and `\0 <volume key>` for a library):
+//   a digest, no path (agent migration 0020). The mapping changed when the id's row here has another
+//   root or root key, another accepted volume, or is gone; such a record lifts nothing (listed `changed`)
 //   until the mapping is put back or the next trust adopts the line again. Denies are never bound.
 // - **Denies** follow the mapping now: an id not mapped here matches nothing (listed `unmapped`); a
 //   mapped one is bound to its registered root (`bindPortable`) and expanded at its real path
@@ -66,9 +66,14 @@ export function serverRoots(folders: () => readonly { readonly id: string; reado
   return { roots: () => [...libraries().map(libraryRoot), ...folders().map(folderRoot)] };
 }
 
-/** A root's binding (module docs): a digest of its mapping, never a path. */
+/**
+ * A root's binding (module docs): a digest of its mapping, never a path. It hashes the root as
+ * registered as well as its key: a key is normalised (NFC, case-folded on a case-insensitive
+ * volume), so two different folders can share one (P5 review), and a remap between them must void
+ * what was remembered under the other.
+ */
 export const rootBinding = (r: MappedRoot): string =>
-  createHash("sha256").update([r.kind, r.id, r.rootKey, ...(r.kind === "library" ? [r.volume ?? ""] : [])].join("\0")).digest("hex");
+  createHash("sha256").update([r.kind, r.id, r.root, r.rootKey, ...(r.kind === "library" ? [r.volume ?? ""] : [])].join("\0")).digest("hex");
 
 /** Whether `command` is portable-shaped and names a folder or a library. */
 export const isRootCommand = (command: string): boolean => portableRootIdOf(command) !== undefined;

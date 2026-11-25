@@ -215,12 +215,13 @@ describe("old servers and the store", () => {
     await Effect.runPromise(folders.map({ id: F1, root: a }, { kind: "console", id: "owner" }));
     expect(rootBinding(registry.roots()[1]!)).toBe(rootBinding(first[1]!));
   });
-  test("the binding is a digest of kind, id, root key and a library's volume, never a path", () => {
+  test("the binding is a digest of kind, id, root, root key and a library's volume, never a path", () => {
     const b = rootBinding(F_NAS());
     expect(b).toMatch(/^[0-9a-f]{64}$/);
     expect(b).not.toContain("nas");
     expect(rootBinding(F_NAS2())).not.toBe(b);
-    expect(rootBinding(folderRoot({ id: F1, root: "/elsewhere", rootKey: join(base, "nas") }))).toBe(b);
+    // Another root under the same key is another mapping (P5 review: keys are normalised).
+    expect(rootBinding(folderRoot({ id: F1, root: "/elsewhere", rootKey: join(base, "nas") }))).not.toBe(b);
     expect(rootBinding(L_LIB())).not.toBe(rootBinding(libraryRoot({ id: L1, root: join(base, "lib"), rootKey: join(base, "lib"), volume: { key: "v2" }, state: "online" })));
     expect(rootBinding(L_LIB())).toBe(rootBinding(libraryRoot({ id: L1, root: join(base, "lib"), rootKey: join(base, "lib"), volume: { key: "v1" }, state: "offline" })));
   });
