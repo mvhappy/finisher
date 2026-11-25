@@ -48,7 +48,7 @@ import { type HostCommit, hostCommitOf } from "../plugins/host/commit-channel.ts
 import type { ChainHooks } from "./hooks.ts";
 import { approvalRequired, outOfReach, reservedAuthor } from "./fixes.ts";
 import { type Ask, branchLimited, DEFAULT_POLICIES, type PolicyInput, type PolicyRule, runPolicies, stampedAuthor } from "./policy.ts";
-import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, resolve } from "./resolve.ts";
+import { type ChainJobs, type ChainPluginCommands, type ChainProjects, type ChainReviews, actsOnBranch, resolve } from "./resolve.ts";
 import { dropSeenRev, type SeenDeps, type SeenStamp, stampSeen } from "./seen.ts";
 import type { PolicyGate } from "../reviews/gate.ts";
 
@@ -148,9 +148,10 @@ export interface ChainDeps {
   /** The reviews store's reads, for the `review` resolver and protected branches (5E). */
   readonly reviews?: ChainReviews;
   /**
-   * The per-project policy gate (5E Decision 18): every write (a rule with `writes` or
-   * `targets`) holds it shared from the policy stage to its answer, so a policy write (which
-   * holds it exclusive) never lands between a write's check and its commit. None: no gate.
+   * The per-project policy gate (5E Decision 18): every write (a rule with `writes`, or a call
+   * naming one of its rule's `targets`: `actsOnBranch`) holds it shared from the policy stage to
+   * its answer, so a policy write (which holds it exclusive) never lands between a write's check
+   * and its commit. None: no gate.
    */
   readonly gate?: PolicyGate;
   /** Whether a plugin command writes, for `plugin.command.run` (8B Task 9). */
@@ -286,7 +287,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       yield* authorize(tag, principal, payload, resolved, deps.projects, hooks, origin);
       // The policy gate, held until the call is answered (the scope `withChain` closes).
       const gated = (resolved.payload as { projectId?: unknown } | null)?.projectId;
-      if (deps.gate !== undefined && (rule.writes !== undefined || rule.targets !== undefined) && typeof gated === "string") {
+      if (deps.gate !== undefined && actsOnBranch(rule, resolved.payload) && typeof gated === "string") {
         const gate = deps.gate;
         // Interruptible while queued (a client gone, a shutdown): the waiter leaves the queue.
         yield* Effect.acquireRelease(gate.acquireShared(gated), (release) => Effect.sync(release), { interruptible: true });
