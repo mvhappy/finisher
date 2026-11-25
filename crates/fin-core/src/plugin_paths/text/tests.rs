@@ -39,11 +39,11 @@ fn strip_roots_plain(text: &str, roots: &Roots) -> String {
             roots.forms.iter().find_map(|form| {
                 let n = prefix_len(rest, form, roots.fold)?;
                 let run = trim_run(&rest[..run_end(rest, n).max(n)], n);
-                matches!(run.as_bytes().get(n), None | Some(b'/' | b'\\')).then_some(run.len())
+                matches!(run.as_bytes().get(n), None | Some(b'/' | b'\\')).then_some((n, run.len()))
             })
         };
-        if let Some(len) = found {
-            out.push_str(file_name(&rest[..len]));
+        if let Some((n, len)) = found {
+            out.push_str(super::run_name(&rest[..len], n));
             i += len;
             prev = text[..i].chars().next_back();
             continue;

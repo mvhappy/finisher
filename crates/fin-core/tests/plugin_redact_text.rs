@@ -66,12 +66,15 @@ const ROWS: &[(&str, &str)] = &[
     // Trailing sentence punctuation stays outside; closing delimiters end the path.
     ("saved to /Users/x/out.mp4.", "saved to out.mp4."),
     ("is it /Users/x/a.mov?", "is it a.mov?"),
-    ("in /Users/x: done!", "in x: done!"),
+    ("in /Users/x: done!", "in <folder>: done!"),
     ("(/Users/x/a.mov), [/Users/x/b.mov];", "(a.mov), [b.mov];"),
     ("'/Users/x/a.mov' or `/Users/x/b.mov`", "'a.mov' or `b.mov`"),
-    // A bare root is its last segment.
-    ("home is /Users/x", "home is x"),
-    (r"home is C:\Users\Jo Doe.", "home is Jo Doe."),
+    // A bare root is a fixed word, never its last segment (owner, #545 Q2).
+    ("home is /Users/x", "home is <folder>"),
+    ("home is /Users/x/", "home is <folder>"),
+    ("home is /Users/x/..", "home is <folder>"),
+    (r"home is C:\Users\Jo Doe.", "home is <folder>."),
+    (r"see \/Users\/x.", "see <folder>."),
     // A root never starts mid-word, nor ends inside a longer name.
     ("see/Users/x/a.mov", "see/Users/x/a.mov"),
     ("see /Users/xavier/a.mov", "see a.mov"),
