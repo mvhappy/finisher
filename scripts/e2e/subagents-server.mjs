@@ -16,6 +16,9 @@ if (serverData === undefined || log === undefined) {
   process.stderr.write("usage: FIN_E2E_AUTO_MERGE_LOG=<file> node scripts/e2e/subagents-server.mjs --server-data <dir>\n");
   process.exit(2);
 }
-const { serve, start } = await import(pathToFileURL(join(ROOT, "apps", "finisherd", "src", "main.ts")).href);
+const src = (p) => pathToFileURL(join(ROOT, "apps", "finisherd", "src", p)).href;
+const { serve } = await import(src("main.ts"));
+// `run-serve.ts` holds the process start since #690.
+const { start } = await import(src("run-serve.ts"));
 const observe = (ev, outcome) => appendFileSync(log, `${JSON.stringify({ event: ev, outcome })}\n`);
 start(serve({ serverData, agents: { autoMerge: { observe } } }));
