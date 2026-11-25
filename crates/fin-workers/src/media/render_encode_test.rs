@@ -657,6 +657,22 @@ fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
     .unwrap()
 }
 
+/// The environment these tests' worker reads (`qualified_only_in`): the fakes' plans hold on
+/// every OS (on Windows an unbound encoder has none of its own, #392).
+const HERE: &str = "0123456789abcdef";
+
+/// [`super::qualified_only`] under [`HERE`].
+fn qualified_only(
+    caps: &ProbeResult,
+    codec: VideoCodec,
+    qualified: &[QualifiedEncoder],
+    software: Option<&[String]>,
+    software_only: bool,
+) -> Result<ProbeResult, fin_core::CoreError> {
+    let env = |_: Option<fin_codecs::AdapterBinding>| Some(HERE.to_string());
+    qualified_only_in(caps, codec, qualified, software, software_only, &env)
+}
+
 /// A qualified hardware encoder's entry, as the host's chooser hands it (6E Task 31).
 fn qualified(backend: &str) -> QualifiedEncoder {
     QualifiedEncoder {
@@ -664,6 +680,8 @@ fn qualified(backend: &str) -> QualifiedEncoder {
         codec: VideoCodec::H264,
         check_version: QUALITY_CHECK_VERSION,
         adapter: None,
+        // The environment the plan was kept under: this worker's (#285).
+        env_id: Some(HERE.into()),
         psnr: 50.4,
         ssim: 0.997,
     }
@@ -707,6 +725,7 @@ fn worker_refuses_unlisted_hardware() {
         assert_eq!(e.code, "PLAN_MISMATCH");
         assert_eq!(e.details["reason"], "encoderQuality");
         assert_eq!(e.details["backend"], "mf-hw");
+        assert_eq!(e.details["stale"], "checkVersion");
         let mut moved = qualified("mf-hw");
         moved.adapter = Some(QualifiedAdapter {
             vendor_id: 0x10de,
@@ -980,7 +999,8 @@ fn a_plan_without_an_adapter_does_not_vouch_for_a_bound_encoder() {
         .unwrap();
     assert_eq!(e.code, "PLAN_MISMATCH");
     assert_eq!(e.details["reason"], "encoderQuality");
-    // The same adapter's check vouches.
+    assert_eq!(e.details["stale"], "adapter");
+    // The same adapter's check vouches, under that adapter's environment.
     let mut on = qualified("mf-hw");
     on.adapter = Some(QualifiedAdapter {
         vendor_id: 0x10de,
@@ -988,6 +1008,77 @@ fn a_plan_without_an_adapter_does_not_vouch_for_a_bound_encoder() {
     });
     let kept = qualified_only(&caps, VideoCodec::H264, &[on], None, false).unwrap();
     assert_eq!(kept.encoders().len(), 1);
+}
+
+/// #285, #392, #393: the worker holds the plan's `envId` against the environment it reads now
+/// (the encoder adapter's driver build and the OS build): another digest, or none, is a stale
+/// check, the same `PLAN_MISMATCH` as another check version, and no digest reaches the error.
+#[test]
+fn a_plan_of_another_environment_does_not_vouch() {
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![gpu]);
+    let here = HERE.to_string();
+    let other = fin_media::jobs::env_id(Some("32.0.32015.7030"), "another build");
+    assert_ne!(here, other);
+    for env in [Some(other.clone()), None] {
+        let mut q = qualified("mf-hw");
+        q.env_id = env.clone();
+        let e = qualified_only(&caps, VideoCodec::H264, &[q], None, false)
+            .err()
+            .unwrap();
+        assert_eq!(e.code, "PLAN_MISMATCH", "{env:?}");
+        assert_eq!(e.details["reason"], "encoderQuality");
+        assert_eq!(e.details["backend"], "mf-hw");
+        assert_eq!(e.details["stale"], "environment");
+        assert_eq!(
+            e.details["workerCheckVersion"],
+            serde_json::json!(QUALITY_CHECK_VERSION)
+        );
+        assert_eq!(
+            e.fix.as_deref(),
+            Some("run `fin media caps --requalify`, then `fin render` again")
+        );
+        let text = format!("{e:?} {}", e.details);
+        assert!(!text.contains(&here) && !text.contains(&other), "{text}");
+        assert!(!text.contains("envId"), "{text}");
+    }
+    // The check version is named first.
+    let mut old = qualified("mf-hw");
+    old.check_version -= 1;
+    old.env_id = None;
+    let e = qualified_only(&caps, VideoCodec::H264, &[old], None, false)
+        .err()
+        .unwrap();
+    assert_eq!(e.details["stale"], "checkVersion");
+    // This machine's environment: opened.
+    let mut q = qualified("mf-hw");
+    q.env_id = Some(here);
+    let kept = qualified_only(&caps, VideoCodec::H264, &[q], None, false).unwrap();
+    assert_eq!(kept.encoders().len(), 1);
+}
+
+/// The export's own backstop reads the environment live (`fin_codecs::quality_env`): a plan of
+/// this machine's opens, any other is stale. On Windows an encoder bound to no adapter has
+/// none (#392): never vouched for.
+#[test]
+fn the_backstop_reads_this_machines_environment() {
+    let gpu = FakeEncoderBackend::new("mf-hw", true, &[VideoCodec::H264]).arc();
+    let caps = probe(vec![gpu]);
+    let live = fin_codecs::quality_env(None);
+    assert_eq!(live.is_none(), cfg!(windows), "{live:?}");
+    let mut q = qualified("mf-hw");
+    q.env_id = live.clone();
+    let got = super::qualified_only(&caps, VideoCodec::H264, &[q], None, false);
+    match live {
+        Some(_) => assert_eq!(got.unwrap().encoders().len(), 1),
+        None => assert_eq!(got.err().unwrap().details["stale"], "environment"),
+    }
+    let mut stale = qualified("mf-hw");
+    stale.env_id = Some(HERE.into());
+    let e = super::qualified_only(&caps, VideoCodec::H264, &[stale], None, false)
+        .err()
+        .unwrap();
+    assert_eq!(e.details["stale"], "environment");
 }
 
 /// 6E Batch J review (Windows dual GPU): an export binds the compositor's GPU before it narrows

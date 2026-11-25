@@ -481,6 +481,23 @@ other is final, and a code the client knows keeps its own rules whatever the wir
    - Decided (design review, 2026-11-23): (a).
 3. **Skew in the other direction** (a client one step ahead of the server): out of D49's
    wording; recorded as a follow-up issue when Task 6 lands, not built here.
+   - Built (2026-11-25, #720), whatever the owner decides: the client upcasts an older
+     server's records as storage does (`fin_core::upgrade::upcast_committed`, called by
+     `Session::apply`), so it reads and follows with no `REPLAY_FAILED` loop. It keeps the
+     served snapshot's `schemaVersion` (the server's): below the client's reader floor (a
+     breaking step ahead) `Session::writable()` refuses with the final `SERVER_TOO_OLD
+     {serverSchema, clientSchema}` (fix: update the server to model schema N) before anything
+     is sent. A server built before the write path refuses the newer stamp (`SCHEMA_VERSION
+     {expected}` below the tx's version); `commitGuarded` reads that as the same final error,
+     once, never retried or re-snapshotted. Rows S5 and S6 of `skew.spec.ts` run a client one
+     synthetic step ahead (`build-skew-next.mjs` builds it; `n+1/` in the served folder)
+     against this tree: it reads and follows, its write is one final `SERVER_TOO_OLD`, a
+     breaking step makes it read-only with no frame sent, and the server is unharmed. The TS
+     plugin SDK's `MODEL_SCHEMA` is repinned to 10; a plugin tx stamped host + 1 is
+     `SCHEMA_VERSION` naming both, with the fix "update Finisher".
+   - Waits on the owner (#720 options 1-3): the additive write path, whether an older server
+     accepts a newer client's edit that uses nothing new (its strict read), the client writes
+     down, or the client is always read-only when ahead. Until then S5 asserts today's refusal.
 4. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
    tolerant read, so S1 at 9→10 asserts the strict behaviour (one final "update needed", no
    loop, no damage) through the additive step. A one-time exception: from 10→11 on S1 must

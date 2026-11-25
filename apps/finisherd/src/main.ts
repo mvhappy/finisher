@@ -89,6 +89,7 @@ import { isServeCommand, runConsole } from "./console/main.ts";
 import { aclBroker, sweepAtStart } from "./sandbox/broker.ts";
 import { currentSandboxStatus, networkWarning, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
 import { AgentRuntimeTag, buildAgentRuntime, startAgentReviews } from "./agent/wiring.ts";
+import { serverRoots } from "./agent/portable-roots.ts";
 import type { AgentListener } from "./agent/listener.ts";
 import { serveAgentListener } from "./agent/listener-serve.ts";
 import { start } from "./run-serve.ts";
@@ -414,6 +415,8 @@ export const serve = ({
         secretBox: secrets.box,
         // Built below, after the transports; a session sandbox asks for it only once a run starts.
         libraryRoots: () => libraryRoots(),
+        // The linked folders and libraries a portable rule's `${folder:<id>}` and `${library:<id>}` name (#687 P5).
+        roots: serverRoots(() => mediaProxy.folders?.list() ?? [], () => library.registry.list()),
         agentListener: () => (agentListenerRef === undefined ? Promise.reject(new Error("the agent listener is not built yet")) : agentListenerRef.ensure()),
         log: (message) => logSink("warning", `finisherd: agent runtime: ${message}`),
         ...(agentOptions === undefined ? {} : { options: agentOptions }),

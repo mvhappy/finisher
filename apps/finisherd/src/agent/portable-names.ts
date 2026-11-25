@@ -4,7 +4,9 @@
 // portable name instead: `tool:<Tool>(${project}/<relative>)` (contracts `PortableCommand`),
 // which every server reads against its own folder of the project; a file of the requesting
 // session's own workspace by `tool:<Tool>(${workspace}/<relative>)` (P4, #671), which every
-// server reads against the requesting session's workspace, in every session of the project.
+// server reads against the requesting session's workspace, in every session of the project; a
+// file under a linked folder or a library this server maps by `tool:<Tool>(${folder:<id>}/<relative>)`
+// or `${library:<id>}` (P5; `portable-roots.ts`: naming, bindings, denies), the project first.
 //
 // - **Naming.** A target's portable name is its kernel-resolved real path (`path-rules.ts`
 //   `RequestPaths.targets`, the lift key) taken under the project folder's real path, the
@@ -23,7 +25,8 @@
 //   not at all: the workspace wins, never a `${project}` name (so a workspace folder linked inside
 //   the project is no `${project}/<link target>/<session>/…`); one under the project's sessions
 //   folder (`<project>/workspace` wherever it links: another session's, the shared folder) has
-//   none; the session id never enters a name. A project
+//   none, and a workspace at or above that folder's real path (a hand-made link, #763 O1) names
+//   nothing in it; the session id never enters a name. A project
 //   whose real path holds a `*` (the one glob character) is **unmapped**: nothing in it is named,
 //   and its portable rules match nothing.
 // - **Case.** The target is taken under the project as the platform compares paths (`foldFor`:
@@ -33,7 +36,8 @@
 //   `remember-scopes.ts` offers `project` again for it (`cardPortable`), and `remember.ts`
 //   recomputes it from the card's host path at answer time (`portableAt`): a file moved or linked
 //   since is refused `project`; with the session's workspace (`<project>/workspace/<session>`,
-//   its real path now) for a `${workspace}` name too. That lookup runs off the event loop (#717), as a decision's: the
+//   its real path now) for a `${workspace}` name too; a workspace that is gone names with the
+//   project root only (#763), one that fails otherwise nothing. That lookup runs off the event loop (#717), as a decision's: the
 //   project folder through `resolveFolders` (so a re-pointed project link is seen within
 //   `RESOLVE_TTL_MS` here too), the path probed (`answered`) before it is walked; a folder or a
 //   path that fails or does not answer within its wait names nothing, so `project` is refused.
@@ -47,17 +51,18 @@
 //   never expanded: it lifts only by its portable name, for the session's own project (`rules.ts`).
 //   A `${workspace}` deny is bound to no project folder (`isWorkspaceDeny`): `path-rule-folders.ts`
 //   expands it against the requesting session's workspace at decision time.
-import { PORTABLE_PROJECT, PORTABLE_WORKSPACE, PortableCommand, portableRootOf, portableSegmentRefused, type Rule } from "@finisher/contracts";
+import { PORTABLE_PROJECT, PORTABLE_WORKSPACE, PortableCommand, portableRootOf, portableSegmentRefused, portableTokenOf, type Rule } from "@finisher/contracts";
 import { Schema } from "effect";
 import { PROJECT_STATE } from "../project-state.ts";
 import { envOf, foldFor, kernelPath, type PathEnv } from "./cli-kernel.ts";
 import { hostPathOf } from "./host-paths.ts";
 import { resolveFolders } from "./path-folders.ts";
 import { answered } from "./path-probe.ts";
+import { bindingFor, type MappedRoot, namingCandidates, type NamingRoot } from "./portable-roots.ts";
 import { rulePath } from "./rule-path.ts";
 
-/** A root token (contracts `PORTABLE_PROJECT`, `PORTABLE_WORKSPACE`). */
-export type PortableToken = typeof PORTABLE_PROJECT | typeof PORTABLE_WORKSPACE;
+/** A root token (contracts `PORTABLE_PROJECT`, `PORTABLE_WORKSPACE`, or `${folder:<id>}` / `${library:<id>}`, P5). */
+export type PortableToken = string;
 const isPortableCommand = Schema.is(PortableCommand);
 const STATE: ReadonlySet<string> = new Set(PROJECT_STATE.map((s) => s.toLowerCase()));
 
@@ -116,22 +121,54 @@ export interface PortableRoots {
   readonly project?: string;
   readonly workspace?: string;
   readonly sessions?: string;
+  /** The mapped roots that may hold the target, with their real paths now (P5, `portable-roots.ts`). */
+  readonly mapped?: readonly NamingRoot[];
+}
+
+/** `a` and `b` (both absolute) the same path as spelled: `/` separators, no trailing one, a Windows drive letter upper-cased. */
+function samePath(a: string, b: string, platform: NodeJS.Platform): boolean {
+  const norm = (p: string) => {
+    const s = slashed(p, platform).replace(/^[a-z](?=:)/, (d) => d.toUpperCase());
+    return s.length > 1 ? s.replace(/\/+$/, "") : s;
+  };
+  return norm(a) === norm(b);
+}
+
+/** A folder's depth: its components (a drive or `/` alone is 0). */
+const depthOf = (p: string, platform: NodeJS.Platform): number => slashed(p, platform).split("/").filter((c) => c !== "" && !/^[A-Za-z]:$/.test(c)).length;
+
+/**
+ * A target's name under the mapped roots (P5, `portable-roots.ts` module docs): the deepest root
+ * holding it by its registered path, ties to a library, then the root listed first (the older
+ * folder); none when that root does not resolve, resolves elsewhere, or holds a `*`.
+ */
+function rootName(tool: string, real: string, mapped: readonly NamingRoot[], platform: NodeJS.Platform): string | undefined {
+  const holding = mapped.map((m, i) => ({ m, i })).filter(({ m }) => relativeTo(real, m.root, platform) !== undefined);
+  const best = holding.sort((a, b) => depthOf(b.m.root, platform) - depthOf(a.m.root, platform) || (a.m.kind === b.m.kind ? 0 : a.m.kind === "library" ? -1 : 1) || a.i - b.i)[0]?.m;
+  if (best === undefined || best.real === undefined || best.real === null || best.root.includes("*") || !samePath(best.real, best.root, platform)) return undefined;
+  return portableName(tool, real, best.real, platform, `\${${best.kind}:${best.id}}`);
 }
 
 /**
  * A target's portable name (module docs, "Naming"): the workspace wins, so a target at or under
  * the session's workspace gets its `${workspace}` name or none, never a `${project}` one; one
- * under the sessions folder (another session's, the shared folder) none; else its `${project}`
- * name. A workspace whose real path holds a `*` names nothing at all.
+ * under the sessions folder (another session's, the shared folder) none; one under the project its
+ * `${project}` name or none; else a mapped root's (P5). A workspace whose real path holds a `*` names nothing at all.
  */
 export function portableNameIn(tool: string, real: string, roots: PortableRoots, platform: NodeJS.Platform): string | undefined {
-  const { project, workspace, sessions } = roots;
+  const { project, workspace, sessions, mapped } = roots;
+  const inSessions = sessions !== undefined && relativeTo(real, sessions, platform) !== undefined;
   if (workspace !== undefined) {
     if (workspace.includes("*")) return undefined;
+    // A workspace at or above the sessions folder (a hand-made link, #763 O1): nothing in that folder is named, another session's file included.
+    if (inSessions && relativeTo(sessions, workspace, platform) !== undefined) return undefined;
     if (relativeTo(real, workspace, platform) !== undefined) return portableName(tool, real, workspace, platform, PORTABLE_WORKSPACE);
   }
-  if (sessions !== undefined && relativeTo(real, sessions, platform)) return undefined;
-  return project === undefined ? undefined : portableName(tool, real, project, platform);
+  // Nothing in the sessions folder, the folder itself included (`relativeTo` gives "" for it).
+  if (inSessions) return undefined;
+  // Under the project: its `${project}` name or none, never a root's (P5: a folder mapped inside it changes no P1 name).
+  if (project !== undefined && relativeTo(real, project, platform) !== undefined) return portableName(tool, real, project, platform);
+  return mapped === undefined ? undefined : rootName(tool, real, mapped, platform);
 }
 
 /** A card's tool part (`tool:<Tool>`), when it is `tool:<Tool>(…)`. */
@@ -166,6 +203,17 @@ export function cardPortable(subject: unknown, command: string): string | undefi
  * host-absolute path.
  */
 export async function portableAt(command: string, projectDir: string, platform: NodeJS.Platform | PathEnv = process.platform, workspaceDir?: string): Promise<string | undefined> {
+  return (await portableNowAt(command, projectDir, platform, workspaceDir))?.name;
+}
+
+/** A card's portable name at answer time, and (P5) the binding of the root it names, from the same snapshot of the mapped roots. */
+export interface PortableNow {
+  readonly name: string;
+  readonly binding?: string;
+}
+
+/** `portableAt`, under the mapped roots `roots` too (P5), with the binding of the root the name names. */
+export async function portableNowAt(command: string, projectDir: string, platform: NodeJS.Platform | PathEnv = process.platform, workspaceDir?: string, roots: readonly MappedRoot[] = []): Promise<PortableNow | undefined> {
   const path = hostPathOf(command);
   const tool = toolOf(command);
   if (path === undefined || tool === undefined) return undefined;
@@ -174,23 +222,32 @@ export async function portableAt(command: string, projectDir: string, platform: 
   const dir = env.path.resolve(projectDir);
   const ws = workspaceDir === undefined ? undefined : env.path.resolve(workspaceDir);
   const sessionsDir = env.path.join(dir, "workspace");
-  const [roots, ok] = await Promise.all([resolveFolders(new Set([dir, sessionsDir]), env), answered(ws === undefined ? [target] : [target, ws], env)]);
-  const project = roots.get(dir);
-  const sessions = roots.get(sessionsDir);
+  const candidates = namingCandidates(roots, target, env.platform);
+  const [found, ok] = await Promise.all([resolveFolders(new Set([dir, sessionsDir, ...candidates.map((c) => c.root)]), env), answered(ws === undefined ? [target] : [target, ws], env)]);
+  const project = found.get(dir);
+  const sessions = found.get(sessionsDir);
   // A sessions folder that never answered is unknown: nothing is named (one that fails, `null`, excludes nothing).
   if (!ok || project === undefined || project === null || sessions === undefined) return undefined;
-  // The workspace as a decision takes it (`session-workspace.ts` `workspaceCwd`): its real path now, once its probe answered; one that does not resolve names nothing.
+  // The workspace as a decision takes it (`session-workspace.ts` `workspaceCwd`): its real path now, once its probe answered. One
+  // that is gone names with the project root only (#763: the sessions folder and the refused `workspace` segment keep other
+  // sessions' files unnamed); one that fails otherwise names nothing.
   let workspace: string | undefined;
   if (ws !== undefined) {
     try {
       workspace = env.realpath(ws);
-    } catch {
-      return undefined;
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
     }
   }
   // Walked only once its probe answered (`path-probe.ts`), as a decision's paths are.
   const real = kernelPath(target, env);
-  return real === null ? undefined : portableNameIn(tool.slice("tool:".length), real, { project, ...(workspace === undefined ? {} : { workspace }), ...(sessions === null ? {} : { sessions }) }, env.platform);
+  if (real === null) return undefined;
+  const mapped = candidates.map((c) => ({ kind: c.kind, id: c.id, root: c.root, real: found.get(c.root) }));
+  const name = portableNameIn(tool.slice("tool:".length), real, { project, ...(workspace === undefined ? {} : { workspace }), ...(sessions === null ? {} : { sessions }), mapped }, env.platform);
+  if (name === undefined) return undefined;
+  const binding = bindingFor(roots, name);
+  return binding === undefined ? { name } : { name, binding };
 }
 
 /** The portable rule an expanded one stands for (`originOf`). */
@@ -205,7 +262,7 @@ const ORIGIN = new WeakMap<Rule, Rule>();
 export function expandPortable(rule: Rule, rootReal: string): Rule | undefined {
   if (rule.effect !== "deny" || !isPortable(rule.command)) return rule;
   if (rootReal.includes("*")) return undefined;
-  const token = portableRootOf(rule.command) === "workspace" ? PORTABLE_WORKSPACE : PORTABLE_PROJECT;
+  const token = portableTokenOf(rule.command);
   const expanded: Rule = { ...rule, command: rule.command.replace(token, () => rootReal) };
   ORIGIN.set(expanded, rule);
   return expanded;
@@ -220,7 +277,7 @@ export const originOf = (rule: Rule): Rule => ORIGIN.get(rule) ?? rule;
 /** The project folder a remembered portable deny is bound to (`rules.ts` `LayeredRules`), for `path-rules.ts`. */
 const BOUND = new WeakMap<Rule, string>();
 
-/** Binds a `${project}` portable deny to its project's folder (module docs, "Denies"). */
+/** Binds a `${project}` portable deny to its project's folder (module docs, "Denies"), a `${folder:<id>}` or `${library:<id>}` one to its root's registered folder (P5). */
 export function bindPortable(rule: Rule, projectDir: string): Rule {
   BOUND.set(rule, projectDir);
   return rule;

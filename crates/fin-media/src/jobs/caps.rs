@@ -233,6 +233,13 @@ pub struct EncoderCaps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "AdapterId")]
     pub adapter: Option<AdapterId>,
+    /// A hardware encoder's quality environment (#285): the worker's `env_id` digest of its
+    /// adapter's full driver version and the OS build, which `finisherd` keys its quality
+    /// results by. Absent for software encoders, and when the worker could not read them (the
+    /// encoder is then never qualified: exports use software).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub env_id: Option<String>,
     // A hardware encoder's result of this machine's current quality check (6E Task 30): filled
     // by `finisherd` from its server data, never by the worker; absent until it ran (a doc
     // comment here would make the generator copy `ExportQuality`).

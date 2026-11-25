@@ -67,14 +67,18 @@ pub const COMMANDS: &[Command] = &[
             shell: "fonts|pin|--asset|a3|--fallback|1",
         },
     ]),
-    edit::<fonts::out::FontsRepin>(
-        1060,
-        "fonts.repin",
-        "fonts",
-        "<key> [--catalog-version <v>]",
-        "move a catalog pin to this server's catalog file",
-        || schema_of::<fonts::RepinArgs>("fonts.repin"),
-    )
+    // A composable write whose answer may also be `unchanged` (#712).
+    Command {
+        output: output_of::<fonts::out::RepinOutput>(),
+        ..edit::<fonts::out::FontsRepin>(
+            1060,
+            "fonts.repin",
+            "fonts",
+            "<key> [--catalog-version <v>]",
+            "move a catalog pin to this server's catalog file",
+            || schema_of::<fonts::RepinArgs>("fonts.repin"),
+        )
+    }
     .with_sample("fonts repin Inter|700|normal --catalog-version 2026.11.1")
     .with_examples(&[
         Example {
