@@ -168,10 +168,10 @@ pub fn or_null(schema: &mut schemars::Schema) {
         if !c.is_null() {
             obj.insert("enum".into(), json!([c, null]));
         }
-    } else if let Some(Value::Array(e)) = obj.get_mut("enum") {
-        if !e.contains(&Value::Null) {
-            e.push(Value::Null);
-        }
+    } else if let Some(Value::Array(e)) = obj.get_mut("enum")
+        && !e.contains(&Value::Null)
+    {
+        e.push(Value::Null);
     }
 }
 

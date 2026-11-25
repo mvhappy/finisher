@@ -138,10 +138,8 @@ fn field_attrs(src: &str) -> Vec<String> {
     for line in src.lines().map(str::trim) {
         if line.starts_with("#[") {
             cur.push_str(line);
-        } else if !line.starts_with("//") {
-            if !cur.is_empty() {
-                out.push(std::mem::take(&mut cur));
-            }
+        } else if !line.starts_with("//") && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
         }
     }
     out
