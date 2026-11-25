@@ -28,8 +28,9 @@ import { controlDbPath, openControlStore } from "../src/control/db.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import type { HookAt } from "../src/hooks/engine.ts";
 import { jobFailure, PLUGIN_HOOK_PAYLOAD_BYTES } from "../src/plugins/host/hooks.ts";
-import { addLogRoots } from "../src/plugins/host/log.ts";
+import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
 import { makePluginHost } from "../src/plugins/host/processes.ts";
+import type { PluginRootSource } from "../src/plugins/host/roots.ts";
 import { systemInvoker } from "../src/plugins/host/rights.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE } from "../src/principal.ts";
@@ -469,7 +470,7 @@ describe("timeouts and rights", () => {
 
 describe("reach of an event (the source alone)", () => {
   /** The host's plugin hook source over a fresh control.db, its job engine a recorder. */
-  async function source(o: { source?: "registry" | "dev"; prompt?: boolean } = {}) {
+  async function source(o: { source?: "registry" | "dev"; prompt?: boolean; roots?: PluginRootSource } = {}) {
     const sd = join(tmp, "unit");
     mkdirSync(sd, { recursive: true, mode: 0o700 });
     const control = openControlStore(sd, { serverId: "sid-test", checkpoint: false });
@@ -483,14 +484,14 @@ describe("reach of an event (the source alone)", () => {
     writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ ...manifest, hostApi: "^1.2", permissions: [observe(...events)], contributes: { hooks } }));
     tables.addPlugin({ id: PLUGIN, version: "1.0.0", source: o.source ?? "registry", treeHash: "t", dir: o.source === "dev" ? realpathSync(dir) : `store/${PLUGIN}/1.0.0-t`, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
     tables.setGrants(PLUGIN, "1.0.0", [JSON.stringify(observe(...events))], "console:console", 0);
-    const host = makePluginHost({ serverData: sd, control, tables });
+    const host = makePluginHost({ serverData: sd, control, tables, ...(o.roots === undefined ? {} : { roots: o.roots }) });
     const submitted: Array<{ owner: unknown; spec: Record<string, unknown> }> = [];
     host.pluginHooks.bind({
       submit: (owner, spec) => Effect.sync(() => (submitted.push({ owner, spec: spec as unknown as Record<string, unknown> }), { id: `j${submitted.length}` }) as unknown as JobView),
       wait: (ids) => Effect.succeed(ids.map((j) => ({ id: j, state: "succeeded", result: { reply: "allow" } }) as unknown as JobView)),
       cancel: () => Effect.die("not cancelled"),
     });
-    return { host, submitted, close: () => control.close() };
+    return { host, submitted, close: async () => (await Effect.runPromise(host.close()), await control.close()) };
   }
 
   const req = (event: HookEvent, projectId?: string): PluginHookRequest => ({ event, v: 1, ...(projectId === undefined ? {} : { project: { id: projectId } }), payload: {} });
@@ -580,6 +581,40 @@ describe("reach of an event (the source alone)", () => {
       removeRoots();
       await s.close();
     }
+  });
+
+  test("hook_payload_server_roots_go_whole (#697): the project's, a library's and a linked folder's paths, spaces and all, reach the plugin as file names", async () => {
+    // Folders with spaces nowhere under the host's: only the server's roots take them out whole.
+    const project = "/Volumes/My Projects/Trip 2024";
+    const library = "/Volumes/Stock Disk/Footage 2023";
+    const folder = "/Volumes/Link Disk/Shared Clips";
+    const libraries: string[] = [];
+    const roots: PluginRootSource = { dirOf: (id) => (id === "p1" ? project : undefined), serverDirs: () => [...libraries, folder] };
+    const s = await source({ prompt: true, roots });
+    try {
+      const at: HookAt = { projectId: "p1", principal: systemInvoker("library") };
+      const sent = (i: number) => ((s.submitted[i]!.spec["params"] as { request: PluginHookRequest & { payload: unknown } }).request.payload as { text: string }).text;
+      const text = `import ${project}/a.mov, ${library}/b.mov and ${folder}/c.mov`;
+      const payload = { text, origin: "console" };
+      const run = () => s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt", "p1"), payload }, at);
+      expect(await run()).toEqual({ reply: "allow" });
+      // The library is not mapped yet: the shape scan alone keeps the tail after its space.
+      expect(sent(0)).toBe("import a.mov, Stock Disk/Footage 2023/b.mov and c.mov");
+      // Mapped while the server runs: the same payload is redacted again under the new roots.
+      libraries.push(library);
+      await run();
+      expect(sent(1)).toBe("import a.mov, b.mov and c.mov");
+      for (const part of ["My Projects", "Trip 2024", "Footage 2023", "Shared Clips"]) expect(JSON.stringify(s.submitted[1])).not.toContain(part);
+      // The server log loses them whole too (the open projects' folders come the same way: `serverRootDirs`).
+      expect(scrubLogText(`open ${library}/b.mov and ${folder}/c.mov`)).toBe("open <path> and <path>");
+      // A server-scoped event (no project) still loses the server's roots.
+      await s.host.pluginHooks.run(row("UserPrompt", "prompt"), { ...req("UserPrompt"), payload: { text: `see ${folder}/c.mov` } }, { principal: systemInvoker("library") });
+      expect(sent(2)).toBe("see c.mov");
+    } finally {
+      await s.close();
+    }
+    // A closed host's roots go with it.
+    expect(scrubLogText(`open ${folder}/c.mov`)).not.toBe("open <path>");
   });
 
   test("plugin_hook_params_are_rust_typed: fin-node validates plugin.hook v1 params as HookRun", () => {

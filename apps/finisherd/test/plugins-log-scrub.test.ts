@@ -3,7 +3,8 @@
 // extends to its closer.
 import { homedir, tmpdir } from "node:os";
 import { describe, expect, test } from "vitest";
-import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
+import { addLogRootSource, addLogRoots, hostRoots, scrubLogText } from "../src/plugins/host/log.ts";
+import { makeProjectRoots, serverRootDirs } from "../src/plugins/host/roots.ts";
 import { stripDelimitedPaths } from "../src/plugins/scrub.ts";
 
 describe("plugin log scrub (#531)", () => {
@@ -63,6 +64,52 @@ describe("plugin log scrub (#531)", () => {
     expect(scrubLogText(`${data}/x`)).toBe("<path>");
     b();
     expect(scrubLogText(`${data}/x`)).toBe("<path> Data/x");
+  });
+
+  test("the server's roots go whole, and one mapped later from its next line on (#697)", () => {
+    const project = "/Volumes/My Projects/Trip 2024";
+    const library = "/Volumes/Stock Disk/Footage 2023";
+    const folder = "/Volumes/Link Disk/Shared Clips";
+    const open = [project];
+    const libraries: Record<string, string> = {};
+    const remove = addLogRootSource(serverRootDirs(() => open, () => ({ libraries, folders: { f1: folder } })));
+    try {
+      expect(scrubLogText(`open ${project}/a.mov and ${folder}/c.mov`)).toBe("open <path> and <path>");
+      expect(scrubLogText(`${library}/b.mov`)).toBe("<path> Disk/Footage 2023/b.mov");
+      const before = hostRoots();
+      expect(hostRoots()).toBe(before);
+      libraries["l1"] = library;
+      expect(scrubLogText(`${library}/b.mov`)).toBe("<path>");
+      expect(hostRoots()).not.toBe(before);
+      expect(hostRoots()).toContain(library);
+    } finally {
+      remove();
+    }
+    expect(hostRoots()).not.toContain(library);
+    expect(scrubLogText(`${folder}/c.mov`)).toBe("<path> Disk/Shared Clips/c.mov");
+  });
+
+  test("a project's roots: the host's and its folder, the same array until either changes (#697)", () => {
+    const dirs = new Map([["p1", "/Volumes/My Projects/Trip 2024"]]);
+    const rootsOf = makeProjectRoots((id) => dirs.get(id));
+    expect(rootsOf(undefined)).toBe(hostRoots());
+    expect(rootsOf("p2")).toBe(hostRoots());
+    const p1 = rootsOf("p1");
+    expect(p1).toContain("/Volumes/My Projects/Trip 2024");
+    expect(rootsOf("p1")).toBe(p1);
+    // Moved: rebuilt.
+    dirs.set("p1", "/Volumes/Other/Trip");
+    expect(rootsOf("p1")).not.toBe(p1);
+    expect(rootsOf("p1")).toContain("/Volumes/Other/Trip");
+    // The host's roots changed (a library mapped): rebuilt on the new ones.
+    const kept = rootsOf("p1");
+    const remove = addLogRoots(["/Volumes/Lib X"]);
+    try {
+      expect(rootsOf("p1")).not.toBe(kept);
+      expect(rootsOf("p1")).toContain("/Volumes/Lib X");
+    } finally {
+      remove();
+    }
   });
 
   test("Windows verbatim and UNC forms", () => {

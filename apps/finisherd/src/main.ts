@@ -63,6 +63,7 @@ import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
 import { layerPlugins } from "./plugins/registries.ts";
 import { makePluginHost } from "./plugins/host/processes.ts";
+import { serverRootDirs } from "./plugins/host/roots.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./plugins/host/command-rpc.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
@@ -199,7 +200,9 @@ export const serve = ({
       const pluginTables = new PluginTables(controlStore);
       // Developer mode: an earlier run's `@dev` row goes; this run's, if any, until it stops.
       yield* devPluginForRun(pluginTables, dev, (m) => logSink("warning", m), Context.get(control, AuditTag));
-      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
+      // Its texts and log lines lose the projects', libraries' and linked folders whole (#697).
+      const pluginRoots = { dirOf: (id: string) => projects.dirOf(id), serverDirs: serverRootDirs(() => projects.openDirs(), media.rootDirs) };
+      const pluginHost = makePluginHost({ serverData: realpathSync(serverData), control: controlStore, tables: pluginTables, credentials, roots: pluginRoots, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: (l, m) => logSink(l === "warning" || l === "error" ? "warning" : "debug", m), ...(pluginOptions?.egress === undefined ? {} : { egressHooks: pluginOptions.egress }) });
       const pluginCommands = serverPluginCommands({ serverData: realpathSync(serverData), tables: pluginTables, host: pluginHost });
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked };
       const register = serverKinds({ plugins: pluginHost, pluginCommand: pluginCommands.kind, media, mediaKinds, extra: jobOptions?.register, libraries });

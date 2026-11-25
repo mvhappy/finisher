@@ -4,8 +4,11 @@
 // the server log carries no third-party id in the clear. `log`: at most 4 KiB a message and
 // 20 messages a second per process, the rest counted and reported once the window allows
 // again; stderr: at most 64 KiB a minute per process, likewise counted. The host's folders
-// (the home, the temp folder, server data: `addLogRoots`) go whole, spaces and all (#531). The
-// same folders are the known roots of a hook payload's text (#545, `hostRoots`).
+// (the home, the temp folder, server data: `addLogRoots`) go whole, spaces and all (#531), and
+// so do the server's roots (the open projects' folders, the libraries and the linked folders:
+// `addLogRootSource`, read again at each use, so a library mapped later is taken out from its
+// next line on, #697). The same folders are the known roots of a hook payload's text (#545,
+// `hostRoots`).
 import { createHmac, randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -24,7 +27,7 @@ export type ServerLog = (level: ServerLogLevel, message: string) => void;
 const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
 
 /** A folder as given and as resolved (a link such as macOS's `/var` → `/private/var`). */
-const bothForms = (dir: string): string[] => {
+export const bothForms = (dir: string): string[] => {
   try {
     return [dir, realpathSync(dir)];
   } catch {
@@ -35,19 +38,60 @@ const bothForms = (dir: string): string[] => {
 const baseRoots = [...bothForms(homedir()), ...bothForms(tmpdir())];
 /** Added roots, counted: a host that closes takes out only what no other host still adds. */
 const added = new Map<string, number>();
+/** Sources of folders that change while the server runs (`addLogRootSource`). */
+const sources = new Set<() => ReadonlyArray<string>>();
+/** What the sources named at their last read (`\0`-joined); `undefined`: read them again. */
+let sourceKey: string | undefined = "";
+/** Those folders, as given and resolved. */
+let sourced: readonly string[] = [];
 let roots: readonly string[] = baseRoots;
 let stripLogRoots = rootStripper(roots);
 const recompile = (): void => {
-  roots = [...baseRoots, ...added.keys()];
+  roots = [...new Set([...baseRoots, ...added.keys(), ...sourced])];
   stripLogRoots = rootStripper(roots);
+};
+/** Reads the sources again; recompiles only when the folders they name changed. */
+const refresh = (): void => {
+  if (sources.size === 0 && sourceKey === "") return;
+  const dirs = [...sources].flatMap((s) => {
+    try {
+      return s();
+    } catch {
+      // A store closed with the server: its folders go with it.
+      return [];
+    }
+  });
+  const key = dirs.join("\0");
+  if (key === sourceKey) return;
+  sourceKey = key;
+  sourced = [...new Set(dirs.flatMap(bothForms))];
+  recompile();
 };
 
 /**
- * The host's folders (the home, the temp folder, each as given and resolved, and those added by
- * `addLogRoots`), the known roots a plugin-bound hook payload's text loses (#545). The same
- * array until they change, so a cache may compare it by identity.
+ * The host's folders (the home, the temp folder, each as given and resolved, those added by
+ * `addLogRoots` and those its sources name now: `addLogRootSource`), the known roots a
+ * plugin-bound hook payload's text loses (#545, #697). The same array until they change, so a
+ * cache may compare it by identity.
  */
-export const hostRoots = (): readonly string[] => roots;
+export const hostRoots = (): readonly string[] => {
+  refresh();
+  return roots;
+};
+
+/**
+ * Adds a source of folders that change while the server runs (the open projects', the
+ * libraries', the linked folders': `plugins/host/roots.ts`), read again at each scrub and each
+ * `hostRoots`; answers a function that takes it out again (a host that stops, a test).
+ */
+export function addLogRootSource(source: () => ReadonlyArray<string>): () => void {
+  const mine = (): ReadonlyArray<string> => source();
+  sources.add(mine);
+  sourceKey = undefined;
+  return () => {
+    if (sources.delete(mine)) sourceKey = undefined;
+  };
+}
 
 /**
  * Adds folders no log line names (the server's data folder), beside the home and the temp
@@ -75,6 +119,7 @@ export function scrubLogText(text: string, max = LOG_MESSAGE_BYTES): string {
   // Control characters (C0, DEL, C1, line and paragraph separators, bidi controls) become a space.
   // At most `max` UTF-16 units go through the scrub (a UTF-8 byte is at least one of them).
   const truncated = text.length > max * 2;
+  refresh();
   const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "), stripLogRoots);
   const size = Buffer.byteLength(flat);
   if (!truncated && size <= max) return flat;
