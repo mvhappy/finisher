@@ -9,7 +9,7 @@ use fin_core::Rational;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::commands::media_result_out as M;
+use crate::commands::media_wire_out::results as M;
 
 /// `fin look`: the stills drawn, or (`--no-wait`) the job drawing them; `timeline` and `times`
 /// (`--at`) as resolved; `kind` says which (#571). A `job` is the job's id in every answer.

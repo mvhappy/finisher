@@ -295,3 +295,7 @@ pub struct TemplateRef {
     #[serde(default)]
     pub pack: Option<crate::commands::look::out::TemplatePack>,
 }
+
+/// The look, listen, caps and probe results' mirrors (#771).
+#[path = "media_result_out.rs"]
+pub mod results;

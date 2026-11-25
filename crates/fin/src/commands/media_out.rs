@@ -24,9 +24,9 @@ use crate::commands::media_proxy::{CodecArg, TierArg};
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapsOutput {
-    pub codecs: Vec<crate::commands::media_result_out::CodecCaps>,
-    pub audio_codecs: Vec<crate::commands::media_result_out::AudioCodecCaps>,
-    pub encoders: Vec<crate::commands::media_result_out::EncoderCaps>,
+    pub codecs: Vec<crate::commands::media_wire_out::results::CodecCaps>,
+    pub audio_codecs: Vec<crate::commands::media_wire_out::results::AudioCodecCaps>,
+    pub encoders: Vec<crate::commands::media_wire_out::results::EncoderCaps>,
     /// Hardware encoders that failed their test clip (absent when none did).
     #[serde(default)]
     pub excluded: Option<Vec<crate::commands::media_wire_out::ExcludedEncoder>>,
@@ -39,7 +39,7 @@ pub struct CapsOutput {
     /// `null`: no adapter can be opened, so nothing renders.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required, transform = crate::registry_output::or_null)]
-    pub gpu: Option<crate::commands::media_result_out::GpuAdapter>,
+    pub gpu: Option<crate::commands::media_wire_out::results::GpuAdapter>,
     pub worker_info: crate::commands::media_wire_out::WorkerInfo,
     /// `--requalify`: the job checking the hardware encoders' export quality again.
     #[serde(default)]
@@ -68,7 +68,7 @@ pub struct ProbeOutput {
     pub hw: Option<bool>,
     /// The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`).
     #[serde(default)]
-    pub hdr: Option<crate::commands::media_result_out::HdrInfo>,
+    pub hdr: Option<crate::commands::media_wire_out::results::HdrInfo>,
     /// `container`, `sei` or `containerAndSei`.
     #[serde(default)]
     pub hdr_source: Option<String>,
