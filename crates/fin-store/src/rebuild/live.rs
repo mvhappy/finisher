@@ -52,7 +52,9 @@ const CANCELLED: &str = "REBUILD_CANCELLED";
 /// Stops a running [`SeedRebuild`] from another thread ([`RebuildCancel::cancel`]).
 #[derive(Default)]
 pub struct RebuildCancel {
-    stop: AtomicBool,
+    /// Shared with the build's import pass and scanner, which check it between segments and
+    /// records.
+    stop: Arc<AtomicBool>,
     handle: Mutex<Option<InterruptHandle>>,
     /// Test hook: how long a finished build waits before it returns.
     pause_ms: std::sync::atomic::AtomicU64,
@@ -75,6 +77,11 @@ impl RebuildCancel {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<InterruptHandle>> {
         self.handle.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The flag the build's import pass checks.
+    pub(super) fn flag(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
     }
 
     pub(super) fn attach(&self, conn: &Connection) {
@@ -106,17 +113,60 @@ impl RebuildCancel {
 }
 
 /// What the live database looked like when a build began (module docs, "Swap").
+/// The rows this store's connection changed in committed transactions (`commits`), and
+/// SQLite's `data_version`, which moves with every other connection's commits. Neither moves
+/// for a rolled-back transaction (a dry run) or an empty commit (a quiet tick).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Fingerprint {
-    changes: u64,
+    commits: u64,
     data_version: i64,
 }
 
-fn fingerprint(conn: &Connection) -> Result<Fingerprint, StoreError> {
+fn fingerprint(store: &Store) -> Result<Fingerprint, StoreError> {
+    if store.phase.commits.blind.load(Ordering::SeqCst) {
+        return Err(CoreError::new("DB_ERROR", "the store's changes are not counted").into());
+    }
     Ok(Fingerprint {
-        changes: conn.total_changes(),
-        data_version: conn.query_row("PRAGMA data_version", [], |r| r.get(0))?,
+        commits: store.phase.commits.committed.load(Ordering::SeqCst),
+        data_version: store
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?,
     })
+}
+
+/// Row changes of a connection: `pending` in the open transaction, `committed` once it
+/// commits (a rollback drops `pending`). A `ROLLBACK TO` inside a transaction is not seen:
+/// its rows count when the transaction commits (a build discarded once more, never one
+/// swapped in over a change). Every table has rowids, so the update hook sees each change.
+#[derive(Debug, Default)]
+pub(crate) struct Commits {
+    pending: std::sync::atomic::AtomicU64,
+    committed: std::sync::atomic::AtomicU64,
+    /// A hook could not be installed: changes are not counted, and no in-session seed
+    /// rebuild is handed out (the next open rebuilds).
+    blind: AtomicBool,
+}
+
+/// Counts the rows `conn` changes in committed transactions into `commits` (the store's
+/// connection, at open and after every reconnect).
+pub(crate) fn watch_commits(conn: &mut Connection, commits: &Arc<Commits>) {
+    let (u, c, r) = (commits.clone(), commits.clone(), commits.clone());
+    let installed = conn.update_hook(Some(
+        move |_: rusqlite::hooks::Action, _: &str, _: &str, _: i64| {
+            u.pending.fetch_add(1, Ordering::SeqCst);
+        },
+    ));
+    let committed = conn.commit_hook(Some(move || {
+        let n = c.pending.swap(0, Ordering::SeqCst);
+        c.committed.fetch_add(n, Ordering::SeqCst);
+        false
+    }));
+    let rolled = conn.rollback_hook(Some(move || {
+        r.pending.store(0, Ordering::SeqCst);
+    }));
+    if installed.is_err() || committed.is_err() || rolled.is_err() {
+        commits.blind.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The in-session seed rebuild, to run off the store (module docs).
@@ -170,7 +220,7 @@ impl SeedRebuild {
             opts: &self.opts,
         };
         let result = cancel.check().and_then(|()| {
-            let prep = build::prepare(&plan, &Why::SeedDiffers, Some(&self.db_path))?;
+            let prep = build::prepare(&plan, &Why::SeedDiffers, Some(&self.db_path), Some(cancel))?;
             match build::checked(&plan, &Why::SeedDiffers, &prep, Some(cancel)) {
                 Ok(report) => Ok(Built { prep, report }),
                 Err(e) => Err(build::settle(&prep, Err(e)).expect_err("an error stays one")),
@@ -234,7 +284,7 @@ impl Store {
             },
             kind: self.storage_kind(),
             opts: OpenOptions::default(),
-            at: fingerprint(&self.conn).ok()?,
+            at: fingerprint(self).ok()?,
         })
     }
 
@@ -253,10 +303,11 @@ impl Store {
                 return None;
             }
         };
-        let unchanged = fingerprint(&self.conn).is_ok_and(|now| now == job.at)
+        let unchanged = fingerprint(self).is_ok_and(|now| now == job.at)
             && crate::diffs::seed_rebuild_due(&self.conn).unwrap_or(false);
         if !unchanged {
             files::remove_with_sides(&built.prep.tmp);
+            self.phase.seed_rebuild_discarded = self.phase.seed_rebuild_discarded.saturating_add(1);
             self.wait_seed_rebuild(WAIT_CHANGED);
             return None;
         }
@@ -267,6 +318,16 @@ impl Store {
                 None
             }
         }
+    }
+
+    /// Whether the in-session seed rebuild waits before its next try (status
+    /// `details.rebuild: "waiting"`), and how many builds were discarded since the last swap.
+    pub(crate) fn seed_rebuild_waits(&self) -> (bool, u32) {
+        let waits = self
+            .phase
+            .seed_rebuild_wait
+            .is_some_and(|until| self.ctl.now() < until);
+        (waits, self.phase.seed_rebuild_discarded)
     }
 
     fn wait_seed_rebuild(&mut self, wait: Duration) {
@@ -328,6 +389,7 @@ impl Store {
         self.adopt_rebuilt(Some(report.clone()))?;
         self.import.keep_read_only(read_only);
         self.phase.seed_rebuild_wait = None;
+        self.phase.seed_rebuild_discarded = 0;
         self.queue_rebuilt();
         Ok(report)
     }

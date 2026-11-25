@@ -406,3 +406,21 @@ pub(super) fn conflicted_dir(
         w.new.retain(|k, _| !k.starts_with(dir_path));
     }
 }
+
+impl super::Scanner {
+    /// `Interrupted` once [`super::Scanner::cancel`] is raised (checked before each segment or
+    /// snapshot file).
+    pub(super) fn check_cancel(&self) -> std::io::Result<()> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "the scan was cancelled",
+            ));
+        }
+        Ok(())
+    }
+}

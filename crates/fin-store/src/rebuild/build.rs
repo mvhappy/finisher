@@ -33,7 +33,12 @@ pub(crate) struct Prepared {
 /// Step 2 and the names: the rev-0 state (`DB_CORRUPT`, `PROJECT_DB_MISSING`), the folder's
 /// genesis check (`GENESIS_MISMATCH`), the build's path, the kept copy's name and the salvage
 /// sources. `old`: the database being replaced, if any.
-pub(crate) fn prepare(plan: &Plan, why: &Why, old: Option<&Path>) -> Result<Prepared, StoreError> {
+pub(crate) fn prepare(
+    plan: &Plan,
+    why: &Why,
+    old: Option<&Path>,
+    cancel: Option<&RebuildCancel>,
+) -> Result<Prepared, StoreError> {
     let dir = plan.db_path.parent().unwrap_or(Path::new("."));
     let old_rev0 = old.and_then(|p| salvage::rev0(p, &plan.file.id));
     let rev0 = match (&old_rev0, &plan.file.genesis) {
@@ -43,7 +48,15 @@ pub(crate) fn prepare(plan: &Plan, why: &Why, old: Option<&Path>) -> Result<Prep
         (None, None) => return Err(super::corrupt_unrecoverable(plan, why)),
     };
     let expected = genesis_hash(&genesis_of(&rev0));
-    let foreign = super::foreign_genesis(plan.folder.as_ref(), &expected);
+    let foreign = super::foreign_genesis(
+        plan.folder.as_ref(),
+        &expected,
+        cancel.map(RebuildCancel::flag),
+    );
+    // A scan cut short by a cancel found nothing foreign: the build stops here.
+    if let Some(c) = cancel {
+        c.check()?;
+    }
     if !foreign.is_empty() {
         let g = genesis_of(&rev0);
         return Err(CoreError::new(
@@ -80,7 +93,14 @@ pub(crate) fn prepare(plan: &Plan, why: &Why, old: Option<&Path>) -> Result<Prep
             !name.is_some_and(|n| listed.contains(&n))
         })
         .collect();
-    let stale = files::stale_builds(dir, &tmp);
+    // An in-session build (`cancel`, `super::live`) leaves other builds alone: another store
+    // on this database may be writing one, and a leftover is salvaged by the next rebuild
+    // under the exclusive lock.
+    let stale = if cancel.is_some() {
+        vec![]
+    } else {
+        files::stale_builds(dir, &tmp)
+    };
     Ok(Prepared {
         rev0,
         genesis_mismatch,
@@ -193,6 +213,8 @@ fn build(
         plan.opts,
     );
     store.export.lease = export::StoreLease::NotHeld;
+    // The import pass stops between segments and records once cancelled.
+    store.import.cancel = cancel.map(RebuildCancel::flag);
     let expected = db::meta(&store.conn, "genesisHash")?.unwrap_or_default();
     // A database whose seed differed from the log, or is not compared yet, is rebuilt from the
     // log alone (#384, #577): no seed at all (a child's was compared against a start taken
@@ -298,6 +320,10 @@ fn build(
         .query_row("SELECT COUNT(*) FROM txs", [], |r| r.get(0))?;
     report.records = db::to_u64(records)?;
     report.rebuilt_through = db::latest_rev(&store.conn, MAIN)?.unwrap_or(0);
+    // Verify reads every segment again: not once cancelled.
+    if let Some(c) = cancel {
+        c.check()?;
+    }
     report.verify = crate::verify::run(&crate::verify::Subject {
         conn: &store.conn,
         project_dir: plan.project_dir,

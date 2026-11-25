@@ -84,6 +84,7 @@ pub(crate) use check::damaged;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use files::fail_next_rebuild_swap_for_test;
 pub use live::{Built, RebuildCancel, SeedRebuild, SeedRebuildOutcome};
+pub(crate) use live::{Commits, watch_commits};
 pub(crate) use salvage::{incomplete, set_incomplete};
 pub use store::rebuild_project;
 
@@ -204,8 +205,15 @@ fn corrupt_unrecoverable(plan: &Plan, why: &Why) -> StoreError {
 }
 
 /// The `genesisHash`es of the folder's segments that are not `expected` (step 2).
-fn foreign_genesis(folder: &dyn crate::folder::SegmentStore, expected: &str) -> Vec<String> {
-    let mut found: Vec<String> = crate::scan::Scanner::new()
+/// `cancel`: an in-session build's flag (the scan stops between files once it is raised).
+fn foreign_genesis(
+    folder: &dyn crate::folder::SegmentStore,
+    expected: &str,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Vec<String> {
+    let mut scanner = crate::scan::Scanner::new();
+    scanner.cancel = cancel;
+    let mut found: Vec<String> = scanner
         .scan_folder(folder)
         .unwrap_or_default()
         .into_iter()
@@ -252,7 +260,7 @@ pub(crate) fn rebuild(
         Why::SeedDiffers if !seed_rebuild_due_at(plan.db_path) => return Ok(None),
         Why::Corrupt(_) | Why::Manual | Why::SeedDiffers => Some(plan.db_path),
     };
-    let prep = build::prepare(plan, &why, old)?;
+    let prep = build::prepare(plan, &why, old, None)?;
     let result = build::checked(plan, &why, &prep, None).and_then(|mut report| {
         let moved = files::swap(plan.db_path, &prep.tmp, prep.kept.as_deref())?;
         report.corrupt_copy = prep.kept.clone().filter(|_| moved);

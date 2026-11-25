@@ -195,7 +195,11 @@ impl Store {
                 ),
                 details: Some(match &failed {
                     Some(code) => serde_json::json!({ "seqs": seeds, "rebuildFailed": code, "compactionWaits": true, "readOnly": read_only }),
-                    None => serde_json::json!({ "seqs": seeds, "rebuild": "due", "compactionWaits": true, "readOnly": read_only }),
+                    None => {
+                        let (waits, discarded) = self.seed_rebuild_waits();
+                        let rebuild = if waits { "waiting" } else { "due" };
+                        serde_json::json!({ "seqs": seeds, "rebuild": rebuild, "discarded": discarded, "compactionWaits": true, "readOnly": read_only })
+                    }
                 }),
                 fix: Some(
                     match failed {

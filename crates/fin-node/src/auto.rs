@@ -244,9 +244,12 @@ pub(crate) fn stop_backup(inner: &Shared) -> Unreported {
 fn rebuild_running(inner: &Shared) -> bool {
     let mut slot = lock(&inner.auto.rebuild);
     if slot.as_ref().is_some_and(|r| r.thread.is_finished()) {
-        // It reported to the store itself (the store was there when it finished).
-        if let Some(r) = slot.take() {
-            let _ = r.thread.join();
+        // It reported to the store itself (the store was there when it finished), or a long
+        // call had the store: what it built is dropped (it is due again).
+        if let Some(r) = slot.take()
+            && let Ok(Some((_, outcome))) = r.thread.join()
+        {
+            outcome.discard();
         }
     }
     slot.is_some()

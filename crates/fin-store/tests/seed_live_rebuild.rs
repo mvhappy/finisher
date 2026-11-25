@@ -3,9 +3,12 @@
 //! under its own mutex only while the live database is unchanged since the build began.
 
 mod integration_support;
+mod seam_support;
 mod seed_support;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use fin_core::CoreError;
 use fin_store::{MAIN, RebuildCancel, SeedRebuildOutcome, Store, StoreEvent};
@@ -151,4 +154,122 @@ fn a_failed_seed_rebuild_keeps_the_branch_read_only_until_a_manual_rebuild() {
     assert_eq!(r.seeded_from_snapshot, None);
     assert!(!seed_differs(&s));
     commit(&mut s, "late", vec![asset("/m/late.mov")]);
+}
+
+/// A cancel during the build's import pass stops it there: no segment is read after it, and
+/// no verify runs (#578 review: a long call must not wait for the rest of the build).
+#[test]
+fn a_cancel_during_the_import_stops_the_build_there() {
+    let e = env();
+    let mut a = e.create("a");
+    for i in 0..8 {
+        commit(
+            &mut a,
+            &format!("t{i}"),
+            vec![asset(&format!("/m/{i}.mov"))],
+        );
+        e.flush(&mut a);
+    }
+    let id = a.project_id().to_string();
+    let hash = tx_hash_at(a.db_path(), MAIN, 4);
+    let at = wrong(a.project_at(MAIN, 4).unwrap());
+    a.close().unwrap();
+    write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "test");
+    let rec = Arc::new(seam_support::Recording::local(&e.dir));
+    let mut opts = e.opts();
+    opts.backends.folder = Some(rec.clone());
+    let mut s = Store::open_with(&e.data("lied"), &e.dir, opts).unwrap();
+    poll_until_held(&e, &mut s);
+    assert!(seed_differs(&s), "{:?}", s.status().warnings);
+    // Read 1: the build's genesis scan; read 10: its import pass's scan (the first reads
+    // each of the eight segments once).
+    for at in [1, 10] {
+        let job = s.take_due_seed_rebuild().expect("due");
+        let cancel = Arc::new(RebuildCancel::default());
+        let reads = Arc::new(AtomicUsize::new(0));
+        let after = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (c, n, late) = (cancel.clone(), reads.clone(), after.clone());
+        rec.on_read(Some(Box::new(move |key: &str| {
+            if !key.contains("segments/") {
+                return;
+            }
+            if c.cancelled() {
+                late.lock().unwrap().push(key.to_string());
+            } else if n.fetch_add(1, Ordering::SeqCst) == at {
+                c.cancel();
+            }
+        })));
+        let out = job.run(&cancel);
+        rec.on_read(None);
+        assert!(
+            matches!(out, SeedRebuildOutcome::Cancelled),
+            "{at}: {out:?}"
+        );
+        assert!(reads.load(Ordering::SeqCst) > at, "{at}: cancelled");
+        let late = after.lock().unwrap().clone();
+        assert!(
+            late.is_empty(),
+            "{at}: segments read after the cancel: {late:?}"
+        );
+        assert!(files_starting(data_dir(&s), "project.fdb.rebuild-").is_empty());
+        assert!(s.finish_seed_rebuild(&job, out).is_none());
+        assert!(s.seed_rebuild_due());
+    }
+}
+
+fn seed_warning(s: &Store) -> serde_json::Value {
+    s.status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "SEED_DIFFERS")
+        .expect("warned")
+        .details
+        .unwrap()
+}
+
+/// A dry run rolls back: it changes nothing the swap checks (#578 review).
+#[test]
+fn a_dry_run_while_it_builds_does_not_discard_the_build() {
+    let e = env();
+    let mut s = lied(&e);
+    let job = s.take_due_seed_rebuild().expect("due");
+    let out = job.run(&RebuildCancel::default());
+    let planned = s
+        .create_branch(fin_store::BranchCreate {
+            tx_id: "plan".into(),
+            author: "test".into(),
+            name: None,
+            from: MAIN.into(),
+            at: None,
+            dry_run: true,
+            args_hash: None,
+        })
+        .unwrap();
+    assert!(planned.dry_run);
+    assert!(s.finish_seed_rebuild(&job, out).is_some(), "swapped in");
+}
+
+/// A write through the store's own connection discards the build; status says it waits and
+/// how many builds were discarded (#578 review).
+#[test]
+fn a_write_through_the_store_discards_the_build_and_status_says_so() {
+    let e = env();
+    let mut s = lied(&e);
+    assert_eq!(seed_warning(&s)["rebuild"], "due");
+    let job = s.take_due_seed_rebuild().expect("due");
+    let out = job.run(&RebuildCancel::default());
+    s.record_rewind_for_test(MAIN, 6).unwrap();
+    assert!(s.finish_seed_rebuild(&job, out).is_none());
+    let d = seed_warning(&s);
+    assert_eq!(d["rebuild"], "waiting", "{d}");
+    assert_eq!(d["discarded"], 1, "{d}");
+    for k in ["rebuild", "discarded", "readOnly"] {
+        assert!(
+            fin_core::events::names::DETAIL_KEYS.get(k).is_some(),
+            "{k} is not in DETAIL_KEYS"
+        );
+    }
+    e.advance(61);
+    assert_eq!(seed_warning(&s)["rebuild"], "due");
+    assert!(rebuild_now(&mut s).is_some());
 }
