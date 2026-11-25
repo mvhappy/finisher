@@ -435,6 +435,33 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(loaded.filter((u) => /node_modules|\/packages\/|\/src\/errors\.ts$/.test(u))).toEqual([]);
   });
 
+  test("close during a load stops the loading worker: it counts no longer, and nothing starts again (#615)", async () => {
+    const r = await rule();
+    const paths = client({ entry: LATE_ENTRY, workerData: { ms: 5_000 } });
+    const loading = paths.prewarm();
+    paths.close();
+    expect(await loading).toBe(false);
+    // Told to terminate, the healthy thread exits at once.
+    await until(() => paths.stuck === 0);
+    expect(await paths.prewarm()).toBe(false);
+    const job = { workspace: { real: ws, given: ws }, platform: HOST, guard: guardJob(ruleFor(r, false), "Read", { file_path: join(ws, "a.txt") }) };
+    expect(await paths.run(job)).toEqual({ verdict: "unresolvable", inside: false });
+    expect(paths.stuck).toBe(0);
+  });
+
+  test("close with a job in flight denies it; a thread blocked in a syscall still counts (#615)", async () => {
+    const r = await rule();
+    const paths = client({ deadlineMs: 60_000 });
+    expect(await paths.prewarm()).toBe(true);
+    const f = fifo();
+    const job = paths.run({ workspace: { real: ws, given: ws }, platform: HOST, guard: guardJob(ruleFor(r, false), "Read", { file_path: f }) });
+    await until(() => existsSync(`${f}.entered`));
+    paths.close();
+    expect(await job).toEqual({ verdict: "unresolvable", inside: false });
+    // `terminate()` cannot stop it inside `open`: it stays counted until its FIFO lets it go.
+    expect(paths.stuck).toBe(1);
+  });
+
   /** Runs `lines` (an ES module) in a child node, which exits when it has nothing left to do. */
   async function child(name: string, lines: readonly string[]) {
     const file = join(tmp, `${name}.mjs`);
@@ -544,5 +571,56 @@ describe.skipIf(HOST === "win32")("the path worker (#288)", () => {
     expect(JSON.parse(r.out)).toEqual({ answered: false });
     expect(r.ended).toEqual({ code: null, signal: "SIGKILL" });
     expect(r.err).toContain("instead of exit code 3");
+  }, 30_000);
+
+  test("a graceful exit while the worker loads exits with its code (#615)", async () => {
+    // As finisherd's teardown: `quiesce`, then exit. Without it the loading thread counts and the
+    // guard ends the process by SIGKILL.
+    const r = await child("quiesce-loading", [
+      `import { writeSync } from "node:fs";`,
+      `import { quiesce } from ${src("exit-guard.ts")};`,
+      `import { PathWorker } from ${src("path-worker.ts")};`,
+      `const w = new PathWorker({ entry: new URL(${JSON.stringify(LATE_ENTRY.href)}), workerData: { ms: 5000 } });`,
+      `void w.prewarm();`,
+      `writeSync(1, JSON.stringify({ quiet: await quiesce(), stuck: w.stuck }));`,
+      `process.exit(3);`,
+    ]);
+    expect(JSON.parse(r.out)).toEqual({ quiet: true, stuck: 0 });
+    expect(r.ended).toEqual({ code: 3, signal: null });
+    expect(r.err).toBe("");
+  }, 30_000);
+
+  test("a graceful exit while the worker is blocked loading waits its bound, then ends by SIGKILL (#615)", async () => {
+    const f = fifo();
+    const r = await child("quiesce-blocked", [
+      `import { existsSync, writeSync } from "node:fs";`,
+      `import { quiesce } from ${src("exit-guard.ts")};`,
+      `import { PathWorker } from ${src("path-worker.ts")};`,
+      `const w = new PathWorker({ entry: new URL(${JSON.stringify(BLOCKED_START_ENTRY.href)}), workerData: { fifo: ${JSON.stringify(f)} }, startMs: 60000 });`,
+      `void w.prewarm();`,
+      `while (!existsSync(${JSON.stringify(`${f}.entered`)})) await new Promise((r) => setTimeout(r, 5));`,
+      `const t0 = performance.now();`,
+      `const quiet = await quiesce(50);`,
+      `writeSync(1, JSON.stringify({ quiet, waited: performance.now() - t0 >= 45, stuck: w.stuck }));`,
+      `process.exit(0);`,
+    ]);
+    expect(JSON.parse(r.out)).toEqual({ quiet: false, waited: true, stuck: 1 });
+    expect(r.ended).toEqual({ code: null, signal: "SIGKILL" });
+    expect(r.err).toContain("instead of exit code 0");
+  }, 30_000);
+
+  test("a graceful exit waits for a healthy running path probe (#615)", async () => {
+    const r = await child("quiesce-probe", [
+      `import { writeSync } from "node:fs";`,
+      `import { quiesce } from ${src("exit-guard.ts")};`,
+      `import { hostEnv } from ${src("cli-paths.ts")};`,
+      `import { answered } from ${src("path-probe.ts")};`,
+      `const env = { ...hostEnv(), realpathAsync: async (p) => { await new Promise((r) => setTimeout(r, 30)); return p; } };`,
+      `void answered([${JSON.stringify(join(ws, "a.txt"))}], env);`,
+      `writeSync(1, JSON.stringify({ quiet: await quiesce() }));`,
+      `process.exit(3);`,
+    ]);
+    expect(JSON.parse(r.out)).toEqual({ quiet: true });
+    expect(r.ended).toEqual({ code: 3, signal: null });
   }, 30_000);
 });
