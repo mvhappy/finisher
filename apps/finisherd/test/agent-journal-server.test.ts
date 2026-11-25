@@ -187,7 +187,7 @@ test("purge_and_export_do_not_touch_conversations: diagnostics purge --all and c
       expect(page.lines.length).toBeGreaterThan(0);
     }
     const report = await Effect.runPromise(diagnostics.purge("all"));
-    expect(report.removed).toBeGreaterThan(0);
+    expect(report.removedTotal).toBeGreaterThan(0);
     expect(agentEntries(serverData, "events")).toEqual([]);
     expect(agentEntries(serverData, "agent-traces")).toEqual([]);
     expect(conversations(serverData)).toBe(before);

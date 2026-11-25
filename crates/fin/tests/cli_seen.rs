@@ -10,7 +10,6 @@
 
 mod support;
 
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +20,8 @@ const FEATURE: &str = "tx.seenRev";
 const PROJECT: &str = "01fakeproject0000000000000";
 const HEAD: u64 = 7;
 
-/// Every command of `seen::SEES`, as it is run here.
+/// Every registry row marked `Mark::Sees`, as it is run here (`src/seen_tests.rs` holds the
+/// two lists equal).
 const READS: &[(&str, &[&str])] = &[
     ("view", &["view"]),
     ("status", &["status"]),
@@ -47,8 +47,8 @@ fn nothing_since(p: &Value) -> Reply {
     let up_to = p["upTo"].as_u64().unwrap();
     let from = p["from"].as_u64().unwrap_or(up_to).min(up_to);
     Reply::Ok(json!({
-        "kept": false, "from": from, "through": up_to, "generation": generation("g1"),
-        "others": [], "more": 0, "receipt": "r-person",
+        "kept": false, "fromRev": from, "through": up_to, "generation": generation("g1"),
+        "others": [], "moreTotal": 0, "receipt": "r-person",
     }))
 }
 
@@ -69,7 +69,7 @@ impl Fake {
             match tag {
                 "project.open" => Reply::Ok(json!({ "projectId": PROJECT })),
                 "snapshot.get" => Reply::Ok(snapshot),
-                "tx.get" => Reply::Ok(Value::Null),
+                "tx.get" => Reply::Ok(json!({ "kind": "unseen" })),
                 "branch.seen" => seen(p),
                 "branch.seen.ack" => Reply::Ok(json!({ "moved": true, "rev": HEAD })),
                 // As the server answers a person (`whoamiAuthor`: an author only for a credential).
@@ -81,7 +81,7 @@ impl Fake {
                 ] })),
                 "project.status" => Reply::Ok(json!({
                     "branches": [{ "branch": "main", "head": HEAD }], "lease": null,
-                    "readOnly": false, "lastExportMs": null, "fonts": {}, "warnings": [],
+                    "readOnly": null, "lastExportMs": null, "fonts": {}, "warnings": [],
                 })),
                 "fonts.status" => Reply::Ok(json!({ "files": [] })),
                 // An agent session's state (its default branch), under an agent credential.
@@ -137,31 +137,6 @@ impl Fake {
         assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
         run.json
     }
-}
-
-/// The names `crates/fin/src/seen.rs` lists in `SEES`.
-fn sees() -> BTreeSet<String> {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/seen.rs"),
-    )
-    .unwrap();
-    let start = src.find("pub const SEES").expect("SEES in seen.rs");
-    let body = &src[start..start + src[start..].find("];").unwrap()];
-    body.split('"')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_string)
-        .collect()
-}
-
-#[test]
-fn reads_cover_sees() {
-    let table: BTreeSet<String> = READS.iter().map(|(n, _)| n.to_string()).collect();
-    assert_eq!(
-        table,
-        sees(),
-        "READS here and seen::SEES list the same commands"
-    );
 }
 
 #[test]
@@ -246,8 +221,8 @@ fn a_rewind_between_the_snapshot_and_the_answer_moves_nothing() {
     // record: not what was shown, so it is neither told nor acknowledged.
     let fake = Fake::start(&[FEATURE], |p| {
         Reply::Ok(json!({
-            "kept": false, "from": p["upTo"], "through": p["upTo"], "generation": generation("g1"),
-            "others": [notice(6, "agent:editor:s2")], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": p["upTo"], "through": p["upTo"], "generation": generation("g1"),
+            "others": [notice(6, "agent:editor:s2")], "moreTotal": 0, "receipt": "r1",
         }))
     });
     *fake.now.lock().unwrap() = generation("g2");
@@ -265,8 +240,8 @@ fn notice(rev: u64, author: &str) -> Value {
 fn since_lists_another_authors_record_but_not_ones_own() {
     let fake = Fake::start(&[FEATURE], |p| {
         Reply::Ok(json!({
-            "kept": false, "from": p["from"], "through": HEAD, "generation": generation("g1"),
-            "others": [notice(5, "fin"), notice(6, "agent:editor:s2")], "more": 0,
+            "kept": false, "fromRev": p["from"], "through": HEAD, "generation": generation("g1"),
+            "others": [notice(5, "fin"), notice(6, "agent:editor:s2")], "moreTotal": 0,
             "receipt": "r1",
         }))
     });
@@ -292,8 +267,8 @@ fn since_lists_another_authors_record_but_not_ones_own() {
 fn a_persons_own_records_are_those_of_fin_author() {
     let fake = Fake::start(&[FEATURE], |_| {
         Reply::Ok(json!({
-            "kept": false, "from": 4, "through": HEAD, "generation": generation("g1"),
-            "others": [notice(5, "fin"), notice(6, "alice")], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": 4, "through": HEAD, "generation": generation("g1"),
+            "others": [notice(5, "fin"), notice(6, "alice")], "moreTotal": 0, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 4, "generation": generation("g1") }));
@@ -307,8 +282,8 @@ fn a_persons_own_records_are_those_of_fin_author() {
 fn only_ones_own_records_since_show_nothing() {
     let fake = Fake::start(&[FEATURE], |_| {
         Reply::Ok(json!({
-            "kept": false, "from": 4, "through": HEAD, "generation": generation("g1"),
-            "others": [notice(5, "fin")], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": 4, "through": HEAD, "generation": generation("g1"),
+            "others": [notice(5, "fin")], "moreTotal": 0, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 4, "generation": generation("g1") }));
@@ -322,8 +297,8 @@ fn truncated_since_stops_the_cursor_at_through() {
     let fake = Fake::start(&[FEATURE], |_| {
         let others: Vec<Value> = (2..=5).map(|r| notice(r, "agent:editor:s2")).collect();
         Reply::Ok(json!({
-            "kept": false, "from": 1, "through": 5, "generation": generation("g1"),
-            "others": others, "more": 2, "receipt": "r1",
+            "kept": false, "fromRev": 1, "through": 5, "generation": generation("g1"),
+            "others": others, "moreTotal": 2, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 1, "generation": generation("g1") }));
@@ -354,8 +329,8 @@ fn a_scan_cut_short_says_so_with_nothing_listed() {
     // #634: one answer reads at most so many revs; `through < upTo` with no notice and `more: 0`.
     let fake = Fake::start(&[FEATURE], |_| {
         Reply::Ok(json!({
-            "kept": false, "from": 1, "through": 4, "generation": generation("g1"),
-            "others": [], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": 1, "through": 4, "generation": generation("g1"),
+            "others": [], "moreTotal": 0, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 1, "generation": generation("g1") }));
@@ -417,8 +392,8 @@ fn two_reads_in_parallel_leave_a_valid_cursor() {
         let from = p["from"].as_u64().unwrap_or(HEAD);
         let through = from.max(if n.is_multiple_of(2) { 5 } else { HEAD });
         Reply::Ok(json!({
-            "kept": false, "from": from, "through": through, "generation": generation("g1"),
-            "others": [], "more": 0, "receipt": format!("r{n}"),
+            "kept": false, "fromRev": from, "through": through, "generation": generation("g1"),
+            "others": [], "moreTotal": 0, "receipt": format!("r{n}"),
         }))
     }));
     fake.set_cursor(json!({ "rev": 3, "generation": generation("g1") }));
@@ -449,8 +424,8 @@ fn two_reads_in_parallel_leave_a_valid_cursor() {
 fn output_failure_under_a_credential_sends_no_ack() {
     let fake = Fake::start(&[FEATURE], |p| {
         Reply::Ok(json!({
-            "kept": true, "from": 3, "through": p["upTo"], "generation": generation("g1"),
-            "others": [], "more": 0, "receipt": "r0",
+            "kept": true, "fromRev": 3, "through": p["upTo"], "generation": generation("g1"),
+            "others": [], "moreTotal": 0, "receipt": "r0",
         }))
     });
     let cred = agent_credential(&fake.fake);
@@ -489,8 +464,8 @@ fn agent_credential_acks_the_receipt_and_writes_no_file() {
     let fake = Fake::start(&[FEATURE], move |p| {
         let n = r.fetch_add(1, Ordering::Relaxed);
         Reply::Ok(json!({
-            "kept": true, "from": 3, "through": p["upTo"], "generation": generation("g1"),
-            "others": [notice(5, "agent:colorist:s3")], "more": 0, "receipt": format!("r{n}"),
+            "kept": true, "fromRev": 3, "through": p["upTo"], "generation": generation("g1"),
+            "others": [notice(5, "agent:colorist:s3")], "moreTotal": 0, "receipt": format!("r{n}"),
         }))
     });
     let cred = agent_credential(&fake.fake);
@@ -516,4 +491,30 @@ fn agent_credential_acks_the_receipt_and_writes_no_file() {
         [json!({ "projectId": PROJECT, "branch": "main", "receipt": "r0" })]
     );
     assert!(!fake.fake.sd.join("fin-config.json").exists());
+}
+
+/// A read run through a live alias records what it saw, as its current name does (arch D54
+/// Task 6 step 6.4): `Mark::Sees` belongs to the row, not to the spelling. The `test-hooks`
+/// fixture (`FIN_TEST_ALIASES`) gives `track.ls` the live alias `lane.ls`.
+#[test]
+fn a_read_through_a_live_alias_records_what_it_saw() {
+    let fake = Fake::person();
+    let args = ["lane", "ls"];
+    let mut cmd = fake.fake.cmd(&args);
+    cmd.env("FIN_TEST_ALIASES", "1").env_remove("FIN_AUTHOR");
+    let run = support::finish(&args, cmd.output().unwrap());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json["rev"], HEAD, "{}", run.json);
+    assert_eq!(
+        run.json["deprecated"]["use"], "track.ls",
+        "the alias says so: {}",
+        run.json
+    );
+    let seen = fake.sent("branch.seen");
+    assert_eq!(seen.len(), 1, "one branch.seen");
+    assert_eq!(seen[0]["upTo"], HEAD);
+    assert_eq!(
+        fake.cursor(),
+        json!({ "rev": HEAD, "generation": generation("g1") })
+    );
 }

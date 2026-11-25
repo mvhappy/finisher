@@ -224,6 +224,16 @@ export class Engine {
     return this.#hook("autoBackupRunningForTest")();
   }
 
+  /** @internal Test builds only: each in-session seed rebuild waits `ms` once built, before its swap. */
+  pauseAutoSeedRebuildForTest(ms) {
+    this.#hook("pauseAutoSeedRebuildForTest")(ms);
+  }
+
+  /** @internal Test builds only: whether an in-session seed rebuild is running. */
+  autoSeedRebuildRunningForTest() {
+    return this.#hook("autoSeedRebuildRunningForTest")();
+  }
+
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch, fromRev) {
     this.#hook("emitRewoundForTest")(branch, fromRev);

@@ -44,9 +44,9 @@ const projects: ChainProjects = {
   },
   branches: () =>
     Effect.succeed([
-      { id: "main", createdBy: "user" },
-      { id: "br3", createdBy: "agent:someone-else" },
-      { id: "br5", createdBy: "agent:01agent000000000000000000a" },
+      { id: "main", author: "user" },
+      { id: "br3", author: "agent:someone-else" },
+      { id: "br5", author: "agent:01agent000000000000000000a" },
     ]),
 };
 

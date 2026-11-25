@@ -472,6 +472,7 @@ impl Frames for Source<'_, '_> {
             message: e.message,
             details: e.details,
             fix: None,
+            class: None,
         })?;
         let started = Instant::now();
         let out = scale::scale(&mut g.compositor, &g.gpu, f, self.video, self.size);

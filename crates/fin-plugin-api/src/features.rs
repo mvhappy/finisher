@@ -151,6 +151,18 @@ pub const ANALYZER_ARTIFACT_SCHEMA: Feature = Feature::Field("analyzers[].artifa
 /// refuses the pack rather than drop them. Added after the freeze: no legacy row.
 pub const COMMAND_ALIASES: Feature = Feature::Field("commands[].aliases");
 
+/// The `field:` ids validation derives from a manifest (`featureUndeclared`, `validate::host_api`):
+/// a manifest setting one must `require` it. A field id is only enforced from this list, so every
+/// `field:` id naming a manifest field or value is here (`tests/manifest_freeze.rs`, #742), and
+/// each has its use test in `validate::host_api::uses_field`.
+pub const DERIVED_FIELDS: &[Feature] = &[
+    HOOK_ON_TIMEOUT,
+    TEMPLATE_ENCODER,
+    ANALYZER_QUALIFIED_KIND,
+    ANALYZER_ARTIFACT_SCHEMA,
+    COMMAND_ALIASES,
+];
+
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
 /// kinds it consumes, the five fields, the five methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a

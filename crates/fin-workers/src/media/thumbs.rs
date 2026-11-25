@@ -278,6 +278,7 @@ impl Maker<'_> {
             message: e.message,
             details: e.details,
             fix: None,
+            class: None,
         })?;
         let started = Instant::now();
         let rgba = g

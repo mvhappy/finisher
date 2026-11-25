@@ -2144,30 +2144,34 @@ export type FeedFormat = "rgb8" | "gray8";
  */
 export type Handle = string;
 /**
- * A catalog file's state in this server (Decision 34).
+ * A catalog file's state in this server (Decision 34); `kind` says which.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FileState".
  */
 export type FileState =
   | {
-      state: "cached";
+      kind: "cached";
     }
   | {
-      state: "missing";
+      kind: "missing";
     }
   | {
-      state: "queued";
+      kind: "queued";
     }
   | {
       bytes: number;
-      state: "fetching";
+      kind: "fetching";
       total: number;
     }
   | {
+      kind: "failed";
       reason: string;
-      retryAtMs: number;
-      state: "failed";
+      /**
+       * When the next fetch may start, ms since the Unix epoch (`retryAt`: the output
+       * conventions, #571).
+       */
+      retryAt: number;
     };
 /**
  * A decoded picture's memory layout.
@@ -6684,13 +6688,14 @@ export interface BoundFile {
 /**
  * The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
  * its `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a
- * retry of a committed create answers with that create, `dry_run` false).
+ * retry of a committed create answers with that create, `dry_run` false). The new branch is
+ * `branchInfo` on the wire (#571: `branch` names a branch by reference).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchCreated".
  */
 export interface BranchCreated {
-  branch: BranchView;
+  branchInfo: BranchView;
   dryRun: boolean;
   record: CommittedTx;
 }
@@ -6698,13 +6703,14 @@ export interface BranchCreated {
  * A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):
  * `display` is the reference that names it (its name, or `<name>#<id>` for an archived
  * branch or the second holder of a duplicate name); `head` its head seq (its fork seq until
- * its first record).
+ * its first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent
+ * session's creator object) is the author of the record that made it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchView".
  */
 export interface BranchView {
-  createdBy: string;
+  author: string;
   display: string;
   forkSeq: number;
   head: number;
@@ -6811,10 +6817,6 @@ export interface BranchStatus {
    * The parent's seq it forks at (0 for `main`).
    */
   forkSeq: number;
-  /**
-   * Bumped whenever an import takes records out of this branch's history (a rewind).
-   */
-  generation: number;
   head: number;
   /**
    * Its display name (`main` for `main`; a branch without an index row: its id).
@@ -6824,6 +6826,12 @@ export interface BranchStatus {
    * The parent's id (`None` for `main`).
    */
   parent?: string | null;
+  /**
+   * Bumped whenever an import takes records out of this branch's history (a rewind): the
+   * generation's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a
+   * client reads a branch at).
+   */
+  rewinds: number;
   state: BranchState;
 }
 /**
@@ -6871,11 +6879,11 @@ export interface CacheStatus {
    * Eviction keeps `bytes` at or below this (Decision 12).
    */
   capBytes: number;
-  entries: number;
+  entriesTotal: number;
   /**
    * Entries with at least one pin (never evicted).
    */
-  pinned: number;
+  pinnedTotal: number;
 }
 /**
  * One recipe's share of the cache.
@@ -6885,7 +6893,7 @@ export interface CacheStatus {
  */
 export interface RecipeUsage {
   bytes: number;
-  entries: number;
+  entriesTotal: number;
 }
 /**
  * The limits of this job's calls and results.
@@ -7254,7 +7262,9 @@ export interface Cause {
  * via the `definition` "Check".
  */
 export interface Check {
-  details: unknown;
+  details: {
+    [k: string]: unknown;
+  };
   name: string;
   ok: boolean;
 }
@@ -7442,9 +7452,12 @@ export interface CompactReport {
    * `(manifest, why)`: abandoned this run.
    */
   abandoned: [string, string][];
-  deleted: number;
   /**
-   * Manifests finished (phase 2) and the segment files deleted.
+   * Segment files deleted, a count (`deletedTotal` on the wire, #571).
+   */
+  deletedTotal: number;
+  /**
+   * Manifests finished (phase 2).
    */
   finished: string[];
   /**
@@ -7457,9 +7470,10 @@ export interface CompactReport {
    */
   replaced: number;
   /**
-   * Why nothing ran (not holding the lease, read-only).
+   * Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:
+   * `skipped` is a list everywhere else).
    */
-  skipped?: string | null;
+  skipReason?: string | null;
   /**
    * `(manifest or branch, why)`: steps that wait and are retried.
    */
@@ -7516,7 +7530,9 @@ export interface Conflict {
   /**
    * Boxed: rarely present, and it keeps `Result<_, Conflict>` small.
    */
-  details?: unknown;
+  details?: {
+    [k: string]: unknown;
+  };
   fix: string;
   opIndex: number;
   reason: string;
@@ -7544,7 +7560,7 @@ export interface ConsentState {
   basis: Basis;
   diagnostics: Switch;
   doNotTrack: boolean;
-  env: Purposes;
+  envPurposes: Purposes;
   /**
    * The consent revision: monotonic, persisted in `events/state.json`.
    */
@@ -7624,8 +7640,19 @@ export interface HookContribution {
  * via the `definition` "CoreError".
  */
 export interface CoreError {
+  /**
+   * The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
+   * so `fin` can exit by it for a code it does not know; its own row wins for a known one.
+   * An open string: a class name this reader does not know reads as `internal`.
+   */
+  class?: string;
   code: string;
-  details: unknown;
+  /**
+   * An object (arch §19; the output conventions type it so, #571).
+   */
+  details: {
+    [k: string]: unknown;
+  };
   fix?: string;
   message: string;
 }
@@ -7716,33 +7743,36 @@ export interface DiagnosticsReport {
    */
   blobs: number;
   /**
+   * Entries stored per kind (`byKind`).
+   */
+  byKind: {
+    [k: string]: number;
+  };
+  /**
+   * Every project this server was told about, with its flag now (`byProject`).
+   */
+  byProject: {
+    [k: string]: ProjectPolicy;
+  };
+  /**
    * The `j-*` files' bytes (blobs not included).
    */
   bytes: number;
   code?: string;
   consent: ConsentState;
   /**
-   * Entries dropped since the journal opened.
+   * Entries dropped since the journal opened (`droppedTotal`).
    */
-  dropped: number;
-  files: number;
+  droppedTotal: number;
   /**
-   * Entries stored per kind.
+   * The `j-*` files (`filesTotal`).
    */
-  kinds: {
-    [k: string]: number;
-  };
-  newest?: number;
+  filesTotal: number;
+  newestAt?: number;
   /**
-   * The oldest entry's `ts` and the newest's (ms since the epoch).
+   * The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.
    */
-  oldest?: number;
-  /**
-   * Every project this server was told about, with its flag now.
-   */
-  projects: {
-    [k: string]: ProjectPolicy;
-  };
+  oldestAt?: number;
   /**
    * Entries not written since the journal opened because their project's flag was not
    * known (not open here): not drops, but a sign a caller forgot to open a project.
@@ -8213,7 +8243,9 @@ export interface ReadOnly {
  */
 export interface StatusWarning {
   code: string;
-  details?: unknown;
+  details?: {
+    [k: string]: unknown;
+  };
   fix?: string;
   message: string;
 }
@@ -8901,19 +8933,20 @@ export interface FontFileRef {
 }
 /**
  * One font file. `entry` and `style` name its catalog style, when the catalog lists it;
- * `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as.
+ * `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as;
+ * `cache` its state in the font cache.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FontFileStatus".
  */
 export interface FontFileStatus {
+  cache: FileState;
   entry?: string;
   family: string;
   italic: boolean;
   keys: string[];
   sha256: string;
   size: number;
-  state: FileState;
   style?: string;
   weight: number;
 }
@@ -8946,8 +8979,19 @@ export interface FontsStatus {
    * fetched, and only font assets measure.
    */
   damaged: {
+    /**
+     * The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
+     * so `fin` can exit by it for a code it does not know; its own row wins for a known one.
+     * An open string: a class name this reader does not know reads as `internal`.
+     */
+    class?: string;
     code: string;
-    details: unknown;
+    /**
+     * An object (arch §19; the output conventions type it so, #571).
+     */
+    details: {
+      [k: string]: unknown;
+    };
     fix?: string;
     message: string;
   };
@@ -9874,9 +9918,9 @@ export interface Incompatible {
    */
   missing?: string[];
   /**
-   * The package's `hostApi` range.
+   * The package's `hostApi` range: the host API it wants.
    */
-  range: string;
+  wanted: string;
 }
 /**
  * `in/inputs.local.json` (module docs): each name's place where the worker runs.
@@ -10470,15 +10514,18 @@ export interface JournalStatus {
   bytes: number;
   code?: string;
   /**
-   * Entries dropped since the journal opened.
+   * Entries dropped since the journal opened (`droppedTotal`).
    */
-  dropped: number;
-  files: number;
-  newest?: number;
+  droppedTotal: number;
   /**
-   * The oldest entry's `ts` and the newest's (ms since the epoch).
+   * The `j-*` files (`filesTotal`).
    */
-  oldest?: number;
+  filesTotal: number;
+  newestAt?: number;
+  /**
+   * The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.
+   */
+  oldestAt?: number;
   /**
    * Entries not written since the journal opened because their project's flag was not
    * known (not open here): not drops, but a sign a caller forgot to open a project.
@@ -11042,9 +11089,9 @@ export interface NodeExcluded {
    */
   node: string;
   /**
-   * The plugin's Node range (`runtime.node`), as `VersionReq` prints it.
+   * The plugin's Node range (`runtime.node`), as `VersionReq` prints it: the Node it wants.
    */
-  range: string;
+  wanted: string;
 }
 /**
  * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
@@ -12280,7 +12327,8 @@ export interface PluginInfo {
   versions: VersionInfo[];
 }
 /**
- * An advisory with the role that signed it.
+ * An advisory with the role that signed it. It answers as [`AdvisoryAnswer`]: the signed
+ * file's `versions` range is `versionRange` there (#571).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SignedAdvisory".
@@ -12302,7 +12350,7 @@ export interface SignedAdvisory {
   /**
    * A semver range of affected versions.
    */
-  versions: string;
+  versionRange: string;
 }
 /**
  * One published version.
@@ -13009,7 +13057,9 @@ export interface ProxyParams {
   tier: ProxyTier;
 }
 /**
- * What `media.proxy` v1 answers for its item (the fingerprint).
+ * What `media.proxy` v1 answers for its item (the fingerprint), as the job row stores it. The
+ * stored shape never changes (#571): the wire names `decoder` `decoderName` and `size`
+ * `dimensions` as a job view or a media answer leaves the server.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyResult".
@@ -13092,13 +13142,13 @@ export interface ProxyTierStatus {
 export interface PurgeReport {
   blobs: number;
   /**
-   * Files deleted or rewritten.
+   * Files deleted or rewritten (`filesTotal`).
    */
-  files: number;
+  filesTotal: number;
   /**
-   * Entries.
+   * Entries (`removedTotal`).
    */
-  removed: number;
+  removedTotal: number;
 }
 /**
  * The GPU a qualified encoder's check ran on, by PCI ids.
@@ -13170,9 +13220,9 @@ export interface RebuildReport {
    */
   rebuiltThrough: number;
   /**
-   * Records in the new database.
+   * Records in the new database (`recordsTotal` on the wire, #571).
    */
-  records: number;
+  recordsTotal: number;
   /**
    * Everything in the old databases could be read.
    */
@@ -13218,8 +13268,10 @@ export interface VerifyReport {
  *   and its record; or, with `fork_group`, the branch that group makes (`branch` its name,
  *   `fork_hash` absent: its record is written then); none for a group that cannot be made
  *   for want of a fork (`NO_COMMON_HISTORY`);
- * - `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;
- * - `server`: the writer's server id (`unknown` when it cannot be told);
+ * - `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;
+ *   `origin`: the first row's;
+ * - `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be
+ *   told);
  * - `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group
  *   that makes none: it has neither records with ops nor checkpoints, and its child groups
  *   fork where it does);
@@ -13235,6 +13287,9 @@ export interface VerifyReport {
 export interface RecoverGroup {
   branch: string;
   children: string[];
+  /**
+   * Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+   */
   firstCommittedAt: number;
   forkGroup?: string | null;
   forkHash?: string | null;
@@ -13247,10 +13302,10 @@ export interface RecoverGroup {
   reasons: {
     [k: string]: number;
   };
-  records: number;
   recordsBranch: string;
+  recordsTotal: number;
   recoverable: boolean;
-  server: string;
+  serverId: string;
 }
 /**
  * [`Store::recover`](crate::Store::recover)'s answer: the groups as found (before `create`),
@@ -13310,7 +13365,8 @@ export interface RefreshReport {
   warnings: Warning[];
 }
 /**
- * A warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`.
+ * A warning in `fin`'s one warning shape `{code, message, details}` (#571), e.g.
+ * `REGISTRY_STALE {days, maxStaleDays, role}`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Warning".
@@ -13320,6 +13376,7 @@ export interface Warning {
   details: {
     [k: string]: unknown;
   };
+  message: string;
 }
 /**
  * `registry.list`'s answer.
@@ -13353,7 +13410,7 @@ export interface RegistryStatus {
   /**
    * Advisories in scope of the trusted set.
    */
-  advisories: number;
+  advisoriesTotal: number;
   /**
    * `trust.freshness`: `relaxed` for local folders unless set to `strict`.
    */
@@ -13364,7 +13421,8 @@ export interface RegistryStatus {
    */
   kind: string;
   /**
-   * Seconds since the epoch of the last successful refresh, `None` before the first.
+   * Milliseconds since the epoch of the last successful refresh, `None` before the first
+   * (`state.json` keeps seconds; converted here, the output conventions, #571).
    */
   lastRefreshAt?: number;
   /**
@@ -13375,7 +13433,7 @@ export interface RegistryStatus {
   /**
    * Plugins listed (with at least one version), yanked-only ones included.
    */
-  plugins: number;
+  pluginsTotal: number;
   /**
    * The root this registry is trusted through (also the name of its trust directory).
    */
@@ -13393,10 +13451,10 @@ export interface RegistryStatus {
  * via the `definition` "TrustedVersions".
  */
 export interface TrustedVersions {
-  root: number;
-  snapshot?: number;
-  targets?: number;
-  timestamp?: number;
+  rootVersion: number;
+  snapshotVersion?: number;
+  targetsVersion?: number;
+  timestampVersion?: number;
 }
 /**
  * `in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,
@@ -13554,10 +13612,17 @@ export interface RenderResult {
  * via the `definition` "ReviewEntry".
  */
 export interface ReviewEntry {
-  actor?: unknown;
+  /**
+   * The journal's [`Actor`](crate::events::Actor) shape (#571: typed on the wire; kept a
+   * `Value` here, as the server fills it).
+   */
+  actor?: Actor;
   author: string;
   blame?: string;
   branch: string;
+  /**
+   * Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+   */
   committedAt: number;
   kind: RecordKind;
   opsCount: number;
@@ -13580,7 +13645,10 @@ export interface ReviewEntry {
  */
 export interface ReviewHead {
   branch: string;
-  generation?: Generation;
+  /**
+   * `branchGeneration` on the wire (#571: `generation` is a policy generation, a number).
+   */
+  branchGeneration?: Generation;
   hash?: string;
   seq: number;
 }
@@ -13598,8 +13666,11 @@ export interface ReviewHead {
 export interface ReviewPlan {
   conflicts: Conflict[];
   entries: ReviewEntry[];
-  source: ReviewHead;
-  target: ReviewHead;
+  /**
+   * `sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches).
+   */
+  sourceHead: ReviewHead;
+  targetHead: ReviewHead;
   truncated: boolean;
 }
 /**
@@ -14722,7 +14793,9 @@ export interface WaveParams {
   projectId?: string;
 }
 /**
- * What `media.waveform` v1 answers for its item (the fingerprint).
+ * What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The
+ * stored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a
+ * media answer leaves the server (the answer's `levels` lists them).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WaveResult".

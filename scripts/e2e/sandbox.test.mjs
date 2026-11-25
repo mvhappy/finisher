@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { childResults, children, script } from "./sandbox.mjs";
 
 const kids = children({ serverData: "/s d", project: "/p's", outside: "/o.txt", ids: "/p's/e2e-ids.sh" });
@@ -13,8 +14,10 @@ test("each child is one sandboxed spawn, then the turn ends", () => {
 });
 
 test("paths are quoted for the shell", () => {
-  assert.match(kids.key, /^cat '\/s d\/auth\/local\.key'$/);
-  assert.match(kids.project, /'\/p'\\''s\/planted\.txt'$/);
+  // Joined with the host's separator (`\\` on Windows, #689), then quoted.
+  const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+  assert.equal(kids.key, `cat ${q(join("/s d", "auth", "local.key"))}`);
+  assert.ok(kids.project.endsWith(q(join("/p's", "planted.txt"))), kids.project);
   assert.match(kids.hosts, /--track "\$\(\. '\/p'\\''s\/e2e-ids\.sh'; echo "\$TRACK"\)" --words \/etc\/hosts/);
   assert.match(kids.trim, / item trim "\$\(\. '\/p'\\''s\/e2e-ids\.sh'; echo "\$CLIP"\)" --end -0\.5s$/);
 });

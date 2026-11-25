@@ -24,7 +24,8 @@
 //   branch reach its session's subtree; `systemInvoker` for system events), on the key's warm
 //   process; params `HookRun {handler, request}` (`PluginHookRequest`: the project by id, never its
 //   folder, #439; every path string in the payload its file name, #511, and each path inside a
-//   longer string too, best effort under the host's folders and by shape, #545, `forHandler`; a payload
+//   longer string too, best effort under the host's folders, the event's project folder and
+//   the server's library and linked folders and by shape, #545, #697, `forHandler`; a payload
 //   over `PLUGIN_HOOK_PAYLOAD_BYTES` after that sent
 //   as `{payloadOmitted, bytes}`, so the job's start fits the envelope's 1 MiB line). Cancelled at
 //   the manifest's `timeoutS` counted from the submit (a `timeout` failure), or when the server
@@ -74,6 +75,8 @@ export interface PluginHooksDeps {
   readonly tables: Pick<PluginTables, "installed" | "installedFull" | "grants">;
   /** `PluginHost.rightsOf`: the invoker ∩ the grants under its class's generation now. */
   readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach) => JobRights;
+  /** The known roots of a payload about a project (`PluginHost.rootsOf`, #697); `hostRoots()` without one. */
+  readonly rootsOf?: (projectId: string | undefined) => readonly string[];
 }
 
 export interface PluginHooks extends PluginHookSource {
@@ -133,7 +136,8 @@ export type RedactionMemo = WeakMap<object, { readonly roots: readonly string[];
 /**
  * `req` as its plugin handler receives it: every string in its payload outside the project is
  * its file name (#511, `fin_core::plugin_paths::redact_value`), and each path inside a longer
- * string too (#545, best effort: under `roots`, the host's folders, exactly; elsewhere by a
+ * string too (#545, best effort: under `roots`, the host's folders, the event's project folder
+ * and the server's library and linked folders (#697), exactly; elsewhere by a
  * conservative shape scan); once per event payload and roots (`memo`). Then a payload too large
  * for one envelope line is replaced, as a command hook's stdin does, by the redacted size.
  * Throws when the payload cannot be redacted: it is never sent as it was.
@@ -222,7 +226,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   const runJob = async (e: NonNullable<typeof engine>, h: ConfiguredHook, row: InstalledFull, timeoutS: number, req: PluginHookRequest, at: HookAt, rights: JobRights, signal?: AbortSignal): Promise<HookRun> => {
     let request: PluginHookRequest;
     try {
-      request = forHandler(req, redacted);
+      request = forHandler(req, redacted, d.rootsOf?.(at.projectId) ?? hostRoots());
     } catch (x) {
       // Under the handler's `onTimeout`: a guard blocks; the payload is never sent unredacted.
       const code = (x as Partial<FinError> | null)?.code;

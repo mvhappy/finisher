@@ -235,7 +235,7 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
 
 - [ ] **2.1 Failing test.** `client-path.spec.ts` with the eight steps → FAIL at `connect`
   (`window.__harness.clientPath` is undefined). Command:
-  `rtk pnpm --filter @finisher/preview harness -- client-path`.
+  `rtk pnpm --filter @finisher/preview harness client-path`.
 - [ ] **2.2 Implement** `project.ts`, `client-path.ts`, `fixtures.ts` `fin`; pass step by step.
 - [ ] **2.3 Mutation check (recorded in the handoff, not committed).** Break one thing per step
   and see that step fail: offer only `finisher.v1`; open an unknown id; subscribe with a wrong
@@ -246,7 +246,7 @@ against this server; binary resolved as the test-infra plan Task 2 resolves it),
   run is the harness spec `client-path.spec.ts`: connect, open by id, subscribe (ops and
   patches), three own edits and one by `fin`, state equal to a fresh snapshot, frame plans equal
   to the server's, a dropped socket survived. Stage 2 draws the frame."
-- [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness -- client-path` three times
+- [ ] **2.5 Verify.** `rtk pnpm --filter @finisher/preview harness client-path` three times
   in a row and once under load (`stress`, test-infra plan's rule); `rtk pnpm test`;
   `rtk pnpm gates`. **Commit** `test(preview): the headless client-path run (#317, arch D49)`.
 
@@ -461,6 +461,12 @@ refused `SCHEMA_VERSION` naming both. The server is unharmed: head rev unchanged
 `project.verify` ok, no journal event of a damage kind. A current client opened afterwards on the
 same project works.
 
+**Unknown error codes (arch D51 Task 3b, #323).** Acceptance criterion: an error code the older
+client does not know is handled by its `class` (the one the newer server stamps from its
+catalogue, `{code, message, details, fix?, class?}`): one stamped `unavailable` is retried, any
+other is final, and a code the client knows keeps its own rules whatever the wire says
+(`packages/preview/src/session/snapshot.ts` `retryable`; `fin` exits by the class).
+
 ### Open design points (recommendation first)
 
 1. **A frozen client's wording.** S1 runs code that can no longer be changed.
@@ -553,7 +559,7 @@ same project works.
 - [ ] **6.1 Failing tests.** `skew.spec.ts` `s1_real_previous_client`, `s2_additive_keeps_working`,
   `s2_partial_after_unknown_op`, `s3_breaking_is_update_needed_once`, `s3_server_unharmed`,
   `s4_protocol_outside_range` → FAIL: `startHarness` takes no dist or binary directory. Command:
-  `rtk pnpm --filter @finisher/preview harness -- skew`.
+  `rtk pnpm --filter @finisher/preview harness skew`.
 - [ ] **6.2 Implement** `skew.ts` and the fixture options; make the rows pass. A row that
   exposes a client or server defect is fixed in its own commit on this branch when it is in
   `packages/preview` or `crates/fin-wasm`, else filed as an issue that blocks #317.
@@ -641,7 +647,8 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   items) moves the pin (Task 5) and makes S1 additive; nothing else changes.
 - **`2026-11-23-arch-errors.md` (D51).** If `NEWER_FORMAT`, `SCHEMA_VERSION` and
   `PROTOCOL_MISMATCH` details move into the generated catalogue, Task 6 asserts the catalogue's
-  types.
+  types. Its Task 3b (built) adds the acceptance criterion above: a code the older client does
+  not know is handled by its wire `class`.
 - **`audio-master`, `sp6b2-w`** edit `.github/workflows/{ci,nightly}.yml`; `sp6b2-c-fix` edits
   `scripts/e2e.mjs` (not touched here). Task 7 rebases on whatever has landed.
 - **`svg-fonts`** edits `crates/fin-wasm/src/core/rasters.rs` only: no overlap.

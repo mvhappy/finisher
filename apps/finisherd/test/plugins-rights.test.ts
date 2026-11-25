@@ -45,7 +45,7 @@ const projects: ChainProjects = {
   isOpen: () => true,
   dirOf: () => undefined,
   resolveBranch: (_, ref) => Effect.succeed(ref),
-  branches: () => Effect.succeed(BRANCHES.map((b) => ({ ...b, createdBy: "x" }))),
+  branches: () => Effect.succeed(BRANCHES.map((b) => ({ ...b, author: "x" }))),
 };
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: P_OWN, role: "editor", rootBranch: "br1" } as unknown as Session;

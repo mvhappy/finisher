@@ -77,8 +77,8 @@ describe("project trust", () => {
     expect(listed.rules.find((r) => r.id === "p1")).toMatchObject({ layer: "project", applies: false });
     // Trusted by a person with the typed code: the deny applies.
     expect(code(await owner.call("agent.project.trust", { projectId, expectedHash: listed.rulesHash }))).toBe("CONFIRMATION_REQUIRED");
-    const trusted = ok<{ rulesHash: string; rules: number }>(await trust(owner, projectId));
-    expect(trusted).toMatchObject({ rules: 1, rulesHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) });
+    const trusted = ok<{ rulesHash: string; rulesTotal: number }>(await trust(owner, projectId));
+    expect(trusted).toMatchObject({ rulesTotal: 1, rulesHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) });
     expect(await projectRulesOf(local, session.id)).toBe("trusted");
     const e = await checkpoint(a, projectId, root);
     expect(e.ok ? undefined : [e.error.code, (e.error.details as { rule: string; layer: string }).rule, (e.error.details as { layer: string }).layer]).toEqual(["RULE_DENIED", "p1", "project"]);
@@ -324,7 +324,7 @@ describe("the console", () => {
 
 describe("agent migration 0004", () => {
   test("a server before 0004 refuses the database (it would enforce no rules)", () => {
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 18, minReaderVersion: 15 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 20, minReaderVersion: 15 });
   });
 
   test("rootSession and depth: rows before it are their own root at depth 0; new rows too", () => {

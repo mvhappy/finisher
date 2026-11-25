@@ -45,6 +45,7 @@ fn core(e: RegistryError) -> CoreError {
         message: e.message,
         details: serde_json::Value::Object(e.details),
         fix: e.fix,
+        class: None,
     }
 }
 
@@ -418,7 +419,15 @@ fn resolve(
                 )
             })?;
             let out = inner.store.fetch_path();
-            match reg.verified_target(&id, version.as_ref(), &out, &SystemClock) {
+            // What this host announces, as search marks it and plan validation checks it: a
+            // version it cannot use is refused before the download (#742).
+            let caps = fin_registry::search::HostCaps {
+                features: fin_plugin_api::host_features(),
+                host_api: fin_plugin_api::host_api(),
+                platform: host::platform(),
+                node: inner.node.clone(),
+            };
+            match reg.verified_target(&id, version.as_ref(), &out, &SystemClock, &caps) {
                 Ok(t) => Ok((PlanInput::Registry(Box::new(t)), Some(out))),
                 Err(e) => {
                     let _ = std::fs::remove_file(&out);

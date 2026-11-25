@@ -17,8 +17,10 @@
 //!
 //! A run ends at whitespace or a closing delimiter (quotes, typographic ones too, a backtick,
 //! `)]}>`, `,;`), and short of a `\` that escapes a quote (`\"` in JSON text, a `\\` taken as a
-//! pair); trailing sentence punctuation (`.:!?`) and `\`s stay outside it. The name is
-//! [`redacted_path`]'s name rule (`super::file_name`), never holding a separator, so the output
+//! pair); trailing sentence punctuation (`.:!?`) and `\`s stay outside it. `|` and `&` open a
+//! token but never end a run (#711): `a;/opt/x/a.mov|/opt/y/b.mov` reads `a;b.mov`, text lost
+//! and nothing leaked, where ending it would keep a folder name's tail (`/opt/R&D/a.mov`). The
+//! name is [`redacted_path`]'s name rule (`super::file_name`), never holding a separator, so the output
 //! holds no known root outside a word and redacting twice is redacting once (but for a name that
 //! itself holds a token, `/opt/a(file:b`).
 //!
@@ -118,15 +120,37 @@ impl Roots {
         })
     }
 
-    /// The spellings that may start at the head of `rest`, longest first.
-    fn starting(&self, rest: &[u8]) -> impl Iterator<Item = &str> {
-        let bit = pair(rest[0], rest.get(1).copied().unwrap_or(0), self.fold);
+    /// The spellings that may start at the head of `rest`, longest first. When folding, a
+    /// non-ASCII char that folds to an ASCII one (KELVIN SIGN to `k`) is keyed as that one, as
+    /// [`prefix_len`] compares it (#711).
+    fn starting(&self, rest: &str) -> impl Iterator<Item = &str> {
+        let mut chars = rest.char_indices();
+        let mut key = || match chars.next() {
+            None => 0,
+            Some((_, c)) if c.is_ascii() => c as u8,
+            Some((i, c)) => self
+                .fold
+                .then(|| folds_to_ascii(c))
+                .flatten()
+                .unwrap_or(rest.as_bytes()[i]),
+        };
+        let (b0, b1) = (key(), key());
+        let bit = pair(b0, b1, self.fold);
         let some = self
             .pairs
             .get(bit / 64)
             .is_some_and(|w| w & (1 << (bit % 64)) != 0);
         let ks = if some { self.by_pair.get(&bit) } else { None };
         ks.into_iter().flatten().map(|&k| self.forms[k].as_str())
+    }
+}
+
+/// The ASCII char a non-ASCII `c` lowercases to, when it lowercases to exactly one.
+fn folds_to_ascii(c: char) -> Option<u8> {
+    let mut l = c.to_lowercase();
+    match (l.next(), l.next()) {
+        (Some(a), None) if a.is_ascii() => Some(a as u8),
+        _ => None,
     }
 }
 
@@ -397,7 +421,7 @@ pub(super) fn root_spans<'a>(text: &'a str, roots: &Roots) -> Vec<(Range<usize>,
     let mut i = 0;
     while i < text.len() {
         let rest = &text[i..];
-        let mut forms = roots.starting(rest.as_bytes()).peekable();
+        let mut forms = roots.starting(rest).peekable();
         // Only where a spelling may start is one tried, and the char before read.
         let found = if forms.peek().is_none() || text[..i].chars().next_back().is_some_and(joins) {
             None

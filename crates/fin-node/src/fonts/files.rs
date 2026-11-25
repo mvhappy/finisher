@@ -45,7 +45,7 @@ impl Manager {
                     },
                     italic: face.italic,
                     keys: Vec::new(),
-                    state: self.file_state(&s.file.sha256),
+                    cache: self.file_state(&s.file.sha256),
                 }
             })
             .collect();
@@ -74,7 +74,7 @@ impl Manager {
                 weight,
                 italic,
                 keys: ks.into_iter().collect(),
-                state,
+                cache: state,
                 sha256: sha,
             });
         }
@@ -221,7 +221,7 @@ mod tests {
             weight,
             italic: false,
             keys: Vec::new(),
-            state: FileState::Missing,
+            cache: FileState::Missing,
         }
     }
 

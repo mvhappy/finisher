@@ -83,12 +83,19 @@ fn delegate(raw: &[String]) -> Result<Value, CliError> {
 }
 
 fn publish(raw: &[String]) -> Result<Value, CliError> {
-    let a = Args::parse(raw, &["--keys", "--key"], &[])?;
+    let a = Args::parse(raw, &["--keys", "--key"], &["--removes"])?;
     let p = a.positionals(2, "registry publish <dir> <pkg.finpkg>")?;
     let (dir, pkg) = (Path::new(&p[0]), Path::new(&p[1]));
     let mut b = open(dir, &a)?;
     let key = read_signing_key(a.req("--key")?)?;
-    let t = b.publish(pkg, &key)?;
+    // The commands this version removes (#747): exactly those gone since the version before.
+    let removes: std::collections::BTreeSet<String> = a
+        .all("--removes")
+        .unwrap_or_default()
+        .iter()
+        .cloned()
+        .collect();
+    let t = b.publish_removing(pkg, &key, &removes)?;
     Ok(json!({
         "name": t.name,
         "role": t.role,

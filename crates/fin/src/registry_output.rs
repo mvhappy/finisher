@@ -16,6 +16,11 @@
 //! merge base). The plugin-command pattern is [`Output::Dynamic`]: its result is the plugin's.
 
 use schemars::JsonSchema;
+
+/// A JSON object whose members are its producer's own (a kind's params, a warning's details):
+/// typed `object` in the schema, unlike a bare `Value` (#571: a value under a key typed
+/// elsewhere has a type too).
+pub type Object = Map<String, Value>;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
@@ -26,7 +31,8 @@ use crate::registry::{Command, commands};
 pub enum Output {
     /// Not declared yet (#325 Task 4): listed in `tests/data/untyped-outputs.txt`.
     Untyped,
-    /// Someone else's contract (a plugin command's result, under the plugin spec).
+    /// A shape that depends on what the command names: a plugin command's result (under the
+    /// plugin spec), `fin schema <cmd>`'s JSON Schema of that command (#571 item 1).
     Dynamic,
     /// One JSON document, an object (it may carry `deprecated`, arch D54).
     Document(Shape),
@@ -57,36 +63,115 @@ pub struct Deprecated {
     pub use_name: String,
 }
 
-/// A boolean that is always `B` (a TS literal `true` or `false`): an untagged union's tag,
-/// e.g. a refresh result's `ok` (#571). Any other value is refused, and the schema says
-/// `const: B`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BoolConst<const B: bool>;
+/// A timestamp: milliseconds since the Unix epoch, under a key ending in `At` (the output
+/// conventions, #571; `scripts/output-conventions.mjs`). The schema says `format: unix-ms`, and
+/// the check refuses a value from 1 to below [`UnixMs::FLOOR`] (1973-03-03 in ms, 5138 CE in
+/// seconds), so a command that answers seconds fails its test; 0 (the epoch, a "none yet" some
+/// records keep) passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct UnixMs(pub u64);
 
-impl<const B: bool> Serialize for BoolConst<B> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_bool(B)
-    }
+impl UnixMs {
+    /// The smallest value taken: anything below is seconds (or a placeholder), not ms.
+    pub const FLOOR: u64 = 100_000_000_000;
 }
 
-impl<'de, const B: bool> Deserialize<'de> for BoolConst<B> {
+impl<'de> Deserialize<'de> for UnixMs {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        match bool::deserialize(d)? {
-            v if v == B => Ok(BoolConst),
-            v => Err(serde::de::Error::custom(format!("expected {B}, got {v}"))),
+        let v = u64::deserialize(d)?;
+        if v != 0 && v < Self::FLOOR {
+            return Err(serde::de::Error::custom(format!(
+                "{v} is not a timestamp in ms since the Unix epoch (seconds?)"
+            )));
         }
+        Ok(UnixMs(v))
     }
 }
 
-impl<const B: bool> JsonSchema for BoolConst<B> {
+impl JsonSchema for UnixMs {
     fn schema_name() -> std::borrow::Cow<'static, str> {
-        format!("BoolConst{B}").into()
+        "UnixMs".into()
     }
     fn inline_schema() -> bool {
         true
     }
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "boolean", "const": B })
+        schemars::json_schema!({
+            "type": "integer",
+            "format": "unix-ms",
+            "minimum": 0,
+            "description": "Milliseconds since the Unix epoch."
+        })
+    }
+}
+
+/// A warning (the output conventions, #571): the error document's shape, always in a list
+/// named `warnings`. `details` is the code's own (any JSON).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Warning {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<crate::registry_output::Object>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+/// The check's half of a key that is always emitted, `null` or a value (#571 item 7): a
+/// missing key is refused (serde takes a missing `Option` as `None` unless the field says how
+/// to read it). Paired with `#[schemars(required, transform = crate::registry_output::or_null)]`,
+/// so the schema says `required` and still admits `null` ([`or_null`]).
+pub fn nullable<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d)
+}
+
+/// The schema's half of [`nullable`]: `#[schemars(required, transform = crate::registry_output::or_null)]` on an `Option<T>` makes the
+/// property from `T`'s schema, which refuses `null`; this adds `null` back as `schemars` does
+/// for an `Option` (a `type` gains `"null"`, a `const` or `enum` the value `null`, a schema
+/// with subschemas becomes `anyOf: [it, {type: null}]`), so the key is required and nullable.
+pub fn or_null(schema: &mut schemars::Schema) {
+    let Some(obj) = schema.as_object_mut() else {
+        if schema.as_bool() == Some(false) {
+            *schema = schemars::json_schema!({ "type": "null" });
+        }
+        return;
+    };
+    let is_null = |v: &Value| v.get("type") == Some(&json!("null"));
+    if obj.len() == 1
+        && obj
+            .get("anyOf")
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(is_null))
+    {
+        return;
+    }
+    if ["if", "allOf", "anyOf", "oneOf", "$ref"]
+        .iter()
+        .any(|k| obj.contains_key(*k))
+    {
+        let inner = Value::Object(std::mem::take(obj));
+        *schema = schemars::json_schema!({ "anyOf": [inner, { "type": "null" }] });
+        return;
+    }
+    match obj.get_mut("type") {
+        Some(Value::Array(a)) if !a.contains(&json!("null")) => a.push(json!("null")),
+        Some(t @ Value::String(_)) if t != "null" => *t = json!([t.take(), "null"]),
+        _ => {}
+    }
+    if let Some(c) = obj.remove("const") {
+        if !c.is_null() {
+            obj.insert("enum".into(), json!([c, null]));
+        }
+    } else if let Some(Value::Array(e)) = obj.get_mut("enum")
+        && !e.contains(&Value::Null)
+    {
+        e.push(Value::Null);
     }
 }
 
@@ -233,7 +318,7 @@ pub struct SeenNotice {
     pub ids_total: u64,
 }
 
-/// A read's declared output (`seen::SEES`): `T` and an optional `since`.
+/// A read's declared output (a `Mark::Sees` row): `T` and an optional `since`.
 pub const fn read_output_of<T: DeserializeOwned + JsonSchema>() -> Output {
     read_shape::<T, false>()
 }
@@ -366,7 +451,7 @@ fn schema_for(id: &str, output: Output) -> Value {
             "x-untyped": true,
         }),
         Output::Dynamic => json!({
-            "description": "the plugin's own result, under the plugin's contract",
+            "description": "its shape depends on what it names: a plugin command's result (the plugin's contract), or the JSON Schema `fin schema` prints",
             "x-dynamic": true,
         }),
     };

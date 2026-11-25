@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use super::shape::{accepted, shape_scan};
-use super::{Roots, opens, prefix_len, run_end, strip_roots, trim_run};
+use super::{Roots, opens, run_end, strip_roots, trim_run};
 use crate::plugin_paths::file_name;
 
 /// The shape scan as first written: quadratic, the reference.
@@ -28,7 +28,23 @@ fn shape_scan_plain(text: &str) -> String {
     out
 }
 
-/// The roots pass as first written.
+/// `super::prefix_len` as first written: char by char, folding each char (no ASCII fast path),
+/// so the reference never shares the code it checks (#711).
+fn prefix_len_plain(hay: &str, form: &str, fold: bool) -> Option<usize> {
+    if !fold {
+        return hay.starts_with(form).then_some(form.len());
+    }
+    let mut h = hay.char_indices();
+    for f in form.chars() {
+        let (_, c) = h.next()?;
+        if c != f && !c.to_lowercase().eq(f.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(h.next().map_or(hay.len(), |(i, _)| i))
+}
+
+/// The roots pass as first written: every spelling tried at every place (no `by_pair` index).
 fn strip_roots_plain(text: &str, roots: &Roots) -> String {
     let (mut out, mut i, mut prev) = (String::new(), 0, None::<char>);
     while i < text.len() {
@@ -37,7 +53,7 @@ fn strip_roots_plain(text: &str, roots: &Roots) -> String {
             None
         } else {
             roots.forms.iter().find_map(|form| {
-                let n = prefix_len(rest, form, roots.fold)?;
+                let n = prefix_len_plain(rest, form, roots.fold)?;
                 let run = trim_run(&rest[..run_end(rest, n).max(n)], n);
                 matches!(run.as_bytes().get(n), None | Some(b'/' | b'\\')).then_some((n, run.len()))
             })
@@ -101,6 +117,22 @@ const PIECES: &[&str] = &[
     "Users",
     "/opt/m",
     "\\\\srv\\share",
+    // Case variants and non-ASCII roots (#711): the folding compare and `by_pair`'s
+    // any-second-byte branch.
+    "users",
+    "USERS",
+    "X",
+    "jösé",
+    "JÖSÉ",
+    "Jösé",
+    "/Users/Jösé",
+    "/users/JÖSÉ",
+    "/USERS/x",
+    "/Ösa",
+    "/öSA",
+    // KELVIN SIGN: non-ASCII, folding to ASCII `k`.
+    "\u{212A}",
+    "/\u{212A}b",
 ];
 
 /// xorshift64*: enough to spread the pieces, no dependency.
@@ -136,6 +168,10 @@ fn the_linear_roots_pass_reads_as_the_plain_one() {
     let roots = [
         Roots::with_case_folding(["/Users/x", r"\\srv\share", r"C:\Users\Jo Doe"], false),
         Roots::with_case_folding(["/Users/x", r"\\srv\share"], true),
+        // A folded non-ASCII root, one whose second char is non-ASCII, one an ASCII spelling of
+        // which a non-ASCII char folds to (#711).
+        Roots::with_case_folding(["/Users/Jösé", "/ösa", "/kb"], true),
+        Roots::with_case_folding(["/Users/Jösé", "/ösa"], false),
     ];
     for text in texts() {
         for r in &roots {

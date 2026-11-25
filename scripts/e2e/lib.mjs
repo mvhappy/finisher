@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { checkAgentSwitches } from "./cli-guard.mjs";
+import { pnpmSync } from "../run-pnpm.mjs";
 
 export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const WIN = process.platform === "win32";
@@ -50,12 +51,8 @@ export function log(message) {
 
 export function build(cmd, args) {
   log(`$ ${cmd} ${args.join(" ")}`);
-  // `pnpm` is a .cmd shim on Windows, which only a shell can run; the args are fixed words,
-  // passed as one command line (Node deprecates separate args with `shell`).
-  const shell = WIN && cmd === "pnpm";
-  const { status } = shell
-    ? spawnSync(`${cmd} ${args.join(" ")}`, { cwd: ROOT, stdio: "inherit", shell })
-    : spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit" });
+  const options = { cwd: ROOT, stdio: "inherit" };
+  const { status } = cmd === "pnpm" ? pnpmSync(args, options) : spawnSync(cmd, args, options);
   if (status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (exit ${status})`);
 }
 
@@ -363,7 +360,7 @@ export const consoleCall = (server, tag, payload) => consoleRpc(server, tag, pay
 
 /**
  * `finisherd library add <root>` as the console runs it (5D Task 14): `library.add` with the
- * console's typed code. Answers `{ library, job? }`, `job` being the first full scan.
+ * console's typed code. Answers `{ libraryView, jobView? }`, `jobView` being the first full scan.
  */
 export const consoleLibraryAdd = (server, root, options = {}) => consoleCall(server, "library.add", { root, ...options });
 

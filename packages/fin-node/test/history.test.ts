@@ -82,7 +82,7 @@ describe("branches", () => {
   test("create, list, resolve, commit on a branch and set", async () => {
     const e = await project();
     const made = await json(e.branchCreate(req({ txId: "b1", name: "feature", from: "main" })));
-    expect(made.branch).toMatchObject({ id: tag.id("br1"), name: "feature", parent: "main", forkSeq: 2, head: 2 });
+    expect(made.branchInfo).toMatchObject({ id: tag.id("br1"), name: "feature", parent: "main", forkSeq: 2, head: 2 });
     expect(made.record.tx.branch).toBe("main");
     expect(made.record.rev).toBe(3);
     expect(made.dryRun).toBe(false);
@@ -114,7 +114,7 @@ describe("branches", () => {
     const h2 = `blake3:${"b".repeat(64)}`;
     const first = await json(e.branchCreate(req({ txId: "b1", name: "x", from: "main", argsHash: h1 })));
     const again = await json(e.branchCreate(req({ txId: "b1", name: "x", from: "main", argsHash: h1 })));
-    expect(again.branch.id).toBe(first.branch.id);
+    expect(again.branchInfo.id).toBe(first.branchInfo.id);
     expect((await rejection(e.branchCreate(req({ txId: "b1", name: "x", from: "main", argsHash: h2 })))).code).toBe(
       "IDEM_KEY_REUSED",
     );
@@ -142,10 +142,10 @@ describe("branches", () => {
     await e.checkpoint(req({ txId: "c1", branch: "main", name: "v1" }));
     await e.commit(tx("t-3", "main", 3, [insert(10)]));
     const bySeq = await json(e.branchCreate(req({ txId: "b1", name: "old", from: "main", at: { seq: 1 } })));
-    expect(bySeq.branch.forkSeq).toBe(1);
+    expect(bySeq.branchInfo.forkSeq).toBe(1);
     expect(await clips(e, tag.id("br1"))).toBe(0);
     const byCp = await json(e.branchCreate(req({ txId: "b2", name: "cp", from: "main", at: { checkpoint: "v1" } })));
-    expect(byCp.branch.forkSeq).toBe(3);
+    expect(byCp.branchInfo.forkSeq).toBe(3);
   });
 });
 
@@ -220,9 +220,9 @@ describe("history", () => {
     await e.commit(tx("t-b3", tag.id("br1"), 4, [insert(30)]));
 
     const plan = await json(e.reviewPlan(JSON.stringify({ from: "feature", into: "main" })));
-    expect(plan.source).toMatchObject({ branch: tag.id("br1"), seq: 5 });
-    expect(typeof plan.source.hash).toBe("string");
-    expect(plan.target.branch).toBe("main");
+    expect(plan.sourceHead).toMatchObject({ branch: tag.id("br1"), seq: 5 });
+    expect(typeof plan.sourceHead.hash).toBe("string");
+    expect(plan.targetHead.branch).toBe("main");
     expect(plan.entries.map((x: { txId: string; status: string }) => [x.txId, x.status])).toEqual([
       ["t-b1", "willMerge"],
       ["t-b2", "willMerge"],
@@ -269,20 +269,23 @@ describe("history", () => {
     expect(twice.committed).toEqual([]);
     expect(twice.noOp).toBe("ALREADY_REVERTED");
 
-    const nothing = await rejection(e.undo(req({ txId: "u9", branch: "main", author: "someone-else" })));
+    // Every person author shares the owner's stack (#309, arch D44); a non-person author has its
+    // own, here empty (#700).
+    const nothing = await rejection(e.undo(req({ txId: "u9", branch: "main", author: "plugin:someone-else" })));
     expect(nothing.code).toBe("NOTHING_TO_UNDO");
   });
 
   test("an undo whose item lost both neighbours: a user's snaps, an agent's is NEIGHBOURS_GONE", async () => {
-    // c1 [0,5) c2 [5,10) c3 [10,15); alice deletes c2, bob deletes c1 and c3.
+    // c1 [0,5) c2 [5,10) c3 [10,15); alice deletes c2, then a plugin deletes c1 and c3 (on its own
+    // stack: every person author shares the owner's, #309, so alice's undo is her own a1, #700).
     const e = await project();
     await e.commit(tx("t-c2", "main", 2, [insert(5)]));
     await e.commit(tx("t-c3", "main", 3, [insert(10)]));
     const by = (author: string, txId: string, baseRev: number, ops: unknown[]) =>
       e.commit(JSON.stringify({ txId, author, branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops }));
     await by("alice", "a1", 4, [{ op: "clip.delete", clip: tag.id("c2") }]);
-    await by("bob", "b1", 5, [{ op: "clip.delete", clip: tag.id("c1") }]);
-    await by("bob", "b2", 6, [{ op: "clip.delete", clip: tag.id("c3") }]);
+    await by("plugin:bob", "b1", 5, [{ op: "clip.delete", clip: tag.id("c1") }]);
+    await by("plugin:bob", "b2", 6, [{ op: "clip.delete", clip: tag.id("c3") }]);
     const undo = (txId: string, meta?: object) =>
       e.undo(req({ txId, branch: "main", author: "alice" }), meta === undefined ? undefined : JSON.stringify(meta));
     for (const meta of [{ actor: { kind: "agent", session: "s1" } }, { actor: { kind: "unknown" } }, undefined]) {
@@ -399,7 +402,7 @@ describe("generations (NODE-6)", () => {
     expect((await json(e.commit(tx("t-g2", "main", 3, [insert(30)])))).rev).toBe(4);
     // A `BranchCreated`: its record is on the parent.
     const made = await json(e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }), G));
-    expect(made.result.branch.id).toBe(tag.id("br1"));
+    expect(made.result.branchInfo.id).toBe(tag.id("br1"));
     expect(Object.keys(made.generations)).toEqual(["main"]);
     await e.commit(tx("t-b1", tag.id("br1"), 4, [insert(40)]));
     // A `committed` list (a merge's records, on `into`).

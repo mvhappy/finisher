@@ -129,7 +129,11 @@ const decodeSpec = Schema.decodeUnknownExit(HookSpec);
 /** Decodes one hook, refusing unknown keys. */
 export const decodeHookSpec = (raw: unknown) => decodeSpec(raw, { onExcessProperty: "error" });
 
-/** A configured hook as `agent.hooks.list` shows it. */
+/**
+ * A configured hook as `agent.hooks.list` shows it. On the wire (#571: one type per key) its
+ * program and arguments are `argv` (`run` is a run's id), its file `path` (`file` is a file's
+ * record) and its `fin` credential `finCredential`; the hooks file keeps its own names.
+ */
 export const ListedHook = Schema.Struct({
   layer: HookLayer,
   /** The file it came from, or the plugin's id for the `plugin` layer. */
@@ -150,7 +154,7 @@ export const ListedHook = Schema.Struct({
   onTimeout: Schema.optionalKey(Schema.Literals(["allow", "block"])),
   /** A command hook's `match` on old command names (arch D54). */
   ...CommandRenameFields,
-});
+}).pipe(Schema.encodeKeys({ run: "argv", file: "path", fin: "finCredential" }));
 export type ListedHook = typeof ListedHook.Type;
 
 /**

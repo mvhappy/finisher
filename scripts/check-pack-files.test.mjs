@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 
-const pkg = (files) => JSON.stringify({ name: "@finisher/fin-node", version: "0.0.0", private: true, ...(files ? { files } : {}) });
+// The repo's pnpm pin: without one, a pnpm that manages its own version fetches the newest (#764).
+const { packageManager } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const pkg = (files) => JSON.stringify({ name: "@finisher/fin-node", version: "0.0.0", private: true, packageManager, ...(files ? { files } : {}) });
 const tree = (files) => ({
   "packages/fin-node/package.json": pkg(files),
   "packages/fin-node/index.js": "export {};\n",

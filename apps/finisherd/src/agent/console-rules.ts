@@ -13,7 +13,12 @@
 // allows other people wrote (#687 P2, `adopt.ts`), each listed in full before the confirmation,
 // bound to the remembered file as listed (`expectedRememberedHash`, sent only when it was shown);
 // `agent rules rm <id>` of an adopted one declines it on this server, the file left as it is.
-import type { ListedHook, ListedRule, ListedSavedPrompt } from "@finisher/contracts";
+// Both `agent rules ls` and `project trust` print what of `finisher.remembered.json` is skipped
+// (`skippedLines`), a portable entry refused for its segment (#751) with its fix. A root line
+// (`${folder:<id>}`, `${library:<id>}`, #687 P5) says when it applies to nothing here; the trust
+// shows the root lines it adopts in their own block, each with its root's folder on this server,
+// and binds them (`expectedRootsHash`, sent only when the listing gave `rootsHash`).
+import type { WireListedHook as ListedHook, WireListedRule as ListedRule, WireSavedPrompt as ListedSavedPrompt } from "./console-wire.ts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
@@ -24,6 +29,7 @@ import { projectArg } from "./console.ts";
 import { projectScopeWritable } from "./adopt.ts";
 import { promptLine } from "./console-prompts.ts";
 import { CONFLICTED_FIX, REMEMBERED_FILE } from "./remembered-file.ts";
+import { isRootRule, isWorkspaceRule, rootHostForm, rootNote, rootTrustLine, WORKSPACE_TRUST_LINE, workspaceNote } from "./workspace-wording.ts";
 
 const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => valueOf<A>(await c.call(tag, payload));
 
@@ -38,8 +44,8 @@ const adoptionNote = (r: ListedRule) =>
 
 export function ruleLine(r: ListedRule): string {
   const where = r.where === undefined ? "" : `  where ${safe(JSON.stringify(r.where))}`;
-  const scope = r.sessionId !== undefined ? `  session ${r.sessionId}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
-  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
+  const scope = r.session !== undefined ? `  session ${r.session}` : r.projectId !== undefined ? `  project ${r.projectId}` : "";
+  return `${r.id}  ${r.layer}  ${r.effect} ${safe(r.command)}${where}${scope}  (${safe(r.source)})${r.applies ? "" : "  [ignored: project not trusted]"}${workspaceNote(r.command)}${rootNote(r)}${adoptionNote(r)}${HOST_PATH_NOTE[r.hostPath ?? "none"]}${renameNote(r)}`;
 }
 
 /**
@@ -47,21 +53,26 @@ export function ruleLine(r: ListedRule): string {
  * line (never a count alone), and the counts of those it does not (host paths or shell text; declined
  * here). Empty when there is nothing to say.
  */
-export function adoptionBlock(rules: readonly ListedRule[]): { readonly text?: string; readonly adopting: number; readonly ids: readonly string[] } {
+export function adoptionBlock(rules: readonly ListedRule[], rootsHash?: string): { readonly text?: string; readonly adopting: number; readonly ids: readonly string[] } {
   const own = rules.filter((r) => r.source === REMEMBERED_FILE && r.effect === "allow");
-  const adopting = own.filter((r) => r.adoptable === true);
+  // Root lines only from a server that binds them (`rootsHash`, #687 P5).
+  const adopting = own.filter((r) => r.adoptable === true && (rootsHash !== undefined || !isRootRule(r.command)));
   const declined = own.filter((r) => r.declined === true).length;
   const foreign = own.filter((r) => r.remembered !== true && r.adoptable !== true && r.declined !== true && !projectScopeWritable(r.command)).length;
+  const unmapped = own.filter((r) => r.rootState === "unmapped" && r.remembered !== true && r.adoptable !== true && r.declined !== true).length;
   const ids = adopting.map((r) => r.id);
-  if (adopting.length + declined + foreign === 0) return { adopting: 0, ids };
-  const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier.`;
+  if (adopting.length + declined + foreign + unmapped === 0) return { adopting: 0, ids };
+  const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier${unmapped === 0 ? "" : `, ${unmapped} name a folder or library not mapped here (\`media folder map\`, \`library add --id\`)`}.`;
   if (adopting.length === 0) return { text: `Adopted with this trust: none.\n${not}`, adopting: 0, ids };
-  const lines = adopting.map((r) => {
+  const line = (r: ListedRule) => {
     const { adoptable: _, ...shown } = r;
     return `  ${ruleLine(shown)}`;
-  });
-  const head = [`Adopted with this trust: ${adopting.length} allows other people remembered (${REMEMBERED_FILE}).`, "Agents of this project then run exactly these without asking:"];
-  return { text: [...head, ...lines, ...(declined + foreign === 0 ? [] : [not])].join("\n"), adopting: adopting.length, ids };
+  };
+  const roots = adopting.filter((r) => isRootRule(r.command));
+  const rootBlock = roots.length === 0 ? [] : ["Of a linked folder or a library, each the one file there on this server (and on every server that maps the same id):", ...roots.map((r) => `${line(r)}${rootTrustLine(r)}`)];
+  const head = [`Adopted with this trust: ${adopting.length} allows other people remembered (${REMEMBERED_FILE}).`, "Agents of this project then run exactly these without asking:", ...(adopting.some((r) => isWorkspaceRule(r.command)) ? [WORKSPACE_TRUST_LINE] : [])];
+  const lines = adopting.filter((r) => !isRootRule(r.command)).map(line);
+  return { text: [...head, ...lines, ...rootBlock, ...(declined + foreign + unmapped === 0 ? [] : [not])].join("\n"), adopting: adopting.length, ids };
 }
 
 /** What an old command name in a rule or hook means now (arch D54). */
@@ -77,8 +88,8 @@ export function renameNote(r: Pick<ListedRule, "renamed" | "oldNamesOnly">): str
  */
 export function hookLine(h: ListedHook): string {
   const opt = (label: string, v: unknown) => (v === undefined ? "" : `  ${label} ${safe(String(v))}`);
-  const extra = `${opt("file", h.file)}${opt("principals", h.principals)}${h.fin === true ? "  fin" : ""}${opt("timeout", h.timeoutS === undefined ? undefined : `${h.timeoutS}s`)}${opt("onTimeout", h.onTimeout)}`;
-  return `${safe(h.id)}  ${h.event}${opt("match", h.match)}  run ${safe(JSON.stringify(h.run ?? []))}${extra}  (${safe(h.source)})${h.applies ? "" : "  [not trusted]"}${renameNote(h)}`;
+  const extra = `${opt("file", h.path)}${opt("principals", h.principals)}${h.finCredential === true ? "  fin" : ""}${opt("timeout", h.timeoutS === undefined ? undefined : `${h.timeoutS}s`)}${opt("onTimeout", h.onTimeout)}`;
+  return `${safe(h.id)}  ${h.event}${opt("match", h.match)}  run ${safe(JSON.stringify(h.argv ?? []))}${extra}  (${safe(h.source)})${h.applies ? "" : "  [not trusted]"}${renameNote(h)}`;
 }
 
 export async function agentRules(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
@@ -96,7 +107,7 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   const project = one(ctx.args, "project");
   const session = one(ctx.args, "session");
   const payload = { ...(project === undefined ? {} : { projectId: await projectArg(project) }), ...(session === undefined ? {} : { sessionId: session }) };
-  const r = await withConnection(ctx, (c) => call<{ rules: ListedRule[]; projectRules?: string; rememberedSkipped?: Array<{ id?: string; reason: string }> }>(c, "agent.rules.list", payload));
+  const r = await withConnection(ctx, (c) => call<{ rules: ListedRule[]; projectRules?: string; rememberedSkipped?: Skipped[] }>(c, "agent.rules.list", payload));
   if (has(ctx.args, "json")) {
     ctx.output.out(JSON.stringify(r));
     return 0;
@@ -104,12 +115,34 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   if (r.projectRules !== undefined) ctx.output.out(`project rules (finisher.rules.json): ${r.projectRules}`);
   if (r.rules.length === 0) ctx.output.out("No command rules: every command is allowed within the credential's scopes.");
   for (const rule of r.rules) ctx.output.out(ruleLine(rule));
-  // What of finisher.remembered.json is skipped (#678): an entry, or the whole file.
-  // A conflicted file (#687 Q9) says how to fix it.
-  for (const k of r.rememberedSkipped ?? []) {
-    ctx.output.out(`skipped in finisher.remembered.json: ${k.id === undefined ? "the whole file" : safe(k.id)} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`);
-  }
+  for (const line of skippedLines(r.rememberedSkipped)) ctx.output.out(line);
   return 0;
+}
+
+/** An entry of `rememberedSkipped` as the server answers it (contracts `AgentRulesListSuccess`). */
+type Skipped = { id?: string; reason: string; effect?: string; command?: string };
+
+/** A refused portable command with its root replaced by `<absolute path to the project>` (the deny hint, #751 review); `${workspace}` by every session's folder there (#687 P4). */
+const hostForm = (command: string): string => rootHostForm(command.replace("${project}", "<absolute path to the project>").replace("${workspace}", "<absolute path to the project>/workspace/*"));
+
+const REFUSED_WHY = "a path segment holds ':' or is a Windows device name";
+
+/**
+ * What of finisher.remembered.json is skipped (#678), for `agent rules ls` and the `project trust`
+ * prompt: an entry, or the whole file. A conflicted file (#687 Q9) says how to fix it; a portable
+ * entry refused for its segment (#751) says that it applies on no server, and how to fix it.
+ */
+export function skippedLines(skipped: readonly Skipped[] | undefined): string[] {
+  return (skipped ?? []).map((k) => {
+    const head = `skipped in finisher.remembered.json: ${k.id === undefined ? "the whole file" : safe(k.id)}`;
+    if (k.reason === "refusedSegment" && k.id !== undefined && k.command !== undefined) {
+      const rm = `\`finisherd agent rules rm ${safe(k.id)} --project <p>\``;
+      return k.effect === "deny"
+        ? `${head} (refusedSegment): deny ${safe(k.command)} does NOT apply on any server: ${REFUSED_WHY}. Remove the line with ${rm}, then rename the file, or deny its host path on each server (\`finisherd agent rules add deny '${safe(hostForm(k.command))}' --project <p>\`).`
+        : `${head} (refusedSegment): allow ${safe(k.command)} lifts nothing: ${REFUSED_WHY}. Remove the line with ${rm}; answer the card again and remember it for ${isWorkspaceRule(k.command) ? "this session (session)" : "this machine (projectLocal)"}.`;
+    }
+    return `${head} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`;
+  });
 }
 
 const whole = (flag: string, v: string | undefined) => {
@@ -172,7 +205,7 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   return 0;
 }
 
-type Localized = { moved: ListedRule[]; untrusted?: ListedRule[]; foreign: ListedRule[]; relocated?: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string; rememberedHash?: string };
+type Localized = { movedRules: ListedRule[]; untrusted?: ListedRule[]; foreign: ListedRule[]; relocated?: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string; rememberedHash?: string };
 const rules = (n: number) => `${n} rule${n === 1 ? "" : "s"}`;
 
 /** `finisherd agent rules localize <dir|id> [--dry-run] [--json]` (module docs). */
@@ -187,9 +220,9 @@ async function localize(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
     // An older server answers without `untrusted` or `relocated`.
     const relocated = r.relocated ?? [];
     const untrusted = r.untrusted ?? [];
-    if (r.moved.length + relocated.length === 0) ctx.output.out(`Nothing to move${untrusted.length === 0 ? ": no rule of finisher.rules.json was remembered on this server" : ""}.`);
-    if (r.moved.length > 0) ctx.output.out(`${done ? "Moved" : "Would move"} ${rules(r.moved.length)} to project ${projectId}'s local layer:`);
-    for (const m of r.moved) ctx.output.out(`  ${ruleLine(m)}`);
+    if (r.movedRules.length + relocated.length === 0) ctx.output.out(`Nothing to move${untrusted.length === 0 ? ": no rule of finisher.rules.json was remembered on this server" : ""}.`);
+    if (r.movedRules.length > 0) ctx.output.out(`${done ? "Moved" : "Would move"} ${rules(r.movedRules.length)} to project ${projectId}'s local layer:`);
+    for (const m of r.movedRules) ctx.output.out(`  ${ruleLine(m)}`);
     if (relocated.length > 0) ctx.output.out(`${done ? "Moved" : "Would move"} ${rules(relocated.length)} to finisher.remembered.json:`);
     for (const m of relocated) ctx.output.out(`  ${ruleLine(m)}`);
     if (untrusted.length > 0) ctx.output.out(`${rules(untrusted.length)} of this server's stay: the file is not trusted as it is (trust the project first, then run localize):`);
@@ -208,10 +241,10 @@ async function localize(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   const r = await withConnection(ctx, async (c) => {
     const plan = await call<Localized>(c, "agent.rules.localize", { projectId, dryRun: true });
     const relocated = plan.relocated ?? [];
-    if (plan.moved.length + relocated.length === 0) return plan;
-    for (const m of [...plan.moved, ...relocated]) ctx.prompt.show(ruleLine(m));
+    if (plan.movedRules.length + relocated.length === 0) return plan;
+    for (const m of [...plan.movedRules, ...relocated]) ctx.prompt.show(ruleLine(m));
     const where = [
-      ...(plan.moved.length === 0 ? [] : [`${rules(plan.moved.length)} naming host paths into its local layer on this server`]),
+      ...(plan.movedRules.length === 0 ? [] : [`${rules(plan.movedRules.length)} naming host paths into its local layer on this server`]),
       ...(relocated.length === 0 ? [] : [`${rules(relocated.length)} into finisher.remembered.json, which applies with any trust of the project`]),
     ].join(" and ");
     return confirmed<Localized>(
@@ -234,7 +267,7 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
   const projectId = await projectArg(target);
   requireTty(ctx.prompt, "project trust");
   const r = await withConnection(ctx, async (c) => {
-    const { rules, rulesHash, rememberedHash } = await call<{ rules: ListedRule[]; rulesHash?: string; rememberedHash?: string }>(c, "agent.rules.list", { projectId });
+    const { rules, rulesHash, rememberedHash, rememberedSkipped, rootsHash } = await call<{ rules: ListedRule[]; rulesHash?: string; rememberedHash?: string; rememberedSkipped?: Skipped[]; rootsHash?: string }>(c, "agent.rules.list", { projectId });
     if (rulesHash === undefined) {
       throw consoleError("INVALID_REQUEST", `project ${projectId}'s finisher.rules.json cannot be read`, { projectId, reason: "unreadable" }, "fix or remove it, then trust the project again");
     }
@@ -242,8 +275,10 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     const file = rules.filter((x) => x.layer === "project" && x.adoptable !== true);
     for (const rule of file) ctx.prompt.show(ruleLine(rule));
     // Shown only with the remembered file's hash (an older server gives none): the trust binds what was shown.
-    const adoption = rememberedHash === undefined ? { adopting: 0, ids: [] } : adoptionBlock(rules);
+    const adoption = rememberedHash === undefined ? { adopting: 0, ids: [] } : adoptionBlock(rules, rootsHash);
     if (adoption.text !== undefined) ctx.prompt.show(adoption.text);
+    // What of the remembered file the trust does not take (#751: a refused line, said loudly).
+    for (const line of skippedLines(rememberedSkipped)) ctx.prompt.show(line);
     // The project's saved prompts (prompts/*.json) are trusted as shown too, when every file loads.
     const saved = await call<{ prompts: ListedSavedPrompt[]; ignored?: ListedSavedPrompt[]; invalid?: unknown[]; promptsHash?: string }>(c, "agent.savedPrompt.list", { projectId });
     const own = [...saved.prompts.filter((p) => p.source === "project"), ...(saved.ignored ?? [])];
@@ -266,7 +301,7 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     const people = ownHooks.some((h) => h.principals === "all" || h.event === "PreMerge" || h.event === "PostMerge") ? ", and some on people's calls too (PreMerge, PostMerge or principals all)" : "";
     const alsoHooks = hooksHash === undefined || ownHooks.length === 0 ? "" : ` and its ${ownHooks.length} hooks (${HOOKS_FILE} and the files it names, above: each runs its program on its event in agent sessions${people})`;
     const adopts = adoption.adopting === 0 ? "" : `, and this adopts the ${adoption.adopting} remembered allows above; remove one later with \`finisherd agent rules rm <id>\``;
-    return confirmed<{ rulesHash: string; rules: number; promptsHash?: string; hooksHash?: string; adopted?: number }>(
+    return confirmed<{ rulesHash: string; rulesTotal: number; promptsHash?: string; hooksHash?: string; adoptedTotal?: number }>(
       c,
       ctx.prompt,
       `This trusts project ${projectId}'s finisher.rules.json as it is now (${file.length} rules above)${alsoPrompts}${alsoHooks}: they apply until a file changes${adopts}.`,
@@ -279,12 +314,12 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
         ...(promptsHash === undefined ? {} : { expectedPromptsHash: promptsHash }),
         ...(hooksHash === undefined ? {} : { expectedHooksHash: hooksHash }),
         // The lines it showed as adopted: the trust adopts no other (#687 P2 re-check).
-        ...(rememberedHash === undefined ? {} : { expectedRememberedHash: rememberedHash, expectedAdopt: adoption.ids }),
+        ...(rememberedHash === undefined ? {} : { expectedRememberedHash: rememberedHash, expectedAdopt: adoption.ids, ...(rootsHash === undefined ? {} : { expectedRootsHash: rootsHash }) }),
       },
     );
   });
   const extra = (label: string, hash: string | undefined) => (hash === undefined || hash === "none" ? "" : `, ${label} ${hash}`);
-  const adopted = r.adopted === undefined ? "" : `, adopted ${r.adopted}`;
-  ctx.output.out(`Trusted project ${projectId}: ${r.rules} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}${adopted}.`);
+  const adopted = r.adoptedTotal === undefined ? "" : `, adopted ${r.adoptedTotal}`;
+  ctx.output.out(`Trusted project ${projectId}: ${r.rulesTotal} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}${adopted}.`);
   return 0;
 }

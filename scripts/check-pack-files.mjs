@@ -2,8 +2,8 @@
 // (package.json), so its tests, build scripts and the test-hooks binaries under test/native
 // (24 MB each) stay out; this runs `pnpm pack --dry-run` and fails (PACK_CONTENTS) when the
 // tarball holds any of them, or lacks the entry points.
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { pnpmSync } from "./run-pnpm.mjs";
 import { report, rootArg } from "./walk.mjs";
 
 const PACKAGE = "packages/fin-node";
@@ -11,8 +11,7 @@ const MUST_HAVE = ["index.js", "index.d.ts", "package.json"];
 const MUST_NOT = [/^test\//, /^scripts\//, /\.test\.[cm]?[jt]s$/, /^tsconfig[^/]*\.json$/];
 
 const dir = join(rootArg(), PACKAGE);
-// `pnpm` is a .cmd shim on Windows, which only a shell can run.
-const run = spawnSync("pnpm", ["pack", "--dry-run", "--json"], { cwd: dir, encoding: "utf8", shell: process.platform === "win32" });
+const run = pnpmSync(["pack", "--dry-run", "--json"], { cwd: dir, encoding: "utf8" });
 const violations = [];
 let files = [];
 try {

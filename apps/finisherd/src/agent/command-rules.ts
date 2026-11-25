@@ -1,0 +1,207 @@
+// The stage-5 command-rules policy (sub-project 7B Decisions 3–7; spec §7.2), appended in
+// `handlers.ts`: it reads a call's layers (`rules.ts` `RuleSource`), resolves what `where` needs
+// of it, decides it (`RuleSet`) and answers `deny`, the chain's `ask` (or a one-time grant's
+// `allow`, `approvals.ts`) or no opinion. `rules.ts`'s module docs give the rules themselves.
+//
+// **The decision record of a lifted call** (#747, #758): a remembered allow that lifts an ask
+// records it once (`LiftPort`, `lift-record.ts`), for the call the agent made. Not for a dry run
+// (it keeps nothing, and its ask opens no card either). Not for the commit the plugin host makes
+// for a command run (`input.host`) when the lift is of that plugin command: the run itself was
+// lifted by the same remembered allow and recorded with its spelling, so a second node would
+// only repeat it without one. A host commit lifted on another of its names (an op's command,
+// `rpc:tx.commit`: names the run is never decided on) is a decision of its own and is recorded,
+// also when the plugin command was lifted too (`decide` names only the first lifted name, the
+// plugin's, so the commit is decided again without it, for the record alone).
+import { stat } from "node:fs/promises";
+import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
+import { Effect } from "effect";
+import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
+import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
+import { finError } from "../errors.ts";
+import { projectRoots } from "../media/roots.ts";
+import { type GrantPort, isDryRun, type LiftPort } from "./approvals.ts";
+import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
+import { BUILTIN_GC_RULE, gcDeletes, managedLift } from "./rules-gc.ts";
+import { type Decided, decides, holds, type Layer, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "./rules.ts";
+
+/** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
+export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string, sibling = false): FinError {
+  return finError(
+    "RULE_DENIED",
+    `${command} is denied by rule ${rule.id} (${layer} layer)${matchedAs === undefined ? "" : sibling ? ` through ${matchedAs}, another command its plugin's versions tied to it` : ` through its old name ${matchedAs}`}`,
+    { command, rule: rule.id, layer, source: rule.source, ...(matchedAs === undefined ? {} : { matchedAs }) },
+    "A person decides the rules: `finisherd agent rules ls` lists them. Do not retry this command.",
+  );
+}
+
+export interface CommandRulesOptions {
+  /** A render's output minutes (`where.minutesOver`, `renderMinutes`); none: not known, so it does not hold. */
+  readonly minutes?: (input: PolicyInput) => Effect.Effect<number | undefined>;
+  /** File sizes for `where.bytesOver` (tests); default: the size on disk. */
+  readonly sizeOf?: (path: string) => Promise<number | undefined>;
+  /** One-time grants (7B Task 5): an `ask` a person allowed for exactly this call goes ahead once. */
+  readonly grants?: GrantPort;
+  readonly lifts?: LiftPort; // the decision record of a call a remembered allow let through (#747)
+  /** How calls are named (tests: a registry with aliases); default the exported registry's. */
+  readonly naming?: CommandNaming;
+}
+
+const field = (payload: unknown, key: string): unknown => (payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined);
+
+const diskSize = (path: string): Promise<number | undefined> => stat(path).then((s) => (s.isFile() ? s.size : undefined), () => undefined);
+
+/**
+ * The files a call adds (every `asset.add` op of a transaction), each op's `location` resolved
+ * under the project's folder (a closed project's from the index, never opening it: #342) and the
+ * server's roots (arch D40, `ChainProjects.assetRoots`); `undefined` when one cannot be named
+ * (fail closed: an unmapped root too).
+ */
+function addedPaths(input: PolicyInput): Effect.Effect<string[] | undefined> {
+  return Effect.gen(function* () {
+    if (input.tag !== "tx.commit") return [];
+    const ops = field(field(input.payload, "tx"), "ops");
+    if (!Array.isArray(ops)) return [];
+    const added = ops.filter((o) => field(o, "op") === "asset.add");
+    if (added.length === 0) return [];
+    const files = opFiles(added);
+    if (files.length !== added.length) return undefined;
+    const projectId = field(input.payload, "projectId");
+    const dir = typeof projectId === "string" ? (input.projects.dirOf(projectId) ?? (yield* indexedProjectDir(input.projects, projectId))) : undefined;
+    const roots = dir === undefined ? undefined : projectRoots(dir, input.projects.assetRoots?.());
+    const out: string[] = [];
+    for (const f of files) {
+      const path = opFilePath(f, roots);
+      if (path === undefined) return undefined;
+      out.push(path);
+    }
+    return out;
+  });
+}
+
+/**
+ * What `where` needs of this call, resolved only for the conditions a rule that can decide one of
+ * its `names` sets (#342: no other rule's `where` is read, so a call none of them decides opens no
+ * engine). Branch references resolve only once the call names a branch, or omits one its RPC
+ * defaults (`RpcRule.branchDefault`, #501): with none, no `where.branch` holds whatever they are.
+ * Besides `from`, `branch` and the rule's `writes`/`targets`, the branches are its `branchFields`
+ * (#533) and, for `jobs.submit`, the submitted kind's in `params` (`RuleFacts.kindBranchFields`, #534).
+ */
+function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<Resolved> {
+  return Effect.gen(function* () {
+    const wheres = rules.flatMap((r) => (r.where === undefined || !names.some((n) => decides(r, n)) ? [] : [r.where]));
+    const refNames = [...new Set(wheres.flatMap((w) => (w.branch === undefined ? [] : [w.branch])))];
+    const refs = new Map<string, string>();
+    const branches: string[] = [];
+    if (refNames.length > 0 && projectId !== undefined) {
+      const quiet = <A>(e: Effect.Effect<A, FinError>) => Effect.orElseSucceed(Effect.map(e, (v): A | undefined => v), () => undefined);
+      branches.push(...((yield* quiet(resolveWrites(input.rule, input.payload, input.projects))) ?? []));
+      for (const key of ["from", "branch"]) {
+        const v = field(input.payload, key);
+        if (typeof v !== "string") continue;
+        const id = yield* quiet(input.projects.resolveBranch(projectId, v));
+        if (id !== undefined) branches.push(id);
+      }
+      // The branch the handler reads when the call omits it (#501): only for a call that names
+      // its project, as the handler does (`media.url {key, file}` reads no branch).
+      const payloadProject = field(input.payload, "projectId");
+      if (input.rule.branchDefault !== undefined && typeof payloadProject === "string" && typeof field(input.payload, "branch") !== "string") {
+        const id = yield* quiet(input.projects.resolveBranch(payloadProject, input.rule.branchDefault));
+        if (id !== undefined) branches.push(id);
+      }
+      // The rule's `branchFields` (#533) and a submitted kind's, in its `params` (#534): a field
+      // the call omits (or gives as a non-string, as #501's check does) is its default, again
+      // only for a call that names its project.
+      const kindFields = input.tag === "jobs.submit" ? (input.facts?.kindBranchFields ?? []) : [];
+      const reads = [
+        ...(input.rule.branchFields ?? []).map((f) => ({ ...f, value: field(input.payload, f.field), project: payloadProject })),
+        ...kindFields.map((f) => ({ ...f, value: field(field(input.payload, "params"), f.field), project: field(input.payload, "project") })),
+      ];
+      for (const r of reads) {
+        const named = typeof r.value === "string";
+        if (!named && (r.default === undefined || typeof r.project !== "string")) continue;
+        const id = yield* quiet(named ? input.projects.resolveBranch(projectId, r.value as string) : input.projects.resolveBranch(r.project as string, r.default!));
+        if (id !== undefined) branches.push(id);
+      }
+      for (const ref of branches.length === 0 ? [] : refNames) {
+        const id = yield* quiet(input.projects.resolveBranch(projectId, ref));
+        if (id !== undefined) refs.set(ref, id);
+      }
+    }
+    let bytes: number | undefined = 0;
+    if (wheres.some((w) => w.bytesOver !== undefined)) {
+      const paths = yield* addedPaths(input);
+      const sizes = paths === undefined ? undefined : yield* Effect.promise(() => Promise.all(paths.map((p) => (o.sizeOf ?? diskSize)(p))));
+      bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
+    }
+    const minutes = wheres.some((w) => w.minutesOver !== undefined) && o.minutes !== undefined ? yield* o.minutes(input) : undefined;
+    return { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }) };
+  });
+}
+
+/** What the policy reads of the agent store (`AgentStore` is one). */
+export interface RuleSessions {
+  get(sessionId: string): Session | undefined;
+}
+
+/**
+ * The stage-5 `PolicyRule` (appended in `handlers.ts`): agent principals only; `deny` is
+ * `RULE_DENIED`, `ask` the chain's ask (durable for a running session, `ChainDeps.agentAsk`),
+ * `allow` no opinion (the other policies' guards stand).
+ */
+export function commandRules(rules: RuleSource, sessions: RuleSessions, options: CommandRulesOptions = {}): PolicyRule {
+  return (input) =>
+    Effect.gen(function* () {
+      // A gc deletion asks every non-person (`rules-gc.ts`); the layers are an agent's alone.
+      const [agent, gc] = [isAgentSession(input.principal), !isPerson(input.principal) && gcDeletes(input.tag, input.payload)];
+      if (!agent && !gc) return undefined;
+      const session = agent ? sessions.get(input.principal.id) : undefined;
+      // Every project the call names (stage 3's), and any `projectId` besides: more projects can only add rules.
+      const payloadProject = field(input.payload, "projectId");
+      const projectIds = [...new Set([...(input.projectIds ?? []), ...(typeof payloadProject === "string" ? [payloadProject] : [])])];
+      const projectId = session?.projectId ?? (typeof payloadProject === "string" ? payloadProject : projectIds[0]);
+      const { rules: all, lifts } = yield* Effect.try({ try: () => rules.layers({ ...(session === undefined ? {} : { session }), projectIds }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
+      const builtin = gc && !managedLift(all, (w) => holds(w, session, NOTHING_RESOLVED));
+      if ((all.length === 0 || !agent) && !builtin) return undefined;
+      const naming = options.naming ?? NAMING;
+      const set = new RuleSet(agent ? all : [], lifts, naming);
+      // A plugin host's commit is named by its plugin command too (`via` from the host's channel only).
+      const candidates = naming.candidatesOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
+      const names = candidates.map((c) => c.spelling);
+      const resolved = yield* resolveFor(set.rules, names, input, projectId, options);
+      const decided = set.decide(candidates, session, resolved);
+      const outcome: Decided = builtin && decided.effect !== "deny" ? { effect: "ask", rule: BUILTIN_GC_RULE, layer: "managed", command: "workspace.gc" } : decided;
+      if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs, outcome.sibling === true) } satisfies Outcome;
+      // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
+      // The plugin host's dry-run commit says so beside the payload, never in it.
+      const dryRun = isDryRun(input.tag, input.payload) || input.host?.dryRun === true;
+      if (outcome.effect === "ask" && dryRun) return undefined;
+      if (outcome.effect === "ask") {
+        const command = outcome.command ?? names[0]!;
+        const old = outcome.matchedAs === undefined ? "" : outcome.sibling === true ? ` (it names ${outcome.matchedAs}, another command its plugin's versions tied to ${command})` : ` (it names ${command} by its old name ${outcome.matchedAs})`;
+        const stale = outcome.retiredRemembered === undefined ? "" : `; a remembered allow names ${outcome.retiredRemembered}, a retired name of ${command}, and lifts nothing`;
+        const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}`, command, rule: outcome.rule.id, layer: outcome.layer };
+        const undo = options.grants === undefined ? undefined : yield* options.grants(input, ask);
+        if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo } satisfies Outcome;
+        return { ask } satisfies Outcome;
+      }
+      // The decision record of a lift (module docs): once per call the agent made, never for a dry run.
+      if (outcome.effect === "allow" && outcome.lifted !== undefined && options.lifts !== undefined && !dryRun) {
+        const run = runOf(input, candidates);
+        // The run's own plugin command lifted: the first other lifted name of the commit, if any.
+        const lift = run === undefined || outcome.liftedFor !== run ? outcome : set.decide(candidates.filter((c) => (c.command ?? c.spelling) !== run), session, resolved);
+        if (lift.effect === "allow" && lift.lifted !== undefined) yield* options.lifts(input, { command: lift.liftedFor ?? names[0]!, rule: lift.lifted.id, layer: lift.lifted.layer });
+      }
+      return undefined;
+    });
+}
+
+/**
+ * The plugin command a commit the plugin host made for a command run is named by (its group's
+ * command, as `decide` names it), else undefined: the run was decided on it and recorded already
+ * (module docs). A host commit's plugin spellings come first among its candidates
+ * (`command-of.ts`), and only from the host's `via`.
+ */
+function runOf(input: PolicyInput, candidates: readonly CommandCandidate[]): string | undefined {
+  const plugin = input.host === undefined ? undefined : candidates[0];
+  return plugin !== undefined && plugin.spelling.startsWith("plugin:") ? (plugin.command ?? plugin.spelling) : undefined;
+}

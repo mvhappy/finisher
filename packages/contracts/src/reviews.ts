@@ -1,7 +1,8 @@
 // Review items (5E plan Decisions 8–10, spec §8.1): TS-owned Effect Schemas, since the items
 // live in `control.db` and no Rust type models them. The change list of a `branchReview` is the
 // generated `ReviewPlan` (fin-core), derived at the item's snapshot and never stored.
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
+import { anyObject } from "./agent-nodes.ts";
 
 /** Open `branchReview`/`mergeConflict`/`pluginSuggestion` items one project may hold (Decision 10; `REVIEW_LIMIT`). */
 export const REVIEW_LIMIT = 256;
@@ -66,8 +67,45 @@ export const SnapshotSchema = Schema.Struct({
 });
 export type Snapshot = typeof SnapshotSchema.Type;
 
-/** Who asked: the principal (`kind:id`) and the actor the call carried (`actorFor`). */
-export const RequestedBySchema = Schema.Struct({ principal: Schema.String, actor: Schema.optional(Schema.Unknown) });
+/**
+ * The actor a call carried (finisherd's `actorFor`, spec §3.4): fin-core's `Actor` kinds, its
+ * ids as the call gave them (a `local` caller's headers are not checked as ids).
+ */
+export const CallActorSchema = Schema.Struct({ kind: Schema.String, session: Schema.optionalKey(Schema.String), call: Schema.optionalKey(Schema.String) });
+export type CallActor = typeof CallActorSchema.Type;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A review item's `subject` as `control.db` stores it: a `mergeConflict`'s conflicts or a `pluginSuggestion`'s plugin. */
+export type StoredReviewSubject = { readonly conflicts: ReadonlyArray<unknown> } | { readonly pluginId: string };
+
+const ReviewSubjectWire = Schema.Union([
+  /** A `mergeConflict`'s conflicts (fin-core's `Conflict`s the merge reported, at most 200). */
+  Schema.Struct({ kind: Schema.Literal("conflicts"), conflicts: Schema.Array(anyObject) }),
+  /** A `pluginSuggestion`'s plugin. */
+  Schema.Struct({ kind: Schema.Literal("plugin"), pluginId: Schema.String }),
+]);
+type ReviewSubjectWire = typeof ReviewSubjectWire.Type;
+
+const subjectToWire = (s: StoredReviewSubject): ReviewSubjectWire => ("pluginId" in s ? { kind: "plugin", pluginId: s.pluginId } : { kind: "conflicts", conflicts: s.conflicts });
+const subjectFromWire = (w: ReviewSubjectWire): StoredReviewSubject => (w.kind === "plugin" ? { pluginId: w.pluginId } : { conflicts: w.conflicts }); // kind-check: the review subject's wire tag, not a principal kind
+
+/**
+ * A review item's `subject`: stored as it was written (`{conflicts}` or `{pluginId}`; stored
+ * shapes never change), a union tagged by `kind` (`conflicts` | `plugin`) on the wire (#571).
+ */
+export const ReviewSubjectSchema = ReviewSubjectWire.pipe(
+  Schema.decodeTo(
+    Schema.declare((u: unknown): u is StoredReviewSubject => isObj(u) && (Array.isArray(u.conflicts) || typeof u.pluginId === "string")),
+    SchemaTransformation.transform({ decode: subjectFromWire, encode: subjectToWire }),
+  ),
+);
+
+/**
+ * Who asked: the principal (`kind:id`; `principalId` on the wire, #571: `principal` is a
+ * principal's object) and the actor the call carried (`actorFor`).
+ */
+export const RequestedBySchema = Schema.Struct({ principal: Schema.String, actor: Schema.optional(CallActorSchema) }).pipe(Schema.encodeKeys({ principal: "principalId" }));
 export type RequestedBy = typeof RequestedBySchema.Type;
 
 /** One review item. `source`/`target` are branch ids; `subject` is a conflict list or `{pluginId}`. */
@@ -89,7 +127,7 @@ export const ReviewItemSchema = Schema.Struct({
   mergeId: Schema.optional(Schema.String),
   /** Made by the server after a move or a reset, not requested (Decision 22). */
   rederived: Schema.Boolean,
-  subject: Schema.optional(Schema.Unknown),
+  subject: Schema.optional(ReviewSubjectSchema),
   /**
    * A `branchReview` that is one writer's review of a branch several sessions write (arch D42,
    * #307): the record author `agent:<role>:<sessionId>` whose records it covers. Absent: the
@@ -105,21 +143,22 @@ export const DecisionSchema = Schema.Struct({
   decision: Schema.Literals(["accept", "reject"]),
   decidedBy: Schema.String,
   reason: Schema.optional(Schema.String),
-  at: Schema.Number,
+  decidedAt: Schema.Number,
 });
 export type Decision = typeof DecisionSchema.Type;
 
+/** A comment; its principal (`kind:id`) is `principalId` on the wire (#571). */
 export const CommentSchema = Schema.Struct({
   id: Schema.String,
   itemId: Schema.String,
   principal: Schema.String,
-  actor: Schema.optional(Schema.Unknown),
+  actor: Schema.optional(CallActorSchema),
   body: Schema.String,
   /** A rational time on the timeline, as the ops write it. */
   at: Schema.optional(Schema.String),
   txId: Schema.optional(Schema.String),
   createdAt: Schema.Number,
-});
+}).pipe(Schema.encodeKeys({ principal: "principalId" }));
 export type Comment = typeof CommentSchema.Type;
 
 /** What `review_events` records. */
@@ -165,9 +204,10 @@ export type BranchPolicy = typeof BranchPolicySchema.Type;
 export const DEFAULT_BRANCH_POLICY: BranchPolicy = { protected: ["main"], requireReview: false, autoMerge: { enabled: false } };
 
 /** What `review.watch` carries: the project's items first, then each change. Never a re-plan. */
+/** On the wire the reviews are `reviews` and `review` (#571: `items` and `item` name model items). */
 export const ReviewWatchEventSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("snapshot"), items: Schema.Array(ReviewItemSchema) }),
-  Schema.Struct({ type: Schema.Literal("item"), item: ReviewItemSchema }),
+  Schema.Struct({ type: Schema.Literal("snapshot"), items: Schema.Array(ReviewItemSchema) }).pipe(Schema.encodeKeys({ items: "reviews" })),
+  Schema.Struct({ type: Schema.Literal("item"), item: ReviewItemSchema }).pipe(Schema.encodeKeys({ item: "review" })),
 ]);
 export type ReviewWatchEvent = typeof ReviewWatchEventSchema.Type;
 /** Events a `review.watch` holds for a reader that falls behind; past it the stream ends `WATCH_LAGGING`. */

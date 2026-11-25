@@ -45,7 +45,8 @@ export const SeenNoticeSchema = Schema.Struct({
  * where the scan stopped (`from + 1024`, with fewer notices listed, none possibly). `through <
  * upTo` always means "read again from `through`". `more` counts the other authors' records past
  * the list in the part read, not in the rest of the window (0 does not mean the window is done).
- * `generation`: the branch's, read together. `receipt`: opaque, for `branch.seen.ack`.
+ * `generation`: the branch's, read together. `receipt`: opaque, for `branch.seen.ack`. On the
+ * wire `from` is `fromRev` and `more` `moreTotal` (#571: one type per key).
  */
 export const BranchSeenSuccess = Schema.Struct({
   kept: Schema.Boolean,
@@ -55,7 +56,7 @@ export const BranchSeenSuccess = Schema.Struct({
   others: Schema.Array(SeenNoticeSchema).check(Schema.isMaxLength(SEEN_NOTICES_MAX)),
   more: Rev,
   receipt: Schema.String,
-});
+}).pipe(Schema.encodeKeys({ from: "fromRev", more: "moreTotal" }));
 
 /**
  * Sent once `branch.seen`'s answer is written out. `projectId` and `branch` are the read's (the

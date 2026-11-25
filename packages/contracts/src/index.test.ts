@@ -46,7 +46,8 @@ test("branch_seen_payloads (arch D41, #303): a receipt, never a bare rev, moves 
   expect(exit("branch.seen.ack", "payloadSchema", { projectId: "p", branch: "main", receipt: "" })).toBe("Failure");
   expect(Object.keys((FinRpcs.requests.get("branch.seen.ack")!.payloadSchema as unknown as { fields: object }).fields).sort()).toEqual(["branch", "projectId", "receipt"]);
   const notice = { rev: 3, author: "agent:editor:s1", txId: "t3", ids: Array.from({ length: SEEN_IDS_MAX }, (_, i) => `c${i}`), idsTotal: 40 };
-  const answer = { kept: true, from: 2, through: 3, generation, others: [notice], more: 0, receipt: "r" };
+  // On the wire `from` is `fromRev` and `more` `moreTotal` (#571).
+  const answer = { kept: true, fromRev: 2, through: 3, generation, others: [notice], moreTotal: 0, receipt: "r" };
   expect(exit("branch.seen", "successSchema", answer)).toBe("Success");
   expect(exit("branch.seen", "successSchema", { ...answer, others: [{ ...notice, ids: [...notice.ids, "x"] }] })).toBe("Failure");
   expect(exit("branch.seen", "successSchema", { ...answer, others: Array(SEEN_NOTICES_MAX + 1).fill(notice) })).toBe("Failure");
@@ -105,11 +106,12 @@ type PlainSchema = Schema.Codec<unknown, unknown, never, never>;
 test("tx.get encodes a committed tx, a set-aside record and null", async () => {
   const success = FinRpcs.requests.get("tx.get")!.successSchema;
   const encode = (v: unknown) => Effect.runPromise(Schema.encodeUnknownEffect(success as PlainSchema)(v));
+  // Tagged on the wire (#571): `committed`, `setAside` or `unseen`.
   const setAside = { setAside: { txId: "t", branch: "main", reason: "SUPERSEDED", origin: "local" } };
-  expect(await encode(setAside)).toEqual(setAside);
+  expect(await encode(setAside)).toEqual({ kind: "setAside", ...setAside });
   const committed = { rev: 1, tx: { txId: "t" }, bindings: {}, diff: {} };
-  expect(await encode(committed)).toEqual(committed);
-  expect(await encode(null)).toBeNull();
+  expect(await encode(committed)).toEqual({ kind: "committed", record: committed });
+  expect(await encode(null)).toEqual({ kind: "unseen" });
 });
 
 test("project.events items keep every field of each event kind", async () => {
@@ -117,7 +119,9 @@ test("project.events items keep every field of each event kind", async () => {
   const item = RpcSchema.isStreamSchema(success) ? success.success : success;
   const encode = (v: unknown) => Effect.runPromise(Schema.encodeUnknownEffect(item as PlainSchema)(v));
   const rewound = { type: "rewound", branch: "main", fromRev: 3, quarantined: 2, own: false, generation: 1, incarnation: "i" };
-  expect(await encode(rewound)).toEqual(rewound);
+  // A rewind's count is `rewinds` on the wire (#571).
+  const { generation: rewinds, ...rest } = rewound;
+  expect(await encode(rewound)).toEqual({ ...rest, rewinds });
   const status = {
     projectId: "p",
     storage: "sync:dropbox",
@@ -125,7 +129,7 @@ test("project.events items keep every field of each event kind", async () => {
     lease: { state: "heldElsewhere", holder: "h", epoch: 2, ageServerMs: null },
     leaseCheck: null,
     readOnly: { reason: "LEASE_HELD", fix: "wait" },
-    branches: [{ branch: "main", name: "main", parent: null, forkSeq: 0, state: "active", head: 3, exportedThrough: 3, generation: 0 }],
+    branches: [{ branch: "main", name: "main", parent: null, forkSeq: 0, state: "active", head: 3, exportedThrough: 3, rewinds: 0 }],
     lastExportMs: null,
     exportError: null,
     importError: { code: "IO_ERROR", message: "m", details: { path: "x" } },
@@ -139,7 +143,8 @@ test("project.events items keep every field of each event kind", async () => {
     compaction: { pending: [], lastRunMs: null, lastError: null },
     fonts: { missing: [{ key: "k", sha256: "s", reason: "offline" }], fetching: [], failed: [] },
   };
-  expect(await encode({ type: "status", status })).toEqual({ type: "status", status });
+  // `projectStatus` on the wire (#571).
+  expect(await encode({ type: "status", status })).toEqual({ type: "status", projectStatus: status });
   // A status that is not one is refused, not passed on.
   await expect(encode({ type: "status", status: { lease: { state: "held" } } })).rejects.toThrow();
   expect(await encode({ type: "rebuilt", incarnation: "i2" })).toEqual({ type: "rebuilt", incarnation: "i2" });

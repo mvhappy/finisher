@@ -126,6 +126,23 @@
       ],
       "type": "object"
     },
+    "JobEnded": {
+      "additionalProperties": false,
+      "description": "`JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended\n(or `running` past its last cancellable phase, the hooks).",
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job",
+        "state"
+      ],
+      "type": "object"
+    },
     "LibraryIdTaken": {
       "additionalProperties": false,
       "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
@@ -145,11 +162,11 @@
       "description": "One change the window refuses.",
       "properties": {
         "command": {
-          "description": "The command of the version that names it (for `noAlias`, the new command).",
+          "description": "The command of the version that names it (for `noAlias`, the new command; for\n`removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the\ndeclared name).",
           "type": "string"
         },
         "name": {
-          "description": "The spelling (for `noAlias`, the removed command's name).",
+          "description": "The spelling (for `noAlias` and `removedEarly`, the removed command's name; for\n`notRemoved`, the declared name).",
           "type": "string"
         },
         "reason": {
@@ -164,12 +181,14 @@
       "type": "object"
     },
     "NameChangeReason": {
-      "description": "`dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live\nalias turned retired without a higher major version (0.x: minor); `revived`: a retired\nalias runs again; `noAlias`: a command went with all its names while a new one came.",
+      "description": "`dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live\nalias turned retired without a higher major version (0.x: minor); `revived`: a retired\nalias runs again; `noAlias`: a command went with all its names while a new one came, and\nits removal was not declared; `removedEarly`: a command went with all its names without a\nhigher major version (0.x: minor; #747); `notRemoved`: a command declared removed\n(`--removes`) did not go.",
       "enum": [
         "dropped",
         "retiredEarly",
         "revived",
-        "noAlias"
+        "noAlias",
+        "removedEarly",
+        "notRemoved"
       ],
       "type": "string"
     },
@@ -348,6 +367,28 @@
       "required": [
         "have",
         "got"
+      ],
+      "type": "object"
+    },
+    "RollbackIncomplete": {
+      "additionalProperties": false,
+      "description": "`ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but\nwhat follows them failed after a retry; a warning in the rollback's answer.",
+      "properties": {
+        "failed": {
+          "description": "Each write that failed, with its error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "The session rolled back.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "failed"
       ],
       "type": "object"
     },
@@ -1609,6 +1650,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "JOB_ENDED",
+      "details": {
+        "$ref": "#/$defs/JobEnded"
       },
       "feature": "jobs"
     },
@@ -2890,6 +2939,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROLLBACK_INCOMPLETE",
+      "details": {
+        "$ref": "#/$defs/RollbackIncomplete"
       },
       "feature": "agent"
     },

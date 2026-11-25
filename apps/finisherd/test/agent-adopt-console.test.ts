@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import "../src/agent/store.ts";
+import { ruleRef } from "../src/agent/audit-rule.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { encodeRemembered } from "../src/agent/rules-file.ts";
 import { RULES_FILE } from "../src/agent/trust.ts";
@@ -92,6 +93,36 @@ describe("project trust adopts what it lists", () => {
     const ls = (await run(["agent", "rules", "ls", "--project", projectId])).out;
     expect(ls).toContain("a2  project  allow checkpoint  (finisher.remembered.json)  [adopted: lifts a matching ask]");
     expect(ls).toContain("x1  project  allow history.undo  (finisher.remembered.json)  [declined on this server]");
+    // Audited with their details though the ids are hand-written (#744): named by reference, never by text.
+    const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
+    expect(entries.map((e) => e.details)).toContainEqual({ rpc: "agent.project.trust", ruleRef: ruleRef("a2"), layer: "project", value: "allow", projectId, from: "adopt" });
+    expect(entries.map((e) => e.details)).toContainEqual({ rpc: "agent.rules.remove", ruleRef: ruleRef("x1"), layer: "project", projectId, declined: true });
+    for (const id of ["a2", "x1", "p3"]) expect(entries.every((e) => !JSON.stringify(e.details).includes(`"${id}"`)), id).toBe(true);
+  });
+
+  test("a ${workspace} line (#687 P4) is listed adoptable with its note, said to hold in every session's workspace, adopted only when shown, and a decline sticks", async () => {
+    const { owner, projectId, dir } = await setUp();
+    writeRemembered(dir, [], [allow("w1", "tool:Read(${workspace}/notes/a.md)")]);
+    const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await owner.call("agent.rules.list", { projectId }));
+    expect(listed.rules.find((r) => r.id === "w1")).toMatchObject({ adoptable: true });
+    // Not shown, not adopted: a trust whose prompt listed nothing adopts nothing.
+    expect(ok<{ adoptedTotal: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: [] })).adoptedTotal).toBe(0);
+    const p = person();
+    expect((await run(["project", "trust", projectId], p)).exit).toBe(0);
+    expect(p.shown.find((t) => t.startsWith("Adopted with this trust"))).toBe(
+      [
+        "Adopted with this trust: 1 allows other people remembered (finisher.remembered.json).",
+        "Agents of this project then run exactly these without asking:",
+        "A ${workspace} line holds in every session's own workspace of this project.",
+        "  w1  project  allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [each session's own workspace]",
+      ].join("\n"),
+    );
+    expect((await run(["agent", "rules", "ls", "--project", projectId])).out).toContain("w1  project  allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [each session's own workspace]  [adopted: lifts a matching ask]");
+    expect(ok<{ removed: boolean; declined?: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "w1" }))).toEqual({ removed: false, declined: true });
+    const q = person();
+    await run(["project", "trust", projectId], q);
+    expect(q.shown).toContain("Adopted with this trust: none.\nNot adopted: 0 name host paths or shell text, 1 you removed earlier.");
+    expect((await run(["agent", "rules", "ls", "--project", projectId])).out).toContain("w1  project  allow tool:Read(${workspace}/notes/a.md)  (finisher.remembered.json)  [each session's own workspace]  [declined on this server]");
   });
 
   test("N = 0: no adoption block without anything to say; the hash is sent all the same, so a line written meanwhile is refused", async () => {
@@ -127,10 +158,10 @@ describe("project trust adopts what it lists", () => {
 
   test("audited: the trust with the remembered hash and the count, one agent.rule.add per adopted rule, a decline", async () => {
     const { owner, projectId, dir } = await setUp();
-    const ruleId = "01ADOPTED0000000000000000A";
+    const ruleId = "01KA0000000000000000000000";
     writeRemembered(dir, [allow(ruleId, "checkpoint")]);
     const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await owner.call("agent.rules.list", { projectId }));
-    expect(ok<{ adopted: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) })).adopted).toBe(1);
+    expect(ok<{ adoptedTotal: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) })).adoptedTotal).toBe(1);
     ok(await confirmed(owner, "agent.rules.remove", { id: ruleId }));
     const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
     const of = (kind: string) => entries.find((x) => x.kind === kind)?.details;

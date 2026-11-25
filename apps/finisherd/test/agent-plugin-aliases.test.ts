@@ -8,12 +8,14 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Principal, Rule, Session } from "@finisher/contracts";
+import { type Principal, type Rule, ruleOf, type Session } from "@finisher/contracts";
 import { REGISTRY } from "@finisher/contracts/registry";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type CommandNaming, commandNaming } from "../src/agent/command-of.ts";
-import { NOTHING_RESOLVED, ruleDenied, RuleSet } from "../src/agent/rules.ts";
+import { liftPort } from "../src/agent/lift-record.ts";
+import { commandRules, ruleDenied } from "../src/agent/command-rules.ts";
+import { NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
 import { listed } from "../src/agent/rules-rpc.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -187,6 +189,95 @@ describe("rules", () => {
     // `c` was ever installed (from a registry that skipped the publish gate): nothing to refuse.
     install([{ name: "a" }, { name: "c", aliases: [live("z")] }]);
     expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
+  });
+
+  test("a call by an old spelling a remembered allow lifts writes its decision record with the spelling (#747)", async () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    const [ask, allow] = [rule("ask", P("tidy")), rule("allow", P("tidy"))];
+    const source = { layers: () => ({ rules: [ask, allow], lifts: { remembered: new Map([[allow, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+    const nodes: Array<[string, Record<string, unknown>]> = [];
+    const lifts = liftPort({ approvalLifted: async (id, payload) => void nodes.push([id, payload]) });
+    const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, ref: string) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
+    const call = (name: string, rules = commandRules(source, { get: () => SESSION }, { naming, lifts })) =>
+      Effect.runPromise(rules({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: "01P", name: P(name) }, projects, projectIds: ["01P"] } as PolicyInput));
+    expect(await call("clean")).toBeUndefined();
+    expect(nodes).toEqual([[SESSION.id, { kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: ask.id, layer: "local", command: P("tidy"), spelling: P("clean") }]]);
+    // By its current name: the record names no spelling.
+    expect(await call("tidy")).toBeUndefined();
+    expect(nodes[1]![1]).not.toHaveProperty("spelling");
+    // Nothing lifted, nothing recorded: no rule asks.
+    const quiet = commandRules({ layers: () => ({ rules: [], projects: new Map() }) }, { get: () => SESSION }, { naming, lifts });
+    expect(await call("clean", quiet)).toBeUndefined();
+    expect(nodes).toHaveLength(2);
+  });
+
+  describe("the decision record of a lift, once per call (#758)", () => {
+    const projects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_: string, ref: string) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
+    /** A policy where `allow` (proven remembered) lifts `ask`, recording into `nodes` through a sink that fails when `failing`. */
+    const lifted = (ask: Rule, allow: Rule, sink: { failing?: boolean } = {}) => {
+      const nodes: Record<string, unknown>[] = [];
+      const logged: Array<[string, Record<string, unknown> | undefined]> = [];
+      const source = { layers: () => ({ rules: [ask, allow], lifts: { remembered: new Map([[allow, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+      const lifts = liftPort({ approvalLifted: async (_, payload) => (sink.failing === true ? Promise.reject(new Error("disk full")) : void nodes.push(payload)) }, (m, d) => void logged.push([m, d]));
+      const policy = commandRules(source, { get: () => SESSION }, { naming, lifts });
+      const call = (tag: "plugin.command.run" | "tx.commit", payload: Record<string, unknown>, host?: PolicyInput["host"]) =>
+        Effect.runPromise(policy({ tag, rule: ruleOf(tag), principal: AGENT, payload: { projectId: "01P", ...payload }, projects, projectIds: ["01P"], ...(host === undefined ? {} : { host }) } as PolicyInput));
+      return { nodes, logged, call };
+    };
+    /** The commit the plugin host makes for running `command` (its channel, never the payload). */
+    const commit = (command: string, dryRun = false) => ["tx.commit", { tx: { ops: [] }, generation: 0, expectRev: 0 }, { via: { plugin: `${ID}@1.0.0`, command }, dryRun }] as const;
+
+    test("a writing command run by an old name writes one node, with the spelling; its commit none", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const { nodes, call } = lifted(rule("ask", P("tidy")), rule("allow", P("tidy")));
+      expect(await call("plugin.command.run", { name: P("clean") })).toBeUndefined();
+      // The host's commit, named by the plugin command (by the spelling run, or the current name).
+      expect(await call(...commit("clean"))).toBeUndefined();
+      expect(await call(...commit("tidy"))).toBeUndefined();
+      expect(nodes).toEqual([{ kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: `ask.${P("tidy")}`, layer: "local", command: P("tidy"), spelling: P("clean") }]);
+    });
+
+    test("a host commit lifted on another of its names is a decision of its own and is recorded", async () => {
+      install([{ name: "tidy" }]);
+      const { nodes, call } = lifted(rule("ask", "rpc:tx.commit"), rule("allow", "rpc:tx.commit"));
+      expect(await call(...commit("tidy"))).toBeUndefined();
+      expect(nodes).toEqual([expect.objectContaining({ command: "rpc:tx.commit", rule: "ask.rpc:tx.commit" })]);
+    });
+
+    test("a host commit lifted on its plugin command and on another name records the other, once", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const [plugin, tx] = [rule("allow", P("tidy")), rule("allow", "rpc:tx.commit")];
+      const nodes: Record<string, unknown>[] = [];
+      const source = { layers: () => ({ rules: [rule("ask", P("tidy")), rule("ask", "rpc:tx.commit"), plugin, tx], lifts: { remembered: new Map([[plugin, { projectId: "01P" }], [tx, { projectId: "01P" }]]), projectIds: ["01P"] }, projects: new Map() }) };
+      const policy = commandRules(source, { get: () => SESSION }, { naming, lifts: liftPort({ approvalLifted: async (_, payload) => void nodes.push(payload) }) });
+      const call = (tag: "plugin.command.run" | "tx.commit", payload: Record<string, unknown>, host?: PolicyInput["host"]) =>
+        Effect.runPromise(policy({ tag, rule: ruleOf(tag), principal: AGENT, payload: { projectId: "01P", ...payload }, projects, projectIds: ["01P"], ...(host === undefined ? {} : { host }) } as PolicyInput));
+      expect(await call("plugin.command.run", { name: P("clean") })).toBeUndefined();
+      expect(await call(...commit("clean"))).toBeUndefined();
+      expect(nodes).toEqual([
+        expect.objectContaining({ command: P("tidy"), spelling: P("clean"), rule: `ask.${P("tidy")}` }),
+        { kind: "rule", decision: "allow", by: "policy", reason: "remembered", rule: "ask.rpc:tx.commit", layer: "local", command: "rpc:tx.commit" },
+      ]);
+    });
+
+    test("a lifted dry run writes no node, as its ask opens no card", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const { nodes, call } = lifted(rule("ask", P("tidy")), rule("allow", P("tidy")));
+      expect(await call("plugin.command.run", { name: P("clean"), dryRun: true })).toBeUndefined();
+      expect(await call(...commit("tidy", true))).toBeUndefined();
+      const tx = lifted(rule("ask", "rpc:tx.commit"), rule("allow", "rpc:tx.commit"));
+      expect(await tx.call(...commit("tidy", true))).toBeUndefined();
+      expect(await tx.call("tx.commit", { tx: { ops: [] }, generation: 0, expectRev: 0, dryRun: true })).toBeUndefined();
+      expect([...nodes, ...tx.nodes]).toEqual([]);
+    });
+
+    test("a record that cannot be written is logged and the call still goes ahead", async () => {
+      install([{ name: "tidy", aliases: [live("clean")] }]);
+      const { nodes, logged, call } = lifted(rule("ask", P("tidy")), rule("allow", P("tidy")), { failing: true });
+      expect(await call("plugin.command.run", { name: P("clean") })).toBeUndefined();
+      expect(nodes).toEqual([]);
+      expect(logged).toEqual([["agent runtime: a lifted call's decision could not be recorded", { session: SESSION.id, command: P("tidy"), error: "Error: disk full" }]]);
+    });
   });
 
   test("a call by a live alias is asked under the command's current name (its card adds the spelling, #727)", () => {

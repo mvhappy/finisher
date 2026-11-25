@@ -6,7 +6,7 @@
  * client page needs beside it (connect, open, edit, patches, server frames). Payloads and results
  * are the contracts' types (`@finisher/contracts`, types only: nothing of Effect is loaded here).
  *
- * Failures are thrown as `FinErrorLike` objects `{code, message, details, fix?}` (what the
+ * Failures are thrown as `FinErrorLike` objects `{code, message, details, fix?, class?}` (what the
  * RPC client decodes a `FinError` to, and the client's own `SERVER_TIMEOUT` for a unary call
  * that got no answer in time, `INTERNAL` for a server fault). Anything thrown without a string
  * `code` is a transport failure (a socket that did not open, closed or broke the protocol, a call
@@ -53,12 +53,17 @@ export type MediaPreviewFramesParams = typeof MediaPreviewFramesPayload.Type;
 /** Untyped in the contracts (`{timeline, rev, frames: [{at, key, file, plan, …}], …}`, `media.ts`). */
 export type MediaPreviewFramesResult = typeof MediaPreviewFramesSuccess.Type;
 
-/** `{code, message, details, fix?}`: the shape of every error the server and `fin-wasm` give. */
+/**
+ * `{code, message, details, fix?, class?}`: the shape of every error the server and `fin-wasm`
+ * give. `class` is the one the server stamped from its catalogue (#323 Task 3b): what to do about
+ * a code this page does not know.
+ */
 export interface FinErrorLike {
   readonly code: string;
   readonly message: string;
   readonly details?: unknown;
   readonly fix?: string;
+  readonly class?: string;
 }
 
 export function isFinError(e: unknown): e is FinErrorLike {

@@ -215,7 +215,7 @@ describe("a portable remember", () => {
     expect(await explain(patch(q2, q1))).toMatchObject({ decision: "allow", reason: "remembered" });
   });
 
-  test("a search carries no portable name and is never lifted; a workspace file has none and offers session only", async () => {
+  test("a search carries no portable name and is never lifted; a workspace file has its ${workspace} name and offers session and project (P4)", async () => {
     trustP1();
     const p1 = dirs.get("P1")!;
     const grep = await card(cli("Grep", { pattern: "x", path: join(p1, "docs") }));
@@ -223,8 +223,8 @@ describe("a portable remember", () => {
     expect(grep.x.portable).toBeUndefined();
     writeFileSync(join(p1, "workspace", "S1", "w.txt"), "w");
     const ws = await card(read(join(p1, "workspace", "S1", "w.txt")));
-    expect(ws.x.portable).toBeUndefined();
-    expect(ws.scopes).toEqual(["session"]);
+    expect(ws.x.portable).toBe("tool:Read(${workspace}/w.txt)");
+    expect(ws.scopes).toEqual(["session", "project"]);
   });
 
   test("removing it takes it out of the portable list and forgets its record: the next call asks", async () => {
@@ -390,7 +390,7 @@ describe("malformed portable entries", () => {
         { id: "ask", effect: "ask", command: "tool:Read(${project}/docs/a.md)" },
         { id: "where", effect: "deny", command: "tool:Read(${project}/docs/a.md)", where: { mode: "plan" } },
         { id: "abs", effect: "deny", command: "tool:Read(/etc/passwd)" },
-        { id: "ws", effect: "deny", command: "tool:Read(${workspace}/a.md)" },
+        { id: "ws", effect: "deny", command: "tool:Read(${other}/a.md)" },
         { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" },
         { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/b.md)" },
         "nope",
@@ -571,7 +571,7 @@ describe("P1 residuals (#717)", () => {
     expect(scopes).toEqual(["session", "projectLocal"]);
   });
 
-  test("a portable entry holding a `:` is skipped as invalid; the file's other entries still apply", async () => {
+  test("a portable entry holding a `:` is skipped as refusedSegment (#751); the file's other entries still apply", async () => {
     trustP1();
     const p1 = dirs.get("P1")!;
     writeRemembered({ version: 1, rules: [], portable: [
@@ -579,7 +579,10 @@ describe("P1 residuals (#717)", () => {
       { id: "drive", effect: "deny", command: "tool:Read(${project}/C:)" },
       { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" },
     ] });
-    expect(list().rememberedSkipped).toEqual([{ id: "stream", reason: "invalid" }, { id: "drive", reason: "invalid" }]);
+    expect(list().rememberedSkipped).toEqual([
+      { id: "stream", reason: "refusedSegment", effect: "deny", command: "tool:Read(${project}/docs/a.md:zone)" },
+      { id: "drive", reason: "refusedSegment", effect: "deny", command: "tool:Read(${project}/C:)" },
+    ]);
     expect(await explain(read(join(p1, "docs", "secret.md")))).toMatchObject({ decision: "deny", rule: "d1" });
     expect(await explain(read(join(p1, "docs", "a.md")))).toMatchObject(HARNESS_ASK);
   });
@@ -675,6 +678,114 @@ describe("an interrupted answer (#717 review B1)", () => {
     expect(r.rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
     expect(approved).toBe(1);
   });
+});
+
+describe("refused segments and the undone remember's audit (#751)", () => {
+  const refused = (id: string, effect: string, command: string) => ({ id, reason: "refusedSegment", effect, command });
+
+  test("':' and device-name entries, allow and deny, are skipped as refusedSegment with their effect and command; other bad entries stay invalid; good ones apply", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    writeRemembered({ version: 1, rules: [], portable: [
+      { id: "colon", effect: "deny", command: "tool:Read(${project}/docs/a:b.md)" },
+      { id: "nul", effect: "allow", command: "tool:Read(${project}/NUL)" },
+      { id: "con", effect: "deny", command: "tool:Read(${project}/docs/con.txt)" },
+      { id: "spaced", effect: "allow", command: "tool:Read(${project}/docs/NUL .txt)" },
+      { id: "dots", effect: "deny", command: "tool:Read(${project}/../a:b)" },
+      { id: "empty", effect: "deny", command: "tool:Read(${project}//a:b)" },
+      { id: "badEffect", effect: "never", command: "tool:Read(${project}/a:b)" },
+      { id: "askIt", effect: "ask", command: "tool:Read(${project}/a:b)" },
+      { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/secret.md)" },
+      { id: "d1", effect: "deny", command: "tool:Read(${project}/docs/x:y)" },
+    ] });
+    expect(list().rememberedSkipped).toEqual([
+      refused("colon", "deny", "tool:Read(${project}/docs/a:b.md)"),
+      refused("nul", "allow", "tool:Read(${project}/NUL)"),
+      refused("con", "deny", "tool:Read(${project}/docs/con.txt)"),
+      refused("spaced", "allow", "tool:Read(${project}/docs/NUL .txt)"),
+      { id: "dots", reason: "invalid" },
+      { id: "empty", reason: "invalid" },
+      { id: "badEffect", reason: "invalid" },
+      { id: "askIt", reason: "invalid" },
+      { id: "d1", reason: "invalid" },
+    ]);
+    expect(list().rules.filter((r) => r.source === REMEMBERED_FILE).map((r) => r.id)).toEqual(["d1"]);
+    expect(await explain(read(join(p1, "docs", "secret.md")))).toMatchObject({ decision: "deny", rule: "d1" });
+  });
+
+  test.runIf(NOT_WIN)("a refused deny denies nothing; a refused allow lifts nothing, is not adoptable, and this server's record of it is pruned", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    for (const f of ["a:b.md", "con.txt"]) writeFileSync(join(p1, "docs", f), f);
+    const allowCmd = "tool:Read(${project}/docs/con.txt)";
+    writeRemembered({ version: 1, rules: [], portable: [{ id: "d", effect: "deny", command: "tool:Read(${project}/docs/a:b.md)" }, { id: "a", effect: "allow", command: allowCmd }] });
+    ruleStore.remembered({ ruleId: "a", layer: "project", projectId: "P1", effect: "allow", command: allowCmd, approvalId: "A-old", createdAt: 1, file: "remembered" });
+    expect(await explain(read(join(p1, "docs", "a:b.md")))).toMatchObject(HARNESS_ASK);
+    const x = await explain(read(join(p1, "docs", "con.txt")));
+    expect(x).toMatchObject(HARNESS_ASK);
+    expect(x.portable).toBeUndefined();
+    const l = list();
+    expect(l.rules.some((r) => r.id === "a" || r.id === "d")).toBe(false);
+    expect(ruleStore.fileOfRecord("P1", "a")).toBeUndefined();
+  });
+
+  test("a remember into a file holding a refused entry keeps it verbatim", async () => {
+    trustP1();
+    const held = { id: "colon", effect: "deny", command: "tool:Read(${project}/docs/a:b.md)", note: "hand" };
+    writeRemembered({ version: 1, rules: [], portable: [held] });
+    const r = await rememberAt((await card(read(join(dirs.get("P1")!, "docs", "a.md")))).approval);
+    // In the file's order, by the ids' hashes (#687 Q9): compared as a set, the hand-written key kept.
+    const portable = fileJson().portable as unknown[];
+    expect(portable).toHaveLength(2);
+    expect(portable).toEqual(expect.arrayContaining([held, { id: r.rule.id, effect: "allow", command: PORTABLE_A }]));
+    expect(removeRemembered(deps(), "P1", "colon")).toEqual({ removed: true });
+    expect(fileJson().portable).toEqual([{ id: r.rule.id, effect: "allow", command: PORTABLE_A }]);
+  });
+
+  test.runIf(NOT_WIN)("the hint's local deny of the host path works on Linux and macOS: `agent rules add deny 'tool:Read(<abs>/a:b)' --project`", async () => {
+    trustP1();
+    const f = join(dirs.get("P1")!, "docs", "a:b.md");
+    writeFileSync(f, "x");
+    const command = `tool:Read(${real("P1", "docs", "a:b.md")})`;
+    const added = Effect.runSync(handlers()["agent.rules.add"]({ effect: "deny", command, projectId: "P1" }, {}) as Effect.Effect<{ rule: ListedRule }>);
+    expect(added.rule).toMatchObject({ layer: "local", effect: "deny", command });
+    expect(await explain(read(f))).toMatchObject({ decision: "deny", reason: "rule", rule: added.rule.id, layer: "local" });
+    expect(await explain(read(join(dirs.get("P1")!, "docs", "a.md")))).toMatchObject(HARNESS_ASK);
+  });
+
+  /** AgentApprovals whose `approve` fails (the card answered or expired meanwhile) or succeeds. */
+  const answering = (fails: boolean) => {
+    const audited: Array<{ kind: string; details: Record<string, unknown> }> = [];
+    const d = { ...deps(), audit: { append: (e: { kind: string; details: Record<string, unknown> }) => void audited.push(e) } as never };
+    const approvals = (approval: Approval) =>
+      new AgentApprovals({
+        control,
+        store: { approval: () => approval } as never,
+        clock: manualClock(0),
+        approve: () => (fails ? Effect.fail({ _tag: "FinError", code: "APPROVAL_NOT_FOUND", message: "answered meanwhile" } as never) : Effect.sync(() => ({ approval }))),
+        portableNow: (a, scope) => portableNowOf(d, a, scope),
+        remember: (a, decision, scope, by, now) => remember(d, a, decision, scope, by, now),
+      });
+    return { audited, approvals };
+  };
+
+  for (const scope of ["project", "projectLocal"] as const) {
+    test(`an undone remember (${scope}) leaves no agent.rule.add row; a recorded one leaves exactly one`, async () => {
+      trustP1();
+      const a = join(dirs.get("P1")!, "docs", "a.md");
+      const failing = answering(true);
+      const first = (await card(read(a))).approval;
+      await expect(Effect.runPromise(failing.approvals(first).answer(first.id, "allow", PEOPLE, scope))).rejects.toBeDefined();
+      expect(failing.audited.filter((e) => e.kind === "agent.rule.add")).toEqual([]);
+      expect(list().rules.filter((r) => r.source === REMEMBERED_FILE || r.layer === "local")).toEqual([]);
+      const ok = answering(false);
+      const second = (await card(read(a))).approval;
+      const r = await Effect.runPromise(ok.approvals(second).answer(second.id, "allow", PEOPLE, scope));
+      const rows = ok.audited.filter((e) => e.kind === "agent.rule.add");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.details).toMatchObject({ rpc: "agent.approval.answer", ruleId: r.rule!.id, layer: scope === "project" ? "project" : "local", value: "allow", projectId: "P1", from: second.id });
+    });
+  }
 });
 
 describe("agents cannot write the file", () => {

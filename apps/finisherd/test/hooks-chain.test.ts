@@ -11,7 +11,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HookEvent, Node, ReviewItem, ReviewView, Rule, Session } from "@finisher/contracts";
+import type { HookEvent, Node, ReviewItem, Rule, Session } from "@finisher/contracts";
+import type { WireReviewView } from "./support/review-wire.ts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { credentialPath } from "../src/agent/credentials.ts";
@@ -111,7 +112,7 @@ const settled = () => srv().agents.hookWiring.engine.settled();
 
 /** A session `local` started on the fake harness, in its first run; its credential's client. */
 async function started(b: Booted, running = true) {
-  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go" }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go" }));
   await until(() => (running ? status(session.id) === "running" : status(session.id) === "idle" && srv().core.store.runs(session.id).length === 1), `${session.id} ${running ? "running" : "idle"}`);
   return { session, a: await srv().agent(credentialPath(srv().core.store.root, session.id)) };
 }
@@ -318,7 +319,7 @@ describe("PostCommand (Decisions 1, 15, 16)", () => {
 describe("PreMerge and PostMerge on RPCs (Decision 14)", () => {
   /** A branch `feat` off `main` with one commit, as `local`. */
   async function feature(b: Booted): Promise<string> {
-    const feat = ok<{ branch: { id: string } }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", from: "main", name: "feat" })).branch.id;
+    const feat = ok<{ branchInfo: { id: string } }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", from: "main", name: "feat" })).branchInfo.id;
     ok(await edit(b.local, b.projectId, feat));
     return feat;
   }
@@ -360,10 +361,10 @@ describe("PreMerge and PostMerge on RPCs (Decision 14)", () => {
     const root = session.rootBranch!;
     const t1 = id();
     ok(await commit(a, b.projectId, { ...tx(t1, 1, [insert(0, 1, asset)]), branch: root }));
-    const { item } = ok<{ item: ReviewItem }>(await a.call("review.request", { projectId: b.projectId, source: root, title: "Ready" }));
+    const { review: item } = ok<{ review: ReviewItem }>(await a.call("review.request", { projectId: b.projectId, source: root, title: "Ready" }));
     await srv().core.reviewLink.settled();
-    const decided = ok<ReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
-    ok(await b.local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: "m1" }));
+    const decided = ok<WireReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
+    ok(await b.local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: "m1" }));
     await settled();
     const [pre] = requests("pre");
     expect(requests("pre")).toHaveLength(1);
@@ -409,10 +410,10 @@ describe("PreMerge and PostMerge on RPCs (Decision 14)", () => {
     const root = session.rootBranch!;
     const t1 = id();
     ok(await commit(a, b.projectId, { ...tx(t1, 1, [insert(0, 1, asset)]), branch: root }));
-    const { item } = ok<{ item: ReviewItem }>(await a.call("review.request", { projectId: b.projectId, source: root, title: "Ready" }));
+    const { review: item } = ok<{ review: ReviewItem }>(await a.call("review.request", { projectId: b.projectId, source: root, title: "Ready" }));
     await srv().core.reviewLink.settled();
-    const decided = ok<ReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
-    const once = () => b.local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: "m1" });
+    const decided = ok<WireReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
+    const once = () => b.local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: "m1" });
     const first = ok<{ merge: { mergeId: string } }>(await once());
     const second = ok<{ merge: { mergeId: string } }>(await once());
     expect(second.merge.mergeId).toBe(first.merge.mergeId);

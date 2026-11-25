@@ -148,6 +148,12 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly checking: (codec: string) => ReadonlyArray<string>;
 };
 
+/** The report as `media.capabilities` answers it: its audio rows as `audioCodecs` (#571). */
+export function capsAnswer<T extends { readonly audio: unknown }>(report: T): Omit<T, "audio"> & { audioCodecs: T["audio"] } {
+  const { audio, ...rest } = report;
+  return { ...rest, audioCodecs: audio };
+}
+
 /** A probe: its number (in start order) and the wait on its job that its callers share now. */
 interface Flight {
   readonly seq: number;

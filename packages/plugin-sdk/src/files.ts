@@ -132,8 +132,10 @@ function openChecked(grant: Grant, flags: number, side: Side): { readonly fd: nu
   try {
     fd = openSync(grant.path, flags | NONBLOCK | (NOFOLLOW ?? 0));
   } catch (e) {
-    // A FIFO with no reader opened for writing, a socket, a device with no driver.
-    if ((e as { code?: unknown }).code === "ENXIO") throw notRegular();
+    // A FIFO with no reader opened for writing, a socket, a device with no driver; a directory
+    // opened for writing (an output: `EISDIR`, Windows included, as `roots.ts` answers).
+    const code = (e as { code?: unknown }).code;
+    if (code === "ENXIO" || code === "EISDIR") throw notRegular();
     throw fsError(e, side, grant.name);
   }
   try {

@@ -1,9 +1,12 @@
 // #531: what a plugin writes to the server log names no folder, whatever its delimiters or
 // spaces: the host's known roots go whole, and a path run opened by a bracket or a quote
 // extends to its closer.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { addLogRoots, scrubLogText } from "../src/plugins/host/log.ts";
+import { addLogRootSource, addLogRoots, bothForms, hostRoots, scrubLogText } from "../src/plugins/host/log.ts";
+import { makeProjectRoots, rootsSignal, serverRootDirs } from "../src/plugins/host/roots.ts";
 import { stripDelimitedPaths } from "../src/plugins/scrub.ts";
 
 describe("plugin log scrub (#531)", () => {
@@ -63,6 +66,140 @@ describe("plugin log scrub (#531)", () => {
     expect(scrubLogText(`${data}/x`)).toBe("<path>");
     b();
     expect(scrubLogText(`${data}/x`)).toBe("<path> Data/x");
+  });
+
+  test("the server's roots go whole, and one mapped later from its next line on (#697)", () => {
+    const project = "/Volumes/My Projects/Trip 2024";
+    const library = "/Volumes/Stock Disk/Footage 2023";
+    const folder = "/Volumes/Link Disk/Shared Clips";
+    const open = [project];
+    const libraries: Record<string, string> = {};
+    const changed = rootsSignal();
+    const remove = addLogRootSource(serverRootDirs(() => open, () => ({ libraries, folders: { f1: folder } })), changed.subscribe);
+    try {
+      expect(scrubLogText(`open ${project}/a.mov and ${folder}/c.mov`)).toBe("open <path> and <path>");
+      expect(scrubLogText(`${library}/b.mov`)).toBe("<path> Disk/Footage 2023/b.mov");
+      const before = hostRoots();
+      expect(hostRoots()).toBe(before);
+      libraries["l1"] = library;
+      // Not told yet: the source is not read again.
+      expect(scrubLogText(`${library}/b.mov`)).toBe("<path> Disk/Footage 2023/b.mov");
+      changed.bump();
+      expect(scrubLogText(`${library}/b.mov`)).toBe("<path>");
+      expect(hostRoots()).not.toBe(before);
+      expect(hostRoots()).toContain(library);
+    } finally {
+      remove();
+    }
+    expect(hostRoots()).not.toContain(library);
+    expect(scrubLogText(`${folder}/c.mov`)).toBe("<path> Disk/Shared Clips/c.mov");
+  });
+
+  test("a scrub reads a source only after a change it is told of, and keeps its folders when it fails (#697)", () => {
+    const changed = rootsSignal();
+    let reads = 0;
+    let fail = false;
+    let dirs = ["/Volumes/Count Disk/A"];
+    const remove = addLogRootSource(() => {
+      reads++;
+      if (fail) throw new Error("closed");
+      return dirs;
+    }, changed.subscribe);
+    try {
+      for (let i = 0; i < 1000; i++) scrubLogText(`at /Volumes/Count Disk/A/x.mov and ${i}`);
+      hostRoots();
+      expect(reads).toBe(1);
+      expect(scrubLogText("at /Volumes/Count Disk/A/x.mov")).toBe("at <path>");
+      dirs = ["/Volumes/Count Disk/B"];
+      changed.bump();
+      changed.bump();
+      for (let i = 0; i < 100; i++) scrubLogText("x");
+      expect(reads).toBe(2);
+      expect(scrubLogText("at /Volumes/Count Disk/B/x.mov")).toBe("at <path>");
+      // A source that throws fails closed: its last folders stay roots.
+      fail = true;
+      changed.bump();
+      expect(scrubLogText("at /Volumes/Count Disk/B/x.mov")).toBe("at <path>");
+      expect(reads).toBe(3);
+    } finally {
+      remove();
+    }
+    // Taken out: its folders go, and a bump reaches it no more.
+    expect(scrubLogText("at /Volumes/Count Disk/B/x.mov")).toBe("at <path> Disk/B/x.mov");
+    changed.bump();
+    scrubLogText("x");
+    expect(reads).toBe(3);
+  });
+
+  test("a source's folder is resolved once while it stays a root; one that left is resolved anew (#761 review)", () => {
+    const work = realpathSync(mkdtempSync(join(tmpdir(), "log-resolve-")));
+    const [dir, other] = [join(work, "shoot"), join(work, "other")];
+    mkdirSync(dir);
+    mkdirSync(other);
+    const changed = rootsSignal();
+    let dirs = [dir];
+    const remove = addLogRootSource(() => dirs, changed.subscribe);
+    try {
+      expect(hostRoots()).toContain(dir);
+      // Replaced by a link while it stays a root: another source's change does not resolve it
+      // again (a hung mount would block it), so its old form stays (the stated residual).
+      rmSync(dir, { recursive: true });
+      symlinkSync(other, dir, process.platform === "win32" ? "junction" : "dir");
+      changed.bump();
+      expect(hostRoots()).not.toContain(other);
+      // Gone from the list, then back: resolved anew, to the link's target.
+      dirs = [];
+      changed.bump();
+      expect(hostRoots()).not.toContain(dir);
+      dirs = [dir];
+      changed.bump();
+      expect(hostRoots()).toContain(other);
+      // A signal the source's own read fires is that read's change: no read again for it.
+      const own = rootsSignal();
+      let ownReads = 0;
+      const remove2 = addLogRootSource(() => (ownReads++, own.bump(), []), own.subscribe);
+      try {
+        hostRoots();
+        hostRoots();
+        expect(ownReads).toBe(1);
+        own.bump();
+        hostRoots();
+        expect(ownReads).toBe(2);
+      } finally {
+        remove2();
+      }
+    } finally {
+      remove();
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  test("a project's roots: the host's and its folder, the same array until either changes (#697)", () => {
+    const dirs = new Map([["p1", "/Volumes/My Projects/Trip 2024"]]);
+    const rootsOf = makeProjectRoots((id) => dirs.get(id));
+    expect(rootsOf(undefined)).toBe(hostRoots());
+    expect(rootsOf("p2")).toBe(hostRoots());
+    // A folder that resolves is resolved once (a hung mount blocks a change, never a scrub); one
+    // that does not (not mounted yet) is not kept, so it resolves once it is there.
+    expect(bothForms(tmpdir())).toBe(bothForms(tmpdir()));
+    expect(bothForms("/Volumes/My Projects/Trip 2024")).not.toBe(bothForms("/Volumes/My Projects/Trip 2024"));
+    expect(bothForms("/Volumes/My Projects/Trip 2024")).toEqual(["/Volumes/My Projects/Trip 2024"]);
+    const p1 = rootsOf("p1");
+    expect(p1).toContain("/Volumes/My Projects/Trip 2024");
+    expect(rootsOf("p1")).toBe(p1);
+    // Moved: rebuilt.
+    dirs.set("p1", "/Volumes/Other/Trip");
+    expect(rootsOf("p1")).not.toBe(p1);
+    expect(rootsOf("p1")).toContain("/Volumes/Other/Trip");
+    // The host's roots changed (a library mapped): rebuilt on the new ones.
+    const kept = rootsOf("p1");
+    const remove = addLogRoots(["/Volumes/Lib X"]);
+    try {
+      expect(rootsOf("p1")).not.toBe(kept);
+      expect(rootsOf("p1")).toContain("/Volumes/Lib X");
+    } finally {
+      remove();
+    }
   });
 
   test("Windows verbatim and UNC forms", () => {

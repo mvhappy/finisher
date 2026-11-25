@@ -1,6 +1,7 @@
 // The error catalogue's helpers (arch D51, #323) over the generated `generated/errors.ts` (from
 // fin-errors' rows, `packages/core-types/scripts/generate-errors.mjs`): a code's class and
-// `fin`'s exit code for it (arch §9 item 7). A code the catalogue does not list is `internal`.
+// `fin`'s exit code for it (arch §9 item 7). A code the catalogue does not list takes the class
+// the server stamped on the wire (#323 Task 3b), else is `internal`.
 // Typed details (#323 Task 3): writers are strict (`checkDetails`: a field the code does not
 // declare is refused, checked in tests only), readers are tolerant (`detailsOf`: a field they do
 // not know is ignored).
@@ -17,14 +18,23 @@ export function isKnownCode(code: string): code is ErrorCode {
   return Object.hasOwn(ERROR_CLASS, code);
 }
 
-/** The class of `code`: its row's, else `internal`. */
-export function classOf(code: string): ErrorClass {
-  return isKnownCode(code) ? ERROR_CLASS[code] : "internal";
+/** Whether `value` names a class (an own key of `EXIT` other than `ok`). */
+function isClass(value: unknown): value is ErrorClass {
+  return typeof value === "string" && value !== "ok" && Object.hasOwn(EXIT, value);
 }
 
-/** The exit code `fin` (and the console) exits with for `code`. */
-export function exitCodeOf(code: string): number {
-  return EXIT[classOf(code)];
+/**
+ * The class of `code` (#323 Task 3b): this reader's own row wins; a code it does not know takes
+ * `wireClass` (the `class` the server stamped); an unknown class value, or none, is `internal`.
+ */
+export function classOf(code: string, wireClass?: unknown): ErrorClass {
+  if (isKnownCode(code)) return ERROR_CLASS[code];
+  return isClass(wireClass) ? wireClass : "internal";
+}
+
+/** The exit code `fin` (and the console) exits with for `code`, by `classOf(code, wireClass)`. */
+export function exitCodeOf(code: string, wireClass?: unknown): number {
+  return EXIT[classOf(code, wireClass)];
 }
 
 /**

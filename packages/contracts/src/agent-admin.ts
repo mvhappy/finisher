@@ -42,7 +42,8 @@ export const AgentKeySetPayload = Schema.Struct({
   projectId: Schema.optionalKey(Id),
   challenge: ChallengeField,
 });
-export const AgentKeySetSuccess = Schema.Struct({ key: ProviderKey });
+/** The key's record, `keyInfo` on the wire (#571: `key` is a cache or file key elsewhere). */
+export const AgentKeySetSuccess = Schema.Struct({ key: ProviderKey }).pipe(Schema.encodeKeys({ key: "keyInfo" }));
 export const AgentKeyListSuccess = Schema.Struct({ keys: Schema.Array(ProviderKey) });
 export const AgentKeyRemovePayload = Schema.Struct({ id: Id, challenge: ChallengeField });
 export const AgentKeyRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
@@ -65,8 +66,9 @@ export const AgentLocalTestSuccess = Schema.Struct({
   configured: Schema.Boolean,
   reachable: Schema.Boolean,
   models: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Why it does not answer; `error` on the wire (#571: a plugin's `problem` is a code). */
   problem: Schema.optionalKey(Schema.Struct({ code: Schema.String, message: Schema.String, fix: Schema.optionalKey(Schema.String) })),
-});
+}).pipe(Schema.encodeKeys({ problem: "error" }));
 export const AgentLocalRemovePayload = Schema.Struct({ challenge: ChallengeField });
 export const AgentLocalRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
 

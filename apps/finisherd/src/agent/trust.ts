@@ -50,6 +50,15 @@
 //   a bad entry is skipped and listed, a `portable` that is no list too (`{id: "portable"}`), never
 //   the whole file. Their allows lift by their portable name only (`rules.ts`), their denies apply
 //   expanded to this server's project folder (`expandPortable`). The file stays version 1.
+// - **Refused segments** (#751): an entry of the portable shape (contracts `PortableShape`) whose
+//   path segment holds a `:` or is a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0-9`,
+//   `LPT0-9`, any case, with or without an extension; `portableSegmentRefused`) is skipped as
+//   `refusedSegment` with its `effect` and `command`, so the console can say a deny does not apply
+//   on any server and an allow lifts nothing (owner decision 2026-11-25: no migration, no
+//   per-platform reading, one line means the same everywhere). Such an entry applies nowhere: a
+//   deny denies nothing, an allow lifts nothing and is never adoptable, and this server's record of
+//   it is pruned as any line's the file no longer holds as a rule. Every other malformed entry
+//   (an empty or dots-only segment, a bad effect, a repeated id) stays `invalid`.
 // - **One entry per line** (#687 Q9): servers write the file one entry per line for git's merges
 //   (`rules-file.ts` `encodeRemembered`); reading needs no layout. A file holding a git conflict
 //   marker line is skipped whole as `conflicted`, never parsed or resolved, its records kept.
@@ -64,11 +73,12 @@
 //   ids (an older client) nothing is adopted.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { PortableCommand, type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
+import { PortableCommand, PortableShape, type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
-import { adoptAll, adoptionOf } from "./adopt.ts";
+import { adoptAll, adoptionOf, rootsHashOf } from "./adopt.ts";
+import { isRootCommand, type MappedRoot } from "./portable-roots.ts";
 import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readBytesOnce, readCached, readCachedBytes } from "./file-cache.ts";
 import { exactlyRememberable, hasConflictMarkers, PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
@@ -100,8 +110,17 @@ export type ProjectRulesStatus = "none" | "trusted" | "untrusted" | "changed";
 /** Why a project's file does not apply as trusted: gone since it was trusted, unreadable, or not rules. */
 export type ProjectRulesReason = "deleted" | "unreadable" | "invalidRules";
 
-/** Why an entry of `finisher.remembered.json` (with `id`), or the whole file (without), is skipped; `conflicted`: it holds git conflict markers (#687 Q9). */
-export type RememberedSkip = "unreadable" | "notRules" | "unknownVersion" | "conflicted" | "invalid" | "notExact";
+/**
+ * Why an entry of `finisher.remembered.json` (with `id`), or the whole file (without), is skipped;
+ * `conflicted`: it holds git conflict markers (#687 Q9); `refusedSegment`: a portable entry whose
+ * path segment is refused (module docs, #751).
+ */
+export type RememberedSkip = "unreadable" | "notRules" | "unknownVersion" | "conflicted" | "invalid" | "notExact" | "refusedSegment";
+
+/** What of the file is skipped: a `refusedSegment` entry with its effect and portable-shaped command, any other with its reason alone. */
+export type RememberedSkipped =
+  | { readonly id?: string; readonly reason: Exclude<RememberedSkip, "refusedSegment"> }
+  | { readonly id: string; readonly reason: "refusedSegment"; readonly effect: "allow" | "deny"; readonly command: string };
 
 /** `finisher.remembered.json` as read (module docs). */
 export interface RememberedRules {
@@ -109,7 +128,7 @@ export interface RememberedRules {
   readonly applies: boolean;
   /** Its exact rules (`project` layer, source the file's name). */
   readonly rules: readonly Rule[];
-  readonly skipped: readonly { readonly id?: string; readonly reason: RememberedSkip }[];
+  readonly skipped: readonly RememberedSkipped[];
   /** The hash of the bytes read (`none`: no file); absent when they cannot be read (a link, unreadable). */
   readonly hash?: string;
 }
@@ -194,20 +213,28 @@ function readProject(dir: string): Read {
 type Remembered = Pick<RememberedRules, "rules" | "skipped" | "hash">;
 const decodeEntry = Schema.decodeUnknownOption(FileRule);
 const decodePortable = Schema.decodeUnknownOption(Schema.Struct({ ...FileRule.fields, command: PortableCommand }));
-const fileSkipped = (reason: RememberedSkip): Remembered => ({ rules: [], skipped: [{ reason }] });
+/** A portable entry of the right shape whose segment is refused (module docs, #751): exact but for that. */
+const decodeRefused = Schema.decodeUnknownOption(Schema.Struct({ id: FileRule.fields.id, effect: Schema.Literals(["allow", "deny"]), command: PortableShape, where: Schema.optionalKey(RuleWhere) }));
+const fileSkipped = (reason: Exclude<RememberedSkip, "refusedSegment">): Remembered => ({ rules: [], skipped: [{ reason }] });
 
 /** The remembered file's entries: the exact ones as rules, the rest skipped (module docs). */
 function parseRemembered(j: unknown): Remembered {
   if (!isObject(j) || !Array.isArray(j.rules)) return fileSkipped("notRules");
   if (j.version !== REMEMBERED_VERSION) return fileSkipped("unknownVersion");
   const rules: Rule[] = [];
-  const skipped: Array<{ id?: string; reason: RememberedSkip }> = [];
+  const skipped: RememberedSkipped[] = [];
   const seen = new Set<string>();
-  const take = (list: readonly unknown[], decode: typeof decodeEntry, exact: (command: string) => boolean, unnamed: string) =>
+  /** A portable entry refused for its segment (module docs), else none. */
+  const refusedOf = (entry: unknown): RememberedSkipped | undefined => {
+    const r = decodeRefused(entry);
+    return r._tag === "None" || r.value.where !== undefined || seen.has(r.value.id) ? undefined : { id: r.value.id, reason: "refusedSegment", effect: r.value.effect, command: r.value.command };
+  };
+  const take = (list: readonly unknown[], decode: typeof decodeEntry, exact: (command: string) => boolean, unnamed: string, refused?: typeof refusedOf) =>
     list.forEach((entry, i) => {
       const id = isObject(entry) && typeof entry.id === "string" ? entry.id.slice(0, 128) : `${unnamed}${i}`;
       const d = decode(entry);
-      if (d._tag === "None" || seen.has(d.value.id)) return void skipped.push({ id, reason: "invalid" });
+      if (d._tag === "None") return void skipped.push(refused?.(entry) ?? { id, reason: "invalid" });
+      if (seen.has(d.value.id)) return void skipped.push({ id, reason: "invalid" });
       const r = d.value;
       if (r.effect === "ask" || r.where !== undefined || !exact(r.command)) return void skipped.push({ id, reason: "notExact" });
       seen.add(r.id);
@@ -216,7 +243,7 @@ function parseRemembered(j: unknown): Remembered {
   take(j.rules, decodeEntry, exactlyRememberable, "#");
   // The portable list (module docs): its own entries; one that is no list is skipped whole, never the file.
   const portable = j[PORTABLE_KEY];
-  if (Array.isArray(portable)) take(portable, decodePortable, (c) => !c.includes("*"), `${PORTABLE_KEY}#`);
+  if (Array.isArray(portable)) take(portable, decodePortable, (c) => !c.includes("*"), `${PORTABLE_KEY}#`, refusedOf);
   else if (portable !== undefined) skipped.push({ id: PORTABLE_KEY, reason: "invalid" });
   return { rules, skipped };
 }
@@ -335,7 +362,7 @@ export function trustProject(
   expectedHash: string,
   by: string,
   at: number,
-  o: { readonly expectedRememberedHash?: string; readonly expectedAdopt?: readonly string[]; readonly also?: () => void } = {},
+  o: { readonly expectedRememberedHash?: string; readonly expectedAdopt?: readonly string[]; readonly expectedRootsHash?: string; readonly roots?: readonly MappedRoot[]; readonly also?: () => void } = {},
 ): Trusted {
   const read = readProject(dir);
   if ("error" in read) throw finError("INVALID_REQUEST", `${RULES_FILE} cannot be read`, { projectId, reason: "unreadable" }, `fix or remove ${RULES_FILE}, then trust the project again`);
@@ -358,15 +385,21 @@ export function trustProject(
       "list the project's rules again and trust what they show now",
     );
   }
+  // The roots' mappings as listed (#687 P5): without the hash (an older client) no root line is adopted.
+  const roots = o.roots ?? [];
+  const rootsHash = rootsHashOf(sibling.rules, roots);
+  if (o.expectedRootsHash !== undefined && o.expectedRootsHash !== rootsHash) {
+    throw finError("INVALID_REQUEST", "a linked folder or library a remembered line names was mapped otherwise since it was shown", { projectId, field: "expectedRootsHash", reason: "changed", rootsHash }, "list the project's rules again and trust what they show now");
+  }
   return store.atomically(() => {
     // What adoption takes is judged before the prune below, as the listing judged it (`adoptAll`).
     // Only lines the person was shown as adoptable (`expectedAdopt`), never more: fewer is fine (declined or adopted since).
     const shown = new Set(o.expectedAdopt ?? []);
-    const chosen = expected === undefined || skippedWhole(sibling) ? undefined : new Set([...adoptionOf(store, projectId, sibling.rules).adoptable].filter((r) => shown.has(r.id)));
+    const chosen = expected === undefined || skippedWhole(sibling) ? undefined : new Set([...adoptionOf(store, projectId, sibling.rules, roots).adoptable].filter((r) => shown.has(r.id) && (o.expectedRootsHash !== undefined || !isRootCommand(r.command))));
     // A remembered rule neither file holds as written any more loses its record (`RuleStore`).
     keepRemembered(store, projectId, sibling, main);
     const trust = store.trust(projectId, hash, by, at);
-    const adopted = chosen === undefined ? [] : adoptAll(store, projectId, sibling.rules, chosen, by, trust.trustedAt);
+    const adopted = chosen === undefined ? [] : adoptAll(store, projectId, sibling.rules, chosen, by, trust.trustedAt, roots);
     o.also?.();
     return { trust, rules: main.length, adopted, ...(sibling.hash === undefined ? {} : { rememberedHash: sibling.hash }) };
   });

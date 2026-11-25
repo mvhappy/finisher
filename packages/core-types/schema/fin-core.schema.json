@@ -2655,9 +2655,9 @@
     },
     "BranchCreated": {
       "additionalProperties": false,
-      "description": "The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and\nits `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a\nretry of a committed create answers with that create, `dry_run` false).",
+      "description": "The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and\nits `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a\nretry of a committed create answers with that create, `dry_run` false). The new branch is\n`branchInfo` on the wire (#571: `branch` names a branch by reference).",
       "properties": {
-        "branch": {
+        "branchInfo": {
           "$ref": "#/$defs/BranchView"
         },
         "dryRun": {
@@ -2668,7 +2668,7 @@
         }
       },
       "required": [
-        "branch",
+        "branchInfo",
         "record",
         "dryRun"
       ],
@@ -2705,12 +2705,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "generation": {
-          "description": "Bumped whenever an import takes records out of this branch's history (a rewind).",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
         "head": {
           "format": "uint64",
           "minimum": 0,
@@ -2727,6 +2721,12 @@
             "null"
           ]
         },
+        "rewinds": {
+          "description": "Bumped whenever an import takes records out of this branch's history (a rewind): the\ngeneration's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a\nclient reads a branch at).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "state": {
           "$ref": "#/$defs/BranchState"
         }
@@ -2738,15 +2738,15 @@
         "state",
         "head",
         "exportedThrough",
-        "generation"
+        "rewinds"
       ],
       "type": "object"
     },
     "BranchView": {
       "additionalProperties": false,
-      "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+      "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
       "properties": {
-        "createdBy": {
+        "author": {
           "type": "string"
         },
         "display": {
@@ -2785,7 +2785,7 @@
         "forkSeq",
         "head",
         "state",
-        "createdBy"
+        "author"
       ],
       "type": "object"
     },
@@ -2883,12 +2883,12 @@
           "minimum": 0,
           "type": "integer"
         },
-        "entries": {
+        "entriesTotal": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "pinned": {
+        "pinnedTotal": {
           "description": "Entries with at least one pin (never evicted).",
           "format": "uint64",
           "minimum": 0,
@@ -2897,9 +2897,9 @@
       },
       "required": [
         "bytes",
-        "entries",
+        "entriesTotal",
         "capBytes",
-        "pinned",
+        "pinnedTotal",
         "byRecipe"
       ],
       "type": "object"
@@ -3609,7 +3609,10 @@
     "Check": {
       "description": "One check's outcome.",
       "properties": {
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "name": {
           "type": "string"
         },
@@ -4211,13 +4214,14 @@
           },
           "type": "array"
         },
-        "deleted": {
+        "deletedTotal": {
+          "description": "Segment files deleted, a count (`deletedTotal` on the wire, #571).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "finished": {
-          "description": "Manifests finished (phase 2) and the segment files deleted.",
+          "description": "Manifests finished (phase 2).",
           "items": {
             "type": "string"
           },
@@ -4241,8 +4245,8 @@
           "minimum": 0,
           "type": "integer"
         },
-        "skipped": {
-          "description": "Why nothing ran (not holding the lease, read-only).",
+        "skipReason": {
+          "description": "Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:\n`skipped` is a list everywhere else).",
           "type": [
             "string",
             "null"
@@ -4271,7 +4275,7 @@
         "packsWritten",
         "replaced",
         "finished",
-        "deleted",
+        "deletedTotal",
         "waiting",
         "abandoned"
       ],
@@ -4317,7 +4321,9 @@
           ]
         },
         "details": {
-          "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+          "additionalProperties": true,
+          "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small.",
+          "type": "object"
         },
         "fix": {
           "type": "string"
@@ -4402,7 +4408,7 @@
         "doNotTrack": {
           "type": "boolean"
         },
-        "env": {
+        "envPurposes": {
           "$ref": "#/$defs/Purposes"
         },
         "rev": {
@@ -4420,7 +4426,7 @@
         "training",
         "basis",
         "rev",
-        "env",
+        "envPurposes",
         "doNotTrack"
       ],
       "type": "object"
@@ -4582,10 +4588,18 @@
     "CoreError": {
       "description": "A structured, machine-readable error. `code` is a stable `SCREAMING_SNAKE` string.",
       "properties": {
+        "class": {
+          "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+          "type": "string"
+        },
         "code": {
           "type": "string"
         },
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "description": "An object (arch §19; the output conventions type it so, #571).",
+          "type": "object"
+        },
         "fix": {
           "type": "string"
         },
@@ -4881,6 +4895,22 @@
           "minimum": 0,
           "type": "integer"
         },
+        "byKind": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Entries stored per kind (`byKind`).",
+          "type": "object"
+        },
+        "byProject": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ProjectPolicy"
+          },
+          "description": "Every project this server was told about, with its flag now (`byProject`).",
+          "type": "object"
+        },
         "bytes": {
           "description": "The `j-*` files' bytes (blobs not included).",
           "format": "uint64",
@@ -4893,43 +4923,28 @@
         "consent": {
           "$ref": "#/$defs/ConsentState"
         },
-        "dropped": {
-          "description": "Entries dropped since the journal opened.",
+        "droppedTotal": {
+          "description": "Entries dropped since the journal opened (`droppedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
+        "filesTotal": {
+          "description": "The `j-*` files (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "kinds": {
-          "additionalProperties": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "description": "Entries stored per kind.",
-          "type": "object"
-        },
-        "newest": {
+        "newestAt": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "oldest": {
-          "description": "The oldest entry's `ts` and the newest's (ms since the epoch).",
+        "oldestAt": {
+          "description": "The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "projects": {
-          "additionalProperties": {
-            "$ref": "#/$defs/ProjectPolicy"
-          },
-          "description": "Every project this server was told about, with its flag now.",
-          "type": "object"
         },
         "skippedUnknownProject": {
           "default": 0,
@@ -4945,13 +4960,13 @@
       "required": [
         "consent",
         "state",
-        "files",
+        "filesTotal",
         "bytes",
         "blobs",
         "blobBytes",
-        "dropped",
-        "kinds",
-        "projects"
+        "droppedTotal",
+        "byKind",
+        "byProject"
       ],
       "type": "object"
     },
@@ -7434,42 +7449,42 @@
       "type": "object"
     },
     "FileState": {
-      "description": "A catalog file's state in this server (Decision 34).",
+      "description": "A catalog file's state in this server (Decision 34); `kind` says which.",
       "oneOf": [
         {
           "properties": {
-            "state": {
+            "kind": {
               "const": "cached",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
         {
           "description": "Not cached and not queued: never requested, or background fetching is off.",
           "properties": {
-            "state": {
+            "kind": {
               "const": "missing",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
         {
           "properties": {
-            "state": {
+            "kind": {
               "const": "queued",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
@@ -7480,7 +7495,7 @@
               "minimum": 0,
               "type": "integer"
             },
-            "state": {
+            "kind": {
               "const": "fetching",
               "type": "string"
             },
@@ -7491,7 +7506,7 @@
             }
           },
           "required": [
-            "state",
+            "kind",
             "bytes",
             "total"
           ],
@@ -7499,22 +7514,23 @@
         },
         {
           "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
             "reason": {
               "type": "string"
             },
-            "retryAtMs": {
+            "retryAt": {
+              "description": "When the next fetch may start, ms since the Unix epoch (`retryAt`: the output\nconventions, #571).",
               "format": "int64",
               "type": "integer"
-            },
-            "state": {
-              "const": "failed",
-              "type": "string"
             }
           },
           "required": [
-            "state",
+            "kind",
             "reason",
-            "retryAtMs"
+            "retryAt"
           ],
           "type": "object"
         }
@@ -7824,8 +7840,11 @@
       "type": "object"
     },
     "FontFileStatus": {
-      "description": "One font file. `entry` and `style` name its catalog style, when the catalog lists it;\n`keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as.",
+      "description": "One font file. `entry` and `style` name its catalog style, when the catalog lists it;\n`keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as;\n`cache` its state in the font cache.",
       "properties": {
+        "cache": {
+          "$ref": "#/$defs/FileState"
+        },
         "entry": {
           "type": "string"
         },
@@ -7849,9 +7868,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "state": {
-          "$ref": "#/$defs/FileState"
-        },
         "style": {
           "type": "string"
         },
@@ -7869,7 +7885,7 @@
         "weight",
         "italic",
         "keys",
-        "state"
+        "cache"
       ],
       "type": "object"
     },
@@ -8144,10 +8160,18 @@
         "damaged": {
           "description": "The font cache or the catalog could not be used (`FONTS_DAMAGED`): nothing is\nfetched, and only font assets measure.",
           "properties": {
+            "class": {
+              "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+              "type": "string"
+            },
             "code": {
               "type": "string"
             },
-            "details": true,
+            "details": {
+              "additionalProperties": true,
+              "description": "An object (arch §19; the output conventions type it so, #571).",
+              "type": "object"
+            },
             "fix": {
               "type": "string"
             },
@@ -10025,13 +10049,13 @@
           },
           "type": "array"
         },
-        "range": {
-          "description": "The package's `hostApi` range.",
+        "wanted": {
+          "description": "The package's `hostApi` range: the host API it wants.",
           "type": "string"
         }
       },
       "required": [
-        "range",
+        "wanted",
         "host"
       ],
       "type": "object"
@@ -12418,24 +12442,25 @@
         "code": {
           "type": "string"
         },
-        "dropped": {
-          "description": "Entries dropped since the journal opened.",
+        "droppedTotal": {
+          "description": "Entries dropped since the journal opened (`droppedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
+        "filesTotal": {
+          "description": "The `j-*` files (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "newest": {
+        "newestAt": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "oldest": {
-          "description": "The oldest entry's `ts` and the newest's (ms since the epoch).",
+        "oldestAt": {
+          "description": "The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -12453,11 +12478,11 @@
       },
       "required": [
         "state",
-        "files",
+        "filesTotal",
         "bytes",
         "blobs",
         "blobBytes",
-        "dropped"
+        "droppedTotal"
       ],
       "type": "object"
     },
@@ -15949,13 +15974,13 @@
           "description": "The Node this host runs plugins on.",
           "type": "string"
         },
-        "range": {
-          "description": "The plugin's Node range (`runtime.node`), as `VersionReq` prints it.",
+        "wanted": {
+          "description": "The plugin's Node range (`runtime.node`), as `VersionReq` prints it: the Node it wants.",
           "type": "string"
         }
       },
       "required": [
-        "range",
+        "wanted",
         "node"
       ],
       "type": "object"
@@ -21282,7 +21307,7 @@
     },
     "ProxyResult": {
       "additionalProperties": false,
-      "description": "What `media.proxy` v1 answers for its item (the fingerprint).",
+      "description": "What `media.proxy` v1 answers for its item (the fingerprint), as the job row stores it. The\nstored shape never changes (#571): the wire names `decoder` `decoderName` and `size`\n`dimensions` as a job view or a media answer leaves the server.",
       "properties": {
         "audio": {
           "allOf": [
@@ -21484,22 +21509,22 @@
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
-          "description": "Files deleted or rewritten.",
+        "filesTotal": {
+          "description": "Files deleted or rewritten (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "removed": {
-          "description": "Entries.",
+        "removedTotal": {
+          "description": "Entries (`removedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "removed",
-        "files",
+        "removedTotal",
+        "filesTotal",
         "blobs"
       ],
       "type": "object"
@@ -22061,8 +22086,8 @@
           "minimum": 0,
           "type": "integer"
         },
-        "records": {
-          "description": "Records in the new database.",
+        "recordsTotal": {
+          "description": "Records in the new database (`recordsTotal` on the wire, #571).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -22111,7 +22136,7 @@
       },
       "required": [
         "reason",
-        "records",
+        "recordsTotal",
         "salvaged",
         "missingFromFolder",
         "rebuiltThrough",
@@ -22209,7 +22234,7 @@
           "minimum": 0,
           "type": "integer"
         },
-        "entries": {
+        "entriesTotal": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -22217,7 +22242,7 @@
       },
       "required": [
         "bytes",
-        "entries"
+        "entriesTotal"
       ],
       "type": "object"
     },
@@ -22239,7 +22264,7 @@
     },
     "RecoverGroup": {
       "additionalProperties": false,
-      "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;\n- `server`: the writer's server id (`unknown` when it cannot be told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
+      "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;\n  `origin`: the first row's;\n- `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be\n  told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
       "properties": {
         "branch": {
           "type": "string"
@@ -22251,7 +22276,8 @@
           "type": "array"
         },
         "firstCommittedAt": {
-          "format": "int64",
+          "description": "Milliseconds since the Unix epoch (`fin`'s output conventions, #571).",
+          "format": "unix-ms",
           "type": "integer"
         },
         "forkGroup": {
@@ -22300,18 +22326,18 @@
           },
           "type": "object"
         },
-        "records": {
+        "recordsBranch": {
+          "type": "string"
+        },
+        "recordsTotal": {
           "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
-        "recordsBranch": {
-          "type": "string"
-        },
         "recoverable": {
           "type": "boolean"
         },
-        "server": {
+        "serverId": {
           "type": "string"
         }
       },
@@ -22320,10 +22346,10 @@
         "recordsBranch",
         "branch",
         "forkSeq",
-        "records",
+        "recordsTotal",
         "reasons",
         "origin",
-        "server",
+        "serverId",
         "firstCommittedAt",
         "name",
         "children",
@@ -22549,7 +22575,7 @@
     "RegistryStatus": {
       "description": "One added registry (spec §5.1: `registry.json` and the trusted set).",
       "properties": {
-        "advisories": {
+        "advisoriesTotal": {
           "description": "Advisories in scope of the trusted set.",
           "format": "uint32",
           "minimum": 0,
@@ -22567,7 +22593,7 @@
           "type": "string"
         },
         "lastRefreshAt": {
-          "description": "Seconds since the epoch of the last successful refresh, `None` before the first.",
+          "description": "Milliseconds since the epoch of the last successful refresh, `None` before the first\n(`state.json` keeps seconds; converted here, the output conventions, #571).",
           "format": "int64",
           "type": "integer"
         },
@@ -22581,7 +22607,7 @@
         "path": {
           "type": "string"
         },
-        "plugins": {
+        "pluginsTotal": {
           "description": "Plugins listed (with at least one version), yanked-only ones included.",
           "format": "uint32",
           "minimum": 0,
@@ -22609,8 +22635,8 @@
         "rootSha256",
         "freshness",
         "trusted",
-        "plugins",
-        "advisories",
+        "pluginsTotal",
+        "advisoriesTotal",
         "maxStaleDays"
       ],
       "type": "object"
@@ -23203,7 +23229,14 @@
       "additionalProperties": false,
       "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
       "properties": {
-        "actor": true,
+        "actor": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            }
+          ],
+          "description": "The journal's [`Actor`](crate::events::Actor) shape (#571: typed on the wire; kept a\n`Value` here, as the server fills it)."
+        },
         "author": {
           "type": "string"
         },
@@ -23214,7 +23247,8 @@
           "type": "string"
         },
         "committedAt": {
-          "format": "int64",
+          "description": "Milliseconds since the Unix epoch (`fin`'s output conventions, #571).",
+          "format": "unix-ms",
           "type": "integer"
         },
         "kind": {
@@ -23266,8 +23300,13 @@
         "branch": {
           "type": "string"
         },
-        "generation": {
-          "$ref": "#/$defs/Generation"
+        "branchGeneration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Generation"
+            }
+          ],
+          "description": "`branchGeneration` on the wire (#571: `generation` is a policy generation, a number)."
         },
         "hash": {
           "type": "string"
@@ -23312,10 +23351,15 @@
           },
           "type": "array"
         },
-        "source": {
-          "$ref": "#/$defs/ReviewHead"
+        "sourceHead": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ReviewHead"
+            }
+          ],
+          "description": "`sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches)."
         },
-        "target": {
+        "targetHead": {
           "$ref": "#/$defs/ReviewHead"
         },
         "truncated": {
@@ -23323,8 +23367,8 @@
         }
       },
       "required": [
-        "source",
-        "target",
+        "sourceHead",
+        "targetHead",
         "entries",
         "conflicts",
         "truncated"
@@ -24634,7 +24678,7 @@
       "type": "string"
     },
     "SignedAdvisory": {
-      "description": "An advisory with the role that signed it.",
+      "description": "An advisory with the role that signed it. It answers as [`AdvisoryAnswer`]: the signed\nfile's `versions` range is `versionRange` there (#571).",
       "properties": {
         "action": {
           "$ref": "#/$defs/AdvisoryAction"
@@ -24659,7 +24703,7 @@
         "url": {
           "type": "string"
         },
-        "versions": {
+        "versionRange": {
           "description": "A semver range of affected versions.",
           "type": "string"
         }
@@ -24668,7 +24712,7 @@
         "signedBy",
         "id",
         "plugin",
-        "versions",
+        "versionRange",
         "severity",
         "action",
         "summary"
@@ -24967,7 +25011,10 @@
         "code": {
           "type": "string"
         },
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "fix": {
           "type": "string"
         },
@@ -27427,29 +27474,29 @@
     "TrustedVersions": {
       "description": "The versions of the trusted metadata roles; a role not yet fetched has none.",
       "properties": {
-        "root": {
+        "rootVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "snapshot": {
+        "snapshotVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "targets": {
+        "targetsVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "timestamp": {
+        "timestampVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "root"
+        "rootVersion"
       ],
       "type": "object"
     },
@@ -28344,7 +28391,7 @@
       "type": "object"
     },
     "Warning": {
-      "description": "A warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`.",
+      "description": "A warning in `fin`'s one warning shape `{code, message, details}` (#571), e.g.\n`REGISTRY_STALE {days, maxStaleDays, role}`.",
       "properties": {
         "code": {
           "type": "string"
@@ -28352,10 +28399,14 @@
         "details": {
           "additionalProperties": true,
           "type": "object"
+        },
+        "message": {
+          "type": "string"
         }
       },
       "required": [
         "code",
+        "message",
         "details"
       ],
       "type": "object"
@@ -28421,7 +28472,7 @@
     },
     "WaveResult": {
       "additionalProperties": false,
-      "description": "What `media.waveform` v1 answers for its item (the fingerprint).",
+      "description": "What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The\nstored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a\nmedia answer leaves the server (the answer's `levels` lists them).",
       "properties": {
         "bytes": {
           "description": "`peaks.bin`'s size.",

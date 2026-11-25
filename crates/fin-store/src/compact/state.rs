@@ -29,15 +29,19 @@ const ABANDONED_KEY: &str = "compactionAbandoned";
 #[derive(Debug, Clone, Default, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactReport {
-    /// Why nothing ran (not holding the lease, read-only).
+    /// Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:
+    /// `skipped` is a list everywhere else).
+    #[serde(rename = "skipReason")]
     pub skipped: Option<String>,
     /// Manifests written (phase 1).
     pub manifests: Vec<String>,
     pub packs_written: u32,
     /// Segments the new manifests replace.
     pub replaced: u32,
-    /// Manifests finished (phase 2) and the segment files deleted.
+    /// Manifests finished (phase 2).
     pub finished: Vec<String>,
+    /// Segment files deleted, a count (`deletedTotal` on the wire, #571).
+    #[serde(rename = "deletedTotal")]
     pub deleted: u32,
     /// `(manifest or branch, why)`: steps that wait and are retried.
     pub waiting: Vec<(String, String)>,

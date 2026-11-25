@@ -81,7 +81,7 @@ export async function recover({ tmp, sd, server, servers, sockets, writeFixture 
   const serverB = await startServer(sdB);
   servers.push(serverB);
   fb(["project", "open", b]);
-  await waitFor("server B to take its own lease", () => !fb(["project", "status"]).status.readOnly, 40_000);
+  await waitFor("server B to take its own lease", () => !fb(["project", "status"]).projectStatus.readOnly, 40_000);
   const bTail = [
     fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "2s"]),
     fb(["clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "1s"]),
@@ -104,7 +104,7 @@ export async function recover({ tmp, sd, server, servers, sockets, writeFixture 
   assertEqual(imported.imported, bTail.length, "the two tail records are imported");
   assertEqual(imported.groups.length, 1, "one group");
   const group = imported.groups[0];
-  assertEqual([group.recoverable, group.records, group.origin, group.forkSeq], [true, 2, "foreign", 2], "group");
+  assertEqual([group.recoverable, group.recordsTotal, group.origin, group.forkSeq], [true, 2, "foreign", 2], "group");
   const branchesBefore = fa(["branch", "ls", "--all"]).branches;
   const plan = fa(["project", "recover", "--create", "all", "--dry-run"]);
   assertEqual(plan.created.length, 1, "the dry run plans one branch");
@@ -131,7 +131,7 @@ async function exported(sd, cwd) {
   await waitFor(
     "the export to catch up",
     () => {
-      const m = fin(sd, cwd, ["project", "status"]).status.branches.find((x) => x.branch === "main");
+      const m = fin(sd, cwd, ["project", "status"]).projectStatus.branches.find((x) => x.branch === "main");
       return m.exportedThrough === m.head;
     },
     15_000,

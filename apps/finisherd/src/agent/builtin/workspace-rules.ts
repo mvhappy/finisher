@@ -69,7 +69,7 @@
 // `builtinExecutor` is the built-in harness's whole executor as `wiring.ts` runs it: the `fin`
 // tool's waits (`waitingOnApprovals`) around these rules around `builtinTools`. The `fin` tool
 // is not decided here: its commands meet the command rules in the chain.
-import type { Approval, FinError, Session } from "@finisher/contracts";
+import { type Approval, type FinError, portableRootOf, type Session } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { exitCodeOf } from "@finisher/contracts/errors";
 import { finError } from "../../errors.ts";
@@ -239,9 +239,13 @@ function cardOf(call: ToolCall, x: Explained, rule: string, layer: NonNullable<E
   const named = relativeName(x.command, call.cwd, realWorkspace(call.cwd), platform);
   // A name outside the workspace is the request's own words, never remembered.
   const command = named?.command ?? `tool:${call.tool}(${String((input as { path?: unknown } | null)?.path ?? ".")})`;
-  const never = named === undefined || x.remember === false || !exactlyRememberable(x.command);
-  // Named relative to the workspace: offers `session` alone (`approvals.ts` `scopesOf`, #592).
-  return subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}), ...(named?.workspace === undefined ? {} : { workspace: named.workspace }) });
+  // Its `${workspace}` name (#687 P4), relative to the real workspace only: offers `session` and `project` (`remember-scopes.ts`).
+  const portable = named?.workspace === "real" && x.portable !== undefined && portableRootOf(x.portable) === "workspace" ? x.portable : undefined;
+  const never = named === undefined || x.remember === false || (!exactlyRememberable(x.command) && portable === undefined);
+  // Named relative to the workspace: offers `session` alone without that name (`approvals.ts` `scopesOf`, #592).
+  const subject = subjectOf({ command, tag: RPC, payload: input, rule, layer, ...(never ? { remember: false as const } : {}), ...(named?.workspace === undefined ? {} : { workspace: named.workspace }), ...(portable === undefined ? {} : { portable }) });
+  // A decided name no rule can hold is remembered by its portable name alone (`portableOnly`; `withScopes` keeps the narrower list).
+  return portable !== undefined && !never && !exactlyRememberable(x.command) ? { ...subject, rememberScopes: ["project" as const] } : subject;
 }
 
 /** A card for the call, waited on: `allow`, or the tool result it ended with. */

@@ -258,7 +258,7 @@ fn an_idem_key_whose_tx_was_set_aside_is_reported_not_resent() {
     });
     let e = write(&backend, &globals, step).unwrap_err();
     assert_eq!(e.code, "TX_SET_ASIDE");
-    assert_eq!(exit_code(&e.code), 4);
+    assert_eq!(exit_code(&e.code, e.class.as_deref()), 4);
     assert_eq!(e.details["reason"], "SUPERSEDED");
     assert!(e.fix.unwrap().contains("new --idem-key"));
     assert!(backend.sent.borrow().is_none(), "never sent again");
@@ -370,7 +370,7 @@ fn idem_key_same_key_different_args_rejected() {
     backend.lookup = TxLookup::Committed(Box::new(landed_with("k", Some(other))));
     let e = write(&backend, &globals, delete("c9")).unwrap_err();
     assert_eq!(e.code, "IDEM_KEY_REUSED");
-    assert_eq!(exit_code(&e.code), 3);
+    assert_eq!(exit_code(&e.code, e.class.as_deref()), 3);
     // A commit without a hash (an older fin): compared by its ops, as before.
     backend.lookup = TxLookup::Committed(Box::new(landed_with("k", None)));
     assert_eq!(write(&backend, &globals, delete("c9")).unwrap()["rev"], 2);

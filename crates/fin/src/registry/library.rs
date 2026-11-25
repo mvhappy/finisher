@@ -1,53 +1,24 @@
-//! The 5D `library` commands' registry entries (plan 5D Task 14), listed after the job commands
-//! in [`crate::registry::commands`]. `fin library set` lists the human-only fields too: `fin`
-//! sends them and the server refuses them with `HUMAN_ONLY` (exit 7).
+//! The `library` commands (arch D54 Task 6, #230): each command's row, with its marks, and its RPC
+//! row. A new `library` command is a row in both lists here; `pnpm regen` lists the module in
+//! `index_gen.rs`.
 
-use crate::commands::library::{self as lib, RefArgs};
+use crate::commands::library as lib;
+use crate::commands::library::RefArgs;
 use crate::commands::library_set::SetArgs;
 use crate::commands::{project, search};
-use crate::registry::{Command, schema_of};
-use crate::registry_output::{Output, output_of};
+use crate::registry::{Command, act, read, schema_of};
+use crate::registry_output::output_of;
+use crate::registry_rpcs::{NONE, Row, row, rpc};
 
-const fn cmd(
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        name,
-        group,
-        args,
-        summary,
-        write: false,
-        mutates: false,
-        composable: false,
-        schema,
-        id: None,
-        aliases: &[],
-        output: Output::Untyped,
-    }
-}
+/// The module's place in the generated index; registry order is each row's `ord`.
+pub const ORDER: u32 = 1400;
 
-/// A command that is no project write but changes something (`mutates`, D4).
-const fn act(
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        mutates: true,
-        ..cmd(name, group, args, summary, schema)
-    }
-}
-
-pub const LIBRARY_COMMANDS: &[Command] = &[
+pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::LsOutput>(),
-        ..cmd(
+        sample: "library ls",
+        ..read(
+            1400,
             "library.ls",
             "library",
             "",
@@ -57,7 +28,9 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::StatusOutput>(),
-        ..cmd(
+        sample: "library status raw",
+        ..read(
+            1410,
             "library.status",
             "library",
             "<lib>",
@@ -67,7 +40,9 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::ScanOutput>(),
+        sample: "library scan raw --full --dir clips",
         ..act(
+            1420,
             "library.scan",
             "library",
             "<lib> [--full] [--dir <path>]…",
@@ -77,7 +52,9 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::FilesOutput>(),
-        ..cmd(
+        sample: "library files raw clips --state present --kind video --limit 5 --cursor c1",
+        ..read(
+            1430,
             "library.files",
             "library",
             "<lib> [<dir>] [--state <s>] [--kind <k>] [--limit <n>] [--cursor <c>]",
@@ -87,7 +64,9 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::ShowOutput>(),
-        ..cmd(
+        sample: "library show raw clips/a.mov",
+        ..read(
+            1440,
             "library.show",
             "library",
             "<lib> (<path> | --id <fileId>)",
@@ -97,7 +76,9 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SearchOutput>(),
-        ..cmd(
+        sample: "library search interview --lib raw --min-duration 90s --since 2026-11-01",
+        ..read(
+            1450,
             "library.search",
             "library",
             "[<query>] [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--max-duration <t>] [--min-width <px>] [--min-height <px>] [--since <date>] [--state <s>] [--limit <n>] [--cursor <c>]",
@@ -107,7 +88,9 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SetOutput>(),
+        sample: "library set raw --name Footage --include *.mov --poll 300 --pause",
         ..act(
+            1460,
             "library.set",
             "library",
             "<lib> [--name <n>] [--include <g>]… [--exclude <g>]… [--kinds all|<k>,…] [--poll demand|<s>] [--full daily|weekly|manual] [--pause|--resume]",
@@ -117,7 +100,9 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SearchOutput>(),
-        ..cmd(
+        sample: "search interview --kind video --limit 5",
+        ..read(
+            1470,
             "search",
             "library",
             "<query> [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--since <date>] [--limit <n>] [--cursor <c>]",
@@ -125,4 +110,31 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
             || schema_of::<search::SearchArgs>("search"),
         )
     },
+];
+
+pub const ROWS: &[Row] = &[
+    row!("library.ls", rpc!("library.list"), NONE),
+    row!("library.status", rpc!("library.status"), &["id"]),
+    row!(
+        "library.scan",
+        rpc!("library.scan"),
+        &["id", "full", "dirs"]
+    ),
+    row!(
+        "library.files",
+        rpc!("library.files"),
+        &["id", "dir", "state", "kind"]
+    ),
+    row!(
+        "library.show",
+        rpc!("library.file"),
+        &["id", "path", "fileId"]
+    ),
+    row!(
+        "library.search",
+        rpc!("library.search"),
+        &["query", "libraries"]
+    ),
+    row!("library.set", rpc!("library.set"), &["id"]),
+    row!("search", rpc!("library.search"), &["query", "libraries"]),
 ];

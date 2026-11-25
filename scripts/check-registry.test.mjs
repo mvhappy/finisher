@@ -7,17 +7,21 @@ import { fileURLToPath } from "node:url";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
 import { bundledAliases, untypedAdded } from "./check-registry.mjs";
 
-// The generator prints the registry for `registry` and the outputs for `outputs`.
+// The generator prints the registry for `registry`, the outputs for `outputs` and the flags for
+// `flags`.
 const OUTPUTS = { version: 1, outputs: { a: { type: "object" } } };
+const FLAGS = { version: 1, flags: ["dry-run", "project"] };
 const generatorOf = (registry, outputs = OUTPUTS) =>
-  `process.stdout.write(process.argv[2] === "outputs" ? ${JSON.stringify(JSON.stringify(outputs))} : ${JSON.stringify(JSON.stringify(registry))});`;
+  `const a = process.argv[2]; process.stdout.write(a === "outputs" ? ${JSON.stringify(JSON.stringify(outputs))} : a === "flags" ? ${JSON.stringify(JSON.stringify(FLAGS))} : ${JSON.stringify(JSON.stringify(registry))});`;
 const generator = generatorOf({ version: 1, commands: [{ name: "a" }] });
 const pretty = (v) => `${JSON.stringify(v, null, 2)}\n`;
 const freshOutputs = pretty(OUTPUTS);
-const files = (committed, outputs = freshOutputs) => ({
+const freshFlags = pretty(FLAGS);
+const files = (committed, outputs = freshOutputs, flags = freshFlags) => ({
   "gen.mjs": generator,
   "packages/contracts/registry.json": committed,
   "packages/contracts/fin-outputs.json": outputs,
+  "packages/contracts/fin-flags.json": flags,
 });
 const fresh = pretty({ version: 1, commands: [{ name: "a" }] });
 // The history check (`UNTYPED_OUTPUT_ADDED`) needs git; these fixtures have none.
@@ -35,15 +39,29 @@ test("a changed registry is drift", () => {
 });
 
 test("a missing registry is drift", () => {
-  const r = gate(fixtureRoot({ "gen.mjs": generator, "packages/contracts/fin-outputs.json": freshOutputs }));
+  const r = gate(fixtureRoot({ "gen.mjs": generator, "packages/contracts/fin-outputs.json": freshOutputs, "packages/contracts/fin-flags.json": freshFlags }));
   assert.equal(r.code, 1);
 });
 
 test("--write regenerates it", () => {
-  const root = fixtureRoot(files("{}\n", "{}\n"));
+  const root = fixtureRoot(files("{}\n", "{}\n", "{}\n"));
   assert.equal(gate(root, "--write").code, 0);
   assert.equal(gate(root).code, 0);
   assert.equal(readFileSync(join(root, "packages/contracts/fin-outputs.json"), "utf8"), freshOutputs);
+  assert.equal(readFileSync(join(root, "packages/contracts/fin-flags.json"), "utf8"), freshFlags);
+});
+
+test("changed flags are drift, naming fin-flags.json", () => {
+  const r = gate(fixtureRoot(files(fresh, freshOutputs, freshFlags.replace('"project"', '"projects"'))));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /REGISTRY_DRIFT: packages\/contracts\/fin-flags\.json differs from `fin schema --flags`/);
+  assert.doesNotMatch(r.out, /registry\.json differs|fin-outputs\.json differs/);
+});
+
+test("missing flags are drift", () => {
+  const r = gate(fixtureRoot({ "gen.mjs": generator, "packages/contracts/registry.json": fresh, "packages/contracts/fin-outputs.json": freshOutputs }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /fin-flags\.json/);
 });
 
 test("changed outputs are drift, naming fin-outputs.json", () => {
@@ -54,7 +72,7 @@ test("changed outputs are drift, naming fin-outputs.json", () => {
 });
 
 test("missing outputs are drift", () => {
-  const r = gate(fixtureRoot({ "gen.mjs": generator, "packages/contracts/registry.json": fresh }));
+  const r = gate(fixtureRoot({ "gen.mjs": generator, "packages/contracts/registry.json": fresh, "packages/contracts/fin-flags.json": freshFlags }));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /fin-outputs\.json/);
 });
@@ -126,6 +144,23 @@ test("rows without aliases pass the alias check", () => {
   const committed = pretty({ version: 1, commands: rows });
   const r = gate(fixtureRoot({ ...files(committed), "gen.mjs": generatorOf({ version: 1, commands: rows }) }));
   assert.equal(r.code, 0, r.out);
+});
+
+test("an output that breaks a convention fails, naming the output and the key (#571)", () => {
+  const outputs = { version: 1, outputs: { "agent.wait": { type: "object", properties: { child: { type: "string" }, doneAt: { type: "integer" } } } } };
+  const root = fixtureRoot({
+    "gen.mjs": generatorOf({ version: 1, commands: [{ name: "a" }] }, outputs),
+    "packages/contracts/registry.json": fresh,
+    "packages/contracts/fin-flags.json": freshFlags,
+    "packages/contracts/fin-outputs.json": pretty(outputs),
+    "scripts/output-conventions-allow.json": "[]\n",
+  });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /OUTPUT_SESSION_KEY: agent\.wait: child: /);
+  assert.match(r.out, /OUTPUT_TIMESTAMP: agent\.wait: doneAt: /);
+  writeFileSync(join(root, "scripts/output-conventions-allow.json"), JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["agent.wait"] }, { rule: "OUTPUT_TIMESTAMP", key: "doneAt", at: ["agent.wait"] }]));
+  assert.equal(gate(root).code, 0);
 });
 
 test("a bundled plugin command with aliases fails before the first public release (#727)", () => {

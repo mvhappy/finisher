@@ -160,7 +160,7 @@ fn a_light_tick_leaves_compaction_to_the_caller() {
     assert_eq!(done.deleted, 3, "{done:?}");
     assert!(!a.due_work().compaction);
     let json = serde_json::to_value(&done).unwrap();
-    assert_eq!(json["deleted"], 3);
+    assert_eq!(json["deletedTotal"], 3);
     assert!(json["packsWritten"].is_number());
 }
 

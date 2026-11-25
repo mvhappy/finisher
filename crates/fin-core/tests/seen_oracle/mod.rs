@@ -5,7 +5,15 @@
 
 mod cases;
 mod cases_723;
+mod cases_726;
+mod cases_746;
+mod cases_753;
+mod cases_767;
+mod history;
 mod reads;
+mod ripple;
+
+pub use history::History;
 
 use crate::common::gen4c::{G, World};
 use crate::seen_support::*;
@@ -38,7 +46,11 @@ pub enum Case {
     /// Passed; the two sides differ only on bob's own new entities, copies of what ours
     /// changes.
     Copied,
-    /// Passed; ours ripples, and the window's records, replayed unmapped, do not commute.
+    /// Passed; ours ripples where bob's records cannot be carried through its ripples, and the
+    /// sides differ: a linked move of ours a shift of his meets, a linked move of his whose
+    /// members ours' ripples move unequally, a place of his strictly inside a range ours
+    /// removed (`ripple::carried`), or ours not applying below his record, or his not
+    /// re-applying after it.
     Rippled,
     /// Passed; a record of bob's, replayed after ours, moved an edge of an entity ours made (a
     /// slide moving the edge of its new neighbour), which did not exist when he wrote it: the
@@ -47,46 +59,33 @@ pub enum Case {
 }
 
 /// A history of alice's and bob's records (`alice[i]`: whose), each record whose `undo[i]` is
-/// set being the undo of its author's previous record (a put-back, or a redo of an undo).
-/// An undo is an internal apply, as the history plans it (#703): its inverses may name a
-/// slide's sides, an item's own restore, which a client's write may not (#729). It panics
-/// when the inverse does not apply right after the record it undoes; when a record of the
-/// other author since meets it, the history would rebase it (`history::undo`), which this one
-/// does not (#745): counted ([`take_undos`]), the author writes `gs[i]` instead. One that
-/// applies there is committed raw, unrebased, and counted too.
+/// set being the undo of its author's previous record (a put-back), or its redo when that
+/// record is an undo. An undo is planned as the history plans it ([`History::undo`],
+/// `history::plan_undo`, #745): her inverses rebased over the other author's records since,
+/// in an internal apply (#703), so they may name a slide's sides, an item's own restore,
+/// which a client's write may not (#729). When the planner refuses it (`CONFLICT`), counted
+/// ([`take_undos`]), the author writes `gs[i]` instead; it panics when the planner refuses
+/// an undo of the head record.
 pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
-    let mut log = Log::new(base.clone());
+    let mut h = History::new(base);
     for (i, g) in gs.iter().enumerate() {
         let author = if alice[i % alice.len()] {
             "alice"
         } else {
             "bob"
         };
-        let state = log.head().clone();
-        let own = log.records.iter().rposition(|c| c.tx.author == author);
+        let state = h.log().head().clone();
+        let own = h.log().records.iter().rposition(|c| c.tx.author == author);
         if let (true, Some(r)) = (undo[i % undo.len()], own) {
-            let t = mine(author, "probe", 0, log.inverses[r].clone());
-            let internal = fin_core::ApplyMode::Internal;
-            match apply_tx_mode(&state, &t, &mut MemIds::after(&state), internal) {
-                Ok(_) => {
-                    // What `mixed` applied undos in before #729: client, unless an op is
-                    // internal.
-                    let refused =
-                        apply_tx_mode(&state, &t, &mut MemIds::after(&state), mode_of(&t));
-                    count_undo(&t.ops, refused.is_err());
-                    if r + 1 < log.records.len() {
-                        bump(&UNDO_OVER);
-                    }
-                    log.commit_in(author, &format!("u{i}"), t.ops, internal);
+            match h.undo(author, &format!("u{i}")) {
+                Ok(()) => {
+                    count_undo(h.log(), &state, r);
                     continue;
                 }
-                Err(e) if r + 1 == log.records.len() => {
-                    panic!(
-                        "u{i}: the undo of r{r} does not apply after it: {e}\n{:?}",
-                        t.ops
-                    )
+                Err(e) if r + 1 == h.log().records.len() => {
+                    panic!("u{i}: the planner refuses the undo of the head record r{r}: {e:?}")
                 }
-                Err(_) => bump(&UNDO_STALE),
+                Err(_) => bump(&UNDO_REFUSED),
             }
         }
         let mut w = World::new(&state, MemIds::after(&state), true);
@@ -94,36 +93,48 @@ pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
         let op = w.resolved(&op);
         let t = mine(author, "probe", 0, vec![op.clone()]);
         if apply_tx_mode(&state, &t, &mut MemIds::after(&state), mode_of(&t)).is_ok() {
-            log.commit(author, &format!("r{i}"), vec![op]);
+            h.commit(author, &format!("r{i}"), vec![op]);
         }
     }
-    log
+    h.into_log()
 }
 
 /// How [`mixed`]'s undos came out on this thread since the last [`take_undos`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Undos {
-    /// Committed (internal applies).
+    /// Committed (planned, internal applies).
     pub committed: usize,
     /// Committed, though an apply in [`mode_of`] their ops (a client's, unless an op is
     /// internal) refuses them: before #729 `mixed` wrote another record in their place.
     pub client_refused: usize,
     /// Committed undos (or redos) of a slide: their inverse a slide naming its sides.
     pub slides: usize,
-    /// Not committed: stale, a record of the other author since meets the inverse.
-    pub stale: usize,
-    /// Committed as the raw inverse over records of the other author since, which the history
-    /// would rebase over them first (#745): what it commits may differ.
+    /// Not committed: the planner refused them (`CONFLICT`: an inverse it cannot carry over
+    /// the other author's records since), and the author wrote another record instead.
+    pub refused: usize,
+    /// Committed over records of the other author since: planned over them.
     pub over: usize,
+    /// Committed with ops other than the raw inverse: the planner rebased them (#745); before
+    /// #745 `mixed` committed the raw inverse, or dropped it when it did not apply.
+    pub rebased: usize,
 }
 
-fn count_undo(ops: &[Op], client_refused: bool) {
+/// Counts the undo just committed at the head of `log` (`state`: the head before it), of
+/// own record `r`.
+fn count_undo(log: &Log, state: &Project, r: usize) {
+    let c = log.records.last().unwrap();
     bump(&UNDO_COMMITTED);
-    if client_refused {
+    if apply_tx_mode(state, &c.tx, &mut MemIds::after(state), mode_of(&c.tx)).is_err() {
         bump(&UNDO_CLIENT_REFUSED);
     }
-    if ops.iter().any(|op| matches!(op, Op::ItemSlide(_))) {
+    if c.tx.ops.iter().any(|op| matches!(op, Op::ItemSlide(_))) {
         bump(&UNDO_SLIDES);
+    }
+    if r + 2 < log.records.len() {
+        bump(&UNDO_OVER);
+    }
+    if c.tx.ops != log.inverses[r] {
+        bump(&UNDO_REBASED);
     }
 }
 
@@ -134,8 +145,9 @@ pub fn take_undos() -> Undos {
         committed: take(&UNDO_COMMITTED),
         client_refused: take(&UNDO_CLIENT_REFUSED),
         slides: take(&UNDO_SLIDES),
-        stale: take(&UNDO_STALE),
+        refused: take(&UNDO_REFUSED),
         over: take(&UNDO_OVER),
+        rebased: take(&UNDO_REBASED),
     }
 }
 
@@ -193,7 +205,7 @@ fn shift_under(s: &fin_core::Shift, track: &str, p: Rational) -> bool {
 /// members move by the named item's delta, so one op cannot put each back below his ripples.
 /// Only such a move is not read back and keeps the oracle's excuses for it; one no shift of
 /// his meets is read as any other op (#702).
-fn shifted_linked(frame: &Project, op: &Op, shifted: &[fin_core::Shift]) -> bool {
+pub fn shifted_linked(frame: &Project, op: &Op, shifted: &[fin_core::Shift]) -> bool {
     let places = placements(frame, op);
     places.first().is_some_and(|x| x.2)
         && places
@@ -206,52 +218,11 @@ fn linked_move(frame: &Project, op: &Op) -> bool {
     placements(frame, op).first().is_some_and(|x| x.2)
 }
 
-/// `t` with each place it names on a track (an insert's or move's) read back through
-/// `shifts` (bob's records', in order) there, the latest first, less a removal and put-back
-/// of one range ([`read_back`]): where it lands below them, so that his
-/// ripples, replayed after it, carry it where it is in the base (#635). The judge reads ours'
-/// position back through his shifts the same way, so an exact check, not an excuse for any
-/// difference on that track. Not a linked move's that a shift of his meets
-/// ([`shifted_linked`]): its members move by the named item's delta, which a place read back on
-/// one track would change on the others.
-pub fn unshifted(
-    frame: &Project,
-    t: &fin_core::Tx,
-    shifts: &[Vec<fin_core::Shift>],
-) -> fin_core::Tx {
-    use fin_core::rebase::{Assoc, StepMap};
-    let mut t = t.clone();
-    let shifted: Vec<fin_core::Shift> = shifts.iter().flatten().cloned().collect();
-    for op in &mut t.ops {
-        if shifted_linked(frame, op, &shifted) {
-            continue;
-        }
-        let (track, at) = match op {
-            Op::ItemInsert(i) => (&i.track, &mut i.at),
-            Op::ItemMove(m) => (&m.track, &mut m.at),
-            _ => continue,
-        };
-        for s in shifts.iter().rev().flat_map(|c| read_back(c, track)) {
-            let inverse = fin_core::Shift {
-                track: s.track.clone(),
-                from: s.from.checked_add(s.by).unwrap(),
-                by: s.by.checked_neg().unwrap(),
-                op: s.op,
-            };
-            *at = StepMap::from_shifts(vec![inverse])
-                .map(track, *at, Assoc::After)
-                .unwrap()
-                .pos;
-        }
-    }
-    t
-}
-
 /// One record's `shifts` on `track`, latest first, less each pair of consecutive ones whose
 /// second re-inserts exactly the range the first closed (a removal and put-back, in one op or
 /// over an undo's two): together they move no place, as the judge reads them
 /// (`seen_pos::read_back`, #723).
-fn read_back<'s>(shifts: &'s [fin_core::Shift], track: &str) -> Vec<&'s fin_core::Shift> {
+pub fn read_back<'s>(shifts: &'s [fin_core::Shift], track: &str) -> Vec<&'s fin_core::Shift> {
     let on: Vec<&fin_core::Shift> = shifts.iter().filter(|s| s.track == track).collect();
     let put_back = |q: &fin_core::Shift, s: &fin_core::Shift| {
         q.by.is_negative()
@@ -430,12 +401,12 @@ pub fn replay(
 }
 
 /// Item `id` in `p`.
-fn item_in(p: &Project, id: &str) -> Option<fin_core::Item> {
+pub fn item_in(p: &Project, id: &str) -> Option<fin_core::Item> {
     item_on(p, id).map(|(_, i)| i)
 }
 
 /// Item `id` in `p`, with the track it is on.
-fn item_on(p: &Project, id: &str) -> Option<(String, fin_core::Item)> {
+pub fn item_on(p: &Project, id: &str) -> Option<(String, fin_core::Item)> {
     p.timelines
         .iter()
         .flat_map(|tl| &tl.tracks)
@@ -448,11 +419,13 @@ thread_local! {
     static GATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static HOISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LINKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CARRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_COMMITTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_CLIENT_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_SLIDES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static UNDO_STALE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_OVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_REBASED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COMPARED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -484,10 +457,16 @@ pub fn take_linked() -> usize {
     LINKED.with(|g| g.replace(0))
 }
 
+/// How many cases on this thread, since the last call, checked a write of ours that ripples
+/// equal with a record of bob's whose places its ripples moved (`ripple::carried`, #726).
+pub fn take_carried() -> usize {
+    CARRIED.with(|g| g.replace(0))
+}
+
 /// Whether record `c` is one the real system never judges (#703): an undo (`mixed`'s `u{i}`)
-/// or an internal apply.
+/// or an internal apply, which [`Log::commit_in`] stores without `seenRev` (#746).
 fn unjudged(c: &fin_core::CommittedTx) -> bool {
-    c.tx.tx_id.starts_with('u') || mode_of(&c.tx) == fin_core::ApplyMode::Internal
+    c.tx.seen_rev.is_none()
 }
 
 /// Whether alice's record `r` passes the judge at `seen`: judged as her write planned at its
@@ -565,8 +544,8 @@ fn hoisted(
 /// are transparent and skipped), then bob's records replayed, it gives the base with it
 /// applied, on the same ids. Escapes, each counted: an append, only when the two sides
 /// differ on nothing but the track a record of bob's appended to at or before our position;
-/// bob's own new entities copying what ours changes; a ripple of ours, whose window records
-/// would need rebasing over it. After the base the write is the engine's: applied at the
+/// bob's own new entities copying what ours changes; a ripple of ours that bob's records
+/// cannot be carried through (`ripple::carried`; a ripple they can is checked exactly). After the base the write is the engine's: applied at the
 /// head with the ops sent (the identity rule), after what was written there.
 pub fn commutes(
     log: &Log,
@@ -708,24 +687,29 @@ fn check(
         .flatten()
         .cloned()
         .collect();
-    // Ours where its author placed it, read back below bob's ripples.
+    // Ours where its author placed it, read back below bob's ripples (`ripple::below`).
+    let steps = ripple::steps(&t, &own.diff);
+    let ours = (&sent, steps.as_slice());
+    // Ours' places in the base frame (`ripple::based`): an op's own is after ours' earlier
+    // ops. Whether a linked move of ours meets a shift of bob's is read there.
+    let based = ripple::based(&sent, &steps);
     let below = apply_tx_mode(
         &start,
-        &unshifted(frame, &sent, &shifts),
+        &ripple::below(&start, frame, ours, &shifts, (mode, &union)),
         &mut MemIds::after(&union),
         mode,
     );
     // Read back below bob's records, an overwrite of ours would split an item: what alice
     // read at its place is not what is there (the judge reads the items a place covers). Not
     // a linked move's that a shift of bob's meets, whose place is not read back
-    // ([`unshifted`]). Only this refusal: it is the one that reads a place against what lies
+    // (`ripple::below`). Only this refusal: it is the one that reads a place against what lies
     // there. Every other one the runs meet below bob's records (#702, 20 seeds x 4096: an
     // asset, font or style in use, a track or bin not empty, the last timeline) refuses a
     // removal of ours his records enabled by taking a use away: `Enabled`, counted below.
     let splits = below
         .as_ref()
         .is_err_and(|e| e.code == "OVERWRITE_SPLITS_ITEM")
-        && !sent
+        && !based
             .ops
             .iter()
             .any(|op| shifted_linked(frame, op, &shifted));
@@ -772,11 +756,39 @@ fn check(
         );
         return Ok(Case::Enabled);
     }
-    for &r in &replayed {
+    // Ours ripples: each record of bob's is replayed with its places carried through ours'
+    // ripples in the state it was made on, `without` ours (`ripple::carried`), and the sides
+    // must be equal. Not for a linked move of ours a shift of his meets: its members move by
+    // the named item's delta, unequal to what his shifts did on each member's track, so ours
+    // cannot be placed below his records (`ripple::below`); nor where a carry is undefined. Only
+    // those keep the excuse (`Rippled`).
+    let ripples = !own.diff.shifts.is_empty();
+    let mut uncarried = ripples
+        && based
+            .ops
+            .iter()
+            .any(|op| shifted_linked(frame, op, &shifted));
+    let mut without = start.clone();
+    // A record of bob's whose places ours' ripples moved.
+    let mut moved = false;
+    for (k, &r) in replayed.iter().enumerate() {
         let as_was = put_back_as_was(log, r);
-        let next = left
-            .as_ref()
-            .and_then(|p| replay(p, &log.records[r], &as_was));
+        let c = &log.records[r];
+        let mut rec = std::borrow::Cow::Borrowed(c);
+        if ripples && !uncarried {
+            match ripple::carried(&without, frame, ours, &shifts[k..], c, (mode, &union)) {
+                Some(x) => {
+                    moved |= x.tx != c.tx;
+                    rec = std::borrow::Cow::Owned(x);
+                }
+                None => uncarried = true,
+            }
+            match fin_core::apply_committed(&without, &c.tx, &c.bindings) {
+                Ok(a) => without = a.project,
+                Err(_) => uncarried = true,
+            }
+        }
+        let next = left.as_ref().and_then(|p| replay(p, &rec, &as_was));
         for ch in next.iter().flat_map(|a| &a.diff.changes) {
             if ch.edge.is_some() && ours_new.contains(&ch.id) && !met.contains(&ch.id) {
                 met.push(ch.id.clone());
@@ -801,6 +813,9 @@ fn check(
         left = next;
     }
     if left == right {
+        if moved && !uncarried {
+            bump(&CARRIED);
+        }
         return Ok(Case::Checked);
     }
     // Bob's new entities, none on a track ours is on: a copy he made elsewhere.
@@ -819,7 +834,7 @@ fn check(
     {
         return Ok(Case::Met);
     }
-    if !own.diff.shifts.is_empty() {
+    if uncarried {
         return Ok(Case::Rippled);
     }
     // Bob's copies are excused whatever else differs: the checks below compare without them
@@ -889,9 +904,9 @@ fn check(
     }
     // A place of ours at or past the end a record of bob's appended to its track (an append
     // after an append, which the judge passes), or, for a linked move a shift of his meets
-    // only (not read back: [`unshifted`]), at or after a shift of his there: the sides may
+    // only (not read back: `ripple::below`), at or after a shift of his there: the sides may
     // differ on those tracks, on nothing else.
-    let under: Vec<String> = sent
+    let under: Vec<String> = based
         .ops
         .iter()
         .flat_map(|op| {
@@ -901,7 +916,7 @@ fn check(
                 .map(move |(track, p, _)| (track, p, linked))
         })
         .filter(|(track, p, linked)| {
-            // The shifts as replayed (`shifted`), as `shifted_linked` and `unshifted` read
+            // The shifts as replayed (`shifted`), as `shifted_linked` and `ripple::below` read
             // them (#721).
             replayed
                 .iter()

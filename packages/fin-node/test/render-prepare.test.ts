@@ -107,23 +107,39 @@ test("prepare at the checked rev writes snapshot, manifest and params; refusals 
   const inDir = join(tmp, "jobs", "j1", "in");
   mkdirSync(inDir, { recursive: true });
   const opts = { paramsJson: JSON.stringify(params) };
+  // #327's job-input plan: no host paths in the answer or the manifest; `in/inputs.json` names
+  // each input by its location, for the materialiser (#701).
   const done = JSON.parse(await e.prepareRenderJob(roots, "main", facts.rev, "tl1", "0", "5", inDir, opts)) as {
     rev: number;
     planSamples: { at: string; blake3: string }[];
     audioPlan: string;
-    sources: string[];
+    legacy: Record<string, string>;
+    sizeCap: number;
+    qualified: unknown[];
+    software?: string[];
   };
   expect(done.rev).toBe(1);
   expect(done.planSamples.map((s) => s.at)).toEqual(["0", "149/30"]);
   expect(done.audioPlan).toMatch(/^[0-9a-f]{64}$/);
-  expect(done.sources).toEqual([a1]);
-  expect(readdirSync(inDir).sort()).toEqual(["manifest.json", "params.json", "snapshot.json"]);
+  // The original is folder-rooted, not `legacy`; the cap is the template's bitrate over the range.
+  expect(done).toMatchObject({ legacy: {}, qualified: [], software: ["svt-av1"] });
+  expect(done.sizeCap).toBeGreaterThan(0);
+  expect(readdirSync(inDir).sort()).toEqual(["inputs.json", "manifest.json", "params.json", "snapshot.json"]);
   const read = (name: string) => JSON.parse(readFileSync(join(inDir, name), "utf8"));
   expect(read("snapshot.json")).toMatchObject({ branch: "main", rev: 1 });
   // The marker committed after the preflight is not in the snapshot (empty markers are omitted).
   expect(read("snapshot.json").project.timelines[0].markers ?? []).toEqual([]);
   const manifest = read("manifest.json");
-  expect(manifest.assets).toEqual([expect.objectContaining({ asset, original: expect.objectContaining({ path: a1 }) })]);
+  expect(manifest.assets).toEqual([expect.objectContaining({ asset, kind: "media", input: `asset:${asset}` })]);
+  // Portable: the answer and the manifest name inputs, never the original's host path (as JSON
+  // writes it: a Windows path's `\` escaped).
+  const hostPath = JSON.stringify(a1).slice(1, -1);
+  expect(JSON.stringify(manifest)).not.toContain(hostPath);
+  expect(JSON.stringify(done)).not.toContain(hostPath);
+  const inputs = read("inputs.json");
+  expect(inputs.inputs).toEqual([
+    expect.objectContaining({ name: `asset:${asset}`, kind: "file", source: expect.objectContaining({ type: "asset", asset, location: expect.objectContaining({ path: "a1.wav" }) }) }),
+  ]);
   // Originals only: no asset lists a proxy (empty lists are omitted), and no cache entry.
   expect(manifest.assets.every((a: { proxies?: unknown[] }) => (a.proxies ?? []).length === 0)).toBe(true);
   expect(manifest.pcm ?? {}).toEqual({});

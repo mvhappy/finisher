@@ -30,6 +30,7 @@ pub(crate) fn check(now: SystemTime, last_refresh_at: Option<i64>) -> Result<(),
             "the clock is {} hour(s) behind the last refresh; fix the clock, then refresh",
             (last - now) / 3600
         ),
-        serde_json::json!({ "now": now, "lastRefreshAt": last }),
+        // ms in the details (the output conventions, #571); `state.json` keeps seconds.
+        serde_json::json!({ "now": now.saturating_mul(1000), "lastRefreshAt": last.saturating_mul(1000) }),
     ))
 }

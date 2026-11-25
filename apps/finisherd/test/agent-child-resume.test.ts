@@ -80,14 +80,14 @@ async function until<A>(f: () => A | undefined | false, what: string, ms = 8000)
 
 /** A running parent (started by a person) and its client. */
 async function parentOf(local: NdjsonClient, projectId: string) {
-  const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
   await until(() => get(session.id).status === "running", "the parent runs");
   return { session, client: await clientOf(session.id) };
 }
 
 /** A child `by` spawns, running its brief. */
 async function spawn(by: NdjsonClient, projectId: string, extra: Record<string, unknown> = {}): Promise<Session> {
-  const child = ok<{ session: Session }>(await by.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", ...extra })).session;
+  const child = ok<{ sessionInfo: Session }>(await by.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", ...extra })).sessionInfo;
   await until(() => srv().core.store.runs(child.id).length === 1, "the brief's run");
   return child;
 }
@@ -108,16 +108,16 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
     ok(await p.client.call("agent.session.interrupt", { sessionId: c.id }));
     expect(await interrupted(c.id)).toMatchObject({ statusReason: "parentInterrupt" });
     // The texts come from the notice: nobody copies them.
-    const resumed = ok<{ session: Session; run?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
-    expect(resumed.run?.trigger).toBe("prompt");
+    const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
+    expect(resumed.runInfo?.trigger).toBe("prompt");
     await until(() => fake().log.turns.at(-1)?.text === "first\n\nsecond", "the resent texts");
-    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
+    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.runInfo!.id);
     expect(prompts.map((x) => (x.payload as { text: string }).text)).toEqual(["first\n\nsecond"]);
     // Interrupted again by the parent: a resume with a prompt.
     ok(await p.client.call("agent.session.interrupt", { sessionId: c.id }));
     await interrupted(c.id);
-    const again = ok<{ session: Session; run?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, prompt: "go on" }));
-    expect(again.run).toBeDefined();
+    const again = ok<{ sessionInfo: Session; runInfo?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, prompt: "go on" }));
+    expect(again.runInfo).toBeDefined();
     await until(() => fake().log.turns.at(-1)?.text === "go on", "the prompt");
     // The last run handed nothing back: resendReturned has nothing to send.
     ok(await p.client.call("agent.session.interrupt", { sessionId: c.id }));
@@ -155,8 +155,8 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
       expect(get(child.id).status, what).toBe("interrupted");
     }
     // A person resumes any of them.
-    expect(ok<{ session: Session }>(await local.call("agent.session.resume", { sessionId: byPerson.id })).session.status).toBe("idle");
-    expect(ok<{ session: Session }>(await local.call("agent.session.resume", { sessionId: exited.id })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.resume", { sessionId: byPerson.id })).sessionInfo.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.resume", { sessionId: exited.id })).sessionInfo.status).toBe("idle");
   });
 
   test("a finisherd crash needs a person too", async () => {
@@ -169,7 +169,7 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
     expect(get(c.id)).toMatchObject({ status: "interrupted", statusReason: "serverRestart" });
     const parent = await clientOf(p.session.id);
     expectDenied(await parent.call("agent.session.resume", { sessionId: c.id }), "interruptedByOther", "a crash");
-    expect(ok<{ session: Session }>(await (await srv().local()).call("agent.session.resume", { sessionId: c.id })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await (await srv().local()).call("agent.session.resume", { sessionId: c.id })).sessionInfo.status).toBe("idle");
   });
 
   test("a sibling, a grandparent, the child itself and an agent of no session are refused", async () => {
@@ -200,8 +200,8 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
     ok(exit);
     expectDenied(await client.call("agent.session.resume", { sessionId: g.id }), "noSession", "no session's");
     // Its own parent does; a person may resume anything in reach.
-    expect(ok<{ session: Session }>(await c1Client.call("agent.session.resume", { sessionId: g.id })).session.status).toBe("idle");
-    expect(ok<{ session: Session }>(await local.call("agent.session.resume", { sessionId: c2.id })).session.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await c1Client.call("agent.session.resume", { sessionId: g.id })).sessionInfo.status).toBe("idle");
+    expect(ok<{ sessionInfo: Session }>(await local.call("agent.session.resume", { sessionId: c2.id })).sessionInfo.status).toBe("idle");
   });
 
   test("the runtime checks again under the session's lock (a cause that changed after stage 4)", async () => {
@@ -247,16 +247,16 @@ describe("resendReturned over a malformed steerReturned notice (#606)", () => {
       ],
     };
     const { local, projectId } = await boot([MALFORMED, WORKING]);
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     await until(() => srv().core.store.nodes(session.id).some((x) => x.kind === "notice" && "steerReturned" in (x.payload as object)), "the notice");
     ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
     await interrupted(session.id);
-    const resumed = ok<{ session: Session; run?: Run }>(await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true }));
-    expect(resumed.run).toBeDefined();
+    const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true }));
+    expect(resumed.runInfo).toBeDefined();
     const block = clientContextBlock({ selection: sel });
     await until(() => fake().log.turns.length === 2, "the resend");
     expect(fake().log.turns.at(-1)?.text).toBe(`first\n\nsecond\n\nthird\n\n${block}`);
-    const prompts = srv().core.store.nodes(session.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
+    const prompts = srv().core.store.nodes(session.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.runInfo!.id);
     expect(prompts.map((x) => x.payload)).toEqual([{ text: "first\n\nsecond\n\nthird", clientContext: { selection: sel }, trigger: "prompt" }]);
   });
 
@@ -264,7 +264,7 @@ describe("resendReturned over a malformed steerReturned notice (#606)", () => {
     const notice = (steers: unknown) => ({ type: "notice", name: "steerReturned", details: { harness: "fake", steers } });
     const NOT_A_LIST: FakeScript = { name: "notAList", turns: [[{ emit: [returned("stale"), notice({ text: "x" }), msg("working")] }, { awaitAnswer: "never" }]] };
     const { local, projectId } = await boot([NOT_A_LIST, WORKING]);
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     await until(() => srv().core.store.nodes(session.id).filter((x) => x.kind === "notice" && "steerReturned" in (x.payload as object)).length === 2, "the notices");
     ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
     await interrupted(session.id);
@@ -291,7 +291,7 @@ describe("a queued run's steers are handed back too (review of the hand-back)", 
     // One slot: the parent's run holds it, so its child's brief waits.
     const { local, projectId } = await boot([WORKING], { maxLiveBuiltin: 1 });
     const p = await parentOf(local, projectId);
-    const c = ok<{ session: Session }>(await p.client.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session;
+    const c = ok<{ sessionInfo: Session }>(await p.client.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo;
     await until(() => srv().core.store.nodes(c.id).some((x) => x.kind === "notice"), "queued");
     expect(ok<{ queued: boolean }>(await p.client.call("agent.session.steer", { sessionId: c.id, text: "one" }))).toEqual({ queued: true });
     expect(ok<{ queued: boolean }>(await p.client.call("agent.session.steer", { sessionId: c.id, text: "two" }))).toEqual({ queued: true });
@@ -299,15 +299,15 @@ describe("a queued run's steers are handed back too (review of the hand-back)", 
     expect(await interrupted(c.id)).toMatchObject({ statusReason: "parentInterrupt" });
     await until(() => returnedIn(c.id).length > 0, "the hand-back");
     expectBack(c.id, ["one", "two"]);
-    const resumed = ok<{ session: Session; run?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
-    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
+    const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
+    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.runInfo!.id);
     expect(prompts.map((x) => (x.payload as { text: string }).text)).toEqual(["one\n\ntwo"]);
   });
 
   test("ended before admission: the held steer comes back in the ended run", async () => {
     const { local, projectId } = await boot([WORKING], { maxLiveBuiltin: 1 });
     await parentOf(local, projectId);
-    const b = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" })).session;
+    const b = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" })).sessionInfo;
     await until(() => srv().core.store.nodes(b.id).some((x) => x.kind === "notice"), "queued");
     expect(ok<{ queued: boolean }>(await local.call("agent.session.steer", { sessionId: b.id, text: "faster" }))).toEqual({ queued: true });
     ok(await local.call("agent.session.end", { sessionId: b.id }));
@@ -319,7 +319,7 @@ describe("a queued run's steers are handed back too (review of the hand-back)", 
     // The parent holds the one slot; the queued session's process cannot start when it is admitted.
     const { local, projectId } = await boot([WORKING, { name: "broken", spawnFails: true, turns: [] }], { maxLiveBuiltin: 1 });
     const a = await parentOf(local, projectId);
-    const b = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" })).session;
+    const b = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" })).sessionInfo;
     await until(() => srv().core.store.nodes(b.id).some((x) => x.kind === "notice"), "queued");
     ok(await local.call("agent.session.steer", { sessionId: b.id, text: "later" }));
     ok(await local.call("agent.session.end", { sessionId: a.session.id }));
@@ -331,7 +331,7 @@ describe("a queued run's steers are handed back too (review of the hand-back)", 
   test("an admitted run's held steers are steered in, never handed back", async () => {
     const { local, projectId } = await boot([WORKING], { maxLiveBuiltin: 1 });
     const a = await parentOf(local, projectId);
-    const b = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" })).session;
+    const b = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" })).sessionInfo;
     await until(() => srv().core.store.nodes(b.id).some((x) => x.kind === "notice"), "queued");
     ok(await local.call("agent.session.steer", { sessionId: b.id, text: "go on" }));
     ok(await local.call("agent.session.end", { sessionId: a.session.id }));

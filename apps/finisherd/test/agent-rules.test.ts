@@ -13,7 +13,8 @@ import { builtinTools } from "../src/agent/builtin/tools.ts";
 import { commandNaming, commandsOf } from "../src/agent/command-of.ts";
 import { globMatch } from "../src/agent/glob.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
-import { commandRules, harnessLift, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
+import { commandRules } from "../src/agent/command-rules.ts";
+import { harnessLift, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
 import { settingsRules } from "../src/agent/trust.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
@@ -220,7 +221,8 @@ describe("units", () => {
   test("bundled_role_defaults_are_the_role_layer", () => {
     const editor = BUNDLED_ROLES.get("editor")!;
     expect(effect(editor.rules, "plugin.install")).toBe("deny");
-    expect(effect(editor.rules, "workspace.gc")).toBe("ask");
+    // The role carries no gc rule (#731): the built-in managed ask asks (`agent-rules-gc.test.ts`).
+    expect(effect(editor.rules, "workspace.gc")).toBe("allow");
     // No rule on asset.add (7G OD2 removed `default.asset-add`).
     expect(effect(editor.rules, "asset.add")).toBe("allow");
     // `ask render` holds over 10 minutes in draft only.
@@ -706,8 +708,8 @@ describe("rules on a server", () => {
   test("agent.rules.list for a session: its role's rules with the others", async () => {
     const { owner, session } = await setUp();
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", sessionId: session.id }));
-    const { rules } = ok<{ rules: Array<Rule & { applies: boolean; sessionId?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
+    const { rules } = ok<{ rules: Array<Rule & { applies: boolean; session?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
     expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.render-long-draft"]));
-    expect(rules.find((r) => r.layer === "local")).toMatchObject({ sessionId: session.id, applies: true });
+    expect(rules.find((r) => r.layer === "local")).toMatchObject({ session: session.id, applies: true });
   });
 });

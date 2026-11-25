@@ -5,9 +5,9 @@
 use crate::common::*;
 use fin_core::rebase::{Conflict, Judge, Since, Window, rewind};
 use fin_core::{
-    ApplyMode, ChangeKind, CommittedTx, DeleteMode, Edge, EffectAdd, InsertMode, Interp, ItemBody,
-    ItemDelete, ItemInsert, ItemTrim, KeyframeSet, MemIds, Op, ParamSet, ParamValue, Project,
-    Rational, TrimMode, Tx, apply_tx_mode,
+    Applied, ApplyMode, ChangeKind, CommittedTx, DeleteMode, Edge, EffectAdd, InsertMode, Interp,
+    ItemBody, ItemDelete, ItemInsert, ItemTrim, KeyframeSet, Link, MemIds, Op, ParamSet,
+    ParamValue, Project, Rational, TrimMode, Tx, apply_tx_mode,
 };
 
 /// A branch's records, the state after each (`states[rev]`) and each record's inverse. Ids are
@@ -50,22 +50,32 @@ impl Log {
     }
 
     /// [`Log::commit`] in `mode`: an undo or redo is an internal apply, as the history plans
-    /// it (#703, #729), whatever its ops.
+    /// it (#703, #729), whatever its ops. A record the judge checked carries `seenRev` (its
+    /// base, as stored: only its presence is read, #746); an undo (`u…`) or an internal apply,
+    /// which the judge never checks, carries none.
     pub fn commit_in(&mut self, author: &str, tx_id: &str, ops: Vec<Op>, mode: ApplyMode) {
         let rev = self.records.len() as u64 + 1;
         let p = self.states.last().unwrap();
         // Stored canonical, as a store does: time-form keys in their key form.
-        let t = mine(author, tx_id, rev - 1, ops);
+        let mut t = mine(author, tx_id, rev - 1, ops);
+        let judged = mode == ApplyMode::Client && !tx_id.starts_with('u');
+        t.seen_rev = judged.then_some(rev - 1);
         let t = fin_core::canonicalize(p, &t).unwrap_or(t);
         let a =
             apply_tx_mode(p, &t, &mut self.ids, mode).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
+        self.push(t, a, None);
+    }
+
+    /// Appends `t`, already applied at the head as `a` (a planned record: its ids allocated
+    /// from [`Log::ids`]), with `link`.
+    pub fn push(&mut self, t: Tx, a: Applied, link: Option<Link>) {
         self.records.push(CommittedTx {
             min_schema_version: None,
-            rev,
+            rev: self.records.len() as u64 + 1,
             tx: t,
             diff: a.diff,
             bindings: a.bindings,
-            link: None,
+            link: link.map(Box::new),
         });
         self.inverses.push(a.inverse);
         self.states.push(a.project);

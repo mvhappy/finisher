@@ -242,8 +242,11 @@ fn entry(c: &PluginCommandInfo) -> Value {
     } else {
         format!("fin {id} {} {args}", c.command)
     };
+    // `plugin` is the bare id, as the answer's own `plugin` and every other output name a
+    // plugin; its version is `version` (#571 item 28).
+    let version = c.plugin.get(id.len() + 1..).unwrap_or_default();
     json!({
-        "name": c.name, "plugin": c.plugin, "command": c.command, "usage": line,
+        "name": c.name, "plugin": id, "version": version, "command": c.command, "synopsis": line,
         "title": c.title, "writes": c.writes, "timeoutS": c.timeout_s, "args": c.args,
     })
 }
@@ -338,15 +341,22 @@ const RUN_SLACK_S: u64 = 15;
 /// A run's failure, and whether its request was sent: a connection that never opened (or never
 /// proved itself) ran nothing, whatever the code says.
 struct RunFailure {
-    error: CoreError,
+    /// Boxed: a `CoreError` and the flag beside it pass clippy's `result_large_err` size.
+    error: Box<CoreError>,
     sent: bool,
 }
 
 /// `plugin.command.run` on a connection of its own that waits `wait`, outside the run's overall
 /// deadline (as `fin wait`): an ordinary call gives up after 30 s, a command may take 60.
 fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Value, RunFailure> {
-    let sent = |error| RunFailure { error, sent: true };
-    let unsent = |error| RunFailure { error, sent: false };
+    let sent = |error| RunFailure {
+        error: Box::new(error),
+        sent: true,
+    };
+    let unsent = |error| RunFailure {
+        error: Box::new(error),
+        sent: false,
+    };
     if backend.dry_run_only() {
         return backend
             .server_call("plugin.command.run", payload)
@@ -363,7 +373,8 @@ fn long_call(backend: &dyn Backend, payload: Value, wait: Duration) -> Result<Va
 /// What fin answers when the run's answer was lost: a writing run whose request was sent may
 /// have committed.
 fn lost(failure: RunFailure, name: &str, writes: bool, dry_run: bool) -> CoreError {
-    let RunFailure { error: mut e, sent } = failure;
+    let RunFailure { error, sent } = failure;
+    let mut e = *error;
     if !sent || !writes || dry_run || !crate::client::IN_FLIGHT_CODES.contains(&e.code.as_str()) {
         return crate::seen::write::plugin_refused(e);
     }
@@ -474,7 +485,7 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
                 list = fetch(backend)?;
                 fresh = true;
                 if list.digest == before {
-                    return Err(f.error);
+                    return Err(*f.error);
                 }
                 args = resolve(&list, inv, command)?;
             }

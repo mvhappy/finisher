@@ -78,14 +78,14 @@ export async function run() {
       agentOk(cred, ["--branch", branch, "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", asset, "--dur", dur]);
 
     step(2, "the agent makes a branch with four edits; main is protected; it asks for a review");
-    const work = agentOk(agent, ["branch", "new", "work"]).branch;
+    const work = agentOk(agent, ["branch", "new", "work"]).branchInfo;
     const edits = [1, 2, 3, 4].map((n) => insert(agent, "work", `${n}s`).txId);
     refused(as(agent, ["--branch", "main", "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", asset, "--dur", "1s"]), 7, "BRANCH_NOT_ALLOWED", "an own-branch credential on main");
     refused(as(wide, ["--branch", "main", "clip", "insert", "--no-audio", "--track", "t1", "--at", "end", "--asset", asset, "--dur", "1s"]), 7, "BRANCH_PROTECTED", "a wide credential on protected main");
     const summary1 = "SECRET-SUMMARY-1";
     const requested = agentOk(agent, ["review", "request", "--branch", "work", "--title", "Four edits", "--summary", summary1]);
-    const itemId = requested.item.id;
-    assertEqual([requested.item.kind, requested.item.state], ["branchReview", "open"], "the requested item");
+    const itemId = requested.review.id;
+    assertEqual([requested.review.kind, requested.review.state], ["branchReview", "open"], "the requested item");
 
     step(3, "local reviews: reject one, accept two, leave one pending; merge takes the two");
     const shown = local(["review", "show", itemId]);
@@ -99,7 +99,7 @@ export async function run() {
     assertEqual(decided.decisions.length, 3, "three decisions");
     const merged = local(["review", "merge", itemId]);
     assertEqual([...merged.merge.merged].sort(), [edits[1], edits[2]].sort(), "exactly the two accepted origins merged");
-    const stateAfter = merged.item.state;
+    const stateAfter = merged.review.state;
     log(`item after the partial merge: ${stateAfter}`);
     const mainSnap = async () => (await ws.call("snapshot.get", { projectId, branch: "main" }));
     const ws = await connectWs(server);
@@ -112,11 +112,11 @@ export async function run() {
     const fifth = insert(agent, "work", "5s").txId;
     const again = agentOk(agent, ["review", "request", "--branch", "work", "--title", "The rest", "--summary", "SECRET-SUMMARY-2"]);
     assertEqual(again.existing, false, "a new item for the rest");
-    const item2 = again.item.id;
+    const item2 = again.review.id;
     const shown2 = local(["review", "show", item2]);
     assertEqual(shown2.plan.entries.filter((e) => e.status !== "alreadyPresent" && e.status !== "dropped").map((e) => e.origin), [edits[3], fifth], "the new item lists the pending one and the fifth");
     assertEqual(shown2.plan.entries.find((e) => e.origin === edits[0]).status, "dropped", "the rejected one shows as dropped");
-    const oldSnapshot = JSON.stringify(shown2.item.snapshot);
+    const oldSnapshot = JSON.stringify(shown2.review.snapshot);
     insert(agent, "work", "6s");
     local(["review", "refresh", item2]);
     refused(raw(["review", "merge", item2, "--accept-pending", "--expect", oldSnapshot]), 4, "REVIEW_STALE", "merge on the old snapshot");
@@ -128,7 +128,7 @@ export async function run() {
     // A request for changes and a close on a branch of its own, with text in each (nothing reaches main).
     agentOk(agent, ["branch", "new", "side"]);
     insert(agent, "side", "7s");
-    const item3 = agentOk(agent, ["review", "request", "--branch", "side", "--title", "Closing SECRET-TITLE-3", "--summary", "SECRET-SUMMARY-3"]).item.id;
+    const item3 = agentOk(agent, ["review", "request", "--branch", "side", "--title", "Closing SECRET-TITLE-3", "--summary", "SECRET-SUMMARY-3"]).review.id;
     local(["review", "decide", item3, "--request-changes", "--reason", "SECRET-REASON-3"]);
     local(["review", "close", item3, "--dismissed"]);
 
@@ -139,7 +139,7 @@ export async function run() {
     assertEqual(await clipCount(), 5, "main is unchanged");
 
     step(6, "a conflicting merge opens a mergeConflict item; a later successful one supersedes it");
-    const clash = agentOk(agent, ["branch", "new", "clash"]).branch;
+    const clash = agentOk(agent, ["branch", "new", "clash"]).branchInfo;
     const firstClip = clipsOf(await mainSnap()).t1[0].split(":")[0];
     agentOk(agent, ["--branch", "clash", "clip", "trim", firstClip, "--end", "+1s"]);
     // The clip came from a WebSocket snapshot: fin reads the branch first, or its seen cursor (arch
@@ -148,16 +148,16 @@ export async function run() {
     local(["clip", "trim", firstClip, "--end", "-1s"]);
     const conflict = raw(["merge", clash.id]);
     refused(conflict, 4, "CONFLICT", "the plain merge conflicts");
-    const conflicts = local(["review", "ls", "--kind", "mergeConflict"]).items;
+    const conflicts = local(["review", "ls", "--kind", "mergeConflict"]).reviews;
     assertEqual(conflicts.map((i) => i.state), ["open"], "one open mergeConflict item");
     local(["merge", clash.id, "--skip-conflicting"]);
-    const after = local(["review", "ls", "--kind", "mergeConflict"]).items;
+    const after = local(["review", "ls", "--kind", "mergeConflict"]).reviews;
     assertEqual(after.map((i) => i.state), ["superseded"], "the later merge supersedes it");
 
     step(7, "the project moves to a second server data: the drop holds, the agent branch is re-derived");
     ws.close();
     sockets.length = 0;
-    await waitFor("the export to catch up", () => local(["project", "status"]).status.branches.every((b) => b.exportedThrough >= b.head), 20_000);
+    await waitFor("the export to catch up", () => local(["project", "status"]).projectStatus.branches.every((b) => b.exportedThrough >= b.head), 20_000);
     // No RPC or `fin` command lists records, so the drop is read from the exported segments of the folder.
     const segmentText = () => filesIn(join(project, ".finisher")).map(([, b]) => b.toString("latin1")).join("\n");
     const dropLine = segmentText().split("\n").find((l) => l.includes('"kind":"drop"') && l.includes(edits[0]));
@@ -182,14 +182,14 @@ export async function run() {
     };
     localB(["project", "open", moved]);
     const takeStart = Date.now();
-    await waitFor("the second server to take the released lease", () => !localB(["project", "status"]).status.readOnly, 30_000);
+    await waitFor("the second server to take the released lease", () => !localB(["project", "status"]).projectStatus.readOnly, 30_000);
     assertEqual(Date.now() - takeStart < 25_000, true, `taken without the staleness wait (${Date.now() - takeStart} ms)`);
     const plainB = localB(["merge", work.id, "--skip-conflicting"]).merge;
     assertEqual(plainB.merged.length, 0, "nothing to merge on the second server");
     assertEqual(plainB.excluded.some((e) => e.txId === edits[0] && e.reason === "DROPPED"), true, "the drop holds there");
-    const rederived = localB(["review", "ls", "--kind", "branchReview", "--state", "open"]).items.filter((i) => i.source === clash.id);
+    const rederived = localB(["review", "ls", "--kind", "branchReview", "--state", "open"]).reviews.filter((i) => i.source === clash.id);
     assertEqual(rederived.length, 1, "the active agent branch has one item");
-    const openItems = localB(["review", "ls", "--kind", "branchReview", "--state", "open"]).items;
+    const openItems = localB(["review", "ls", "--kind", "branchReview", "--state", "open"]).reviews;
     assertEqual(openItems.some((i) => i.source === work.id), false, "the fully reviewed branch gets no re-derived item");
     assertEqual(rederived[0].rederived, true, "marked re-derived");
 

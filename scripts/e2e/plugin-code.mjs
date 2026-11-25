@@ -118,7 +118,7 @@ export async function run() {
     const reg = makeRegistry(work, "code", regDir, ["example", "e2e"]);
     for (const p of [ts, rust, probe]) reg.publishDir(p.src, p.id);
     await asPerson("registry.add", { cfg: { id: "code", path: regDir }, root: { kind: "sha256", sha256: reg.rootSha256 } });
-    assertEqual((await console_("registry.refresh", { id: "code" })).results.map((r) => r.ok), [true], "the refresh");
+    assertEqual((await console_("registry.refresh", { id: "code" })).results.map((r) => r.kind), ["refreshed"], "the refresh");
 
     step(2, "a person installs the code plugins (third-party code accepted); the owner enables them");
     assertEqual(await pluginWarnings(), [], "server.status with no code plugin enabled");
@@ -132,9 +132,9 @@ export async function run() {
       }
       assertEqual([plan.warnings[0]?.code, warning?.details?.confined], ["thirdPartyCode", CONFINED], `${p.id}'s plan warning`);
       const done = await asPerson("plugin.install", { planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } });
-      assertEqual([done.plugin.kind, done.plugin.enabled], ["code", false], `${p.id} installed switched off`);
+      assertEqual([done.installed.kind, done.installed.enabled], ["code", false], `${p.id} installed switched off`);
       const on = await asPerson("plugin.enable", { id: p.id });
-      assertEqual([on.plugin.enabled, on.plugin.state], [true, "active"], `${p.id} enabled`);
+      assertEqual([on.installed.enabled, on.installed.state], [true, "active"], `${p.id} enabled`);
       assertEqual((await row(p.id)).confined, CONFINED, `${p.id} confined where the profile is enforced`);
     }
     // Where the profile is enforced every plugin is confined and nothing warns (sp8b Task 16).
@@ -159,11 +159,11 @@ export async function run() {
     const rustRun = f([rust.id, "trim-silence", "--label", "silence", "--mode", "lift"]);
     assertEqual([rustRun.outcome, rustRun.ops?.length ?? null], ["accepted", null], "the Rust example's commit");
     const rustTx = await socketCall(server, "tx.get", { projectId: filmId, txId: rustRun.txId });
-    assertEqual([rustTx.tx.author, rustTx.tx.via, rustTx.tx.ops.length], ["local:local", { plugin: `${rust.id}@0.1.0`, command: "trim-silence" }, 1], "the Rust commit");
+    assertEqual([rustTx.record.tx.author, rustTx.record.tx.via, rustTx.record.tx.ops.length], ["local:local", { plugin: `${rust.id}@0.1.0`, command: "trim-silence" }, 1], "the Rust commit");
     const trimmed = f([ts.id, "trim-silence"]);
     assertEqual(trimmed.outcome, "accepted", "the TS example's commit");
     const tx = await socketCall(server, "tx.get", { projectId: filmId, txId: trimmed.txId });
-    assertEqual([tx.tx.author, tx.tx.via], ["local:local", { plugin: `${ts.id}@0.1.0`, command: "trim-silence" }], "the commit's author and via");
+    assertEqual([tx.record.tx.author, tx.record.tx.via], ["local:local", { plugin: `${ts.id}@0.1.0`, command: "trim-silence" }], "the commit's author and via");
     assertEqual(f(["view"]).lines.filter((l) => / clip /.test(l)), [], "no clip is left on the timeline");
 
     step(4, "fetch-title through the broker; a private answer for the name is refused");
@@ -183,7 +183,7 @@ export async function run() {
     resolveTo(["127.0.0.1"]);
 
     step(5, "an agent session on another project cannot reach the first");
-    const session = (await consoleRpc(server, "agent.session.start", { projectId: otherId, harness: "fake", prompt: "go" })).session;
+    const session = (await consoleRpc(server, "agent.session.start", { projectId: otherId, harness: "fake", prompt: "go" })).sessionInfo;
     await waitSession(server, session.id, ["running"]); // its run waits: children are spawned from a run
     const agentEnv = (id) => ({ FIN_CREDENTIAL: join(sd, "agents", id, "credential.json"), FIN_SERVER: server.info.socket, FIN_PROJECT_DIR: other });
     const asAgent = (id, args) => raw(join(other, "workspace", id), args, agentEnv(id));
@@ -228,7 +228,7 @@ export async function run() {
     const spawnedAt = generation(tree);
     const child = asAgent(session.id, ["agent", "spawn", "--role", "fixer", "--brief", "look at the cut"]);
     need(child.status === 0, `fin agent spawn: ${child.text} ${child.stderr}`);
-    const childId = child.json.session.id ?? child.json.session;
+    const childId = child.json.session;
     await waitSession(server, childId, ["running"]);
     need(generation(tree) > spawnedAt, "the child's start did not bump its tree's generation");
     await waitFor("the root's older-generation process and temp to go", () => !alive(agentSaw.pid) && markerFiles("agent-one").length === 1, 70_000, () => `: alive ${alive(agentSaw.pid)}, files ${JSON.stringify(markerFiles("agent-one"))}`, 100);

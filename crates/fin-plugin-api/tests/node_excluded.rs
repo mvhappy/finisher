@@ -16,7 +16,7 @@ fn only_a_range_that_misses_a_known_node_is_excluded() {
     let got = node_excluded(Some(&range), Some(&old)).unwrap();
     assert_eq!(
         serde_json::to_value(&got).unwrap(),
-        json!({ "range": ">=24.22", "node": "22.11.0" })
+        json!({ "wanted": ">=24.22", "node": "22.11.0" })
     );
     assert_eq!(
         got.message(),
