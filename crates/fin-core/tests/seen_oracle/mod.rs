@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod cases;
+mod cases_723;
 mod reads;
 
 use crate::common::gen4c::{G, World};
@@ -138,7 +139,8 @@ fn linked_move(frame: &Project, op: &Op) -> bool {
 }
 
 /// `t` with each place it names on a track (an insert's or move's) read back through
-/// `shifts` (bob's records', in order) there, the latest first: where it lands below them, so that his
+/// `shifts` (bob's records', in order) there, the latest first, less a removal and put-back
+/// of one range ([`read_back`]): where it lands below them, so that his
 /// ripples, replayed after it, carry it where it is in the base (#635). The judge reads ours'
 /// position back through his shifts the same way, so an exact check, not an excuse for any
 /// difference on that track. Not a linked move's that a shift of his meets
@@ -161,10 +163,7 @@ pub fn unshifted(
             Op::ItemMove(m) => (&m.track, &mut m.at),
             _ => continue,
         };
-        for s in shifts.iter().rev().flat_map(|c| c.iter().rev()) {
-            if s.track != *track {
-                continue;
-            }
+        for s in shifts.iter().rev().flat_map(|c| read_back(c, track)) {
             let inverse = fin_core::Shift {
                 track: s.track.clone(),
                 from: s.from.checked_add(s.by).unwrap(),
@@ -178,6 +177,30 @@ pub fn unshifted(
         }
     }
     t
+}
+
+/// One record's `shifts` on `track`, latest first, less each pair of consecutive ones whose
+/// second re-inserts exactly the range the first closed (a removal and put-back, in one op or
+/// over an undo's two): together they move no place, as the judge reads them
+/// (`seen_pos::read_back`, #723).
+fn read_back<'s>(shifts: &'s [fin_core::Shift], track: &str) -> Vec<&'s fin_core::Shift> {
+    let on: Vec<&fin_core::Shift> = shifts.iter().filter(|s| s.track == track).collect();
+    let put_back = |q: &fin_core::Shift, s: &fin_core::Shift| {
+        q.by.is_negative()
+            && q.by.checked_neg().ok() == Some(s.by)
+            && q.from.checked_add(q.by).ok() == Some(s.from)
+    };
+    let mut out = Vec::with_capacity(on.len());
+    let mut i = on.len();
+    while i > 0 {
+        if i > 1 && put_back(on[i - 2], on[i - 1]) {
+            i -= 2;
+            continue;
+        }
+        i -= 1;
+        out.push(on[i]);
+    }
+    out
 }
 
 /// Whether record `rev` only appended to `track` and `p` is at or past the end it made.

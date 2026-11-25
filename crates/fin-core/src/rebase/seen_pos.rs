@@ -26,9 +26,10 @@ pub(super) fn exempt(
     (p >= super::seen_reads::end_of(t)).then_some(old)
 }
 
-/// Position `p` on `track` read back through record `c`'s shifts there, latest first.
+/// Position `p` on `track` read back through record `c`'s shifts there, latest first
+/// ([`read_back`]).
 pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(), CoreError> {
-    for s in c.diff.shifts.iter().rev().filter(|s| s.track == track) {
+    for s in read_back(&c.diff.shifts, track) {
         let inverse = Shift {
             track: s.track.clone(),
             from: s.from.checked_add(s.by)?,
@@ -40,6 +41,33 @@ pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(),
             .pos;
     }
     Ok(())
+}
+
+/// One record's `shifts` on `track`, latest first, less each pair of consecutive ones there
+/// whose second re-inserts exactly the range the first closed: a removal and put-back of the
+/// same range, in one op or over two (an undo's `item.remove` and `item.restore`). Together
+/// they move no position; read back one by one, they would carry a position at the range's
+/// start or inside it to its end, another cut (#723).
+pub(super) fn read_back<'s>(shifts: &'s [Shift], track: &str) -> Vec<&'s Shift> {
+    let on: Vec<&Shift> = shifts.iter().filter(|s| s.track == track).collect();
+    let mut out = Vec::with_capacity(on.len());
+    let mut i = on.len();
+    while i > 0 {
+        if i > 1 && put_back(on[i - 2], on[i - 1]) {
+            i -= 2;
+            continue;
+        }
+        i -= 1;
+        out.push(on[i]);
+    }
+    out
+}
+
+/// Whether shift `s` re-inserts exactly the range `q` closed.
+fn put_back(q: &Shift, s: &Shift) -> bool {
+    q.by.is_negative()
+        && q.by.checked_neg().ok() == Some(s.by)
+        && q.from.checked_add(q.by).ok() == Some(s.from)
 }
 
 /// What of record `c` moved a position on `track`: its item changes there and its shifts
@@ -76,4 +104,75 @@ pub(super) fn slot_changes(c: &CommittedTx, theirs: &[Footprint], list: &str) ->
         .filter(|ch| ops.contains(&ch.op))
         .cloned()
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tx::{Diff, Tx};
+
+    fn record(shifts: Vec<Shift>) -> CommittedTx {
+        CommittedTx {
+            rev: 1,
+            tx: Tx {
+                tx_id: "t".into(),
+                author: "bob".into(),
+                branch: "main".into(),
+                base_rev: 0,
+                schema_version: crate::model::SCHEMA_VERSION,
+                args_hash: None,
+                via: None,
+                seen_rev: None,
+                stack: None,
+                subject: None,
+                ops: Vec::new(),
+            },
+            diff: Diff {
+                changes: Vec::new(),
+                shifts,
+            },
+            bindings: Default::default(),
+            link: None,
+            min_schema_version: None,
+        }
+    }
+
+    fn shift(track: &str, from: i64, by: i64, op: u32) -> Shift {
+        Shift {
+            track: track.into(),
+            from: Rational::from_int(from),
+            by: Rational::from_int(by),
+            op,
+        }
+    }
+
+    fn read(c: &CommittedTx, p: i64) -> Rational {
+        let mut p = Rational::from_int(p);
+        back(c, "t1", &mut p).unwrap();
+        p
+    }
+
+    /// `[2, 5)` on `t1` closed and re-inserted (over two ops, as an undo's `item.remove` and
+    /// `item.restore`; a shift on another track between): a position at 2 or inside reads
+    /// back where it is, not at 5.
+    #[test]
+    fn back_skips_a_removal_and_put_back_of_one_range() {
+        let pair = record(vec![
+            shift("t1", 5, -3, 0),
+            shift("t2", 0, 4, 0),
+            shift("t1", 2, 3, 1),
+        ]);
+        for p in [0, 2, 3, 4, 5, 7] {
+            assert_eq!(read(&pair, p), Rational::from_int(p), "{p}");
+        }
+        // Read back one by one, the pair carries 2 and 3 to the range's end.
+        let alone = |s: Shift| record(vec![s]);
+        let mut p = Rational::from_int(3);
+        back(&alone(shift("t1", 2, 3, 1)), "t1", &mut p).unwrap();
+        back(&alone(shift("t1", 5, -3, 0)), "t1", &mut p).unwrap();
+        assert_eq!(p, Rational::from_int(5));
+        // Another range re-inserted is read back as before.
+        let other = record(vec![shift("t1", 5, -3, 0), shift("t1", 2, 2, 1)]);
+        assert_eq!(read(&other, 3), Rational::from_int(5));
+    }
 }
