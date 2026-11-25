@@ -475,12 +475,15 @@ fn a_foreign_archive_needs_the_merge_and_the_head() {
 fn an_undecodable_claim_set_fails_closed() {
     let e = env();
     let (mut a, one) = two_folders(&e);
+    ins(&mut a, "x0", &one, 0);
     let set = fin_store::names::ClaimSetName::new();
     let dir = e.dir("P").join(".finisher/devices");
     fs::write(dir.join(set.to_string()), b"{not json").unwrap();
     a.import().unwrap();
     assert_eq!(a.read_only_for(&one), Some(ReadOnlyReason::RemoteOwner));
     assert_remote(&refused(&mut a, "x", &one), &one);
+    // Its committed record still exports: fail-closed refuses new writes only.
+    assert_eq!(export(&mut a), 1);
     assert_eq!(a.read_only_for(MAIN), None);
     fs::remove_file(dir.join(set.to_string())).unwrap();
     a.import().unwrap();
@@ -594,6 +597,62 @@ fn hidden<T>(files: &[PathBuf], f: impl FnOnce() -> T) -> T {
         fin_store::scan::unhide_for_test(p);
     }
     out
+}
+
+/// A merge whose source records later turn `TRANSFERRED` stays (its ops are copied) with its
+/// `record_links` row, and `merged` is re-derived: the same as a follower that sees it all.
+#[test]
+fn a_merge_of_records_later_transferred_stays() {
+    let e = env();
+    let (mut a, one) = two_folders(&e);
+    let mut d = copy_of(&e, &a, "d", "P", 5);
+    let mut f = copy_of(&e, &a, "f", "P", 0);
+    let mut g = copy_of(&e, &a, "g", "P", 0);
+    let (ha, hd) = (a.device_hash_for_test(), d.device_hash_for_test());
+    let at = head_pos(&a, &one);
+    a.append_link_for_test("tr", &one, transfer(&one, &hd, &ha, at))
+        .unwrap();
+    ins(&mut d, "d1", &one, 0);
+    let had = all_files(&e);
+    export(&mut d);
+    f.import().unwrap();
+    f.merge(MergeReq {
+        tx_id: "mg".into(),
+        author: "test".into(),
+        from: one.clone(),
+        into: MAIN.into(),
+        skip_conflicting: false,
+        include: None,
+        source_up_to: None,
+        dry_run: false,
+        args_hash: None,
+        source_generation: None,
+    })
+    .unwrap();
+    let merged = |s: &Store| {
+        s.branches(true)
+            .unwrap()
+            .iter()
+            .find(|b| b.id == one)
+            .map(|b| b.state == fin_core::branch::BranchState::Merged)
+    };
+    assert_eq!(merged(&f), Some(true));
+    hidden(&new_since(&e, &had), || export(&mut a));
+    f.import().unwrap();
+    assert_eq!(reasons(&f), [("d1".to_string(), "TRANSFERRED".to_string())]);
+    let links: i64 = Connection::open(f.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM record_links WHERE tx_id LIKE 'mg%' AND kind = 'merge'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(links, 1, "the merge keeps its link row");
+    export(&mut f);
+    g.import().unwrap();
+    assert_eq!(reasons(&g), reasons(&f));
+    assert_eq!(merged(&f), merged(&g), "re-derived as from scratch");
 }
 
 /// Resolving a branch, the status and an ordinary write read the authority kept beside the

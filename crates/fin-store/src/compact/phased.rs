@@ -59,7 +59,9 @@ fn cannot_run(store: &mut Store) -> Option<String> {
 
 /// Whether phase 1 should plan `branch` now.
 fn branch_due(store: &Store, branch: &str, now: Instant, force: bool) -> bool {
-    // A branch read-only by its subtree is left as it is (`crate::scope`).
+    // A branch read-only by its subtree is left as it is (`crate::scope`). A `REMOTE_OWNER`
+    // branch is compacted as it is exported: its records were committed while authorised
+    // (spec 4 §4.9.4 "Branch authority").
     if store.import.scopes.contains_key(branch) {
         return false;
     }
