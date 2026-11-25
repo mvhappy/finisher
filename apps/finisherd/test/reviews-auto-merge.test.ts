@@ -549,13 +549,16 @@ describe("review follow-ups", () => {
     const engine: ReviewEngine = { ...f.engine, write: (p, op, payload, meta) => Effect.tap(f.engine.write(p, op, payload, meta), () => Effect.sync(() => void writes.push(op))) };
     const restarted = makeReviews(f.control, { engine, audit: { append: (a) => void audited.push(a) } });
     const head = await f.e.head("main");
+    const featureHead = await f.e.head(f.feature);
     const replay = await run(tryAutoMerge(f.item.id, SESSION, { reviews: restarted, verdicts: source(passing(judged)), available: true, audit: { append: (a) => void audited.push(a) } }));
     expect(replay).toMatchObject({ merged: true, mergeId: `auto-${f.item.id}-${judged.sourceSeq}` });
     expect(restarted.store.get(f.item.id)).toMatchObject({ state: "merged", mergeId: replay.merged ? replay.mergeId : "" });
     // Nothing was copied twice: fin-store answered the stored merge, and the only new record is
-    // the archive of the finished agent branch the crash had cut off (a `branchSet` on main).
+    // the archive of the finished agent branch the crash had cut off (a `branchSet` on that
+    // branch's own log, so `main` does not move).
     expect(writes).toEqual(["merge", "branchSet"]);
-    expect(await f.e.head("main")).toBe(head + 1);
+    expect(await f.e.head("main")).toBe(head);
+    expect(await f.e.head(f.feature)).toBe(featureHead + 1);
     expect(await statuses(f)).toEqual({ f1: "alreadyPresent", f2: "alreadyPresent" });
     expect((JSON.parse(await f.e.branches(true)) as BranchView[]).find((b) => b.id === f.feature)?.state).toBe("archived");
     expect(audited.filter((a) => a.kind === "review.merge")).toHaveLength(1);

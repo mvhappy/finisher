@@ -94,6 +94,36 @@ pub(crate) fn replace_all(conn: &Connection, ix: &BranchIndex) -> Result<(), Sto
     Ok(())
 }
 
+/// The row a create (or an import, `crate::import::first`) stages for the new branch `id`
+/// before its first record is appended (U2 stage 2): no `createdSeq` until the record is
+/// folded, so [`absorb`] lets the record replace it. `record`: the record's `txHash` when
+/// known (an import resolves the branch from the segments that name it).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn staged(
+    id: &str,
+    name: &str,
+    parent: &str,
+    fork_seq: u64,
+    fork_hash: Option<String>,
+    record: Option<String>,
+    epoch: u64,
+) -> BranchInfo {
+    BranchInfo {
+        id: id.to_string(),
+        name: name.to_string(),
+        parent: Some(parent.to_string()),
+        fork_seq,
+        fork_hash,
+        created_seq: None,
+        created_by: String::new(),
+        created_at: 0,
+        record,
+        epoch,
+        archived: false,
+        merged: false,
+    }
+}
+
 /// Folds the record at `seq` of `branch` (its bytes hash to `tx_hash`) into the table as a
 /// write appends it ([`BranchIndex::absorb`]). A write makes only new ids (the counters are
 /// past every id the log and the quarantine hold), so an id collision here is damage.
@@ -108,6 +138,11 @@ pub(crate) fn absorb(
         return Ok(());
     }
     let mut ix = load(conn)?;
+    if rec.kind == RecordKind::Branch {
+        // A create stages the child's row before appending its first record (`create`):
+        // the record makes the branch, so the staged row gives way to it.
+        ix.forget_staged(branch);
+    }
     match ix.absorb(branch, seq, rec, tx_hash)? {
         Absorbed::Nothing => Ok(()),
         Absorbed::Made(id) | Absorbed::Set(id) => {

@@ -30,7 +30,7 @@ test("the same txId on another branch answers IDEM_KEY_REUSED", async () => {
   const { projectId } = ok<{ projectId: string }>(await c.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
   ok(await commit(c, projectId, tx("t-0", 0, [addAsset()])));
   const feature = ok<{ branch: { id: string } }>(await c.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" })).branch.id;
-  const first = ok<CommittedTx>(await commit(c, projectId, tx("k1", 2, [addAsset("$b")])));
+  const first = ok<CommittedTx>(await commit(c, projectId, tx("k1", 1, [addAsset("$b")])));
   const other = await commit(c, projectId, { ...tx("k1", 0, [addAsset("$b")]), branch: "feature" });
   expect(other.ok).toBe(false);
   expect((other as { error: { code: string; details: unknown } }).error).toMatchObject({
@@ -38,5 +38,5 @@ test("the same txId on another branch answers IDEM_KEY_REUSED", async () => {
     details: { txId: "k1", branch: "main", requestedBranch: feature },
   });
   // The same key on its own branch still replays its commit.
-  expect(ok<CommittedTx>(await commit(c, projectId, tx("k1", 2, [addAsset("$b")]))).rev).toBe(first.rev);
+  expect(ok<CommittedTx>(await commit(c, projectId, tx("k1", 1, [addAsset("$b")]))).rev).toBe(first.rev);
 });

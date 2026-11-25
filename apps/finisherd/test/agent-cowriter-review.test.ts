@@ -316,10 +316,10 @@ describe("archive at the last writer's end (#352)", () => {
     await server.core.reviewLink.settled();
   }
 
-  /** The `branchSet` records of `root` (on its parent's log, `main`). */
+  /** The `branchSet` records of `root`, on its own log. */
   async function archives(b: Booted, root: string) {
     type LogRecord = { tx: { txId: string; author: string }; link?: { kind: string; branchId?: string; archived?: boolean } };
-    const log = ok<{ records: LogRecord[] }>(await b.local.call("history.log", { projectId: b.projectId, branch: "main", limit: 100 }));
+    const log = ok<{ records: LogRecord[] }>(await b.local.call("history.log", { projectId: b.projectId, branch: root, limit: 100 }));
     return log.records.filter((r) => r.link?.kind === "branchSet" && r.link.branchId === root).map((r) => ({ txId: r.tx.txId, author: r.tx.author, archived: r.link!.archived }));
   }
 

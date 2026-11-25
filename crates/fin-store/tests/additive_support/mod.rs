@@ -421,8 +421,9 @@ pub fn record_bytes_on(s: &Store, branch: &str, seq: u64) -> Vec<u8> {
         .unwrap()
 }
 
-/// `main` with markers 1 and 2 and branch `br` made here at 2 (its fork snapshot only),
-/// closed; returns the branch id, `main`'s state at 1 and at 2.
+/// `main` with markers 1 and 2 and branch `br` made here at 2 (its fork snapshot at 2, its
+/// own `branch` record at 3: its head), closed; returns the branch id, `main`'s state at 1
+/// and at 2.
 pub fn forked_at_2(e: &Env) -> (String, Project, Project) {
     let (mut a, b) = pair(e);
     drop(b);

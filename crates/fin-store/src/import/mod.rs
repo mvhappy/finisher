@@ -35,6 +35,9 @@
 //!      database lock) whenever the folder's segments or our lease changed or the last pass
 //!      left such a fork, and it is part of the skip key.
 //!    - a branch's segments must start at its fork point (`Known::fork`, from the index);
+//!    - a format-4 branch is learnt from its directory's own first segment ([`first`]: its
+//!      `branch` record is its first record; it waits while its parent's chain is short of
+//!      `forkSeq`), staged right before it is resolved;
 //!    - a 4B branch is resolved from the segments that name its `branch` record
 //!      (`branchRecord`); `branch` and `branchSet` records fold into the index as they are
 //!      stored ([`branches`]: an id two servers made goes to the higher epoch, then the lower
@@ -75,6 +78,7 @@ mod aside;
 mod branches;
 mod cascade;
 mod ctx;
+mod first;
 mod hydrate;
 mod known;
 mod pass;
@@ -96,6 +100,7 @@ use crate::counters::Counters;
 use crate::scan::Scanner;
 use crate::storage_kind::StorageKind;
 use crate::{Store, StoreError, db, refresh};
+pub(crate) use first::candidates as first_records;
 pub(crate) use known::{fork_point, known_now};
 use pass::PassOut;
 pub(crate) use read::{ImportPlan, ImportRead};

@@ -52,10 +52,10 @@ async function boot(): Promise<{ local: NdjsonClient; projectId: string }> {
 const stateOf = async (local: NdjsonClient, projectId: string, branch: string) =>
   ok<{ branches: BranchView[] }>(await local.call("branch.list", { projectId, all: true })).branches.find((b) => b.id === branch)!.state;
 
-/** The `branchSet` records of `root` on `main`: `[txId, author]`. */
+/** The `branchSet` records of `root`, on its own log: `[txId, author]`. */
 async function archives(local: NdjsonClient, projectId: string, root: string) {
   type LogRecord = { tx: CommittedTx["tx"]; link?: { kind: string; branchId?: string } };
-  const log = ok<{ records: LogRecord[] }>(await local.call("history.log", { projectId, branch: "main", limit: 100 }));
+  const log = ok<{ records: LogRecord[] }>(await local.call("history.log", { projectId, branch: root, limit: 100 }));
   return log.records.filter((r) => r.link?.kind === "branchSet" && r.link.branchId === root).map((r) => [r.tx.txId, r.tx.author]);
 }
 

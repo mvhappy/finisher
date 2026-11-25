@@ -141,9 +141,9 @@ const request = (f: Fixture, more: object = {}) => run(f.w.request(person, { pro
 const mergeAll = async (f: Fixture, item: ReviewItem, idemKey: string) =>
   (await run(mergeReview(f.w, person, { itemId: item.id, expect: f.reviews.store.get(item.id)!.snapshot!, idemKey, acceptPending: true }))).archived;
 const state = async (f: Fixture) => (JSON.parse(await f.e.branches(true)) as BranchView[]).find((b) => b.id === f.shared)!.state;
-/** The `branchSet` records on `main`: `[txId, author]`. */
-const branchSets = async (f: Fixture) =>
-  (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "branchSet").map((r) => [r.tx.txId, r.tx.author]);
+/** The `branchSet` records on `branch`'s own log (the shared branch by default): `[txId, author]`. */
+const branchSets = async (f: Fixture, branch: string = f.shared) =>
+  (JSON.parse(await f.e.opsSince(branch, 0)) as CommittedTx[]).filter((r) => r.link?.kind === "branchSet").map((r) => [r.tx.txId, r.tx.author]);
 const restore = (f: Fixture, txId: string) => f.e.branchSet(JSON.stringify({ txId, author: "ann", branch: f.shared, archived: false }));
 const sweep = (f: Fixture, w: ReviewWorkflow = f.w) => Effect.runPromise(sweepArchives(w, P));
 const mergedItem = (f: Fixture) => f.reviews.store.list(P, { state: "merged" })[0]!;
@@ -438,10 +438,9 @@ describe("the sweep's memory and its candidates (#367 review)", () => {
     expect(await sweep(f)).toEqual([second, f.shared]);
     const newest = newestMerged(f);
     expect(newest.mergeId).toBe("m3");
-    expect(await branchSets(f)).toEqual([
-      [`${newestMerged(f, second).id}.sweep.archive`, SYSTEM],
-      [`${newest.id}.sweep.archive`, SYSTEM],
-    ]);
+    // Each archive is on its own root's log (the sweep's answer above gives their order).
+    expect(await branchSets(f, second)).toEqual([[`${newestMerged(f, second).id}.sweep.archive`, SYSTEM]]);
+    expect(await branchSets(f)).toEqual([[`${newest.id}.sweep.archive`, SYSTEM]]);
   });
 
   test("a newer merge into the same target between the plan and the write: not archived under the older key", async () => {

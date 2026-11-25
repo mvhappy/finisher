@@ -156,8 +156,9 @@ fn check_typed(g: &Globals, view: &Value) -> Result<(), CoreError> {
     .with_fix("use a new --idem-key for a different command"))
 }
 
-/// The parent a `fin try` retried with `--idem-key` forked, from its committed record (the
-/// `branch` record is on the parent's log): its first attempt made the try the default, and the
+/// The parent a `fin try` retried with `--idem-key` forked, from its committed record: the
+/// format-4 `branch` record names it (`parent`; the record is on the try's own log, U2 stage
+/// 2), an older one is on the parent's log (`tx.branch`). Its first attempt made the try the default, and the
 /// key is bound to the branch it forked (D3), so the retry forks from that one again rather
 /// than from the default it resolves now (review #27). `None` without a key, offline, with an
 /// explicit `--branch` (hashed: another one is `IDEM_KEY_REUSED`) or when the key committed
@@ -167,8 +168,14 @@ fn retried_parent(backend: &dyn Backend, g: &Globals) -> Result<Option<String>, 
         return Ok(None);
     }
     Ok(match lookup(backend, &key(g)?)? {
-        Some(c) if matches!(c.link.as_deref(), Some(Link::Branch { .. })) => Some(c.tx.branch),
-        _ => None,
+        Some(c) => match c.link.as_deref() {
+            Some(Link::Branch {
+                parent: Some(p), ..
+            }) => Some(p.clone()),
+            Some(Link::Branch { .. }) => Some(c.tx.branch),
+            _ => None,
+        },
+        None => None,
     })
 }
 

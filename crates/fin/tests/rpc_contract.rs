@@ -392,15 +392,17 @@ fn replay_history(server: &Server, subst: &[(String, String)], project_id: &str,
         &mut setup,
         "2",
         project_id,
-        on_branch("fx-e1", &br1, 5, json!([delete])),
+        on_branch("fx-e1", &br1, 6, json!([delete])),
     );
     commit(
         &mut setup,
         "3",
         project_id,
-        on_branch("fx-e2", &br1, 6, json!([clip(20)])),
+        on_branch("fx-e2", &br1, 7, json!([clip(20)])),
     );
-    commit(&mut setup, "4", project_id, tx("fx-m1", 6, json!([delete])));
+    // The branch records are on their own logs (U2 stage 2): br1 starts with its own at 6,
+    // and main stays at 5.
+    commit(&mut setup, "4", project_id, tx("fx-m1", 5, json!([delete])));
     let conflict = Conn::open(server, subst).replay("history-merge-conflict");
     assert_eq!(conflict["exit"]["cause"][0]["error"]["code"], "CONFLICT");
     let merged = Conn::open(server, subst).replay("history-merge");

@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rusqlite::{OptionalExtension, params};
 
 use super::ctx::Ctx;
+use super::first::Candidate;
 use super::quarantine::{self, Quarantined};
 use crate::StoreError;
 use crate::chain::SegRef;
@@ -47,13 +48,65 @@ enum Named {
     Aside(String),
 }
 
+/// The reason a quarantine row `hash` takes a branch's segments along, if it does.
+fn aside_reason(
+    ctx: &Ctx,
+    hash: &str,
+    current: &dyn Fn(&str) -> bool,
+) -> Result<Option<String>, StoreError> {
+    let row: Option<String> = ctx
+        .txn
+        .prepare_cached("SELECT reason FROM quarantine WHERE tx_hash = ?1")?
+        .query_row(params![hash], |r| r.get(0))
+        .optional()?;
+    Ok(row.filter(|reason| {
+        REASONS.contains(&reason.as_str()) && (reason == quarantine::DIVERGED_TAIL || current(hash))
+    }))
+}
+
+/// The state of a format-4 branch's first record `c` (`super::first`) that no live branch
+/// holds: set aside with its fork point (the parent's record at `forkSeq`, as an old-layout
+/// child went with its `branch` record on the parent's log), with its own row, or by a
+/// holder of its id that beats it (Decision 33); else unknown (it waits).
+fn named_first(
+    ctx: &mut Ctx,
+    dir: &str,
+    c: &Candidate,
+    current: &dyn Fn(&str) -> bool,
+) -> Result<Named, StoreError> {
+    if let Some(fork) = &c.fork_hash
+        && let Some(reason) = aside_reason(ctx, fork, current)?
+    {
+        return Ok(Named::Aside(reason));
+    }
+    if let Some(reason) = aside_reason(ctx, &c.record, current)? {
+        return Ok(Named::Aside(reason));
+    }
+    let ix = crate::branch::index::load(ctx.txn)?;
+    if let Some(h) = ix.get(dir)
+        && !super::first::staged(h)
+        && h.record.as_deref() != Some(c.record.as_str())
+        && !h.loses_to(c.epoch, &c.record)
+        && super::first::eligible(ctx.txn, &ix, c)?
+    {
+        return Ok(Named::Aside(quarantine::ID_COLLISION.into()));
+    }
+    Ok(Named::Unknown)
+}
+
 /// The state of `record` (a `txHash`) for directory `dir`.
 fn named(
     ctx: &mut Ctx,
     dir: &str,
     record: &str,
+    first: Option<&Candidate>,
     current: &dyn Fn(&str) -> bool,
 ) -> Result<Named, StoreError> {
+    if let Some(c) = first
+        && !ctx.has_hash(record)?
+    {
+        return named_first(ctx, dir, c, current);
+    }
     if ctx.has_hash(record)? {
         // In the log, but not the record the index holds for `dir`: inert.
         let row: Option<(Option<String>, Option<String>)> = ctx
@@ -81,19 +134,9 @@ fn named(
             None => Named::Unknown,
         });
     }
-    let row: Option<String> = ctx
-        .txn
-        .prepare_cached("SELECT reason FROM quarantine WHERE tx_hash = ?1")?
-        .query_row(params![record], |r| r.get(0))
-        .optional()?;
-    Ok(match row {
-        Some(reason)
-            if REASONS.contains(&reason.as_str())
-                && (reason == quarantine::DIVERGED_TAIL || current(record)) =>
-        {
-            Named::Aside(reason)
-        }
-        _ => Named::Unknown,
+    Ok(match aside_reason(ctx, record, current)? {
+        Some(reason) => Named::Aside(reason),
+        None => Named::Unknown,
     })
 }
 
@@ -161,6 +204,7 @@ pub(super) fn leftovers(
             }
         }
     }
+    let firsts = super::first::all(dirs);
     let mut taken = BTreeSet::new();
     loop {
         let mut progress = false;
@@ -168,7 +212,8 @@ pub(super) fn leftovers(
         for key in keys {
             let state = {
                 let is_current = |h: &str| current.contains(h) || taken.contains(h);
-                named(ctx, &key.0, &key.1, &is_current)?
+                let first = firsts.get(&key.0).and_then(|c| c.get(&key.1));
+                named(ctx, &key.0, &key.1, first, &is_current)?
             };
             if let Named::Aside(reason) = state {
                 let segs = groups.remove(&key).unwrap_or_default();

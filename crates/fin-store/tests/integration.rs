@@ -192,8 +192,9 @@ fn newer_format_read_only() {
     let mut h = seg.header.clone();
     (h.first_seq, h.last_seq) = (2, 2);
     h.prev_segment_hash = Some(seg.hash.clone());
-    // 5E reads formats 1 to 3: 4 is newer.
-    (h.format_version, h.min_reader_version) = (4, 4);
+    // This Finisher reads formats 1 to 4 (`READER_VERSION`): one past it is newer.
+    let newer = fin_store::segment::READER_VERSION + 1;
+    (h.format_version, h.min_reader_version) = (newer, newer);
     let (bytes, hash) = fin_store::segment::encode(&h, &[b"{\"future\":true}".as_slice()]);
     let name =
         fin_store::names::SegmentName::new(1, 2, 2, fin_store::names::hash12(&hash).unwrap())

@@ -401,7 +401,7 @@ fn a_fork_snapshot_mark_is_honoured_only_above_this_version() {
     set_snapshot(a.db_path(), &br, 2, &seed(S));
     assert_eq!(
         a.snapshot(&br).unwrap(),
-        (2, at2.clone()),
+        (3, at2.clone()),
         "the warm head is rebuilt from the parent too"
     );
     a.commit(tx_on(&a, &br, "c2", vec![marker(51)])).unwrap();
@@ -428,9 +428,9 @@ fn an_unreadable_fork_snapshot_falls_back_to_the_parent() {
     v["timelines"][0]["tracks"][0]["kind"] = json!("hologram");
     replace_snapshot(&e, &br, 2, &v);
     let mut a = e.open("a");
-    assert_eq!(a.snapshot(&br).unwrap(), (2, at2));
+    assert_eq!(a.snapshot(&br).unwrap(), (3, at2));
     a.commit(tx_on(&a, &br, "c1", vec![marker(50)])).unwrap();
-    assert_eq!(a.head(&br), 3);
+    assert_eq!(a.head(&br), 4);
 }
 
 /// Blocker 4: a fully understood newer tx after a partial one on the same branch is copied

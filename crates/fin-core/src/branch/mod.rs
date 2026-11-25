@@ -127,7 +127,7 @@ pub fn id_number(id: &str) -> Option<u64> {
 
 /// `main` first, then branch ids by (number, tag) with the bare id first (spec 4 §4.9.1),
 /// then anything else by text.
-fn order_key(id: &str) -> (u8, u64, Option<&str>, &str) {
+pub fn order_key(id: &str) -> (u8, u64, Option<&str>, &str) {
     match (id == MAIN, crate::ids::parse_id(id, "br")) {
         (true, _) => (0, 0, None, id),
         (false, Some((n, tag))) => (1, n, tag, id),
@@ -234,6 +234,19 @@ impl BranchIndex {
 
     pub fn get(&self, id: &str) -> Option<&BranchInfo> {
         self.by_id.get(id)
+    }
+
+    /// Drops the row of `id` when no record made it yet (a row a store staged for a branch
+    /// it is creating, before the branch's first record is folded: a parent and no
+    /// `created_seq`); any other row stays.
+    pub fn forget_staged(&mut self, id: &str) {
+        if self
+            .by_id
+            .get(id)
+            .is_some_and(|i| i.parent.is_some() && i.created_seq.is_none())
+        {
+            self.by_id.remove(id);
+        }
     }
 
     /// Folds the record at `seq` of `branch`, whose bytes hash to `tx_hash`, into the index:

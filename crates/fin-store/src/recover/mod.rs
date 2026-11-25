@@ -104,13 +104,17 @@ struct Listing {
 
 /// Whether group `g` makes a branch: it has records that stand in their place there
 /// ([`Forest::in_place`]).
-fn makes_branch(forest: &Forest, g: &Group) -> bool {
-    g.rows.iter().any(|&i| {
-        forest.rows[i]
-            .record
-            .as_ref()
-            .is_some_and(|r| forest.in_place(r))
-    })
+/// Whether recovering group `g` makes a branch: a record of it goes in place on one, or it is
+/// made by its own first row (a format-4 branch's `branch` record, U2 stage 2: that branch
+/// made again, empty or not).
+pub(super) fn makes_branch(forest: &Forest, g: &Group) -> bool {
+    (g.made_by.is_some() && g.made_by == g.rows.first().copied())
+        || g.rows.iter().any(|&i| {
+            forest.rows[i]
+                .record
+                .as_ref()
+                .is_some_and(|r| forest.in_place(r))
+        })
 }
 
 /// The groups over `conn`, planned, named (unique among the branches and each other, in

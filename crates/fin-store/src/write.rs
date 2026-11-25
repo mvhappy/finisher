@@ -92,6 +92,9 @@ pub(crate) struct WriteCtx<'a> {
     /// A commit with `seenRev`: its `seenThrough` (`branch::seen_window`), noted on the store
     /// only when the write is committed ([`crate::Store::take_seen_through`]).
     pub seen_through: Option<u64>,
+    /// This server's device hash in the project (`devices::device_hash`): a new branch's
+    /// `appender` (spec 4 §4.9.4).
+    pub device: String,
 }
 
 impl WriteCtx<'_> {
@@ -189,10 +192,15 @@ impl WriteCtx<'_> {
             )
             .into());
         }
+        let first = matches!(d.link, Link::Branch { .. });
         let head = self.head(&d.branch)?;
         // Older code writes after an additive step only while it has understood every record
-        // of the branch (arch D39, owner decision 2026-11-23; `crate::partial`).
-        if let Some(mark) = &head.partial {
+        // of the branch (arch D39, owner decision 2026-11-23; `crate::partial`). A new
+        // branch's own first record (metadata, no content) is written whatever its fork state
+        // (U2 stage 2): the branch then stays partial for its content writes.
+        if let Some(mark) = &head.partial
+            && !first
+        {
             return Err(mark.refusal(&d.branch));
         }
         debug_assert_eq!(
@@ -205,6 +213,9 @@ impl WriteCtx<'_> {
         // watermark it was derived at, so the next refresh scans nothing on its account.
         let seen = head.seen;
         let basis = head.basis.clone();
+        // A new branch's first record keeps the mark of its fork state (its content writes
+        // stay refused while partial); any other append was refused above when marked.
+        let partial = if first { head.partial } else { None };
         let mut record = db::new_record(
             seq,
             d.link,
@@ -238,7 +249,7 @@ impl WriteCtx<'_> {
                 rev: seq,
                 tip: Some(tip),
                 project: d.project,
-                partial: None,
+                partial,
                 read: None,
                 basis,
                 seen,
@@ -364,6 +375,7 @@ impl Store {
             changes_at_start: txn.total_changes(),
             touched: crate::derived::Touched::default(),
             seen_through: None,
+            device: crate::devices::device_hash(&self.project_id, &self.server_id),
         };
         let out = f(&mut ctx)?;
         ctx.settle()?;

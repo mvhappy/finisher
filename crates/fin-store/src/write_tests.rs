@@ -378,7 +378,8 @@ fn a_dry_run_edit_under_a_checkpoints_key_is_idem_key_reused() {
 
 /// Second review of batch 1, blocker 2: once a write has changed rows, a warm branch it reads
 /// next still has its partial mark derived again when another connection wrote since (a
-/// newer snapshot at its head), so the write is refused there.
+/// newer snapshot as its head's basis: the fork snapshot at 2, below its own `branch` record
+/// at 3), so the write is refused there.
 #[test]
 fn a_write_past_its_first_append_sees_another_connections_mark() {
     let (_tmp, mut s) = store();
@@ -396,7 +397,7 @@ fn a_write_past_its_first_append_sees_another_connections_mark() {
         .branch
         .id;
     let (rev, state) = s.snapshot(&br).unwrap();
-    assert_eq!(rev, 2);
+    assert_eq!(rev, 3);
     let mut v = serde_json::to_value(&state).unwrap();
     v["schemaVersion"] = (SCHEMA_VERSION + 1).into();
     v["minModelSchemaVersion"] = SCHEMA_VERSION.into();

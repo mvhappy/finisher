@@ -49,6 +49,11 @@ pub(super) fn fold(
     let txn = ctx.txn;
     let ix = index::load(txn)?;
     let mut next = ix.clone();
+    if rec.kind == RecordKind::Branch {
+        // A format-4 branch's first record makes the branch the worklist staged for it
+        // (`super::first`): the staged row gives way to it.
+        next.forget_staged(branch);
+    }
     let (id, replaced) = match next.absorb(branch, seq, rec, tx_hash) {
         Err(e) => return index::set_ignored(txn, tx_hash, Some(&index::unfit(&e.message))),
         Ok(Absorbed::Nothing) => return Ok(()),
@@ -65,6 +70,18 @@ pub(super) fn fold(
     let info = next.get(&id).cloned().ok_or_else(|| index::missing(&id))?;
     if let Some(why) = index::bad_fork(txn, &ix, &info)? {
         return index::set_ignored(txn, tx_hash, Some(&index::unfit(&why)));
+    }
+    if id == branch {
+        // The first record of its own log (format 4): its fork state was staged with the
+        // row (`super::first`), and its chain is the one being applied.
+        if replaced {
+            let winner = ix
+                .get(&id)
+                .and_then(|i| i.record.clone())
+                .unwrap_or_default();
+            return index::set_ignored(txn, tx_hash, Some(&index::collision(&id, &winner)));
+        }
+        return index::save(txn, &info);
     }
     let state = if info.fork_seq + 1 == seq {
         before.clone()
@@ -100,6 +117,22 @@ fn born(
     fork_seq: u64,
     state: &Project,
 ) -> Result<(), StoreError> {
+    start(ctx, id, parent, fork_seq, state)?;
+    if !ctx.born.iter().any(|b| b == id) {
+        ctx.born.push(id.to_string());
+    }
+    Ok(())
+}
+
+/// [`born`] without joining the worklist: the fork snapshot and the retired rewinds (a
+/// format-4 branch the worklist stages right before resolving it, `super::first`).
+pub(super) fn start(
+    ctx: &mut Ctx,
+    id: &str,
+    parent: &str,
+    fork_seq: u64,
+    state: &Project,
+) -> Result<(), StoreError> {
     let txn = ctx.txn;
     txn.execute(
         "DELETE FROM snapshots WHERE branch = ?1 AND seq = ?2",
@@ -109,9 +142,6 @@ fn born(
     let partial = crate::partial::mark_at(txn, parent, fork_seq)?.filter(|m| m.covers(fork_seq));
     db::insert_snapshot_marked(txn, id, fork_seq, state, partial)?;
     crate::history::retire_rewinds(txn, id)?;
-    if !ctx.born.iter().any(|b| b == id) {
-        ctx.born.push(id.to_string());
-    }
     Ok(())
 }
 

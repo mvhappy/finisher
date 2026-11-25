@@ -4,9 +4,11 @@
 //! # When
 //!
 //! The rows a rewind ([`super::rewind`]) or a diverged tail ([`super::apply`] step 2) takes out
-//! of a branch include the `branch` record of a child (equivalently: the child's fork point is
-//! not on the winning line, since a `branch` record is appended above its fork). A child whose
-//! `branch` record survives forks below the lost rows and is untouched.
+//! of a branch include a child's fork point (the parent's record at `forkSeq`, which the
+//! child's first record names as `forkHash`; U2 stage 2, spec 4 §4.9.2), or, in an older
+//! folder, the child's `branch` record on the parent's log (above its fork). A child whose
+//! fork point survives is untouched. (The orphan rule replaces this cascade in a later step
+//! of stage 2; its trigger is the same fork point.)
 //!
 //! # What ([`cascade`])
 //!
@@ -97,20 +99,24 @@ impl Cause {
     }
 }
 
-/// The `branch` records' `txHash` when the parent still holds it (`id` itself when not).
-const CHILD: &str = "SELECT b.id, COALESCE(t.tx_hash, b.id) FROM branches b
-     LEFT JOIN txs t ON t.branch = b.parent AND t.seq = b.created_seq";
+/// Each branch with its `branch` record's `txHash` (its id when it has none).
+const CHILD: &str = "SELECT b.id, COALESCE(b.record, b.id) FROM branches b";
 
-/// The descendants of `branch` whose `branch` record is at or above `from_seq` there, and
+/// The children of `branch` that lose their start when its rows from `from_seq` go, and
 /// recursively all of theirs, parents first (from the index, which follows the log). Read
-/// before the rows are taken out.
+/// before the rows are taken out. A child loses its start with its fork point (U2 stage 2:
+/// the parent's record at `forkSeq`, the trigger of the orphan rule, spec 4 §4.9.2), or, in
+/// an older folder, with its `branch` record on the parent's log (above the fork).
 pub(super) fn lost_children(
     conn: &Connection,
     branch: &str,
     from_seq: u64,
 ) -> Result<Vec<Child>, StoreError> {
     let mut stmt = conn.prepare(&format!(
-        "{CHILD} WHERE b.parent = ?1 AND b.created_seq >= ?2 ORDER BY b.created_seq"
+        "{CHILD} WHERE b.parent = ?1 AND (b.fork_seq >= ?2 OR EXISTS (
+             SELECT 1 FROM txs t WHERE t.branch = b.parent AND t.tx_hash = b.record
+             AND t.seq >= ?2))
+         ORDER BY b.fork_seq, b.created_seq, b.id"
     ))?;
     let first: Vec<Child> = stmt
         .query_map(params![branch, to_i64(from_seq)?], |r| {

@@ -234,7 +234,8 @@ fn branch_new_from_seq_and_checkpoint() {
         .iter()
         .map(|b| b["forkSeq"].clone())
         .collect();
-    assert_eq!(forks, [json!(0), json!(2), json!(3), json!(6)]);
+    // `h` forks at main's head, 4: the other branches' records are on their own logs.
+    assert_eq!(forks, [json!(0), json!(2), json!(3), json!(4)]);
     assert_error(
         &t.raw(&["branch", "new", "z", "--from", "main@nothere"]),
         3,

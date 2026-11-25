@@ -1,7 +1,9 @@
-//! Format 3 (sub-project 5 spec §8.3; plan 5E Decision 4, Review Focus 3): a segment holding a
-//! `drop` record is format 3 / min reader 3 and every other keeps its version, so a 4C reader
-//! meets `NEWER_FORMAT` only where a `drop` is; database migration 0004 adds the `drops` index;
-//! and a project the 4C store wrote opens, migrates and rebuilds to identical state.
+//! Format 3 (sub-project 5 spec §8.3; plan 5E Decision 4, Review Focus 3): in a folder written
+//! before U2 stage 2, a segment holding a `drop` record is format 3 / min reader 3 and every
+//! other keeps its version, so a 4C reader meets `NEWER_FORMAT` only where a `drop` is (decoded
+//! here from planted bytes: this code writes every file 4/4, `format_v4.rs`); database
+//! migration 0004 adds the `drops` index; and a project the 4C store wrote opens, migrates and
+//! rebuilds to identical state.
 
 mod integration_support;
 
@@ -10,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use fin_core::{Link, Record, SCHEMA_VERSION, Tx, encode_record};
 use fin_store::segment::{self, SegError};
-use fin_store::{BranchCreate, DB_VERSION, DropReq, MAIN, OpenOptions, Store};
+use fin_store::{DB_VERSION, DropReq, MAIN, OpenOptions, Store};
 use integration_support::diverge::all_segments;
 use integration_support::*;
 use rusqlite::{Connection, OpenFlags};
@@ -26,40 +28,6 @@ fn meta(conn: &Connection, key: &str) -> Option<String> {
 
 fn versions(s: &segment::Segment) -> (u32, u32) {
     (s.header.format_version, s.header.min_reader_version)
-}
-
-fn feature(s: &mut Store, key: &str, name: &str, from: &str) -> String {
-    s.create_branch(BranchCreate {
-        tx_id: key.into(),
-        author: "test".into(),
-        name: Some(name.into()),
-        from: from.into(),
-        at: None,
-        dry_run: false,
-        args_hash: None,
-    })
-    .unwrap()
-    .branch
-    .id
-}
-
-fn on(s: &mut Store, id: &str, branch: &str) {
-    let base = s.head(branch);
-    let a1 = tg(s, "a1");
-    s.commit(Tx {
-        tx_id: id.into(),
-        author: "test".into(),
-        branch: branch.into(),
-        base_rev: base,
-        schema_version: SCHEMA_VERSION,
-        args_hash: None,
-        via: None,
-        seen_rev: None,
-        stack: None,
-        subject: None,
-        ops: vec![insert(0, &a1)],
-    })
-    .unwrap();
 }
 
 fn drop_req(id: &str, from: &str, into: &str, origin: &str) -> DropReq {
@@ -87,106 +55,81 @@ fn all_versions(dir: &Path) -> Vec<(String, (u32, u32))> {
         .collect()
 }
 
+/// An old folder's segment holding a `drop` record is format 3 / min reader 3, on `main` and on
+/// a branch, and decodes as such. U2 stage 2 re-bless: this code writes every file 4/4, drops
+/// included (`format_v4.rs`), so this is decode-only over planted bytes.
 #[test]
-fn segment_with_drop_is_v3() {
-    assert_eq!(
-        (
-            segment::FORMAT_VERSION,
-            segment::MIN_READER_VERSION,
-            segment::DROP_VERSION,
-            segment::READER_VERSION
-        ),
-        (2, 2, 3, 3)
-    );
-    // The record format is 4 for every kind since U2 stage 2 (fin-core
-    // `one_record_format_for_every_kind`); the segment versions above still follow content.
-    let e = env();
-    let mut a = e.create("a");
-    commit(&mut a, "t0", vec![asset("/m/a.mov")]);
-    let br1 = feature(&mut a, "b1", "feature", MAIN);
-    on(&mut a, "e1", &br1);
-    assert!(e.flush(&mut a) >= 1);
-    let had = all_segments(&e.dir).len();
-    // A drop on main (edit-only so far) and one on a branch (format 2 so far).
-    a.drop(drop_req("d1", &br1, MAIN, "e1")).unwrap();
-    let br2 = feature(&mut a, "b2", "child", &br1);
-    on(&mut a, "x1", &br2);
-    a.drop(drop_req("d2", &br2, &br1, "x1")).unwrap();
-    e.flush(&mut a);
-    let files = all_segments(&e.dir);
-    assert!(files.len() > had);
-    let with_drop: Vec<(String, (u32, u32))> = files
-        .iter()
-        .filter_map(|p| {
-            let seg = segment::decode(&fs::read(p).unwrap()).unwrap();
-            let lines: Vec<&[u8]> = seg.records.iter().map(Vec::as_slice).collect();
-            let has = seg
-                .records
-                .iter()
-                .any(|r| String::from_utf8_lossy(r).contains("\"kind\":\"drop\""));
-            assert_eq!(
-                segment::version_for_branch(&seg.header.branch, &lines),
-                versions(&seg)
-            );
-            has.then(|| (seg.header.branch.clone(), versions(&seg)))
-        })
-        .collect();
-    assert_eq!(
-        with_drop,
-        [(br1.clone(), (3, 3)), (MAIN.to_string(), (3, 3))]
-    );
-    // The bytes alone decide it.
+fn segment_with_drop_decodes_at_v3() {
+    assert_eq!(segment::DROP_VERSION, 3, "kept for decoding old folders");
     let edit = encode_record(&record("e", 1, Link::Edit));
     let dropped = encode_record(&record(
         "d",
         2,
         Link::new_drop("br1", vec!["e1".into()], vec![]).unwrap(),
     ));
-    assert_eq!(segment::version_for(&[edit.as_slice()]), (1, 1));
-    assert_eq!(segment::version_for(&[edit.as_slice(), &dropped]), (3, 3));
-    assert_eq!(
-        segment::version_for_branch("br1", &[edit.as_slice()]),
-        (2, 2)
-    );
-    assert_eq!(
-        segment::version_for_branch("br1", &[edit.as_slice(), &dropped]),
-        (3, 3)
-    );
+    let lines = [edit.as_slice(), &dropped];
+    let mut on_main = header((3, 3));
+    on_main.last_seq = 2;
+    let mut on_branch = on_main.clone();
+    on_branch.branch = "br2".into();
+    on_branch.branch_record = Some(format!("blake3:{}", "1".repeat(64)));
+    for h in [on_main, on_branch] {
+        let (bytes, hash) = segment::encode(&h, &lines);
+        let seg = segment::decode(&bytes).unwrap();
+        assert_eq!((versions(&seg), seg.hash), ((3, 3), hash), "{}", h.branch);
+        assert_eq!(seg.records, [edit.clone(), dropped.clone()]);
+    }
 }
 
+/// In an old folder only the files holding a `drop` were format 3; the others kept their 4C
+/// versions (1 on `main` with edits alone, 2 with a 4B kind or on a branch), and a pack was the
+/// highest of what it held. Every one of them decodes at its label. U2 stage 2 re-bless:
+/// decode-only over planted bytes (what is written now is `format_v4.rs`'s).
 #[test]
-fn segment_without_drop_keeps_version() {
-    let e = env();
-    let mut a = e.create("a");
-    commit(&mut a, "t0", vec![asset("/m/a.mov")]);
-    e.flush(&mut a);
-    let br1 = feature(&mut a, "b1", "feature", MAIN);
-    on(&mut a, "e1", &br1);
-    e.flush(&mut a);
-    a.drop(drop_req("d1", &br1, MAIN, "e1")).unwrap();
-    e.flush(&mut a);
-    // After a drop, segments without one are written at their 4C versions again.
-    on(&mut a, "m1", MAIN);
-    on(&mut a, "e2", &br1);
-    e.flush(&mut a);
-    let branch: Vec<(u32, u32)> = all_versions(&e.dir)
-        .into_iter()
-        .filter(|(b, _)| *b == br1)
-        .map(|(_, v)| v)
-        .collect();
-    assert_eq!(branch, [(2, 2), (2, 2)]);
-    let main: Vec<(u32, u32)> = segments(&e.dir).iter().map(|s| versions(&s.2)).collect();
-    // t0 alone; the branch record; the drop; m1 alone.
-    assert_eq!(main, [(1, 1), (2, 2), (3, 3), (1, 1)]);
-    // A pack is the highest of what it holds.
-    let r = a.compact(true).unwrap();
-    assert!(r.packs_written >= 1, "{r:?}");
-    let packs: Vec<(u32, u32)> = segments(&e.dir)
-        .iter()
-        .filter(|s| s.2.header.pack)
-        .map(|s| versions(&s.2))
-        .collect();
-    assert_eq!(packs, [(3, 3)]);
+fn segment_without_drop_decodes_at_its_version() {
+    let edit = encode_record(&record("e", 1, Link::Edit));
+    let cut = encode_record(&record(
+        "k",
+        1,
+        Link::Checkpoint {
+            name: "cut".into(),
+            recovers: None,
+        },
+    ));
+    let dropped = encode_record(&record(
+        "d",
+        1,
+        Link::new_drop("br1", vec!["e1".into()], vec![]).unwrap(),
+    ));
+    let mut branch = header((2, 2));
+    branch.branch = "br1".into();
+    branch.branch_record = Some(format!("blake3:{}", "1".repeat(64)));
+    let files = [
+        (header((1, 1)), vec![edit.as_slice()]),
+        (header((2, 2)), vec![cut.as_slice()]),
+        (branch, vec![edit.as_slice()]),
+        (header((3, 3)), vec![dropped.as_slice()]),
+    ];
+    for (h, lines) in &files {
+        let (bytes, _) = segment::encode(h, lines);
+        let seg = segment::decode(&bytes).unwrap();
+        assert_eq!(
+            versions(&seg),
+            (h.format_version, h.min_reader_version),
+            "{}",
+            h.branch
+        );
+    }
+    // A pack labelled 3 holding an edit, a 4B kind and a drop.
+    let mut pack = header((3, 3));
+    pack.last_seq = 3;
+    pack.pack = true;
+    pack.replaces = vec![segment::Replaced {
+        hash: format!("blake3:{}", "01".repeat(32)),
+        last_tx_hash: format!("blake3:{}", "02".repeat(32)),
+    }];
+    let (bytes, _) = segment::encode(&pack, &[&edit, &cut, &dropped]);
+    assert_eq!(versions(&segment::decode(&bytes).unwrap()), (3, 3));
 }
 
 /// A record of kind `link` at `seq` on `main`, with no ops.
@@ -248,7 +191,8 @@ fn v2_reader_gets_newer_format() {
         Link::new_drop("br1", vec!["e1".into()], vec![]).unwrap(),
     ));
     let lines = [drop.as_slice()];
-    let (bytes, hash) = segment::encode(&header(segment::version_for(&lines)), &lines);
+    // An old folder's drop file (this code writes 4/4, `format_v4.rs`).
+    let (bytes, hash) = segment::encode(&header((3, 3)), &lines);
     assert_eq!(segment::decode(&bytes).unwrap().hash, hash);
     // The 4C reader (version 2) and the 4A one: newer, never misread.
     for reader in [2, 1] {
@@ -262,8 +206,12 @@ fn v2_reader_gets_newer_format() {
     let (v2, _) = segment::encode(&header((2, 2)), &[&edit]);
     assert!(segment::decode_with_reader(&v2, 2).is_ok());
     // Above our reader version is newer for us too.
-    let (v4, _) = segment::encode(&header((4, 4)), &[&drop]);
-    assert_eq!(segment::decode(&v4), Err(SegError::Newer { min_reader: 4 }));
+    let newer = segment::READER_VERSION + 1;
+    let (bytes, _) = segment::encode(&header((newer, newer)), &[&drop]);
+    assert_eq!(
+        segment::decode(&bytes),
+        Err(SegError::Newer { min_reader: newer })
+    );
 }
 
 #[test]
@@ -387,7 +335,7 @@ fn fixture_4c_opens_identically() {
     assert_eq!(bytes_of(&files), before);
 
     // It takes no drop (U2 stage 1 re-bless: an old layout is never written; drops on a
-    // current project are `segment_with_drop_is_v3`'s), and nothing is exported.
+    // current project are `format_v4.rs`'s), and nothing is exported.
     store.set_test_lease(2, true);
     let err = fin_core::CoreError::from(
         store

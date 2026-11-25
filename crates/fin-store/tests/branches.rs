@@ -1,10 +1,13 @@
 //! Branches derived from the log (plan 4B Task 8): `branch` and `branchSet` records on the
-//! parent, the index, names and references, archived branches.
+//! branch's own log (U2 stage 2, spec 4 §4.9.2), the index, names and references, archived
+//! branches.
 
 use std::path::PathBuf;
 
 use fin_core::branch::BranchState;
-use fin_core::{CoreError, Link, Op, Project, Rational, SCHEMA_VERSION, Tx, VideoInfo};
+use fin_core::{
+    CommittedTx, CoreError, Link, Op, Project, Rational, SCHEMA_VERSION, Tx, VideoInfo,
+};
 use fin_store::{At, BranchCreate, BranchCreated, BranchSet, MAIN, Store, StoreError};
 use rusqlite::{Connection, params};
 use tempfile::TempDir;
@@ -165,8 +168,27 @@ fn new_branch(s: &mut Store, id: &str, from: &str, name: &str) -> BranchCreated 
     s.create_branch(create(id, from, Some(name))).unwrap()
 }
 
+/// The creating device's hash a `branch` record carries (64 lowercase hex).
+fn appender(c: &CommittedTx) -> Option<String> {
+    let Some(Link::Branch { appender, .. }) = c.link.as_deref() else {
+        panic!("not a branch record: {:?}", c.link)
+    };
+    let a = appender
+        .clone()
+        .expect("a branch record names its appender");
+    assert!(
+        a.len() == 64
+            && a.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{a}"
+    );
+    Some(a)
+}
+
+/// The `branch` record is the child's first record (seq `forkSeq + 1`); the parent's head
+/// does not move.
 #[test]
-fn create_branch_appends_branch_record_on_parent() {
+fn create_branch_writes_branch_record_first_on_child() {
     let e = env();
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
@@ -174,7 +196,7 @@ fn create_branch_appends_branch_record_on_parent() {
     let c = new_branch(&mut s, "b1", MAIN, "feature");
     assert!(!c.dry_run);
     assert_eq!(c.record.rev, 3);
-    assert_eq!(c.record.tx.branch, MAIN);
+    assert_eq!(c.record.tx.branch, br1.as_str());
     assert_eq!(c.record.tx.base_rev, 2);
     assert_eq!(c.record.tx.author, "ann");
     assert!(c.record.tx.ops.is_empty());
@@ -187,11 +209,11 @@ fn create_branch_appends_branch_record_on_parent() {
             fork_hash: Some(fork_hash.clone()),
             epoch: 1,
             recovers: None,
-            parent: None,
-            appender: None,
+            parent: Some(MAIN.into()),
+            appender: appender(&c.record),
         })
     );
-    assert_eq!(s.head(MAIN), 3);
+    assert_eq!(s.head(MAIN), 2);
     let v = &c.branch;
     assert_eq!(
         (v.id.as_str(), v.name.as_str(), v.display.as_str()),
@@ -199,19 +221,19 @@ fn create_branch_appends_branch_record_on_parent() {
     );
     assert_eq!(
         (v.parent.as_deref(), v.fork_seq, v.head),
-        (Some(MAIN), 2, 2)
+        (Some(MAIN), 2, 3)
     );
     assert_eq!(
         (v.state, v.created_by.as_str()),
         (BranchState::Active, "ann")
     );
 
-    // The record and its link row are on main; the index row on its own.
+    // The record and its link row are on the child, as is the index row.
     let c2 = conn(&s);
     let kind: String = c2
         .query_row(
-            "SELECT kind FROM txs WHERE branch = 'main' AND seq = 3",
-            [],
+            "SELECT kind FROM txs WHERE branch = ?1 AND seq = 3",
+            [&br1],
             |r| r.get(0),
         )
         .unwrap();
@@ -225,7 +247,7 @@ fn create_branch_appends_branch_record_on_parent() {
         .unwrap();
     assert_eq!(
         link,
-        ("main".into(), format!("[\"{br1}\"]"), "feature".into())
+        (br1.clone(), format!("[\"{br1}\"]"), "feature".into())
     );
     let row: (String, String, i64, Option<String>, i64, String) = c2
         .query_row(
@@ -258,21 +280,22 @@ fn create_branch_appends_branch_record_on_parent() {
 
     let all = s.branches(false).unwrap();
     let ids: Vec<(&str, u64)> = all.iter().map(|b| (b.id.as_str(), b.head)).collect();
-    assert_eq!(ids, vec![("main", 3), (br1.as_str(), 2)]);
+    assert_eq!(ids, vec![("main", 2), (br1.as_str(), 3)]);
 }
 
+/// The head is its branch record (`forkSeq + 1`); the state is the parent's at the fork.
 #[test]
-fn branch_head_is_fork_seq_and_state_matches_parent_at_fork() {
+fn branch_head_is_its_branch_record_and_state_matches_parent_at_fork() {
     let e = env();
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     let (_, at_fork) = s.snapshot(MAIN).unwrap();
     new_branch(&mut s, "b1", MAIN, "feature");
     // Main moves on; the branch keeps the state at its fork.
-    s.commit(tx("m4", MAIN, 3, vec![insert(&s, "$d", 5, 3)]))
+    s.commit(tx("m3", MAIN, 2, vec![insert(&s, "$d", 5, 3)]))
         .unwrap();
-    assert_eq!(s.head(br1.as_str()), 2);
-    assert_eq!(s.snapshot(br1.as_str()).unwrap(), (2, at_fork.clone()));
+    assert_eq!(s.head(br1.as_str()), 3);
+    assert_eq!(s.snapshot(br1.as_str()).unwrap(), (3, at_fork.clone()));
     // The fork state is stored as the child's snapshot (Decision 14).
     let json: String = conn(&s)
         .query_row(
@@ -285,34 +308,38 @@ fn branch_head_is_fork_seq_and_state_matches_parent_at_fork() {
     // A reopened store sees the same.
     drop(s);
     let s = Store::open(&e.data, &e.dir).unwrap();
-    assert_eq!(s.snapshot(br1.as_str()).unwrap(), (2, at_fork));
+    assert_eq!(s.snapshot(br1.as_str()).unwrap(), (3, at_fork));
 }
 
+/// The branch record (seq 3) links to the fork hash; the first edit lands above it.
 #[test]
 fn first_record_on_branch_links_to_fork_hash_and_seq_continues() {
     let e = env();
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
+    let parent_of = |s: &Store, seq: u64| -> Option<String> {
+        conn(s)
+            .query_row(
+                "SELECT parent_hash FROM txs WHERE branch = ?1 AND seq = ?2",
+                params![br1, seq as i64],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(parent_of(&s, 3), Some(hash_at(&s, MAIN, 2)));
     let c = s
-        .commit(tx("f3", br1.as_str(), 2, vec![insert(&s, "$e", 0, 2)]))
-        .unwrap();
-    assert_eq!(c.rev, 3);
-    assert_eq!(c.tx.branch, br1.as_str());
-    let parent: Option<String> = conn(&s)
-        .query_row(
-            "SELECT parent_hash FROM txs WHERE branch = ?1 AND seq = 3",
-            [&br1],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(parent, Some(hash_at(&s, MAIN, 2)));
-    let c = s
-        .commit(tx("f4", br1.as_str(), 3, vec![insert(&s, "$f", 0, 1)]))
+        .commit(tx("f4", br1.as_str(), 3, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
     assert_eq!(c.rev, 4);
-    assert_eq!(s.head(br1.as_str()), 4);
-    assert_eq!(s.head(MAIN), 3, "main only got the branch record");
+    assert_eq!(c.tx.branch, br1.as_str());
+    assert_eq!(parent_of(&s, 4), Some(hash_at(&s, br1.as_str(), 3)));
+    let c = s
+        .commit(tx("f5", br1.as_str(), 4, vec![insert(&s, "$f", 0, 1)]))
+        .unwrap();
+    assert_eq!(c.rev, 5);
+    assert_eq!(s.head(br1.as_str()), 5);
+    assert_eq!(s.head(MAIN), 2, "main got nothing");
 }
 
 #[test]
@@ -325,7 +352,10 @@ fn from_older_seq_forks_there() {
     let mut r = create("b1", MAIN, Some("early"));
     r.at = Some(At::Seq(1));
     let c = s.create_branch(r).unwrap();
-    assert_eq!(c.record.rev, 3, "the record goes at the parent's head");
+    assert_eq!(
+        c.record.rev, 2,
+        "the record goes right above the fork, on the child"
+    );
     assert_eq!(
         c.record.link.as_deref(),
         Some(&Link::Branch {
@@ -335,24 +365,24 @@ fn from_older_seq_forks_there() {
             fork_hash: Some(hash_at(&s, MAIN, 1)),
             epoch: 1,
             recovers: None,
-            parent: None,
-            appender: None,
+            parent: Some(MAIN.into()),
+            appender: appender(&c.record),
         })
     );
-    assert_eq!(c.branch.head, 1);
+    assert_eq!(c.branch.head, 2);
     let (rev, p) = s.snapshot(br1.as_str()).unwrap();
-    assert_eq!(rev, 1);
+    assert_eq!(rev, 2);
     assert!(clips(&p).is_empty(), "main's c1 came at 2");
-    assert_eq!(s.ops_since(br1.as_str(), 0).unwrap(), vec![at1]);
+    assert_eq!(s.ops_since(br1.as_str(), 0).unwrap(), vec![at1, c.record]);
 
     // A fork below a branch's own fork reads the grandparent.
     let mut r = create("b2", br1.as_str(), Some("earlier"));
     r.at = Some(At::Seq(1));
     let c = s.create_branch(r).unwrap();
-    assert_eq!(c.record.tx.branch, br1.as_str());
+    assert_eq!(c.record.tx.branch, br2.as_str());
     assert_eq!((c.record.rev, c.branch.fork_seq), (2, 1));
     assert_eq!(c.branch.parent.as_deref(), Some(br1.as_str()));
-    assert_eq!(s.snapshot(br2.as_str()).unwrap().0, 1);
+    assert_eq!(s.snapshot(br2.as_str()).unwrap().0, 2);
 
     // Beyond the head is refused; so are checkpoints, until Task 15.
     let mut r = create("b3", MAIN, Some("late"));
@@ -384,15 +414,14 @@ fn fork_at_zero_has_null_fork_hash() {
             fork_hash: None,
             epoch: 1,
             recovers: None,
-            parent: None,
-            appender: None,
+            parent: Some(MAIN.into()),
+            appender: appender(&c.record),
         })
     );
     let (rev, p) = s.snapshot(br1.as_str()).unwrap();
-    assert_eq!(rev, 0);
+    assert_eq!(rev, 1);
     assert!(p.assets.is_empty());
-    let c = s.commit(tx("z1", br1.as_str(), 0, vec![asset()])).unwrap();
-    assert_eq!(c.rev, 1);
+    // The branch record (seq 1) is the one on the null fork hash.
     let parent: Option<String> = conn(&s)
         .query_row(
             "SELECT parent_hash FROM txs WHERE branch = ?1 AND seq = 1",
@@ -401,6 +430,8 @@ fn fork_at_zero_has_null_fork_hash() {
         )
         .unwrap();
     assert_eq!(parent, None);
+    let c = s.commit(tx("z1", br1.as_str(), 1, vec![asset()])).unwrap();
+    assert_eq!(c.rev, 2);
 }
 
 #[test]
@@ -531,8 +562,9 @@ fn restore_onto_taken_name_needs_as() {
     assert_eq!(s.resolve_branch("feature").unwrap(), br2.as_str());
 }
 
+/// A `branchSet` goes on the branch's own log, at its head (U2 stage 2, spec 4 §4.9.2).
 #[test]
-fn rename_and_archive_are_branch_set_on_parent() {
+fn rename_and_archive_are_branch_set_on_own_log() {
     let e = env();
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
@@ -542,8 +574,8 @@ fn rename_and_archive_are_branch_set_on_parent() {
     let r = s
         .set_branch(set("r1", "deep", Some("deeper"), None))
         .unwrap();
-    // br2's parent is br1: the record is on br1's log, at its head.
-    assert_eq!((r.tx.branch.as_str(), r.rev), (br1.as_str(), 4));
+    // br2 forks br1 at its head 3, its branch record at 4: the rename is on br2's log at 5.
+    assert_eq!((r.tx.branch.as_str(), r.rev), (br2.as_str(), 5));
     assert!(r.tx.ops.is_empty());
     assert_eq!(
         r.link.as_deref(),
@@ -560,23 +592,26 @@ fn rename_and_archive_are_branch_set_on_parent() {
     let a = s
         .set_branch(set("r2", "feature", None, Some(true)))
         .unwrap();
-    assert_eq!((a.tx.branch.as_str(), a.rev), (MAIN, 4));
+    assert_eq!((a.tx.branch.as_str(), a.rev), (br1.as_str(), 4));
+    assert_eq!(s.head(MAIN), 2, "the parent never moves");
     let views = s.branches(true).unwrap();
     let v1 = views.iter().find(|b| b.id == br1).unwrap();
     assert_eq!(v1.state, BranchState::Archived);
     let v2 = views.iter().find(|b| b.id == br2).unwrap();
-    assert_eq!((v2.name.as_str(), v2.fork_seq, v2.head), ("deeper", 2, 2));
+    assert_eq!((v2.name.as_str(), v2.fork_seq, v2.head), ("deeper", 3, 5));
     // Nothing to set is refused.
     let err = code(s.set_branch(set("r3", "deeper", None, None)).unwrap_err());
     assert_eq!(err.code, "INVALID_OP");
-    // A set of a child of an archived branch still goes on it.
-    s.set_branch(set("r4", "deeper", None, Some(true))).unwrap();
+    // A child of an archived branch still takes its own set.
+    let a = s.set_branch(set("r4", "deeper", None, Some(true))).unwrap();
+    assert_eq!((a.tx.branch.as_str(), a.rev), (br2.as_str(), 6));
     // A dry run writes nothing.
     let before = rows(&s);
     let mut d = set("r5", format!("deeper#{br2}").as_str(), None, Some(false));
     d.dry_run = true;
     let planned = s.set_branch(d).unwrap();
-    assert_eq!(planned.rev, 6);
+    // An archived branch takes its own restore.
+    assert_eq!((planned.tx.branch.as_str(), planned.rev), (br2.as_str(), 7));
     assert_eq!(rows(&s), before);
 }
 
@@ -645,12 +680,12 @@ fn resolve_by_name_or_id_everywhere() {
     let br7 = tg(&s, "br7");
     new_branch(&mut s, "b1", MAIN, "feature");
     let c = s
-        .commit(tx("f3", "Feature", 2, vec![insert(&s, "$e", 0, 2)]))
+        .commit(tx("f4", "Feature", 3, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
     // The stored intent holds the id.
     assert_eq!(c.tx.branch, br1.as_str());
     assert_eq!(
-        s.ops_since(br1.as_str(), 2).unwrap()[0].tx.branch,
+        s.ops_since(br1.as_str(), 3).unwrap()[0].tx.branch,
         br1.as_str()
     );
     for r in [
@@ -661,15 +696,15 @@ fn resolve_by_name_or_id_everywhere() {
     ] {
         let r = r.as_str();
         assert_eq!(s.resolve_branch(r).unwrap(), br1.as_str(), "{r}");
-        assert_eq!(s.head(r), 3, "{r}");
-        assert_eq!(s.snapshot(r).unwrap().0, 3, "{r}");
-        assert_eq!(s.ops_since(r, 2).unwrap(), vec![c.clone()], "{r}");
-        assert_eq!(s.ops_since_at(r, 2).unwrap().1, vec![c.clone()], "{r}");
+        assert_eq!(s.head(r), 4, "{r}");
+        assert_eq!(s.snapshot(r).unwrap().0, 4, "{r}");
+        assert_eq!(s.ops_since(r, 3).unwrap(), vec![c.clone()], "{r}");
+        assert_eq!(s.ops_since_at(r, 3).unwrap().1, vec![c.clone()], "{r}");
         assert_eq!(s.generation(r), 0);
     }
     // A retried commit by name dedupes on its txId.
     let again = s
-        .commit(tx("f3", "feature", 2, vec![insert(&s, "$e", 0, 2)]))
+        .commit(tx("f4", "feature", 3, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
     assert_eq!(again, c);
     // A truncated id (`br1` of `br1_<tag>`) names nothing either.
@@ -698,12 +733,15 @@ fn ops_since_below_fork_reads_parent() {
     let e = env();
     let mut s = project(&e);
     let main = s.ops_since(MAIN, 0).unwrap();
-    new_branch(&mut s, "b1", MAIN, "feature");
-    assert_eq!(s.ops_since("feature", 0).unwrap(), main);
-    assert_eq!(s.ops_since("feature", 1).unwrap(), main[1..].to_vec());
-    assert_eq!(s.ops_since("feature", 2).unwrap(), vec![]);
-    // The branch record itself (main's rev 3) is not on the branch.
-    assert_eq!(s.ops_since(MAIN, 2).unwrap().len(), 1);
+    let b = new_branch(&mut s, "b1", MAIN, "feature").record;
+    let with = |m: &[CommittedTx]| [m, std::slice::from_ref(&b)].concat();
+    assert_eq!(s.ops_since("feature", 0).unwrap(), with(&main));
+    assert_eq!(s.ops_since("feature", 1).unwrap(), with(&main[1..]));
+    // Above the fork only the branch's own: its branch record (seq 3).
+    assert_eq!(s.ops_since("feature", 2).unwrap(), vec![b]);
+    assert_eq!(s.ops_since("feature", 3).unwrap(), vec![]);
+    // Main holds no branch record.
+    assert_eq!(s.ops_since(MAIN, 2).unwrap(), vec![]);
 }
 
 #[test]
@@ -712,11 +750,11 @@ fn stale_base_below_fork_rebases_over_lineage() {
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    // Built at rev 1, before main's c1: rebased over main's rev 2.
+    // Built at rev 1, before main's c1: rebased over main's rev 2 and the branch record.
     let c = s
         .commit(tx("f-stale", "feature", 1, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
-    assert_eq!((c.rev, c.tx.base_rev), (3, 2));
+    assert_eq!((c.rev, c.tx.base_rev), (4, 3));
     let (_, p) = s.snapshot(br1.as_str()).unwrap();
     assert_eq!(
         clips(&p),
@@ -808,7 +846,7 @@ fn create_branch_dry_run_writes_nothing() {
     assert!(planned.dry_run);
     assert_eq!(
         (planned.branch.id.as_str(), planned.branch.head),
-        (br1.as_str(), 2)
+        (br1.as_str(), 3)
     );
     assert_eq!(planned.record.rev, 3);
     assert_eq!(rows(&s), before);
@@ -992,14 +1030,14 @@ fn branch_without_index_row_refuses_writes() {
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    s.commit(tx("c1", br1.as_str(), 2, vec![insert(&s, "$c", 5, 1)]))
+    s.commit(tx("c1", br1.as_str(), 3, vec![insert(&s, "$c", 5, 1)]))
         .unwrap();
     conn(&s)
         .execute("DELETE FROM branches WHERE id = ?1", [&br1])
         .unwrap();
-    assert_eq!(s.head(br1.as_str()), 3, "still readable");
+    assert_eq!(s.head(br1.as_str()), 4, "still readable");
     let err = code(
-        s.commit(tx("c2", br1.as_str(), 3, vec![insert(&s, "$c", 6, 1)]))
+        s.commit(tx("c2", br1.as_str(), 4, vec![insert(&s, "$c", 6, 1)]))
             .unwrap_err(),
     );
     assert_eq!(err.code, "DB_ERROR");
@@ -1024,11 +1062,11 @@ fn branch_set_with_its_expected_head_archives() {
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    s.commit(tx("f1", &br1, 2, vec![insert(&s, "$e", 0, 2)]))
+    s.commit(tx("f1", &br1, 3, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
-    assert_eq!(s.head(&br1), 3);
-    let r = s.set_branch(expecting("a1", &br1, true, 3)).unwrap();
-    assert_eq!(r.tx.branch, MAIN);
+    assert_eq!(s.head(&br1), 4);
+    let r = s.set_branch(expecting("a1", &br1, true, 4)).unwrap();
+    assert_eq!((r.tx.branch.as_str(), r.rev), (br1.as_str(), 5));
     assert_eq!(s.branches(true).unwrap()[1].state, BranchState::Archived);
 }
 
@@ -1038,16 +1076,16 @@ fn branch_set_whose_branch_moved_is_conflict_head_moved_and_writes_nothing() {
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    // Read at 2, then a commit moves it to 3.
-    s.commit(tx("f1", &br1, 2, vec![insert(&s, "$e", 0, 2)]))
+    // Read at 3 (its branch record), then a commit moves it to 4.
+    s.commit(tx("f1", &br1, 3, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
     let before = rows(&s);
-    let err = code(s.set_branch(expecting("a1", &br1, true, 2)).unwrap_err());
+    let err = code(s.set_branch(expecting("a1", &br1, true, 3)).unwrap_err());
     assert_eq!(err.code, "CONFLICT");
     assert_eq!(err.details["reason"], "headMoved");
     assert_eq!(err.details["branch"], br1.as_str());
-    assert_eq!(err.details["expectHead"], 2);
-    assert_eq!(err.details["head"], 3);
+    assert_eq!(err.details["expectHead"], 3);
+    assert_eq!(err.details["head"], 4);
     assert!(err.details.get("conflicts").is_none());
     assert_eq!(err.fix.as_deref(), Some("read the branch again"));
     assert_eq!(rows(&s), before);
@@ -1062,27 +1100,29 @@ fn branch_set_replay_with_a_stale_expected_head_answers_the_stored_record() {
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    let first = s.set_branch(expecting("a1", &br1, true, 2)).unwrap();
+    let first = s.set_branch(expecting("a1", &br1, true, 3)).unwrap();
     // Restored and moved since: the same key answers its record, and changes nothing.
     s.set_branch(set("r1", &br1, None, Some(false))).unwrap();
-    s.commit(tx("f1", &br1, 2, vec![insert(&s, "$e", 0, 2)]))
+    s.commit(tx("f1", &br1, 5, vec![insert(&s, "$e", 0, 2)]))
         .unwrap();
     let before = rows(&s);
-    let again = s.set_branch(expecting("a1", &br1, true, 2)).unwrap();
+    let again = s.set_branch(expecting("a1", &br1, true, 3)).unwrap();
     assert_eq!(again, first);
     assert_eq!(rows(&s), before);
     assert_eq!(s.branches(true).unwrap()[1].state, BranchState::Active);
 }
 
+/// Archive and restore are records on the branch's own log: each moves its head by one (it
+/// used to stay put, the records being on the parent's), and the parent's never moves.
 #[test]
-fn archive_and_restore_do_not_move_the_branch_head() {
+fn archive_and_restore_move_the_branch_head_by_one() {
     let e = env();
     let mut s = project(&e);
     let br1 = tg(&s, "br1");
     new_branch(&mut s, "b1", MAIN, "feature");
-    s.set_branch(expecting("a1", &br1, true, 2)).unwrap();
-    assert_eq!(s.head(&br1), 2);
-    s.set_branch(expecting("r1", &br1, false, 2)).unwrap();
-    assert_eq!(s.head(&br1), 2);
-    assert_eq!(s.head(MAIN), 5);
+    s.set_branch(expecting("a1", &br1, true, 3)).unwrap();
+    assert_eq!(s.head(&br1), 4);
+    s.set_branch(expecting("r1", &br1, false, 4)).unwrap();
+    assert_eq!(s.head(&br1), 5);
+    assert_eq!(s.head(MAIN), 2);
 }

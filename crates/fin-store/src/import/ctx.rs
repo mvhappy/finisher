@@ -28,6 +28,9 @@ pub(super) struct Ctx<'a> {
     /// Branches an imported `branch` record took out (it won their id, [`super::branches`]),
     /// not yet reported by the worklist.
     pub(super) rewound: Vec<crate::Rewind>,
+    /// Format-4 branches staged this pass (`super::first`): those whose first record is not
+    /// applied by the pass's end are taken out again.
+    pub(super) staged: Vec<String>,
     /// A `branch` or `branchSet` record was folded this pass (its inert mark is derived
     /// again before the pass ends, `crate::derived::remark`).
     pub(super) folded: bool,
@@ -52,6 +55,7 @@ impl<'a> Ctx<'a> {
             born: vec![],
             dirs: HashMap::new(),
             rewound: vec![],
+            staged: vec![],
             folded: false,
         }
     }

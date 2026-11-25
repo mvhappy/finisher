@@ -435,7 +435,8 @@ fn recover_all(tx_id: &str) -> RecoverReq {
 }
 
 /// Recovery copies a diverged tail onto branches it makes (from the parent, which it only
-/// reads, as a create does): no existing branch is a target, so any guard lets it through.
+/// reads, as a create does; each `branch` record is its new branch's own first): no existing
+/// branch is a target, so any guard lets it through.
 #[test]
 fn recover_onto_new_branches_is_not_a_target() {
     let e = env();
@@ -449,11 +450,16 @@ fn recover_onto_new_branches_is_not_a_target() {
         .unwrap();
     assert_eq!(r.created.len(), 1);
     assert!(r.committed.len() >= 2, "{:?}", r.committed);
-    assert_eq!(a.head(MAIN), before + 1, "only the `branch` record on main");
+    assert_eq!(
+        a.head(MAIN),
+        before,
+        "main never moves: the `branch` record is the child's"
+    );
 }
 
 /// A `branchSet` of a live branch that recovery applies again changes that branch: guarded
-/// as `set_branch` is.
+/// as `set_branch` is. Since U2 stage 2 the `branchSet` is on the branch's own log, so the
+/// tail it is set aside with is that branch's: B's edit on `side` beats A's rename there.
 #[test]
 fn recover_applying_a_branch_set_is_guarded() {
     let e = env();
@@ -463,7 +469,12 @@ fn recover_applying_a_branch_set_is_guarded() {
             branch(a, "mk", "side");
         },
         |_| {},
-        winner,
+        |b| {
+            winner(b);
+            let (_, p) = b.snapshot(MAIN).unwrap();
+            let a1 = p.assets.keys().next().unwrap().clone();
+            on(b, "u2", "side", vec![insert(5, &a1)]);
+        },
     );
     let br1 = tg(&s.a, "br1");
     s.a.set_branch(set("xr", &br1, Some("renamed"), None))

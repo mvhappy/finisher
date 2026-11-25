@@ -1,7 +1,9 @@
 //! Rewinds and diverged tails cascade to descendant branches (plan 4B Task 10, Decisions 6–7):
-//! a child whose `branch` record is among the lost rows is rewound whole, recursively, on the
-//! holder and on every follower, in any arrival order; a child whose `branch` record survives
-//! is untouched. The derived tables follow the log (`record_links`, the branch index).
+//! a child whose fork point is among the lost rows of its parent (`forkSeq >= S`, the first lost
+//! seq; its `branch` record is the first record of its own log, spec 4 §4.9.2) is rewound whole,
+//! recursively, on the holder and on every follower, in any arrival order; a child whose fork
+//! point survives is untouched. The derived tables follow the log (`record_links`, the branch
+//! index).
 //!
 //! Setup as `tests/integration_rewind.rs`: A (epoch 1) writes, pauses, B takes over (epoch 2);
 //! A's late files reach the follower F before B's.
@@ -264,10 +266,13 @@ fn a1(s: &Store) -> String {
     p.assets.keys().next().unwrap().clone()
 }
 
+/// `x0` on main (seq 2), then `side` (`br1`) forked there (fork point main seq 2, its `branch`
+/// record `xb` at seq 3 of its own log) with `x1` (seq 4).
 fn late_child(a: &mut Store) {
     let br1 = tg(a, "br1");
-    assert_eq!(branch(a, "xb", "side", MAIN), br1);
     let a1 = a1(a);
+    commit(a, "x0", vec![insert(0, &a1)]);
+    assert_eq!(branch(a, "xb", "side", MAIN), br1);
     on(a, "x1", &br1, vec![insert(0, &a1)]);
 }
 
@@ -283,7 +288,7 @@ fn rewind_cascades_to_child() {
     let br1 = tg(&a, "br1");
     assert_eq!(
         (f.head(MAIN), f.head(&br1)),
-        (2, 2),
+        (2, 4),
         "F applied the late line"
     );
     let r = e.poll(&mut f);
@@ -291,7 +296,7 @@ fn rewind_cascades_to_child() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            (br1.clone(), 0, 1, false, 1)
+            (br1.clone(), 0, 2, false, 1)
         ],
         "{:?}",
         r.events
@@ -307,7 +312,10 @@ fn rewind_cascades_to_child() {
     );
     assert_eq!(f.generation(&br1), 1);
     let q = |id: &str, b: &str| (id.into(), b.into(), "SUPERSEDED".into(), "folder".into());
-    assert_eq!(quarantine(&f), [q("x1", &br1), q("xb", MAIN)]);
+    assert_eq!(
+        quarantine(&f),
+        [q("x0", MAIN), q("x1", &br1), q("xb", &br1)]
+    );
     assert!(f.status().unknown_branches.is_empty());
 
     // G saw every file at once: the same state, quarantine set and index.
@@ -320,12 +328,14 @@ fn rewind_cascades_to_child() {
     // Stable: the next poll rewinds and changes nothing.
     let r = e.poll(&mut f);
     assert!(rewound(&r.events).is_empty());
-    assert_eq!(quarantine(&f).len(), 2);
+    assert_eq!(quarantine(&f).len(), 3);
     assert_eq!(f.generation(&br1), 1);
 }
 
+/// The child forks at main seq 2, below the lost rows (from seq 3): it keeps its rows, its
+/// late `x2` included.
 #[test]
-fn rewind_keeps_child_whose_branch_record_survives() {
+fn rewind_keeps_child_whose_fork_point_survives() {
     let e = env();
     let Split { a, mut f, .. } = split(
         &e,
@@ -338,11 +348,11 @@ fn rewind_keeps_child_whose_branch_record_survives() {
         winner,
     );
     let br1 = tg(&a, "br1");
-    assert_eq!((f.head(MAIN), f.head(&br1)), (3, 3));
+    assert_eq!((f.head(MAIN), f.head(&br1)), (3, 5));
     let r = e.poll(&mut f);
     assert_eq!(rewound(&r.events), [(MAIN.to_string(), 3, 1, false, 1)]);
     assert_eq!(f.generation(&br1), 0);
-    assert_eq!(f.head(&br1), 3, "the child keeps its rows");
+    assert_eq!(f.head(&br1), 5, "the child keeps its rows");
     assert_eq!(names(&f).len(), 2);
     let g = e.open("g");
     assert_eq!(g.snapshot(MAIN).unwrap(), f.snapshot(MAIN).unwrap());
@@ -351,8 +361,9 @@ fn rewind_keeps_child_whose_branch_record_survives() {
     assert_eq!(names(&g), names(&f));
 }
 
+/// A's unexported tail on main holds the child's fork point (main seq 2).
 #[test]
-fn diverged_tail_with_branch_record_cascades_to_child() {
+fn diverged_tail_with_fork_point_cascades_to_child() {
     let e = env();
     let Split { mut a, b, .. } = split(&e, |_| {}, |_| {}, winner);
     let (br1, br2) = (tg(&a, "br1"), tg(&a, "br2"));
@@ -363,7 +374,7 @@ fn diverged_tail_with_branch_record_cascades_to_child() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, true, 1),
-            (br1.clone(), 0, 1, true, 1)
+            (br1.clone(), 0, 2, true, 1)
         ]
     );
     assert_eq!(applied(&r.events), ["u1"]);
@@ -371,7 +382,10 @@ fn diverged_tail_with_branch_record_cascades_to_child() {
     assert_eq!(names(&a), [(MAIN.to_string(), MAIN.to_string())]);
     assert_eq!(rows_of(&a, &br1), (0, 0, 0));
     let q = |id: &str, b: &str| (id.into(), b.into(), "DIVERGED_TAIL".into(), "local".into());
-    assert_eq!(quarantine(&a), [q("x1", &br1), q("xb", MAIN)]);
+    assert_eq!(
+        quarantine(&a),
+        [q("x0", MAIN), q("x1", &br1), q("xb", &br1)]
+    );
     assert!(
         links(&a).is_empty(),
         "the lost branch record's link is gone"
@@ -404,14 +418,14 @@ fn cascade_recurses_to_grandchildren() {
         [
             (MAIN.to_string(), 2, 1, false, 1),
             (br1.clone(), 0, 2, false, 1),
-            (br2.clone(), 0, 1, false, 1),
+            (br2.clone(), 0, 2, false, 1),
         ]
     );
     assert_eq!(f.snapshot(MAIN).unwrap(), b.snapshot(MAIN).unwrap());
     assert_eq!(names(&f).len(), 1);
     assert_eq!(rows_of(&f, &br2), (0, 0, 0));
     let ids: Vec<String> = quarantine(&f).into_iter().map(|q| q.0).collect();
-    assert_eq!(ids, ["x1", "x2", "xb", "xg"]);
+    assert_eq!(ids, ["x0", "x1", "x2", "xb", "xg"]);
     let g = e.open("g");
     assert_eq!(aside(&g), aside(&f));
     assert_eq!(names(&g), names(&f));
@@ -496,38 +510,40 @@ fn all_orders_converge(e: &Env, n_files: usize, n_aside: usize) {
 fn cascade_converges_in_every_arrival_order() {
     let e = env();
     split(&e, |_| {}, late_child, winner);
-    all_orders_converge(&e, 4, 2);
+    all_orders_converge(&e, 4, 3);
 }
 
 #[test]
 fn record_links_follow_rewound_rows() {
-    // A's late `branchSet` (a rename at main seq 3) loses to B's `branch` record at the same
-    // seq: the link of the lost record goes, B's takes its seq, and the index forgets the
-    // rename.
+    // A's late `branchSet` (a rename at seq 3 of `br1`'s own log, spec 4 §4.9.2) loses to B's
+    // `branchSet` at the same seq: the link of the lost record goes, B's takes its seq, and the
+    // index forgets A's rename. `br1`'s `branch` record (its seq 2) survives.
     let e = env();
-    // Each device mints its own ids (spec 4 §4.9.1): B's branch is its own `br1`.
     let Split { a, b, mut f } = split(
         &e,
         |a| assert_eq!(branch(a, "xb", "side", MAIN), tg(a, "br1")),
         |a| rename(a, "xs", &tg(a, "br1"), "renamed"),
-        |b| assert_eq!(branch(b, "yb", "b-side", MAIN), tg(b, "br1")),
+        |b| {
+            let br1 = names(b)[1].0.clone(); // A's `br1`, as B knows it
+            rename(b, "ys", &br1, "b-renamed");
+        },
     );
-    let (br1, br2) = (tg(&a, "br1"), tg(&b, "br1"));
-    assert_ne!(br1, br2);
+    let br1 = tg(&a, "br1");
     assert_eq!(names(&f)[1].1, "renamed");
     let r = e.poll(&mut f);
-    assert_eq!(rewound(&r.events), [(MAIN.to_string(), 3, 1, false, 1)]);
-    assert_eq!(f.generation(&br1), 0, "its branch record survives");
-    // Listed by (number, tag): the two `br1`s in their tags' order.
-    let mut want = vec![
-        (br1.clone(), "side".to_string()),
-        (br2.clone(), "b-side".to_string()),
-    ];
-    want.sort();
-    want.insert(0, (MAIN.to_string(), MAIN.to_string()));
-    assert_eq!(names(&f), want);
-    let link = |id: &str, seq: i64| (id.into(), MAIN.into(), seq, "branch".into());
-    assert_eq!(links(&f), [link("xb", 2), link("yb", 3)]);
+    assert_eq!(rewound(&r.events), [(br1.clone(), 3, 1, false, 1)]);
+    assert_eq!(
+        names(&f),
+        [
+            (MAIN.to_string(), MAIN.to_string()),
+            (br1.clone(), "b-renamed".to_string())
+        ]
+    );
+    let link = |id: &str, seq: i64, kind: &str| (id.into(), br1.clone(), seq, kind.into());
+    assert_eq!(
+        links(&f),
+        [link("xb", 2, "branch"), link("ys", 3, "branchSet")]
+    );
     assert_eq!(links(&b), links(&f));
     let g = e.open("g");
     assert_eq!(names(&g), names(&f));
@@ -536,8 +552,9 @@ fn record_links_follow_rewound_rows() {
 
 /// The cascaded child's subscribers learn of it from the child's own `Rewound` event, and a
 /// caller holding the child's old generation is refused even when the winner made a branch
-/// under the same id at the same fork point. Since spec 4 §4.9.1 only a clone mints the same
-/// id (B is A's twin here); two devices' branches never share one.
+/// under the same id at the same fork point (main seq 2, where A's lost `x0` and B's `u1` sit).
+/// Since spec 4 §4.9.1 only a clone mints the same id (B is A's twin here); two devices'
+/// branches never share one.
 #[test]
 fn subscriber_on_cascaded_branch_gets_history_rewound() {
     let e = env();
@@ -547,11 +564,13 @@ fn subscriber_on_cascaded_branch_gets_history_rewound() {
         |_| {},
         |a| {
             let (br1, a1) = (tg(a, "br1"), a1(a));
+            commit(a, "x0", vec![insert(0, &a1)]);
             assert_eq!(branch(a, "xb", "a-side", MAIN), br1);
             on(a, "x1", &br1, vec![insert(0, &a1)]);
         },
         |b| {
             let (br1, a1) = (tg(b, "br1"), a1(b));
+            commit(b, "u1", vec![insert(0, &a1)]);
             assert_eq!(branch(b, "yb", "b-side", MAIN), br1);
             on(b, "y1", &br1, vec![insert(4, &a1)]);
         },
@@ -565,16 +584,17 @@ fn subscriber_on_cascaded_branch_gets_history_rewound() {
         rewound(&r.events),
         [
             (MAIN.to_string(), 2, 1, false, 1),
-            (br1.clone(), 0, 1, false, 1)
+            (br1.clone(), 0, 2, false, 1)
         ]
     );
-    assert_eq!(applied(&r.events), ["yb", "y1"]);
+    assert_eq!(applied(&r.events), ["u1", "yb", "y1"]);
     assert_eq!(names(&f)[1], (br1.clone(), "b-side".to_string()));
     assert_eq!(f.snapshot(&br1).unwrap(), b.snapshot(&br1).unwrap());
     let ids: Vec<(String, String)> = quarantine(&f).into_iter().map(|q| (q.0, q.2)).collect();
     assert_eq!(
         ids,
         [
+            ("x0".to_string(), "SUPERSEDED".to_string()),
             ("x1".to_string(), "SUPERSEDED".to_string()),
             ("xb".to_string(), "SUPERSEDED".to_string())
         ]
@@ -626,6 +646,6 @@ fn holder_with_own_edits_on_a_lost_child_does_not_rewind() {
     let r = e.poll(&mut f);
     assert!(rewound(&r.events).is_empty(), "{:?}", r.events);
     assert_eq!(f.read_only(), Some(ReadOnlyReason::ChainFork));
-    assert_eq!(f.head(&br1), 3, "nothing taken out");
+    assert_eq!(f.head(&br1), 5, "nothing taken out");
     assert_eq!(f.generation(&br1), 0);
 }

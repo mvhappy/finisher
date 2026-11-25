@@ -946,8 +946,10 @@ fn follower_settles_the_parent_of_a_merged_child() {
 }
 
 /// Review of the B2 fix: on a follower, copies arrive before the records they copy, and
-/// before the `branch` record of a child that has none of its own. Every follower ends with
-/// br1, br2 and br3 merged, in every order the five segments can arrive in.
+/// before the `branch` record of a child that has no other record (since U2 stage 2 that
+/// record is the child's own first segment, so br3 has a directory of its own: six segments
+/// after `main`'s first, where there were five). Every follower ends with br1, br2 and br3
+/// merged, in every order the six segments can arrive in.
 #[test]
 fn merged_state_converges_when_copies_arrive_first() {
     let e = is::env();
@@ -978,7 +980,7 @@ fn merged_state_converges_when_copies_arrive_first() {
         .into_iter()
         .map(|p| p.strip_prefix(&root).unwrap().to_path_buf())
         .collect();
-    assert_eq!(files.len(), 6, "{files:?}");
+    assert_eq!(files.len(), 7, "{files:?}");
     let first = is::segments(&e.dir)[0]
         .0
         .strip_prefix(&root)

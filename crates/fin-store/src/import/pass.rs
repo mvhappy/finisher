@@ -5,17 +5,19 @@
 //! then numeric id; [`fin_core::branch::BranchIndex::parents_first`]), then any branch with
 //! rows but no index row (a root). A `branch` record applied on the way adds its child at the
 //! end, so a child whose segments arrived with its parent's record is followed in the same
-//! pass. A 4B branch is resolved from the segments that name its `branch` record
-//! (`branchRecord`, Decision 33); every other segment is classified after the worklist
-//! ([`super::aside::leftovers`]).
+//! pass. A format-4 branch's directory joins once its parent is resolved, and is staged right
+//! before it is resolved ([`super::first`]). A 4B branch is resolved from the segments that
+//! name its `branch` record (`branchRecord`, Decision 33); every other segment is classified
+//! after the worklist ([`super::aside::leftovers`]).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 #[cfg(any(test, feature = "test-hooks"))]
 use fin_core::CoreError;
 use rusqlite::Transaction;
 
 use super::ctx::Ctx;
+use super::first::{self, Candidate};
 use super::{Key, Verdict, apply, cascade, known, rewind};
 use crate::branch::index;
 use crate::chain::{SegRef, resolve};
@@ -64,9 +66,33 @@ pub(super) fn resolve_branches(
         }
     }
     ctx.dirs = by_branch.clone();
+    // Format-4 branch directories, by their own first records, and by parent (`first`).
+    let firsts = first::all(by_branch);
+    let mut kids: HashMap<String, Vec<String>> = HashMap::new();
+    for (dir, cands) in &firsts {
+        for c in cands.values() {
+            let v = kids.entry(c.parent.clone()).or_default();
+            if !v.contains(dir) {
+                v.push(dir.clone());
+            }
+        }
+    }
+    for v in kids.values_mut() {
+        v.sort_by(|a, b| fin_core::branch::order_key(a).cmp(&fin_core::branch::order_key(b)));
+    }
     let mut seen = HashSet::new();
     while let Some(branch) = work.pop_front() {
-        if seen.contains(&branch) || db::latest_rev(txn, &branch)?.is_none() {
+        if seen.contains(&branch) {
+            continue;
+        }
+        if let Some(cands) = firsts.get(&branch) {
+            // Staged right before it is resolved, so nothing between undoes the stage.
+            let plan = first::plan(txn, &branch, cands)?;
+            if first::run(ctx, &branch, plan)? {
+                born_now.insert(branch.clone());
+            }
+        }
+        if db::latest_rev(txn, &branch)?.is_none() {
             // An index row without any state is damage; its directory waits (leftover). A
             // branch a cascade took out has none either; it is not marked seen, so a `branch`
             // record later in the pass that makes the same id again is followed.
@@ -99,6 +125,7 @@ pub(super) fn resolve_branches(
         if let Some((k, v)) = prior.get(&branch)
             && *k == key
         {
+            follow_kids(txn, &branch, &kids, &firsts, &mut seen, &mut work)?;
             cache.insert(branch, (key, v.clone()));
             continue;
         }
@@ -151,7 +178,12 @@ pub(super) fn resolve_branches(
             born_now.insert(child.clone());
             work.push_back(child);
         }
+        follow_kids(txn, &branch, &kids, &firsts, &mut seen, &mut work)?;
         cache.insert(branch, (key, out.verdict));
+    }
+    // A staged branch whose first record did not apply waits as a leftover.
+    for gone in first::unstage(ctx)? {
+        new_heads.push((gone, None));
     }
     Ok(PassOut {
         cache,
@@ -161,4 +193,28 @@ pub(super) fn resolve_branches(
         rewound: out_rewound,
         dirs: std::mem::take(by_branch),
     })
+}
+
+/// Queues the format-4 directories whose first records name `parent` (`first`), now that
+/// `parent` is resolved: one already resolved this pass is resolved again only when its
+/// stage would change (a record that now beats its holder).
+fn follow_kids(
+    txn: &Transaction,
+    parent: &str,
+    kids: &HashMap<String, Vec<String>>,
+    firsts: &HashMap<String, BTreeMap<String, Candidate>>,
+    seen: &mut HashSet<String>,
+    work: &mut VecDeque<String>,
+) -> Result<(), StoreError> {
+    for dir in kids.get(parent).into_iter().flatten() {
+        if seen.contains(dir) {
+            let cands = firsts.get(dir).expect("kids come from firsts");
+            if matches!(first::plan(txn, dir, cands)?, first::Plan::Keep) {
+                continue;
+            }
+            seen.remove(dir);
+        }
+        work.push_back(dir.clone());
+    }
+    Ok(())
 }

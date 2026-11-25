@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use fin_core::branch::BranchState;
 use fin_core::history::EntryStatus;
 use fin_core::{
-    CommittedTx, CoreError, Edge, Link, Op, Project, Rational, SCHEMA_VERSION, Tx, VideoInfo,
-    apply_committed,
+    CommittedTx, CoreError, Edge, Link, LogPos, Op, Project, Rational, SCHEMA_VERSION, Tx,
+    VideoInfo, apply_committed,
 };
 use fin_store::{
     BranchCreate, DropReq, HistoryReq, MAIN, MergeReport, MergeReq, ReviewPlan, Store, StoreError,
@@ -240,7 +240,9 @@ fn merge_child_without_target_edits_applies_all() {
         "nothing of br1 is left"
     );
     assert_eq!(state(&s, MAIN), state(&s, &br1));
-    assert_eq!(s.head(MAIN), 3 + 3, "after the branch record");
+    // The setup's two records, then the three merged (the branch record is br1's own first
+    // record since U2 stage 2, not main's).
+    assert_eq!(s.head(MAIN), 2 + 3);
     let v = s.verify();
     assert!(v.ok, "{v:?}");
 }
@@ -357,6 +359,18 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
     let r = merge(&mut s, "m", &br1, MAIN);
     assert_eq!(r.merge_id, "m");
     assert_eq!(tx_ids(&r.committed), ["m-1", "m-2"]);
+    // Each record names the source head it merged (format 4 `sourceAt`): br1's branch record
+    // at 3 (forkSeq 2 + 1), then e1 and e2.
+    let source_head = s.head(&br1);
+    assert_eq!(source_head, 5);
+    let source_hash: String = Connection::open(s.db_path())
+        .unwrap()
+        .query_row(
+            "SELECT tx_hash FROM txs WHERE branch = ?1 AND seq = ?2",
+            rusqlite::params![br1, source_head as i64],
+            |r| r.get(0),
+        )
+        .unwrap();
     for (c, origin) in r.committed.iter().zip(["e1", "e2"]) {
         assert_eq!(
             c.link.as_deref(),
@@ -364,7 +378,10 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
                 merge_id: "m".into(),
                 from: br1.clone(),
                 origin: origin.into(),
-                source_at: None,
+                source_at: Some(LogPos {
+                    seq: source_head,
+                    hash: source_hash.clone(),
+                }),
             })
         );
         assert_eq!(
@@ -372,7 +389,8 @@ fn merge_records_share_merge_id_and_txids_are_derived() {
             ("carol", MAIN)
         );
     }
-    assert_eq!(s.ops_since(MAIN, 3).unwrap(), r.committed);
+    // Main was at 2 (no branch record on it since U2 stage 2).
+    assert_eq!(s.ops_since(MAIN, 2).unwrap(), r.committed);
     assert!(rows(&s).contains(&"m-2:merge:m".to_string()));
     // The group is one unit of the merging author on the target.
     let st = s.undo_stacks(MAIN, &stack_key("carol")).unwrap();

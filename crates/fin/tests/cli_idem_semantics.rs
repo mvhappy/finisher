@@ -130,7 +130,8 @@ fn explicit_branch_is_part_of_the_idempotency_identity() {
     let first = ok(add("main"));
     assert_eq!(ok(add("main"))["txId"], first["txId"], "a retry answers");
     assert_error(&add(side), 3, "IDEM_KEY_REUSED");
-    assert_eq!(t.rev(side), json!(0));
+    // Only its own `branch` record (U2 stage 2): the refused marker wrote nothing.
+    assert_eq!(t.rev(side), json!(1));
 }
 
 /// #27: `fin try` and `fin try drop|keep` retried with their key answer the first attempt,
