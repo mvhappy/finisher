@@ -97,6 +97,7 @@ pub use db::{replays_for_test, snapshot_reads_for_test};
 pub use export::ExportReport;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use export::FailPoint;
+pub use fin_core::upgrade::served_project;
 pub use guard::{WriteGuard, credential_ended, end_credential, live_credential};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use heads::cold_heads_for_test;
@@ -122,7 +123,7 @@ pub use recover::{RecoverReq, RecoverSel};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub use reserved::fail_link_checks_for_test;
-pub use served::{ServedTx, served_project};
+pub use served::ServedTx;
 pub use server_id::{ServerIdentity, server_id, server_identity};
 pub use status::{
     BranchStatus, INCOMPLETE_POLLS, ProjectStatus, QuarantineSummary, ReadOnly, StoreEvent, Warning,

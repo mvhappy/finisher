@@ -3906,7 +3906,7 @@
       "description": "A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a\n`plugin.command` job.",
       "properties": {
         "aliases": {
-          "description": "Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.",
+          "description": "Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.",
           "items": {
             "$ref": "#/$defs/CommandAlias"
           },
@@ -3940,6 +3940,25 @@
         "name",
         "title",
         "args"
+      ],
+      "type": "object"
+    },
+    "CommandDeprecated": {
+      "additionalProperties": false,
+      "description": "A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full\nspelling the call used, `use` the command's current full name.",
+      "properties": {
+        "command": {
+          "description": "The spelling the call used.",
+          "type": "string"
+        },
+        "use": {
+          "description": "The command's current name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "use"
       ],
       "type": "object"
     },
@@ -14047,13 +14066,29 @@
           "description": "Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details); absent when it\nwould not. Nothing is hidden for it (#428)."
         },
         "kind": {
-          "$ref": "#/$defs/PluginKind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKind"
+            },
+            {
+              "description": "A spelling this host does not know.",
+              "type": "string"
+            }
+          ]
         },
         "latest": {
           "type": "string"
         },
         "license": {
           "type": "string"
+        },
+        "needsNewerHost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/NeedsNewerHost"
+            }
+          ],
+          "description": "Why this host cannot use `latest` at all (#652): install refuses it\n`PLUGIN_HOST_TOO_OLD` with these keys. Nothing is hidden for it."
         },
         "nodeExcluded": {
           "allOf": [
@@ -15767,6 +15802,21 @@
       "pattern": "^[a-z][A-Za-z0-9_./-]{0,63}$",
       "type": "string",
       "x-fin-class": "meta"
+    },
+    "NeedsNewerHost": {
+      "description": "Why this host cannot use a version: the signed `custom` keys it does not understand\n(`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know,\n`platforms` for a platform it does not know.",
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "type": "object"
     },
     "NeighbourChange": {
       "description": "How a neighbour changed since the op was written.",
@@ -18745,9 +18795,17 @@
           "description": "This host's platform."
         },
         "platforms": {
-          "description": "The package's platforms, sorted by spelling, once each.",
+          "description": "The package's platforms, sorted by spelling, once each; a registry's may hold one this\nhost does not know (#652).",
           "items": {
-            "$ref": "#/$defs/Platform"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Platform"
+              },
+              {
+                "description": "A spelling this host does not know.",
+                "type": "string"
+              }
+            ]
           },
           "type": "array"
         }
@@ -18824,6 +18882,13 @@
       "additionalProperties": false,
       "description": "One command as `plugin.commands` lists it.",
       "properties": {
+        "aliases": {
+          "description": "The manifest's old names of the command (#550), bare: a live one runs it with a\n`deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.",
+          "items": {
+            "$ref": "#/$defs/CommandAlias"
+          },
+          "type": "array"
+        },
         "args": {
           "$ref": "#/$defs/SchemaSubset"
         },
@@ -18972,6 +19037,14 @@
       "properties": {
         "data": {
           "description": "A data command's value as the plugin returned it."
+        },
+        "deprecated": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandDeprecated"
+            }
+          ],
+          "description": "The host's notice when the call named the command by a live alias (#727, arch D54, as\n`fin`'s own answers say it): the spelling used and the current name. Never the plugin's."
         },
         "details": {
           "description": "A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write\njudged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),\nso `fin plugin run` names the other author as an edit's refusal does."
@@ -25354,13 +25427,19 @@
       "type": "string"
     },
     "TargetCustom": {
-      "additionalProperties": false,
-      "description": "A package target's signed custom metadata (`custom` in its publisher's delegated role): one\ntype for the editor that signs it, the TUF client that reads it and the plan that checks it.",
+      "description": "A package target's signed custom metadata (`custom` in its publisher's delegated role): one\ntype for the editor that signs it, the TUF client that reads it and the plan that checks it.\nThe reader is tolerant (#652): a key this host does not know is ignored unless `critical`\nlists it, and a `kind` or platform it does not know is kept by its spelling.",
       "properties": {
         "bytesUnpacked": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "critical": {
+          "description": "The keys a host must understand to use this version (#652; JWS `crit`): a listed key\nthis host does not know, present in the map, marks the version `needsNewerHost` and\ninstall refuses it `PLUGIN_HOST_TOO_OLD`. Never lists a `BASELINE_KEYS` key. Anything\nbut a list of strings is not valid metadata.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "hostApi": {
           "type": "string"
@@ -25369,7 +25448,16 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/PluginKind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKind"
+            },
+            {
+              "description": "A spelling this host does not know.",
+              "type": "string"
+            }
+          ],
+          "description": "An unknown kind reads as needing a newer host ([`TargetCustom::needs_newer_host`])."
         },
         "license": {
           "type": "string"
@@ -25387,8 +25475,17 @@
           "type": "string"
         },
         "platforms": {
+          "description": "An unknown platform matches no host and needs a newer host.",
           "items": {
-            "$ref": "#/$defs/Platform"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Platform"
+              },
+              {
+                "description": "A spelling this host does not know.",
+                "type": "string"
+              }
+            ]
           },
           "type": "array"
         },
@@ -27874,7 +27971,15 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/PluginKind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKind"
+            },
+            {
+              "description": "A spelling this host does not know.",
+              "type": "string"
+            }
+          ]
         },
         "length": {
           "format": "uint64",
@@ -27887,6 +27992,14 @@
         "manifestSha256": {
           "type": "string"
         },
+        "needsNewerHost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/NeedsNewerHost"
+            }
+          ],
+          "description": "Set when this host cannot use the version (#652); install refuses it."
+        },
         "node": {
           "description": "The signed Node range of a node plugin, absent for any other runtime (#535).",
           "type": "string"
@@ -27896,7 +28009,15 @@
         },
         "platforms": {
           "items": {
-            "$ref": "#/$defs/Platform"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Platform"
+              },
+              {
+                "description": "A spelling this host does not know.",
+                "type": "string"
+              }
+            ]
           },
           "type": "array"
         },

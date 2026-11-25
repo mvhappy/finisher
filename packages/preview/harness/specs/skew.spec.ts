@@ -13,6 +13,8 @@
 // client); S2 and S3 assert the details too. The drawn-frame halves of S2 come with Task 3.
 // S1's expectation follows the pin: one from before the tolerant client read (the schema-9 pin)
 // is told "update needed" through any step; one with it keeps working through an additive step.
+// The strict expectation through an additive step is a one-time exception for 9 → 10 (owner,
+// 2026-11-25, #317): no schema-9 build has the tolerant read. From 10 → 11 on S1 must prove it.
 // An older client's tx is committed at the server's version, floor unchanged (S2).
 // Builds: `skew.ts` names the command of any that is missing.
 import { SCHEMA_VERSION } from "@finisher/core-types";
@@ -23,6 +25,7 @@ import type {} from "../harness.ts";
 import { expect, openHarness, type Shell, type Started, test } from "../fixtures.ts";
 import { edits, lastStepClass, PREVIOUS, previousClientDist, readPin, readsNewerModels, startSkew, type StepClass } from "../skew.ts";
 import { openWriter, type Writer } from "../skew-writer.ts";
+import { TOLERANT_READ_SCHEMA } from "../../../../scripts/check-skew-pin.mjs";
 
 const NEXT = SCHEMA_VERSION + 1;
 /** Long enough for a re-snapshot loop to show (the session's first back-off is 250 ms). */
@@ -112,6 +115,9 @@ test.describe("skew", () => {
     // a breaking step's: through an additive step too it is told "update needed", once, final.
     // check-skew-pin.mjs keeps every pin at schema 10 or later on the tolerant read.
     const tolerant = readsNewerModels(previous);
+    // The exception is 9 → 10 alone (owner, 2026-11-25, #317): every later pin reads newer
+    // models, so an additive step takes the tolerant branch below.
+    expect(tolerant || pin.schemaVersion < TOLERANT_READ_SCHEMA, `a pin at ${pin.schemaVersion} has the tolerant read`).toBe(true);
     await withRow(shell, { previous }, async (row) => {
       const { page, writer, projectId, timeline } = row;
       const before = await writer.head(projectId);

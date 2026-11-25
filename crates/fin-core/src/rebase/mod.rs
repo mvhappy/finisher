@@ -20,6 +20,7 @@ pub mod places;
 mod rerun;
 pub mod seen;
 mod seen_entity;
+mod seen_frame;
 mod seen_judge;
 mod seen_legs;
 mod seen_pos;

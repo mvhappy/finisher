@@ -38,11 +38,17 @@ let work: string;
 let media: string;
 const engines: Engine[] = [];
 
+/**
+ * The fixture's frame: at least 128 px tall, the smallest a hardware H.264 MFT measured here opens
+ * (AMD's refuses 160×90, #708, so the proxy would rightly fall back to Microsoft's).
+ */
+const [W, H] = [256, 144];
+
 beforeAll(() => {
   if (process.platform === "linux") process.env.FIN_GPU ??= "software";
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-proxy-")));
   media = join(work, "clip.mp4");
-  makeAv1Fixture(media, 12);
+  makeAv1Fixture(media, 12, `${W}x${H}`);
 }, 600_000);
 
 afterEach(async () => {
@@ -259,7 +265,7 @@ async function project(serverData: string, fp: string): Promise<{ engine: Engine
   const { bindings } = JSON.parse(
     await engine.commit(
       tx("t1", 0, [
-        { op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, media)), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp },
+        { op: "asset.add", id: "$a1", location: projectLocation(inProject(dir, media)), duration: "2/5", video: { width: W, height: H, rate: "30" }, fingerprint: fp },
         { op: "asset.add", id: "$a2", location: projectLocation(inProject(dir, join(work, "sound.wav"))), duration: "1", audio: { sampleRate: 48000, channels: 2 }, fingerprint: fakeFp2("sound") },
       ]),
     ),
@@ -318,7 +324,7 @@ describe("the job and the RPCs", () => {
     const l = live(report, fakeFp2("a1"));
     expect(a).toMatchObject({ asset: ids.a1, tier: "540", codec: l.codec, state: "ready", key: l.key });
     const r = a.result as ProxyResult;
-    expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoder: l.decoder, frames: 12, size: { width: 160, height: 90 } });
+    expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoder: l.decoder, frames: 12, size: { width: W, height: H } });
     // Committed for the project that asked.
     const meta = (await cache.lookup(a.key)) as EntryMeta;
     expect(meta).toMatchObject({ recipe: "proxy-540", fingerprint: fakeFp2("a1"), decoderClass: l.decoderClass, encoder: { backend: l.encoder.backend, class: l.encoder.class } });
@@ -689,7 +695,7 @@ describe("through the project registry", () => {
       const r = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(sd, { onOpened: media.onOpened, onCommitted: media.onCommitted })));
       const { projectId } = await Effect.runPromise(r.create(join(sd, "p"), "Reg", "30"));
       const add = (txId: string, baseRev: number, id: string, fp: string) =>
-        Effect.runPromise(r.commit(projectId, { txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.add", id, location: projectLocation(inProject(join(sd, "p"), media0())), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fp }] }));
+        Effect.runPromise(r.commit(projectId, { txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops: [{ op: "asset.add", id, location: projectLocation(inProject(join(sd, "p"), media0())), duration: "2/5", video: { width: W, height: H, rate: "30" }, fingerprint: fp }] }));
       await add("t1", 0, "$a1", fakeFp2("r1"));
       await new Promise((res) => setTimeout(res, 50));
       expect(submitted).toHaveLength(0);

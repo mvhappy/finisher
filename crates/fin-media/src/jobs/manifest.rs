@@ -24,7 +24,9 @@ impl JobSnapshot {
     /// The snapshot a worker reads: `project` with the path of every `legacy` location blanked,
     /// for every asset, referenced or not (schema 8's string is often absolute: it stays in the
     /// host's model, #327). Evaluation reads asset ids, never paths, so plans and their hashes
-    /// are the same with and without it.
+    /// are the same with and without it. The typed `Project` carries no reader floor
+    /// (`minModelSchemaVersion`, which `snapshot.get` and a plugin's snapshot add, arch D39):
+    /// the worker is this build and checks none (#734).
     pub fn for_worker(branch: String, rev: u64, mut project: Project) -> JobSnapshot {
         for a in project.assets.values_mut() {
             if a.location.root == AssetRoot::Legacy {

@@ -85,6 +85,10 @@ struct Spec {
     /// Sign everything as of this many days ago (so the metadata is that stale now).
     #[serde(default)]
     age_days: u32,
+    /// Publish without the command-name gate (#727): a registry that skips it, for tests of the
+    /// host's own check.
+    #[serde(default)]
+    ungated: bool,
 }
 
 fn fail(what: &str, e: impl std::fmt::Display) -> Error {
@@ -287,6 +291,7 @@ fn publisher_key(
 }
 
 fn apply(b: &mut RepoBuilder, keys_dir: &Path, spec: &Spec) -> Result<()> {
+    b.skip_name_gate = spec.ungated;
     let scratch = keys_dir.join("pkgs");
     let mut keys = BTreeMap::new();
     for p in &spec.packages {

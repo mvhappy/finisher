@@ -354,11 +354,12 @@ that just re-applies its ops draws something the server will not commit.
    `CONFLICT` with `CHANGED_SINCE_SEEN`, `MOVED_SINCE_SEEN` or `SEEN_TOO_OLD`) is then the
    server-side twin of the client's rebase conflict, and arrives through `reject` like any
    other refusal: the transaction is dropped, never re-sent with a newer `seenRev` by the core
-   (the user has not seen the change). Once the seen-rev judgment (`fin-core`, its Task 2) is
-   built, the core runs it on every foreign record so a pending transaction the server would
-   refuse is dropped before it is sent. Until then `baseRev` alone is sent.
+   (the user has not seen the change). Built (#599): once the embedder gives the author the
+   server stamps, the core runs the store's seen-rev judgment on every foreign record, so a
+   pending transaction the server would refuse is dropped before it is sent; nothing is judged
+   while a sent transaction is in flight. Unstamped, `baseRev` alone is sent.
 6. **Bounds.** `PENDING_MAX = 64` transactions and 1 MiB of op JSON; `propose` beyond either is
-   `PENDING_FULL` (new code, details `{limit, have}`); the records kept for the sent
+   `PENDING_FULL` (new code, details `{limit, have, what}`); the records kept for the sent
    transaction's prediction are capped at 4,096, past which it stops being predicted (state
    `sent`, drawn from its last prediction's ops re-applied) until its answer.
 7. **The patch stream.** A client on `patches.subscribe` does not replay ops and cannot map
@@ -616,6 +617,19 @@ fixture `crates/fin/tests/fixtures/rpc/hello.response.ndjson` (parked: re-captur
   `slow_subscriber_still_gets_left`, `no_gap_between_initial_states_and_changes`,
   `stale_generation_state_is_tagged`. Files gain `apps/finisherd/src/protocol.ts` (one call in
   the finaliser).
+- **Decided (owner, Q18, 2026-11-23/24, #321; built in Task 7).** Where it differs, this
+  replaces points 3–4 and review fix (1). `presence.update` is `project.read`, escalated to
+  `project.write` only with a drag; the drag's branch is a rule `targets` entry
+  (`state.drag.branch`), not `writes`, and the RPC is not in `WRITE_RPCS`. So an update without
+  a drag is allowed on a protected branch and takes no policy gate (#691). State: `at?`
+  (required with a drag), `timeline?`, `playhead?: {time, rate?}` (needs `timeline`; `rate`
+  finite, 0 < |rate| ≤ 16, absent while paused), `selection?` (≤ 64 committed `{kind, id}`,
+  `selectionTotal` when truncated), `focus?` (server-authored, for agents) and `drag?: {branch,
+  ops ≤ 16}`, whose `branch` equals the update's. An agent session's own update is answered
+  `{accepted: false, reason: "serverAuthored"}` (Task 8 writes its state). Items carry `age`,
+  how long the hub has held the state, so a receiver extrapolates a playhead without comparing
+  clocks. The generation check covers the whole state; the rev gate holds back only a drag.
+  Readers decode `PresenceStateView` (no writer bounds, unknown fields dropped).
 
 ### Steps
 

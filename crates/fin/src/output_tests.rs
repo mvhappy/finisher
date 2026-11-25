@@ -146,6 +146,7 @@ fn exit_codes_follow_the_contract() {
         ("PLUGIN_HOST_API", 3),
         ("PLUGIN_PLATFORM", 3),
         ("PLUGIN_NODE_VERSION", 3),
+        ("PLUGIN_HOST_TOO_OLD", 3),
         ("PLAN_EXPIRED", 3),
         ("PLAN_MISMATCH", 3),
         ("PLUGIN_NOT_INSTALLED", 3),

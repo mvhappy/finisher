@@ -173,7 +173,8 @@ impl RepoBuilder {
 
     /// Publishes the package at `pkg`, signed by its publisher's key. The package is read by
     /// the strict reader and its manifest validated; a version already listed is refused
-    /// (`PLUGIN_VERSION_EXISTS`: versions are immutable).
+    /// (`PLUGIN_VERSION_EXISTS`: versions are immutable), and so are command names that break
+    /// the earlier versions' (`PLUGIN_COMMAND_REPOINTED`, `PLUGIN_COMMAND_RENAMED`, `names.rs`).
     pub fn publish(
         &mut self,
         pkg: &Path,
@@ -222,6 +223,8 @@ impl RepoBuilder {
                 json!({ "id": manifest.id.to_string(), "version": version }),
             ));
         }
+        // The command-name gate (#727) against every version published before.
+        self.check_command_names(&manifest)?;
         let bytes_unpacked = unpacked.files.values().map(|f| f.size).sum();
         let custom = TargetCustom::from_manifest(&manifest, &unpacked.manifest, bytes_unpacked);
         let target = target_of(&bytes, custom.to_map());

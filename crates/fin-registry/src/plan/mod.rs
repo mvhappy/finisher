@@ -7,6 +7,7 @@
 //! ([`PLAN_TTL_MS`]).
 
 mod checks;
+mod names;
 mod stage;
 mod types;
 
@@ -26,6 +27,7 @@ use crate::store::Store;
 use crate::target::VerifiedTarget;
 
 pub use checks::lookalike;
+pub use fin_plugin_api::command_history::NameSet;
 pub use types::{
     Accept, InstallPlan, InstalledPlugin, PlanAction, PlanLicence, PlanModel, PlanPlugin,
     PlanSource, PlanWarning, PlannedPermission, SourceKind, ValidationReport,
@@ -65,6 +67,11 @@ pub struct PlanRequest {
     /// Other plugin ids people may confuse this one with (installed, bundled, listed).
     #[serde(default)]
     pub known_ids: Vec<String>,
+    /// The host's record of the plugin's command names (#727): every set of spellings any
+    /// installed version had, kept after an uninstall. A plan offering a spelling of one set for
+    /// another command is refused (`PLUGIN_COMMAND_REPOINTED`, `names.rs`).
+    #[serde(default)]
+    pub command_sets: Vec<fin_plugin_api::command_history::NameSet>,
     /// The plan's registry is not the one the installed version came from (another id, or the
     /// same id under another trust root): the plan carries a `registryChanged` warning, which
     /// is part of its digest. `finisherd` decides; the plan only says so.
@@ -125,7 +132,7 @@ pub fn make_plan(
     })?;
     let plan_id = new_plan_id(now, &req.id);
     let tmp = store.staging_dir().join(format!(".tmp-{plan_id}"));
-    let built = build(&src, &tmp, &id, req, ctx, host, now, &plan_id);
+    let built = build(&src, &tmp, &id, req, ctx, host, now, &plan_id, store.base());
     let plan = match built {
         Ok(p) => p,
         Err(e) => {
@@ -151,6 +158,7 @@ fn build(
     host: &dyn PlanHost,
     now: u64,
     plan_id: &str,
+    base: &Path,
 ) -> Result<InstallPlan, RegistryError> {
     std::fs::create_dir(tmp).map_err(|e| RegistryError::io("mkdir", tmp, e))?;
     let pkg = tmp.join("pkg");
@@ -191,6 +199,7 @@ fn build(
     };
     checks::catalog_merge(&manifest, &files, id, host)?;
     let (action, from, old_perms) = checks::action(&manifest, req)?;
+    names::check(&manifest, req, (action, source.kind), base)?;
 
     let third_party_code = manifest.kind == PluginKind::Code && source.kind == SourceKind::Registry;
     let mut risk = overall(&manifest.permissions, manifest.agent_facing());

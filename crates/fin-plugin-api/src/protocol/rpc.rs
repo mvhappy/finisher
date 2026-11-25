@@ -25,6 +25,10 @@ pub struct PluginCommandInfo {
     pub writes: bool,
     /// Its timeout in seconds (the manifest's, 10 when absent, at most 60).
     pub timeout_s: u16,
+    /// The manifest's old names of the command (#550), bare: a live one runs it with a
+    /// `deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<crate::manifest::CommandAlias>,
 }
 
 /// `plugin.commands`: `digest` is the BLAKE3 of the canonical JSON of `commands`, so a client
@@ -112,4 +116,20 @@ pub struct PluginCommandRunResult {
     /// so `fin plugin run` names the other author as an edit's refusal does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Value>,
+    /// The host's notice when the call named the command by a live alias (#727, arch D54, as
+    /// `fin`'s own answers say it): the spelling used and the current name. Never the plugin's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<CommandDeprecated>,
+}
+
+/// A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full
+/// spelling the call used, `use` the command's current full name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommandDeprecated {
+    /// The spelling the call used.
+    pub command: String,
+    /// The command's current name.
+    #[serde(rename = "use")]
+    pub use_name: String,
 }

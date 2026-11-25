@@ -53,7 +53,8 @@ test("copyJobAside judges only the files it copied this pass", async () => {
     const jobs = join(root, "jobs");
     const inDir = join(jobs, "j1", "in");
     mkdirSync(inDir, { recursive: true });
-    for (const f of ["snapshot.json", "manifest.json", "params.json"]) writeFileSync(join(inDir, f), JSON.stringify({ f }));
+    // copyJobAside's default list: the inputs and their binding too, written last (#327, #735).
+    for (const f of ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json"]) writeFileSync(join(inDir, f), JSON.stringify({ f }));
     const dest = join(root, "aside");
     mkdirSync(join(dest, "in"), { recursive: true });
     writeFileSync(join(dest, "in", "svg-checks.json"), '{"version": 1, "che');
@@ -61,6 +62,7 @@ test("copyJobAside judges only the files it copied this pass", async () => {
     const found = await copyJobAside(jobs, dest, () => Date.now() > deadline);
     assert.equal(found, join(jobs, "j1"));
     assert.deepEqual(JSON.parse(readFileSync(join(dest, "in", "params.json"), "utf8")), { f: "params.json" });
+    assert.deepEqual(JSON.parse(readFileSync(join(dest, "in", "inputs.local.json"), "utf8")), { f: "inputs.local.json" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
