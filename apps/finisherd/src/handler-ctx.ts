@@ -31,7 +31,8 @@ import { agentPresenceOf, tracksOfProject, withAgentPresence } from "./agent/pre
 import { hubOf } from "./presence-rpc.ts";
 import { workspaceDeps } from "./agent/workspace/rpc.ts";
 import { type GcRequest, gcListRefusal } from "./agent/workspace/gc.ts";
-import { commandRules, renderMinutes } from "./agent/rules.ts";
+import { commandRules } from "./agent/command-rules.ts";
+import { renderMinutes } from "./agent/rules.ts";
 import { AgentRuntimeTag } from "./agent/wiring.ts";
 import { agentBranchLimitsExcept } from "./chain/policy.ts";
 import { protectedBranches } from "./chain/protected.ts";
