@@ -292,11 +292,18 @@ mod tests {
     fn a_failed_export_exits_by_its_error_and_a_code_fin_does_not_know_by_its_class() {
         // #323 Task 3b: the job's error keeps the class the server stamped on it.
         let view = json!({ "id": "01j", "state": "failed", "error": { "code": "A_NEWER_CODE", "message": "m", "details": {}, "class": "unavailable" } });
-        let Err(e) = ended(&view) else { panic!("a failed job is an error") };
-        assert_eq!((e.class.as_deref(), e.details["job"].as_str()), (Some("unavailable"), Some("01j")));
+        let Err(e) = ended(&view) else {
+            panic!("a failed job is an error")
+        };
+        assert_eq!(
+            (e.class.as_deref(), e.details["job"].as_str()),
+            (Some("unavailable"), Some("01j"))
+        );
         assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
         let view = json!({ "id": "01j", "state": "failed", "error": { "code": "A_NEWER_CODE", "message": "m", "details": {} } });
-        let Err(e) = ended(&view) else { panic!("a failed job is an error") };
+        let Err(e) = ended(&view) else {
+            panic!("a failed job is an error")
+        };
         assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 6);
     }
 }

@@ -64,14 +64,19 @@ fn a_check_with_refusals_fails_with_the_first_code() {
 #[test]
 fn a_refusal_fin_does_not_know_exits_by_the_class_the_server_stamped() {
     // #323 Task 3b: the first refusal's class goes with its code to the exit.
-    let answer = |class: Value| json!({ "preflight": { "refusals": [
+    let answer = |class: Value| {
+        json!({ "preflight": { "refusals": [
         { "code": "A_NEWER_REFUSAL", "message": "m", "details": {}, "class": class },
-    ], "warnings": [] } });
+    ], "warnings": [] } })
+    };
     let e = checked(answer(json!("unavailable"))).unwrap_err();
     assert_eq!(e.class.as_deref(), Some("unavailable"));
     assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
     let e = checked(answer(Value::Null)).unwrap_err();
-    assert_eq!((e.class.as_deref(), crate::output::exit_code(&e.code, None)), (None, 6));
+    assert_eq!(
+        (e.class.as_deref(), crate::output::exit_code(&e.code, None)),
+        (None, 6)
+    );
 }
 
 #[test]

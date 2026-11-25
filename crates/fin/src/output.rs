@@ -29,8 +29,8 @@ pub fn exit_code(code: &str, class: Option<&str>) -> i32 {
 /// The class the server stamped on an error nested in an answer (a job's `error`, a preflight's
 /// refusal; #323 Task 3b), for a command that exits by that error: `exit_code` uses it only for
 /// a code `fin` does not know.
-pub fn wire_class(error: &Value) -> Option<String> {
-    error.get("class").and_then(Value::as_str).map(str::to_string)
+pub fn wire_class(error: &Value) -> Option<Box<str>> {
+    error.get("class").and_then(Value::as_str).map(Box::from)
 }
 
 pub fn usage(message: impl Into<String>, details: Value, fix: impl Into<String>) -> CoreError {

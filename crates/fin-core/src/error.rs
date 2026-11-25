@@ -25,9 +25,10 @@ pub struct CoreError {
     pub fix: Option<String>,
     /// The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
     /// so `fin` can exit by it for a code it does not know; its own row wins for a known one.
-    /// An open string: a class name this reader does not know reads as `internal`.
+    /// An open string: a class name this reader does not know reads as `internal`. A `Box<str>`
+    /// keeps `CoreError` under clippy's `result_large_err` size (it is every `Result`'s error).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub class: Option<String>,
+    pub class: Option<Box<str>>,
 }
 
 impl CoreError {

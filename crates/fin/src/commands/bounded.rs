@@ -248,11 +248,27 @@ mod tests {
         let view = |error: Value| json!({ "id": "01j", "state": "failed", "error": error });
         let exit = |e: &CoreError| crate::output::exit_code(&e.code, e.class.as_deref());
         // #323 Task 3b: the class the server stamped is kept; fin's own row wins for a code it knows.
-        let newer = job_error(&view(json!({ "code": "A_NEWER_CODE", "message": "m", "details": {}, "class": "unavailable" })), "01j");
-        assert_eq!((newer.code.as_str(), newer.class.as_deref(), exit(&newer)), ("A_NEWER_CODE", Some("unavailable"), 5));
-        let known = job_error(&view(json!({ "code": "WORKER_CRASHED", "message": "m", "details": {}, "class": "unavailable" })), "01j");
+        let newer = job_error(
+            &view(
+                json!({ "code": "A_NEWER_CODE", "message": "m", "details": {}, "class": "unavailable" }),
+            ),
+            "01j",
+        );
+        assert_eq!(
+            (newer.code.as_str(), newer.class.as_deref(), exit(&newer)),
+            ("A_NEWER_CODE", Some("unavailable"), 5)
+        );
+        let known = job_error(
+            &view(
+                json!({ "code": "WORKER_CRASHED", "message": "m", "details": {}, "class": "unavailable" }),
+            ),
+            "01j",
+        );
         assert_eq!(exit(&known), 4);
-        let bare = job_error(&view(json!({ "code": "A_NEWER_CODE", "message": "m", "details": {} })), "01j");
+        let bare = job_error(
+            &view(json!({ "code": "A_NEWER_CODE", "message": "m", "details": {} })),
+            "01j",
+        );
         assert_eq!((bare.class.as_deref(), exit(&bare)), (None, 6));
         let none = job_error(&json!({ "id": "01j", "state": "cancelled" }), "01j");
         assert_eq!(none.code, "JOB_FAILED");
