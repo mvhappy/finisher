@@ -1009,3 +1009,96 @@ fn a_neighbour_she_put_back_or_slid_carries_no_length() {
         assert!(got.is_ok(), "{theirs:?}: {got:?}");
     }
 }
+
+/// `item.restore` of `id` as it was in `log`'s first state, `len` long, on `track` (lift).
+fn restore_as(log: &Log, id: &str, track: &str, len: &str) -> Op {
+    let mut item = log.states[0].timelines[0]
+        .tracks
+        .iter()
+        .flat_map(|t| &t.items)
+        .find(|i| i.id == id)
+        .unwrap()
+        .clone();
+    item.duration = r(len);
+    fin_core::ItemRestore {
+        item,
+        track: track.into(),
+        mode: DeleteMode::Lift,
+    }
+    .into()
+}
+
+/// An `item.move` of any member of the neighbour's link group moves it by the named item's
+/// delta, which another author's change to the group sets. `t1`: `c1`, linked with `c2` on
+/// `t2`: `c2|c3|c4`. Bob trims `c2`'s start (the group with it); alice moves `c1` to 0, by
+/// overwrite or by ripple, so `c2` is `[0, 2/5)` in her frame and `[0, 3/10)` at the base. Ours
+/// trims `c3`'s start into `c2`: refused.
+#[test]
+fn a_move_of_the_neighbours_link_group_carries_its_length() {
+    for mode in [InsertMode::Overwrite, InsertMode::Ripple] {
+        let log = log_of(
+            base4c(&shape(
+                vec![vec![12], vec![12, 12, 12], vec![]],
+                true,
+                false,
+            )),
+            vec![
+                ("bob", vec![trim("c2", Edge::Start, 3)]),
+                ("alice", vec![mv("c1", "t1", "0", mode)]),
+            ],
+        );
+        assert!(
+            log.judge(0, 2, vec![trim("c3", Edge::Start, -3)]).is_some(),
+            "{mode:?}: the judge passed it"
+        );
+    }
+}
+
+/// A shorter put-back of the neighbour by bob, as `a_shorter_put_back_…`, with an unrelated
+/// record of alice's between his lift and his put-back: her record does not touch `c4`, so
+/// what was read above it still stands below it. Refused.
+#[test]
+fn a_shorter_put_back_across_an_unrelated_record_of_hers_is_a_length_change() {
+    let mut log = log_of(
+        row(1, 4),
+        vec![("alice", vec![lift("c1")]), ("bob", vec![lift("c4")])],
+    );
+    log.commit(
+        "alice",
+        "r2",
+        vec![put_as("$a", "t1", "0", "1/5", InsertMode::Overwrite)],
+    );
+    let c4 = restore_as(&log, "c4", "t2", "3/10");
+    log.commit("bob", "r3", vec![c4]);
+    log.commit(
+        "alice",
+        "r4",
+        vec![mv("c4", "t2", "0", InsertMode::Overwrite)],
+    );
+    assert!(
+        log.judge(1, 5, vec![trim("c2", Edge::Start, -3)]).is_some(),
+        "the judge passed it"
+    );
+}
+
+/// What was read above a record of hers that names the neighbour is no reference below it: she
+/// put `c4` back herself, at her own length, after bob lifted it. `t2`: `c1|c2|c3|c4`. Alice
+/// lifts `c1`; bob lifts `c4`; alice restores `c4` 3/10 long; bob trims `c3`'s end (unrelated);
+/// alice moves `c4` to 0. Ours trims `c2`'s start to meet `c4`'s end: in her frame and at the
+/// base alike `c4` is her put-back. It passes.
+#[test]
+fn a_put_back_of_hers_resets_the_neighbours_length() {
+    let mut log = log_of(
+        row(1, 4),
+        vec![("alice", vec![lift("c1")]), ("bob", vec![lift("c4")])],
+    );
+    let c4 = restore_as(&log, "c4", "t2", "3/10");
+    log.commit("alice", "r2", vec![c4]);
+    log.commit("bob", "r3", vec![trim("c3", Edge::End, -3)]);
+    log.commit(
+        "alice",
+        "r4",
+        vec![mv("c4", "t2", "0", InsertMode::Overwrite)],
+    );
+    assert_eq!(log.judge(1, 5, vec![trim("c2", Edge::Start, -3)]), None);
+}

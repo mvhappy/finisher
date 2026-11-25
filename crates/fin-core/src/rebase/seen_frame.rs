@@ -14,6 +14,11 @@
 //!   in her frame (`Plan::beside`: the base with ours' earlier ops applied). So an item she
 //!   only slid, moved within its place, put back, or moved away and back is still read where
 //!   another author changed it (#714), and one she removed or moved past ours' item is not.
+//!
+//! The histories these reads guard (her own record changing what she saw after another
+//! author's record she had not seen) are reachable only through records the judge never
+//! checks: her own such write from the same seen rev would itself be refused at commit, so
+//! they come from history and server-planned records (#703).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -92,13 +97,25 @@ fn beside(
 /// what lies beyond it is still read, and a her-frame neighbour elsewhere is read by its
 /// length ([`lengths`]).
 ///
-/// It also notes each her-frame neighbour that one of `ops` moves by name (`item.move`): her
-/// move set its start ([`lengths`]). A put-back, a slide or a linked member's move shifts it.
+/// It also notes each her-frame neighbour that one of `ops` moves by name (`item.move`), or
+/// moves with its link group by naming another member (in `before`): her move set its start,
+/// or moved it by the named member's delta, which another author's change to the group sets
+/// ([`lengths`]). A put-back or a slide only shifts it.
 fn pass(plan: &mut Plan, (changes, ops): (&[Change], &[Op]), before: &Project) {
     plan.moved.resize(plan.neighbours.len(), (false, false));
+    let group = |x: &str| -> Option<String> {
+        let (at, i) = find_item(before, x)?;
+        at.get(before).items[i].common.link.clone()
+    };
     let named = |x: &Option<String>| {
-        ops.iter()
-            .any(|o| matches!(o, Op::ItemMove(m) if Some(m.item.as_str()) == x.as_deref()))
+        let Some(x) = x.as_deref() else {
+            return false;
+        };
+        let link = group(x);
+        ops.iter().any(|o| match o {
+            Op::ItemMove(m) => m.item == x || link.is_some() && group(&m.item) == link,
+            _ => false,
+        })
     };
     for (n, (prev, next)) in plan.beside.iter().enumerate().take(plan.neighbours.len()) {
         plan.moved[n].0 |= named(prev);
@@ -179,13 +196,25 @@ pub(super) fn earlier(
 }
 
 /// Steps a record `c` of ours' author before the base (`before`: the state before it): each
-/// plan that reads neighbours passes over what it took ([`pass`]).
-/// Her record may change her-frame neighbours' lengths itself: what was read above it is no
-/// reference below it ([`follow`]).
+/// plan that reads neighbours passes over what it took ([`pass`]). A her-frame neighbour her
+/// record names in its diff may have its length set by her (her own put-back of it): what was
+/// read above the record is no reference for it below ([`follow`]); for one it does not name,
+/// it still is.
 pub(super) fn own_record(c: &CommittedTx, before: &Project, plans: &mut [Plan]) {
+    let names = |x: &Option<String>| {
+        x.as_deref()
+            .is_some_and(|x| c.diff.changes.iter().any(|ch| ch.id == x))
+    };
     for plan in plans.iter_mut().filter(|p| !p.neighbours.is_empty()) {
         pass(plan, (&c.diff.changes, &c.tx.ops), before);
-        plan.above.clear();
+        for (above, (prev, next)) in plan.above.iter_mut().zip(&plan.beside) {
+            if names(prev) {
+                above.0 = None;
+            }
+            if names(next) {
+                above.1 = None;
+            }
+        }
     }
 }
 
