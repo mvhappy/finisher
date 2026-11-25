@@ -2,7 +2,8 @@
 // with `remember` adds a rule, never a standing grant: `allow` or `deny` of exactly the
 // approval's command (its subject's, as the server wrote it), visible in `agent.rules.list`
 // with its source (`approval:<id>`), revocable like any rule, audited `agent.rule.add {from:
-// <approval id>, layer}`. Only a person answers (`agent.approve`, human-only), so only a
+// <approval id>, layer}` once the answer is recorded (`Remembered.commit`, #751: an answer refused
+// after the write is undone and leaves no row; the audit is append-only). Only a person answers (`agent.approve`, human-only), so only a
 // person remembers. A card whose subject says `remember: false` (a shell under the managed
 // `sandbox.notEnforced` rule: no rule could lift it) is refused `notRememberable`. A built-in
 // workspace card names its path relative to the workspace (`subject.workspace`, no host path
@@ -113,9 +114,11 @@ export async function portableNowOf(d: RememberDeps, a: Approval, scope: Remembe
   return command === undefined || dir === undefined ? undefined : portableAt(command, dir, d.platform);
 }
 
-/** `portableNowOf`, then `remember`: a test helper (the answer path splits the two, `approvals.ts`). */
+/** `portableNowOf`, then `remember`, then its audit row (`commit`): a test helper (the answer path splits them, `approvals.ts`). */
 export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
-  return remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
+  const r = remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
+  r.commit();
+  return r;
 }
 
 /**
@@ -143,8 +146,15 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   const now = d.clock.now();
   const who = `${by.kind}:${by.id}`;
   const source = `approval:${a.id}`;
-  const audit = (kind: "agent.rule.add" | "agent.project.trust", details: Record<string, string>) =>
-    d.audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", details: { rpc: "agent.approval.answer", ...details } });
+  // The `agent.rule.add` row is written by `commit`, once the answer is recorded (module docs, #751).
+  const audited = (details: Record<string, string>) => {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      d.audit.append({ kind: "agent.rule.add", principal: { kind: by.kind, id: by.id }, outcome: "ok", details: { rpc: "agent.approval.answer", ...details } });
+    };
+  };
 
   if (scope !== "project") {
     const rule = d.ruleStore.add({
@@ -157,9 +167,9 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
       createdBy: who,
       createdAt: now,
     }, decision === "allow" ? a.id : undefined);
-    audit("agent.rule.add", { ...auditRule(rule.id), layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
+    const commit = audited({ ...auditRule(rule.id), layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
     const listed: ListedRule = { ...rule, applies: true };
-    return { rule: listed, undo: () => void d.ruleStore.remove(rule.id) };
+    return { rule: listed, undo: () => void d.ruleStore.remove(rule.id), commit };
   }
 
   const dir = d.dirOf(s.projectId);
@@ -193,13 +203,13 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   }
   // It applies with any trust row of the project on this server (`trust.ts`, #678).
   const applies = d.ruleStore.trustOf(s.projectId) !== undefined;
-  audit("agent.rule.add", { ...auditRule(id), layer: "project", value: decision, projectId: s.projectId, from: a.id });
   const listed: ListedRule = { id, effect: decision, command: stored, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
   return {
     rule: listed,
     ...(applies ? {} : { notice: NOTICE_UNTRUSTED }),
     // An answer refused after the write takes its own rule back out (module docs).
     undo: () => undoWrite(d, { projectId: s.projectId, path, id, before, next }),
+    commit: audited({ ...auditRule(id), layer: "project", value: decision, projectId: s.projectId, from: a.id }),
   };
 }
 
