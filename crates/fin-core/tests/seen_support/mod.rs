@@ -5,9 +5,9 @@
 use crate::common::*;
 use fin_core::rebase::{Conflict, Judge, Since, Window, rewind};
 use fin_core::{
-    ApplyMode, ChangeKind, CommittedTx, DeleteMode, Edge, EffectAdd, InsertMode, Interp, ItemBody,
-    ItemDelete, ItemInsert, ItemTrim, KeyframeSet, MemIds, Op, ParamSet, ParamValue, Project,
-    Rational, TrimMode, Tx, apply_tx_mode,
+    Applied, ApplyMode, ChangeKind, CommittedTx, DeleteMode, Edge, EffectAdd, InsertMode, Interp,
+    ItemBody, ItemDelete, ItemInsert, ItemTrim, KeyframeSet, Link, MemIds, Op, ParamSet,
+    ParamValue, Project, Rational, TrimMode, Tx, apply_tx_mode,
 };
 
 /// A branch's records, the state after each (`states[rev]`) and each record's inverse. Ids are
@@ -63,13 +63,19 @@ impl Log {
         let t = fin_core::canonicalize(p, &t).unwrap_or(t);
         let a =
             apply_tx_mode(p, &t, &mut self.ids, mode).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
+        self.push(t, a, None);
+    }
+
+    /// Appends `t`, already applied at the head as `a` (a planned record: its ids allocated
+    /// from [`Log::ids`]), with `link`.
+    pub fn push(&mut self, t: Tx, a: Applied, link: Option<Link>) {
         self.records.push(CommittedTx {
             min_schema_version: None,
-            rev,
+            rev: self.records.len() as u64 + 1,
             tx: t,
             diff: a.diff,
             bindings: a.bindings,
-            link: None,
+            link: link.map(Box::new),
         });
         self.inverses.push(a.inverse);
         self.states.push(a.project);
