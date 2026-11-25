@@ -321,13 +321,13 @@ resolved! {
         pub name: Option<String>,
     }
 
-    /// `track.remove`: `items`, how many items went with it.
+    /// `track.remove`: `itemsTotal`, how many items went with it.
     TrackRemove {
         pub track: String,
         pub with_items: bool,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required)]
-        pub items: Option<usize>,
+        pub items_total: Option<usize>,
     }
 
     /// `track.move`.

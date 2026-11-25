@@ -86,8 +86,8 @@ pub struct TimelineSummary {
     pub id: String,
     pub name: String,
     pub rate: Rational,
-    /// `<width>x<height>`.
-    pub resolution: String,
+    /// `<width>x<height>`: the frame size (the resolution in pixels).
+    pub frame_size: String,
     pub end: Rational,
     /// How many markers.
     pub markers: usize,
@@ -99,13 +99,13 @@ pub struct TimelineSummary {
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackSummary {
     pub id: String,
     pub name: String,
     pub kind: TrackKind,
     /// How many items.
-    pub items: usize,
+    pub items_total: usize,
     pub end: Rational,
 }
 
@@ -216,12 +216,12 @@ fn timelines(p: &Project) -> Result<Vec<Value>, CoreError> {
                 .iter()
                 .map(|t| {
                     Ok(json!({ "id": t.id, "name": t.name, "kind": kind(t),
-                               "items": t.items.len(), "end": addr::track_end(p, &t.id)? }))
+                               "itemsTotal": t.items.len(), "end": addr::track_end(p, &t.id)? }))
                 })
                 .collect::<Result<Vec<_>, CoreError>>()?;
             let mut doc = json!({
                 "id": tl.id, "name": tl.name, "rate": tl.rate,
-                "resolution": format!("{}x{}", tl.resolution.width, tl.resolution.height),
+                "frameSize": format!("{}x{}", tl.resolution.width, tl.resolution.height),
                 "end": view::timeline_end(tl)?, "markers": tl.markers.len(), "tracks": tracks,
             });
             let next = format!(
@@ -410,7 +410,7 @@ pub fn view(backend: &dyn Backend, g: &Globals, a: &ViewArgs) -> Result<Value, C
         resolved["range"] = json!({ "from": from, "to": to });
     }
     if let Some(b) = a.budget {
-        resolved["budget"] = json!(b);
+        resolved["tokenBudget"] = json!(b);
     }
     if a.detail {
         resolved["detail"] = json!(true);

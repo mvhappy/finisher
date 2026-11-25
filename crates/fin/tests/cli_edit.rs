@@ -668,7 +668,7 @@ fn track_and_timeline_commands_dry_run_and_refuse() {
 
     has(
         &dry(&["track", "remove", "t4"])["resolved"],
-        json!({ "track": "t4", "withItems": false, "items": 0 }),
+        json!({ "track": "t4", "withItems": false, "itemsTotal": 0 }),
     );
     refused(
         &["track", "remove", "t1"],
@@ -677,7 +677,7 @@ fn track_and_timeline_commands_dry_run_and_refuse() {
         "fin track remove t1 --with-items",
     );
     assert_eq!(
-        dry(&["track", "remove", "t1", "--with-items"])["resolved"]["items"],
+        dry(&["track", "remove", "t1", "--with-items"])["resolved"]["itemsTotal"],
         2
     );
 

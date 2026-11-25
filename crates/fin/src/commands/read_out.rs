@@ -247,14 +247,14 @@ pub struct ViewOutput {
     pub resolved: Option<ViewResolved>,
 }
 
-/// What a budget step left out: `items` lines (`detail`, `text`, `merge`, …), or a timeline's
+/// What a budget step left out: `itemsTotal` lines (`detail`, `text`, `merge`, …), or a timeline's
 /// `tail` from `offset`, with `next` (the `fin view` that shows it) or, when none can,
 /// `next: null` and `blocked`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Elided {
     pub step: String,
-    pub items: u64,
+    pub items_total: u64,
     #[serde(default)]
     pub timeline: Option<String>,
     #[serde(default)]
@@ -278,8 +278,9 @@ pub struct ViewResolved {
     pub track: Option<String>,
     #[serde(default)]
     pub range: Option<ViewRange>,
-    #[serde(default)]
-    pub budget: Option<u64>,
+    /// `--budget`: tokens (chars / 4).
+    #[serde(default, rename = "tokenBudget")]
+    pub token_budget: Option<u64>,
     #[serde(default)]
     pub detail: Option<bool>,
     #[serde(default)]

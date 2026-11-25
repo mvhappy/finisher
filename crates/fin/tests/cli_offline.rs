@@ -377,7 +377,7 @@ fn reads_come_from_the_snapshot() {
     assert_eq!(status.json["rev"], 7);
     assert_eq!(
         status.json["timelines"][0]["tracks"][0],
-        json!({ "id": "t1", "name": "V1", "kind": "video", "items": 2, "end": "10" })
+        json!({ "id": "t1", "name": "V1", "kind": "video", "itemsTotal": 2, "end": "10" })
     );
     assert_eq!(status.json["server"], false);
     assert_eq!(status.json["assets"], json!(["a1"]));

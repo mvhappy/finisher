@@ -56,7 +56,7 @@ resolved! {
         pub kind: String,
         pub timeline: String,
         pub index: usize,
-        pub items: usize,
+        pub items_total: usize,
         pub end: Rational,
         pub mute: bool,
         pub solo: bool,
@@ -89,8 +89,8 @@ resolved! {
         pub parent: Option<String>,
         pub path: String,
         pub depth: usize,
-        pub bins: usize,
-        pub assets: usize,
+        pub bins_total: usize,
+        pub assets_total: usize,
     }
 
     /// One stored effect: `params` are `fin_core`'s `ParamValue`s; `animated`, the params

@@ -242,7 +242,7 @@ impl<'a> Ctx<'a> {
             "track.add" => self.track_add(map),
             "track.remove" => {
                 let i = self.find("track.remove", &[]);
-                set(map, "items", i.map(|i| json!(self.removed(i).len())));
+                set(map, "itemsTotal", i.map(|i| json!(self.removed(i).len())));
             }
             "caption.set-text" | "caption.merge" => {
                 let item = args["item"].as_str().unwrap_or_default();
