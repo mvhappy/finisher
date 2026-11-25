@@ -1,0 +1,187 @@
+// The shared limiter for file-system calls on originals (#218, readiness audit NODE-10): a hung
+// original (a FIFO, whose `open` holds a libuv pool thread until a writer comes, as a dead mount's
+// call would) costs at most the budget's threads, so other file, crypto and zlib work still runs;
+// its caller fails `MEDIA_BUSY {reason: "stalled"}` at the deadline; later calls under the same
+// mount fail at once, calls on other mounts run; and the mount answers again once the call returns.
+import { execFileSync } from "node:child_process";
+import { pbkdf2 } from "node:crypto";
+import { closeSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { type FileHandle, open, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+import type { FinError } from "@finisher/contracts";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { budgetFor, OriginalFs } from "../src/media/original-fs.ts";
+
+const fifoOk = process.platform !== "win32";
+let work: string;
+const fifos: string[] = [];
+
+beforeAll(() => {
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-orig-fs-")));
+});
+afterAll(() => {
+  for (const f of fifos) release(f);
+  rmSync(work, { recursive: true, force: true });
+});
+
+/** A FIFO in its own folder (each folder a mount, as the test's table says). */
+function fifoIn(mount: string): string {
+  mkdirSync(join(work, mount), { recursive: true });
+  const p = join(work, mount, "hung.mov");
+  execFileSync("mkfifo", [p]);
+  fifos.push(p);
+  return p;
+}
+
+/** Lets a reader blocked in `open` on `fifo` return (a writer opens it); nothing when none waits. */
+function release(fifo: string): void {
+  try {
+    closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+  } catch {
+    // ENXIO: no reader waits; ENOENT: already removed.
+  }
+}
+
+const mountsOf = (...names: string[]) => () => names.map((n) => join(work, n));
+const openHung = (p: string) => open(p, "r");
+const closeLate = (h: FileHandle) => h.close();
+
+async function failed(p: Promise<unknown>): Promise<FinError> {
+  try {
+    await p;
+  } catch (e) {
+    return e as FinError;
+  }
+  throw new Error("it answered");
+}
+
+async function until(f: () => boolean, ms = 5_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!f()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+describe.skipIf(!fifoOk)("a hung original", () => {
+  test("fails at its deadline, then fast under its mount, runs elsewhere, and recovers when it returns", async () => {
+    const fs = new OriginalFs({ budget: 2, mounts: mountsOf("a", "b") });
+    const hung = fifoIn("a");
+    const sibling = join(work, "a", "other.mov");
+    const elsewhere = join(work, "b", "fine.mov");
+    writeFileSync(sibling, "x");
+    mkdirSync(join(work, "b"), { recursive: true });
+    writeFileSync(elsewhere, "y");
+
+    // (b) The caller fails at the deadline, not when the mount answers.
+    const t0 = Date.now();
+    const e = await failed(fs.call(hung, () => openHung(hung), { deadlineMs: 200, discard: closeLate }));
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    expect(e.code).toBe("MEDIA_BUSY");
+    expect(e.details).toMatchObject({ reason: "stalled", path: hung, mount: join(work, "a") });
+    // Its thread is still taken: it keeps its place in the budget.
+    expect(fs.running).toBe(1);
+    expect(fs.stuck()).toEqual([{ mount: join(work, "a"), calls: 1 }]);
+
+    // (c) A later call under the same mount fails at once, never reaching the file system.
+    let reached = false;
+    const t1 = Date.now();
+    const fast = await failed(fs.call(sibling, async () => ((reached = true), "x")));
+    expect(Date.now() - t1).toBeLessThan(100);
+    expect(fast.code).toBe("MEDIA_BUSY");
+    expect(fast.details).toMatchObject({ reason: "stalled", mount: join(work, "a") });
+    expect(reached).toBe(false);
+    // A call on another mount runs as before.
+    expect((await fs.stat(elsewhere)).size).toBe(1);
+
+    // (d) Once the hung call returns, the mount answers again; its late handle is closed.
+    release(hung);
+    await until(() => fs.stuck().length === 0);
+    expect(fs.running).toBe(0);
+    expect(await fs.call(sibling, () => readFile(sibling, "utf8"))).toBe("x");
+  });
+
+  test("a queued call under a mount that becomes stuck fails at once", async () => {
+    const fs = new OriginalFs({ budget: 1, mounts: mountsOf("q") });
+    const hung = fifoIn("q");
+    const first = failed(fs.call(hung, () => openHung(hung), { deadlineMs: 150, discard: closeLate }));
+    const queued = failed(fs.call(join(work, "q", "next.mov"), async () => "never", { deadlineMs: 5_000 }));
+    const t0 = Date.now();
+    expect((await first).details).toMatchObject({ reason: "stalled" });
+    const q = await queued;
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(q.details).toMatchObject({ reason: "stalled", mount: join(work, "q") });
+    release(hung);
+    await until(() => fs.running === 0);
+  });
+
+  test("(a) other file, crypto and zlib work keeps running while every place in the budget is stuck", async () => {
+    const names = ["m0", "m1", "m2", "m3", "m4", "m5"];
+    const fs = new OriginalFs({ budget: 2, mounts: mountsOf(...names) });
+    const hung = names.map(fifoIn);
+    const ours = join(work, "server-file");
+    writeFileSync(ours, "server data");
+    // Six hung opens on six mounts, more than libuv's default pool of four.
+    const calls = hung.map((p) => failed(fs.call(p, () => openHung(p), { deadlineMs: 1_500, discard: closeLate })));
+    await until(() => fs.running === 2);
+    // Two threads are taken; the pool's others still serve.
+    const t0 = Date.now();
+    const [key, text, packed] = await Promise.all([
+      promisify(pbkdf2)("pw", "salt", 1_000, 32, "sha256"),
+      readFile(ours, "utf8"),
+      promisify(gzip)(Buffer.alloc(1 << 16)),
+    ]);
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(key.length).toBe(32);
+    expect(text).toBe("server data");
+    expect(packed.length).toBeGreaterThan(0);
+    expect(fs.running).toBe(2);
+    // The two that ran are stalled; the four that waited fail busy at their deadline.
+    const answers = await Promise.all(calls);
+    expect(answers.map((e) => (e.details as { reason: string }).reason).sort()).toEqual(["busy", "busy", "busy", "busy", "stalled", "stalled"]);
+    expect(answers.every((e) => e.code === "MEDIA_BUSY")).toBe(true);
+    for (const p of hung) release(p);
+    await until(() => fs.running === 0 && fs.stuck().length === 0);
+  });
+});
+
+describe("the limiter's bounds", () => {
+  test("its budget is half of libuv's pool, at least one", () => {
+    expect(budgetFor({ UV_THREADPOOL_SIZE: "16" })).toBe(8);
+    expect(budgetFor({})).toBe(2);
+    expect(budgetFor({ UV_THREADPOOL_SIZE: "1" })).toBe(1);
+    expect(budgetFor({ UV_THREADPOOL_SIZE: "x" })).toBe(2);
+  });
+
+  test("a call that fails or answers in time frees its place and marks nothing", async () => {
+    const fs = new OriginalFs({ budget: 1, mounts: () => [] });
+    await expect(fs.call("/x/a", async () => 1)).resolves.toBe(1);
+    await expect(fs.call("/x/b", () => Promise.reject(new Error("ENOENT")))).rejects.toThrow("ENOENT");
+    await expect(fs.call("/x/c", () => {
+      throw new Error("sync");
+    })).rejects.toThrow("sync");
+    expect(fs.running).toBe(0);
+    expect(fs.stuck()).toEqual([]);
+  });
+
+  test("a stuck place is taken as its mount", () => {
+    const linux = new OriginalFs({ platform: "linux", mounts: () => ["/", "/mnt/nas", "/mnt/nas/deep"] });
+    expect(linux.mountOf("/mnt/nas/deep/a.mov")).toBe("/mnt/nas/deep");
+    expect(linux.mountOf("/mnt/nas/a.mov")).toBe("/mnt/nas");
+    // The root file system is never one mount: the path itself is kept.
+    expect(linux.mountOf("/home/u/a.mov")).toBe("/home/u/a.mov");
+    const unreadable = new OriginalFs({ platform: "linux", mounts: () => {
+      throw new Error("EACCES");
+    } });
+    expect(unreadable.mountOf("/mnt/nas/a.mov")).toBe("/mnt/nas/a.mov");
+    const mac = new OriginalFs({ platform: "darwin", mounts: () => undefined });
+    expect(mac.mountOf("/Volumes/Share/clips/a.mov")).toBe("/Volumes/Share");
+    expect(mac.mountOf("/Users/u/a.mov")).toBe("/Users/u/a.mov");
+    const win = new OriginalFs({ platform: "win32", mounts: () => undefined });
+    expect(win.mountOf("\\\\nas\\media\\clips\\a.mov")).toBe("\\\\nas\\media\\");
+    expect(win.mountOf("D:\\clips\\a.mov")).toBe("D:\\");
+  });
+});

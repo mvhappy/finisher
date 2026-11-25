@@ -1,0 +1,228 @@
+// The shared limiter for file-system calls on users' originals (#218, readiness audit NODE-10).
+// An original lies wherever the user keeps media: a NAS, an SMB share, a FUSE mount. A call on one
+// that stops answering holds a libuv pool thread until the mount answers, and Node's file I/O,
+// crypto, zlib and `dns.lookup` share that pool; NODE-3's larger pool only raises the ceiling.
+// Every such call in finisherd (a `realpath`, `lstat`, `open`, a native probe, hash or staging of
+// the file) runs through `ORIGINAL_FS`:
+//
+// - **A budget**: at most `budget` calls at once (default half the pool, `budgetFor`), counting a
+//   stuck one until it returns, so originals never take more than that share of the pool and
+//   crypto, zlib, `dns.lookup` and the server's own files keep the rest. A call asked while the
+//   budget is spent waits in a queue, at most its deadline, then fails `MEDIA_BUSY {reason: "busy"}`.
+// - **A deadline per call**, from when it starts (`META_DEADLINE_MS` a metadata call,
+//   `READ_DEADLINE_MS` a whole-file read, `PROBE_DEADLINE_MS` a probe): past it the caller fails
+//   `MEDIA_BUSY {reason: "stalled", path, mount}` at once. The native call cannot be cancelled, so
+//   it keeps its place in the budget (its thread is taken) until it returns.
+// - **Stuck mounts**: a call past its deadline marks its mount (`mountOf`: Windows its drive or
+//   UNC share; elsewhere its mount point from the host's table, or on darwin without one its
+//   `/Volumes/<name>`; else the path itself) stuck. Every later call at or under a stuck mount,
+//   and every queued one, fails `MEDIA_BUSY {reason: "stalled"}` at once, so a dead mount costs
+//   the calls that reached it first, not one per file on it, while other mounts run as before.
+//   When every stuck call under it has returned, the mount is forgotten (it answers again).
+//
+// fin-probe's parse permits (`gate.rs`) let go of a holder stalled past `PERMIT_HOLD`; a probe's
+// deadline here is that plus the permit wait, so a probe that waited for a permit is never taken
+// for a stuck one.
+import type { FinError } from "@finisher/contracts";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { posix, win32 } from "node:path";
+import { foldFor, hostEnv } from "../agent/cli-kernel.ts";
+import { finError } from "../errors.ts";
+
+/** A metadata call's deadline (`realpath`, `lstat`, `stat`, `open`): a healthy share answers in ms. */
+export const META_DEADLINE_MS = 10_000;
+/** A whole-file read's deadline (a hash or a staging, at most a check's 16 MiB): a slow share's pace. */
+export const READ_DEADLINE_MS = 30_000;
+/** A native probe's deadline: fin-probe's `PERMIT_WAIT` (30 s) plus `PERMIT_HOLD` (15 s). */
+export const PROBE_DEADLINE_MS = 45_000;
+
+/** The calls on originals at once: half of libuv's pool (`UV_THREADPOOL_SIZE`, default 4), at least 1. */
+export function budgetFor(env: Record<string, string | undefined> = process.env): number {
+  const size = Number(env.UV_THREADPOOL_SIZE);
+  return Math.max(1, Math.floor((Number.isInteger(size) && size > 0 ? size : 4) / 2));
+}
+
+export interface OriginalFsOptions {
+  readonly budget?: number;
+  readonly platform?: NodeJS.Platform;
+  /** The host's mount points (tests); default its table (`cli-kernel.ts` `hostEnv`). */
+  readonly mounts?: () => readonly string[] | undefined;
+}
+
+export interface CallOptions<T = unknown> {
+  /** Past it the call is stuck (default `META_DEADLINE_MS`); also the longest wait for a place in the budget. */
+  readonly deadlineMs?: number;
+  /** What to do with an answer that comes after the deadline (an opened handle: close it). */
+  readonly discard?: (v: T) => unknown;
+}
+
+/** A stuck mount: the calls past their deadline under it that have not returned. */
+export interface StuckMount {
+  readonly mount: string;
+  readonly calls: number;
+}
+
+interface Queued {
+  readonly path: string;
+  readonly start: () => void;
+  readonly fail: (e: FinError) => void;
+}
+
+export class OriginalFs {
+  readonly budget: number;
+  readonly #platform: NodeJS.Platform;
+  readonly #mounts: () => readonly string[] | undefined;
+  readonly #fold: (x: string) => string;
+  #running = 0;
+  readonly #queue: Queued[] = [];
+  readonly #stuck = new Map<string, number>();
+
+  constructor(o: OriginalFsOptions = {}) {
+    this.budget = o.budget ?? budgetFor();
+    this.#platform = o.platform ?? process.platform;
+    this.#mounts = o.mounts ?? (() => hostMounts(this.#platform));
+    this.#fold = foldFor(this.#platform);
+  }
+
+  /** `f`, a call on the original at `path`, under the budget, its deadline and the stuck mounts (module docs). */
+  call<T>(path: string, f: () => Promise<T>, o: CallOptions<T> = {}): Promise<T> {
+    const deadlineMs = o.deadlineMs ?? META_DEADLINE_MS;
+    const stuckAt = this.#stuckUnder(path);
+    if (stuckAt !== undefined) return Promise.reject(stalled(path, stuckAt, "a call under it is stuck"));
+    return new Promise<T>((resolve, reject) => {
+      const start = () => this.#run(path, f, deadlineMs, o.discard, resolve, reject);
+      if (this.#running < this.budget) return start();
+      let timer: NodeJS.Timeout | undefined;
+      const q: Queued = {
+        path,
+        start: () => (clearTimeout(timer), start()),
+        fail: (e) => (clearTimeout(timer), reject(e)),
+      };
+      timer = setTimeout(() => {
+        const i = this.#queue.indexOf(q);
+        if (i >= 0) this.#queue.splice(i, 1);
+        reject(busy(path, deadlineMs, this.budget));
+      }, deadlineMs);
+      timer.unref?.();
+      this.#queue.push(q);
+    });
+  }
+
+  realpath(path: string, o?: Pick<CallOptions, "deadlineMs">): Promise<string> {
+    return this.call(path, () => realpath(path), o);
+  }
+  lstat(path: string, o?: Pick<CallOptions, "deadlineMs">): ReturnType<typeof lstat> {
+    return this.call(path, () => lstat(path), o);
+  }
+  stat(path: string, o?: Pick<CallOptions, "deadlineMs">): ReturnType<typeof stat> {
+    return this.call(path, () => stat(path), o);
+  }
+
+  /** The stuck mounts now (diagnostics, tests). */
+  stuck(): StuckMount[] {
+    return [...this.#stuck].map(([mount, calls]) => ({ mount, calls }));
+  }
+  /** The calls holding a place in the budget now, stuck ones included. */
+  get running(): number {
+    return this.#running;
+  }
+
+  #run<T>(path: string, f: () => Promise<T>, deadlineMs: number, discard: ((v: T) => unknown) | undefined, resolve: (v: T) => void, reject: (e: unknown) => void): void {
+    this.#running++;
+    let late: string | undefined;
+    const timer = setTimeout(() => {
+      late = this.mountOf(path);
+      this.#stuck.set(late, (this.#stuck.get(late) ?? 0) + 1);
+      reject(stalled(path, late, `no answer in ${deadlineMs} ms`));
+      this.#failQueuedUnder(late);
+    }, deadlineMs);
+    timer.unref?.();
+    const done = () => {
+      clearTimeout(timer);
+      this.#running--;
+      if (late !== undefined) {
+        const n = (this.#stuck.get(late) ?? 1) - 1;
+        if (n > 0) this.#stuck.set(late, n);
+        else this.#stuck.delete(late);
+      }
+      this.#next();
+    };
+    let p: Promise<T>;
+    try {
+      p = f();
+    } catch (e) {
+      p = Promise.reject(e);
+    }
+    p.then(
+      (v) => {
+        done();
+        if (late === undefined) resolve(v);
+        else void Promise.resolve().then(() => discard?.(v)).catch(() => undefined);
+      },
+      (e: unknown) => (done(), late === undefined && reject(e)),
+    );
+  }
+
+  #next(): void {
+    while (this.#running < this.budget && this.#queue.length > 0) {
+      const q = this.#queue.shift()!;
+      const at = this.#stuckUnder(q.path);
+      if (at === undefined) q.start();
+      else q.fail(stalled(q.path, at, "a call under it is stuck"));
+    }
+  }
+
+  #failQueuedUnder(mount: string): void {
+    for (let i = this.#queue.length - 1; i >= 0; i--) {
+      const q = this.#queue[i]!;
+      if (!this.#under(q.path, mount)) continue;
+      this.#queue.splice(i, 1);
+      q.fail(stalled(q.path, mount, "a call under it is stuck"));
+    }
+  }
+
+  #stuckUnder(path: string): string | undefined {
+    for (const m of this.#stuck.keys()) if (this.#under(path, m)) return m;
+    return undefined;
+  }
+
+  #under(p: string, place: string): boolean {
+    const sep = this.#platform === "win32" ? "\\" : "/";
+    const a = this.#fold(p);
+    const b = this.#fold(place);
+    return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
+  }
+
+  /** The mount `path` lies on (module docs); never throws. */
+  mountOf(path: string): string {
+    if (this.#platform === "win32") return win32.parse(path).root || path;
+    let mounts: readonly string[] | undefined;
+    try {
+      mounts = this.#mounts();
+    } catch {
+      mounts = undefined;
+    }
+    let best: string | undefined;
+    for (const m of mounts ?? []) if (m !== "/" && this.#under(path, m) && (best === undefined || m.length > best.length)) best = m;
+    if (best !== undefined) return best;
+    const volume = this.#platform === "darwin" ? /^\/Volumes\/[^/]+/i.exec(posix.normalize(path))?.[0] : undefined;
+    return volume ?? path;
+  }
+}
+
+function hostMounts(platform: NodeJS.Platform): readonly string[] | undefined {
+  return platform === process.platform ? hostEnv(platform).mounts?.() : undefined;
+}
+
+const FIX = "try again in a moment; if it keeps happening, a media volume may be stalled (check network shares and removable drives)";
+
+function stalled(path: string, mount: string, why: string): FinError {
+  return finError("MEDIA_BUSY", `the volume holding the file is not answering: ${why}`, { reason: "stalled", path, mount }, FIX);
+}
+
+function busy(path: string, waitedMs: number, budget: number): FinError {
+  return finError("MEDIA_BUSY", `the server is reading other media files: no place freed in ${waitedMs / 1000} s`, { reason: "busy", path, waitedMs, budget }, FIX);
+}
+
+/** The process's one limiter (module docs). */
+export const ORIGINAL_FS = new OriginalFs();
