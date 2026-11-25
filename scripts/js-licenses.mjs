@@ -1,7 +1,7 @@
 // The JS licence gate's logic (`check-js-licenses.mjs` is its command line): which packages ship,
 // and whether an SPDX licence expression allows shipping them.
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { pnpmSync } from "./run-pnpm.mjs";
 
 export const ALLOWED = new Set([
   "MIT", "MIT-0", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "MPL-2.0",
@@ -18,12 +18,10 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
  * the root's production dependencies, of which there are none, so nothing was checked.
  */
 export function discover(root = ROOT) {
-  return execFileSync("pnpm", ["-r", "licenses", "list", "--json", "--prod"], {
-    cwd: root,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const r = pnpmSync(["-r", "licenses", "list", "--json", "--prod"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`pnpm licenses list failed (exit ${r.status})`);
+  return r.stdout;
 }
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9.-]*\+?$|^(?:DocumentRef-[A-Za-z0-9.-]+:)?LicenseRef-[A-Za-z0-9.-]+$/;

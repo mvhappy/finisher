@@ -15,8 +15,16 @@ export function shellArg(a) {
   return `"${body}"`;
 }
 
+/**
+ * `spawnSync`'s arguments for a `.cmd` tool (`pnpm`, `npm`): `[tool, args, options]`, or on
+ * Windows one quoted command line through the shell with no argument list.
+ */
+export function cmdLine(tool, args, options = {}, platform = process.platform) {
+  if (platform !== "win32") return [tool, args, options];
+  return [[tool, ...args.map(shellArg)].join(" "), [], { ...options, shell: true }];
+}
+
 /** `spawnSync("pnpm", args, options)`, through the shell on Windows only, its arguments quoted. */
 export function pnpmSync(args, options = {}) {
-  if (process.platform !== "win32") return spawnSync("pnpm", args, options);
-  return spawnSync(["pnpm", ...args.map(shellArg)].join(" "), { ...options, shell: true });
+  return spawnSync(...cmdLine("pnpm", args, options));
 }
