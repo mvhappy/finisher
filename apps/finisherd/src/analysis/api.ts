@@ -10,6 +10,8 @@
 //   an open project's captions cite; the hold's `release` drops them. Holds of one holder are
 //   counted per ref, so a release never drops what another live hold still needs. Pins never
 //   outlive a run (after a restart, or an index rebuilt at open, callers pin and `serve` again);
+// - `page`, `marks`, `listing`: the read side (8C Task 17, `rpc.ts`), on an entry the caller
+//   found by reach first; nothing touched;
 // - `status()`, `gc(toGiB?)`, and the cap `analysis.cacheMaxGiB` in `settings.json` (default
 //   2 GiB), re-read every 10 minutes when eviction also runs (fin-node evicts after each commit).
 // A cache that cannot open does not stop the server: it is logged and every call answers that
@@ -23,8 +25,9 @@ import {
   type AnalysisCommitted,
   type AnalysisEntry,
   type AnalysisGcResult,
+  type TranscriptPage,
 } from "@finisher/fin-node";
-import type { ArtifactKind, RuntimeClass } from "@finisher/core-types";
+import type { ArtifactKind, Marks, RuntimeClass } from "@finisher/core-types";
 import { Context, Effect, type Scope } from "effect";
 import { settingsPath } from "../config.ts";
 import { attempt, finError } from "../errors.ts";
@@ -57,6 +60,12 @@ export interface AnalysesService {
   /** Pins each of `refs` that is cached for `holder` (`job:<id>`, `project:<id>`). */
   readonly pin: (holder: string, refs: ReadonlyArray<string>) => Effect.Effect<AnalysisHold, FinError>;
   readonly status: () => Effect.Effect<AnalysisCacheStatus, FinError>;
+  /** The page of transcript `ref` from word `cursor` within `maxBytes`, `expect` checked (fin-node's `transcriptPage`). */
+  readonly page: (ref: string, cursor: number, maxBytes: number, expect?: string) => Effect.Effect<TranscriptPage, FinError>;
+  /** fin-core's marks of transcript `ref` (fin-node's `transcriptMarks`). */
+  readonly marks: (ref: string, set: string, fromMs: number, toMs: number, maxMarks: number) => Effect.Effect<Marks & { artifact: string; contentBlake3: string }, FinError>;
+  /** The entries of `fingerprints` or serving `projectId`, untouched. */
+  readonly listing: (fingerprints: ReadonlyArray<string>, projectId?: string) => Effect.Effect<ReadonlyArray<AnalysisEntry>, FinError>;
   /** Evicts down to the cap, or to `toGiB` when lower. */
   readonly gc: (toGiB?: number) => Effect.Effect<AnalysisGcResult, FinError>;
   /** The timer's work: the cap from `settings.json` (kept when the file is unusable), then eviction. */
@@ -106,6 +115,9 @@ function unavailable(failure: FinError): AnalysesService {
     serve: () => Effect.fail(failure),
     pin: () => Effect.fail(failure),
     status: () => Effect.fail(failure),
+    page: () => Effect.fail(failure),
+    marks: () => Effect.fail(failure),
+    listing: () => Effect.fail(failure),
     gc: () => Effect.fail(failure),
   };
 }
@@ -188,6 +200,9 @@ export function analysesOver(cache: AnalysisCache, serverData: string, log: (mes
         return { release };
       }),
     status: () => attempt(() => cache.status()),
+    page: (ref, cursor, maxBytes, expect) => attempt(() => cache.transcriptPage(ref, cursor, maxBytes, expect)),
+    marks: (ref, set, fromMs, toMs, maxMarks) => attempt(() => cache.transcriptMarks(ref, set, fromMs, toMs, maxMarks)),
+    listing: (fingerprints, projectId) => attempt(() => cache.listing(fingerprints, projectId)),
     gc: (toGiB) =>
       toGiB !== undefined && !(Number.isFinite(toGiB) && toGiB >= 0)
         ? Effect.fail(finError("INVALID_REQUEST", "toGiB is a number of GiB, 0 or more", { field: "toGiB", reason: "analysisCache" }))

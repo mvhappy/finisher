@@ -312,6 +312,38 @@ impl Index {
         rows.collect::<rusqlite::Result<_>>().map_err(db)
     }
 
+    /// The entries made from any of `fingerprints`, and those serving `project` (unordered;
+    /// one may appear twice).
+    pub fn listing(
+        &self,
+        fingerprints: &[String],
+        project: Option<&str>,
+    ) -> Result<Vec<Entry>, CoreError> {
+        let mut out = Vec::new();
+        let mut by_fp = self
+            .conn
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM entries WHERE fingerprint = ?1"
+            ))
+            .map_err(db)?;
+        for fp in fingerprints {
+            let rows = by_fp.query_map([fp], entry).map_err(db)?;
+            out.extend(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?);
+        }
+        if let Some(p) = project {
+            let mut st = self
+                .conn
+                .prepare(&format!(
+                    "SELECT {COLUMNS} FROM entries WHERE ref IN \
+                     (SELECT ref FROM entry_projects WHERE project_id = ?1)"
+                ))
+                .map_err(db)?;
+            let rows = st.query_map([p], entry).map_err(db)?;
+            out.extend(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?);
+        }
+        Ok(out)
+    }
+
     /// Unpinned entries, least recently used first (ties by ref).
     pub fn eviction_order(&self) -> Result<Vec<Lru>, CoreError> {
         let mut st = self

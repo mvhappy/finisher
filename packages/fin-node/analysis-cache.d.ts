@@ -6,9 +6,14 @@ import type {
   AnalysisEntry,
   AnalysisGcResult,
   ArtifactKind,
+  Marks,
+  MsSpan,
   Recipe,
   RuntimeClass,
   SchemaSubset,
+  TranscriptModels,
+  TranscriptSegment,
+  TranscriptWord,
 } from "@finisher/core-types";
 
 export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcResult };
@@ -21,6 +26,27 @@ export type { AnalysisCacheStatus, AnalysisCommitted, AnalysisEntry, AnalysisGcR
  * `ar:@acme/vision:faces:<hex16>` (parsed from both ends; at most 190 characters).
  */
 export declare function analysisArtifactRef(recipe: Recipe, kind: ArtifactKind): string;
+
+/** A page of a cached transcript (8C Task 17): the words from `cursor`, the segments that start at them, the silences up to `next`'s first word. */
+export interface TranscriptPage {
+  readonly artifact: string;
+  readonly kind: string;
+  readonly fingerprint: string;
+  readonly contentBlake3: string;
+  readonly bytes: number;
+  readonly durationMs: number;
+  readonly createdAt: number;
+  readonly recipe: Recipe;
+  readonly language: string;
+  readonly models: TranscriptModels;
+  readonly wordCount: number;
+  readonly cursor: number;
+  /** The next page's cursor; `null` after the last word. */
+  readonly next: number | null;
+  readonly words: TranscriptWord[];
+  readonly segments: TranscriptSegment[];
+  readonly silences: MsSpan[];
+}
 
 /** What the adoption at open did. */
 export interface AnalysisCacheOpenReport {
@@ -116,6 +142,19 @@ export declare class AnalysisCache {
   release(holder: string): Promise<number>;
   pinsOf(ref: string): Promise<string[]>;
   status(): Promise<AnalysisCacheStatus>;
+  /**
+   * The page of transcript `ref` from word `cursor` whose JSON is at most `maxBytes` (64 KiB to
+   * 768,000; at least one word), after `expect` (the first page's `contentBlake3`) is checked
+   * (`ARTIFACT_STALE {reason: content}`). The read neither touches nor reaches: find the entry
+   * first (`get`, `find`). The bytes are checked against their hash and the transcript is
+   * validated (`ANALYSIS_FAILED {stage: read, rule, at?}`: adopted artifacts are not validated
+   * at open); a ref with no entry or file is `ARTIFACT_NOT_FOUND`, another kind `INVALID_REQUEST`.
+   */
+  transcriptPage(ref: string, cursor: number, maxBytes: number, expect?: string): Promise<TranscriptPage>;
+  /** fin-core's `marks` of transcript `ref` (`maxMarks` 1 to 2000), with its `artifact` and `contentBlake3`. */
+  transcriptMarks(ref: string, set: string, fromMs: number, toMs: number, maxMarks: number): Promise<Marks & { artifact: string; contentBlake3: string }>;
+  /** The entries made from any of `fingerprints` or serving `projectId`, untouched: by fingerprint, kind, newest first. */
+  listing(fingerprints: ReadonlyArray<string>, projectId?: string): Promise<AnalysisEntry[]>;
   /** Evicts unpinned entries, least recently used first, down to `targetBytes` (at most the cap). */
   gc(targetBytes?: number): Promise<AnalysisGcResult>;
   /** Sets the cap (absent: 2 GiB) and evicts down to it. */

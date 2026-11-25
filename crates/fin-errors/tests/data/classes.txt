@@ -2,6 +2,9 @@ ACCOUNT_CONFIRM_STALE	conflict
 AGENT_ARGS	usage
 ALREADY_EXISTS	validation
 ALREADY_LINKED	validation
+ANALYSIS_FAILED	conflict
+ANALYSIS_LANGUAGE_UNSUPPORTED	validation
+ANALYZER_NOT_FOUND	validation
 APPLY_INVALID	validation
 APPROVAL_DENIED	denied
 APPROVAL_EXPIRED	conflict
@@ -9,6 +12,8 @@ APPROVAL_LIMIT	conflict
 APPROVAL_NOT_FOUND	validation
 APPROVAL_PENDING	pending
 APPROVAL_REQUIRED	denied
+ARTIFACT_NOT_FOUND	validation
+ARTIFACT_STALE	conflict
 ASSET_CHANGED	validation
 ASSET_HASH_MISSING	validation
 ASSET_IN_USE	validation
@@ -363,6 +368,7 @@ WATCH_DEGRADED	unavailable
 WATCH_ERROR	unavailable
 WATCH_LAGGING	unavailable
 WATCH_OVERFLOW	unavailable
+WORD_RANGE_INVALID	validation
 WORKER_CRASHED	conflict
 WORKER_HUNG	conflict
 WORKER_OOM	unavailable

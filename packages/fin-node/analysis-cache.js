@@ -88,6 +88,18 @@ export class AnalysisCache {
     return json(this.#native.status());
   }
 
+  transcriptPage(ref, cursor, maxBytes, expect) {
+    return json(this.#native.transcriptPage(ref, cursor, maxBytes, expect ?? null));
+  }
+
+  transcriptMarks(ref, set, fromMs, toMs, maxMarks) {
+    return json(this.#native.transcriptMarks(ref, set, fromMs, toMs, maxMarks));
+  }
+
+  listing(fingerprints, projectId) {
+    return json(this.#native.listing([...fingerprints], projectId ?? null));
+  }
+
   gc(targetBytes) {
     return json(this.#native.gc(targetBytes ?? null));
   }

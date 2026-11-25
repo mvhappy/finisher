@@ -170,7 +170,10 @@ test("job_rpcs_need_jobs_scopes_by_ownership (5C-2 Decision 5)", () => {
   // Review M2: `{all}` and `jobs.workers` act on every project, and are the only rules that do.
   const all = (Object.keys(RPC_SCOPES) as Array<keyof typeof RPC_SCOPES>).filter((t) => ruleOf(t).allProjects !== undefined).sort();
   // `project.create` without a folder (#318): placed in the server's project folder, no project of the caller's.
-  expect(all).toEqual(["jobs.pause", "jobs.resume", "jobs.workers", "project.create"]);
+  // `analysis.status` without a project (8C Task 17): the whole analysis cache's totals.
+  expect(all).toEqual(["analysis.status", "jobs.pause", "jobs.resume", "jobs.workers", "project.create"]);
+  expect(ruleOf("analysis.status").allProjects?.({})).toBe(true);
+  expect(ruleOf("analysis.status").allProjects?.({ projectId: "p" })).toBe(false);
   expect(ruleOf("project.create").allProjects?.({ name: "n", rate: "30" } as never)).toBe(true);
   expect(ruleOf("project.create").allProjects?.({ dir: "/p", name: "n", rate: "30" } as never)).toBe(false);
   for (const t of ["jobs.pause", "jobs.resume"] as const) {
@@ -358,6 +361,8 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
   expect(declared.sort()).toEqual(optional.sort());
   expect(declared.sort()).toEqual(
     [
+      "analysis.get",
+      "analysis.status",
       "asset.probe",
       "eval.audio",
       "eval.frame",

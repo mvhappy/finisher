@@ -1,5 +1,187 @@
 {
   "$defs": {
+    "AnalysisFailed": {
+      "additionalProperties": false,
+      "description": "`ANALYSIS_FAILED` (pl §13): an analysis `stage` failed (`vad`, `asr`, `align`, `boundary`,\n`assemble`), with the broken `rule` and its JSON pointer `at`, or a boundary `model` and its\n`reason`. `stage: read`: a cached `artifact` the host will not serve: it fails the\ntranscript's validation (`rule`, `at`; adopted artifacts are not validated at open), or its\nbytes are not its recorded hash (`rule: contentBlake3`). Analyze again.",
+      "properties": {
+        "artifact": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage"
+      ],
+      "type": "object"
+    },
+    "AnalysisLanguageUnsupported": {
+      "additionalProperties": false,
+      "description": "`ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`\nlists the tags it takes.",
+      "properties": {
+        "language": {
+          "type": "string"
+        },
+        "supported": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "language",
+        "supported"
+      ],
+      "type": "object"
+    },
+    "AnalyzerNotFound": {
+      "additionalProperties": false,
+      "description": "`ANALYZER_NOT_FOUND` (pl §13): no enabled analyzer makes `kind` (for `language`), or the\nnamed `analyzer` is not one; a kind reserved for a later batch (8D–8F) too.",
+      "properties": {
+        "analyzer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ArtifactNotFound": {
+      "additionalProperties": false,
+      "description": "`ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches (an\nartifact serves a project once a commit or `serve` names it; an asset of the project\nreaches the newest artifact of its fingerprint). One out of reach answers the same.",
+      "properties": {
+        "artifact": {
+          "description": "The ref asked for (`ar:<kind>:<hex16>`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asset": {
+          "description": "The asset asked for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "The kind asked for with an asset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ArtifactStale": {
+      "additionalProperties": false,
+      "description": "`ARTIFACT_STALE` (pl §13): an artifact is not the one the caller holds. No `reason`: a\ncaption cites `artifact`, which is not the `current` transcript and was not given\n(`caption.resync`); `wordsChanged` (8C Task 19): caption `item`'s `words` no longer stand\nfor `wordRange` of `artifact`; `content` (`analysis.get`): `expected`, the first page's\ncontent hash sent as `expect`, is not the artifact's now (`actual`).",
+      "properties": {
+        "actual": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artifact": {
+          "type": "string"
+        },
+        "current": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wordRange": {
+          "description": "`[first, end)` of the cited transcript.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "words": {
+          "description": "How many words the caption holds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "artifact"
+      ],
+      "type": "object"
+    },
     "AssetHashMissing": {
       "additionalProperties": false,
       "description": "`ASSET_HASH_MISSING` (arch D40): assets whose whole-file hash is not recorded yet.",
@@ -407,6 +589,82 @@
         "reason"
       ],
       "type": "object"
+    },
+    "WordRangeInvalid": {
+      "additionalProperties": false,
+      "description": "`WORD_RANGE_INVALID` (fin-core `analysis::words`, `compose`): `words` is what the caller\naddressed (a range or a quote); `reason`: `syntax`, `reversed`, `outOfRange`\n(`transcriptWords`), `outsideClip` (`clip`), `quoteNotFound` / `quoteAmbiguous`\n(`candidates`, a few, and `count`), `remapEmpty` / `remapAmbiguous` (`sourceMs`, `current`,\n`remapped`).",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "clip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "current": {
+          "description": "The current transcript's ref.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "remapped": {
+          "description": "The caption was remapped from another transcript.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sourceMs": {
+          "description": "The old range's source span `[startMs, endMs]`.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "transcriptWords": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "words": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "words"
+      ],
+      "type": "object"
     }
   },
   "codes": [
@@ -445,6 +703,30 @@
         "type": "object"
       },
       "feature": "core"
+    },
+    {
+      "class": "conflict",
+      "code": "ANALYSIS_FAILED",
+      "details": {
+        "$ref": "#/$defs/AnalysisFailed"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "validation",
+      "code": "ANALYSIS_LANGUAGE_UNSUPPORTED",
+      "details": {
+        "$ref": "#/$defs/AnalysisLanguageUnsupported"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "validation",
+      "code": "ANALYZER_NOT_FOUND",
+      "details": {
+        "$ref": "#/$defs/AnalyzerNotFound"
+      },
+      "feature": "analysis"
     },
     {
       "class": "validation",
@@ -508,6 +790,22 @@
         "type": "object"
       },
       "feature": "auth"
+    },
+    {
+      "class": "validation",
+      "code": "ARTIFACT_NOT_FOUND",
+      "details": {
+        "$ref": "#/$defs/ArtifactNotFound"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "conflict",
+      "code": "ARTIFACT_STALE",
+      "details": {
+        "$ref": "#/$defs/ArtifactStale"
+      },
+      "feature": "analysis"
     },
     {
       "class": "validation",
@@ -3680,6 +3978,14 @@
         "type": "object"
       },
       "feature": "library"
+    },
+    {
+      "class": "validation",
+      "code": "WORD_RANGE_INVALID",
+      "details": {
+        "$ref": "#/$defs/WordRangeInvalid"
+      },
+      "feature": "analysis"
     },
     {
       "class": "conflict",
