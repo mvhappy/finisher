@@ -20,6 +20,12 @@
 //!   that does not judge sends every tx, the store judging `seenRev`), with the same reason while
 //!   the queues were the same.
 //!
+//! - `own_commits_drop_nothing` (#599 item 1): `converges`' acts, with another author's caption
+//!   size changes, for a session that measures captions where the server does not, so a sent tx
+//!   carrying one is held and its record differs from what the rest were written over; no tx is
+//!   dropped because of, or in conflict with, an own tx the store committed (save one naming a
+//!   placeholder that tx did not bind). `queued_equals_serial` runs such a session too.
+//!
 //! Throughout, no pending form names another tx's entity without a reference to it, and no send
 //! form fails closed on one (#623).
 #![cfg(not(target_arch = "wasm32"))]
@@ -67,6 +73,9 @@ enum Act {
     Deliver,
     CatchUp(u64),
     Withdraw(usize),
+    /// Another author sets the caption text size: `true` [`TOO_BIG`], so a caption fits only
+    /// for the server, which measures nothing (`own_commits_drop_nothing`).
+    Size(bool),
 }
 
 fn edit() -> impl Strategy<Value = Edit> {
@@ -100,6 +109,15 @@ fn keyed_script() -> impl Strategy<Value = Vec<Edit>> {
         prop::collection::vec(keyed, 1..12),
     )
         .prop_map(|(first, rest)| std::iter::once(first).chain(rest).collect())
+}
+
+/// [`act`] with another author's caption size changes, which hold a sent tx carrying a caption
+/// for a client that measures.
+fn mis_act() -> impl Strategy<Value = Act> {
+    prop_oneof![
+        8 => act(),
+        1 => any::<bool>().prop_map(Act::Size),
+    ]
 }
 
 fn act() -> impl Strategy<Value = Act> {
@@ -309,23 +327,93 @@ fn catch_up_some(sess: &mut Session, s: &Server, n: u64, strict: bool) {
     }
 }
 
+/// Plays the `n`-th act; with `bait`, a proposal whose `by` is 2 also writes [`bait`].
+fn play(
+    sess: &mut Session,
+    s: &mut Server,
+    flight: &mut Flight,
+    n: usize,
+    a: &Act,
+    strict: bool,
+    bait: bool,
+) {
+    match a {
+        Act::Propose(e) if bait => {
+            if let Some(p) = proposal_of(sess, s, e, n) {
+                let _ = sess.propose(&baited(p, s, e));
+            }
+        }
+        Act::Propose(e) => propose(sess, s, e, n),
+        Act::Foreign(e) => foreign(s, e, n),
+        Act::Size(big) => {
+            let size = text_size(s, if *big { TOO_BIG } else { 64.0 });
+            let _ = s.try_foreign(&format!("f{n}"), vec![size]);
+        }
+        Act::Send(now) => send_head(sess, s, flight, *now),
+        Act::Deliver => deliver(sess, s, flight),
+        Act::CatchUp(k) => catch_up_some(sess, s, *k, strict),
+        Act::Withdraw(i) => {
+            if let Some(r) = sess.pending().get(*i).cloned() {
+                let _ = sess.withdraw(&r.tx_id);
+            }
+        }
+    }
+}
+
+/// A caption that fits until another author's [`TOO_BIG`] text: for a client that measures, a
+/// sent tx carrying it is then held, though the server commits it.
+fn bait(s: &Server) -> Value {
+    op(caption(s, "$k", 0, "abcdefghijkl"))
+}
+
+/// Proposal `p` (of `e`) with [`bait`] first when `e.by` is 2.
+fn baited(p: String, s: &Server, e: &Edit) -> String {
+    if e.by != 2 {
+        return p;
+    }
+    let mut v: Value = serde_json::from_str(&p).unwrap();
+    v["ops"].as_array_mut().unwrap().insert(0, bait(s));
+    v.to_string()
+}
+
+/// The server's state with captions, and a session that measures them (the fake measurer)
+/// where the server measures nothing.
+fn mismeasuring() -> (Server, Session) {
+    let mut s = server();
+    with_captions(&mut s);
+    let mut sess = session(&s);
+    sess.set_measurer(Some(Box::new(measurer())));
+    (s, sess)
+}
+
+/// Answers everything: delivers what is in flight, then catches up and sends what is next until
+/// nothing is pending; `each` sees the session after every step.
+fn answer(
+    sess: &mut Session,
+    s: &mut Server,
+    flight: &mut Flight,
+    strict: bool,
+    each: &mut dyn FnMut(&mut Session),
+) {
+    deliver(sess, s, flight);
+    each(sess);
+    for _ in 0..200 {
+        catch_up_some(sess, s, u64::MAX / 2, strict);
+        each(sess);
+        if sess.pending().is_empty() {
+            break;
+        }
+        send_head(sess, s, flight, true);
+        each(sess);
+    }
+}
+
 fn run(acts: &[Act], strict: bool) {
     let mut s = server();
     let mut sess = session(&s);
     let mut flight: Flight = None;
     for (n, a) in acts.iter().enumerate() {
-        match a {
-            Act::Propose(e) => propose(&mut sess, &s, e, n),
-            Act::Foreign(e) => foreign(&mut s, e, n),
-            Act::Send(now) => send_head(&mut sess, &mut s, &mut flight, *now),
-            Act::Deliver => deliver(&mut sess, &mut s, &mut flight),
-            Act::CatchUp(k) => catch_up_some(&mut sess, &s, *k, strict),
-            Act::Withdraw(i) => {
-                if let Some(r) = sess.pending().get(*i).cloned() {
-                    let _ = sess.withdraw(&r.tx_id);
-                }
-            }
-        }
+        play(&mut sess, &mut s, &mut flight, n, a, strict, false);
         sess.take_events();
         let untracked = sess.pending_untracked();
         assert!(
@@ -341,20 +429,84 @@ fn run(acts: &[Act], strict: bool) {
             );
         }
     }
-    // Answer everything: catch up, send what is next, until nothing is pending. With `strict`,
-    // what was drawn once caught up is what the store ends with.
+    // With `strict`, what was drawn once caught up is what the store ends with.
     catch_up_some(&mut sess, &s, u64::MAX / 2, strict);
     let expect = drawn(&sess).filter(|_| strict);
-    deliver(&mut sess, &mut s, &mut flight);
-    for _ in 0..200 {
-        catch_up_some(&mut sess, &s, u64::MAX / 2, strict);
-        if sess.pending().is_empty() {
-            break;
-        }
-        send_head(&mut sess, &mut s, &mut flight, true);
-    }
+    answer(&mut sess, &mut s, &mut flight, strict, &mut |_| {});
     assert_converged(&sess, &s);
     assert_drawn_committed(expect, &mut sess, &s);
+}
+
+/// The `dropped` events of `sess` since the last call, into `out`.
+fn dropped_events(sess: &mut Session, out: &mut Vec<Value>) {
+    let ev = serde_json::to_value(sess.take_events()).unwrap();
+    out.extend(
+        ev.as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "dropped")
+            .cloned(),
+    );
+}
+
+/// `converges`' acts (and caption size changes) for a session that measures where the server
+/// does not, so a sent tx is held or its record differs from what was drawn: no tx is dropped
+/// because of, or in conflict with, an own tx the store committed, save one naming a
+/// placeholder that tx did not bind (#599 item 1).
+fn own_run(acts: &[Act]) {
+    let (mut s, mut sess) = mismeasuring();
+    let mut flight: Flight = None;
+    let mut drops = Vec::new();
+    for (n, a) in acts.iter().enumerate() {
+        play(&mut sess, &mut s, &mut flight, n, a, false, true);
+        dropped_events(&mut sess, &mut drops);
+    }
+    answer(&mut sess, &mut s, &mut flight, false, &mut |sess| {
+        dropped_events(sess, &mut drops)
+    });
+    assert_converged(&sess, &s);
+    // Each own tx the store committed, and whether its record removes a range.
+    let own: std::collections::BTreeMap<String, bool> = s
+        .store
+        .ops_since(fin_store::MAIN, 0)
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.tx.author == "test")
+        .map(|c| {
+            let removes = c.diff.shifts.iter().any(|x| x.by.is_negative());
+            (c.tx.tx_id, removes)
+        })
+        .collect();
+    for d in &drops {
+        if d["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("binds no such placeholder"))
+        {
+            continue;
+        }
+        // The record a conflict is with names the blame. `because` does not: it is the head
+        // whose answer recomputed the queue, also for a conflict with another author's record
+        // or with the head of the state, which the server's serial commit refuses as well.
+        let details = &d["error"]["details"];
+        let conflicts = match details["conflicts"].as_array() {
+            Some(all) => all.clone(),
+            None => vec![details.clone()],
+        };
+        for c in &conflicts {
+            let Some(name) = c["againstTx"].as_str() else {
+                continue;
+            };
+            // Residual (#599): an own record that removes a range another author moved since
+            // the frame. Its inverse re-inserts the range where the frame had it, and a mirror
+            // recovers only what the earlier step of the pair removed, so a position inside
+            // the range the record removes is still `REMOVED` (unchanged by the mirror).
+            let residual = c["reason"] == "REMOVED" && own.get(name) == Some(&true);
+            assert!(
+                !own.contains_key(name) || residual,
+                "dropped against own committed {name}: {d}"
+            );
+        }
+    }
 }
 
 fn pending_queued() -> fin_wasm::core::pending::State {
@@ -403,15 +555,25 @@ fn settle(sess: &mut Session, s: &mut Server, dropped: &mut Vec<String>) {
 }
 
 /// Proposes `script` (own edits only) all at once (`queued`), or each once the one before it
-/// committed; the head and the proposals' fates.
-fn script_run(script: &[Edit], queued: bool) -> (String, Fates) {
-    let mut s = server();
-    let mut sess = session(&s);
+/// committed; the head and the proposals' fates. `measuring`: in a [`mismeasuring`] session,
+/// the proposals [`baited`].
+fn script_run(script: &[Edit], queued: bool, measuring: bool) -> (String, Fates) {
+    let (mut s, mut sess) = if measuring {
+        mismeasuring()
+    } else {
+        let s = server();
+        let sess = session(&s);
+        (s, sess)
+    };
     let mut refused = Vec::new();
     let mut dropped = Vec::new();
     for (n, e) in script.iter().enumerate() {
         let before = sess.pending().len();
-        propose(&mut sess, &s, e, n);
+        if let Some(p) = proposal_of(&sess, &s, e, n).filter(|_| measuring) {
+            let _ = sess.propose(&baited(p, &s, e));
+        } else if !measuring {
+            propose(&mut sess, &s, e, n);
+        }
         let tx_id = format!("p{n}");
         if sess.pending().len() == before && sess.pending().iter().all(|r| r.tx_id != tx_id) {
             refused.push(tx_id);
@@ -610,9 +772,16 @@ proptest! {
 
     #[test]
     fn queued_equals_serial(script in keyed_script()) {
-        let serial = script_run(&script, false);
-        let queued = script_run(&script, true);
-        prop_assert_eq!(queued, serial);
+        for measuring in [false, true] {
+            let serial = script_run(&script, false, measuring);
+            let queued = script_run(&script, true, measuring);
+            prop_assert_eq!(queued, serial, "measuring: {}", measuring);
+        }
+    }
+
+    #[test]
+    fn own_commits_drop_nothing(acts in prop::collection::vec(mis_act(), 1..24)) {
+        own_run(&acts);
     }
 
     #[test]

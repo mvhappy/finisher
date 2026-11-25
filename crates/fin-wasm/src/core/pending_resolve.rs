@@ -74,8 +74,14 @@ impl Pending {
 
     /// The head applied in the frame (its entities named by `named`, the concat's names, when
     /// given: its record's ids or its exact prediction's), and the steps from there past it:
-    /// `[its form inverted, unmirrored; the records since the frame; extra]`, where a step of its
-    /// own txId holding the inverse's ops (the same edit, redone) mirrors the inverse.
+    /// `[its form inverted; the records since the frame; extra]`. When the head applied under
+    /// those ids, the step of its own txId (its record, or its exact prediction) mirrors the
+    /// inverse whatever its ops (#599): it is the same edit, redone past the records, as the
+    /// server's serial commit has it, so a later tx inside its range, or of an edge it moved, is
+    /// not judged against it. Positions are recovered through the pair when the two have shifts
+    /// of one size on the same track; otherwise (a genuinely different record) one the inverse
+    /// removed is still `REMOVED`. A head that applied only under fresh ids (the fallback) is
+    /// mirrored only by a step holding the inverse's ops; a refused one (`named` `None`), never.
     pub(crate) fn past_head(
         &self,
         named: Option<&BTreeMap<String, String>>,
@@ -84,9 +90,10 @@ impl Pending {
         let head = &self.entries[0];
         let frame = self.frame();
         let stx = head.tx(frame.rev, head.form.clone());
-        let a = match named {
-            Some(nb) => apply_committed(&frame.project, &stx, nb)
-                .or_else(|_| apply_in(&frame.project, &stx, ApplyEnv::default()))?,
+        let under_ids = named.and_then(|nb| apply_committed(&frame.project, &stx, nb).ok());
+        let mirrored = under_ids.is_some();
+        let a = match under_ids {
+            Some(a) => a,
             None => apply_in(&frame.project, &stx, ApplyEnv::default())?,
         };
         let newer: Vec<&CommittedTx> = self.records.iter().filter(|c| c.rev > frame.rev).collect();
