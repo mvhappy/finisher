@@ -15,4 +15,4 @@ Review and merge into sp4c-edit-breadth; close #683 citing the merge.
 None.
 
 ## Last verification
-plugin-sdk vitest 82 passed / 2 skipped; cargo test -p fin-plugin-sdk 43 passed; tsc -p packages/plugin-sdk clean (fails at 9 on purpose); pnpm gates: see commit.
+plugin-sdk vitest 82 passed / 2 skipped; cargo test -p fin-plugin-sdk 43 passed; tsc -p packages/plugin-sdk clean (fails at 9 on purpose); pnpm gates all 57 passed.
