@@ -16,8 +16,8 @@
 //   an agent credential, §5.6). What it cannot read is refused, and without the index nothing
 //   runs: the tool fails closed in front of `fin`'s own check.
 // - **No host path back (#212):** the stderr tail, the text a failed `fin` printed and its error
-//   document's words are scrubbed (`fin-scrub.ts`): the workspace relative, the project folder
-//   `${project}`, any other absolute path `<path>`.
+//   whole answer are scrubbed (`fin-scrub.ts`): the workspace and the project folder relative to
+//   the workspace, server data and any other absolute path `<path>`.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -54,6 +54,8 @@ export interface SessionEnv {
   readonly index?: FinIndex;
   /** Compare paths case-insensitively (default: Windows and macOS). */
   readonly fold?: boolean;
+  /** Server data: a folder `fin`'s failures may name (its endpoint, `FIN_SERVER`, is one too), never shown to the model. */
+  readonly serverData?: string;
 }
 
 /** One flag of a command: its spellings and how many values it takes (`null`: an open count). */
@@ -371,7 +373,8 @@ export async function runFinTool(call: { callId: string; argv: string[]; stdin?:
     await checkProject(parsed.project, env.cwd, env.roots[1], fold);
     await checkPaths(parsed.paths, env.cwd, env.roots, fold);
   }
-  const scrub = finScrubber(await scrubRoots(env.cwd, env.roots?.[1]));
+  const server = { ...(env.serverData === undefined ? {} : { data: env.serverData }), ...(env.env["FIN_SERVER"] === undefined ? {} : { endpoint: env.env["FIN_SERVER"] }) };
+  const scrub = finScrubber(await scrubRoots(env.cwd, env.roots?.[1], server));
   // Checked right before the spawn: an interrupt during the checks above starts nothing.
   if (env.signal?.aborted) throw finError("SESSION_INTERRUPTED", "the fin call was stopped before it started", {});
   const timeoutMs = env.timeoutMs ?? TOOL_TIMEOUT_MS;

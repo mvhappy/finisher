@@ -456,6 +456,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
         builtin: builtinExecutor({
           finPath,
           projectDirOf: d.registry.dirOf,
+          serverData,
           ...(settings.toolTimeoutS === undefined ? {} : { timeoutMs: settings.toolTimeoutS * 1000 }),
           permissions,
           approvals: () => approvals,

@@ -9,11 +9,11 @@ import { finError, finErrorRaw } from "../errors.ts";
 
 /**
  * After a start, a space, a quote, a backtick or `(=:,[`: a `file:` URL, an absolute POSIX path of
- * two or more parts, a drive path, a `\\?\` path or a UNC path inside a text. A Windows path stops
+ * two or more parts (any script: `/media/jürgen/Disk`), a drive path, a `\\?\` path or a UNC path inside a text. A Windows path stops
  * short of a `\` that escapes a quote (`\"` in JSON text, #496), taking `\\` as a pair (a prefix's
  * separator too: `"C:\\"`), so a path in JSON-escaped text leaves the text JSON.
  */
-const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\w.@~+-]+(?:\/[\w.@~+-]*)+|[A-Za-z]:(?:\\\\|\\(?!["'])|\/)(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+\?(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+[\w.$-]+(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*)/;
+const PATH_LIKE = /(?:^|[\s"'(=:,`[])(?:file:\/\/[^\s"']*|\/[\p{L}\p{N}\p{M}_.@~+-]+(?:\/[\p{L}\p{N}\p{M}_.@~+-]*)+|[A-Za-z]:(?:\\\\|\\(?!["'])|\/)(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+\?(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*|(?:\\\\)+[\p{L}\p{N}\p{M}_.$-]+(?:\\\\|\\(?!["']))(?:[^\s"'\\]|\\\\|\\(?!["']))*)/u;
 /** Detail keys that hold locations whatever their value looks like. */
 const PATH_KEYS = new Set(["path", "dir", "file", "archive", "registryPath", "folder"]);
 
@@ -51,24 +51,32 @@ export function rootStripper(roots: readonly string[]): (text: string) => string
   return (t) => t.replace(re, "<path>");
 }
 
+// A path part's characters (any script); what may not stand right before a folder `rebase` takes, and
+// after it alone: more of a name, or a space, `(` or `,` and a run with a separator (`Film old/a.mov`).
+const PART = String.raw`\p{L}\p{N}\p{M}_.@~+\-`;
+const BEFORE = `(?<![${PART}$/\\\\])`;
+const AFTER = `(?![${PART}]|[\\s(,][^\\s"'\`]*[/\\\\])`;
+
 /**
  * `t` with `dir` and the paths below it (either separator; `\` on Windows or for a Windows-shaped
  * `dir`, never one that escapes a quote: `\"` in JSON text) as `as`: `"."` makes them relative
- * (`dir/a` is `a`, `dir` itself `.`), another word stands for the folder (`${project}/a`).
- * Case-folded on Windows.
+ * (`dir/a` is `a`, `dir` itself `.`), another word stands for the folder (`../../a`).
+ * Case-folded on Windows. Only at a boundary: not inside a longer path (`/Backup/Users/jane/Film`
+ * for `/Users/jane/Film`), and `dir` alone not followed by more of a name (`Film old/a.mov`,
+ * `Film (2024)\a`), which `stripPaths` takes instead.
  */
 export function rebase(t: string, dir: string, as: string, platform: NodeJS.Platform = process.platform): string {
   let out = t;
   const win = platform === "win32" || /^(?:[A-Za-z]:[\\/]|\\\\)/.test(dir);
-  const flags = platform === "win32" ? "gi" : "g";
+  const flags = platform === "win32" ? "giu" : "gu";
   for (const d of new Set([dir, dir.replaceAll("\\", "/")])) {
     if (d.length < 2) continue;
     const e = escapeRe(d.replace(/[\\/]$/, ""));
     if (e === "") continue;
     const sep = win ? `(/|\\\\(?!["']))` : "(/)";
     out = out
-      .replace(new RegExp(`${e}${sep}`, flags), (_m, s: string) => (as === "." ? "" : `${as}${s}`))
-      .replace(new RegExp(`${e}(?![\\w.@~+-])`, flags), () => as);
+      .replace(new RegExp(`${BEFORE}${e}${sep}`, flags), (_m, s: string) => (as === "." ? "" : `${as}${s}`))
+      .replace(new RegExp(`${BEFORE}${e}${AFTER}`, flags), () => as);
   }
   return out;
 }
@@ -117,7 +125,7 @@ const DELIMITED = new RegExp(
 
 /** `text` with every path-like run replaced by `<path>` (the separator before it is kept). */
 export function stripPaths(text: string): string {
-  return text.replace(new RegExp(PATH_LIKE.source, "g"), (m) => {
+  return text.replace(new RegExp(PATH_LIKE.source, "gu"), (m) => {
     const lead = /^[\s"'(=:,`[]/.test(m) ? m[0] : "";
     return `${lead}<path>`;
   });
