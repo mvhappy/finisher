@@ -12,6 +12,8 @@ pub mod bin;
 pub mod branch;
 #[path = "clip.rs"]
 pub mod clip;
+#[path = "effect.rs"]
+pub mod effect;
 #[path = "graphic.rs"]
 pub mod graphic;
 #[path = "history.rs"]
@@ -63,6 +65,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (bin::ORDER, bin::COMMANDS),
     (param::ORDER, param::COMMANDS),
     (keyframe::ORDER, keyframe::COMMANDS),
+    (effect::ORDER, effect::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -86,4 +89,5 @@ pub const ROWS: &[&[Row]] = &[
     bin::ROWS,
     param::ROWS,
     keyframe::ROWS,
+    effect::ROWS,
 ];

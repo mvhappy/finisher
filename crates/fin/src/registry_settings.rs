@@ -2,38 +2,12 @@
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
 use crate::commands::caption::out as s;
-use crate::commands::{
-    cache, caption, diagnostics, effect, eval, fonts, mask, project, style, track,
-};
+use crate::commands::{cache, caption, diagnostics, eval, fonts, mask, project, style, track};
 use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
 use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    edit::<s::EffectAdd>(
-        770,
-        "effect.add",
-        "effect",
-        "<i> <colorAdjust|lut|blur|eq|compressor|gate|deEsser> [--index <n>] [--set p=v]...",
-        "add an effect to an item; binds $fx",
-        || schema_of::<effect::AddArgs>("effect.add"),
-    ),
-    edit::<s::EffectRemove>(
-        780,
-        "effect.remove",
-        "effect",
-        "<i> <fxN>",
-        "remove an effect",
-        || schema_of::<effect::RemoveArgs>("effect.remove"),
-    ),
-    edit::<s::EffectMove>(
-        790,
-        "effect.move",
-        "effect",
-        "<i> <fxN> --index <n>",
-        "reorder an item's effects",
-        || schema_of::<effect::MoveArgs>("effect.move"),
-    ),
     edit::<s::MaskSet>(
         800,
         "mask.set",
