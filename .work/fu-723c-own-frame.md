@@ -11,7 +11,9 @@ B and A are merged into `sp4c-edit-breadth`; this branch has it merged in.
   replacing "off its place, not put back" (own slide, its undo, move away and back).
 - Span end inside an earlier insert of ours reads the range's edge (`Mapping::map_edge`);
   skip is per side (defensive); her-frame neighbours' lengths are read before the base where
-  nothing else meets them, or where her `item.move` named them on the prev side (`seen_frame::lengths`). sp4 §4.3 note carries all of it. Seeds 1-200 at 4096: 0 failures, floors held.
+  nothing else meets them, or on the prev side where her `item.move` named them
+  (`seen_frame::lengths`). sp4 §4.3 note carries all of it. Seeds 1-200 at 4096: 0 failures,
+  floors held.
 
 ## Next step
 Review; merge into `sp4c-edit-breadth`. Then close #723 citing the merges.
