@@ -685,8 +685,8 @@ their work into its own branch.
 ```bash
 finisherd agent rules ls [--project <dir|id>] [--session <id>]
 finisherd agent rules add ask asset.add --project <dir|id> [--branch …] [--mode …] [--bytes-over …]
-finisherd agent rules rm <rule>                  # type the rule id's first 8 characters
-finisherd project trust <dir|id>                 # shows its rules and saved prompts, then trusts them
+finisherd agent rules rm <rule> [--project <dir|id>] # type the rule id's first 8 characters
+finisherd project trust <dir|id>                 # shows its rules, the remembered allows it adopts and saved prompts, then trusts them
 finisherd agent approve <approval> allow|deny [--remember session|project|projectLocal]
 finisherd agent prompts [--project <dir|id>]     # saved prompts, such as make-shorts
 finisherd agent run make-shorts --project <dir|id> --param count=3
@@ -694,8 +694,13 @@ finisherd agent rollback <session> --to-run <seq> # undo the edits of its later 
 ```
 
 - `--remember session` keeps the rule for that session, `projectLocal` for the project on this
-  server only, and `project` writes it into the project's shared `finisher.rules.json`. When a
+  server only, and `project` writes it into the project's shared `finisher.remembered.json`. When a
   project's rules or saved-prompt files change, they stop applying until you trust it again.
+- A remembered allow lifts its ask only on the server that remembered it, until you adopt it on
+  yours: `project trust` lists every allow other people remembered that it will adopt (not those
+  naming host paths or shell text), and adopts them all with the trust. `agent rules rm <id>`
+  takes back an adopted one on this server only (the line stays for others); with `--project` it
+  removes the line for everyone.
 - Agents use `fin agent spawn|wait|ls|send|stop|rollback` for their own children and
   `fin approval wait|ls` for their own cards. A command waiting for your answer exits 8 ("wait,
   then repeat"); a denied one exits 7. Children go at most 3 deep, with 8 live per root session

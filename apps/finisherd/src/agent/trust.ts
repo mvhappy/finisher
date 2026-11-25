@@ -53,13 +53,22 @@
 // - **One entry per line** (#687 Q9): servers write the file one entry per line for git's merges
 //   (`rules-file.ts` `encodeRemembered`); reading needs no layout. A file holding a git conflict
 //   marker line is skipped whole as `conflicted`, never parsed or resolved, its records kept.
+// - **Adoption at trust** (#687 P2, `adopt.ts`): a trust sent with `expectedRememberedHash` (the
+//   listing's `rememberedHash`, the remembered file's bytes as shown, `none` for no file) records
+//   every adoptable allow of the file for this server, in the trust's transaction. The file is
+//   read once, uncached, and what is hashed is what is parsed and adopted; every hash is checked
+//   before anything is written, so a change since (`INVALID_REQUEST {field: expectedRememberedHash,
+//   reason: changed}`) changes nothing, the trust included. A file read whole as nothing (not rules,
+//   another version, conflicted) adopts nothing and the trust goes through; without the hash (an
+//   older client) nothing is adopted.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { PortableCommand, type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
-import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readCached, readCachedBytes } from "./file-cache.ts";
+import { adoptAll } from "./adopt.ts";
+import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readBytesOnce, readCached, readCachedBytes } from "./file-cache.ts";
 import { exactlyRememberable, hasConflictMarkers, PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 
@@ -100,6 +109,8 @@ export interface RememberedRules {
   /** Its exact rules (`project` layer, source the file's name). */
   readonly rules: readonly Rule[];
   readonly skipped: readonly { readonly id?: string; readonly reason: RememberedSkip }[];
+  /** The hash of the bytes read (`none`: no file); absent when they cannot be read (a link, unreadable). */
+  readonly hash?: string;
 }
 
 const NO_REMEMBERED: RememberedRules = { applies: false, rules: [], skipped: [] };
@@ -179,7 +190,7 @@ function readProject(dir: string): Read {
   });
 }
 
-type Remembered = Pick<RememberedRules, "rules" | "skipped">;
+type Remembered = Pick<RememberedRules, "rules" | "skipped" | "hash">;
 const decodeEntry = Schema.decodeUnknownOption(FileRule);
 const decodePortable = Schema.decodeUnknownOption(Schema.Struct({ ...FileRule.fields, command: PortableCommand }));
 const fileSkipped = (reason: RememberedSkip): Remembered => ({ rules: [], skipped: [{ reason }] });
@@ -209,21 +220,50 @@ function parseRemembered(j: unknown): Remembered {
   return { rules, skipped };
 }
 
-/** `finisher.remembered.json` of `dir`, never through a link (module docs). */
-function readRemembered(dir: string): Remembered {
-  const path = join(dir, REMEMBERED_FILE);
+const NO_REMEMBERED_FILE: Remembered = { rules: [], skipped: [], hash: NO_FILE };
+/** A file holding git conflict markers is skipped whole, never parsed nor resolved (#687 Q9). */
+const parseRememberedBytes = (bytes: Buffer): Remembered => (hasConflictMarkers(bytes) ? fileSkipped("conflicted") : parseRemembered(JSON.parse(bytes.toString("utf8"))));
+
+/** `finisher.remembered.json` of `dir`, never through a link (module docs): `undefined` when it is a regular file to read. */
+function notRegularRemembered(path: string): Remembered | undefined {
   try {
-    if (!lstatSync(path).isFile()) return fileSkipped("unreadable");
+    return lstatSync(path).isFile() ? undefined : fileSkipped("unreadable");
   } catch (e) {
     const code = (e as { code?: unknown }).code;
-    return code === "ENOENT" || code === "ENOTDIR" ? { rules: [], skipped: [] } : fileSkipped("unreadable");
+    return code === "ENOENT" || code === "ENOTDIR" ? NO_REMEMBERED_FILE : fileSkipped("unreadable");
   }
-  // A file holding git conflict markers is skipped whole, never parsed nor resolved (#687 Q9).
-  const read = readCachedBytes(path, `remembered\0${path}`, (bytes) => (hasConflictMarkers(bytes) ? fileSkipped("conflicted") : parseRemembered(JSON.parse(bytes.toString("utf8")))));
-  if ("absent" in read) return { rules: [], skipped: [] };
-  if ("error" in read) return fileSkipped("unreadable");
-  return read.value ?? fileSkipped("notRules");
 }
+
+/** `finisher.remembered.json` of `dir`, never through a link (module docs), cached as the rule files are. */
+function readRemembered(dir: string): Remembered {
+  const path = join(dir, REMEMBERED_FILE);
+  const not = notRegularRemembered(path);
+  if (not !== undefined) return not;
+  const read = readCachedBytes(path, `remembered\0${path}`, parseRememberedBytes);
+  if ("absent" in read) return NO_REMEMBERED_FILE;
+  if ("error" in read) return fileSkipped("unreadable");
+  return { ...(read.value ?? fileSkipped("notRules")), hash: read.hash };
+}
+
+/** As `readRemembered`, read once with no cache: the hash is of the very bytes parsed (a trust's adoption binds them). */
+function readRememberedOnce(dir: string): Remembered {
+  const path = join(dir, REMEMBERED_FILE);
+  const not = notRegularRemembered(path);
+  if (not !== undefined) return not;
+  const read = readBytesOnce(path);
+  if ("absent" in read) return NO_REMEMBERED_FILE;
+  if ("error" in read) return fileSkipped("unreadable");
+  let parsed: Remembered;
+  try {
+    parsed = parseRememberedBytes(read.bytes);
+  } catch {
+    parsed = fileSkipped("notRules");
+  }
+  return { ...parsed, hash: hashOf(read.bytes) };
+}
+
+/** Whether the remembered file was skipped whole (another version, not rules, conflicted, unreadable): nothing of it to judge by. */
+const skippedWhole = (r: Remembered) => r.skipped.some((s) => s.id === undefined);
 
 /** A project's file rules and whether they apply, against its trust record; its remembered rules with them. */
 export function projectRules(dir: string | undefined, trust: ProjectTrust | undefined): ProjectRules {
@@ -254,41 +294,75 @@ function mainRules(dir: string, trust: ProjectTrust | undefined): Omit<ProjectRu
  */
 export function pruneRemembered(store: RuleStore, projectId: string, p: ProjectRules): void {
   // No folder on this server, or a remembered file this server cannot read whole: nothing to judge by.
-  if ((p.status === "none" && p.rulesHash === undefined) || p.remembered.skipped.some((s) => s.id === undefined)) return;
+  if ((p.status === "none" && p.rulesHash === undefined) || skippedWhole(p.remembered)) return;
   store.keepRemembered(projectId, "remembered", p.remembered.rules);
+  // A declined line goes with the line (#687 P2, `adopt.ts`).
+  store.keepDeclined(projectId, p.remembered.rules);
 }
 
 /**
  * At trust: drops the records of the rules file's remembered rules it no longer holds as written,
- * and of the remembered file's when it reads whole (one this server cannot read keeps them).
+ * and of the remembered file's (and its declined lines) when it reads whole (one this server cannot read keeps them).
  */
-function keepRemembered(store: RuleStore, projectId: string, dir: string, main: readonly Rule[]): void {
+function keepRemembered(store: RuleStore, projectId: string, sibling: Remembered, main: readonly Rule[]): void {
   store.keepRemembered(projectId, "rules", main);
-  const sibling = readRemembered(dir);
-  if (!sibling.skipped.some((s) => s.id === undefined)) store.keepRemembered(projectId, "remembered", sibling.rules);
+  if (skippedWhole(sibling)) return;
+  store.keepRemembered(projectId, "remembered", sibling.rules);
+  store.keepDeclined(projectId, sibling.rules);
+}
+
+/** What a trust did: the trust row, the rules file's rule count, the remembered allows adopted and the remembered file's hash. */
+export interface Trusted {
+  readonly trust: ProjectTrust;
+  readonly rules: number;
+  readonly adopted: readonly Rule[];
+  readonly rememberedHash?: string;
 }
 
 /**
  * Trusts a project's rules file as the person saw it (a person's, `agent.project.trust`): its
  * hash, or `none` for no file, must be `expectedHash`, else `INVALID_REQUEST {field:
- * expectedHash, reason: changed}`. A file that does not read as rules is `INVALID_REQUEST`.
+ * expectedHash, reason: changed}`. A file that does not read as rules is `INVALID_REQUEST`. With
+ * `expectedRememberedHash` it also adopts the remembered file's adoptable allows, bound to that
+ * hash (module docs). `also` runs in the same transaction (the prompts' and hooks' trust).
  * Nothing changes on a refusal.
  */
-export function trustProject(store: RuleStore, projectId: string, dir: string, expectedHash: string, by: string, at: number): { trust: ProjectTrust; rules: number } {
+export function trustProject(
+  store: RuleStore,
+  projectId: string,
+  dir: string,
+  expectedHash: string,
+  by: string,
+  at: number,
+  o: { readonly expectedRememberedHash?: string; readonly also?: () => void } = {},
+): Trusted {
   const read = readProject(dir);
   if ("error" in read) throw finError("INVALID_REQUEST", `${RULES_FILE} cannot be read`, { projectId, reason: "unreadable" }, `fix or remove ${RULES_FILE}, then trust the project again`);
   const hash = "absent" in read ? NO_FILE : read.hash;
   if (hash !== expectedHash) {
     throw finError("INVALID_REQUEST", `${RULES_FILE} changed since it was shown`, { projectId, field: "expectedHash", reason: "changed", rulesHash: hash }, "list the project's rules again and trust what they show now");
   }
-  if ("absent" in read) {
-    keepRemembered(store, projectId, dir, []);
-    return { trust: store.trust(projectId, NO_FILE, by, at), rules: 0 };
+  const main = "absent" in read ? [] : read.rules;
+  if (main === undefined) {
+    throw finError("INVALID_REQUEST", `${RULES_FILE} is not a rules file: ${"invalid" in read ? (read.invalid ?? "") : ""}`, { projectId, reason: "invalidRules" }, `a rules file is {"rules": [{"id", "effect", "command", "where"?}...]}`);
   }
-  if (read.rules === undefined) {
-    throw finError("INVALID_REQUEST", `${RULES_FILE} is not a rules file: ${read.invalid ?? ""}`, { projectId, reason: "invalidRules" }, `a rules file is {"rules": [{"id", "effect", "command", "where"?}...]}`);
+  // The remembered file once: what is hashed is what is judged and adopted.
+  const sibling = readRememberedOnce(dir);
+  const expected = o.expectedRememberedHash;
+  if (expected !== undefined && sibling.hash !== expected) {
+    throw finError(
+      "INVALID_REQUEST",
+      `${REMEMBERED_FILE} changed since it was shown`,
+      { projectId, field: "expectedRememberedHash", reason: "changed", ...(sibling.hash === undefined ? {} : { rememberedHash: sibling.hash }) },
+      "list the project's rules again and trust what they show now",
+    );
   }
-  // A remembered rule neither file holds as written any more loses its record (`RuleStore`).
-  keepRemembered(store, projectId, dir, read.rules);
-  return { trust: store.trust(projectId, hash, by, at), rules: read.rules.length };
+  return store.atomically(() => {
+    // A remembered rule neither file holds as written any more loses its record (`RuleStore`).
+    keepRemembered(store, projectId, sibling, main);
+    const trust = store.trust(projectId, hash, by, at);
+    const adopted = expected === undefined || skippedWhole(sibling) ? [] : adoptAll(store, projectId, sibling.rules, by, trust.trustedAt);
+    o.also?.();
+    return { trust, rules: main.length, adopted, ...(sibling.hash === undefined ? {} : { rememberedHash: sibling.hash }) };
+  });
 }
