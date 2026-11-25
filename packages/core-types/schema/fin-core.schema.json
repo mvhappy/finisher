@@ -22824,7 +22824,7 @@
           "$ref": "#/$defs/RenderPurpose"
         },
         "qualified": {
-          "description": "The hardware video encoders the export chooser took as qualified on this machine (6E\nTask 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).\nThe worker opens no other hardware encoder (`render_encode::qualified_only`).",
+          "description": "The hardware video encoders the export chooser took as qualified on this machine (6E\nTask 31, OD4), each with its check; filled as `plan_samples` is (`start.job.extra.qualified`).\nThe worker opens no other hardware encoder (`render_encode::qualified_only_in`).",
           "items": {
             "$ref": "#/$defs/QualifiedEncoder"
           },
