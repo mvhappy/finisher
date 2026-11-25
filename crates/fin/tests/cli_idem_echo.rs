@@ -211,9 +211,9 @@ fn keyed_batch_retry_echoes_the_commit() {
     assert_eq!(again["bindings"], first["bindings"]);
     // Line 1's edge is not the commit's last state (line 3 rippled after it), so the commit
     // cannot tell it: null. Everything else is exactly what the first answer said.
-    let mut want = first["resolved"].clone();
+    let mut want = first["steps"].clone();
     want[0]["resolved"]["edgePosition"] = Value::Null;
-    assert_eq!(again["resolved"], want);
+    assert_eq!(again["steps"], want);
     assert_eq!(t.rev(), first["rev"]);
 }
 
