@@ -6,16 +6,17 @@ OD2 (a): a guarding plugin whose store folder is missing stays enabled and fails
 spec §4.6/§6.3/§6.5/§13 record what was built.
 
 ## Status
-- Code and tests written: store-sync keeps guarding plugins enabled (+ start notices),
-  hooks block `storeMissing`, same-version reinstall refills the folder, history re-frames
-  old hook steers. Typecheck passes. Tests not run yet (native build in progress).
+- Done and tested; awaiting the coordinator's review and landing into sp4c-edit-breadth.
+- Base `home/sp4c-edit-breadth` moved since branching (no overlapping files).
 
 ## Next step
-- Run: agent-builtin-loop, plugins-review, plugins-hooks, plugins-dev, hooks-engine tests.
+- Coordinator: review, merge (the merge commit deletes this file), close #192 after merge.
 
 ## Blockers/questions
 - Owner question: registry revocation (enabled:false) still lifts guards; spec §4.6 part 3
   keeps it ("stays as written") until 8I records who disabled a row. Not changed here.
 
 ## Last verification
-- `pnpm typecheck` (apps/finisherd): pass.
+- vitest: plugins-hooks, plugins-review, plugins-lifecycle, plugins-bundled, plugins-dev,
+  agent-builtin-loop (138 pass); hooks-engine/-review/-context/-session/-chain pass.
+- New tests fail on the old source (5 red). `pnpm typecheck` (apps/finisherd): pass.
