@@ -79,28 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     row!(
-        "checkpoint",
-        rpc!("history.checkpoint"),
-        &["projectId", "branch", "name"]
-    ),
-    row!("undo", rpc!("history.undo"), &["projectId", "branch", "to"]),
-    row!("redo", rpc!("history.redo"), &["projectId", "branch"]),
-    row!(
-        "merge",
-        rpc!("history.merge"),
-        &["projectId", "from", "into"]
-    ),
-    row!(
-        "cherry-pick",
-        rpc!("history.cherryPick"),
-        &["projectId", "origin", "into"]
-    ),
-    row!(
-        "drop",
-        rpc!("history.drop"),
-        &["projectId", "from", "into", "drops", "undrops"]
-    ),
-    row!(
         "review.request",
         rpc!("review.request"),
         &["projectId", "source", "into"]
@@ -128,11 +106,6 @@ pub const ROWS: &[Row] = &[
         &["itemId", "acceptPending"]
     ),
     row!("review.close", rpc!("review.close"), &["itemId", "state"]),
-    row!(
-        "revert",
-        rpc!("history.revert"),
-        &["projectId", "mergeId", "branch"]
-    ),
     row!("try", rpc!("branch.create"), &["projectId", "from", "name"]),
     row!(
         "try.keep",

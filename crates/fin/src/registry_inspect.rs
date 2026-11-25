@@ -1,9 +1,9 @@
 //! The scoped reads' and `fin log`'s registry entries (review batch L), listed after the
 //! settings commands in [`crate::registry::commands`]; their rows are here too.
 
-use crate::commands::{inspect, log};
+use crate::commands::inspect;
 use crate::registry::{Command, Mark, read, schema_of};
-use crate::registry_output::{output_of, read_output_of};
+use crate::registry_output::read_output_of;
 use crate::registry_rpcs::{Row, row, rpc};
 
 pub const INSPECT_COMMANDS: &[Command] = &[
@@ -55,17 +55,6 @@ pub const INSPECT_COMMANDS: &[Command] = &[
             || schema_of::<inspect::EffectLsArgs>("effect.ls"),
         )
     },
-    Command {
-        output: output_of::<log::out::LogOutput>(),
-        ..read(
-            1170,
-            "log",
-            "history",
-            "[<txId>] [--before <rev>] [--limit <n>]",
-            "the branch's records, newest first (paged); one record's ops and changes",
-            || schema_of::<log::LogArgs>("log"),
-        )
-    },
 ];
 
 const PB: &[&str] = &["projectId", "branch"];
@@ -77,5 +66,4 @@ pub const INSPECT_ROWS: &[Row] = &[
     row!("asset.ls", rpc!(), PB),
     row!("bin.ls", rpc!(), PB),
     row!("effect.ls", rpc!(), PB),
-    row!("log", rpc!("history.log"), PB),
 ];

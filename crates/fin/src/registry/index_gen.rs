@@ -6,6 +6,8 @@ use crate::registry_rpcs::Row;
 
 #[path = "branch.rs"]
 pub mod branch;
+#[path = "history.rs"]
+pub mod history;
 #[path = "project.rs"]
 pub mod project;
 #[path = "read.rs"]
@@ -18,6 +20,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (project::ORDER, project::COMMANDS),
     (read::ORDER, read::COMMANDS),
     (branch::ORDER, branch::COMMANDS),
+    (history::ORDER, history::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -26,4 +29,5 @@ pub const ROWS: &[&[Row]] = &[
     project::ROWS,
     read::ROWS,
     branch::ROWS,
+    history::ROWS,
 ];
