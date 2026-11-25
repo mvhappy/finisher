@@ -9,14 +9,6 @@ use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
 use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
-    edit::<s::ParamSet>(
-        740,
-        "param.set",
-        "param",
-        "<i> <path> (<value>|--reset)",
-        "set an item setting (fin schema param --scope item; effects.<fx>.<p>, slots.<id>)",
-        || one_of(schema_of::<track::SetArgs>("param.set"), "value", "reset"),
-    ),
     edit::<s::KeyframeSet>(
         750,
         "keyframe.set",

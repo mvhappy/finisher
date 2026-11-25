@@ -59,7 +59,6 @@ macro_rules! insert {
 pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
-    row!("param.set", op!("param.set"), TX),
     row!("keyframe.set", op!("keyframe.set"), TX),
     row!("keyframe.remove", op!("keyframe.remove"), TX),
     row!("effect.add", op!("effect.add"), TX),
