@@ -107,7 +107,7 @@ export interface LibraryWarning {
 }
 
 export interface LastScan {
-  readonly at: number;
+  readonly endedAt: number;
   readonly mode: "full" | "dirs" | "poll";
   readonly outcome: string;
   readonly code?: string;
@@ -126,7 +126,7 @@ export interface LibraryView {
   readonly include?: ReadonlyArray<string>;
   readonly exclude: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<string> | "all";
-  readonly scan: { readonly poll: "demand" | number; readonly full: "daily" | "weekly" | "manual" };
+  readonly scan: { readonly poll: "demand" | number; readonly fullScan: "daily" | "weekly" | "manual" };
   readonly hydrate: boolean;
   readonly bandwidthMiBs?: number;
   readonly stages: ReadonlyArray<string>;

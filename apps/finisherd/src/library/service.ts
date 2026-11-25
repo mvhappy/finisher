@@ -433,7 +433,7 @@ export class LibraryService implements Libraries {
     ).catch((e) => this.log("warning", `library service: finishScan failed: ${toFin(e).code}`));
     await this.#refreshCounts(id);
     if (merged) return this.replan(); // cancelled into a later targeted scan: not a scan of its own
-    live.lastScan = { at: now, mode: sj.mode, outcome, ...(code === undefined ? {} : { code }) };
+    live.lastScan = { endedAt: now, mode: sj.mode, outcome, ...(code === undefined ? {} : { code }) };
     if (journaled(sj.mode, outcome, sj.applied)) {
       const payload = libraryScanPayload({
         storage: row.storage, mode: sj.mode, trigger: sj.trigger, outcome, ...(code === undefined ? {} : { code }), applied: sj.applied,
@@ -487,7 +487,7 @@ export class LibraryService implements Libraries {
     if (live.watch === "degraded") warnings.push(libraryWarning("WATCH_DEGRADED"));
     if ((live.counts?.collisions ?? 0) > 0) warnings.push(libraryWarning("NAME_COLLISION", { count: live.counts!.collisions }));
     const { rootKey: _k, volume: _v, storageDetected: _d, storageOverride: _o, gen: _g, createdBy: _c, lastFullAt: _f, ...shown } = row;
-    return { ...shown, counts: { ...(live.counts?.files ?? {}) }, warnings, ...(live.lastScan === undefined ? {} : { lastScan: live.lastScan }) };
+    return { ...shown, scan: { poll: shown.scan.poll, fullScan: shown.scan.full }, counts: { ...(live.counts?.files ?? {}) }, warnings, ...(live.lastScan === undefined ? {} : { lastScan: live.lastScan }) };
   }
 
   /** What `library.status` shows beyond the view (Task 13 adds stages). */

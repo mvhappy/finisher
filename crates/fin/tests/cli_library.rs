@@ -264,7 +264,7 @@ fn scan_prints_job_and_returns() {
     ]));
     assert_eq!(
         set["library"]["scan"],
-        json!({ "poll": 300, "full": "weekly" }),
+        json!({ "poll": 300, "fullScan": "weekly" }),
         "{set}"
     );
     assert_ne!(set["library"]["state"], "paused");

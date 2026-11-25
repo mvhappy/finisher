@@ -30,10 +30,11 @@ export type FileStateName = typeof FileStateSchema.Type;
 
 const PollSchema = Schema.Union([Schema.Literal("demand"), Schema.Number]);
 const FullSchema = Schema.Literals(["daily", "weekly", "manual"]);
+/** `fullScan`: the full scan's schedule (`scan.full` in `library.add|set`). */
 export const ScanSettingsSchema = Schema.Struct({
   /** `demand`: Decision 28's cadence; a number: a fixed interval in seconds. */
   poll: PollSchema,
-  full: FullSchema,
+  fullScan: FullSchema,
 });
 /** `library.add|set`: either half may be left out. */
 const ScanPatchSchema = Schema.Struct({ poll: Schema.optional(PollSchema), full: Schema.optional(FullSchema) });
@@ -64,7 +65,7 @@ export const LibraryViewSchema = Schema.Struct({
   counts: Schema.Record(Schema.String, Schema.Number),
   lastScan: Schema.optionalKey(
     Schema.Struct({
-      at: Schema.Number,
+      endedAt: Schema.Number,
       mode: Schema.Literals(["full", "dirs", "poll"]),
       outcome: Schema.String,
       code: Schema.optionalKey(Schema.String),
@@ -158,15 +159,15 @@ export const LibraryStatusPayload = Schema.Struct({ id: LibraryRef });
 export const StageCountSchema = Schema.Struct({
   stage: Schema.String,
   version: Schema.String,
-  done: Schema.Number,
-  queued: Schema.Number,
-  failed: Schema.Number,
-  stale: Schema.Number,
-  skipped: Schema.Number,
+  doneTotal: Schema.Number,
+  queuedTotal: Schema.Number,
+  failedTotal: Schema.Number,
+  staleTotal: Schema.Number,
+  skippedTotal: Schema.Number,
 });
 /**
  * `jobs`: the ids of the library's scans queued or running; `stages`: rows per stage and
- * version (`skipped`: files a stage does not apply to or that are metadata-only); `watch`:
+ * version (`skippedTotal`: files a stage does not apply to or that are metadata-only); `watch`:
  * `ok | degraded | none` with `watchReason`; `noChangePolls`: polls that found nothing (never
  * journaled); `inUse`: held by an open project, a watch stream or a recent request.
  */

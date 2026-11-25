@@ -172,10 +172,10 @@ pub enum AllKinds {
 
 /// How often a library is polled and scanned in full (`ScanSettingsSchema`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScanSettings {
     pub poll: Poll,
-    pub full: FullSchedule,
+    pub full_scan: FullSchedule,
 }
 
 /// `demand`, or a fixed interval in seconds.
@@ -204,9 +204,9 @@ pub enum FullSchedule {
 
 /// The library's last scan this run of the server.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LastScan {
-    pub at: UnixMs,
+    pub ended_at: UnixMs,
     pub mode: ScanMode,
     pub outcome: String,
     #[serde(default)]
@@ -243,18 +243,18 @@ pub struct LibraryWarningDetails {
     pub count: Option<u64>,
 }
 
-/// One stage at one version: its files per state (`StageCountSchema`; `skipped`: files it does
-/// not apply to).
+/// One stage at one version: its files per state (`StageCountSchema`; `skippedTotal`: files it
+/// does not apply to).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StageCount {
     pub stage: String,
     pub version: String,
-    pub done: u64,
-    pub queued: u64,
-    pub failed: u64,
-    pub stale: u64,
-    pub skipped: u64,
+    pub done_total: u64,
+    pub queued_total: u64,
+    pub failed_total: u64,
+    pub stale_total: u64,
+    pub skipped_total: u64,
 }
 
 /// A library's file watch.
@@ -385,7 +385,7 @@ pub struct FileStage {
     #[schemars(required)]
     pub job_id: Option<String>,
     pub attempts: u32,
-    pub at: UnixMs,
+    pub updated_at: UnixMs,
 }
 
 /// A search hit (`SearchHitSchema`): absent values are left out.

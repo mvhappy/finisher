@@ -84,16 +84,16 @@ export function decodeCursor(cursor: string): { nameNfc: string; id: number } {
 
 /** `stageCounts` rows as one row per stage and version. */
 export function foldStages(rows: ReadonlyArray<{ stage: string; version: string; state: string; n: number }>) {
-  const out = new Map<string, { stage: string; version: string; done: number; queued: number; failed: number; stale: number; skipped: number }>();
+  const out = new Map<string, { stage: string; version: string; doneTotal: number; queuedTotal: number; failedTotal: number; staleTotal: number; skippedTotal: number }>();
   for (const r of rows) {
     const key = `${r.stage}\u0000${r.version}`;
     let o = out.get(key);
-    if (o === undefined) out.set(key, (o = { stage: r.stage, version: r.version, done: 0, queued: 0, failed: 0, stale: 0, skipped: 0 }));
-    if (r.state === "done") o.done += r.n;
-    else if (r.state === "queued" || r.state === "running") o.queued += r.n;
-    else if (r.state === "failed") o.failed += r.n;
-    else if (r.state === "stale") o.stale += r.n;
-    else if (r.state === "skipped") o.skipped += r.n;
+    if (o === undefined) out.set(key, (o = { stage: r.stage, version: r.version, doneTotal: 0, queuedTotal: 0, failedTotal: 0, staleTotal: 0, skippedTotal: 0 }));
+    if (r.state === "done") o.doneTotal += r.n;
+    else if (r.state === "queued" || r.state === "running") o.queuedTotal += r.n;
+    else if (r.state === "failed") o.failedTotal += r.n;
+    else if (r.state === "stale") o.staleTotal += r.n;
+    else if (r.state === "skipped") o.skippedTotal += r.n;
   }
   return [...out.values()];
 }
