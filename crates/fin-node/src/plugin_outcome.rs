@@ -114,9 +114,11 @@ pub fn command_outcome(
         CommandOut::Data { value } => {
             return Ok(json!({ "ok": true, "kind": "data", "value": value }));
         }
+        // The floor was read off before decoding (`accept_ahead`).
         CommandOut::Tx {
             ops,
             schema_version,
+            ..
         } => {
             if let Some(e) = schema_version.and_then(|at| unread_schema(at.into())) {
                 return Ok(json!({ "ok": false, "invalid": e }));

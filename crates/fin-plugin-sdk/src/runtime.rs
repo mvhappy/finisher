@@ -127,13 +127,14 @@ impl<P: Plugin> PluginFamily<P> {
     }
 }
 
-/// A transaction without a model schema gets this build's: its ops are fin-core's as this
-/// plugin was built (audit PLUG-1).
+/// A transaction without a model schema gets this build's and its floor (#720): its ops are
+/// fin-core's as this plugin was built (audit PLUG-1).
 fn stamp(out: CommandOut) -> CommandOut {
     match out {
         CommandOut::Tx {
             ops,
             schema_version: None,
+            ..
         } => CommandOut::tx(ops),
         out => out,
     }

@@ -3976,6 +3976,12 @@
               "const": "tx",
               "type": "string"
             },
+            "minSchemaVersion": {
+              "description": "The oldest model schema that reads these ops (#720, owner ruling option 1): the\nfloor the SDKs stamp beside `schema_version` (`fin_core::upgrade::floor_for` of it),\nso a host one step behind the plugin that meets it reads the ops strictly and\ncommits them at its own version. Absent: `schema_version` itself.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
             "ops": {
               "items": {
                 "$ref": "#/$defs/Op"

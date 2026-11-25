@@ -78,6 +78,7 @@ impl Plugin for TestPlugin {
                 return Ok(CommandOut::Tx {
                     ops: vec![op],
                     schema_version: None,
+                    min_schema_version: None,
                 });
             }
             "panic" => panic!("boom"),
@@ -680,14 +681,16 @@ fn bad_jobs_are_protocol_errors() {
 #[test]
 fn results_context_and_log() {
     let (m, _) = run_one("tx", 1, unanswered);
-    assert_eq!(
-        result(m),
-        json!({
-            "kind": "tx",
-            "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }],
-            "schemaVersion": fin_core::model::SCHEMA_VERSION,
-        })
-    );
+    // Stamped with this build's schema and its floor (#720).
+    let mut want = json!({
+        "kind": "tx",
+        "ops": [{ "op": "item.delete", "item": "i1", "mode": "lift" }],
+        "schemaVersion": fin_core::model::SCHEMA_VERSION,
+    });
+    if let Some(floor) = fin_core::upgrade::floor_for(fin_core::model::SCHEMA_VERSION) {
+        want["minSchemaVersion"] = json!(floor);
+    }
+    assert_eq!(result(m), want);
     let (m, _) = run_one("context", 1, unanswered);
     assert_eq!(
         result(m)["value"],

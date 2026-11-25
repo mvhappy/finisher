@@ -42,17 +42,25 @@ pub enum CommandOut {
         /// any other is `SCHEMA_VERSION`. Absent: the host's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema_version: Option<u32>,
+        /// The oldest model schema that reads these ops (#720, owner ruling option 1): the
+        /// floor the SDKs stamp beside `schema_version` (`fin_core::upgrade::floor_for` of it),
+        /// so a host one step behind the plugin that meets it reads the ops strictly and
+        /// commits them at its own version. Absent: `schema_version` itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_schema_version: Option<u32>,
     },
     /// Data returned to the caller as is.
     Data { value: Value },
 }
 
 impl CommandOut {
-    /// A transaction of `ops` stamped with this build's model schema.
+    /// A transaction of `ops` stamped with this build's model schema and its floor.
     pub fn tx(ops: Vec<fin_core::Op>) -> CommandOut {
+        let version = fin_core::model::SCHEMA_VERSION;
         CommandOut::Tx {
             ops,
-            schema_version: Some(fin_core::model::SCHEMA_VERSION),
+            schema_version: Some(version),
+            min_schema_version: fin_core::upgrade::floor_for(version),
         }
     }
 }

@@ -175,10 +175,21 @@ fn command_out_round_trips() {
         CommandOut::Tx { schema_version, .. } => assert_eq!(schema_version, Some(6)),
         other => panic!("{other:?}"),
     }
-    assert_eq!(
-        serde_json::to_value(CommandOut::tx(vec![])).unwrap(),
-        json!({ "kind": "tx", "ops": [], "schemaVersion": fin_core::model::SCHEMA_VERSION })
-    );
+    // With its floor (#720): what a host one step behind must meet; absent when it is the
+    // version itself (after a breaking step).
+    let mut want =
+        json!({ "kind": "tx", "ops": [], "schemaVersion": fin_core::model::SCHEMA_VERSION });
+    if let Some(floor) = fin_core::upgrade::floor_for(fin_core::model::SCHEMA_VERSION) {
+        want["minSchemaVersion"] = json!(floor);
+    }
+    assert_eq!(serde_json::to_value(CommandOut::tx(vec![])).unwrap(), want);
+    let floored = json!({ "kind": "tx", "ops": [], "schemaVersion": 6, "minSchemaVersion": 5 });
+    match round::<CommandOut>(floored) {
+        CommandOut::Tx {
+            min_schema_version, ..
+        } => assert_eq!(min_schema_version, Some(5)),
+        other => panic!("{other:?}"),
+    }
     let data = json!({ "kind": "data", "value": { "title": "Hello" } });
     assert!(matches!(round::<CommandOut>(data), CommandOut::Data { .. }));
     // An op fin-core does not know is refused at decode.

@@ -1583,6 +1583,13 @@ export type CommandAliasState = "live" | "retired";
 export type CommandOut =
   | {
       kind: "tx";
+      /**
+       * The oldest model schema that reads these ops (#720, owner ruling option 1): the
+       * floor the SDKs stamp beside `schema_version` (`fin_core::upgrade::floor_for` of it),
+       * so a host one step behind the plugin that meets it reads the ops strictly and
+       * commits them at its own version. Absent: `schema_version` itself.
+       */
+      minSchemaVersion?: number;
       ops: Op[];
       /**
        * The model schema the ops are written in: the plugin's own fin-core (or core-types),
