@@ -332,6 +332,7 @@ test.describe("skew", () => {
       // Records of the older server, before and after the client ahead reads: it upcasts them.
       await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
       expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      expect((await probe(page)).wasmSchema, "the n+1/ client's module is the one subscribed").toBe(NEXT);
       const streamed = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
       await settle();
@@ -352,6 +353,7 @@ test.describe("skew", () => {
     await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
       const before = await writer.head(projectId);
       expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      expect((await probe(page)).wasmSchema, "the n+1/ client's module is the one subscribed").toBe(NEXT);
       // Sent at the client's own version with its floor; stored at the server's.
       const plain = await guarded(page, edits(NEXT, "plain", timeline), NEXT);
       expect(plain.rev).toBe(before.rev + 1);
@@ -369,6 +371,7 @@ test.describe("skew", () => {
     await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
       const before = await writer.head(projectId);
       expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      expect((await probe(page)).wasmSchema, "the n+1/ client's module is the one subscribed").toBe(NEXT);
       // An edit using the newer step: the server cannot read `skew.probe`; that edit is refused.
       expect(await refusedGuard(page, edits(NEXT, "new", timeline), NEXT)).toContain("EDIT_TOO_NEW");
       const p = await probe(page);
@@ -397,6 +400,7 @@ test.describe("skew", () => {
   test("s6_ahead_breaking_read_only", async ({ shell }) => {
     await withRow(shell, { ahead: "breaking" }, async ({ page, writer, projectId, timeline }) => {
       expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      expect((await probe(page)).wasmSchema, "the n+1/ client's module is the one subscribed").toBe(NEXT);
       // It still reads and follows the older server.
       const streamed = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
