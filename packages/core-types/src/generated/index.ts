@@ -14611,9 +14611,10 @@ export interface WaveResult {
   from: WaveFrom;
   key: string;
   /**
-   * Levels in `peaks.bin` (5).
+   * How many levels `peaks.bin` holds (5): `levelsTotal`, as the answer's `levels` lists
+   * them (#571 item 18).
    */
-  levels: number;
+  levelsTotal: number;
 }
 /**
  * What a resolved word range echoes: its indices, its display text (the words joined by one

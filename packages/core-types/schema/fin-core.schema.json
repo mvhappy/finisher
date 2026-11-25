@@ -28235,8 +28235,8 @@
         "key": {
           "type": "string"
         },
-        "levels": {
-          "description": "Levels in `peaks.bin` (5).",
+        "levelsTotal": {
+          "description": "How many levels `peaks.bin` holds (5): `levelsTotal`, as the answer's `levels` lists\nthem (#571 item 18).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -28244,7 +28244,7 @@
       },
       "required": [
         "key",
-        "levels",
+        "levelsTotal",
         "frames",
         "bytes",
         "from"

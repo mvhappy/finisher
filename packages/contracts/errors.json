@@ -89,6 +89,23 @@
       ],
       "type": "object"
     },
+    "JobEnded": {
+      "additionalProperties": false,
+      "description": "`JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended\n(or `running` past its last cancellable phase, the hooks).",
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job",
+        "state"
+      ],
+      "type": "object"
+    },
     "LibraryIdTaken": {
       "additionalProperties": false,
       "description": "`LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.",
@@ -168,6 +185,28 @@
       "required": [
         "have",
         "got"
+      ],
+      "type": "object"
+    },
+    "RollbackIncomplete": {
+      "additionalProperties": false,
+      "description": "`ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but\nwhat follows them failed after a retry; a warning in the rollback's answer.",
+      "properties": {
+        "failed": {
+          "description": "Each write that failed, with its error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "The session rolled back.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "failed"
       ],
       "type": "object"
     },
@@ -1398,6 +1437,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "jobs"
+    },
+    {
+      "class": "conflict",
+      "code": "JOB_ENDED",
+      "details": {
+        "$ref": "#/$defs/JobEnded"
       },
       "feature": "jobs"
     },
@@ -2655,6 +2702,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "agent"
+    },
+    {
+      "class": "unavailable",
+      "code": "ROLLBACK_INCOMPLETE",
+      "details": {
+        "$ref": "#/$defs/RollbackIncomplete"
       },
       "feature": "agent"
     },

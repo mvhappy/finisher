@@ -338,6 +338,29 @@
             "ended"
           ],
           "type": "string"
+        },
+        "Warning": {
+          "description": "A warning (the output conventions, #571): the error document's shape, always in a list\nnamed `warnings`. `details` is the code's own (any JSON).",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "details": true,
+            "fix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -440,11 +463,14 @@
           },
           "type": "array"
         },
-        "warning": {
+        "warnings": {
           "default": null,
-          "description": "What failed after the undos landed.",
+          "description": "What failed after the undos landed (`ROLLBACK_INCOMPLETE`).",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
           "type": [
-            "string",
+            "array",
             "null"
           ]
         }
@@ -28464,11 +28490,8 @@
           "type": "string"
         },
         "cached": {
-          "default": null,
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "description": "It was in the cache before the call (#571 item 19).",
+          "type": "boolean"
         },
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -28489,11 +28512,8 @@
           "type": "object"
         },
         "job": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The job making it; `null` for a cache hit or the server's own job.",
+          "type": "string"
         },
         "key": {
           "type": "string"
@@ -28520,7 +28540,9 @@
         "asset",
         "recipe",
         "key",
-        "state"
+        "state",
+        "cached",
+        "job"
       ],
       "title": "media.pcm",
       "type": "object"
@@ -28984,11 +29006,8 @@
           "type": "string"
         },
         "cached": {
-          "default": null,
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "description": "It was in the cache before the call (#571 item 19).",
+          "type": "boolean"
         },
         "codec": {
           "$ref": "#/$defs/CodecArg"
@@ -29012,11 +29031,8 @@
           "type": "object"
         },
         "job": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The job making it; `null` for a cache hit or the server's own job.",
+          "type": "string"
         },
         "key": {
           "type": "string"
@@ -29044,7 +29060,9 @@
         "tier",
         "codec",
         "key",
-        "state"
+        "state",
+        "cached",
+        "job"
       ],
       "title": "media.proxy",
       "type": "object"
@@ -29201,20 +29219,32 @@
             "strip"
           ],
           "type": "string"
+        },
+        "ThumbsResult": {
+          "description": "The thumbnails' entry once ready: its files (`result`, as the other kinds', #571 item 20).",
+          "properties": {
+            "files": {
+              "items": {
+                "$ref": "#/$defs/EntryFile"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "files"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin media thumbs`: the entry; `files` (each file's name and bytes) when it is ready.",
+      "description": "`fin media thumbs`: the entry; `result.files` (each file's name and bytes) when it is ready.",
       "properties": {
         "asset": {
           "type": "string"
         },
         "cached": {
-          "default": null,
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "description": "It was in the cache before the call (#571 item 19).",
+          "type": "boolean"
         },
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -29234,28 +29264,26 @@
           ],
           "type": "object"
         },
-        "files": {
-          "default": null,
-          "items": {
-            "$ref": "#/$defs/EntryFile"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "job": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The job making it; `null` for a cache hit or the server's own job.",
+          "type": "string"
         },
         "key": {
           "type": "string"
         },
         "mode": {
           "$ref": "#/$defs/ThumbsMode"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThumbsResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "state": {
           "$ref": "#/$defs/EntryState"
@@ -29265,7 +29293,9 @@
         "asset",
         "mode",
         "key",
-        "state"
+        "state",
+        "cached",
+        "job"
       ],
       "title": "media.thumbs",
       "type": "object"
@@ -29281,7 +29311,7 @@
           "type": "string"
         },
         "WaveResult": {
-          "description": "The job's result for the asset (`fin-media`'s `WaveResult`): `levels` how many, `frames`\nof the 48 kHz signal, `from` `pcm48` or `decode`.",
+          "description": "The job's result for the asset (`fin-media`'s `WaveResult`): `levelsTotal` how many, `frames`\nof the 48 kHz signal, `from` `pcm48` or `decode`.",
           "properties": {
             "bytes": {
               "format": "uint64",
@@ -29299,7 +29329,7 @@
             "key": {
               "type": "string"
             },
-            "levels": {
+            "levelsTotal": {
               "format": "uint32",
               "minimum": 0,
               "type": "integer"
@@ -29307,7 +29337,7 @@
           },
           "required": [
             "key",
-            "levels",
+            "levelsTotal",
             "frames",
             "bytes",
             "from"
@@ -29322,11 +29352,8 @@
           "type": "string"
         },
         "cached": {
-          "default": null,
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "description": "It was in the cache before the call (#571 item 19).",
+          "type": "boolean"
         },
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -29347,11 +29374,8 @@
           "type": "object"
         },
         "job": {
-          "default": null,
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The job making it; `null` for a cache hit or the server's own job.",
+          "type": "string"
         },
         "key": {
           "type": "string"
@@ -29383,7 +29407,9 @@
         "asset",
         "key",
         "levels",
-        "state"
+        "state",
+        "cached",
+        "job"
       ],
       "title": "media.wave",
       "type": "object"
@@ -32852,52 +32878,6 @@
           ],
           "type": "object"
         },
-        "RefreshFailed": {
-          "description": "A refresh that failed (`ok: false`), the error scrubbed of paths for anyone but a person.",
-          "properties": {
-            "error": {
-              "$ref": "#/$defs/RefreshError"
-            },
-            "id": {
-              "type": "string"
-            },
-            "ok": {
-              "const": false,
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "id",
-            "ok",
-            "error"
-          ],
-          "type": "object"
-        },
-        "RefreshOk": {
-          "description": "A refresh that verified (`ok: true`).",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "ok": {
-              "const": true,
-              "type": "boolean"
-            },
-            "report": {
-              "$ref": "#/$defs/RefreshReport"
-            },
-            "status": {
-              "$ref": "#/$defs/RegistryEntry"
-            }
-          },
-          "required": [
-            "id",
-            "ok",
-            "status",
-            "report"
-          ],
-          "type": "object"
-        },
         "RefreshReport": {
           "description": "What a refresh found (fin-registry's `RefreshReport`).",
           "properties": {
@@ -32960,15 +32940,55 @@
           "type": "object"
         },
         "RefreshResult": {
-          "anyOf": [
+          "description": "One registry's refresh, tagged by `kind` (#571 item 31): the registry now and what the\nrefresh found, or why it failed.",
+          "oneOf": [
             {
-              "$ref": "#/$defs/RefreshOk"
+              "description": "A refresh that verified: the registry's view now (`registryView`: `registry` names a\nregistry by its id elsewhere, #571).",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "refreshed",
+                  "type": "string"
+                },
+                "registryView": {
+                  "$ref": "#/$defs/RegistryEntry"
+                },
+                "report": {
+                  "$ref": "#/$defs/RefreshReport"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "registryView",
+                "report"
+              ],
+              "type": "object"
             },
             {
-              "$ref": "#/$defs/RefreshFailed"
+              "description": "A refresh that failed, the error scrubbed of paths for anyone but a person.",
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/RefreshError"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "failed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "error"
+              ],
+              "type": "object"
             }
-          ],
-          "description": "One registry's refresh: its status now and what the refresh found, or why it failed."
+          ]
         },
         "RefreshWarning": {
           "description": "A refresh warning `{code, message, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays,\nrole}` (fin-registry's `Warning`).",
