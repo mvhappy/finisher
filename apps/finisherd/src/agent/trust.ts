@@ -334,7 +334,7 @@ export function trustProject(
   expectedHash: string,
   by: string,
   at: number,
-  o: { readonly expectedRememberedHash?: string; readonly also?: () => void } = {},
+  o: { readonly expectedRememberedHash?: string; readonly expectedAdopt?: readonly string[]; readonly also?: () => void } = {},
 ): Trusted {
   const read = readProject(dir);
   if ("error" in read) throw finError("INVALID_REQUEST", `${RULES_FILE} cannot be read`, { projectId, reason: "unreadable" }, `fix or remove ${RULES_FILE}, then trust the project again`);
@@ -359,7 +359,9 @@ export function trustProject(
   }
   return store.atomically(() => {
     // What adoption takes is judged before the prune below, as the listing judged it (`adoptAll`).
-    const chosen = expected === undefined || skippedWhole(sibling) ? undefined : adoptionOf(store, projectId, sibling.rules).adoptable;
+    // Only lines the person was shown as adoptable (`expectedAdopt`), never more: fewer is fine (declined or adopted since).
+    const shown = new Set(o.expectedAdopt ?? []);
+    const chosen = expected === undefined || skippedWhole(sibling) ? undefined : new Set([...adoptionOf(store, projectId, sibling.rules).adoptable].filter((r) => shown.has(r.id)));
     // A remembered rule neither file holds as written any more loses its record (`RuleStore`).
     keepRemembered(store, projectId, sibling, main);
     const trust = store.trust(projectId, hash, by, at);

@@ -61,8 +61,8 @@ describe("project trust adopts what it lists", () => {
     writeFileSync(join(dir, RULES_FILE), JSON.stringify({ rules: [{ id: "p1", effect: "deny", command: "export" }] }));
     // First trust adopts a1, x1 and p2; then x1 is declined here (rm without --project), a1 and p2 too.
     writeRemembered(dir, [allow("a1", "checkpoint"), allow("h1", "tool:Read(/etc/hosts)"), allow("s1", "tool:Bash(ls)"), allow("x1", "history.undo"), { id: "d1", effect: "deny", command: "render" }], [allow("p2", "tool:Read(${project}/docs/a.md)")]);
-    const listed = ok<{ rulesHash: string; rememberedHash: string }>(await owner.call("agent.rules.list", { projectId }));
-    ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash }));
+    const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await owner.call("agent.rules.list", { projectId }));
+    ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) }));
     expect(ok<{ removed: boolean; declined?: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "x1" }))).toEqual({ removed: false, declined: true });
     expect(ok<{ removed: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "a1" }))).toMatchObject({ declined: true });
     expect(ok<{ removed: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "p2" }))).toMatchObject({ declined: true });
@@ -117,9 +117,9 @@ describe("project trust adopts what it lists", () => {
   test("a line written between the listing and the confirmation is refused, and nothing changes", async () => {
     const { owner, projectId, dir } = await setUp();
     writeRemembered(dir, [allow("a1", "checkpoint")]);
-    const listed = ok<{ rulesHash: string; rememberedHash: string }>(await owner.call("agent.rules.list", { projectId }));
+    const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await owner.call("agent.rules.list", { projectId }));
     writeRemembered(dir, [allow("a1", "checkpoint"), allow("b1", "render")]);
-    const e = await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash });
+    const e = await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) });
     expect(e.ok ? undefined : [e.error.code, (e.error.details as { field?: string }).field]).toEqual(["INVALID_REQUEST", "expectedRememberedHash"]);
     expect(ok<{ projectRules: string }>(await owner.call("agent.rules.list", { projectId })).projectRules).toBe("none");
     expect(ok<{ rules: Array<{ id: string; remembered?: true }> }>(await owner.call("agent.rules.list", { projectId })).rules.filter((r) => r.remembered === true)).toEqual([]);
@@ -129,8 +129,8 @@ describe("project trust adopts what it lists", () => {
     const { owner, projectId, dir } = await setUp();
     const ruleId = "01ADOPTED0000000000000000A";
     writeRemembered(dir, [allow(ruleId, "checkpoint")]);
-    const listed = ok<{ rulesHash: string; rememberedHash: string }>(await owner.call("agent.rules.list", { projectId }));
-    expect(ok<{ adopted: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash })).adopted).toBe(1);
+    const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await owner.call("agent.rules.list", { projectId }));
+    expect(ok<{ adopted: number }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) })).adopted).toBe(1);
     ok(await confirmed(owner, "agent.rules.remove", { id: ruleId }));
     const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
     const of = (kind: string) => entries.find((x) => x.kind === kind)?.details;
@@ -142,9 +142,9 @@ describe("project trust adopts what it lists", () => {
   test("an agent (and a local principal) can never trust, so never adopt", async () => {
     const { local, projectId, dir, a } = await setUp();
     writeRemembered(dir, [allow("a1", "checkpoint")]);
-    const listed = ok<{ rulesHash: string; rememberedHash: string }>(await local.call("agent.rules.list", { projectId }));
+    const listed = ok<{ rulesHash: string; rememberedHash: string; rules: Array<{ id: string; adoptable?: boolean }> }>(await local.call("agent.rules.list", { projectId }));
     for (const c of [a, local]) {
-      const e = await c.call("agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash });
+      const e = await c.call("agent.project.trust", { projectId, expectedHash: listed.rulesHash, expectedRememberedHash: listed.rememberedHash, expectedAdopt: listed.rules.filter((r: { adoptable?: boolean }) => r.adoptable === true).map((r: { id: string }) => r.id) });
       expect(e.ok ? undefined : [e.error.code, (e.error.details as { reason?: string }).reason]).toEqual(["SCOPE_DENIED", "principalKind"]);
     }
     expect(code(await a.call("agent.rules.remove", { id: "a1" }))).toBe("SCOPE_DENIED");

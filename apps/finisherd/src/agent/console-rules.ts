@@ -47,20 +47,21 @@ export function ruleLine(r: ListedRule): string {
  * line (never a count alone), and the counts of those it does not (host paths or shell text; declined
  * here). Empty when there is nothing to say.
  */
-export function adoptionBlock(rules: readonly ListedRule[]): { readonly text?: string; readonly adopting: number } {
+export function adoptionBlock(rules: readonly ListedRule[]): { readonly text?: string; readonly adopting: number; readonly ids: readonly string[] } {
   const own = rules.filter((r) => r.source === REMEMBERED_FILE && r.effect === "allow");
   const adopting = own.filter((r) => r.adoptable === true);
   const declined = own.filter((r) => r.declined === true).length;
   const foreign = own.filter((r) => r.remembered !== true && r.adoptable !== true && r.declined !== true && !projectScopeWritable(r.command)).length;
-  if (adopting.length + declined + foreign === 0) return { adopting: 0 };
+  const ids = adopting.map((r) => r.id);
+  if (adopting.length + declined + foreign === 0) return { adopting: 0, ids };
   const not = `Not adopted: ${foreign} name host paths or shell text, ${declined} you removed earlier.`;
-  if (adopting.length === 0) return { text: `Adopted with this trust: none.\n${not}`, adopting: 0 };
+  if (adopting.length === 0) return { text: `Adopted with this trust: none.\n${not}`, adopting: 0, ids };
   const lines = adopting.map((r) => {
     const { adoptable: _, ...shown } = r;
     return `  ${ruleLine(shown)}`;
   });
   const head = [`Adopted with this trust: ${adopting.length} allows other people remembered (${REMEMBERED_FILE}).`, "Agents of this project then run exactly these without asking:"];
-  return { text: [...head, ...lines, ...(declined + foreign === 0 ? [] : [not])].join("\n"), adopting: adopting.length };
+  return { text: [...head, ...lines, ...(declined + foreign === 0 ? [] : [not])].join("\n"), adopting: adopting.length, ids };
 }
 
 /** What an old command name in a rule or hook means now (arch D54). */
@@ -241,7 +242,7 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     const file = rules.filter((x) => x.layer === "project" && x.adoptable !== true);
     for (const rule of file) ctx.prompt.show(ruleLine(rule));
     // Shown only with the remembered file's hash (an older server gives none): the trust binds what was shown.
-    const adoption = rememberedHash === undefined ? { adopting: 0 } : adoptionBlock(rules);
+    const adoption = rememberedHash === undefined ? { adopting: 0, ids: [] } : adoptionBlock(rules);
     if (adoption.text !== undefined) ctx.prompt.show(adoption.text);
     // The project's saved prompts (prompts/*.json) are trusted as shown too, when every file loads.
     const saved = await call<{ prompts: ListedSavedPrompt[]; ignored?: ListedSavedPrompt[]; invalid?: unknown[]; promptsHash?: string }>(c, "agent.savedPrompt.list", { projectId });
@@ -277,7 +278,8 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
         expectedHash: rulesHash,
         ...(promptsHash === undefined ? {} : { expectedPromptsHash: promptsHash }),
         ...(hooksHash === undefined ? {} : { expectedHooksHash: hooksHash }),
-        ...(rememberedHash === undefined ? {} : { expectedRememberedHash: rememberedHash }),
+        // The lines it showed as adopted: the trust adopts no other (#687 P2 re-check).
+        ...(rememberedHash === undefined ? {} : { expectedRememberedHash: rememberedHash, expectedAdopt: adoption.ids }),
       },
     );
   });

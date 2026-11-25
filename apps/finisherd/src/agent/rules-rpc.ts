@@ -202,7 +202,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
       }))),
     "agent.project.trust": (
-      { projectId, expectedHash, expectedPromptsHash, expectedHooksHash, expectedRememberedHash }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string; expectedRememberedHash?: string },
+      { projectId, expectedHash, expectedPromptsHash, expectedHooksHash, expectedRememberedHash, expectedAdopt }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string; expectedRememberedHash?: string; expectedAdopt?: readonly string[] },
       options: object,
     ) =>
       guard("agent.project.trust", sync(() => {
@@ -215,6 +215,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         // One transaction: the trust, the remembered allows it adopts (#687 P2), the prompts' and hooks' hashes.
         const { trust, rules: count, adopted, rememberedHash } = trustProject(ruleStore, projectId, dir, expectedHash, `${p.kind}:${p.id}`, deps.clock.now(), {
           ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
+          ...(expectedAdopt === undefined ? {} : { expectedAdopt }),
           also: () => {
             if (promptsHash !== undefined) ruleStore.trustPrompts(projectId, promptsHash);
             if (hooksHash !== undefined) ruleStore.trustHooks(projectId, hooksHash);

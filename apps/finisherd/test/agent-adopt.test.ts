@@ -73,9 +73,11 @@ type Trusted = { rulesHash: string; rules: number; adopted?: number; rememberedH
 const run = <A>(e: unknown) => Effect.runSync(e as Effect.Effect<A, FinError>);
 const fail = (e: unknown) => Effect.runSync(Effect.flip(e as Effect.Effect<unknown, FinError>));
 const list = () => run<Listing>(handlers()["agent.rules.list"]({ projectId: P }, {}));
-const trustCall = (o: { expectedRememberedHash?: string } = {}) => handlers()["agent.project.trust"]({ projectId: P, expectedHash: list().rulesHash!, ...o }, {});
+const trustCall = (o: { expectedRememberedHash?: string; expectedAdopt?: readonly string[] } = {}) => handlers()["agent.project.trust"]({ projectId: P, expectedHash: list().rulesHash!, ...o }, {});
+/** What the console sends after showing listing `l`: its hash and the ids it showed as adoptable. */
+const shownOf = (l: ReturnType<typeof list>) => ({ expectedRememberedHash: l.rememberedHash!, expectedAdopt: l.rules.filter((r) => r.adoptable === true).map((r) => r.id) });
 /** A trust bound to the remembered file as listed now (what the console sends when it showed it). */
-const trust = () => run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash! }));
+const trust = () => run<Trusted>(trustCall(shownOf(list())));
 const remove = (id: string, projectId?: string) => run<{ removed: boolean; declined?: true; forgotten?: true }>(handlers()["agent.rules.remove"]({ id, ...(projectId === undefined ? {} : { projectId }) }, {}));
 const decide = (command: string) => {
   const l = rules.layers({ projectIds: [P] });
@@ -223,6 +225,32 @@ describe("adoption at trust", () => {
     expect(list().rules.find((r) => r.id === "x" && r.source === REMEMBERED_FILE)?.adoptable).toBe(true);
     expect(trust().adopted).toBe(1);
     expect(decide("export")).toBe("allow");
+  });
+
+  test("a trust adopts no line its listing did not show: two trusts sent from one stale listing adopt nothing more (re-check)", () => {
+    ask("export");
+    writeFileSync(join(proj, RULES_FILE), JSON.stringify({ rules: [{ id: "x", effect: "allow", command: "render" }] }));
+    ruleStore.remembered({ ruleId: "x", layer: "project", projectId: P, effect: "allow", command: "render", approvalId: "01LEGACY", createdAt: 1, file: "rules" });
+    trust();
+    writeFileSync(join(proj, RULES_FILE), JSON.stringify({ rules: [] }));
+    write([allow("x", "export")]);
+    const shown = shownOf(list());
+    expect(shown.expectedAdopt).toEqual([]);
+    expect(run<Trusted>(trustCall(shown)).adopted).toBe(0);
+    expect(run<Trusted>(trustCall(shown)).adopted).toBe(0);
+    expect(decide("export")).toBe("ask");
+  });
+
+  test("the hash alone adopts nothing; ids not shown, or no longer adoptable, are never adopted; fewer than shown is fine", () => {
+    ask("checkpoint");
+    ask("render");
+    write([allow("a", "checkpoint"), allow("b", "render")]);
+    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash! })).adopted).toBe(0);
+    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash!, expectedAdopt: ["a", "zz"] })).adopted).toBe(1);
+    expect(decide("checkpoint")).toBe("allow");
+    expect(decide("render")).toBe("ask");
+    // `a` is adopted now: sending it again adopts nothing more.
+    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash!, expectedAdopt: ["a"] })).adopted).toBe(0);
   });
 
   test("a line added after the trust lists as adoptable and lifts nothing until the next trust adopts it", () => {

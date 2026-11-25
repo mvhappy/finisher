@@ -250,6 +250,12 @@ export const AgentProjectTrustPayload = Schema.Struct({
    * Absent (an older client): nothing is adopted.
    */
   expectedRememberedHash: Schema.optionalKey(RulesHash),
+  /**
+   * The ids of the `adoptable` allows the person was shown (#687 P2 re-check): the trust adopts
+   * only those still adoptable, never one it did not show (a listing taken before another trust can
+   * be stale while both hashes hold). Absent: nothing is adopted.
+   */
+  expectedAdopt: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)))),
   challenge: ChallengeField,
 });
 export const AgentProjectTrustSuccess = Schema.Struct({
