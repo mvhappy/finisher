@@ -257,7 +257,10 @@ impl MediaCache {
     }
 
     /// Removes the entry `key` now unless a job or a response pins it: `removed`, `absent` or `held`.
-    #[napi(catch_unwind, ts_return_type = "Promise<\"removed\" | \"absent\" | \"held\">")]
+    #[napi(
+        catch_unwind,
+        ts_return_type = "Promise<\"removed\" | \"absent\" | \"held\">"
+    )]
     pub fn discard<'e>(&self, env: &'e Env, key: String) -> Result<Object<'e>> {
         self.run(env, move |c| c.discard(&key).map(str::to_owned))
     }

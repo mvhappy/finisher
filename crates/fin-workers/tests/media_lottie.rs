@@ -465,7 +465,9 @@ fn look_waits_for_the_host_size_check() {
         );
         assert_eq!(res.skipped.is_empty(), drawn, "{:?}", res.skipped);
         // A progress report on each side of the wait (the host's stall watch, #238 review F2).
-        let waits = phases.iter().filter(|p| p.as_deref() == Some("media.templateSizeCheck"));
+        let waits = phases
+            .iter()
+            .filter(|p| p.as_deref() == Some("media.templateSizeCheck"));
         assert_eq!(waits.count(), 2, "{phases:?}");
     }
 }
