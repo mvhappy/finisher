@@ -59,9 +59,6 @@ macro_rules! insert {
 pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
-    row!("timeline.add", op!("timeline.add"), TX),
-    row!("timeline.set", op!("timeline.set"), TX),
-    row!("timeline.remove", op!("timeline.remove"), TX),
     row!("marker.add", op!("marker.add"), TX),
     row!("marker.set", op!("marker.set"), TX),
     row!("marker.remove", op!("marker.remove"), TX),

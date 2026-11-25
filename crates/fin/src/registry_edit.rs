@@ -2,40 +2,10 @@
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
 use crate::commands::item::out as i;
-use crate::commands::{bin, marker, timeline, track};
+use crate::commands::{bin, marker, track};
 use crate::registry::{Command, edit, one_of, schema_of};
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    edit::<i::TimelineAdd>(
-        600,
-        "timeline.add",
-        "timeline",
-        "--name <s> [--rate <fps>] [--resolution <WxH>]",
-        "add a timeline; binds $timeline",
-        || schema_of::<timeline::AddArgs>("timeline.add"),
-    ),
-    edit::<i::TimelineSet>(
-        610,
-        "timeline.set",
-        "timeline",
-        "<tl> <name|resolution|rate> (<value>|--reset)",
-        "set a timeline setting",
-        || {
-            one_of(
-                schema_of::<track::SetArgs>("timeline.set"),
-                "value",
-                "reset",
-            )
-        },
-    ),
-    edit::<i::TimelineRemove>(
-        620,
-        "timeline.remove",
-        "timeline",
-        "<tl>",
-        "remove a timeline with everything on it",
-        || schema_of::<timeline::RemoveArgs>("timeline.remove"),
-    ),
     edit::<i::MarkerAdd>(
         630,
         "marker.add",

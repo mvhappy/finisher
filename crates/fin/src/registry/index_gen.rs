@@ -24,6 +24,8 @@ pub mod project;
 pub mod read;
 #[path = "review.rs"]
 pub mod review;
+#[path = "timeline.rs"]
+pub mod timeline;
 #[path = "track.rs"]
 pub mod track;
 #[path = "transition.rs"]
@@ -48,6 +50,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (item::ORDER, item::COMMANDS),
     (transition::ORDER, transition::COMMANDS),
     (track::ORDER, track::COMMANDS),
+    (timeline::ORDER, timeline::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -66,4 +69,5 @@ pub const ROWS: &[&[Row]] = &[
     item::ROWS,
     transition::ROWS,
     track::ROWS,
+    timeline::ROWS,
 ];
