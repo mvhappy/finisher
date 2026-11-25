@@ -9,7 +9,7 @@ import { bundledAliases, untypedAdded } from "./check-registry.mjs";
 
 // The generator prints the registry for `registry`, the outputs for `outputs` and the flags for
 // `flags`.
-const OUTPUTS = { version: 1, outputs: { a: { type: "object" } } };
+const OUTPUTS = { version: 1, outputs: { a: { type: "object", properties: { n: { type: "integer" } } } } };
 const FLAGS = { version: 1, flags: ["dry-run", "project"] };
 const generatorOf = (registry, outputs = OUTPUTS) =>
   `const a = process.argv[2]; process.stdout.write(a === "outputs" ? ${JSON.stringify(JSON.stringify(outputs))} : a === "flags" ? ${JSON.stringify(JSON.stringify(FLAGS))} : ${JSON.stringify(JSON.stringify(registry))});`;

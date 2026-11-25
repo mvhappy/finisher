@@ -22,5 +22,14 @@
       "rpc:plugin.content.get captionStyle"
     ],
     "reason": "fin-core's CaptionStyle (a stored model type): typed, its `text` (a text style object) breaks one type per key against `text` strings elsewhere, and the model's names cannot change; the same object travels inside snapshot.get's open project, so a rename in this one answer would show it under two names; kept open by coordinator decision (#571 re-check, 2026-11-25)"
+  },
+  {
+    "rule": "OUTPUT_UNTYPED",
+    "key": "(root)",
+    "at": [
+      "plugin:<id>/<command> (root)"
+    ],
+    "reason": "the plugin-command pattern's answer is the plugin's own contract (`Output::Dynamic`, plan 2026-11-23-arch-fin-commands.md Task 3): fin declares no shape for it",
+    "approved": "#740"
   }
 ]

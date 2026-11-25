@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { conventions, exceptionsAdded, STORED_DEFS, STORED_KEYS } from "./output-conventions.mjs";
+import { APPROVALS, conventions, exceptionsAdded, STORED_DEFS, STORED_KEYS } from "./output-conventions.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const MS = { type: "integer", format: "unix-ms" };
@@ -307,22 +307,70 @@ test("a skipped layer's details are its code's own (#771)", () => {
 
 test("a stored key keeps its stored name, typed and marked (#771)", () => {
   const marked = (name, schema) => ({ ...schema, allOf: [{ "x-stored": name }] });
-  const outputs = {
-    a: obj({ more: { type: "boolean" }, child: S0 }),
-    b: obj({ payload: obj({ more: marked("NodeMore", { type: "integer" }), child: marked("NodeSubagentChild", S0) }) }),
-  };
+  const W = "stream:agent.watch";
+  const node = (payload) => ({ [W]: obj({ nodeInfo: obj({ payload: obj(payload) }) }) });
+  const outputs = { a: obj({ more: { type: "boolean" }, child: S0 }), ...node({ more: marked("NodeMore", { type: "integer" }), child: marked("NodeSubagentChild", S0) }) };
   const f = run(outputs);
   // `a`'s own `child` is still a finding; the stored ones are neither a second type nor `child`
   assert.deepEqual(f, ["OUTPUT_SESSION_KEY: a: child: a session id's key is `session` (another session's `<role>Session`)"]);
   // the value says its type
-  assert.match(run({ b: obj({ more: marked("NodeMore", {}) }) })[0], /^OUTPUT_UNTYPED: b: more: the stored key NodeMore says nothing of its type/);
+  assert.match(run(node({ more: marked("NodeMore", {}) }))[0], /^OUTPUT_UNTYPED: stream:agent\.watch: nodeInfo\.payload\.more: the stored key NodeMore says nothing of its type/);
   // a name neither list holds
-  assert.match(run({ b: obj({ more: marked("NodeLess", { type: "integer" }) }) })[0], /^OUTPUT_STORED_REF: /);
+  assert.match(run(node({ more: marked("NodeLess", { type: "integer" }) }))[0], /^OUTPUT_STORED_REF: /);
   // every one is marked somewhere in a run of every output
-  const all = Object.fromEntries([...STORED_KEYS.keys()].map((k) => [k, marked(k, S0)]));
-  const stale = run({ b: obj(all) }, { complete: true }).filter((x) => x.startsWith("OUTPUT_STORED_STALE") && /stored key/.test(x));
-  assert.deepEqual(stale, []);
-  assert.equal(run({ b: obj({}) }, { complete: true }).filter((x) => /is a stored key no output marks/.test(x)).length, STORED_KEYS.size);
+  const stale = (outs) => run(outs, { complete: true }).filter((x) => x.startsWith("OUTPUT_STORED_STALE") && /stored key/.test(x));
+  assert.equal(stale({ b: obj({}) }).length, STORED_KEYS.size);
+  for (const [name, { key, at }] of STORED_KEYS) {
+    assert.ok(at.length > 0 && at.every((a) => a.endsWith(key)), name);
+  }
+});
+
+test("a stored key's marker holds only at its own key and places (#740 review S1)", () => {
+  const marked = (name, schema) => ({ ...schema, allOf: [{ "x-stored": name }] });
+  // NodeMore misused: on another output's `more`, hiding a count beside workspace.gc's boolean
+  const misuse = run({ "workspace.gc": obj({ more: { type: "boolean" } }), "rpc:x": obj({ more: marked("NodeMore", { type: "integer" }) }) });
+  assert.ok(misuse.some((x) => x.startsWith("OUTPUT_STORED_REF: rpc:x: more: the stored key NodeMore is `more` at stream:agent.watch nodeInfo.payload.more only")), misuse.join("\n"));
+  // at its own place, but under another key
+  const W = "stream:agent.watch";
+  const elsewhere = run({ [W]: obj({ nodeInfo: obj({ payload: obj({ count: marked("NodeMore", { type: "integer" }) }) }) }) });
+  assert.match(elsewhere[0], /^OUTPUT_STORED_REF: stream:agent\.watch: nodeInfo\.payload\.count: the stored key NodeMore/);
+});
+
+test("a stored definition's marker hides no inline schema (#740 review S1)", () => {
+  const models = { Op: obj({ op: S0 }) };
+  // the inline Op probe: members beside the marker would escape every rule
+  const inline = { type: "object", properties: { sessionId: S0, hidden: {} }, allOf: [{ "x-stored": "Op" }] };
+  assert.match(run({ a: obj({ op: inline }) }, { models })[0], /^OUTPUT_STORED_REF: a: op: x-stored names Op beside a schema of its own/);
+  assert.match(run({ a: obj({ op: { "x-stored": "Op", type: "string" } }) }, { models })[0], /^OUTPUT_STORED_REF: a: op: x-stored names Op beside/);
+  assert.match(run({ a: obj({ op: { type: "string", allOf: [{ "x-stored": "Op" }] } }) }, { models })[0], /^OUTPUT_STORED_REF: a: op: x-stored names Op beside/);
+  // the generated form and the bare marker stay clean
+  assert.deepEqual(run({ a: obj({ op: { type: "object", allOf: [{ "x-stored": "Op" }] }, ops: { type: "array", items: { "x-stored": "Op" } } }) }, { models }), []);
+});
+
+test("a whole answer that says nothing of its type is a finding (#740 review B2)", () => {
+  const f = conventions({ a: {}, b: { type: "object" } });
+  assert.deepEqual(f, [
+    "OUTPUT_UNTYPED: a: (root): an answer that says nothing of its type ({}, `Unknown`); type it",
+    "OUTPUT_OPEN_OBJECT: b: (root): an answer that names none of its keys; type it",
+  ]);
+  assert.match(conventions({ c: { not: { type: "null" } } })[0], /^OUTPUT_UNTYPED: c: \(root\): /);
+  assert.match(conventions({ d: { anyOf: [obj({ n: S0 }), {}] } }).find((x) => x.includes("(root)")), /^OUTPUT_UNTYPED: d: \(root\): /);
+  // a root list's elements too
+  assert.match(conventions({ e: { type: "array", items: {} } })[0], /^OUTPUT_UNTYPED: e: \(root\)\[\]: /);
+  assert.match(conventions({ e: { type: "array", items: { type: "object" } } })[0], /^OUTPUT_OPEN_OBJECT: e: \(root\)\[\]: /);
+  // pinned in the allow-list by "<id> (root)", key "(root)"
+  const exceptions = [{ rule: "OUTPUT_UNTYPED", key: "(root)", at: ["a (root)"] }];
+  assert.deepEqual(conventions({ a: {} }, { exceptions }), []);
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify(exceptions)), ["OUTPUT_UNTYPED (root) at a (root)"]);
+  // a coordinator's approval lets the list grow once (#740 review B2), with a reason
+  assert.ok(APPROVALS.has("#740"));
+  const approved = [{ ...exceptions[0], approved: "#740", reason: "no generated type: plan Task 3" }];
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify(approved)), []);
+  assert.match(exceptionsAdded("[]", JSON.stringify([{ ...approved[0], approved: "#1" }]))[0], /approved: #1 is no approval/);
+  assert.match(exceptionsAdded("[]", JSON.stringify([{ ...approved[0], reason: "" }]))[0], /gives no reason/);
+  // open objects off: a root `{type: object}` is not judged, an untyped root still is
+  assert.deepEqual(conventions({ b: { type: "object" } }, { openObjects: false }), []);
+  assert.equal(conventions({ a: {} }, { openObjects: false }).length, 1);
 });
 
 test("the committed fin outputs keep the conventions", () => {
