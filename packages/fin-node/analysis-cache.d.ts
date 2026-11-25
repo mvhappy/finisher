@@ -40,8 +40,11 @@ export interface TranscriptPage {
   readonly language: string;
   readonly models: TranscriptModels;
   readonly wordCount: number;
+  /** The items (words, segments, silences in reading order) read before this page. */
   readonly cursor: number;
-  /** The next page's cursor; `null` after the last word. */
+  /** Where this page's words, segments and silences start in the transcript's arrays. */
+  readonly from: { readonly words: number; readonly segments: number; readonly silences: number };
+  /** The next page's cursor; `null` after the last item. */
   readonly next: number | null;
   readonly words: TranscriptWord[];
   readonly segments: TranscriptSegment[];
@@ -143,8 +146,8 @@ export declare class AnalysisCache {
   pinsOf(ref: string): Promise<string[]>;
   status(): Promise<AnalysisCacheStatus>;
   /**
-   * The page of transcript `ref` from word `cursor` whose JSON is at most `maxBytes` (64 KiB to
-   * 768,000; at least one word), after `expect` (the first page's `contentBlake3`) is checked
+   * The page of transcript `ref` from item `cursor` whose JSON is at most `maxBytes` (64 KiB to
+   * 768,000, checked first; at least one item), after `expect` (the first page's `contentBlake3`) is checked
    * (`ARTIFACT_STALE {reason: content}`). The read neither touches nor reaches: find the entry
    * first (`get`, `find`). The bytes are checked against their hash and the transcript is
    * validated (`ANALYSIS_FAILED {stage: read, rule, at?}`: adopted artifacts are not validated
@@ -153,8 +156,11 @@ export declare class AnalysisCache {
   transcriptPage(ref: string, cursor: number, maxBytes: number, expect?: string): Promise<TranscriptPage>;
   /** fin-core's `marks` of transcript `ref` (`maxMarks` 1 to 2000), with its `artifact` and `contentBlake3`. */
   transcriptMarks(ref: string, set: string, fromMs: number, toMs: number, maxMarks: number): Promise<Marks & { artifact: string; contentBlake3: string }>;
-  /** The entries made from any of `fingerprints` or serving `projectId`, untouched: by fingerprint, kind, newest first. */
-  listing(fingerprints: ReadonlyArray<string>, projectId?: string): Promise<AnalysisEntry[]>;
+  /**
+   * The newest entry of each kind made from any of `fingerprints` and every entry serving
+   * `projectId` (`served`), untouched: by fingerprint, kind, newest first.
+   */
+  listing(fingerprints: ReadonlyArray<string>, projectId?: string): Promise<Array<AnalysisEntry & { served: boolean }>>;
   /** Evicts unpinned entries, least recently used first, down to `targetBytes` (at most the cap). */
   gc(targetBytes?: number): Promise<AnalysisGcResult>;
   /** Sets the cap (absent: 2 GiB) and evicts down to it. */

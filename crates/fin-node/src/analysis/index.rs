@@ -312,14 +312,15 @@ impl Index {
         rows.collect::<rusqlite::Result<_>>().map_err(db)
     }
 
-    /// The entries made from any of `fingerprints`, and those serving `project` (unordered;
-    /// one may appear twice).
+    /// The entries made from any of `fingerprints`, and those serving `project` (each
+    /// unordered).
     pub fn listing(
         &self,
         fingerprints: &[String],
         project: Option<&str>,
-    ) -> Result<Vec<Entry>, CoreError> {
+    ) -> Result<(Vec<Entry>, Vec<Entry>), CoreError> {
         let mut out = Vec::new();
+        let mut served = Vec::new();
         let mut by_fp = self
             .conn
             .prepare(&format!(
@@ -339,9 +340,9 @@ impl Index {
                 ))
                 .map_err(db)?;
             let rows = st.query_map([p], entry).map_err(db)?;
-            out.extend(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?);
+            served.extend(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?);
         }
-        Ok(out)
+        Ok((out, served))
     }
 
     /// Unpinned entries, least recently used first (ties by ref).

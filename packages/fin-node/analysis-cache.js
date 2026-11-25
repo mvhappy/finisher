@@ -2,6 +2,9 @@
 // cache's own thread; JSON answers are parsed here.
 import { call, native, toFinError } from "./native.js";
 
+/** A native call as a promise: an argument it refuses synchronously rejects too (mapped by `call`). */
+const start = async (f) => f();
+
 const json = async (p) => {
   const text = await call(p);
   return text == null ? null : JSON.parse(text);
@@ -89,11 +92,11 @@ export class AnalysisCache {
   }
 
   transcriptPage(ref, cursor, maxBytes, expect) {
-    return json(this.#native.transcriptPage(ref, cursor, maxBytes, expect ?? null));
+    return json(start(() => this.#native.transcriptPage(ref, cursor, maxBytes, expect ?? null)));
   }
 
   transcriptMarks(ref, set, fromMs, toMs, maxMarks) {
-    return json(this.#native.transcriptMarks(ref, set, fromMs, toMs, maxMarks));
+    return json(start(() => this.#native.transcriptMarks(ref, set, fromMs, toMs, maxMarks)));
   }
 
   listing(fingerprints, projectId) {
@@ -101,10 +104,10 @@ export class AnalysisCache {
   }
 
   gc(targetBytes) {
-    return json(this.#native.gc(targetBytes ?? null));
+    return json(start(() => this.#native.gc(targetBytes ?? null)));
   }
 
   setCap(capBytes) {
-    return json(this.#native.setCap(capBytes ?? null));
+    return json(start(() => this.#native.setCap(capBytes ?? null)));
   }
 }

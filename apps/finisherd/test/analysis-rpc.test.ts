@@ -3,7 +3,7 @@
 // (fin-core's `marks`); `analysis.status`'s ready half; their scopes and reach. The cache is
 // fin-node's, seeded through the checked commit (`analysesOver(cache).commit`) or, for an
 // artifact a commit would refuse, through the adoption at open.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AnalysisMarksPayload, AnalysisGetPayload, type FinError, type Principal, ruleOf, type Scope } from "@finisher/contracts";
@@ -81,7 +81,7 @@ function transcript(n: number, text = (i: number) => `word${i}`): Transcript {
   return { language: "en", models: { asr: "parakeet", aligner: "wav2vec2", corrector: "boundary-start" }, words, segments, silences };
 }
 
-const durationOf = (t: Transcript) => t.words.length * 100 + 1000;
+const durationOf = (t: Transcript) => [...t.words, ...t.silences].reduce((m, x) => Math.max(m, x.endMs), t.words.length * 100) + 1000;
 
 let jobs = 0;
 /** Commits `t` for `fingerprint` through the checked commit; its ref. */
@@ -150,11 +150,37 @@ interface Page {
   models: Transcript["models"];
   wordCount: number;
   cursor: number;
+  from: { words: number; segments: number; silences: number };
   next: number | null;
   words: Word[];
   segments: Transcript["segments"];
   silences: Transcript["silences"];
 }
+
+/** Every page of `ref` at `maxBytes`, each checked against the bound and pinned to the first page's hash. */
+async function readAll(h: ReturnType<typeof rpc>, ref: string, maxBytes: number): Promise<Page[]> {
+  const pages: Page[] = [];
+  let cursor: number | null = 0;
+  let pinned: string | undefined;
+  while (cursor !== null) {
+    const p: Page = valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref, cursor, maxBytes, ...(pinned === undefined ? {} : { expect: pinned }) }));
+    expect(Buffer.byteLength(JSON.stringify(p))).toBeLessThanOrEqual(maxBytes);
+    expect(p.cursor).toBe(cursor);
+    expect(p.words.length + p.segments.length + p.silences.length).toBeGreaterThanOrEqual(1);
+    pinned ??= p.contentBlake3;
+    expect(p.contentBlake3).toBe(pinned);
+    pages.push(p);
+    cursor = p.next;
+    expect(pages.length).toBeLessThan(10_000);
+  }
+  return pages;
+}
+
+const joined = (pages: Page[]) => ({
+  words: pages.flatMap((p) => p.words),
+  segments: pages.flatMap((p) => p.segments),
+  silences: pages.flatMap((p) => p.silences),
+});
 
 describe("analysis.get", () => {
   test("get_by_asset_and_kind", async () => {
@@ -197,27 +223,16 @@ describe("analysis.get", () => {
     const t = transcript(3000, (i) => `${"x".repeat(40)}${i}`);
     const ref = await commit(analyses, "fp1", t, 1, [A]);
     const h = rpc(analyses);
-    const maxBytes = 64 * 1024;
-    const pages: Page[] = [];
-    let cursor: number | null = 0;
-    let expect_: string | undefined;
-    while (cursor !== null) {
-      const p: Page = valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref, cursor, maxBytes, ...(expect_ === undefined ? {} : { expect: expect_ }) }));
-      expect(Buffer.byteLength(JSON.stringify(p))).toBeLessThanOrEqual(maxBytes);
-      expect(p.cursor).toBe(cursor);
-      expect(p.words.length).toBeGreaterThanOrEqual(1);
-      expect_ ??= p.contentBlake3;
-      expect(p.contentBlake3).toBe(expect_);
-      pages.push(p);
-      cursor = p.next;
-    }
+    const pages = await readAll(h, ref, 64 * 1024);
+    const expect_ = pages[0]!.contentBlake3;
     expect(pages.length).toBeGreaterThan(3);
-    // Reassembled, the pages are the artifact.
-    expect(pages.flatMap((p) => p.words)).toEqual(t.words);
-    expect(pages.flatMap((p) => p.segments)).toEqual(t.segments);
-    expect(pages.flatMap((p) => p.silences)).toEqual(t.silences);
-    // A page holds the segments starting at its words.
-    for (const p of pages) for (const s of p.segments) expect(s.words[0] >= p.cursor && s.words[0] < p.cursor + p.words.length).toBe(true);
+    // Reassembled, the pages are the artifact; each says where its items start.
+    expect(joined(pages)).toEqual({ words: t.words, segments: t.segments, silences: t.silences });
+    let at = { words: 0, segments: 0, silences: 0 };
+    for (const p of pages) {
+      expect(p.from).toEqual(at);
+      at = { words: at.words + p.words.length, segments: at.segments + p.segments.length, silences: at.silences + p.silences.length };
+    }
     // The whole artifact by default (it fits 768,000 bytes); a hash other than the first page's is stale.
     const whole = transcript(30);
     const small = await commit(analyses, "fp9", whole, 1, [A]);
@@ -226,12 +241,79 @@ describe("analysis.get", () => {
       code: "ARTIFACT_STALE",
       details: { artifact: ref, reason: "content", expected: "0".repeat(64), actual: expect_ },
     });
-    expect(errorOf(await h.call(1, "analysis.get", { projectId: A, ref, cursor: 3000 }))).toMatchObject({ code: "INVALID_REQUEST", details: { field: "cursor" } });
+    expect(errorOf(await h.call(1, "analysis.get", { projectId: A, ref, cursor: 1_000_000 }))).toMatchObject({ code: "INVALID_REQUEST", details: { field: "cursor" } });
     // The contract bounds the page size.
     const decode = Schema.decodeUnknownSync(AnalysisGetPayload);
     expect(() => decode({ projectId: A, ref, maxBytes: 1000 })).toThrow();
     expect(() => decode({ projectId: A, ref, maxBytes: 768_001 })).toThrow();
     expect(decode({ projectId: A, ref, maxBytes: 65_536, cursor: 2 })).toMatchObject({ maxBytes: 65_536 });
+  });
+
+  test("pages stay within maxBytes however many silences a gap holds (review 1)", async () => {
+    const analyses = await open();
+    const h = rpc(analyses);
+    const silences = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ startMs: from + 2 * i, endMs: from + 2 * i + 1 }));
+    // No words at all: the silences alone, over several pages.
+    const none: Transcript = { ...transcript(0), silences: silences(30_000, 0) };
+    const empty = await commit(analyses, "fpz", { ...none }, 1, [A]);
+    const a = await readAll(h, empty, 64 * 1024);
+    expect(a.length).toBeGreaterThan(1);
+    expect(joined(a)).toEqual({ words: [], segments: [], silences: none.silences });
+    // Two words with 30,000 silences between them.
+    const gap: Transcript = {
+      ...transcript(0),
+      words: [
+        { text: "before", startMs: 0, endMs: 10, conf: 0.9, timing: "aligned", filler: false },
+        { text: "after", startMs: 70_000, endMs: 70_010, conf: 0.9, timing: "aligned", filler: false },
+      ],
+      segments: [{ startMs: 0, endMs: 70_010, words: [0, 2] }],
+      silences: silences(30_000, 20),
+    };
+    const ref = await commit(analyses, "fpg", gap, 1, [A]);
+    const b = await readAll(h, ref, 64 * 1024);
+    expect(b.length).toBeGreaterThan(1);
+    expect(joined(b)).toEqual({ words: gap.words, segments: gap.segments, silences: gap.silences });
+  });
+
+  test("a cached file whose bytes changed is refused, even after another was read (review 2)", async () => {
+    const analyses = await open();
+    const h = rpc(analyses);
+    const one = await commit(analyses, "fp1", transcript(4), 1, [A]);
+    const two = await commit(analyses, "fp2", transcript(5), 1, [A]);
+    const file = analyses.cache!.fileOf(two)!;
+    writeFileSync(file, readFileSync(file, "utf8").replace("word1", "wordX"));
+    expect(errorOf(await h.call(1, "analysis.get", { projectId: A, ref: one }))).toBeUndefined();
+    expect(errorOf(await h.call(1, "analysis.get", { projectId: A, ref: two }))).toMatchObject({
+      code: "ANALYSIS_FAILED",
+      details: { stage: "read", rule: "contentBlake3", artifact: two },
+    });
+    // maxBytes is checked before the file is read (review 8).
+    expect(errorOf(await h.call(1, "analysis.get", { projectId: A, ref: two, maxBytes: 10 }))).toMatchObject({ code: "INVALID_REQUEST", details: { field: "maxBytes" } });
+  });
+
+  test("a ref committed again with other content is read again (review 7)", async () => {
+    const analyses = await open();
+    const h = rpc(analyses);
+    const ref = await commit(analyses, "fp1", transcript(4), 1, [A]);
+    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref })).words).toHaveLength(4);
+    expect((await Effect.runPromise(analyses.gc(0))).evicted).toBe(1);
+    expect(await commit(analyses, "fp1", transcript(6), 1, [A])).toBe(ref);
+    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, ref })).words).toHaveLength(6);
+  });
+
+  test("the binding's argument errors are INVALID_REQUEST, never INTERNAL (review 5)", async () => {
+    const analyses = await open();
+    const ref = await commit(analyses, "fp1", transcript(4), 1, [A]);
+    const cache = analyses.cache!;
+    for (const cursor of [-1, 1.5, Number.NaN]) {
+      await expect(cache.transcriptPage(ref, cursor, 65_536), String(cursor)).rejects.toMatchObject({ code: "INVALID_REQUEST", details: { field: "cursor" } });
+    }
+    for (const max of [0, 2001, 1.5, -1]) {
+      await expect(cache.transcriptMarks(ref, "words", 0, 1, max), String(max)).rejects.toMatchObject({ code: "INVALID_REQUEST", details: { field: "maxMarks" } });
+    }
+    await expect(cache.transcriptMarks(ref, "words", -1, 1, 1)).rejects.toMatchObject({ code: "INVALID_REQUEST", details: { field: "fromMs" } });
+    await expect(cache.gc(-1)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    await expect(cache.setCap(Number.NaN)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
   });
 
   test("transcript_validate_refuses_control_and_bidi", async () => {
@@ -274,6 +356,21 @@ describe("analysis.marks", () => {
     expect(codeOf(await marks({ set: "nope" }))).toBe("INVALID_REQUEST");
     // Only where the artifact serves the project.
     expect(codeOf(await h.call(1, "analysis.marks", { projectId: B, ref, set: "words", fromMs: 0, toMs: 1, maxMarks: 1 }))).toBe("ARTIFACT_NOT_FOUND");
+    // A window's edges (review 9): a zero-length word on `fromMs` is in; a word ending 1 ms after it is too.
+    const edge: Transcript = {
+      ...transcript(0),
+      words: [
+        { text: "a", startMs: 0, endMs: 1000, conf: 0.9, timing: "aligned", filler: false },
+        { text: "b", startMs: 1000, endMs: 1000, conf: 0.9, timing: "aligned", filler: false },
+        { text: "c", startMs: 1000, endMs: 1500, conf: 0.9, timing: "aligned", filler: false },
+      ],
+      segments: [{ startMs: 0, endMs: 1500, words: [0, 3] }],
+    };
+    const e = await commit(analyses, "fpe", edge, 1, [A]);
+    const at = async (fromMs: number) => valueOf<{ marks: Array<{ index: number }> }>(await h.call(1, "analysis.marks", { projectId: A, ref: e, set: "words", fromMs, toMs: 2000, maxMarks: 10 })).marks.map((m) => m.index);
+    expect(await at(1000)).toEqual([1, 2]);
+    expect(await at(1499)).toEqual([2]);
+    expect(await at(1500)).toEqual([]);
     const decode = Schema.decodeUnknownSync(AnalysisMarksPayload);
     expect(() => decode({ projectId: A, ref, set: "words", fromMs: 0, toMs: 1, maxMarks: 2001 })).toThrow();
     expect(() => decode({ projectId: A, ref, set: "words", fromMs: 0, toMs: 1, maxMarks: 0 })).toThrow();
@@ -292,8 +389,21 @@ describe("analysis.status", () => {
     // Status reads: it neither serves the project nor touches the entry.
     expect(await Effect.runPromise(analyses.get(ref, A))).toBeUndefined();
     expect(valueOf<{ ready: unknown[] }>(await h.call(1, "analysis.status", { projectId: B })).ready).toHaveLength(1);
+    // Only the newest artifact of a fingerprint's kind, plus what serves the project (review 4);
+    // an artifact of another fingerprint served to B never shows in A's (review 3).
+    await new Promise((r) => setTimeout(r, 5));
+    const newer = await commit(analyses, "fp1", transcript(6), 2);
+    const elsewhere = await commit(analyses, "fpb", transcript(2), 1, [B]);
+    const listed = valueOf<{ ready: Array<{ artifact: string; served: boolean }> }>(await h.call(1, "analysis.status", { projectId: A })).ready;
+    expect(listed.map((r) => r.artifact)).toEqual([newer]);
+    expect(listed[0]!.served).toBe(false);
+    const ofB = valueOf<{ ready: Array<{ artifact: string; served: boolean }> }>(await h.call(1, "analysis.status", { projectId: B })).ready;
+    expect(ofB.map((r) => [r.artifact, r.served]).sort()).toEqual([[newer, false], [elsewhere, true]].sort());
+    // Every listed entry is gettable: a served one by ref, the others by their asset.
+    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: B, ref: elsewhere })).artifact).toBe(elsewhere);
+    expect(valueOf<Page>(await h.call(1, "analysis.get", { projectId: A, asset: "a1", kind: "transcript" })).artifact).toBe(newer);
     // Without a project: the cache's totals.
-    expect(valueOf<{ cache: { entries: number } }>(await h.call(1, "analysis.status", {})).cache.entries).toBe(1);
+    expect(valueOf<{ cache: { entries: number } }>(await h.call(1, "analysis.status", {})).cache.entries).toBe(3);
   });
 });
 

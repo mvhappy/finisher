@@ -64,8 +64,8 @@ export interface AnalysesService {
   readonly page: (ref: string, cursor: number, maxBytes: number, expect?: string) => Effect.Effect<TranscriptPage, FinError>;
   /** fin-core's marks of transcript `ref` (fin-node's `transcriptMarks`). */
   readonly marks: (ref: string, set: string, fromMs: number, toMs: number, maxMarks: number) => Effect.Effect<Marks & { artifact: string; contentBlake3: string }, FinError>;
-  /** The entries of `fingerprints` or serving `projectId`, untouched. */
-  readonly listing: (fingerprints: ReadonlyArray<string>, projectId?: string) => Effect.Effect<ReadonlyArray<AnalysisEntry>, FinError>;
+  /** The newest entry of each kind of `fingerprints`, and the entries serving `projectId` (`served`), untouched. */
+  readonly listing: (fingerprints: ReadonlyArray<string>, projectId?: string) => Effect.Effect<ReadonlyArray<AnalysisEntry & { served: boolean }>, FinError>;
   /** Evicts down to the cap, or to `toGiB` when lower. */
   readonly gc: (toGiB?: number) => Effect.Effect<AnalysisGcResult, FinError>;
   /** The timer's work: the cap from `settings.json` (kept when the file is unusable), then eviction. */

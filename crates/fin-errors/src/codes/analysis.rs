@@ -34,9 +34,10 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<AnalysisFailed>(F, Conflict),
 ];
 
-/// `ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches (an
-/// artifact serves a project once a commit or `serve` names it; an asset of the project
-/// reaches the newest artifact of its fingerprint). One out of reach answers the same.
+/// `ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By
+/// ref, an artifact reaches a project once a commit or `serve` names it (`analysis.status`
+/// marks those `served`); by an asset of the project, the newest artifact of the kind made
+/// from its fingerprint does, and then serves it. One out of reach answers the same.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ArtifactNotFound {

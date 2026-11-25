@@ -17,10 +17,12 @@ const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
  * `analysis.get {projectId, ref}` or `{projectId, asset, kind, branch?}` (`project.read`): a
  * cached artifact, raw, for builders (display scrubbing is `fin transcript`'s). By ref, only an
  * artifact that serves the project; by asset, the newest artifact of `kind` made from the
- * asset's fingerprint (on `branch`, default `main`), which then serves the project. Pages are cut
- * at word boundaries, at least one word each, their JSON at most `maxBytes` (default and most
- * 768,000, least 64 KiB): from `cursor` (a word index, default 0) to the reply's `next` (`null`
- * after the last). Each page carries `contentBlake3`; a later page's request sends the first's as
+ * asset's fingerprint (on `branch`, default `main`), which then serves the project. A page holds
+ * the transcript's items in reading order (each word, the segments starting at it, the silences
+ * up to the next word), at least one, its JSON at most `maxBytes` (default and most 768,000,
+ * least 64 KiB): from `cursor` (items already read, default 0) to the reply's `next` (`null`
+ * after the last); `from` says where its words, segments and silences start, and the pages
+ * joined are the artifact. Each page carries `contentBlake3`; a later page's request sends the first's as
  * `expect`, and a changed artifact is `ARTIFACT_STALE {reason: content}`. In 8C only transcripts
  * are read (another kind is `INVALID_REQUEST {field: kind}`).
  */
@@ -50,6 +52,7 @@ export interface AnalysisPage {
   readonly models: TranscriptModels;
   readonly wordCount: number;
   readonly cursor: number;
+  readonly from: { readonly words: number; readonly segments: number; readonly silences: number };
   readonly next: number | null;
   readonly words: ReadonlyArray<TranscriptWord>;
   readonly segments: ReadonlyArray<TranscriptSegment>;
@@ -76,9 +79,10 @@ export type AnalysisMarksReply = Marks & { readonly artifact: string; readonly c
 export const AnalysisMarksSuccess = Schema.Unknown;
 
 /**
- * `analysis.status {projectId?, branch?}`: with a project (`project.read`), the artifacts it
- * reaches (`ready`: made from its assets' fingerprints on `branch`, default `main`, or serving
- * it; each with the assets it is of), and the analyses in progress (`making`; empty until
+ * `analysis.status {projectId?, branch?}`: with a project (`project.read`), what it can get
+ * (`ready`: the newest artifact of each kind made from its assets' fingerprints on `branch`,
+ * default `main`, gettable by asset and kind, and every artifact serving it, `served`, gettable
+ * by ref; each with the assets it is of), and the analyses in progress (`making`; empty until
  * 8C Task 17's run half). Without one (`library.read`, every project in reach): the cache's
  * totals. It reads: nothing is touched or served.
  */
@@ -92,6 +96,8 @@ export interface AnalysisReady {
   readonly kind: string;
   readonly fingerprint: string;
   readonly assets: ReadonlyArray<string>;
+  /** It serves the project: `analysis.get {ref}` answers it (else ask by asset and kind). */
+  readonly served: boolean;
   readonly bytes: number;
   readonly createdAt: number;
   readonly lastUseAt: number;

@@ -90,7 +90,7 @@
     },
     "ArtifactNotFound": {
       "additionalProperties": false,
-      "description": "`ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches (an\nartifact serves a project once a commit or `serve` names it; an asset of the project\nreaches the newest artifact of its fingerprint). One out of reach answers the same.",
+      "description": "`ARTIFACT_NOT_FOUND` (pl §13): no cached artifact answers, or none the caller reaches. By\nref, an artifact reaches a project once a commit or `serve` names it (`analysis.status`\nmarks those `served`); by an asset of the project, the newest artifact of the kind made\nfrom its fingerprint does, and then serves it. One out of reach answers the same.",
       "properties": {
         "artifact": {
           "description": "The ref asked for (`ar:<kind>:<hex16>`).",

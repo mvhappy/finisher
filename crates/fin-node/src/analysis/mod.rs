@@ -192,11 +192,13 @@ impl AnalysisCache {
     pub fn close<'e>(&self, env: &'e Env) -> Result<Object<'e>> {
         let (deferred, promise) = env.create_deferred::<(), _>()?;
         let cache = self.cache.clone();
+        let memo = self.memo.clone();
         self.worker.submit(Box::new(move || {
             let done = guarded(
                 || {
                     let dropped = cache.lock().unwrap_or_else(|p| p.into_inner()).take();
                     drop(dropped);
+                    *memo.lock().unwrap_or_else(|p| p.into_inner()) = read::Memo::default();
                     Ok(())
                 },
                 || {},
@@ -336,6 +338,7 @@ impl AnalysisCache {
     ) -> Result<Object<'e>> {
         let cursor = count_arg("cursor", cursor)?;
         let max_bytes = count_arg("maxBytes", max_bytes)?;
+        read::check_max_bytes(max_bytes).map_err(reject)?;
         let memo = self.memo.clone();
         self.run(env, move |c| {
             read::check_expect(&c.entry_of(&artifact)?, expect.as_deref())?;

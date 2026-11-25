@@ -6,7 +6,8 @@
 //   class narrows the find while the host loads no ONNX Runtime (17-run prefers a matching one).
 //   Pages and `expect` are fin-node's (`transcriptPage`).
 // - `analysis.marks`: fin-core's marks of a transcript that serves the project.
-// - `analysis.status`: the ready half (the artifacts the project reaches, untouched); `making`
+// - `analysis.status`: the ready half (what the project can get: the newest artifact of each kind
+//   of its assets' fingerprints, by asset, and what serves it, by ref; untouched); `making`
 //   comes with 17-run. Without a project, the cache's totals.
 import type { AnalysisGetRequest, AnalysisMarksRequest, AnalysisReady, AnalysisStatusReply, AnalysisStatusRequest, FinError } from "@finisher/contracts";
 import { ANALYSIS_PAGE_MAX_BYTES } from "@finisher/contracts";
@@ -67,12 +68,13 @@ export function analysisHandlers({ analyses, assets, guard }: AnalysisRpcDeps) {
       return hit.artifact;
     });
 
-  const ready = (entries: ReadonlyArray<AnalysisEntry>, byFingerprint: ReadonlyMap<string, string[]>): AnalysisReady[] =>
+  const ready = (entries: ReadonlyArray<AnalysisEntry & { served: boolean }>, byFingerprint: ReadonlyMap<string, string[]>): AnalysisReady[] =>
     entries.map((e) => ({
       artifact: e.artifact,
       kind: e.kind,
       fingerprint: e.fingerprint,
       assets: byFingerprint.get(e.fingerprint) ?? [],
+      served: e.served,
       bytes: e.bytes,
       createdAt: e.createdAt,
       lastUseAt: e.lastUseAt,

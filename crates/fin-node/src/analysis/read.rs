@@ -7,11 +7,16 @@
 //!   adopted at open is not content-validated, so the read is where a control or bidi character
 //!   is refused (`ANALYSIS_FAILED {stage: read, rule, at, artifact}`; no text of the artifact in
 //!   the error). The last one read is kept ([`Memo`]): a builder reads one artifact page by page.
-//! - [`page`]: the words from `cursor` while the reply's JSON stays within `maxBytes` (at least
-//!   one word), each page with the segments that start at its words and the silences from its
-//!   first word to the next page's (the first page also those before the first word), so the
-//!   pages concatenated are the artifact. A page is bounded in bytes, not words.
-//! - [`Cache::listing`]: the entries of some fingerprints, or serving a project, untouched.
+//! - [`page`]: the transcript's items in reading order (each word, the segments starting at it,
+//!   the silences up to the next word), from item `cursor` while the reply's JSON stays within
+//!   `maxBytes` (at least one item; a long run of silences continues onto later pages). Each
+//!   page says where its words, segments and silences start (`from`), and the pages joined are
+//!   the artifact. A page is bounded in bytes, not words.
+//! - [`Cache::listing`]: the newest entry of each kind made from some fingerprints, and the
+//!   entries serving a project (`served`), untouched: what the project can get.
+//!
+//! The memo is keyed on the ref and its content hash, so a ref committed again with other
+//! bytes is read again; it is dropped on a hash mismatch and at close.
 
 // The cache's own files under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -30,6 +35,15 @@ use super::store::{Cache, artifact_file};
 /// The least and the most a page may hold (Decision 17's `CallLimits.pageBytes`).
 pub const PAGE_MIN_BYTES: u64 = 64 * 1024;
 pub const PAGE_MAX_BYTES: u64 = 768_000;
+
+/// An entry of [`Cache::listing`]: `served` when it serves the project (gettable by ref),
+/// else reached through an asset of its fingerprint (gettable by asset and kind).
+#[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub entry: Entry,
+    pub served: bool,
+}
 
 /// The transcript read last: `(ref, contentBlake3, transcript)`.
 #[derive(Default)]
@@ -118,6 +132,9 @@ impl Cache {
             .read_to_end(&mut bytes)
             .map_err(|e| cache_io("io", format!("cannot read {id}: {e}")))?;
         if blake3::hash(&bytes).to_hex().as_str() != entry.content_blake3 {
+            if memo.0.as_ref().is_some_and(|(r, _, _)| *r == id) {
+                memo.0 = None;
+            }
             return Err(failed(&id, "contentBlake3", None));
         }
         let t = Transcript::from_json(&bytes, entry.duration_ms).map_err(|e| {
@@ -133,15 +150,16 @@ impl Cache {
         Ok((entry, t))
     }
 
-    /// The entries made from any of `fingerprints` or serving `project`, untouched: by
+    /// The newest entry of each kind made from any of `fingerprints` (what `find` answers for
+    /// an asset of that fingerprint) and every entry serving `project`, untouched: by
     /// fingerprint, then kind, newest first.
     pub fn listing(
         &self,
         fingerprints: &[String],
         project: Option<&str>,
-    ) -> Result<Vec<Entry>, CoreError> {
-        let mut out = self.index.listing(fingerprints, project)?;
-        out.sort_by(|a, b| {
+    ) -> Result<Vec<Listed>, CoreError> {
+        let (mut made, served) = self.index.listing(fingerprints, project)?;
+        let by_age = |a: &Entry, b: &Entry| {
             (
                 &a.fingerprint,
                 a.kind.as_str(),
@@ -154,9 +172,22 @@ impl Cache {
                     -b.created_at,
                     b.artifact.to_string(),
                 ))
-        });
+        };
+        made.sort_by(by_age);
+        // The newest of each (fingerprint, kind): the first of its run.
+        made.dedup_by(|a, b| a.fingerprint == b.fingerprint && a.kind == b.kind);
+        let is_served: std::collections::BTreeSet<String> =
+            served.iter().map(|e| e.artifact.to_string()).collect();
+        let mut out: Vec<Entry> = made.into_iter().chain(served).collect();
+        out.sort_by(by_age);
         out.dedup_by(|a, b| a.artifact == b.artifact);
-        Ok(out)
+        Ok(out
+            .into_iter()
+            .map(|entry| Listed {
+                served: is_served.contains(&entry.artifact.to_string()),
+                entry,
+            })
+            .collect())
     }
 }
 
@@ -164,44 +195,84 @@ fn len_of(v: &impl Serialize) -> u64 {
     serde_json::to_vec(v).map_or(0, |b| b.len() as u64)
 }
 
-/// The unit of each silence: the last word starting at or before it (0 before the first word).
-fn silence_units(t: &Transcript) -> Vec<usize> {
-    let mut w = 0usize;
-    t.silences
-        .iter()
-        .map(|s| {
-            while w + 1 < t.words.len() && t.words[w + 1].start_ms <= s.start_ms {
-                w += 1;
-            }
-            w
-        })
-        .collect()
+/// `INVALID_REQUEST {field: maxBytes}` outside 64 KiB to 768,000: checked before the file is read.
+pub fn check_max_bytes(max_bytes: u64) -> Result<(), CoreError> {
+    if (PAGE_MIN_BYTES..=PAGE_MAX_BYTES).contains(&max_bytes) {
+        Ok(())
+    } else {
+        Err(invalid(
+            "maxBytes",
+            "range",
+            format!("maxBytes is {PAGE_MIN_BYTES} to {PAGE_MAX_BYTES}"),
+        ))
+    }
 }
 
-/// The page of `t` from word `cursor` within `max_bytes` (module docs): the reply's JSON.
+/// One item of a transcript in reading order.
+#[derive(Clone, Copy)]
+enum Item {
+    Word(usize),
+    Segment(usize),
+    Silence(usize),
+}
+
+/// The transcript's items in reading order: each word, then the segments starting at it, then
+/// the silences up to the next word's start (before the first word: with the first word; with
+/// no words: the silences alone).
+fn items(t: &Transcript) -> Vec<Item> {
+    let n = t.words.len();
+    let mut out = Vec::with_capacity(n + t.segments.len() + t.silences.len());
+    let (mut s, mut z, mut w) = (0usize, 0usize, 0usize);
+    for u in 0..n.max(1) {
+        if u < n {
+            out.push(Item::Word(u));
+        }
+        while s < t.segments.len() && (t.segments[s].words[0] as usize) <= u {
+            out.push(Item::Segment(s));
+            s += 1;
+        }
+        while z < t.silences.len() {
+            while w + 1 < n && t.words[w + 1].start_ms <= t.silences[z].start_ms {
+                w += 1;
+            }
+            if u + 1 < n && w > u {
+                break;
+            }
+            out.push(Item::Silence(z));
+            z += 1;
+        }
+    }
+    out.extend((s..t.segments.len()).map(Item::Segment));
+    out
+}
+
+/// The page of `t` from item `cursor` within `max_bytes` (module docs): the reply's JSON.
 pub fn page(
     entry: &Entry,
     t: &Transcript,
     cursor: u64,
     max_bytes: u64,
 ) -> Result<Value, CoreError> {
-    if !(PAGE_MIN_BYTES..=PAGE_MAX_BYTES).contains(&max_bytes) {
-        return Err(invalid(
-            "maxBytes",
-            "range",
-            format!("maxBytes is {PAGE_MIN_BYTES} to {PAGE_MAX_BYTES}"),
-        ));
-    }
-    let n = t.words.len();
-    if (n == 0 && cursor != 0) || (n > 0 && cursor >= n as u64) {
+    check_max_bytes(max_bytes)?;
+    let all = items(t);
+    let total = all.len();
+    if cursor > total as u64 || (cursor == total as u64 && total > 0) {
         return Err(invalid(
             "cursor",
             "outOfRange",
-            format!("cursor {cursor} is past the transcript's {n} words"),
+            format!("cursor {cursor} is past the transcript's {total} items"),
         )
-        .with_detail("count", n));
+        .with_detail("count", total));
     }
     let first = cursor as usize;
+    let (mut w0, mut s0, mut z0) = (0usize, 0usize, 0usize);
+    for it in &all[..first] {
+        match it {
+            Item::Word(_) => w0 += 1,
+            Item::Segment(_) => s0 += 1,
+            Item::Silence(_) => z0 += 1,
+        }
+    }
     let mut reply = json!({
         "artifact": entry.artifact.to_string(),
         "kind": entry.kind.as_str(),
@@ -213,54 +284,37 @@ pub fn page(
         "recipe": entry.recipe,
         "language": t.language,
         "models": t.models,
-        "wordCount": n,
+        "wordCount": t.words.len(),
         "cursor": cursor,
         "next": u32::MAX,
+        "from": { "words": w0, "segments": s0, "silences": z0 },
         "words": [],
         "segments": [],
         "silences": [],
     });
-    let base = len_of(&reply);
-    let units = silence_units(t);
-    let seg0 = t
-        .segments
-        .partition_point(|s| (s.words[0] as usize) < first);
-    let sil0 = if first == 0 {
-        0
-    } else {
-        units.partition_point(|&u| u < first)
-    };
-    let (mut seg, mut sil, mut end, mut used) = (seg0, sil0, first, base);
-    loop {
-        // One unit: word `end`, the segments starting at it, the silences up to the next word.
-        let mut size = if end < n {
-            len_of(&t.words[end]) + 1
-        } else {
-            0
+    let mut used = len_of(&reply);
+    let (mut w1, mut s1, mut z1) = (w0, s0, z0);
+    let mut end = first;
+    for it in &all[first..] {
+        let size = 1 + match *it {
+            Item::Word(i) => len_of(&t.words[i]),
+            Item::Segment(i) => len_of(&t.segments[i]),
+            Item::Silence(i) => len_of(&t.silences[i]),
         };
-        let mut s = seg;
-        while s < t.segments.len() && (t.segments[s].words[0] as usize) <= end {
-            size += len_of(&t.segments[s]) + 1;
-            s += 1;
-        }
-        let mut z = sil;
-        while z < units.len() && (units[z] <= end || end + 1 >= n) {
-            size += len_of(&t.silences[z]) + 1;
-            z += 1;
-        }
         if end > first && used + size > max_bytes {
             break;
         }
         used += size;
-        (seg, sil, end) = (s, z, end + 1);
-        if end >= n {
-            break;
+        end += 1;
+        match it {
+            Item::Word(_) => w1 += 1,
+            Item::Segment(_) => s1 += 1,
+            Item::Silence(_) => z1 += 1,
         }
     }
-    let end = end.min(n);
-    reply["next"] = if end < n { json!(end) } else { Value::Null };
-    reply["words"] = json!(t.words[first..end]);
-    reply["segments"] = json!(t.segments[seg0..seg]);
-    reply["silences"] = json!(t.silences[sil0..sil]);
+    reply["next"] = if end < total { json!(end) } else { Value::Null };
+    reply["words"] = json!(t.words[w0..w1]);
+    reply["segments"] = json!(t.segments[s0..s1]);
+    reply["silences"] = json!(t.silences[z0..z1]);
     Ok(reply)
 }
