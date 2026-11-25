@@ -14,6 +14,7 @@
 //! previous timestamp and the previous, complete set.
 
 mod keys;
+mod names;
 mod paths;
 mod publish;
 mod rotate;
@@ -40,7 +41,8 @@ use state::State;
 /// An editor failure `{code, message, details}`: `KEY_INVALID`, `KEY_MISSING {role}`,
 /// `REGISTRY_EXISTS`, `REGISTRY_INVALID {reason}`, `PUBLISHER_NOT_DELEGATED {publisher}`,
 /// `PUBLISHER_EXISTS {publisher}`, `PLUGIN_VERSION_EXISTS {id, version}`,
-/// `PLUGIN_NOT_FOUND {id, version}`, `KEY_UNPROTECTED {path, problems}`, `IO_ERROR {op, path}`,
+/// `PLUGIN_NOT_FOUND {id, version}`, `PLUGIN_COMMAND_REPOINTED {id, version, names}` and
+/// `PLUGIN_COMMAND_RENAMED {id, version, from, changes}` (#727), `KEY_UNPROTECTED {path, problems}`, `IO_ERROR {op, path}`,
 /// and the package reader's and manifest validation's codes for a package that cannot be
 /// published.
 #[derive(Debug, Clone, PartialEq)]
@@ -127,6 +129,9 @@ pub struct RepoBuilder {
     keys: KeyRing,
     clock: Arc<dyn Clock>,
     pub expiry: Expiry,
+    /// Publish without the command-name gate (#727, `names.rs`): what any other registry
+    /// software does, so tests of the host's own check can build such a registry. Off unless set.
+    pub skip_name_gate: bool,
     st: State,
     /// Versions to use for the next signature of a role, instead of the next one (tests of
     /// rollback and fast-forward recovery build repositories that go back).
@@ -186,6 +191,7 @@ impl RepoBuilder {
             keys,
             clock: Arc::new(SystemClock),
             expiry: Expiry::default(),
+            skip_name_gate: false,
             st,
             next: BTreeMap::new(),
         })

@@ -7330,7 +7330,7 @@ export interface CommandAlias {
  */
 export interface CommandContribution {
   /**
-   * Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.
+   * Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
    */
   aliases?: CommandAlias[];
   args: SchemaSubset;

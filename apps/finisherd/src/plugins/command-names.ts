@@ -3,12 +3,17 @@
 //
 // - **Written with the `plugins` row.** An install, update or downgrade records the placed
 //   version's commands in the same `control.db` transaction as its row (`lifecycle.ts`): each
-//   command's name and aliases join one set (the set any of them is in already, sets merged when
-//   they span several; a new one otherwise), spellings are never removed, then `live` is cleared
+//   command's name and aliases join one set (the set any of them is in already; a new one
+//   otherwise), spellings are never removed, then `live` is cleared
 //   and set again from the installed manifest's current names and live aliases (`command`, the
 //   name each stood for, is kept when it stops being live: a retired spelling names its command).
 //   A deny or ask
 //   through a spelling a later version dropped (or an earlier one, after a downgrade) holds.
+// - **Sets never merge or split** (#727, owner decision (b) on #550): a version offering a
+//   spelling of one set for another command (two sets in one command, or one set in two) is
+//   refused, `PLUGIN_COMMAND_REPOINTED`, at its plan (fin-registry, over `sets`) and again here
+//   at its commit, under the lock: the host is the boundary, since a registry or a local file can
+//   skip the publish gate. Sets an older build merged stay merged.
 // - **Kept on uninstall** (owner question (e) on #550, the recommended answer): the rows stay,
 //   none of them live, so uninstalling and installing again cannot shed a deny.
 // - **Developer plugins are not recorded**: their manifest changes at will. Their sets are their
@@ -20,6 +25,7 @@
 // set, each spelling with the current name it stands for when the installed version runs it.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { CommandContribution } from "@finisher/core-types";
+import { finError } from "../errors.ts";
 import type { PluginNames, PluginSpelling } from "../agent/command-of.ts";
 import type { ControlStore } from "../control/db.ts";
 import { commandName, parseCommandName } from "./host/commands.ts";
@@ -72,7 +78,6 @@ export class PluginCommandNames {
       inSet: p("SELECT spelling, setId, live, command FROM plugin_command_names WHERE pluginId = ? AND setId = ? ORDER BY spelling"),
       all: p("SELECT spelling, setId, live, command FROM plugin_command_names WHERE pluginId = ? ORDER BY setId, spelling"),
       next: p("SELECT COALESCE(MAX(setId), 0) + 1 AS n FROM plugin_command_names WHERE pluginId = ?"),
-      merge: p("UPDATE plugin_command_names SET setId = ? WHERE pluginId = ? AND setId = ?"),
       add: p("INSERT INTO plugin_command_names (pluginId, spelling, setId, live, command) VALUES (?, ?, ?, 0, ?)"),
       clear: p("UPDATE plugin_command_names SET live = 0 WHERE pluginId = ?"),
       mark: p("UPDATE plugin_command_names SET live = ?, command = ? WHERE pluginId = ? AND spelling = ?"),
@@ -89,19 +94,42 @@ export class PluginCommandNames {
 
   /**
    * Records `pluginId`'s installed version's `commands` (module docs). Run it inside the
-   * transaction that writes the plugin's row.
+   * transaction that writes the plugin's row; it throws `PLUGIN_COMMAND_REPOINTED` (and writes
+   * nothing) when they would merge or split a set.
    */
-  record(pluginId: string, commands: ReadonlyArray<ManifestCommand>): void {
+  record(pluginId: string, commands: ReadonlyArray<ManifestCommand>, version?: string): void {
     const s = this.#need();
-    for (const c of commands) {
-      const spellings = [c.name, ...(c.aliases ?? []).map((a) => a.name)];
-      const sets = [...new Set(spellings.flatMap((n) => {
-        const r = s.setOf!.get(pluginId, n) as { setId: number } | undefined;
-        return r === undefined ? [] : [r.setId];
-      }))].sort((a, b) => a - b);
-      const target = sets[0] ?? (s.next!.get(pluginId) as { n: number }).n;
-      for (const other of sets.slice(1)) s.merge!.run(target, pluginId, other);
-      for (const n of spellings) if (s.setOf!.get(pluginId, n) === undefined) s.add!.run(pluginId, n, target, c.name);
+    const rows = this.all(pluginId);
+    const setOf = (n: string) => rows.find((r) => r.spelling === n)?.setId;
+    const named = namedSets(rows);
+    const spellingsOf = (c: ManifestCommand) => [c.name, ...(c.aliases ?? []).map((a) => a.name)];
+    // Each command's own set (its name's, else its first recorded spelling's) and the command
+    // holding each set (the one the set is named for, else the first): Rust's `repointed`.
+    const own = commands.map((c) => setOf(c.name) ?? spellingsOf(c).map(setOf).find((x) => x !== undefined));
+    const holder = new Map<number, number>();
+    own.forEach((set, i) => {
+      if (set === undefined) return;
+      const h = holder.get(set);
+      if (h === undefined || (commands[i]!.name === named.get(set) && commands[h]!.name !== named.get(set))) holder.set(set, i);
+    });
+    const moved = commands.flatMap((c, i) =>
+      spellingsOf(c).flatMap((n) => {
+        const set = setOf(n);
+        return set === undefined || (set === own[i] && holder.get(set) === i) ? [] : [{ name: n, command: c.name, was: named.get(set) ?? n }];
+      }),
+    );
+    if (moved.length > 0) {
+      const m = moved[0]!;
+      throw finError(
+        "PLUGIN_COMMAND_REPOINTED",
+        `${pluginId} offers ${m.name} for ${m.command}, but it names ${m.was}: a command's names never move to another command`,
+        { id: pluginId, ...(version === undefined ? {} : { version }), names: moved },
+        "give the new command a name no version of the plugin has used",
+      );
+    }
+    for (const [i, c] of commands.entries()) {
+      const target = own[i] ?? (s.next!.get(pluginId) as { n: number }).n;
+      for (const n of spellingsOf(c)) if (setOf(n) === undefined) s.add!.run(pluginId, n, target, c.name);
     }
     s.clear!.run(pluginId);
     for (const c of commands) {
@@ -146,6 +174,16 @@ export class PluginCommandNames {
     return (s.inSet!.all(pluginId, r.setId) as unknown as Row[]).map(toSpelling);
   }
 
+  /**
+   * `pluginId`'s recorded sets (fin-registry's `NameSet`, a plan's `commandSets`): each set's
+   * spellings, sorted, and the current name it last stood for (its own name's row when the set
+   * holds one, else the first row's).
+   */
+  sets(pluginId: string): Array<{ command: string; spellings: string[] }> {
+    const rows = this.all(pluginId);
+    return [...namedSets(rows)].map(([set, command]) => ({ command, spellings: rows.filter((r) => r.setId === set).map((r) => r.spelling) }));
+  }
+
   /** Every recorded spelling of `pluginId`, by set then spelling (tests, diagnostics). */
   all(pluginId: string): Array<SetSpelling & { readonly setId: number }> {
     const s = this.#st();
@@ -160,6 +198,13 @@ export class PluginCommandNames {
       .map((r) => r.spelling)
       .sort();
   }
+}
+
+/** Each set's current name: its own name's row (`spelling` = `last`) when it holds one, else its first row's. */
+function namedSets(rows: ReadonlyArray<SetSpelling & { readonly setId: number }>): Map<number, string> {
+  const named = new Map<number, string>();
+  for (const r of rows) if (!named.has(r.setId) || r.spelling === r.last) named.set(r.setId, r.last);
+  return named;
 }
 
 function toSpelling(r: Row): SetSpelling {

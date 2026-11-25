@@ -285,6 +285,7 @@ impl RepoBuilder {
             keys: ring,
             clock,
             expiry: super::Expiry::default(),
+            skip_name_gate: false,
             st: State {
                 root: unsigned(root.clone()),
                 targets: unsigned(targets),

@@ -1,0 +1,121 @@
+//! The publish gate on command names (#727, the owner's decisions (a) and (b) on #550): a new
+//! version of a plugin is compared with every version of it this registry has published.
+//!
+//! - **History**: every published version counts, yanked ones too (a yanked version may still be
+//!   installed, and a host's record holds its names): their name sets
+//!   ([`fin_plugin_api::command_history::sets_of`], oldest first) and the version before the new
+//!   one, the highest published version lower than it, yanked or not.
+//! - **First publish**: with no earlier version there is nothing to compare; the manifest's own
+//!   validation is the whole check. A version lower than every published one (a backport) has
+//!   no version before it: only re-pointing is checked, against every set.
+//! - **Refusals**: `PLUGIN_COMMAND_REPOINTED` (a spelling of one set offered for another
+//!   command), then `PLUGIN_COMMAND_RENAMED` (the window against the version before, `noAlias`
+//!   included). The host checks the same at install and update (`plan`, the host's record):
+//!   a registry or a local file can skip this gate, the host cannot be skipped.
+//!
+//! The earlier manifests are read from the registry's own signed package files.
+
+use std::io::Read;
+
+use fin_plugin_api::command_history::{
+    NameRefusal, commands_of_manifest, prev_sets, renamed_refusal, repointed, repointed_refusal,
+    sets_of, window,
+};
+use fin_plugin_api::{CommandContribution, MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest};
+use semver::Version;
+use serde_json::json;
+
+use super::{EditorError, RepoBuilder};
+use crate::tuf::custom;
+
+/// One published version's commands.
+struct Published {
+    version: Version,
+    commands: Vec<CommandContribution>,
+}
+
+fn refused(r: NameRefusal) -> EditorError {
+    let mut e = EditorError::new(r.code, r.message, r.details);
+    e.fix = Some(r.fix.into());
+    e
+}
+
+/// The manifest's version and commands of the zip `bytes`.
+fn commands_in(bytes: &[u8]) -> Option<(Version, Vec<CommandContribution>)> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut text = Vec::new();
+    zip.by_name(MANIFEST_FILE)
+        .ok()?
+        .take(MAX_MANIFEST_BYTES as u64 + 1)
+        .read_to_end(&mut text)
+        .ok()?;
+    commands_of_manifest(&text)
+}
+
+impl RepoBuilder {
+    /// Every version of `m`'s plugin its publisher's role lists, oldest first.
+    fn published(&self, m: &Manifest) -> Result<Vec<Published>, EditorError> {
+        let publisher = m.id.publisher();
+        // `<publisher>/<name>/<version>.finpkg` (`custom::package_target`).
+        let prefix = format!("{publisher}/{}/", m.id.name());
+        let Some(role) = self.st.roles.get(publisher) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for (name, t) in &role.signed.targets {
+            let name = name.raw();
+            let rest = name.strip_prefix(&prefix).unwrap_or_default();
+            if rest.contains('/') || !rest.ends_with(".finpkg") {
+                continue;
+            }
+            let sha = hex::encode(t.hashes.sha256.as_ref());
+            let p = self
+                .targets_dir()
+                .join(custom::consistent_target_path(name, &sha));
+            let bytes = std::fs::read(&p).map_err(|e| EditorError::io("read", &p, e))?;
+            let (version, commands) = commands_in(&bytes).ok_or_else(|| {
+                EditorError::new(
+                    "REGISTRY_INVALID",
+                    format!("the published package {name} has no readable manifest"),
+                    json!({ "reason": "package", "target": name }),
+                )
+            })?;
+            out.push(Published { version, commands });
+        }
+        out.sort_by(|a, b| a.version.cmp(&b.version));
+        Ok(out)
+    }
+
+    /// The gate: `m`, about to be published, against every published version of its plugin.
+    pub(super) fn check_command_names(&self, m: &Manifest) -> Result<(), EditorError> {
+        if self.skip_name_gate {
+            return Ok(());
+        }
+        let history = self.published(m)?;
+        if history.is_empty() {
+            return Ok(());
+        }
+        let (id, version) = (m.id.to_string(), m.version.to_string());
+        let next = &m.contributes.commands;
+        let sets = sets_of(history.iter().map(|p| p.commands.as_slice()));
+        let moved = repointed(&sets, next);
+        if !moved.is_empty() {
+            return Err(refused(repointed_refusal(&id, &version, &moved)));
+        }
+        let Some(prev) = history.iter().rev().find(|p| p.version < m.version) else {
+            return Ok(());
+        };
+        let changes = window(
+            &prev.version,
+            &prev_sets(&prev.commands),
+            &m.version,
+            next,
+            Some(&sets),
+        );
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let from = prev.version.to_string();
+        Err(refused(renamed_refusal(&id, &version, &from, &changes)))
+    }
+}

@@ -3906,7 +3906,7 @@
       "description": "A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a\n`plugin.command` job.",
       "properties": {
         "aliases": {
-          "description": "Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.",
+          "description": "Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.",
           "items": {
             "$ref": "#/$defs/CommandAlias"
           },
