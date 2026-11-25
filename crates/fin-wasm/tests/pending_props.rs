@@ -370,11 +370,14 @@ struct Fates {
 }
 
 /// The head of `s` with its project id cleared and its store-minted ids comparable across
-/// servers.
+/// servers: the device tag only as an id's suffix (a random tag can occur in other text, such
+/// as the asset's fingerprint).
 fn shape(s: &Server) -> String {
     let mut head = s.head();
     head.id = String::new();
-    serde_json::to_string(&head).unwrap().replace(&s.tag, "TAG")
+    serde_json::to_string(&head)
+        .unwrap()
+        .replace(&format!("_{}", s.tag), "_TAG")
 }
 
 /// Sends and commits until nothing is pending, a refusal rejected; the drops.
