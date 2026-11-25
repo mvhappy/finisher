@@ -14,7 +14,7 @@ Issue #690, last two items (design ruling 2026-11-25):
 - Review; merge; close #690 citing the merge commit.
 
 ## Blockers/questions
-- Merge care: fu-571-output-pass also edits command-run.ts, plugin_cmd.rs (+3 lines: 599
+- Merge care: fu-571-output-pass also edits command-run.ts, plugin_cmd.rs (+3 lines: 596
   after both), plugin_command.rs, the arch and sp7 specs; arch-321-presence edits the arch spec.
 
 ## Last verification
