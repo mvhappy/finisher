@@ -3,6 +3,14 @@
 //! prediction when it predicted the record, else they are rebased past it) and its refusal
 //! (the rest are rebased without it). The construction is described in
 //! [`crate::core::pending_rebase`].
+//!
+//! Past its own record, the head's inverse in the frame is mirrored by that record whenever the
+//! head applied there under the record's ids, whatever the record's ops (#599): a held or
+//! mispredicted head's record is the same edit redone past the records, so what the rest do
+//! inside its range, or to an edge it moved, is kept as the server's serial commit keeps it. A
+//! genuinely different record (shifts of other sizes, or the `apply_in` fallback, mirrored only
+//! by equal ops) still drops what it removes (`REMOVED`). So does an own record removing a range
+//! another author moved since the frame: a mirror recovers only what the earlier step removed.
 
 use std::collections::BTreeMap;
 
@@ -103,9 +111,11 @@ impl Pending {
             s.mirror_of = s.mirror_of.map(|j| j + 1);
         }
         rest.extend(extra);
+        let mut pair = named.is_some();
         for mut s in rest {
-            if named.is_some() && s.tx_id == stx.tx_id && s.ops == steps[0].ops {
+            if pair && s.tx_id == stx.tx_id && (mirrored || s.ops == steps[0].ops) {
                 s.mirror_of = Some(0);
+                pair = false;
             }
             steps.push(s);
         }

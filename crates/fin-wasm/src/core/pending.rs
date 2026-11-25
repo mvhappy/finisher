@@ -33,7 +33,10 @@
 //!   ([`crate::core::pending_exact`]). The queue is drawn
 //!   as one transaction rebased over the records since its frame (the concat construction of the
 //!   step 4.0 spike, #321). An own record replaces its prediction whatever it says
-//!   (`resolved {txId, rev, bindings}`), and the rest continue from it; every record recomputes
+//!   (`resolved {txId, rev, bindings}`), and the rest continue from it: past its inverse in the
+//!   frame, mirrored by it whenever it applied there under its ids (#599); a genuinely
+//!   different record (other step sizes, or the `apply_in` fallback) still drops what it
+//!   removes ([`crate::core::pending_resolve`]). Every record recomputes
 //!   the queue (`rebased {txId}`). Each tx keeps `proposedRev`, the committed rev it was proposed
 //!   at: the `seenRev` of arch D41 a stamped session sends, and judges as the store does
 //!   ([`crate::core::pending_seen`]).
