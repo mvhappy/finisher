@@ -1532,6 +1532,8 @@ No upcaster and no dual write path: there are no users. Each stage raises the pr
 
 *Built (2026-11-24, arch-d40-schema9; owner 2026-11-23):* the step to 9 is `Breaking` in the upgrade tables (`MIN_READER_SCHEMA` 9) with m0012 (12/12), and stages 2 and 3 renumber their migrations to m0013 and m0014. Folders made between stage 1 and this step (project file 2, schema 8) are not `OLD_LAYOUT`: they open writable, their assets upcast to `legacy` locations that resolve as schema 8 resolved them, and the legacy relink converts them (§5.7); the project file version does not move. Each old folder fixture still opens `OLD_LAYOUT` with its golden state, now with `legacy` locations (`expected_v9.json`).
 
+*Design (2026-11-24, #637):* the reader floor travels with the data on the wire as in storage: `minSchemaVersion` on each served record, `minModelSchemaVersion` in a served snapshot, omitted when equal to the version (a record at or below the server's version is served decoded at that version, so with that version's floor).
+
 *Amended (owner decision 2026-11-23, #298 D1 question 2):* schema 9 (arch D40, `m0012_schema9`, database 12/12) keeps migration `m0012`; stage 2 renumbers to `m0013` (13/13) and stage 3 to `m0014` (14/14). The table above gives the new numbers.
 
 #### 4.9.6 Stage plan
