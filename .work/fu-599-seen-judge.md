@@ -16,4 +16,5 @@ Blockers/questions:
 - Cost: every record re-judges each queued tx over its window (<= 1024 records, rewound).
 
 Last verification: fin-wasm lib pending 10 passed; pending, pending_rebase, pending_props 67
-passed, 1 ignored (gates Task 6); judges_as_the_store 4x1024 cases; clippy native and wasm32.
+passed, 1 ignored (gates Task 6), also at PROPTEST_CASES=256; judges_as_the_store 4x1024
+cases; clippy native (test-hooks) and wasm32 (main); gates 54 of 55 (exports-pin typecheck, #696).
