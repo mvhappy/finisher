@@ -34,3 +34,18 @@ fn ords_are_positive_and_unique() {
         last = c.ord;
     }
 }
+
+/// A module's `ORDER` is its lowest row `ord` (it only orders the generated index), so a
+/// module's place there follows its rows.
+#[test]
+fn module_order_is_its_lowest_ord() {
+    for (order, rows) in super::index_gen::COMMANDS {
+        let lowest = rows.iter().map(|c| c.ord).min();
+        assert_eq!(
+            Some(*order),
+            lowest,
+            "the module holding {:?} has ORDER {order}, its lowest ord is {lowest:?}",
+            rows.first().map(|c| c.name)
+        );
+    }
+}

@@ -50,6 +50,10 @@ pub struct Command {
     pub sample: &'static str,
     /// A composable row's round-trip examples (`every_composable_command_round_trips`): at
     /// least one, and together they give every argument; empty for any other row.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read by the round-trip tests only")
+    )]
     pub examples: &'static [Example],
 }
 
@@ -58,6 +62,10 @@ pub struct Command {
 /// or `{srt}` stands for a file the test writes (`lines_round_trip_tests.rs`'s snapshot holds
 /// the ids an example names).
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read by the round-trip tests only")
+)]
 pub struct Example {
     pub args: &'static str,
     pub shell: &'static str,
