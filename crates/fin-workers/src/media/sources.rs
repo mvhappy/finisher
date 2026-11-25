@@ -37,7 +37,6 @@
 //! time outside the original's frames is recorded in [`Sources::out_of_range`] whether the
 //! layer draws one frame or a pair.
 
-use std::path::Path;
 use std::time::Instant;
 
 use fin_codecs::{DecodedFrame, ProbeResult};
@@ -210,7 +209,12 @@ impl<'a> Sources<'a> {
             }
             None
         };
-        let Some(dir) = self.cache.inputs().dir(&p.input).map(Path::to_path_buf) else {
+        let Some(dir) = self
+            .cache
+            .inputs()
+            .dir(&p.input)
+            .map(|d| d.path().to_path_buf())
+        else {
             return refused(self, Refusal::Missing);
         };
         match self.cache.get_proxy(asset, p, &dir, self.caps) {

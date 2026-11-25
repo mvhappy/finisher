@@ -218,8 +218,8 @@ fn replay_binds_inputs_from_the_job_directory() {
     assert_eq!(bytes, "original");
     assert_eq!(inputs.file(&a).unwrap().facts.size, 8);
     inputs.open(&f).unwrap();
-    assert_eq!(inputs.dir(&c), Some(cdir.as_path()));
-    assert_eq!(inputs.dir(&fonts), Some(fdir.as_path()));
+    assert_eq!(inputs.dir(&c).map(DirInput::path), Some(cdir.as_path()));
+    assert_eq!(inputs.dir(&fonts).map(DirInput::path), Some(fdir.as_path()));
 }
 
 #[cfg(unix)]

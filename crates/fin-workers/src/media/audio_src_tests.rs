@@ -298,3 +298,42 @@ fn an_initial_empty_edit_delays_the_feed() {
     assert!(got[..10].iter().all(|&x| x == 0.0));
     assert_eq!(&got[10..], &plain[..10]);
 }
+
+/// A replayed `pcm48` entry changed after the bind (#675): its directory, or one above it,
+/// swapped for a link to the same entry is refused, never followed, both by a new open and by a
+/// chunk read of an entry opened before the swap.
+#[cfg(unix)]
+#[test]
+fn a_replayed_entry_swapped_for_a_link_is_not_followed() {
+    use fin_media::jobs::InputName;
+    use std::os::unix::fs::symlink;
+    let input = pcm_key_input(
+        "fp",
+        PcmRecipe::Pcm48,
+        PcmLayout::Mono,
+        VendorClass::Software,
+    );
+    let key = CacheKey::compute(&input).to_string();
+    let name = InputName::cache(&key).unwrap();
+    for swapped in [
+        format!("inputs/cache/{}", super::super::bound::hex(&key)),
+        "inputs".into(),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let entry = root
+            .join("inputs/cache")
+            .join(super::super::bound::hex(&key));
+        std::fs::create_dir_all(&entry).unwrap();
+        write_entry(&entry, &input, &[0.25; 64]);
+        let inputs = super::super::bound::Inputs::replayed(std::slice::from_ref(&name), &root);
+        let dir = inputs.dir(&name).expect("bound").path().to_path_buf();
+        let mut held = CachedSource::open(&dir, &key).unwrap();
+        let moved = root.join("moved");
+        std::fs::rename(root.join(&swapped), &moved).unwrap();
+        symlink(&moved, root.join(&swapped)).unwrap();
+        assert!(CachedSource::open(&dir, &key).is_err(), "{swapped}");
+        let mut out = Canonical::Mono(Vec::new());
+        assert!(held.read(0, 8, &mut out).is_err(), "{swapped}");
+    }
+}

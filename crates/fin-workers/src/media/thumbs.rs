@@ -76,7 +76,7 @@ fn open(
     let mut proxy_failed = None;
     if let Some(px) = asset.proxy(ProxyTier::Preview) {
         let entry = bound.dir(&px.input).ok_or(Refusal::Missing);
-        match entry.and_then(|d| Source::proxy(px, d, &p.fingerprint, warm)) {
+        match entry.and_then(|d| Source::proxy(px, d.path(), &p.fingerprint, warm)) {
             Ok(s) => return Ok((s, None)),
             Err(r) => proxy_failed = Some(r.reason().to_string()),
         }
