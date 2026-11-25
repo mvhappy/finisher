@@ -19,4 +19,5 @@ in fin-core; `caption.setWords` becomes a client op with client checks (Decision
 - cargo test -p fin-core: pass; fin schema/registry tests: pass.
 - clippy fin-core (all targets) and fin (all targets, fin-store/test-hooks): clean; fmt: clean.
 - pnpm regen: no generated change.
-- gates: check-typecheck fails in packages/fin-node exports-pin (untouched here; same at base).
+- gates: 54 of 55 pass; check-typecheck fails in packages/fin-node exports-pin (no TS or
+  fin-node file changed on this branch; not checked at the base).
