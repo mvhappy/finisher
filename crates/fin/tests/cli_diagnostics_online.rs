@@ -177,10 +177,10 @@ fn diagnostics_show() {
     assert!(r.get("env").is_none(), "{r}");
     assert!(r["consent"]["env"].is_array(), "{r}");
     assert_eq!(r["state"], "on");
-    assert!(r["kinds"]["cli.command"].as_u64().unwrap() >= 2, "{r}");
-    assert!(r["kinds"]["session.start"].as_u64().unwrap() >= 1, "{r}");
+    assert!(r["byKind"]["cli.command"].as_u64().unwrap() >= 2, "{r}");
+    assert!(r["byKind"]["session.start"].as_u64().unwrap() >= 1, "{r}");
     assert!(
-        r["files"].as_u64().unwrap() >= 1 && r["bytes"].as_u64().unwrap() > 0,
+        r["filesTotal"].as_u64().unwrap() >= 1 && r["bytes"].as_u64().unwrap() > 0,
         "{r}"
     );
     // `export --limit n` lists the newest entries; `show` takes no `--limit`.
@@ -602,21 +602,21 @@ fn diagnostics_purge_selectors() {
         c.confirmed_ok("diagnostics.purge", json!({ "selector": selector }))
     };
     let none = purge(&mut console, json!({ "before": 946_684_800_000_u64 }));
-    assert_eq!(none["removed"], 0, "{none}");
+    assert_eq!(none["removedTotal"], 0, "{none}");
     let mine = purge(&mut console, json!({ "project": id }));
-    assert!(mine["removed"].as_u64().unwrap() >= 1, "{mine}");
+    assert!(mine["removedTotal"].as_u64().unwrap() >= 1, "{mine}");
     assert!(lines(sd, root, &["--project", &id]).is_empty());
     assert!(!lines(sd, root, &[]).is_empty(), "other entries stay");
     marker_edit(&dir, sd, "b");
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let before = purge(&mut console, json!({ "before": 32_503_680_000_000_u64 }));
-    assert!(before["removed"].as_u64().unwrap() >= 1, "{before}");
+    assert!(before["removedTotal"].as_u64().unwrap() >= 1, "{before}");
     assert!(lines(sd, root, &[]).is_empty());
     marker_edit(&dir, sd, "c");
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let all = purge(&mut console, json!("all"));
-    assert!(all["removed"].as_u64().unwrap() >= 1, "{all}");
-    assert!(all["files"].is_u64() && all["blobs"].is_u64());
+    assert!(all["removedTotal"].as_u64().unwrap() >= 1, "{all}");
+    assert!(all["filesTotal"].is_u64() && all["blobs"].is_u64());
     // A purge is not recorded: nothing, not even a key, is left behind.
     assert!(!sd.join("events/key").exists());
     assert!(!sd.join("events/blobs").exists());
@@ -670,10 +670,10 @@ fn diagnostics_project_never_then_default() {
         lines(sd, root, &["--project", &id]).is_empty(),
         "and no new ones are written"
     );
-    assert_eq!(show(sd, root)["projects"][&id], "never");
+    assert_eq!(show(sd, root)["byProject"][&id], "never");
     // Clearing the flag binds every collaborator: a person's.
     refused_to_fin(sd, &dir, &["diagnostics", "project", "default"]);
-    assert_eq!(show(sd, root)["projects"][&id], "never");
+    assert_eq!(show(sd, root)["byProject"][&id], "never");
     let back = Console::open(&server).confirmed_ok(
         "diagnostics.project",
         json!({ "projectId": id, "collect": "default" }),
@@ -683,7 +683,7 @@ fn diagnostics_project_never_then_default() {
     wait(sd, root, &["--project", &id], |e| {
         !commands(e, "marker.add").is_empty()
     });
-    assert_eq!(show(sd, root)["projects"][&id], "default");
+    assert_eq!(show(sd, root)["byProject"][&id], "default");
     // By id, from anywhere.
     let by_id = ok(fin(
         sd,
@@ -713,12 +713,12 @@ fn diagnostics_consent_diagnostics_on_off_unset() {
     let off = consent("off");
     assert_eq!(off["diagnostics"], "off", "{off}");
     assert_eq!(show(sd, root)["state"], "off");
-    let counted = show(sd, root)["kinds"]["cli.command"].as_u64().unwrap_or(0);
+    let counted = show(sd, root)["byKind"]["cli.command"].as_u64().unwrap_or(0);
     // finisherd.json says off now: `fin` sends nothing, and nothing is stored.
     marker_edit(&dir, sd, "while off");
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(
-        show(sd, root)["kinds"]["cli.command"].as_u64().unwrap_or(0),
+        show(sd, root)["byKind"]["cli.command"].as_u64().unwrap_or(0),
         counted
     );
     let on = consent("on");
@@ -911,7 +911,7 @@ fn dry_run_is_refused_by_the_mutating_diagnostics_commands() {
     assert!(!file.contains("collect"), "{file}");
     let r = show(sd, root);
     assert_eq!(
-        (&r["state"], &r["projects"][&id]),
+        (&r["state"], &r["byProject"][&id]),
         (&json!("on"), &json!("default"))
     );
     // Read-only ones still take it.

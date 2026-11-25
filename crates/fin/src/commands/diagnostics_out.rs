@@ -15,6 +15,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::registry_output::UnixMs;
+
 /// `fin diagnostics show`: `DiagnosticsReport` (the consent, the journal's status flattened,
 /// counts per kind and every known project's flag), with `env` copied up from the consent.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -26,19 +28,21 @@ pub struct DiagnosticsShowOutput {
     /// Why the writer is suspended while the journal is off (`JOURNAL_UNWRITABLE`, …).
     #[serde(default)]
     pub code: Option<String>,
-    pub files: u64,
+    pub files_total: u64,
     pub bytes: u64,
     pub blobs: u64,
     pub blob_bytes: u64,
-    pub dropped: u64,
+    pub dropped_total: u64,
     pub skipped_unknown_project: u64,
-    /// The oldest and newest entries' `ts` (ms since the epoch).
+    /// The oldest and newest entries' `ts`.
     #[serde(default)]
-    pub oldest: Option<u64>,
+    pub oldest_at: Option<UnixMs>,
     #[serde(default)]
-    pub newest: Option<u64>,
-    pub kinds: BTreeMap<String, u64>,
-    pub projects: BTreeMap<String, ProjectPolicy>,
+    pub newest_at: Option<UnixMs>,
+    /// Entries stored per kind.
+    pub by_kind: BTreeMap<String, u64>,
+    /// Every known project's flag.
+    pub by_project: BTreeMap<String, ProjectPolicy>,
 }
 
 /// The journal's state in an answer (`fin-journal`'s `JournalState` but `suspended`).
@@ -92,26 +96,27 @@ pub enum TrainingState {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiagnosticsPurgeOutput {
-    pub removed: u64,
-    pub files: u64,
+    pub removed_total: u64,
+    pub files_total: u64,
     pub blobs: u64,
     pub stores: PurgeStores,
 }
 
-/// Each store's part of a purge (a failed part is the purge's error, never an answer).
+/// Each store's part of a purge (a failed part is the purge's error, never an answer): the
+/// agent traces and the diagnostics journal.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeStores {
     pub agent_traces: PurgeReport,
-    pub diagnostics: PurgeReport,
+    pub journal: PurgeReport,
 }
 
 /// What one store's purge removed (`fin-journal`'s `PurgeReport`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PurgeReport {
-    pub removed: u64,
-    pub files: u64,
+    pub removed_total: u64,
+    pub files_total: u64,
     pub blobs: u64,
 }
 

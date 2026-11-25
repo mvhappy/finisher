@@ -539,7 +539,7 @@ export function makeDiagnostics(serverData: string, options: DiagnosticsOptions 
             redact,
           ),
         ),
-      purge: (selector) => purgeStores({ agentTraces: traces, diagnostics: journal }, selector),
+      purge: (selector) => purgeStores({ agentTraces: traces, journal }, selector),
       rateLimited: () => rateLimited,
     } satisfies DiagnosticsShape;
   });
