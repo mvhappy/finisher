@@ -132,7 +132,7 @@ function run(root, e, ...args) {
 }
 
 const worktrees = (root) => git(root, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree "));
-const logLines = (e) => readFileSync(e.log, "utf8").split("\n").filter(Boolean);
+const logLines = (e) => readFileSync(e.log, "utf8").split(/\r?\n/).filter(Boolean); // `pnpm.cmd` echoes CRLF
 
 test("null_pin_builds_nothing", () => {
   const { root } = repo({ nullPin: true });
