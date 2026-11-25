@@ -32,6 +32,7 @@ import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
+import { templateSizeOnCall } from "../../media/template-size-wait.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
@@ -40,7 +41,7 @@ import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
 import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
 import { mediaTemplateSizeCheckKind } from "./media.templateSizeCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
-import { mediaPreviewFramesKind } from "./media.previewFrames.ts";
+import { MEDIA_PREVIEW_FRAMES, mediaPreviewFramesKind, PREVIEW_TIMEOUT_S } from "./media.previewFrames.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
 import { mediaRenderKind } from "./media.render.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
@@ -206,8 +207,12 @@ export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked:
 }
 
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
-export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy">): void {
+export function registerMediaFamily(
+  registry: KindRegistry,
+  deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy" | "templateChecks" | "jobsRoot">,
+): void {
   const shaders = deps?.shaderCache;
+  const checks = deps?.templateChecks;
   // The local materialiser unless the server binds another (a cell's, #327). The kinds hand it
   // what they hold (the roots their prepare resolved under, the caches); these are fallbacks.
   const rootsOf = deps?.projects.rootsOf;
@@ -230,8 +235,15 @@ export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKin
     env: ["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"],
     // The kinds the worker may send as `diag` (Task 14); the journal sink records them.
     diagKinds: ["media.capabilities", "render.stats"],
+    // A look's wait for a template's size class (#238, `template-size-wait.ts`).
+    ...(checks === undefined || deps === undefined
+      ? {}
+      : { onCall: templateSizeOnCall({ checks, jobsRoot: deps.jobsRoot ?? join(deps.serverData, "jobs"), kinds: { [MEDIA_LOOK]: LOOK_TIMEOUT_S, [MEDIA_PREVIEW_FRAMES]: PREVIEW_TIMEOUT_S } }) }),
   });
 }
+
+/** A look's time limit (s). */
+export const LOOK_TIMEOUT_S = 60;
 
 /** `media.look` v1: frames of a timeline at some times, as PNGs in the project's workspace. */
 export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, LookResult> {
@@ -245,7 +257,7 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
     warm: true,
     defaultPriority: "interactive",
     qos: "normal",
-    timeoutS: 60,
+    timeoutS: LOOK_TIMEOUT_S,
     stallS: 30,
     maxAttempts: 2,
     files: [

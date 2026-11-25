@@ -1,5 +1,5 @@
-//! `lotties.rs`: the size-class gate of #238 (`size_gate`), decided before thorvg sees the
-//! template.
+//! `lottie_sizes.rs`: the size-class gate of #238 (`size_gate`), decided before thorvg draws the
+//! template, and the host's answer to a class with no verdict.
 
 use fin_media::jobs::TemplateSizeRefusal;
 
@@ -28,7 +28,7 @@ fn checked(side: u32, refused: Option<u32>) -> TemplateChecked {
 }
 
 fn gate(c: &TemplateChecked, w: u32, h: u32) -> Result<(), LayerIssue> {
-    size_gate(&asset(), c, Size::new(w, h))
+    size_gate(&asset(), c, Size::new(w, h), None)
 }
 
 #[test]
@@ -81,4 +81,24 @@ fn between_pass_and_refusal_is_size_unchecked() {
         assert_eq!(e.details["side"], class, "{side}");
     }
     assert_eq!(gate(&c, 8192, 10).unwrap_err().code, "TEMPLATE_INVALID");
+}
+
+/// A class with no verdict asks the host once: a pass it answers draws, at every later frame
+/// too; no answer (`None`: none, or another file's) skips `sizeUnchecked` as before.
+#[test]
+fn host_answer_decides_an_unchecked_class() {
+    let c = checked(256, None);
+    let ask = SizeAsk::answered("b3", 1024, Some(checked(1024, None)));
+    for _ in 0..2 {
+        assert!(size_gate(&asset(), &c, Size::new(644, 215), Some(&ask)).is_ok());
+    }
+    let refused = SizeAsk::answered("b3", 2048, Some(checked(1024, Some(2048))));
+    let e = size_gate(&asset(), &c, Size::new(2048, 10), Some(&refused)).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["side"]),
+        ("TEMPLATE_INVALID", &json!(2048))
+    );
+    let none = SizeAsk::answered("b3", 1024, None);
+    let e = size_gate(&asset(), &c, Size::new(644, 215), Some(&none)).unwrap_err();
+    assert_eq!(e.details["reason"], "sizeUnchecked");
 }

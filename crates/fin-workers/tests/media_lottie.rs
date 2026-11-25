@@ -275,6 +275,16 @@ fn look(job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
 
 /// [`look`] on the warm worker `p` (its caches kept from the jobs before).
 fn look_on(p: &mut Proc, job: &Job, params: &LookParams) -> (LookResult, Vec<u8>) {
+    look_replying(p, job, params, no_calls)
+}
+
+/// [`look_on`], the worker's host calls answered by `reply`.
+fn look_replying(
+    p: &mut Proc,
+    job: &Job,
+    params: &LookParams,
+    reply: impl FnMut(&str, &Value) -> Result<Value, fin_jobs::JobError>,
+) -> (LookResult, Vec<u8>) {
     let start = job.start(
         "media.look",
         serde_json::to_value(params).unwrap(),
@@ -286,7 +296,7 @@ fn look_on(p: &mut Proc, job: &Job, params: &LookParams) -> (LookResult, Vec<u8>
         ],
     );
     p.send(&HostMsg::Start(start));
-    let run = p.drive(no_calls);
+    let run = p.drive(reply);
     let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     let (size, rgba) = read_png(&job.out().join(&res.frames[0].file));
     assert_eq!(size, OUT);
@@ -414,6 +424,46 @@ fn larger_raster_skips_size_unchecked_with_class() {
     fx.checked_at(&job, Some(&bytes), 1024);
     let (res, _) = look(&job, &fx.params(at));
     assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+}
+
+/// #238: a class with no verdict listed is asked of the host (`media.templateSizeCheck
+/// {fingerprint, blake3, side}`), which waits for that class's check: the pass it answers draws
+/// the template in this look, asked once for the job's two frames; an answer of other bytes'
+/// verdicts is not believed.
+#[test]
+fn look_waits_for_the_host_size_check() {
+    if !gpu_or_skip("look_waits_for_the_host_size_check") {
+        return;
+    }
+    let fx = Graphic::new(template(&[]));
+    let bytes = std::fs::read(fx.path()).unwrap();
+    let blake3 = blake3::hash(&bytes).to_hex().to_string();
+    let mut params = fx.params(Rational::zero());
+    params.at.push(Rational::new(1, 2).unwrap());
+    params.plan_samples.push(PlanSample {
+        at: params.at[1],
+        blake3: plan_hash(&fx.plan(params.at[1])),
+    });
+    for (answer_b3, drawn) in [(blake3.clone(), true), ("0".repeat(64), false)] {
+        let job = fx.job();
+        fx.checked_at(&job, Some(&bytes), 256);
+        let mut asked = Vec::new();
+        let mut p = spawn_with(&["media", "--warm"], &worker_env());
+        p.hello();
+        let (res, _) = look_replying(&mut p, &job, &params, |method, v| {
+            asked.push((method.to_owned(), v.clone()));
+            Ok(
+                json!({ "checked": { "fingerprint": "fp-lottie", "blake3": answer_b3, "side": 1024 } }),
+            )
+        });
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].0, "media.templateSizeCheck");
+        assert_eq!(
+            asked[0].1,
+            json!({ "fingerprint": "fp-lottie", "blake3": blake3, "side": 1024 })
+        );
+        assert_eq!(res.skipped.is_empty(), drawn, "{:?}", res.skipped);
+    }
 }
 
 /// #238: the class is decided before thorvg loads the template: a template thorvg refuses

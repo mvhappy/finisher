@@ -90,6 +90,7 @@ mod inputs;
 mod job_sources;
 mod listen;
 mod look;
+mod lottie_sizes;
 mod lotties;
 mod luts;
 mod matte_encode;

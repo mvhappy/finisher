@@ -6,7 +6,7 @@
 //! `fin_media::jobs::TemplateChecks`; an asset whose fingerprint is not listed, or whose bytes'
 //! BLAKE3 is not the listed one, is skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}`
 //! and never reaches thorvg; nor is a raster above the size classes its kept verdicts cover,
-//! `size_gate`, #238); then those bytes are read by `fin-probe`'s bounded
+//! `lottie_sizes.rs`, #238); then those bytes are read by `fin-probe`'s bounded
 //! reader ([`fin_probe::lottie::read_animation`]: members bounded by their own limits and by their
 //! compressed size); `fin_graphics::lottie::prepare` reads what it declares and takes its text
 //! slots out of thorvg's hands; [`State`] keeps [`TEMPLATES_KEPT`] loaded templates by the checked
@@ -60,12 +60,11 @@ use fin_graphics::lottie::{
     self, PlanSlot, Prepared, SlotImage, SlotValue, Template, TemplateInfo, TextImage, TextSlot,
 };
 use fin_media::Size;
-use fin_media::jobs::{
-    ManifestAsset, RenderManifest, SizeCover, TemplateChecked, template_size_class,
-};
+use fin_media::jobs::{ManifestAsset, RenderManifest, TemplateChecked};
 use serde::Serialize;
 use serde_json::json;
 
+use super::lottie_sizes;
 use super::open_cache::missing;
 use super::pictures::Ctx;
 
@@ -155,34 +154,6 @@ fn unchecked(asset: &ManifestAsset, reason: &str) -> LayerIssue {
         code: "TEMPLATE_UNCHECKED".into(),
         details: json!({ "reason": reason, "asset": asset.asset, "fingerprint": asset.fingerprint, "retryable": retryable }),
     }
-}
-
-/// #238: a raster above the classes `check`'s kept verdicts cover is not drawn, before thorvg
-/// sees the template: past a kept refusal `TEMPLATE_INVALID {reason, side}`; else
-/// `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side: <class>}`, retryable (the host checks that
-/// class when the look ends).
-fn size_gate(
-    asset: &ManifestAsset,
-    check: &TemplateChecked,
-    raster: Size,
-) -> Result<(), LayerIssue> {
-    let class = template_size_class(raster);
-    let (a, fp) = (&asset.asset, &asset.fingerprint);
-    let (code, details) = match check.covers(class) {
-        SizeCover::Checked => return Ok(()),
-        SizeCover::Refused(r) => (
-            "TEMPLATE_INVALID",
-            json!({ "reason": r.reason, "side": r.side, "asset": a, "fingerprint": fp }),
-        ),
-        SizeCover::Unchecked => (
-            "TEMPLATE_UNCHECKED",
-            json!({ "reason": "sizeUnchecked", "side": class, "asset": a, "fingerprint": fp, "retryable": true }),
-        ),
-    };
-    Err(LayerIssue {
-        code: code.into(),
-        details,
-    })
 }
 
 /// The template's JSON, read from the asset's dotLottie file, whose whole bytes must be the
@@ -518,7 +489,7 @@ pub(super) fn picture<'a>(
         MAX_RASTER_SIDE,
     );
     if let Some(check) = ctx.template_checks.of(&asset.fingerprint) {
-        size_gate(asset, check, size)?;
+        lottie_sizes::size_gate(asset, check, size, ctx.template_sizes)?;
     }
     let raster_scale = f64::from(size.width) / f64::from(intrinsic.width);
     let mut b = Budget::new(PLAN_LIMIT);
@@ -577,9 +548,6 @@ pub(super) fn picture<'a>(
     }))
 }
 
-#[cfg(test)]
-#[path = "lotties_size_tests.rs"]
-mod size_tests;
 #[cfg(test)]
 #[path = "lotties_tests.rs"]
 mod tests;
