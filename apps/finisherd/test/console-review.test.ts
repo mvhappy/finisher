@@ -91,7 +91,7 @@ describe("finisherd review policy", () => {
     const id = await project();
     const local = await server.local();
     const mk = async (name: string) =>
-      ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId: id, from: "main", name, txId: `b-${name}`, author: "test" })).branch.id;
+      ok<{ branchInfo: { id: string } }>(await local.call("branch.create", { projectId: id, from: "main", name, txId: `b-${name}`, author: "test" })).branchInfo.id;
     const work = await mk("work");
     const other = await mk("other");
     // By name; the answer shows name (id).

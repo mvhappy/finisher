@@ -63,10 +63,10 @@ fn an_idle_project_stops_reporting_due() {
     let at = a.project_at(MAIN, 4).unwrap();
     write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
     // Listed again: the new name is checked once.
-    e.advance(61);
+    e.advance_held(&a, 61);
     assert_eq!(drain(&e, &mut a, 5).len(), 1);
     assert_rests(&e, &mut a);
-    e.advance(61);
+    e.advance_held(&a, 61);
     assert_rests(&e, &mut a);
     assert_eq!(snapshots(&e.dir, MAIN).len(), 1);
 }
@@ -108,7 +108,7 @@ fn a_snapshot_that_syncs_in_later_is_judged_on_the_light_tick() {
     let hash = tx_hash_at(a.db_path(), MAIN, 4);
     let at = wrong(a.project_at(MAIN, 4).unwrap());
     write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
-    e.advance(61);
+    e.advance_held(&a, 61);
     drain(&e, &mut a, 5);
     let all = snapshots(&e.dir, MAIN);
     assert_eq!(all.len(), 2, "{all:?}");

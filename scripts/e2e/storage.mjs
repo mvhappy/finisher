@@ -80,7 +80,7 @@ export async function run() {
     const b = await startServer(dataB);
     servers.push(b);
     fin(dataB, project, ["project", "open", project]);
-    const follower = fin(dataB, project, ["project", "status"]).status;
+    const follower = fin(dataB, project, ["project", "status"]).projectStatus;
     assertEqual(follower.readOnly?.reason, "LEASE_HELD", "second server readOnly.reason");
     const refused = finRaw(dataB, project, ["clip", "insert", "--track", "t2", "--at", "0", "--asset", id("a1"), "--dur", "1s"]);
     assertEqual(refused.status, 4, "commit through the read-only server exits 4");
@@ -120,7 +120,7 @@ export async function run() {
 async function pollStatus(serverData, cwd, ok, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const { status } = fin(serverData, cwd, ["project", "status"]);
+    const { projectStatus: status } = fin(serverData, cwd, ["project", "status"]);
     if (ok(status)) return status;
     if (Date.now() > deadline) throw new Error(`status never satisfied the condition: ${JSON.stringify(status)}`);
     await new Promise((r) => setTimeout(r, 500));

@@ -17,7 +17,7 @@
 //!   lands at 2/5, the `c2|c3` cut, not at 0: an insertion at 0 maps 0 after itself. Below
 //!   bob's records the oracle then placed ours at that cut, where it prunes `tr1`, and his
 //!   undo's `transition.remove` failed. Both read-backs, the judge's (`seen_pos::back`) and
-//!   the oracle's (`unshifted`), now skip such a pair of one record on one track. A rule
+//!   the oracle's (`ripple::below`), now skip such a pair of one record on one track. A rule
 //!   counting only what a record changes overall was rejected as unsound (design judge,
 //!   2026-11-25).
 //! - **C, ours' author's own frame (placement 57, 198):** a record of bob's changes an item
@@ -46,7 +46,7 @@ use fin_core::{
     ItemSlide, ItemTrim, Op, TransitionRemove, TrimMode,
 };
 
-fn shape(lens: Vec<Vec<i64>>, linked: bool, transitions: bool) -> Shape {
+pub(super) fn shape(lens: Vec<Vec<i64>>, linked: bool, transitions: bool) -> Shape {
     Shape {
         lens,
         linked,
@@ -57,14 +57,14 @@ fn shape(lens: Vec<Vec<i64>>, linked: bool, transitions: bool) -> Shape {
     }
 }
 
-fn tr_remove(id: &str) -> Op {
+pub(super) fn tr_remove(id: &str) -> Op {
     TransitionRemove {
         transition: id.into(),
     }
     .into()
 }
 
-fn mv(item: &str, track: &str, at: &str, mode: InsertMode) -> Op {
+pub(super) fn mv(item: &str, track: &str, at: &str, mode: InsertMode) -> Op {
     ItemMove {
         item: item.into(),
         track: track.into(),
@@ -74,7 +74,7 @@ fn mv(item: &str, track: &str, at: &str, mode: InsertMode) -> Op {
     .into()
 }
 
-fn put(track: &str, at: &str, len: &str, mode: InsertMode) -> Op {
+pub(super) fn put(track: &str, at: &str, len: &str, mode: InsertMode) -> Op {
     ItemInsert {
         id: "$i1".into(),
         track: track.into(),
@@ -91,7 +91,7 @@ fn put(track: &str, at: &str, len: &str, mode: InsertMode) -> Op {
 }
 
 /// The log of `p` with `records` (author, ops) committed in order.
-fn log_of(p: Project, records: Vec<(&str, Vec<Op>)>) -> Log {
+pub(super) fn log_of(p: Project, records: Vec<(&str, Vec<Op>)>) -> Log {
     let mut log = Log::new(p);
     for (i, (author, ops)) in records.into_iter().enumerate() {
         log.commit(author, &format!("r{i}"), ops);
@@ -101,14 +101,18 @@ fn log_of(p: Project, records: Vec<(&str, Vec<Op>)>) -> Log {
 
 /// What the oracle says of `ours`, judged with `seen` and planned at `base`, asserting the
 /// judge passes it.
-fn passed(log: &Log, (seen, base): (usize, usize), ours: Vec<Op>) -> Result<Case, String> {
+pub(super) fn passed(
+    log: &Log,
+    (seen, base): (usize, usize),
+    ours: Vec<Op>,
+) -> Result<Case, String> {
     assert_eq!(log.judge(seen as u64, base as u64, ours.clone()), None);
     commutes_ops(log, (seen, base), ours).map_err(|e| e.to_string())
 }
 
 /// Asserts the judge refuses `ours` (judged with `seen`, planned at `base`), and the oracle
 /// finds it refused.
-fn refused_case(log: &Log, (seen, base): (usize, usize), ours: Vec<Op>) {
+pub(super) fn refused_case(log: &Log, (seen, base): (usize, usize), ours: Vec<Op>) {
     let got = commutes_ops(log, (seen, base), ours.clone()).map_err(|e| e.to_string());
     assert!(matches!(got, Ok(Case::Refused)), "{got:?}");
     assert!(log.judge(seen as u64, base as u64, ours).is_some());
@@ -118,7 +122,7 @@ fn refused_case(log: &Log, (seen, base): (usize, usize), ours: Vec<Op>) {
 
 /// `t2`: `c1|c2|c3` (`[0,2/5)`, `[2/5,4/5)`, `[4/5,6/5)`), `tr1` at `c1|c2`, `tr2` at
 /// `c2|c3`.
-fn three() -> Project {
+pub(super) fn three() -> Project {
     base4c(&shape(vec![vec![], vec![12, 12, 12], vec![]], false, true))
 }
 
@@ -126,7 +130,7 @@ fn three() -> Project {
 /// base 1) ripple-inserts at the cut, which in alice's frame prunes `tr1`. Below bob's record
 /// ours prunes `tr1` and his removal no longer replays: refused, as for the item #702 ruled
 /// on. The contrast: bob changes `tr1` instead; it is still there at the base, ours prunes
-/// it, and the judge refuses by the entity.
+/// it, and the judge refuses by the entity: `CHANGED_SINCE_SEEN`, naming his change of `tr1`.
 #[test]
 fn a_transition_bob_removed_at_ours_insert_refuses_it() {
     let base = || base4c(&shape(vec![vec![], vec![12, 12], vec![]], false, true));
@@ -138,7 +142,14 @@ fn a_transition_bob_removed_at_ours_insert_refuses_it() {
         &[false],
     );
     assert_eq!(changed.records.len(), 1);
-    assert!(changed.judge(0, 1, ours.clone()).is_some());
+    assert_eq!(
+        named(
+            changed.judge(0, 1, ours.clone()),
+            reasons::CHANGED_SINCE_SEEN,
+            "r0"
+        ),
+        [("tr1".to_string(), ChangeKind::Updated)]
+    );
     let log = log_of(base(), vec![("bob", vec![tr_remove("tr1")])]);
     refused_case(&log, (0, 1), ours);
 }

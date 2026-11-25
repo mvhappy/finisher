@@ -49,7 +49,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "clip.trim",
         "clip",
         "<cN> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
-        "move one edge by a signed delta (ripple by default); echoes edgeAt",
+        "move one edge by a signed delta (ripple by default); echoes edgePosition",
         || one_of(schema_of::<clip::TrimArgs>("clip.trim"), "start", "end"),
     ),
     write::<i::ClipDelete>(
@@ -105,7 +105,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "item.trim",
         "item",
         "<i> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
-        "move one edge; echoes edgeAt (ripple for clips, else overwrite)",
+        "move one edge; echoes edgePosition (ripple for clips, else overwrite)",
         || one_of(schema_of::<item::TrimArgs>("item.trim"), "start", "end"),
     ),
     write::<i::ItemSlip>(

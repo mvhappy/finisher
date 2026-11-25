@@ -29,7 +29,7 @@ test("the same txId on another branch answers IDEM_KEY_REUSED", async () => {
   clients.push(c);
   const { projectId } = ok<{ projectId: string }>(await c.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
   ok(await commit(c, projectId, tx("t-0", 0, [addAsset()])));
-  const feature = ok<{ branch: { id: string } }>(await c.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" })).branch.id;
+  const feature = ok<{ branchInfo: { id: string } }>(await c.call("branch.create", { projectId, txId: "b1", author: "ann", name: "feature", from: "main" })).branchInfo.id;
   const first = ok<CommittedTx>(await commit(c, projectId, tx("k1", 2, [addAsset("$b")])));
   const other = await commit(c, projectId, { ...tx("k1", 0, [addAsset("$b")]), branch: "feature" });
   expect(other.ok).toBe(false);

@@ -172,7 +172,7 @@ export function libraryHandlers({ service: svc, engine, guard }: LibraryRpcDeps)
           if (a.dir === undefined) return yield* Effect.fail(notFound("folder", { dir: req.dir ?? null }));
           const here = ((yield* (reader.query(lib.id, "core", "dirDisplay", { dirId: a.dir.id }))) as { display: string }).display;
           const out: LibraryFilesResult = {
-            dir: dirShape(a.dir, here),
+            folder: dirShape(a.dir, here),
             dirs: a.dirs.map((d) => dirShape(d, childDisplay(here, d.nameNfc))),
             files: a.files.map((f) => fileShape(f, childDisplay(here, f.nameNfc))),
             ...(a.next === undefined ? {} : { next: encodeCursor(a.next) }),
@@ -239,7 +239,8 @@ export function libraryHandlers({ service: svc, engine, guard }: LibraryRpcDeps)
             rels.push(r.rel);
           }
           const job: JobView = yield* run(() => scanLibrary(svc, lib.id, { ...(full === true ? { full } : {}), ...(rels.length > 0 ? { dirs: rels } : {}) }));
-          return { job: publicJob(job) };
+          // The job by its id and its state (#571 item 4); `jobs.get` has its view.
+          return { job: job.id, state: job.state };
         }),
       ),
     // Errors travel in the stream's error channel. The chain checked `library.read`.

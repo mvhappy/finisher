@@ -58,6 +58,8 @@ export class Engine implements JobEngine {
   readonly queue = new QueueIndex();
   /** The running attempts' controls (cancel, pause, close). */
   readonly runs = new Map<string, RunControl>();
+  /** Cancels asked of a job shown `running` before its control registered (`cancelJob`): their grace. */
+  readonly cancelAsked = new Map<string, number>();
   /** Runs and hook re-runs in flight. */
   readonly active = new Set<Promise<void>>();
   readonly resources = new Map<string, ReadonlyArray<string>>();
@@ -312,7 +314,10 @@ export class Engine implements JobEngine {
     this.publish({ type: "state", job: view });
     const control = new RunControl(spends);
     this.runs.set(id, control);
+    const asked = this.cancelAsked.get(id);
+    if (asked !== undefined) control.request("cancel", asked);
     this.track(runDispatched(this, id, resources, control, lease));
+    if (asked !== undefined) this.wakeWaiters(id);
     return true;
   }
 

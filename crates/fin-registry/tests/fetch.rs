@@ -10,6 +10,7 @@ use fin_registry::plan::{CatalogClash, PlanHost, PlanInput, PlanRequest, make_pl
 use fin_registry::registry::{Registry, RegistryConfig, RootSource};
 use fin_registry::tuf::sha256_hex;
 use serde_json::json;
+use support::search::this_host;
 use support::tuf::Reg;
 
 fn advisory(id: &str, plugin: &str, versions: &str, action: AdvisoryAction) -> Advisory {
@@ -67,7 +68,13 @@ fn verified_target_fetches_the_newest_or_named_version() {
     let out = r.tmp.path().join("fetched.finpkg");
     // The newest version not yanked, as signed.
     let t = reg
-        .verified_target(&id("@acme/pack"), None, &out, r.clock.as_ref())
+        .verified_target(
+            &id("@acme/pack"),
+            None,
+            &out,
+            r.clock.as_ref(),
+            &this_host(),
+        )
         .unwrap();
     assert_eq!(
         (t.registry_id.as_str(), t.custom.version.as_str()),
@@ -87,6 +94,7 @@ fn verified_target_fetches_the_newest_or_named_version() {
             Some(&semver::Version::new(1, 0, 0)),
             &out,
             r.clock.as_ref(),
+            &this_host(),
         )
         .unwrap();
     assert_eq!(old.custom.version, "1.0.0");
@@ -102,6 +110,7 @@ fn verified_target_fetches_the_newest_or_named_version() {
             Some(&semver::Version::new(1, 2, 0)),
             &out,
             r.clock.as_ref(),
+            &this_host(),
         )
         .unwrap();
     assert!(yanked.custom.yanked);
@@ -111,7 +120,7 @@ fn verified_target_fetches_the_newest_or_named_version() {
         ("@acme/pack", Some(semver::Version::new(9, 0, 0))),
     ] {
         let e = reg
-            .verified_target(&id(pid), v.as_ref(), &out, r.clock.as_ref())
+            .verified_target(&id(pid), v.as_ref(), &out, r.clock.as_ref(), &this_host())
             .unwrap_err();
         assert_eq!(e.code, "PLUGIN_NOT_FOUND");
         assert_eq!(e.details["registryId"], json!("team"));
@@ -131,7 +140,13 @@ fn verified_target_refuses_a_swapped_file() {
     std::fs::write(&file, &bytes).unwrap();
     let out = r.tmp.path().join("fetched.finpkg");
     let e = reg
-        .verified_target(&id("@acme/pack"), None, &out, r.clock.as_ref())
+        .verified_target(
+            &id("@acme/pack"),
+            None,
+            &out,
+            r.clock.as_ref(),
+            &this_host(),
+        )
         .unwrap_err();
     assert_eq!(e.code, "TUF_TARGET_MISMATCH");
     assert!(!out.exists(), "a target that did not verify was written");
@@ -189,7 +204,13 @@ fn plan_from_a_registry_target_and_staging_leftovers() {
     let out = store.fetch_path();
     assert!(out.starts_with(store.staging_dir()));
     let t = reg
-        .verified_target(&id("@acme/pack"), None, &out, r.clock.as_ref())
+        .verified_target(
+            &id("@acme/pack"),
+            None,
+            &out,
+            r.clock.as_ref(),
+            &this_host(),
+        )
         .unwrap();
     let ctx = ValidateCtx {
         host_api: host_api(),

@@ -16,7 +16,7 @@ use crate::transport::TransportError;
 /// - `TUF_ROLLBACK {role, trusted, got}`, `TUF_EXPIRED {role}`;
 /// - `TUF_TARGET_MISMATCH {target, reason: hash|length}`, `TUF_DELEGATION {role, target?}`;
 /// - `PLUGIN_NOT_FOUND {target}`: no such target in the trusted metadata;
-/// - `CLOCK_SUSPECT {now, lastRefreshAt}`; `IO_ERROR {op, path}`.
+/// - `CLOCK_SUSPECT {now, lastRefreshAt}` (ms since the epoch); `IO_ERROR {op, path}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TufError {
     pub code: &'static str,

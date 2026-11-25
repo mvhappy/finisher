@@ -3,11 +3,11 @@
 // params (a scan's params hold raw directory chains and a generation, nothing a client needs).
 import type { JobView } from "@finisher/contracts";
 import { FinError } from "@finisher/contracts";
-import type { LibraryFileResult, LibraryViewResult } from "@finisher/contracts";
+import type { DirStateName, LibraryFileResult, LibraryViewResult } from "@finisher/contracts";
 import type { LibraryView } from "./api.ts";
 import type { DirRow, FileRow } from "./catalog/core/queries.ts";
 import type { LibraryService } from "./service.ts";
-import { exec } from "./states.ts";
+import { exec, libraryWarning } from "./states.ts";
 
 /** A job as a client sees it: no params, no result. */
 export function publicJob(job: JobView): JobView {
@@ -19,7 +19,8 @@ export function publicJob(job: JobView): JobView {
 export async function withDirWarnings(svc: LibraryService, view: LibraryView): Promise<LibraryViewResult> {
   try {
     const r = (await exec(svc.deps.catalogs.reader.query(view.id, "core", "dirWarnings", {}))) as { warnings: Array<{ code: string; dir: string }> };
-    return (r.warnings.length === 0 ? view : { ...view, warnings: [...view.warnings, ...r.warnings] }) as LibraryViewResult;
+    const dirs = r.warnings.map((w) => libraryWarning(w.code, { dir: w.dir }));
+    return (dirs.length === 0 ? view : { ...view, warnings: [...view.warnings, ...dirs] }) as LibraryViewResult;
   } catch {
     return view as LibraryViewResult; // a catalog that is not open has no directories to flag
   }
@@ -29,7 +30,7 @@ const join = (dir: string, name: string): string => (dir === "" ? name : `${dir}
 
 export function fileShape(f: FileRow, display: string): LibraryFileResult {
   return {
-    id: f.id,
+    fileId: f.id,
     dirId: f.dirId,
     name: f.nameNfc,
     display,
@@ -57,8 +58,8 @@ export function fileShape(f: FileRow, display: string): LibraryFileResult {
 }
 
 /** A directory of a listing; `parent` is the listing's own display path (`""` for the root). */
-export function dirShape(d: DirRow, display: string): { id: number; name: string; display: string; state: string; code: string | null; placeholder: string | null; collision: boolean } {
-  return { id: d.id, name: d.nameNfc, display, state: d.state, code: d.code, placeholder: d.placeholder, collision: d.collision !== 0 };
+export function dirShape(d: DirRow, display: string): { dirId: number; name: string; display: string; state: DirStateName; code: string | null; placeholder: string | null; collision: boolean } {
+  return { dirId: d.id, name: d.nameNfc, display, state: d.state as DirStateName, code: d.code, placeholder: d.placeholder, collision: d.collision !== 0 };
 }
 
 export const childDisplay = join;
@@ -83,16 +84,16 @@ export function decodeCursor(cursor: string): { nameNfc: string; id: number } {
 
 /** `stageCounts` rows as one row per stage and version. */
 export function foldStages(rows: ReadonlyArray<{ stage: string; version: string; state: string; n: number }>) {
-  const out = new Map<string, { stage: string; version: string; done: number; queued: number; failed: number; stale: number; skipped: number }>();
+  const out = new Map<string, { stage: string; version: string; doneTotal: number; queuedTotal: number; failedTotal: number; staleTotal: number; skippedTotal: number }>();
   for (const r of rows) {
     const key = `${r.stage}\u0000${r.version}`;
     let o = out.get(key);
-    if (o === undefined) out.set(key, (o = { stage: r.stage, version: r.version, done: 0, queued: 0, failed: 0, stale: 0, skipped: 0 }));
-    if (r.state === "done") o.done += r.n;
-    else if (r.state === "queued" || r.state === "running") o.queued += r.n;
-    else if (r.state === "failed") o.failed += r.n;
-    else if (r.state === "stale") o.stale += r.n;
-    else if (r.state === "skipped") o.skipped += r.n;
+    if (o === undefined) out.set(key, (o = { stage: r.stage, version: r.version, doneTotal: 0, queuedTotal: 0, failedTotal: 0, staleTotal: 0, skippedTotal: 0 }));
+    if (r.state === "done") o.doneTotal += r.n;
+    else if (r.state === "queued" || r.state === "running") o.queuedTotal += r.n;
+    else if (r.state === "failed") o.failedTotal += r.n;
+    else if (r.state === "stale") o.staleTotal += r.n;
+    else if (r.state === "skipped") o.skippedTotal += r.n;
   }
   return [...out.values()];
 }

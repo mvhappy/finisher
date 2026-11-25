@@ -120,7 +120,7 @@ export const agentBranchLimitsExcept = (skip: (p: Principal) => boolean): Policy
     const allowed = new Set<string>();
     for (const entry of principal.branches === "*" ? [] : principal.branches) {
       if (entry === "own") {
-        for (const b of yield* projects.branches(projectId)) if (b.createdBy === authorOf(principal)) allowed.add(b.id);
+        for (const b of yield* projects.branches(projectId)) if (b.author === authorOf(principal)) allowed.add(b.id);
       } else {
         // An entry that names no branch (yet) allows nothing.
         const id = yield* Effect.orElseSucceed(projects.resolveBranch(projectId, entry), () => undefined);

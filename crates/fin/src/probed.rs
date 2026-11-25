@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 /// What the server's probe reports about a file: its kind and that kind's `asset.add`
 /// fields (`fin-probe`'s `Probe`, less its size), where the file is as a record names it
 /// (`location`, schema 9: the server chose the root) and, for a file it hashed, `contentHash`.
+/// The answer names a few of the records' keys apart (#571, `@finisher/contracts`'
+/// `AssetProbeAnswerSchema`): `fontFile`, a video's `displaySize`, a template's `fontFamilies`
+/// and `slotDefs`; [`wire`] reads them back into `fin_core`'s records.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Probed {
@@ -19,15 +22,15 @@ pub struct Probed {
     pub kind: AssetKind,
     #[serde(default)]
     pub duration: Option<Rational>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "wire::video")]
     pub video: Option<VideoInfo>,
     #[serde(default)]
     pub audio: Option<AudioInfo>,
     #[serde(default)]
     pub image: Option<ImageInfo>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "wire::lottie")]
     pub lottie: Option<LottieInfo>,
-    #[serde(default)]
+    #[serde(default, rename = "fontFile")]
     pub font: Option<FontFile>,
     #[serde(default)]
     pub lut: Option<LutInfo>,
@@ -137,4 +140,38 @@ pub(crate) fn probe_payload(
         payload["branch"] = json!(b);
     }
     payload
+}
+
+/// The answer's names of `fin_core` records' keys (#571), read back into the records.
+mod wire {
+    use fin_core::{LottieInfo, VideoInfo};
+    use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+    use serde_json::Value;
+
+    pub fn video<'de, D: Deserializer<'de>>(d: D) -> Result<Option<VideoInfo>, D::Error> {
+        renamed(d, &[("displaySize", "display")])
+    }
+
+    pub fn lottie<'de, D: Deserializer<'de>>(d: D) -> Result<Option<LottieInfo>, D::Error> {
+        renamed(d, &[("fontFamilies", "fonts"), ("slotDefs", "slots")])
+    }
+
+    fn renamed<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+        d: D,
+        keys: &[(&str, &str)],
+    ) -> Result<Option<T>, D::Error> {
+        let Some(mut v) = Option::<Value>::deserialize(d)? else {
+            return Ok(None);
+        };
+        if let Some(m) = v.as_object_mut() {
+            for (wire, record) in keys {
+                if let Some(x) = m.remove(*wire) {
+                    m.insert((*record).to_string(), x);
+                }
+            }
+        }
+        serde_json::from_value(v)
+            .map(Some)
+            .map_err(serde::de::Error::custom)
+    }
 }

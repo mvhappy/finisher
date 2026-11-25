@@ -64,6 +64,7 @@ type Request =
   | { op: "listener" }
   | { op: "interrupt"; sessionId: string; by?: string }
   | { op: "end"; sessionId: string }
+  | { op: "delete"; sessionId: string }
   | { op: "waitNode"; sessionId: string; kind: string }
   | { op: "seed"; sessionId: string; approvals: number; children: number; tries: number; notes?: number };
 
@@ -114,6 +115,12 @@ async function handle(r: Request): Promise<unknown> {
       const person = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true } as const;
       const s = await Effect.runPromise(agents!.runtime.end(r.sessionId, person));
       return { status: s.status };
+    }
+    case "delete": {
+      // Removes the session as its owner (`agent.session.delete`; #731: its folder is tombstoned for gc).
+      const person = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true } as const;
+      await Effect.runPromise(agents!.runtime.delete(r.sessionId, person));
+      return {};
     }
     case "waitNode": {
       for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 20))) {

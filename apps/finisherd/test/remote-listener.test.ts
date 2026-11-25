@@ -179,7 +179,7 @@ describe("the remote listener", () => {
     writeFileSync(a.keyFile, other);
     remote().reload();
     expect(await peerPin(port)).toBe(b.spki);
-    expect((await listeners(c)).warnings).toContainEqual(expect.objectContaining({ code: "TLS_FILES_INVALID", reason: "keyMismatch" }));
+    expect((await listeners(c)).warnings).toContainEqual(expect.objectContaining({ code: "TLS_FILES_INVALID", details: expect.objectContaining({ reason: "keyMismatch" }) }));
   });
 
   test("a wss RPC session outlives the header timeout; the per-address cap and Origin hold (review of Task 10)", { timeout: 40_000 }, async () => {
@@ -346,6 +346,6 @@ describe("the remote listener", () => {
     expect(readServerSettings(serverData)).toMatchObject({ loopbackPort: port, invalid: [{ key: "server.remote", code: "SETTINGS_INVALID" }] });
     const { server, c } = await start();
     expect(server.info.wsPort).toBe(port);
-    expect((await listeners(c)).warnings).toContainEqual(expect.objectContaining({ code: "SETTINGS_INVALID", key: "server.remote" }));
+    expect((await listeners(c)).warnings).toContainEqual(expect.objectContaining({ code: "SETTINGS_INVALID", details: expect.objectContaining({ key: "server.remote" }) }));
   });
 });

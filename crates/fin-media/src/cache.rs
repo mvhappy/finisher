@@ -397,7 +397,7 @@ impl EntryMeta {
 #[serde(rename_all = "camelCase")]
 pub struct RecipeUsage {
     pub bytes: u64,
-    pub entries: u64,
+    pub entries_total: u64,
 }
 
 /// `media.cache.status` (`fin cache status`): what the cache holds against its cap.
@@ -406,11 +406,11 @@ pub struct RecipeUsage {
 pub struct CacheStatus {
     /// Every entry's files and `meta.json`.
     pub bytes: u64,
-    pub entries: u64,
+    pub entries_total: u64,
     /// Eviction keeps `bytes` at or below this (Decision 12).
     pub cap_bytes: u64,
     /// Entries with at least one pin (never evicted).
-    pub pinned: u64,
+    pub pinned_total: u64,
     pub by_recipe: BTreeMap<String, RecipeUsage>,
 }
 

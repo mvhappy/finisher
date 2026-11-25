@@ -125,7 +125,7 @@ fn search_info_and_status_mark_what_install_refuses_before_download() {
         json!({ "keys": ["embargo", "zone"] })
     );
     // The registry's count drops none of them (the malformed one is not a package).
-    assert_eq!(reg.status(r.clock.as_ref()).plugins, 4);
+    assert_eq!(reg.status(r.clock.as_ref()).plugins_total, 4);
 
     let out = r.tmp.path().join("fetched.finpkg");
     let fetch = |id: &str, version: Option<&str>| {
@@ -135,6 +135,7 @@ fn search_info_and_status_mark_what_install_refuses_before_download() {
             v.as_ref(),
             &out,
             r.clock.as_ref(),
+            &this_host(),
         )
     };
     for (id, version, keys) in [
@@ -195,7 +196,13 @@ fn an_unknown_platform_matches_no_host_and_needs_a_newer_one() {
     let out = r.tmp.path().join("fetched.finpkg");
     for id in ["@acme/far", "@acme/both"] {
         let e = reg
-            .verified_target(&PluginId::parse(id).unwrap(), None, &out, r.clock.as_ref())
+            .verified_target(
+                &PluginId::parse(id).unwrap(),
+                None,
+                &out,
+                r.clock.as_ref(),
+                &this_host(),
+            )
             .expect_err("refused");
         assert_eq!(e.code, "PLUGIN_HOST_TOO_OLD", "{id}: {e:?}");
         assert_eq!(e.details["keys"], json!(["platforms"]), "{id}");

@@ -236,7 +236,7 @@ fn watch(id: &str, out: &mut Progress<'_>, until: Instant) -> Result<Step, CoreE
             "jobs.watch",
             json!({ "ids": [id] }),
             |ev| {
-                let view = &ev["job"];
+                let view = &ev["jobView"];
                 // A member fin does not know is skipped (arch D39), not taken for a state.
                 match ev["type"].as_str() {
                     Some("progress") if view.is_object() => out.progress(&view["progress"]),

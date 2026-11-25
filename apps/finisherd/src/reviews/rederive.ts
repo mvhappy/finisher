@@ -61,7 +61,7 @@ export function rederive(w: ReviewWorkflow, projectId: string): Effect.Effect<Re
         items.some((i) => i.author === undefined && (REVIEW_OPEN_STATES.includes(i.state) || i.state === "dismissed" || i.state === "rejected"));
       for (const b of branches) {
         if (limited || made.length >= REDERIVE_MAX) break;
-        if (b.state !== "active" || b.parent == null || !CREDENTIAL_AUTHOR.test(b.createdBy) || seen(ofPair(read(), b))) continue;
+        if (b.state !== "active" || b.parent == null || !CREDENTIAL_AUTHOR.test(b.author) || seen(ofPair(read(), b))) continue;
         yield* w.marks
           .shared(
             projectId,

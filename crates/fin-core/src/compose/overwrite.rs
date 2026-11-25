@@ -17,7 +17,7 @@ const SPLIT: &str = "$split";
 /// Ops for an overwrite of `[at, at + duration)` on `track` with an item of `body` named `id`
 /// (a `$name` placeholder): the `item.split` of the one item strictly containing the range at
 /// `at` (its right part `$split`, or `$split_` when `id` is `$split`), then the `item.insert`
-/// in `overwrite` mode. `echo` is `{ mode: "overwrite", split: { item, offset, id } | null }`.
+/// in `overwrite` mode. `echo` is `{ mode: "overwrite", split: { item, cutOffset, id } | null }`.
 /// `NOT_FOUND` for an unknown track; everything else is the ops' own validation.
 pub fn overwrite(
     project: &Project,
@@ -58,7 +58,7 @@ pub(crate) fn overwrite_named(
     let mut split = Value::Null;
     if let Some(it) = containing {
         let offset = at.checked_sub(it.start)?;
-        split = json!({ "item": it.id, "offset": offset, "id": right });
+        split = json!({ "item": it.id, "cutOffset": offset, "id": right });
         ops.push(
             ItemSplit {
                 item: it.id.clone(),

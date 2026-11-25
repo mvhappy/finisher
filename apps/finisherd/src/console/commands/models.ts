@@ -40,8 +40,8 @@ export async function models(ctx: CommandContext): Promise<number> {
   }
   requireTty(ctx.prompt, "models rm");
   const r = await withConnection(ctx, (c) =>
-    confirmed<{ removed: string[] }>(c, ctx.prompt, `This deletes the files of ${names.join(", ")}; an analysis that needs them fetches them again.`, proceed, "models.rm", { models: names }),
+    confirmed<{ removedModels: string[] }>(c, ctx.prompt, `This deletes the files of ${names.join(", ")}; an analysis that needs them fetches them again.`, proceed, "models.rm", { models: names }),
   );
-  ctx.output.out(has(ctx.args, "json") ? JSON.stringify(r) : `Removed ${r.removed.join(", ")}.`);
+  ctx.output.out(has(ctx.args, "json") ? JSON.stringify(r) : `Removed ${r.removedModels.join(", ")}.`);
   return 0;
 }

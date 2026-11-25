@@ -69,7 +69,7 @@ async function fixture(): Promise<Fixture> {
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
   await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }));
-  const side = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-side", author: "u", name: "side", from: "main" }))) as { branch: BranchView }).branch.id;
+  const side = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-side", author: "u", name: "side", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
   for (const txId of ["s1", "s2"]) await e.commit(JSON.stringify({ txId, author: "u", branch: side, baseRev: await e.head(side), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);
@@ -97,7 +97,7 @@ const decide = (f: Fixture, item: ReviewItem, decision: "accept" | "reject") =>
   f.reviews.workflow.decide(person, { itemId: item.id, expect: current(f, item).snapshot!, decisions: ["s1", "s2"].map((txId) => ({ txId, decision })) });
 const merge = (f: Fixture, item: ReviewItem, idemKey: string) => mergeReview(f.reviews.workflow, person, { itemId: item.id, expect: current(f, item).snapshot!, idemKey });
 /** The source's generation now, as a fresh review plan reports it. */
-const generation = async (f: Fixture) => (JSON.parse(await f.e.reviewPlan(JSON.stringify({ from: f.side, into: "main" }))) as ReviewPlan).source.generation;
+const generation = async (f: Fixture) => (JSON.parse(await f.e.reviewPlan(JSON.stringify({ from: f.side, into: "main" }))) as ReviewPlan).sourceHead.branchGeneration;
 const dropsOnMain = async (f: Fixture) => (JSON.parse(await f.e.opsSince("main", 0)) as CommittedTx[]).filter((r) => r.link?.kind === "drop").length;
 
 const rewound = (item: ReviewItem) => ({

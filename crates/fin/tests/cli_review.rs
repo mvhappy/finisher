@@ -121,7 +121,7 @@ impl World {
             "--title",
             "Tighten the intro",
         ]));
-        doc["item"]["id"].as_str().unwrap().to_string()
+        doc["review"]["id"].as_str().unwrap().to_string()
     }
     fn show(&self, id: &str) -> Value {
         ok(self.local(&["review", "show", id]))
@@ -160,18 +160,18 @@ fn fin_review_request_ls_show_comment_close() {
         "Tighten the intro",
     ]));
     assert_eq!(first["existing"], false, "{first}");
-    let id = first["item"]["id"].as_str().unwrap().to_string();
-    assert_eq!(first["item"]["kind"], "branchReview");
-    assert_eq!(first["item"]["state"], "open");
+    let id = first["review"]["id"].as_str().unwrap().to_string();
+    assert_eq!(first["review"]["kind"], "branchReview");
+    assert_eq!(first["review"]["state"], "open");
     // A second request for the same pair answers the open item.
     let again = ok(w.agent(&["review", "request", "--branch", "work", "--title", "Again"]));
     assert_eq!(again["existing"], true, "{again}");
-    assert_eq!(again["item"]["id"], id.as_str());
+    assert_eq!(again["review"]["id"], id.as_str());
 
     let ls = ok(w.local(&["review", "ls", "--state", "open"]));
-    assert_eq!(ls["items"].as_array().unwrap().len(), 1, "{ls}");
+    assert_eq!(ls["reviews"].as_array().unwrap().len(), 1, "{ls}");
     let none = ok(w.local(&["review", "ls", "--kind", "mergeConflict"]));
-    assert_eq!(none["items"], json!([]), "{none}");
+    assert_eq!(none["reviews"], json!([]), "{none}");
 
     let view = w.show(&id);
     assert_eq!(view["stale"], false, "{view}");
@@ -191,7 +191,7 @@ fn fin_review_request_ls_show_comment_close() {
         "SCOPE_DENIED",
     );
     let closed = ok(w.local(&["review", "close", &id, "--dismissed"]));
-    assert_eq!(closed["item"]["state"], "dismissed", "{closed}");
+    assert_eq!(closed["review"]["state"], "dismissed", "{closed}");
     assert_error(
         &w.local(&["review", "show", "no-such-item"]),
         3,
@@ -265,7 +265,7 @@ fn fin_review_decide_merge_and_the_drop() {
     ok(w.local(&["review", "decide", &id, "--accept", &origins[2]]));
 
     let merged = ok(w.local(&["review", "merge", &id]));
-    assert_eq!(merged["item"]["state"], "merged", "{merged}");
+    assert_eq!(merged["review"]["state"], "merged", "{merged}");
     assert_eq!(merged["targetMoved"], false);
     assert_eq!(
         merged["merge"]["merged"].as_array().unwrap().len(),
@@ -273,7 +273,7 @@ fn fin_review_decide_merge_and_the_drop() {
         "{merged}"
     );
     // The rejected one is a drop on main: a plain merge leaves it out.
-    let source = merged["item"]["source"].as_str().unwrap();
+    let source = merged["review"]["source"].as_str().unwrap();
     let plain = ok(w.local(&["merge", source, "--skip-conflicting"]));
     let excluded = plain["merge"]["excluded"].as_array().unwrap();
     assert!(
@@ -302,7 +302,7 @@ fn fin_review_decide_as_local_works() {
         "--reason",
         "redo",
     ]));
-    assert_eq!(changes["item"]["state"], "changesRequested", "{changes}");
+    assert_eq!(changes["review"]["state"], "changesRequested", "{changes}");
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn fin_review_merge_as_agent_is_scope_denied() {
     let id = w.request();
     let denied = w.agent(&["review", "merge", &id, "--accept-pending"]);
     assert_error(&denied, 7, "SCOPE_DENIED");
-    assert_eq!(w.show(&id)["item"]["state"], "open");
+    assert_eq!(w.show(&id)["review"]["state"], "open");
 }
 
 #[test]
@@ -320,7 +320,7 @@ fn expect_taken_from_fresh_get() {
     let w = world!("expect_taken_from_fresh_get");
     w.edit();
     let id = w.request();
-    let old = w.show(&id)["item"]["snapshot"].to_string();
+    let old = w.show(&id)["review"]["snapshot"].to_string();
     let o = w.origins(&id)[0].clone();
     // A commit lands on the source after the review was planned: the view says stale, a
     // decision against the item's own snapshot still goes through.

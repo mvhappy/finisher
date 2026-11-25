@@ -158,10 +158,10 @@ fn commit_is_rename_then_insert() {
     assert!(!out.join(&key).join("proxy.mp4").exists());
     assert_eq!(c.lookup(&key).unwrap(), Some(meta));
     let st = c.status().unwrap();
-    assert_eq!(st.entries, 1);
+    assert_eq!(st.entries_total, 1);
     let meta_len = fs::metadata(dir.join("meta.json")).unwrap().len();
     assert_eq!(st.bytes, 14 + meta_len);
-    assert_eq!(st.by_recipe["proxy-1080"].entries, 1);
+    assert_eq!(st.by_recipe["proxy-1080"].entries_total, 1);
 
     // The order: with the hook stopping after the rename, the directory is in place and the
     // index has no row yet.
@@ -175,7 +175,7 @@ fn commit_is_rename_then_insert() {
             .is_file()
     );
     assert_eq!(c.lookup(&key2).unwrap(), None);
-    assert_eq!(c.status().unwrap().entries, 1);
+    assert_eq!(c.status().unwrap().entries_total, 1);
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn foreign_dir_not_adopted() {
             "never followed"
         );
     }
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]
@@ -282,11 +282,11 @@ fn row_without_dir_dropped() {
     let (mut c, adopted) = fx.open(None);
     assert_eq!(adopted.dropped, 1, "{adopted:?}");
     assert_eq!(c.lookup(&key).unwrap(), None);
-    assert_eq!(c.status().unwrap().entries, 1);
+    assert_eq!(c.status().unwrap().entries_total, 1);
     // While open: a lookup that finds the directory gone drops the row.
     fs::remove_dir_all(entry_dir(&fx.root(), &key_of(&key2))).unwrap();
     assert_eq!(c.lookup(&key2).unwrap(), None);
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 /// Three committed entries a, b, c (in that order of use); their keys.
@@ -319,7 +319,7 @@ fn pinned_not_evicted() {
             .unwrap()
     );
     assert!(c.pin(&a, "bad holder").is_err());
-    assert_eq!(c.status().unwrap().pinned, 2);
+    assert_eq!(c.status().unwrap().pinned_total, 2);
     let r = c.gc(Some(0)).unwrap();
     assert_eq!(r.evicted, 1);
     assert!(present(&mut c, &a) && present(&mut c, &b) && !present(&mut c, &k3));
@@ -334,7 +334,7 @@ fn pinned_not_evicted() {
     assert_eq!(c.pins_of(&key).unwrap(), ["project:p1"]);
     assert_eq!(c.unpin_project("p1").unwrap(), 2);
     assert_eq!(c.gc(Some(0)).unwrap().evicted, 2);
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]
@@ -404,7 +404,7 @@ fn concurrent_commit_same_key_first_wins() {
     let (m1, m2) = (t1.join().unwrap(), t2.join().unwrap());
     assert_eq!(m1, m2, "both answer the winner's entry");
     let mut c = c.lock().unwrap();
-    assert_eq!(c.status().unwrap().entries, 1);
+    assert_eq!(c.status().unwrap().entries_total, 1);
     let kept = fs::read(entry_dir(&fx.root(), &key_of(&key)).join("proxy.mp4")).unwrap();
     let winner_first = kept == b"first";
     assert!(winner_first || kept == b"second");
@@ -431,7 +431,7 @@ fn cache_io_on_full_volume() {
     // Nothing moved, nothing indexed.
     assert!(out.join(&key).join("proxy.mp4").is_file());
     assert!(!entry_dir(&fx.root(), &key_of(&key)).exists());
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
     // With room, the same output commits.
     c.faults.free_bytes = None;
     c.commit(&out, &key, &[]).unwrap();
@@ -460,7 +460,7 @@ fn cache_io_on_full_volume_real_enospc() {
     let e = c.commit(&out, &key, &[]).unwrap_err();
     assert_eq!(e.code, "CACHE_IO", "{e:?}");
     assert_eq!(e.details["reason"], "full");
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]
@@ -526,7 +526,7 @@ fn bad_outputs_are_refused_and_nothing_is_placed() {
     let (mut c, _) = fx.open(None);
     let none_placed = |c: &Cache, key: &str| {
         assert!(!entry_dir(&fx.root(), &key_of(key)).exists());
-        assert_eq!(c.status().unwrap().entries, 0);
+        assert_eq!(c.status().unwrap().entries_total, 0);
     };
     // The committed key is not the one meta.json computes.
     let (out, key) = fx.job("j1", &input("fp1"), FILES);
@@ -762,7 +762,7 @@ fn byte_counts_that_overflow_are_plan_mismatch() {
     let e = c.commit(&out, &meta.key, &[]).unwrap_err();
     assert_eq!(e.code, "PLAN_MISMATCH", "{e:?}");
     assert_eq!(e.details["reason"], "cacheEntry");
-    assert_eq!(c.status().unwrap().entries, 0);
+    assert_eq!(c.status().unwrap().entries_total, 0);
 }
 
 #[test]

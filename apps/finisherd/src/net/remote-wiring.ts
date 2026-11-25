@@ -147,7 +147,7 @@ export function serverControlOf(d: {
     warnings: () => [
       ...d.secrets.warnings(),
       ...d.remote.warnings(),
-      ...d.settings.invalid.map(({ key, code }) => ({ code, key, message: `settings.json ${key} is not used: it does not fit its schema` })),
+      ...d.settings.invalid.map(({ key, code }) => ({ code, message: `settings.json ${key} is not used: it does not fit its schema`, details: { key } })),
     ],
   };
 }

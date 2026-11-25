@@ -207,6 +207,9 @@ registry! {
     RegistryRefresh(p::RegistryRefresh) = "registry.refresh" v 1 [FinNode];
     PluginStats(p::PluginStats) = "plugin.stats" v 1 [Finisherd];
     PluginExit(p::PluginExit) = "plugin.exit" v 1 [Finisherd];
+    // `plugin.command` names the current command only. A `calledAs` (a keyed hash of the
+    // spelling a call used, plugins §3.8 item 6) joins it only when the kind next gets a schema
+    // bump for another reason (owner ruling on #747): the approval records carry the spelling.
     PluginCommand(p::PluginCommand) = "plugin.command" v 1 [Finisherd];
     ErrorInternal(p::ErrorInternal) = "error.internal" v 1 [FinNode, Finisherd];
     ErrorPanic(p::ErrorPanic) = "error.panic" v 1 via w::ErrorPanicIn [Fin, Mcp, Finisherd, FinNode];

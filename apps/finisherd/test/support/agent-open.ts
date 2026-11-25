@@ -40,7 +40,7 @@ export function rpcBranchOps(c: NdjsonClient, core?: AgentCore): SessionBranchOp
     createBranch: (projectId, req) => {
       const registry = core === undefined ? undefined : REGISTRIES.get(core);
       if (registry !== undefined) return registryBranchOps(registry, actorFor(LOCAL, {})).createBranch(projectId, req);
-      return Effect.map(call<{ branch: BranchView }>("branch.create", { projectId, ...req }), (r) => r.branch);
+      return Effect.map(call<{ branchInfo: BranchView }>("branch.create", { projectId, ...req }), (r) => r.branchInfo);
     },
     archiveBranch: (projectId, req) => call("branch.set", { projectId, ...req, archived: true }),
   };

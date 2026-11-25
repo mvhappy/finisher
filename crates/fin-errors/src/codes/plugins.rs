@@ -154,15 +154,21 @@ pub struct PluginCommandRenamed {
 #[serde(deny_unknown_fields)]
 pub struct NameChange {
     pub reason: NameChangeReason,
-    /// The spelling (for `noAlias`, the removed command's name).
+    /// The spelling (for `noAlias` and `removedEarly`, the removed command's name; for
+    /// `notRemoved`, the declared name).
     pub name: String,
-    /// The command of the version that names it (for `noAlias`, the new command).
+    /// The command of the version that names it (for `noAlias`, the new command; for
+    /// `removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the
+    /// declared name).
     pub command: String,
 }
 
 /// `dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live
 /// alias turned retired without a higher major version (0.x: minor); `revived`: a retired
-/// alias runs again; `noAlias`: a command went with all its names while a new one came.
+/// alias runs again; `noAlias`: a command went with all its names while a new one came, and
+/// its removal was not declared; `removedEarly`: a command went with all its names without a
+/// higher major version (0.x: minor; #747); `notRemoved`: a command declared removed
+/// (`--removes`) did not go.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum NameChangeReason {
@@ -170,6 +176,8 @@ pub enum NameChangeReason {
     RetiredEarly,
     Revived,
     NoAlias,
+    RemovedEarly,
+    NotRemoved,
 }
 
 impl Details for PluginCommandRenamed {

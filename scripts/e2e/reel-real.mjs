@@ -74,10 +74,10 @@ export async function realFonts(tmp) {
     assertEqual(untag(track), "t3_<tag>", "caption track id");
     writeFileSync(join(project, "words.json"), JSON.stringify(REAL_WORDS));
     const imported = f(["caption", "import", "--track", track, "--words", "words.json", "--style", "preset:bold"]);
-    assertEqual(imported.resolved.fonts.planned.map((p) => [p.key, p.source.entry]), REAL_PINS, "real pins");
+    assertEqual(imported.resolved.fonts.planned.map((p) => [p.key, p.fontSource.entry]), REAL_PINS, "real pins");
     // Every catalog file is listed; a pinned one names its keys on the row of its style (Inter's
     // variable file serves 400 and 700 from one file).
-    const pinnedRows = (st) => st.files.filter((x) => x.keys.length > 0).map((x) => [x.keys.join(), x.entry, x.style, x.state.state]);
+    const pinnedRows = (st) => st.files.filter((x) => x.keys.length > 0).map((x) => [x.keys.join(), x.entry, x.style, x.cache.kind]);
     const want = REAL_PINS.map(([key, entry]) => [key, entry, entry === "inter" ? "bold" : "regular", "cached"]);
     await waitFor(
       "every pinned real font cached",

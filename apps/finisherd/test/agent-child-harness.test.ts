@@ -113,7 +113,7 @@ describe("AGENT-6 over RPC: agent.session.start from a session's credential", ()
     const local = await server.local();
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
     ok(await commit(local, projectId, tx("01T00000000000000000000001", 0, [addAsset()])));
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     const t0 = Date.now();
     while (server.core.store.get(session.id)!.status !== "running") {
       if (Date.now() - t0 > 8000) throw new Error("the parent never ran");
@@ -128,6 +128,6 @@ describe("AGENT-6 over RPC: agent.session.start from a session's credential", ()
     }
     expect(count()).toBe(before);
     // The parent's own harness is fine.
-    expect(ok<{ session: Session }>(await parentClient.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session).toMatchObject({ parent: session.id, harness: "fake" });
+    expect(ok<{ sessionInfo: Session }>(await parentClient.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo).toMatchObject({ parent: session.id, harness: "fake" });
   });
 });

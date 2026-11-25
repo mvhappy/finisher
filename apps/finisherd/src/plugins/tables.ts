@@ -122,7 +122,7 @@ function toRegistryRow(r: RegistryDbRow): RegistryRow {
   return {
     ...base,
     lastRefresh: {
-      at: r.lastRefreshAt,
+      endedAt: r.lastRefreshAt,
       by: r.lastRefreshBy ?? "",
       byHuman: r.lastRefreshByHuman === 1,
       ok: r.lastRefreshOk === 1,

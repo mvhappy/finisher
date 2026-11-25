@@ -32,9 +32,9 @@ export interface TemplatesDeps {
 export interface ListedTemplate {
   readonly name: string;
   readonly title: string;
-  readonly version: number;
-  readonly video: string;
-  readonly audio: string;
+  readonly templateVersion: number;
+  readonly videoCodec: string;
+  readonly audioCodec: string;
   /** `software` when the template forces a software encoder (6E Task 32); absent for `auto`. */
   readonly encoder?: "software";
   readonly pack?: { readonly id: string; readonly version: string };
@@ -55,9 +55,9 @@ function listed(t: FormatTemplate, purpose: RenderPurpose, caps: MediaCapabiliti
   return {
     name,
     title: t.title,
-    version: t.version,
-    video: t.video.codec,
-    audio: t.audio.codec,
+    templateVersion: t.version,
+    videoCodec: t.video.codec,
+    audioCodec: t.audio.codec,
     ...(t.video.encoder === "software" ? { encoder: "software" as const } : {}),
     ...(pack === undefined ? {} : { pack }),
     supported: refusal === null,

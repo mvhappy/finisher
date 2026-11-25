@@ -286,7 +286,7 @@ fn overwrite_inside_item_composes_split() {
     assert_eq!(doc["bindings"], json!({ "$split": "c6", "$clip": "c7" }));
     has(
         &doc["resolved"],
-        json!({ "mode": "overwrite", "splits": [{ "item": "c1", "offset": "1", "id": "$split" }] }),
+        json!({ "mode": "overwrite", "splits": [{ "item": "c1", "cutOffset": "1", "id": "$split" }] }),
     );
     // With its audio: both tracks split first.
     let av = dry(&[
@@ -375,17 +375,17 @@ fn trim_echoes_resulting_edge() {
     let end = dry(&["clip", "trim", "c2", "--end", "-1s"]);
     assert_eq!(
         end["resolved"],
-        json!({ "clip": "c2", "edge": "end", "delta": "-1", "mode": "ripple", "edgeAt": "9" })
+        json!({ "clip": "c2", "edge": "end", "delta": "-1", "mode": "ripple", "edgePosition": "9" })
     );
     let start = dry(&["item", "trim", "c2", "--start", "+1s"]);
     has(
         &start["resolved"],
-        json!({ "edgeAt": "5", "items": ["c2", "c4"] }),
+        json!({ "edgePosition": "5", "items": ["c2", "c4"] }),
     );
     let img = dry(&["item", "trim", "img1", "--end", "+1s"]);
     has(
         &img["resolved"],
-        json!({ "edgeAt": "4", "mode": "overwrite" }),
+        json!({ "edgePosition": "4", "mode": "overwrite" }),
     );
 }
 
@@ -668,7 +668,7 @@ fn track_and_timeline_commands_dry_run_and_refuse() {
 
     has(
         &dry(&["track", "remove", "t4"])["resolved"],
-        json!({ "track": "t4", "withItems": false, "items": 0 }),
+        json!({ "track": "t4", "withItems": false, "itemsTotal": 0 }),
     );
     refused(
         &["track", "remove", "t1"],
@@ -677,7 +677,7 @@ fn track_and_timeline_commands_dry_run_and_refuse() {
         "fin track remove t1 --with-items",
     );
     assert_eq!(
-        dry(&["track", "remove", "t1", "--with-items"])["resolved"]["items"],
+        dry(&["track", "remove", "t1", "--with-items"])["resolved"]["itemsTotal"],
         2
     );
 
@@ -936,7 +936,7 @@ fn batch_modes_are_closed() {
     // The lowercase spellings the flags take are what a batch line takes.
     let r = batch(ok_line);
     assert_eq!(r.code, 0, "{}", r.stdout);
-    assert_eq!(r.json["resolved"][0]["resolved"]["mode"], "lift");
+    assert_eq!(r.json["steps"][0]["resolved"]["mode"], "lift");
 }
 
 /// Review #49: every edit command's `mode` schema lists its values.

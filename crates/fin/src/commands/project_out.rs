@@ -8,11 +8,11 @@ use fin_core::Rational;
 use fin_store::wire::{BranchView, RecoverGroup, SkippedFile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-/// `fin project create`: the project made, or (`--dry-run`) the one it would make.
+/// `fin project create`: the project made, or (`--dry-run`) the one it would make; `kind`
+/// says which (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum CreateOutput {
     Created(Created),
     Planned(Planned),
@@ -30,7 +30,7 @@ pub struct Created {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Planned {
     pub dry_run: bool,
-    pub project: Value,
+    pub project: crate::registry_output::Object,
     pub resolved: CreateResolved,
 }
 
@@ -59,32 +59,24 @@ pub struct OpenOutput {
     pub resolved: OpenResolved,
 }
 
-/// The folder opened, or (`--id`) the project id the server opened (#341).
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum OpenResolved {
-    Dir(OpenedDir),
-    Id(OpenedId),
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct OpenedDir {
-    pub dir: String,
-}
-
+/// The folder opened, or (`--id`) the project id the server opened (#341): one object with
+/// the one that applies (no union to tag, #571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OpenedId {
-    pub project_id: String,
+pub struct OpenResolved {
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 /// `fin project status` and `fin project takeover`: the project's storage status
-/// (`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …).
+/// (`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),
+/// as `projectStatus` (#571: `status` is a state's name).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
-    pub status: Value,
+    pub project_status: crate::registry_output::Object,
 }
 
 /// `fin project verify` (`VerifyReport`, every check passed) and `fin project compact`
@@ -92,14 +84,14 @@ pub struct StatusOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReportOutput {
-    pub report: Value,
+    pub report: crate::registry_output::Object,
 }
 
 /// `fin project rebuild`: the `RebuildReport`; `offline` when it ran in-process (no server).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RebuildOutput {
-    pub report: Value,
+    pub report: crate::registry_output::Object,
     pub offline: bool,
 }
 
@@ -115,6 +107,8 @@ pub struct RecoverOutput {
     pub imported: usize,
     pub skipped_files: Vec<SkippedFile>,
     pub dismissed: usize,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub manual: Option<String>,
     pub dry_run: bool,
 }

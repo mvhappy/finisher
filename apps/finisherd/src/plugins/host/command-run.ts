@@ -96,6 +96,8 @@ export interface CommandRunDeps {
     readonly calls: Pick<HostCalls, "hold">;
     /** The branch reach of the host's calls (`checkBranch`); unset until the host serves them. */
     reach?(): Pick<ReachDeps, "subtree"> | undefined;
+    /** The known roots of a project's text (#697); the host's folders alone without it. */
+    rootsOf?(projectId: string): readonly string[];
   };
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   readonly projects: {
@@ -205,7 +207,7 @@ export function makeCommandRun(d: CommandRunDeps) {
         );
       }
       const snap = yield* d.projects.snapshot(req.projectId, branch);
-      const pin = pinOf(snap);
+      const pin = d.host.rootsOf === undefined ? pinOf(snap) : pinOf(snap, d.host.rootsOf(req.projectId));
       const seenAt = d.seenOf?.(principal, req.projectId, branch);
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
