@@ -42497,7 +42497,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin workspace gc`: the list (its hash, count, bytes and first 50 paths), what was\ndeleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, and\n`more` when candidates are left for another run.",
+      "description": "`fin workspace gc`: the list (its hash, count, bytes and first 50 paths), what was\ndeleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, the\nfolders it emptied and removed, and `more` when candidates are left for another run.",
       "properties": {
         "bytes": {
           "format": "uint64",
@@ -42540,6 +42540,16 @@
           "description": "`fin`'s own: a person's listing names the command that deletes it.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "folders": {
+          "default": null,
+          "description": "The folders the deletion emptied and removed (#668; a dry run: 0).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },

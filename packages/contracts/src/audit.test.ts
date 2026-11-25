@@ -14,7 +14,7 @@ describe("audit details", () => {
   });
 
   test("workspace_gc_takes_counts_never_a_path (7G Task 11)", () => {
-    expect(auditDetailsValid("workspace.gc", { projectId: "01project0000000000000000p", count: 3, bytes: 4096, skipped: 1, transport: "socket" })).toBe(true);
+    expect(auditDetailsValid("workspace.gc", { projectId: "01project0000000000000000p", count: 3, bytes: 4096, skipped: 1, folders: 2, transport: "socket" })).toBe(true);
     for (const bad of [{ path: "workspace/s1/a.png" }, { paths: ["a"] }, { bytes: 1.5 }, { hash: "sha256:00" }]) {
       expect(auditDetailsValid("workspace.gc", bad), JSON.stringify(bad)).toBe(false);
     }

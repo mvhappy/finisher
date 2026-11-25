@@ -28,6 +28,14 @@ fn scan(root: &Path, dir: &str) -> Scan {
     scan_beneath(root, None, Path::new(dir), &BTreeSet::new(), 100).unwrap()
 }
 
+fn mtime_ns(m: &std::fs::Metadata) -> i128 {
+    let t = m.modified().unwrap();
+    match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(e) => -(e.duration().as_nanos() as i128),
+    }
+}
+
 fn paths(s: &Scan) -> Vec<&str> {
     s.files.iter().map(|f| f.id.path.as_str()).collect()
 }
@@ -48,7 +56,7 @@ fn scan_lists_regular_files_with_their_identity() {
     assert_eq!(a.id.size, 4);
     assert!(a.blake3.is_none(), "only the sizes asked for are hashed");
     let m = std::fs::metadata(r.join("ws/s1/a.png")).unwrap();
-    assert_eq!(a.id.mtime_ns, mtime_ns(&m).unwrap().to_string());
+    assert_eq!(a.id.mtime_ns, mtime_ns(&m).to_string());
     // Hashing the sizes asked for, and a cap.
     let sized = scan_beneath(&r, None, Path::new("ws"), &BTreeSet::from([2]), 2).unwrap();
     assert!(sized.truncated);
@@ -299,4 +307,162 @@ fn gc_reparse_point_not_followed() {
     );
     assert_eq!(remove_beneath(&r, None, &ids).unwrap(), [Removed::Changed]);
     assert!(outside.join("s1").join("a").exists());
+}
+
+type Hook = Box<dyn FnMut(&Path)>;
+
+thread_local! {
+    /// Run with each folder's path once it is reached and before its names are read (#668).
+    static BEFORE_READ: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn before_read(rel: &Path) {
+    BEFORE_READ.with(|h| {
+        if let Some(f) = h.borrow_mut().as_mut() {
+            f(rel);
+        }
+    });
+}
+
+/// #668: a folder swapped for a link to a folder outside once the scan has reached it (before its
+/// names are read, and before its subfolder is entered): nothing of the outside folder is listed.
+/// Read relative to the folder's handle, the scan lists what the folder held when it was reached.
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_link_mid_scan_lists_nothing_outside() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    write(&r, "ws/s1/a", b"a");
+    write(&r, "ws/s1/sub/b", b"bb");
+    write(&outside, "secret/x", b"xxx");
+    write(&outside, "secret/sub/y", b"yyyy");
+    let (rr, out) = (r.clone(), outside.clone());
+    BEFORE_READ.with(|h| {
+        *h.borrow_mut() = Some(Box::new(move |rel: &Path| {
+            if rel == Path::new("ws/s1") {
+                std::fs::rename(rr.join("ws/s1"), out.join("held")).unwrap();
+                symlink(out.join("secret"), rr.join("ws/s1")).unwrap();
+            }
+        }));
+    });
+    let got = scan_beneath(&r, None, Path::new("ws"), &BTreeSet::from([1, 3]), 100);
+    BEFORE_READ.with(|h| *h.borrow_mut() = None);
+    let got = got.unwrap();
+    assert_eq!(paths(&got), ["ws/s1/a", "ws/s1/sub/b"]);
+    assert_eq!(
+        got.files[0].blake3.as_deref(),
+        Some(blake3::hash(b"a").to_hex().as_str()),
+        "hashed through the folder's handle, never the link"
+    );
+    assert_eq!(got.files[1].id.size, 2);
+}
+
+fn removed_folders(r: &Path, folders: &[&str]) -> Vec<Removed> {
+    let folders: Vec<String> = folders.iter().map(|f| f.to_string()).collect();
+    remove_folders_beneath(r, None, &folders).unwrap()
+}
+
+/// #668: emptied folders go, deepest first, relative to their parent's handle; a folder that is
+/// not empty is refused by the system (and its parents are not tried), a path not plain is never
+/// removed, and a gone folder is `Changed`.
+#[test]
+fn remove_folders_takes_only_empty_folders_deepest_first() {
+    let (_t, r) = root();
+    std::fs::create_dir_all(r.join("ws/s1/a/b")).unwrap();
+    write(&r, "ws/s1/kept/x", b"x");
+    std::fs::create_dir_all(r.join("ws/s1/kept/empty")).unwrap();
+    let got = removed_folders(
+        &r,
+        &[
+            "ws/s1/a/b",
+            "ws/s1/a",
+            "ws/s1/kept/empty",
+            "ws/s1/kept",
+            "ws/s1",
+            "ws/s1/../s1/a",
+            "ws/none",
+        ],
+    );
+    assert_eq!(
+        got,
+        [
+            Removed::Removed,
+            Removed::Removed,
+            Removed::Removed,
+            Removed::Changed,
+            Removed::Changed,
+            Removed::Changed,
+            Removed::Changed
+        ]
+    );
+    assert!(!r.join("ws/s1/a").exists());
+    assert!(r.join("ws/s1/kept/x").exists());
+    // A file is no folder: never removed as one.
+    assert_eq!(removed_folders(&r, &["ws/s1/kept/x"]), [Removed::Changed]);
+    assert!(r.join("ws/s1/kept/x").exists());
+}
+
+/// #668: a folder swapped for a link between the file removal and the folder's, or a folder on
+/// the way swapped for one: nothing outside is removed, and the link stays.
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_link_before_its_removal_removes_nothing_outside() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    std::fs::create_dir_all(r.join("ws/s1/sub")).unwrap();
+    std::fs::create_dir_all(outside.join("empty")).unwrap();
+    // The folder itself a link to an empty folder outside.
+    std::fs::remove_dir(r.join("ws/s1/sub")).unwrap();
+    symlink(outside.join("empty"), r.join("ws/s1/sub")).unwrap();
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("empty").is_dir());
+    assert!(
+        std::fs::symlink_metadata(r.join("ws/s1/sub"))
+            .unwrap()
+            .is_symlink()
+    );
+    // A folder on the way a link: its empty subfolder outside stays.
+    std::fs::remove_file(r.join("ws/s1/sub")).unwrap();
+    std::fs::create_dir_all(outside.join("s1/sub")).unwrap();
+    std::fs::remove_dir_all(r.join("ws/s1")).unwrap();
+    symlink(outside.join("s1"), r.join("ws/s1")).unwrap();
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("s1/sub").is_dir());
+}
+
+/// The Windows half of `a_folder_swapped_for_a_link_before_its_removal_removes_nothing_outside`
+/// (#668): a folder, or a folder on the way, replaced by a junction to an empty folder outside is
+/// never removed through it. Compile-checked on Linux; owed a Windows run (#689).
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_for_a_junction_before_its_removal_removes_nothing_outside() {
+    let junction = |at: &Path, to: &Path| {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(at)
+            .arg(to)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+    };
+    let (_t, r) = root();
+    let (_o, outside) = root();
+    std::fs::create_dir_all(r.join("ws").join("s1")).unwrap();
+    std::fs::create_dir_all(outside.join("empty")).unwrap();
+    junction(&r.join("ws").join("s1").join("sub"), &outside.join("empty"));
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("empty").is_dir());
+    // A folder on the way a junction: its empty subfolder outside stays.
+    std::fs::create_dir_all(outside.join("s1").join("sub")).unwrap();
+    std::fs::remove_dir(r.join("ws").join("s1").join("sub")).unwrap();
+    std::fs::remove_dir(r.join("ws").join("s1")).unwrap();
+    junction(&r.join("ws").join("s1"), &outside.join("s1"));
+    assert_eq!(removed_folders(&r, &["ws/s1/sub"]), [Removed::Changed]);
+    assert!(outside.join("s1").join("sub").is_dir());
 }

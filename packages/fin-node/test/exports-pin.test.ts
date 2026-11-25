@@ -125,6 +125,7 @@ const EXPORT_NAMES = [
   "validatePrivacy",
   "workersBinaryPath",
   "workspaceRemove",
+  "workspaceRemoveFolders",
   "workspaceScan",
 ] as const;
 
@@ -264,6 +265,7 @@ export const VALUE_EXPORTS = [
   finNode.validatePrivacy,
   finNode.workersBinaryPath,
   finNode.workspaceRemove,
+  finNode.workspaceRemoveFolders,
   finNode.workspaceScan,
 ];
 

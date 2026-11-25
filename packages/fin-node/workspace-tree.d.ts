@@ -44,3 +44,12 @@ export declare function workspaceScan(root: string, dir: string, hashSizes: read
  * without sharing deletion) or `failed` (an I/O error on that file: the others still go), in order. `expect` as `workspaceScan`'s (nothing is removed then).
  */
 export declare function workspaceRemove(root: string, files: readonly TreeIdentity[], expect?: RootIdentity): Promise<Array<"removed" | "changed" | "busy" | "failed">>;
+
+/**
+ * Removes each of `folders` (relative to `root`, `/`-separated, deepest first) while it is empty,
+ * relative to its parent folder's open handle reached from `root`'s without following a link
+ * (#668): `removed`, else `changed` (not empty, gone, a link or a file, or a folder on the way
+ * became a link; a folder above one not removed is not tried), `busy` (Windows) or `failed`, in
+ * order. Which folders may go is the caller's to decide. `expect` as `workspaceScan`'s.
+ */
+export declare function workspaceRemoveFolders(root: string, folders: readonly string[], expect?: RootIdentity): Promise<Array<"removed" | "changed" | "busy" | "failed">>;

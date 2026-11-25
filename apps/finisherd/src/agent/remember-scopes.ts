@@ -7,8 +7,17 @@ import { cardPortable } from "./portable-names.ts";
 import { exactlyRememberable } from "./remembered-file.ts";
 import { SHELL_TOOLS } from "./shell-tools.ts";
 
-/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
-export const rememberable = (a: Pick<Approval, "subject">): boolean => (a.subject as { remember?: unknown } | null)?.remember !== false;
+/**
+ * The commands no card of offers "remember" (#668): a `workspace.gc` card's grant is one list the
+ * server made, and a remembered allow of the command would lift every later one's card.
+ */
+export const NEVER_REMEMBERED: ReadonlySet<string> = new Set(["workspace.gc"]);
+
+/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs), nor for a command in `NEVER_REMEMBERED` (a card stored before that rule too). */
+export const rememberable = (a: Pick<Approval, "subject">): boolean => {
+  const s = a.subject as { remember?: unknown; rpc?: unknown } | null;
+  return s?.remember !== false && !(typeof s?.rpc === "string" && NEVER_REMEMBERED.has(s.rpc));
+};
 
 /** Every scope a card may offer, in the order a client shows them. */
 export const REMEMBER_SCOPES: readonly RememberScope[] = ["session", "projectLocal", "project"];

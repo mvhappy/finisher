@@ -3,9 +3,9 @@
 // under the workspace lock (re-checking each file), and that nothing outside the trees, nothing
 // any commit named and nothing of a live session is ever a candidate. The chain, the rule's card
 // and the console are `workspace-server.test.ts`'s.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FinError, Principal, Probe, Session, WorkspaceGcSuccess } from "@finisher/contracts";
 import { blake3Hex } from "@finisher/fin-node";
 import { Deferred, Effect, Fiber } from "effect";
@@ -13,10 +13,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { GC_AGES, type GcDeps, GcLists, type GcRequest, LIST_TTL_MS, workspaceGc } from "../src/agent/workspace/gc.ts";
-import { committedPaths } from "../src/agent/workspace/history.ts";
+import { CommittedCache, committedPaths, type HistorySource } from "../src/agent/workspace/history.ts";
 import { workspaceList } from "../src/agent/workspace/list.ts";
 import { type PlaceDeps, placingCommit, placeWorkspaceFile, STAGING_DIR, workspaceTarget } from "../src/agent/workspace/place.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { finError } from "../src/errors.ts";
 import { trustRoot } from "../src/project-root.ts";
 import { LOCAL } from "../src/principal.ts";
 import { DIR_LINK, linkOrSkip } from "./support/link-or-skip.ts";
@@ -207,6 +208,7 @@ describe("what gc deletes", () => {
       deleted: ["assets/p-1111111111111111.png", "workspace/S1/a.png"],
       skipped: [{ path: "workspace/S1/b.png", reason: "changed" }],
       bytes: "assets/p-1111111111111111.png".length + 1,
+      folders: 0,
     });
     expect(existsSync(join(dir, "workspace/S1/new.png"))).toBe(true);
     expect(readFileSync(join(dir, "workspace/S1/b.png"), "utf8")).toBe("b changed");
@@ -214,7 +216,7 @@ describe("what gc deletes", () => {
     expect(store.placements.get(P, "assets/p-1111111111111111.png")).toBeUndefined();
     expect((await fail(workspaceGc(deps, LOCAL, { projectId: P, list: l.list }))).details).toMatchObject({ reason: "listExpired" });
     // gc_audited: one row of counts, no path.
-    expect(audits).toEqual([{ projectId: P, count: 2, bytes: r.bytes, skipped: 1 }]);
+    expect(audits).toEqual([{ projectId: P, count: 2, bytes: r.bytes, skipped: 1, folders: r.folders }]);
   });
 
   test("the list sent must be the one the server made; a deletion needs one", async () => {
@@ -289,19 +291,92 @@ describe("what gc deletes", () => {
     expect(DIR_LINK).toBeDefined();
   });
 
-  test("placement_waits_for_the_workspace_lock: a placing waits while gc (or anyone) holds the lock", async () => {
-    write("workspace/S1/logo.png", Buffer.from("89504e470d0a1a0a0000000d4948445200000008000000080806000000c40fbe8b", "hex"));
-    const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => true, now: () => now, lock: store.placements.lock };
+  const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000008000000080806000000c40fbe8b", "hex");
+  const pngProbe = { kind: "image", fingerprint: "fp", image: { width: 8, height: 8 } } as unknown as Probe;
+  const placeDepsOf = (): PlaceDeps => ({ placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => true, now: () => now, lock: store.placements.lock });
+  /** A placing of `rel` whose probe of the staged copy waits for `gate` (it resolves `probing` with the staged path first). */
+  const heldPlacing = async (rel: string) => {
+    write(rel, PNG);
+    const gate = Effect.runSync(Deferred.make<void>());
+    let probing!: (staged: string) => void;
+    const staged = new Promise<string>((r) => (probing = r));
+    const target = (await workspaceTarget(dir, join(dir, rel)))!;
+    const placing = Effect.runPromise(placeWorkspaceFile(placeDepsOf(), P, dir, target, (path) => Effect.andThen(Effect.sync(() => probing(path)), Effect.as(Deferred.await(gate), pngProbe))));
+    return { staged, placing, release: () => Effect.runSync(Deferred.succeed(gate, undefined)) };
+  };
+
+  test("placement_waits_for_the_workspace_lock: staging and probing run while gc (or anyone) holds the lock; placing and its record wait for it", async () => {
+    write("workspace/S1/logo.png", PNG);
     const release = Effect.runSync(Deferred.make<void>());
     const held = Effect.runFork(store.placements.lock.with(P, Deferred.await(release)));
     await new Promise((r) => setTimeout(r, 20));
+    let probed = false;
     const target = (await workspaceTarget(dir, join(dir, "workspace/S1/logo.png")))!;
-    const placing = Effect.runPromise(placeWorkspaceFile(placeDeps, P, dir, target, () => Effect.succeed({ kind: "image", fingerprint: "fp", image: { width: 8, height: 8 } } as unknown as Probe)));
+    const placing = Effect.runPromise(placeWorkspaceFile(placeDepsOf(), P, dir, target, () => Effect.sync(() => ((probed = true), pngProbe))));
     await new Promise((r) => setTimeout(r, 100));
-    expect(existsSync(join(dir, "assets"))).toBe(false);
+    expect(probed).toBe(true);
+    expect(existsSync(join(dir, "assets")) && readdirSync(join(dir, "assets")).length > 0).toBe(false);
+    expect(store.placements.list(P)).toEqual([]);
     Effect.runSync(Deferred.succeed(release, undefined));
     await Effect.runPromise(Fiber.join(held));
     expect((await placing).placed?.path).toMatch(/^assets\/logo-[0-9a-f]{16}\.png$/);
+    expect(store.placements.list(P).length).toBe(1);
+  });
+
+  test("a commit lands while a placing is staging (the lock is not held through the stage and probe)", async () => {
+    placed("assets/p-1111111111111111.png", { ageMs: DAY });
+    const p = await heldPlacing("workspace/S1/logo.png");
+    await p.staged;
+    let ran = false;
+    const tx = { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "assets/p-1111111111111111.png" } }] };
+    await Effect.runPromise(placingCommit(placeDepsOf(), P, tx, Effect.sync(() => void (ran = true))));
+    expect(ran).toBe(true);
+    p.release();
+    expect((await p.placing).placed?.path).toMatch(/^assets\/logo-/);
+  });
+
+  test("gc never lists a staging file a placing is still using; placings of one project stage one at a time", async () => {
+    write(`${STAGING_DIR}/leftover`, "x", 2 * 3_600_000);
+    const first = await heldPlacing("workspace/S1/a.png");
+    const staged = await first.staged;
+    const second = await heldPlacing("workspace/S1/b.png");
+    // Hours on, the staging file in use is no leftover.
+    now += 3 * 3_600_000;
+    expect((await dry()).list.paths).toEqual([`${STAGING_DIR}/leftover`]);
+    expect(existsSync(staged)).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    // The second waits in the project's staging queue: one staging file at a time.
+    expect(readdirSync(join(dir, STAGING_DIR)).sort()).toEqual([basename(staged), "leftover"].sort());
+    first.release();
+    await first.placing;
+    await second.staged;
+    second.release();
+    await second.placing;
+    expect(readdirSync(join(dir, STAGING_DIR))).toEqual(["leftover"]);
+  });
+});
+
+describe("the staging queue lets go (#668 re-review)", () => {
+  const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000008000000080806000000c40fbe8b", "hex");
+  const placeDepsOf = (): PlaceDeps => ({ placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => true, now: () => now, lock: store.placements.lock });
+
+  test("after a placing fails, or is interrupted, its staging name leaves the in-flight set: a leftover there is listed again once old", async () => {
+    write("workspace/S1/logo.png", PNG);
+    const target = (await workspaceTarget(dir, join(dir, "workspace/S1/logo.png")))!;
+    const names: string[] = [];
+    // One fails in its probe; one is interrupted while probing.
+    const failed = await Effect.runPromise(Effect.flip(placeWorkspaceFile(placeDepsOf(), P, dir, target, (staged) => Effect.andThen(Effect.sync(() => names.push(basename(staged))), Effect.fail(finError("ASSET_UNREADABLE", "unreadable", {}, "x"))))));
+    expect(failed.code).toBe("ASSET_UNREADABLE");
+    let probing!: () => void;
+    const started = new Promise<void>((r) => (probing = r));
+    const fiber = Effect.runFork(placeWorkspaceFile(placeDepsOf(), P, dir, target, (staged) => Effect.andThen(Effect.sync(() => (names.push(basename(staged)), probing())), Effect.never)));
+    await started;
+    expect(store.placements.lock.inFlight(P).has(names[1]!)).toBe(true);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    expect([...store.placements.lock.inFlight(P)]).toEqual([]);
+    // A file left at either name (the native copy runs on after an interrupt) is a leftover once old.
+    for (const n of names) write(`${STAGING_DIR}/${n}`, "s", 2 * 3_600_000);
+    expect((await dry()).list.paths).toEqual(names.map((n) => `${STAGING_DIR}/${n}`).sort());
   });
 });
 
@@ -383,8 +458,8 @@ test("committed_paths_follow_a_link_on_the_way (review 15): a commit naming a co
   write("assets/x-1111111111111111.png", "x");
   linkOrSkip(join(dir, "assets"), join(dir, "media/linked"), true);
   const ops = [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "media/linked/x-1111111111111111.png" } }];
-  const src = { branches: () => Effect.succeed([{ id: "main" }]), snapshot: () => Effect.die("unused"), opsSince: () => Effect.succeed([{ tx: { ops } }]) };
-  const got = await run(committedPaths(src, P, dir));
+  const src: HistorySource = { branches: () => Effect.succeed([{ id: "main", head: 1 }]), snapshot: () => Effect.die("unused"), opsSinceAt: () => Effect.succeed({ generation: { incarnation: "i", n: 0 }, ops: [{ rev: 1, tx: { ops } }] }) };
+  const got = await run(committedPaths(src, P, dir, new CommittedCache()));
   expect([...got].sort()).toEqual(["assets/x-1111111111111111.png", "media/linked/x-1111111111111111.png"]);
 });
 
@@ -524,4 +599,211 @@ test("gc_dry_run_lists works for an agent session too (the card's list comes fro
   write("workspace/S2/a.png", "a");
   expect((await dry({}, agent("S1"))).deleted).toEqual(["workspace/S2/a.png"]);
   expect(GC_AGES.placement).toBe(DAY);
+});
+
+describe("committedPaths reads incrementally (#668)", () => {
+  type Rec = { rev: number; tx: { ops: unknown[] } };
+  type Branch = { id: string; head: number; parent?: string | null; forkSeq?: number };
+  const named = (rev: number, path: string): Rec => ({ rev, tx: { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path } }] } });
+  /** A history whose branches, records and generations a test moves; each read is logged. */
+  const history = () => {
+    const h = {
+      branches: [{ id: "main", head: 0 }] as Branch[],
+      records: new Map<string, Rec[]>([["main", []]]),
+      generations: new Map<string, number>(),
+      reads: [] as Array<{ branch: string; after: number; got: number }>,
+    };
+    const commit = (branch: string, path: string) => {
+      const rs = h.records.get(branch) ?? [];
+      rs.push(named(rs.length + 1, path));
+      h.records.set(branch, rs);
+      h.branches.find((b) => b.id === branch)!.head = rs.length;
+    };
+    const src: HistorySource = {
+      branches: () => Effect.sync(() => h.branches.map((b) => ({ ...b }))),
+      snapshot: () => Effect.die("unused"),
+      opsSinceAt: (_p, branch, rev) =>
+        Effect.sync(() => {
+          const ops = (h.records.get(branch) ?? []).filter((r) => r.rev > rev);
+          h.reads.push({ branch, after: rev, got: ops.length });
+          return { generation: { incarnation: "i1", n: h.generations.get(branch) ?? 0 }, ops };
+        }),
+    };
+    return { h, commit, src };
+  };
+  const sorted = (s: Set<string>) => [...s].sort();
+
+  test("a second listing reads only the records after the first's, and sees a commit made since", async () => {
+    const { h, commit, src } = history();
+    const cache = new CommittedCache();
+    for (const n of [1, 2, 3]) commit("main", `assets/a${n}.png`);
+    expect(sorted(await run(committedPaths(src, P, dir, cache)))).toEqual(["assets/a1.png", "assets/a2.png", "assets/a3.png"]);
+    commit("main", "assets/a4.png");
+    expect(sorted(await run(committedPaths(src, P, dir, cache)))).toContain("assets/a4.png");
+    await run(committedPaths(src, P, dir, cache));
+    expect(h.reads).toEqual([
+      { branch: "main", after: 0, got: 3 },
+      { branch: "main", after: 3, got: 1 },
+      { branch: "main", after: 4, got: 0 },
+    ]);
+  });
+
+  test("a rewound branch (another generation), a lower head or a moved fork reads the history again; a dropped branch names nothing", async () => {
+    const { h, commit, src } = history();
+    const cache = new CommittedCache();
+    commit("main", "assets/old1.png");
+    commit("main", "assets/old2.png");
+    h.branches.push({ id: "b2", head: 0, parent: "main", forkSeq: 2 });
+    commit("b2", "assets/side.png");
+    expect(sorted(await run(committedPaths(src, P, dir, cache)))).toEqual(["assets/old1.png", "assets/old2.png", "assets/side.png"]);
+    // An import took main's records out and wrote others at the same revs: another generation.
+    h.records.set("main", [named(1, "assets/new1.png"), named(2, "assets/new2.png")]);
+    h.generations.set("main", 1);
+    h.reads.length = 0;
+    expect(sorted(await run(committedPaths(src, P, dir, cache)))).toEqual(["assets/new1.png", "assets/new2.png", "assets/side.png"]);
+    expect(h.reads.filter((r) => r.after === 0).map((r) => r.branch).sort()).toEqual(["b2", "main"]);
+    // A head below what was read (the generation the same): read again.
+    h.records.set("main", [named(1, "assets/new1.png")]);
+    h.branches[0]!.head = 1;
+    expect(sorted(await run(committedPaths(src, P, dir, cache)))).toEqual(["assets/new1.png", "assets/side.png"]);
+    // A branch whose fork moved (another branch under the same id): read again.
+    h.branches[1] = { id: "b2", head: 1, parent: "main", forkSeq: 1 };
+    h.records.set("b2", [named(1, "assets/other.png")]);
+    expect(sorted(await run(committedPaths(src, P, dir, cache)))).toEqual(["assets/new1.png", "assets/other.png"]);
+    // A branch no longer listed names nothing.
+    h.branches.pop();
+    expect(sorted(await run(committedPaths(src, P, dir, cache)))).toEqual(["assets/new1.png"]);
+  });
+
+  test("gc's deletion refreshes under the lock from the listing's revs: a commit since the dry run wins", async () => {
+    const { h, commit, src } = history();
+    const cache = new CommittedCache();
+    deps = { ...deps, committedPaths: (id) => committedPaths(src, id, dir, cache) };
+    commit("main", "assets/kept.png");
+    placed("assets/a-1111111111111111.png", { ageMs: 25 * 3_600_000 });
+    const l = await dry();
+    expect(l.list.paths).toEqual(["assets/a-1111111111111111.png"]);
+    commit("main", "assets/a-1111111111111111.png");
+    h.reads.length = 0;
+    const done = await gc({ list: l.list });
+    expect(done.skipped).toEqual([{ path: "assets/a-1111111111111111.png", reason: "committed" }]);
+    expect(existsSync(join(dir, "assets/a-1111111111111111.png"))).toBe(true);
+    expect(h.reads).toEqual([{ branch: "main", after: 1, got: 1 }]);
+  });
+});
+
+describe("committedPaths under concurrent listings and rewinds (#668 review)", () => {
+  type Rec = { rev: number; tx: { ops: unknown[] } };
+  const named = (rev: number, path: string): Rec => ({ rev, tx: { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path } }] } });
+  const fakeOf = () => {
+    const h = {
+      head: 1,
+      records: [named(1, "assets/g0.png")] as Rec[],
+      generation: 0,
+      hold: undefined as undefined | { held: () => void; release: Promise<void> },
+      churn: false,
+    };
+    const src: HistorySource = {
+      branches: () => Effect.sync(() => [{ id: "main", head: h.head }]),
+      snapshot: () => Effect.die("unused"),
+      opsSinceAt: (_p, _b, rev) =>
+        Effect.suspend(() => {
+          if (h.churn) h.generation += 1;
+          const page = { generation: { incarnation: "i1", n: h.generation }, ops: h.records.filter((r) => r.rev > rev) };
+          const hold = rev === 0 ? h.hold : undefined;
+          if (hold === undefined) return Effect.succeed(page);
+          h.hold = undefined;
+          hold.held();
+          return Effect.promise(() => hold.release.then(() => page));
+        }),
+    };
+    return { h, src };
+  };
+
+  test("two listings across two rewinds never answer an empty set (review blocker)", async () => {
+    const { h, src } = fakeOf();
+    const cache = new CommittedCache();
+    expect([...(await run(committedPaths(src, P, dir, cache)))]).toEqual(["assets/g0.png"]);
+    // Rewound to generation 1; listing A's re-read from rev 0 is held once it has read.
+    h.generation = 1;
+    h.records = [named(1, "assets/g1.png")];
+    let release!: () => void;
+    const held = new Promise<void>((ok) => {
+      h.hold = { held: ok, release: new Promise<void>((r) => (release = r)) };
+    });
+    const a = Effect.runPromise(committedPaths(src, P, dir, cache));
+    await held;
+    // Listing B reads it all meanwhile, then another rewind (generation 2) lands.
+    expect([...(await run(committedPaths(src, P, dir, cache)))]).toEqual(["assets/g1.png"]);
+    h.generation = 2;
+    h.records = [named(1, "assets/g2.png")];
+    release();
+    expect([...(await a)]).toEqual(["assets/g2.png"]);
+    expect([...(await run(committedPaths(src, P, dir, cache)))]).toEqual(["assets/g2.png"]);
+  });
+
+  test("a history that never settles fails the listing (gc then deletes nothing)", async () => {
+    const { h, src } = fakeOf();
+    const cache = new CommittedCache();
+    await run(committedPaths(src, P, dir, cache));
+    h.churn = true;
+    const e = await fail(committedPaths(src, P, dir, cache));
+    expect(e.code).toBe("HISTORY_REWOUND");
+  });
+});
+
+describe("emptied folders (#668)", () => {
+  const ago = (rel: string, ms: number) => utimesSync(join(dir, rel), (now - ms) / 1000, (now - ms) / 1000);
+
+  test("gc removes the folders it emptied, deepest first; never a session's root, a floor, or a folder it did not empty", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a/b/x.png", "x");
+    write("workspace/S1/a/y.png", "y");
+    write("workspace/S1/keep/z.png", "z");
+    committed.add("workspace/S1/keep/z.png");
+    write("workspace/S1/top.png", "t");
+    mkdirSync(join(dir, "workspace/S1/was-empty"), { recursive: true });
+    write("workspace/shared/look/old/sub/o.png", "o", 8 * DAY);
+    write("workspace/shared/look/new/n.png", "n", 8 * DAY);
+    write("workspace/shared/qa/q.json", "q", 8 * DAY);
+    // The folders' own times: `old` and its subfolder 8 days, `new` fresh.
+    ago("workspace/shared/look/old/sub", 8 * DAY);
+    ago("workspace/shared/look/old", 8 * DAY);
+    ago("workspace/shared/look", 8 * DAY);
+    placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
+    write(`${STAGING_DIR}/leftover`, "s", 2 * 3_600_000);
+    const { listed, done } = await listThenDelete();
+    expect(listed.folders).toBe(0);
+    expect(done.deleted).toHaveLength(8);
+    expect(done.folders).toBe(4);
+    for (const gone of ["workspace/S1/a", "workspace/shared/look/old"]) expect(existsSync(join(dir, gone)), gone).toBe(false);
+    for (const kept of ["workspace/S1", "workspace/S1/keep", "workspace/S1/was-empty", "workspace/shared/look", "workspace/shared/look/new", "workspace/shared/qa", "workspace/shared", "workspace", "assets", STAGING_DIR]) {
+      expect(existsSync(join(dir, kept)), kept).toBe(true);
+    }
+    expect(audits.at(-1)).toMatchObject({ count: 8, folders: 4 });
+  });
+
+  test("a session resumed between its files' removal and its folders' keeps its folders", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a/b/x.png", "x");
+    const l = await dry();
+    // The entry's check sees it ended; by the folders' turn it runs again.
+    let asked = 0;
+    deps = { ...deps, session: (id) => ({ ...sessions.get(id)!, status: asked++ === 0 ? "ended" : "running" }) as Session };
+    const done = await gc({ list: l.list });
+    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.folders).toBe(0);
+    expect(existsSync(join(dir, "workspace/S1/a/b"))).toBe(true);
+  });
+
+  test("a folder that holds something new since the listing stays (the system refuses it), and so do its parents", async () => {
+    session("S1", "ended");
+    write("workspace/S1/a/b/x.png", "x");
+    const l = await dry();
+    write("workspace/S1/a/b/new.png", "n");
+    const done = await gc({ list: l.list });
+    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.folders).toBe(0);
+    expect(existsSync(join(dir, "workspace/S1/a/b/new.png"))).toBe(true);
+  });
 });

@@ -309,7 +309,7 @@ const HOOK_FIELDS = {
 };
 
 /** `workspace.gc {projectId, count, bytes, skipped}` (7G Task 11): counts only, never a path. */
-const WORKSPACE_FIELDS = { bytes: Schema.optional(Schema.Int), skipped: Schema.optional(Schema.Int) };
+const WORKSPACE_FIELDS = { bytes: Schema.optional(Schema.Int), skipped: Schema.optional(Schema.Int), folders: Schema.optional(Schema.Int) };
 
 const REVIEW_KINDS_AUDITED: ReadonlyArray<AuditKind> = ["history.drop", "review.merge", "review.policy"];
 const PAIRING: ReadonlyArray<AuditKind> = ["pair.offer", "pair.redeem", "pair.approve", "pair.reject", "pair.expire"];
