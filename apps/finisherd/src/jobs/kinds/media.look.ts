@@ -33,6 +33,7 @@ import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
 import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
 import { templateSizeOnCall } from "../../media/template-size-wait.ts";
+import type { PreviewRetry } from "../../media/preview-retry.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
@@ -87,7 +88,7 @@ export interface MediaKindDeps {
   /** How the family's jobs get their inputs (#327); absent: the local materialiser. */
   readonly materialiser?: JobInputMaterialiser;
   /** `media.proxy`'s cache and capability report (6B-1 Task 14); absent: the kind is not registered. */
-  readonly proxy?: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking?: (codec: string) => ReadonlyArray<string> };
+  readonly proxy?: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking?: (codec: string) => ReadonlyArray<string>; readonly previewRetry?: PreviewRetry };
   /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
   readonly shaderCache?: ShaderCache;
   /** `media.svgCheck`'s verdicts (6D Decision 13); absent: no `media.svgCheck`, and a look draws no SVG. */
@@ -402,7 +403,10 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaFramesKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
-  if (deps.proxy !== undefined) registry.registerKind(mediaPreviewFramesKind({ ...deps, ...report, cache: deps.proxy.cache })); // 6F Task 19
+  if (deps.proxy !== undefined) {
+    const retry = deps.proxy.previewRetry === undefined ? {} : { previewRetry: deps.proxy.previewRetry };
+    registry.registerKind(mediaPreviewFramesKind({ ...deps, ...report, ...retry, cache: deps.proxy.cache })); // 6F Task 19
+  }
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));

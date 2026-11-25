@@ -256,6 +256,12 @@ impl MediaCache {
         self.run(env, move |c| c.pin(&key, &holder))
     }
 
+    /// Removes the entry `key` now unless a job or a response pins it; whether none is left.
+    #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
+    pub fn discard<'e>(&self, env: &'e Env, key: String) -> Result<Object<'e>> {
+        self.run(env, move |c| c.discard(&key))
+    }
+
     #[napi(catch_unwind, ts_return_type = "Promise<boolean>")]
     pub fn unpin<'e>(&self, env: &'e Env, key: String, holder: String) -> Result<Object<'e>> {
         self.run(env, move |c| c.unpin(&key, &holder))

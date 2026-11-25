@@ -22,6 +22,7 @@ import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { beforeGpuJob } from "./caps.ts";
+import type { PreviewRetry } from "./preview-retry.ts";
 import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import { extent, LOOK_WAIT_MS, le, rational, show, type TimelineJson } from "./look.ts";
 
@@ -92,6 +93,8 @@ export interface PreviewFramesDeps {
   readonly engine: Pick<JobEngine, "submit" | "wait">;
   readonly capabilities?: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
   readonly cache: () => MediaCache | undefined;
+  /** Entries drawn with a retryable skip, drawn again when asked for (#238 review B1). */
+  readonly retry?: Pick<PreviewRetry, "redraw">;
   /** The deadline's length (tests); default the look's budget. */
   readonly waitMs?: number;
 }
@@ -128,8 +131,12 @@ function errorOf(job: JobView): FinError {
   return e === undefined || e === null ? finError("JOB_FAILED", `the preview frames job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
-/** Whether the entry `key` holds `file` (it is served for `projects` when it does). */
-async function held(cache: MediaCache, key: string, file: string, projects: ReadonlyArray<string>): Promise<boolean> {
+/**
+ * Whether the entry `key` holds `file` (it is served for `projects` when it does); an entry
+ * `retry` marked is removed and drawn again instead (`preview-retry.ts`).
+ */
+async function held(cache: MediaCache, key: string, file: string, projects: ReadonlyArray<string>, retry?: Pick<PreviewRetry, "redraw">): Promise<boolean> {
+  if (retry !== undefined && (await retry.redraw(cache, key))) return false;
   const meta = await cache.lookup(key);
   if (meta === null || !meta.files.some((f) => f.name === file)) return false;
   await cache.serve(key, projects);
@@ -192,7 +199,7 @@ export function makePreviewFramesService(deps: PreviewFramesDeps): PreviewFrames
       if (cache === undefined) return yield* Effect.fail(finError("CACHE_IO", "the media cache is not open: preview frames are kept there", { reason: "io" }, "check the volume that holds the server data, then restart finisherd"));
       const projects = [req.projectId];
       const cached: boolean[] = [];
-      for (const p of planned) cached.push(yield* attempt(() => held(cache, p.key, p.file, projects)));
+      for (const p of planned) cached.push(yield* attempt(() => held(cache, p.key, p.file, projects, deps.retry)));
       const answer = (made: { job?: string; skipped?: ReadonlyArray<unknown> } = {}, drawn: ReadonlyArray<{ key?: unknown; bytes?: unknown; renderMicros?: unknown }> = []): PreviewFramesAnswer => ({
         timeline: tl.id,
         rev: snap.rev,

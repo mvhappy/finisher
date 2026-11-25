@@ -23,6 +23,7 @@ import { finError, toFinError } from "../../errors.ts";
 import { avoidExtra } from "../../media/avoid.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
+import { type PreviewRetry, retryableAt } from "../../media/preview-retry.ts";
 import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { jobDirs } from "../files.ts";
@@ -49,6 +50,8 @@ export interface PreviewFramesKindDeps {
   readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** The passing `media.templateCheck`s a frame may load (none without; 6D Decision 17). */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
+  /** Marks the entries of frames drawn with a retryable skip (#238 review B1, `preview-retry.ts`). */
+  readonly previewRetry?: Pick<PreviewRetry, "mark">;
   /** Notes each project a frame was prepared for (`retireClosedLooks`: it opens sources warm, as a look). */
   readonly looked?: { note(projectId: string): void };
 }
@@ -128,6 +131,11 @@ export function mediaPreviewFramesKind(deps: PreviewFramesKindDeps): KindSpec<Pr
         }
         // #238: a template skipped for its size class has that class checked, unwaited.
         yield* Effect.promise(() => noteTemplateSizeSkips(join(jobDirs(root, ctx.job.id).job, "in"), ctx.result.skipped, deps.templateChecks).catch(() => undefined));
+        // A frame drawn with a retryable skip is committed (this request serves it) but drawn
+        // again when next asked for, once its check may have passed (`preview-retry.ts`).
+        const retry = retryableAt(ctx.result.skipped);
+        const again = frames.filter((f) => retry.has(JSON.stringify(f.at))).map((f) => f.key);
+        if (again.length > 0 && deps.previewRetry !== undefined) yield* Effect.promise(() => deps.previewRetry?.mark(again) ?? Promise.resolve());
         const out = join(jobDirs(root, ctx.job.id).job, "out");
         const projects = p.projectId == null ? [] : [p.projectId];
         for (const key of p.keys) yield* Effect.tryPromise({ try: () => cache.commit(out, key, projects), catch: toFinError });

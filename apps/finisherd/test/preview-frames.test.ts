@@ -20,6 +20,7 @@ import { MEDIA_PREVIEW_FRAMES, mediaPreviewFramesKind, previewFramesDedupe } fro
 import type { MediaCacheService } from "../src/media/cache.ts";
 import { CapTokens, mediaUrl } from "../src/media/cap-tokens.ts";
 import { mediaCapabilities, pinFirst } from "../src/media/caps.ts";
+import { makePreviewRetry, type PreviewRetry } from "../src/media/preview-retry.ts";
 import { evalFrameVia, makePreviewFramesService, PREVIEW_MAX_TIMES, type PreviewFramesAnswer } from "../src/media/preview-frames.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
@@ -51,6 +52,8 @@ interface FakeJob {
   readonly noCache?: boolean;
   /** The service's whole wait (`waitMs`). */
   readonly waitMs?: number;
+  /** The retry markers the RPC reads (#238 review B1). */
+  readonly retry?: PreviewRetry;
   /** Runs at each submit (a clock that moves while a job is prepared). */
   readonly onSubmit?: () => void;
 }
@@ -87,6 +90,7 @@ function fakes(fake: FakeJob = {}) {
   const cache = {
     lookup: async (key: string) => (made.has(key) ? { key, files: [{ name: made.get(key), bytes: 1, blake3: "0".repeat(64) }] } : null),
     serve: async () => true,
+    discard: async (key: string) => (made.delete(key), true),
   } as unknown as MediaCache;
   const registry = {
     ensure: () => Effect.void,
@@ -95,7 +99,7 @@ function fakes(fake: FakeJob = {}) {
   };
   const evalFrame = (_p: string, _b: string, _tl: string, at: string) => Effect.succeed(planJson(at));
   const capabilities = () => Effect.sync(() => (order.push("caps"), {}));
-  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => (fake.noCache === true ? undefined : cache), ...(fake.waitMs === undefined ? {} : { waitMs: fake.waitMs }) });
+  const service = makePreviewFramesService({ registry, evalFrame, engine, capabilities, cache: () => (fake.noCache === true ? undefined : cache), ...(fake.waitMs === undefined ? {} : { waitMs: fake.waitMs }), ...(fake.retry === undefined ? {} : { retry: fake.retry }) });
   const ask = (over: Record<string, unknown> = {}) => service.request(OWNER, { projectId: "p1", timeline: "tl1", at: ["0", "1/2"], ...over });
   return { order, submitted, ask, made, waits, jobs: () => jobs };
 }
@@ -241,6 +245,37 @@ describe("the RPC on fakes", () => {
     expect(committed).toEqual([]);
     await Effect.runPromise(kind.onSucceeded!(ctx(keys.map((key) => ({ key })))) as Effect.Effect<unknown, FinError>);
     expect(committed).toEqual(keys);
+  });
+
+  test("a frame drawn with a retryable skip is marked, committed, and drawn again when next asked for (#238 review B1)", async () => {
+    const committed: string[] = [];
+    const marked: string[] = [];
+    const cache = { commit: async (_out: string, key: string) => (committed.push(key), {}) } as unknown as MediaCache;
+    const previewRetry = { mark: async (keys: ReadonlyArray<string>) => void marked.push(...keys) };
+    const kind = mediaPreviewFramesKind({ serverData: "/sd", projects: { prepareMediaJob: () => Effect.die(0) }, cache: () => cache, previewRetry });
+    const keys = ["a".repeat(64), "b".repeat(64)];
+    const params = { timeline: "tl1", at: ["0", "1"], maxSide: 640, keys, planSamples: [], projectId: "p1" } as unknown as PreviewFramesParams;
+    const skipped = [
+      { at: "0", item: "g", kind: "graphic", code: "TEMPLATE_UNCHECKED", details: { reason: "sizeUnchecked", side: 1024, retryable: true } },
+      { at: "1", item: "c", kind: "clip", code: "ORIGINALS_MISSING", details: { reason: "missing" } },
+    ];
+    const frames = [{ key: keys[0], at: "0" }, { key: keys[1], at: "1" }];
+    const ctx = { job: { id: "j1", params }, result: { frames, skipped }, extra: undefined, rerun: false, items: new Map() } as never;
+    await Effect.runPromise(kind.onSucceeded!(ctx) as Effect.Effect<unknown, FinError>);
+    expect([marked, committed]).toEqual([[keys[0]], keys]);
+
+    // The RPC: the marked entry is removed and drawn again once; the other is served as it is.
+    const retry = makePreviewRetry(realpathSync(mkdtempSync(join(tmpdir(), "fin-preview-retry-"))));
+    const f = fakes({ retry });
+    const first = await run(f.ask());
+    expect(first.frames.map((x) => x.cached)).toEqual([false, false]);
+    await retry.mark([first.frames[0]!.key]);
+    const second = await run(f.ask());
+    expect(second.frames.map((x) => x.cached)).toEqual([false, true]);
+    expect(f.submitted[1]?.keys).toEqual([first.frames[0]!.key]);
+    const third = await run(f.ask());
+    expect(third.frames.map((x) => x.cached)).toEqual([true, true]);
+    expect(f.jobs()).toBe(2);
   });
 
   test("waits_for_the_adapter_pin", async () => {

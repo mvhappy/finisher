@@ -73,6 +73,11 @@ export declare class MediaCache {
   /** Pins `key` for `holder` (`job:<id>`, `project:<id>`, `http:<id>`); false when there is no such entry. */
   pin(key: string, holder: string): Promise<boolean>;
   unpin(key: string, holder: string): Promise<boolean>;
+  /**
+   * Removes the entry `key` now, unless a `job:` or `http:` pin holds it (a project's does not):
+   * a preview frame drawn with a retryable skip, asked for again. Whether no entry `key` is left.
+   */
+  discard(key: string): Promise<boolean>;
   /** Removes every pin of `holder` (a job's end hook); how many. */
   release(holder: string): Promise<number>;
   /** The project is open here: every entry serving it is pinned until `unpinProject`. */
