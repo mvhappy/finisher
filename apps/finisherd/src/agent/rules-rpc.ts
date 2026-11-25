@@ -12,12 +12,18 @@
 // (`localize.ts`, #672). A project's `finisher.remembered.json` (#678) is listed with the project
 // layer (`applies: false` without a trust row), and its skipped entries as `rememberedSkipped`;
 // `agent.rules.remove` takes one of its rules out (this server's remembered allow by its record,
-// any rule with `projectId`), its record with it (#678 review).
+// any rule with `projectId`), its record with it (#678 review). Adoption (#687 P2, `adopt.ts`): a
+// project listing gives the remembered file's hash (`rememberedHash`) and flags its lines
+// `adoptable`, `declined`, or adopted (`origin: adopt`); `agent.project.trust` with
+// `expectedRememberedHash` and `expectedAdopt` adopts the adoptable ones it was shown (audited `agent.project.trust` with
+// `rememberedHash` and `adopted`, and one `agent.rule.add {from: adopt}` per rule); removing an
+// adopted rule without `projectId` declines it on this server (`declined: true`), the file untouched.
 import type { FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
+import { adoptionOf, withAdoption } from "./adopt.ts";
 import { type CommandNaming, NAMING } from "./command-of.ts";
 import { hostPathFlag, localize } from "./localize.ts";
 import { originOf } from "./portable-names.ts";
@@ -31,6 +37,7 @@ import { checkTrustedHooks } from "../hooks/config.ts";
 import { checkTrustedPrompts } from "./saved-prompts.ts";
 import type { AgentStore } from "./store.ts";
 import { managedRules, trustProject, userRules } from "./trust.ts";
+import { REMEMBERED_FILE } from "./remembered-file.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
@@ -87,7 +94,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
     const projectId = r.projectId ?? (r.sessionId === undefined ? undefined : store.get(r.sessionId)?.projectId);
     return projectId === undefined ? r.sessionId === undefined : inReach(p, projectId);
   };
-  const audited = (kind: "agent.rule.add" | "agent.rule.remove" | "agent.project.trust", p: Principal, details: Record<string, string>) =>
+  const audited = (kind: "agent.rule.add" | "agent.rule.remove" | "agent.project.trust", p: Principal, details: Record<string, string | number | boolean>): void =>
     deps.audit.append({ kind, principal: { kind: p.kind, id: p.id }, outcome: "ok", details });
   const ruleDetails = (rpc: string, r: LocalRule) => ({
     rpc,
@@ -113,10 +120,14 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         }
         const layered = yield* sync(() => rules.layers({ ...(session === undefined ? {} : { session }), ...(project === undefined ? {} : { projectIds: [project] }) }));
         const file = project === undefined ? undefined : layered.projects.get(project);
+        // What adoption says of the remembered file's lines (#687 P2).
+        const adoption = project === undefined || file === undefined ? undefined : adoptionOf(ruleStore, project, file.remembered.rules);
+        const adopted = project === undefined ? new Set<string>() : ruleStore.adoptedIds(project);
         // A project file's host-path rule says whether this server's `remember` wrote it (#672).
         const flagged = (r: Rule, l: ListedRule): ListedRule => {
           const hostPath = project === undefined ? undefined : hostPathFlag(ruleStore, r, project);
-          return hostPath === undefined ? l : { ...l, hostPath };
+          const a = r.source === REMEMBERED_FILE ? withAdoption(l, r, adoption, adopted) : l;
+          return hostPath === undefined ? a : { ...a, hostPath };
         };
         return {
           rules: [
@@ -126,6 +137,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           ],
           ...(file === undefined ? {} : { projectRules: file.status }),
           ...(file?.rulesHash === undefined ? {} : { rulesHash: file.rulesHash }),
+          ...(file?.remembered.hash === undefined ? {} : { rememberedHash: file.remembered.hash }),
           ...(file?.reason === undefined ? {} : { projectRulesReason: file.reason }),
           ...(file === undefined || file.remembered.skipped.length === 0 ? {} : { rememberedSkipped: file.remembered.skipped }),
         };
@@ -170,6 +182,11 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         // A project remembered rule (#678 review): this server's by its record, any by its project.
         const project = projectId ?? ruleStore.projectOfRecord(id);
         if (project === undefined || !inReach(p, project)) return { removed: false };
+        // An adopted allow named without its project is declined here, the file left for everyone (#687 P2).
+        if (projectId === undefined && ruleStore.decline(project, id, `${p.kind}:${p.id}`, deps.clock.now())) {
+          audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project, declined: true });
+          return { removed: false, declined: true as const };
+        }
         // A rules-file record's id is refused with its hint (`inRulesFile`); an unreadable file forgets the record alone.
         const r = removeRemembered({ dirOf: deps.dirOf, ruleStore }, project, id);
         if (r.removed || r.forgotten === true) audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project });
@@ -185,7 +202,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
       }))),
     "agent.project.trust": (
-      { projectId, expectedHash, expectedPromptsHash, expectedHooksHash }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string },
+      { projectId, expectedHash, expectedPromptsHash, expectedHooksHash, expectedRememberedHash, expectedAdopt }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string; expectedRememberedHash?: string; expectedAdopt?: readonly string[] },
       options: object,
     ) =>
       guard("agent.project.trust", sync(() => {
@@ -195,12 +212,20 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         // The hooks file (7F) and the saved prompts (Task 10) are checked first, so a refusal changes nothing.
         const hooksHash = expectedHooksHash === undefined ? undefined : checkTrustedHooks(dir, projectId, expectedHooksHash);
         const promptsHash = expectedPromptsHash === undefined ? undefined : checkTrustedPrompts(dir, projectId, expectedPromptsHash, deps.roles);
-        const { trust, rules: count } = trustProject(ruleStore, projectId, dir, expectedHash, `${p.kind}:${p.id}`, deps.clock.now());
-        if (promptsHash !== undefined) ruleStore.trustPrompts(projectId, promptsHash);
-        if (hooksHash !== undefined) ruleStore.trustHooks(projectId, hooksHash);
+        // One transaction: the trust, the remembered allows it adopts (#687 P2), the prompts' and hooks' hashes.
+        const { trust, rules: count, adopted, rememberedHash } = trustProject(ruleStore, projectId, dir, expectedHash, `${p.kind}:${p.id}`, deps.clock.now(), {
+          ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
+          ...(expectedAdopt === undefined ? {} : { expectedAdopt }),
+          also: () => {
+            if (promptsHash !== undefined) ruleStore.trustPrompts(projectId, promptsHash);
+            if (hooksHash !== undefined) ruleStore.trustHooks(projectId, hooksHash);
+          },
+        });
         const hashes = { ...(promptsHash === undefined ? {} : { promptsHash }), ...(hooksHash === undefined ? {} : { hooksHash }) };
-        audited("agent.project.trust", p, { rpc: "agent.project.trust", projectId, rulesHash: trust.rulesHash, ...hashes });
-        return { projectId, rulesHash: trust.rulesHash, rules: count, ...hashes, trustedAt: trust.trustedAt };
+        const remembered = rememberedHash === undefined ? {} : { rememberedHash };
+        audited("agent.project.trust", p, { rpc: "agent.project.trust", projectId, rulesHash: trust.rulesHash, ...hashes, ...remembered, adopted: adopted.length });
+        for (const r of adopted) audited("agent.rule.add", p, { rpc: "agent.project.trust", ruleId: r.id, layer: "project", value: "allow", projectId, from: "adopt" });
+        return { projectId, rulesHash: trust.rulesHash, rules: count, ...hashes, ...remembered, adopted: adopted.length, trustedAt: trust.trustedAt };
       })),
   };
 }

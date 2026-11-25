@@ -27,7 +27,10 @@
 // - **Shutdown**: a worker never holds the loop (`unref()`); a job does, by its deadline's timer.
 //   Node's exit waits for every thread, so an in-flight job (it may be blocked in a syscall), a
 //   worker still loading and every stuck worker are reported to the exit guard (`exit-guard.ts`),
-//   which then ends the process by `SIGKILL` instead of hanging.
+//   which then ends the process by `SIGKILL` instead of hanging. A graceful exit closes the
+//   worker first (`close`, through the guard's `quiesce`, #615): no worker starts again, what
+//   waits and the current job are denied, and the live thread (loading or running) is told to
+//   `terminate()`; a healthy one exits at once and counts no longer.
 // - **A cold start can wait** up to `START_MS` (10 s) for a decision: the price of answering one
 //   that arrives while the worker loads rather than denying it; the prewarms make it rare. A burst
 //   can wait up to `QUEUE_MS` (10 s) behind the jobs ahead, then run up to `GUARD_DEADLINE_MS`:
@@ -124,6 +127,8 @@ export class PathWorker {
   #reported = false;
   /** A worker has been ready: no later load extends a queued job's bound (module docs). */
   #warm = false;
+  /** Closed for a graceful exit (`close`): no worker is started again. */
+  #closed = false;
 
   constructor(o: PathWorkerOptions = {}) {
     this.#entry = o.entry ?? ENTRY;
@@ -141,9 +146,31 @@ export class PathWorker {
     return this.#stuck.size;
   }
 
+  /**
+   * Closes the worker for a graceful exit (module docs; #615), for good: no worker is started
+   * again, what waits and the current job are denied, and the live thread (loading or running)
+   * is told to terminate, counted stuck until it exits.
+   */
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#denyQueue(DENIED);
+    const t = this.#thread;
+    if (t === undefined) return;
+    this.#thread = undefined;
+    this.#stuck.add(t.w);
+    clearTimeout(t.startTimer);
+    t.settle(false);
+    const c = this.#current;
+    this.#current = undefined;
+    if (c !== undefined) this.#answer(c, DENIED);
+    void t.w.terminate().catch(() => undefined);
+    t.w.unref();
+  }
+
   /** Starts the worker now, so a job does not wait for it to load; true once it has loaded. */
   prewarm(): Promise<boolean> {
-    if (this.#stuck.size >= this.#stuckMax) return Promise.resolve(false);
+    if (this.#closed || this.#stuck.size >= this.#stuckMax) return Promise.resolve(false);
     try {
       return this.#spawn().loaded;
     } catch {
@@ -157,7 +184,7 @@ export class PathWorker {
    */
   run(job: PathJob, platform?: NodeJS.Platform | PathEnv, signal?: AbortSignal): Promise<PathAnswer> {
     if (typeof platform === "object") return Promise.resolve(runPathJob(job, platform));
-    if (signal?.aborted === true) return Promise.resolve(DENIED);
+    if (this.#closed || signal?.aborted === true) return Promise.resolve(DENIED);
     if (this.#queue.length >= this.#queueMax) return Promise.resolve(LATE);
     return new Promise((resolve) => {
       const asked = this.#now();
@@ -236,7 +263,10 @@ export class PathWorker {
     if (!this.#reported) {
       this.#reported = true;
       // At exit: the stuck workers, an in-flight job, and a worker still loading (it may be blocked too).
-      stuckSource(() => this.#stuck.size + (this.#current === undefined ? 0 : 1) + (this.#thread !== undefined && !this.#thread.ready ? 1 : 0));
+      stuckSource(
+        () => this.#stuck.size + (this.#current === undefined ? 0 : 1) + (this.#thread !== undefined && !this.#thread.ready ? 1 : 0),
+        () => this.close(),
+      );
     }
     const w = new Worker(this.#entry, { name: "path-worker", workerData: this.#workerData, env: {} });
     let settle!: (ok: boolean) => void;
