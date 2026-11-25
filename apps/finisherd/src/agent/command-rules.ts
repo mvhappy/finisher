@@ -159,10 +159,16 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const payloadProject = field(input.payload, "projectId");
       const projectIds = [...new Set([...(input.projectIds ?? []), ...(typeof payloadProject === "string" ? [payloadProject] : [])])];
       const projectId = session?.projectId ?? (typeof payloadProject === "string" ? payloadProject : projectIds[0]);
-      // The projects' rule files read off the event loop first (#530 re-check); late, `project.unreadable` denies.
-      const ctx = { ...(session === undefined ? {} : { session }), projectIds };
-      const files = rules.prefetch === undefined ? undefined : yield* Effect.promise(() => rules.prefetch!(ctx));
-      const { rules: all, lifts } = yield* Effect.try({ try: () => rules.layers({ ...ctx, ...(files === undefined ? {} : { files }) }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
+      // The projects' rule files read off the event loop first (#530 re-check). A person's gc reads the managed layer alone (no project's files).
+      const ctx = agent ? { ...(session === undefined ? {} : { session }), projectIds } : {};
+      const files = !agent || rules.prefetch === undefined ? undefined : yield* Effect.promise(() => rules.prefetch!(ctx));
+      const { rules: all, lifts, late } = yield* Effect.try({ try: () => rules.layers({ ...ctx, ...(files === undefined ? {} : { files }) }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
+      // Not read in time (a project on a mount that does not answer): denied, and the denial says retry (#676's `decisionLate`).
+      if (agent && late !== undefined) {
+        return {
+          deny: finError("CONFLICT", "this call was not run: the project's rule files could not be read in time", { reason: "decisionLate", late: late.what }, "Retry this call. While the project's folder stays slow or unresponsive (an offline or hung mount), Finisher refuses it."),
+        } satisfies Outcome;
+      }
       const builtin = gc && !managedLift(all, (w) => holds(w, session, NOTHING_RESOLVED));
       if ((all.length === 0 || !agent) && !builtin) return undefined;
       const naming = options.naming ?? NAMING;

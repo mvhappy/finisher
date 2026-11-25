@@ -213,7 +213,7 @@ function lateWhat(late: Late): string {
 const lateError = (late: Late, again = false) =>
   finError("CONFLICT", `this call was not run: ${again ? "when it was decided again after its card, " : ""}${lateWhat(late)}`, { reason: "decisionLate", late: late.what, ...(late.rule === undefined ? {} : { rule: late.rule }) });
 const lateFix = (late: Late) =>
-  `Retry this call. While ${lateWhat(late).replace(/ did not .*/, "")} stays slow or unresponsive (an offline or hung mount), Finisher refuses it, even after a person allows it: a person must fix that mount or rule first.`;
+  `Retry this call. While ${late.what === "rulesFile" ? "the project's folder" : lateWhat(late).replace(/ did not .*/, "")} stays slow or unresponsive (an offline or hung mount), Finisher refuses it, even after a person allows it: a person must fix that mount or rule first.`;
 
 /**
  * The call decided again after its card's allow (module docs, "Decided again"): the decision it

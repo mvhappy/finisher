@@ -325,10 +325,11 @@ function mainRules(dir: string, trust: ProjectTrust | undefined): Omit<ProjectRu
  * after this read lifts nothing, with no trust step. A remembered file this server cannot read
  * whole (a newer version) drops nothing. Rules-file records are judged at trust only (module docs).
  */
-export function pruneRemembered(store: RuleStore, projectId: string, p: ProjectRules): void {
+export function pruneRemembered(store: RuleStore, projectId: string, p: ProjectRules, readAt?: number): void {
   // No folder on this server, or a remembered file this server cannot read whole: nothing to judge by.
   if ((p.status === "none" && p.rulesHash === undefined) || skippedWhole(p.remembered)) return;
-  store.keepRemembered(projectId, "remembered", p.remembered.rules);
+  // `readAt`: when the file was read (a decision's snapshot); a record written since is kept (#530 re-check).
+  store.keepRemembered(projectId, "remembered", p.remembered.rules, readAt);
   // A declined line goes with the line (#687 P2, `adopt.ts`).
   store.keepDeclined(projectId, p.remembered.rules);
 }

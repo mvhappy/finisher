@@ -78,21 +78,30 @@ export class LayeredRules implements RuleSource {
     return this.#d.roots?.roots() ?? [];
   }
 
-  project(projectId: string | undefined): ProjectRules {
+  /** A project's rules, from `files` when given (`prefetch`, off the event loop), else read now. */
+  project(projectId: string | undefined, files?: FileSnapshot): ProjectRules {
     if (projectId === undefined) return NO_PROJECT_RULES;
-    const p = projectRules(this.#d.dirOf(projectId), this.#d.store.trustOf(projectId));
-    // A remembered rule neither file holds any more loses its record now (#678 review).
-    pruneRemembered(this.#d.store, projectId, p);
+    const p = withSnapshot(files, () => projectRules(this.#d.dirOf(projectId), this.#d.store.trustOf(projectId)));
+    // A remembered rule neither file holds any more loses its record now (#678 review), never by a read older than its write (#530 re-check).
+    pruneRemembered(this.#d.store, projectId, p, files?.takenAt);
     return p;
   }
 
   /** The files of `ctx`'s projects, read in the path worker (`file-cache.ts` `prefetchFiles`). */
-  prefetch(ctx: RuleContext): Promise<FileSnapshot> {
-    const dirs = idsOf(ctx).flatMap((id) => {
+  async prefetch(ctx: RuleContext, o: { readonly untrusted?: "read" } = {}): Promise<FileSnapshot> {
+    const trusted: string[] = [];
+    const untrusted: string[] = [];
+    for (const id of idsOf(ctx)) {
       const dir = this.#d.dirOf(id);
-      return dir === undefined ? [] : [dir];
-    });
-    return prefetchFiles(dirs.flatMap((d) => projectFiles(d)), this.#d.worker);
+      // `untrusted: "read"`: a status shown to a person (`agent.session.get`), not a decision: every project is read.
+      if (dir !== undefined) (o.untrusted !== "read" && this.#d.store.trustOf(id) === undefined ? untrusted : trusted).push(dir);
+    }
+    const snap = await prefetchFiles(trusted.flatMap((d) => projectFiles(d)), this.#d.worker);
+    if (untrusted.length === 0) return snap;
+    // With no trust row neither file applies (`trust.ts`): never read, so a dead mount there denies nothing (held unread: no prune).
+    const files = new Map(snap.files);
+    for (const d of untrusted) for (const f of projectFiles(d)) files.set(f.path, { error: "untrusted" });
+    return { ...snap, files };
   }
 
   layers(ctx: RuleContext): Layered {
@@ -106,7 +115,7 @@ export class LayeredRules implements RuleSource {
 
   #layers(ctx: RuleContext): Layered {
     const ids = idsOf(ctx);
-    const projects = new Map(ids.map((id) => [id, this.project(id)]));
+    const projects = new Map(ids.map((id) => [id, this.project(id, ctx.files)]));
     const role = ctx.session === undefined ? [] : (this.#d.roles.get(ctx.session.role)?.rules ?? []);
     // The local rules of each project (those naming none come back for each: kept once).
     const local = new Map<string, LocalRule>();

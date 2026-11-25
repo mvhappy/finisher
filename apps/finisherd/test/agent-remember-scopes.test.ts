@@ -14,6 +14,7 @@ import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostPathOf, hostPathRule, hostPathsIn, inSessionWorkspace } from "../src/agent/host-paths.ts";
 import { PathWorker } from "../src/agent/path-worker.ts";
+import { LayeredRules } from "../src/agent/rule-layers.ts";
 import { portableNowOf, remember, rememberNow } from "../src/agent/remember.ts";
 import { limitOf, REMEMBER_SCOPES, withScopes } from "../src/agent/remember-scopes.ts";
 import { exactlyRememberable } from "../src/agent/remembered-file.ts";
@@ -272,6 +273,38 @@ describe("answers and remember over a real control.db", () => {
     expect(readFileSync(join(proj, "finisher.remembered.json"), "utf8")).toBe(JSON.stringify({ version: 1, rules: [] }));
     // The allow's record was stored before the write and is taken back with it.
     expect(ruleStore.fileOfRecord(store.get(a.sessionId)!.projectId, r.rule.id)).toBeUndefined();
+  });
+
+  test("a record whose write is in flight, or newer than a decision's read, is never pruned by that read (#530 re-check)", async () => {
+    const a = await card(() => "tool:Read(a.txt)");
+    const projectId = store.get(a.sessionId)!.projectId;
+    const layered = new LayeredRules({ serverData: proj, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    ruleStore.trust(projectId, "none", "local:local", clock.now());
+    // A decision's read taken before the remember.
+    const before = await layered.prefetch({ projectIds: [projectId] });
+    const r = remember(deps(), a, "allow", "project", PEOPLE, await portableNowOf(deps(), a, "project"));
+    const pending = r.write!();
+    // A read now, while the write job runs (a decision, `agent.session.get`), keeps the record.
+    layered.project(projectId);
+    await pending;
+    expect(readFileSync(join(proj, "finisher.remembered.json"), "utf8")).toContain(r.rule.id);
+    expect(ruleStore.fileOfRecord(projectId, r.rule.id)).toBe("remembered");
+    // So does the older decision's read whose layers run after the write.
+    layered.project(projectId, before);
+    expect(ruleStore.fileOfRecord(projectId, r.rule.id)).toBe("remembered");
+    // A read after the write judges it, and holds it.
+    layered.project(projectId, await layered.prefetch({ projectIds: [projectId] }));
+    expect(ruleStore.fileOfRecord(projectId, r.rule.id)).toBe("remembered");
+  });
+
+  test("two answers remembering into one file at once: the second never writes over the first's line (#530 re-check)", async () => {
+    const [a, b] = [await card(() => "tool:Read(a.txt)"), await card(() => "tool:Read(b.txt)")];
+    const ra = remember(deps(), a, "allow", "project", PEOPLE, await portableNowOf(deps(), a, "project"));
+    const rb = remember(deps(), b, "allow", "project", PEOPLE, await portableNowOf(deps(), b, "project"));
+    const [wa, wb] = await Promise.allSettled([ra.write!(), rb.write!()]);
+    expect(wa.status).toBe("fulfilled");
+    expect(wb).toMatchObject({ status: "rejected", reason: { details: { reason: "changed" } } });
+    expect(readFileSync(join(proj, "finisher.remembered.json"), "utf8")).toContain(ra.rule.id);
   });
 
   test("a relative card still offers and writes project", async () => {

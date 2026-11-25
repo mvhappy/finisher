@@ -80,9 +80,9 @@ function release(): void {
  * A worker whose `dead` places never answer (none: the real entry); `mounts`: the mount table a
  * stuck place is taken under (default: each dead place is a mount, whatever the host's table).
  */
-function worker(dead?: readonly string[], o: { mounts?: readonly string[]; deadlineMs?: number } = {}): PathWorker {
-  const mounts = () => o.mounts ?? dead ?? [];
-  const c = dead === undefined ? new PathWorker({ startMs: 20_000 }) : new PathWorker({ entry: DEAD_ENTRY, workerData: { dead, fifo }, deadlineMs: o.deadlineMs ?? DEADLINE_MS, startMs: 20_000, mounts });
+function worker(dead?: readonly string[], o: { mounts?: readonly string[]; deadlineMs?: number; deadOpen?: readonly string[] } = {}): PathWorker {
+  const mounts = () => o.mounts ?? [...(dead ?? []), ...(o.deadOpen ?? [])];
+  const c = dead === undefined ? new PathWorker({ startMs: 20_000 }) : new PathWorker({ entry: DEAD_ENTRY, workerData: { dead, fifo, ...(o.deadOpen === undefined ? {} : { deadOpen: o.deadOpen }) }, deadlineMs: o.deadlineMs ?? DEADLINE_MS, startMs: 20_000, mounts });
   clients.push(c);
   return c;
 }
@@ -324,16 +324,33 @@ describe.skipIf(HOST === "win32")("a request's paths in the path worker (#530)",
     const skills = { data: [{ cwd: ws, errors: [], skills: [{ name: "s", description: "", enabled: true, scope: "user" as const, path: join(dead, "s", "SKILL.md") }] }] };
     expect(checkAgentRoots(skills as never, { data: [] }, placed)).toMatchObject({ details: { item: "agentLayer", kind: "skill" } });
   });
-  test("a project's rule files on a dead mount: the decision denies `project.unreadable`, late, the loop free (#530 re-check)", async () => {
-    // A rule store with nothing in it: the project's files are what is read.
-    const store = { trustOf: () => undefined, applicable: () => [], proves: () => false, bindingOf: () => undefined, keepRemembered: () => {}, keepDeclined: () => {} } as unknown as RuleStore;
-    const layered = (dir: string, paths: PathWorker) => new LayeredRules({ serverData: join(tmp, "data"), store, roles: new Map(), dirOf: () => dir, worker: paths });
-    const decide = (rules: LayeredRules) => Effect.runPromise(providerPermissions({ rules, dirOf: () => proj, platform: HOST, home: tmp, paths: worker() }).explain(session, { tool: "Read", input: { file_path: join(tmp, "live", "a.txt") }, workspace: { real: ws, given: ws } }));
-    expect(await decide(layered(proj, worker()))).toMatchObject({ decision: "allow" });
-    const nas = join(tmp, "nas");
+  // A rule store with nothing in it but (`trusted`) a trust row: the project's files are what is read.
+  const storeOf = (trusted: boolean) => ({ trustOf: () => (trusted ? { projectId: "P1", rulesHash: "none", trustedAt: 0, by: "x" } : undefined), applicable: () => [], proves: () => false, bindingOf: () => undefined, keepRemembered: () => {}, keepDeclined: () => {} }) as unknown as RuleStore;
+  const layered = (dir: string, paths: PathWorker, trusted = true) => new LayeredRules({ serverData: join(tmp, "data"), store: storeOf(trusted), roles: new Map(), dirOf: () => dir, worker: paths });
+  const decideOn = (rules: LayeredRules) => Effect.runPromise(providerPermissions({ rules, dirOf: () => proj, platform: HOST, home: tmp, paths: worker() }).explain(session, { tool: "Read", input: { file_path: join(tmp, "live", "a.txt") }, workspace: { real: ws, given: ws } }));
+  let nas: string;
+  beforeEach(() => {
+    nas = join(tmp, "nas");
     mkdirSync(join(nas, "P2"), { recursive: true });
-    const r = await ticking(() => decide(layered(join(nas, "P2"), worker([nas]))));
+  });
+
+  test("a project's rule files on a dead mount: the decision denies `project.unreadable`, late, the loop free (#530 re-check)", async () => {
+    expect(await decideOn(layered(proj, worker()))).toMatchObject({ decision: "allow" });
+    const r = await ticking(() => decideOn(layered(join(nas, "P2"), worker([nas]))));
     expect(r.value).toMatchObject({ decision: "deny", rule: "project.unreadable", late: { what: "rulesFile" } });
     expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+    // With no trust row neither file applies: never read, so the dead mount denies nothing.
+    expect(await decideOn(layered(join(nas, "P2"), worker([nas]), false))).toMatchObject({ decision: "allow" });
+  });
+
+  test("a project mount that answers lstat but blocks in open names its place: the next decision on it is denied at once, one thread lost (#530 re-check)", async () => {
+    const paths = worker([], { deadOpen: [nas] });
+    const rules = layered(join(nas, "P2"), paths);
+    expect(await decideOn(rules)).toMatchObject({ decision: "deny", rule: "project.unreadable", late: { what: "rulesFile" } });
+    expect(paths.places).toEqual([nas]);
+    const again = await ticking(() => decideOn(rules));
+    expect(again.value).toMatchObject({ decision: "deny", late: { what: "rulesFile" } });
+    expect(again.ms).toBeLessThan(DEADLINE_MS);
+    expect(paths.stuck).toBe(1);
   });
 });

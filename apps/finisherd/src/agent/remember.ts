@@ -280,9 +280,16 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
   if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command: stored, approvalId: a.id, createdAt: now, file: "remembered", ...(binding === undefined ? {} : { rootBinding: binding }) });
+  // Until its write ends, no read older than it prunes the record (`RuleStore.writing`, #530 re-check).
+  const written = decision === "allow" ? d.ruleStore.writing(s.projectId, id) : () => {};
   // Written in the path worker (`write`, before the answer is recorded): a late or failed write takes the record back and saves nothing.
   const write = async (): Promise<void> => {
-    const w = await writeRulesFile(d, { path, bytes: next, mode: found?.mode ?? NEW_MODE, before: before === undefined ? null : hashOf(before) });
+    let w: Awaited<ReturnType<typeof writeRulesFile>>;
+    try {
+      w = await writeRulesFile(d, { path, bytes: next, mode: found?.mode ?? NEW_MODE, before: before === undefined ? null : hashOf(before) });
+    } finally {
+      written();
+    }
     if (w === "ok") return;
     d.ruleStore.forget(s.projectId, id);
     throw w === "late" ? rememberLate() : w === "changed" ? rememberedChanged() : unreadableFile(USE);
@@ -331,8 +338,21 @@ async function undoWrite(d: RememberDeps, w: Written): Promise<void> {
   await writeRulesFile(d, { path: w.path, bytes: after ?? null, mode: now.mode, before: hashOf(now.bytes) });
 }
 
-/** `w` written in the path worker (`path-files.ts` `writeFileAsk`), bounded: done, late, changed since it was read, or failed. */
-async function writeRulesFile(d: RememberDeps, w: { readonly path: string; readonly bytes: Buffer | null; readonly mode: number; readonly before: string | null }): Promise<"ok" | "late" | "changed" | "failed"> {
+/** The writes of each file, one after another (#530 re-check): two answers never both pass the hash check against the same old file. */
+const writing = new Map<string, Promise<unknown>>();
+
+/** `w` written in the path worker (`path-files.ts` `writeFileAsk`), bounded, after the writes before it to the same file: done, late, changed since it was read, or failed. */
+function writeRulesFile(d: RememberDeps, w: { readonly path: string; readonly bytes: Buffer | null; readonly mode: number; readonly before: string | null }): Promise<"ok" | "late" | "changed" | "failed"> {
+  const turn = (writing.get(w.path) ?? Promise.resolve()).then(() => writeNow(d, w));
+  const tail = turn.catch(() => undefined);
+  writing.set(w.path, tail);
+  void tail.then(() => {
+    if (writing.get(w.path) === tail) writing.delete(w.path);
+  });
+  return turn;
+}
+
+async function writeNow(d: RememberDeps, w: { readonly path: string; readonly bytes: Buffer | null; readonly mode: number; readonly before: string | null }): Promise<"ok" | "late" | "changed" | "failed"> {
   const job = { workspace: "", platform: process.platform, writeFile: w };
   const answer = await (d.paths ?? pathWorker()).run(job, process.platform, undefined, d.fileMs ?? REMEMBER_FILE_MS);
   const wrote = answer === LATE ? undefined : answer.wrote;
