@@ -18,6 +18,7 @@ import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { type Person, person as confirming } from "./support/person.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { rulePath } from "../src/agent/rule-path.ts";
 
 let tmp: string;
 let server: AgentServer;
@@ -411,7 +412,7 @@ describe("agent sessions from the console", () => {
     mkdirSync(join(p.dir, "workspace", session.id, "notes"), { recursive: true });
     writeFileSync(join(p.dir, "workspace", session.id, "notes", "a.md"), "a");
     const card = () => {
-      const command = `tool:Read(${join(realpathSync.native(p.dir), "workspace", session.id, "notes", "a.md")})`;
+      const command = `tool:Read(${rulePath(join(realpathSync.native(p.dir), "workspace", session.id, "notes", "a.md"), process.platform)})`;
       const subject = { command, rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: command, portable: "tool:Read(${workspace}/notes/a.md)" };
       return server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:00", expiresAt: server.time.now() + 60_000 }).approval;
     };

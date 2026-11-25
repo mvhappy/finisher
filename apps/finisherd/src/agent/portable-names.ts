@@ -54,6 +54,7 @@ import { envOf, foldFor, kernelPath, type PathEnv } from "./cli-kernel.ts";
 import { hostPathOf } from "./host-paths.ts";
 import { resolveFolders } from "./path-folders.ts";
 import { answered } from "./path-probe.ts";
+import { rulePath } from "./rule-path.ts";
 
 /** A root token (contracts `PORTABLE_PROJECT`, `PORTABLE_WORKSPACE`). */
 export type PortableToken = typeof PORTABLE_PROJECT | typeof PORTABLE_WORKSPACE;
@@ -65,7 +66,7 @@ export const isPortable = (command: string): boolean => command.length <= 200 &&
 
 /** A path spelled with `/` (Windows), and on macOS without the data volume's `/System/Volumes/Data` (as `foldFor` folds it). */
 const slashed = (p: string, platform: NodeJS.Platform) =>
-  platform === "win32" ? p.replaceAll("\\", "/") : platform === "darwin" && /^\/system\/volumes\/data(\/|$)/i.test(p) ? p.slice("/System/Volumes/Data".length) || "/" : p;
+  platform === "win32" ? rulePath(p, platform) : platform === "darwin" && /^\/system\/volumes\/data(\/|$)/i.test(p) ? p.slice("/System/Volumes/Data".length) || "/" : p;
 
 /**
  * `real` relative to `rootReal` (both kernel paths) as the platform compares paths, spelled with
