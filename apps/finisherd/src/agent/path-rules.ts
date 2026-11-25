@@ -45,7 +45,9 @@
 //   #485), never the link's spelling, so retargeting a link never carries a lift to another file
 //   (review S-A blocker). A hit whose `..` walk resolves elsewhere than its normalised path is
 //   named by that walk (the file at risk) and never lifted, and a path that does not normalise
-//   is never lifted. `RequestPaths.targets` gives the same names to
+//   is never lifted. A target of the session's project also has its portable name
+//   (`tool:<Tool>(${project}/<relative>)`, `portable-names.ts`, #687 P1), which a portable
+//   remembered allow lifts by exactly as the resolved name; the card carries it. `RequestPaths.targets` gives the same names to
 //   a file tool's bare and text rules and to `harness.ask` (`permissions.ts`). A request
 //   with several targets (`apply_patch`) is lifted only when every target that hits the rule is
 //   lifted by its own remembered allow; its card names the first one that is not (review S1).
@@ -90,6 +92,7 @@ import { globMatch } from "./glob.ts";
 import { answered } from "./path-probe.ts";
 import { type Decided, decidedOf, type Late } from "./path-identity.ts";
 import { resolveFolders } from "./path-folders.ts";
+import { portableName } from "./portable-names.ts";
 export { RESOLVE_TTL_MS, RESOLVE_WAIT_MS } from "./path-folders.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
@@ -138,6 +141,8 @@ export interface PathRuleContext {
   readonly lifts?: Lifts;
   /** Take what each target resolved to as it is spelled (`path-identity.ts`; the built-in tools, #589). */
   readonly bind?: boolean;
+  /** The session's project folder: a target under its real path has a portable name (`portable-names.ts`, #687 P1). */
+  readonly project?: string;
 }
 
 /** The path rule a request meets. */
@@ -391,6 +396,7 @@ export class RequestPaths {
   #resolved: Promise<{ readonly spelled: Spelling; readonly cwd: string | undefined; readonly resolved: boolean }> | undefined;
   #decided: readonly Decided[] | undefined;
   #late: Late | undefined;
+  #projectReal: Promise<string | undefined> | undefined;
 
   constructor(tool: string, input: unknown, ctx: PathRuleContext, big: boolean) {
     this.class = liftClass(tool, ctx.writeTools);
@@ -441,6 +447,19 @@ export class RequestPaths {
     return { spelled: spelled !== null && this.#capped(raw) ? { ...spelled, capped: true } : spelled, cwd, resolved };
   }
 
+  /**
+   * The portable name of a target (its path as `targetOf` spells it) under the session's project
+   * (module docs, "Lifts"): none without a project, or one whose folder does not resolve in time.
+   */
+  async portableOf(path: string): Promise<string | undefined> {
+    const env = envOf(this.#ctx.platform);
+    const dir = this.#ctx.project;
+    if (dir === undefined) return undefined;
+    this.#projectReal ??= resolveFolders(new Set([dir]), env).then((m) => m.get(dir) ?? undefined);
+    const real = await this.#projectReal;
+    return real === undefined ? undefined : portableName(this.#tool, path, real, env.platform);
+  }
+
   /** Whether the request is past the lift cap (module docs, "The cap"), decided without touching the file system. */
   #capped(raw = rawOf(this.#tool, this.#input)): boolean {
     return this.#big || (raw !== null && raw.targets > MAX_TARGETS);
@@ -457,10 +476,11 @@ export class RequestPaths {
     if (this.#capped()) return null;
     const { spelled } = await this.spelling();
     if (spelled === null || spelled.capped === true) return null;
-    return spelled.targets.map((views) => {
+    return Promise.all(spelled.targets.map(async (views) => {
       const t = targetOf(views[0]!, envOf(this.#ctx.platform));
-      return { name: `tool:${this.#tool}(${t.path})`, liftable: t.liftable };
-    });
+      const portable = t.liftable ? await this.portableOf(t.path) : undefined;
+      return { name: `tool:${this.#tool}(${t.path})`, liftable: t.liftable, ...(portable === undefined ? {} : { portable }) };
+    }));
   }
 }
 
@@ -523,7 +543,7 @@ export async function pathRuleHit(rules: readonly Rule[], s: Session, tool: stri
         const t = targetOf(hit, env);
         const named = `tool:${tool}(${t.path})`;
         never ||= !t.liftable;
-        const covered = !never && set.lifts(r, named, s);
+        const covered = !never && set.lifts(r, named, s, await paths.portableOf(t.path));
         if (command === undefined || (lifted && !covered)) command = named;
         lifted &&= covered;
       }

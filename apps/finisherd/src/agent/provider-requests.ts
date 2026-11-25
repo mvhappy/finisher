@@ -281,7 +281,7 @@ export class ProviderRequests {
     if (x.decision !== "ask") return answer(x.decision === "allow", why, x.folder);
     const approvals = this.#d.approvals();
     if (approvals === undefined || x.rule === undefined || x.layer === undefined) return answer(false, { reason: "approvalsUnavailable" });
-    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, sessionId: ctx.session.id, ...escalation, ...(x.rule === UNCONFINED_SHELL_RULE || x.remember === false || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
+    const subject = subjectOf({ command: x.command, tag: "provider.request", payload: input, rule: x.rule, layer: x.layer, sessionId: ctx.session.id, ...escalation, ...(x.portable === undefined ? {} : { portable: x.portable }), ...(x.rule === UNCONFINED_SHELL_RULE || x.remember === false || !exactlyRememberable(x.command) ? { remember: false as const } : {}) });
     const hash = argsHash(this.#d.key, { command: x.command, rpc: "provider.request", args: requestArgs("provider.request", input), branches: [] });
     const asked = await run(approvals.ask(ctx.session, "provider", subject, hash));
     if (Exit.isFailure(asked)) {

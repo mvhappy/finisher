@@ -3,6 +3,7 @@
 import type { Approval, FinError, RememberScope } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { hostPathOf, hostPathsIn, inSessionWorkspace } from "./host-paths.ts";
+import { cardPortable } from "./portable-names.ts";
 import { SHELL_TOOLS } from "./shell-tools.ts";
 
 /** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
@@ -38,7 +39,9 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
  * (`host-paths.ts`), or any other `tool:` card whose text holds a host-path token (an MCP
  * tool's command, a `file:` URL, a prompt naming a file), `session` alone when every path is
  * inside the session's workspace (`/workspace/<session>/`, as #592), else `session` and
- * `projectLocal` (#672); any other card, every scope.
+ * `projectLocal` (#672), unless it names one file of the session's project and carries its
+ * portable name (`portable-names.ts` `cardPortable`, #687 P1): every scope, `project` writing the
+ * portable name; any other card, every scope.
  */
 export function limitOf(a: { readonly subject: unknown; readonly sessionId?: string }): { readonly scopes: readonly RememberScope[]; readonly reason?: ScopeLimit } {
   if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
@@ -49,7 +52,8 @@ export function limitOf(a: { readonly subject: unknown; readonly sessionId?: str
   const paths = whole !== undefined ? [whole] : command.startsWith("tool:") ? hostPathsIn(command) : [];
   if (paths.length === 0) return { scopes: REMEMBER_SCOPES };
   const sid = a.sessionId;
-  return { scopes: sid !== undefined && paths.every((p) => inSessionWorkspace(p, sid)) ? SESSION_ONLY : LOCAL_ONLY, reason: "hostPath" };
+  if (sid !== undefined && paths.every((p) => inSessionWorkspace(p, sid))) return { scopes: SESSION_ONLY, reason: "hostPath" };
+  return whole !== undefined && cardPortable(a.subject, command) !== undefined ? { scopes: REMEMBER_SCOPES } : { scopes: LOCAL_ONLY, reason: "hostPath" };
 }
 
 /**

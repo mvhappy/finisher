@@ -80,7 +80,7 @@ const layered = () => new LayeredRules({ serverData, store: ruleStore, roles: ne
 const explain = (req: ProviderRequest, s = S1) => Effect.runPromise(providerPermissions({ rules: layered(), dirOf }).explain(s, req));
 const cli = (tool: string, input: unknown): ProviderRequest => ({ tool, input, finalAsk: true });
 const read = (file_path: string) => cli("Read", { file_path });
-const patch = (...paths: string[]): ProviderRequest => ({ tool: "apply_patch", input: { changes: paths.map((path) => ({ path, kind: { type: "add" }, diff: "" })) } });
+const patch = (...paths: string[]): ProviderRequest => cli("apply_patch", { changes: paths.map((path) => ({ path, kind: { type: "add" }, diff: "" })) });
 /** `<dir>/...` as a card names it (its real path; Windows spells `/`). */
 const real = (...parts: string[]) => cardPath(join(realpathSync.native(dir), ...parts));
 const remembered = () => join(dirs.get("P1")!, REMEMBERED_FILE);
@@ -295,7 +295,7 @@ describe("malformed portable entries", () => {
 
   test("a portable key that is no list is skipped and listed; the file's rules still apply", async () => {
     trustP1();
-    writeRemembered({ version: 1, rules: [{ id: "r1", effect: "deny", command: "tool:WebFetch" }], portable: "nope" });
+    writeRemembered({ version: 1, rules: [{ id: "r1", effect: "deny", command: "tool:WebFetch(https://x.example)" }], portable: "nope" });
     expect(list().rememberedSkipped).toEqual([{ id: "portable", reason: "invalid" }]);
     expect(await explain(cli("WebFetch", { url: "https://x.example" }))).toMatchObject({ decision: "deny", rule: "r1" });
   });
