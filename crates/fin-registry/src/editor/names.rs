@@ -15,14 +15,23 @@
 //!   than a published one (a backport) must also let the next higher one follow it under the
 //!   window. The host checks the same at install and update (`plan`, the host's record):
 //!   a registry or a local file can skip this gate, the host cannot be skipped.
+//! - **Removals** (#747): a command gone with all its names is held to the retire window
+//!   (`removedEarly` without a higher major, 0.x: minor), and the publisher may declare the
+//!   removal (`removes`, `fin-plugin registry publish --removes <name>`), which then is not a
+//!   rename without an alias; the declaration names exactly the commands that went
+//!   (`notRemoved` otherwise). A version with no version before it declares nothing
+//!   (`INVALID_REQUEST {field: removes, reason: noVersionBefore}`). Only this gate holds
+//!   removals: the host's plan keeps them a `commandsRemoved` warning.
 //!
 //! The earlier manifests are read from the registry's own signed package files.
 
 use std::io::Read;
 
+use std::collections::BTreeSet;
+
 use fin_plugin_api::command_history::{
-    NameRefusal, commands_of_manifest, prev_sets, renamed_refusal, repointed, repointed_refusal,
-    revived_since, sets_of, window,
+    Gate, NameRefusal, commands_of_manifest, prev_sets, renamed_refusal, repointed,
+    repointed_refusal, revived_since, sets_of, window,
 };
 use fin_plugin_api::{CommandContribution, MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest};
 use semver::Version;
@@ -89,13 +98,29 @@ impl RepoBuilder {
         Ok(out)
     }
 
-    /// The gate: `m`, about to be published, against every published version of its plugin.
-    pub(super) fn check_command_names(&self, m: &Manifest) -> Result<(), EditorError> {
+    /// The gate: `m`, about to be published, against every published version of its plugin,
+    /// with the commands its publisher declared it removes.
+    pub(super) fn check_command_names(
+        &self,
+        m: &Manifest,
+        removes: &BTreeSet<String>,
+    ) -> Result<(), EditorError> {
         #[cfg(feature = "test-hooks")]
         if self.skip_name_gate {
             return Ok(());
         }
         let history = self.published(m)?;
+        let before = history.iter().any(|p| p.version < m.version);
+        if !removes.is_empty() && !before {
+            return Err(EditorError::new(
+                "INVALID_REQUEST",
+                format!(
+                    "{} {} has no published version before it, so it removes no command",
+                    m.id, m.version
+                ),
+                json!({ "field": "removes", "reason": "noVersionBefore", "names": removes }),
+            ));
+        }
         if history.is_empty() {
             return Ok(());
         }
@@ -115,7 +140,10 @@ impl RepoBuilder {
                 &prev_sets(&prev.commands),
                 &m.version,
                 next,
-                Some(&sets),
+                Some(Gate {
+                    history: &sets,
+                    removes,
+                }),
             );
             for r in revived_since(earlier.iter().map(|p| p.commands.as_slice()), next) {
                 if !changes.contains(&r) {

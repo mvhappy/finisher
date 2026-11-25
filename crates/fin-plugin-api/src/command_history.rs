@@ -14,6 +14,12 @@
 //!   retired one is never revived. A command removed with all its names is a removal, not a
 //!   rename, except where a new command appears in the same version (`noAlias`: the publish
 //!   gate, which sees every version, reads that as a rename without an alias).
+//! - **Removals** (#747, the publish gate only, [`Gate`]): a removal stops running names, so it
+//!   is held to the retire window too (`removedEarly` in a lower version step). The publisher may
+//!   declare the commands a version removes (`fin-plugin registry publish --removes <name>`):
+//!   a declared removal is not read as a rename (no `noAlias`), but it is allowed only where a
+//!   retire is, and a declared name that did not disappear is refused (`notRemoved`). The host
+//!   plan's check takes no gate: what a registry already published is never refused for this.
 //!
 //! No I/O: callers bring the versions or the record.
 
@@ -169,27 +175,44 @@ pub enum ChangeReason {
     Revived,
     /// A command went with all its names while a new one came: a rename without an alias.
     NoAlias,
+    /// A command went with all its names without a higher major (0.x: minor) version (#747).
+    RemovedEarly,
+    /// A command declared removed (`--removes`) is still there, or the version before lacks it.
+    NotRemoved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct NameChange {
     pub reason: ChangeReason,
-    /// The spelling (for `noAlias`, the removed command's name).
+    /// The spelling (for `noAlias` and `removedEarly`, the removed command's name; for
+    /// `notRemoved`, the declared name).
     pub name: String,
-    /// The command of this version that names it (for `noAlias`, the new command).
+    /// The command of this version that names it (for `noAlias`, the new command; for
+    /// `removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the
+    /// declared name).
     pub command: String,
 }
 
+/// What the publish gate adds to the window: every earlier version's sets (for `noAlias`) and
+/// the commands the publisher declared this version removes (#747). Without it (the host's
+/// plan, a backport's check of the version after it) removals are not held at all.
+#[derive(Debug, Clone, Copy)]
+pub struct Gate<'a> {
+    pub history: &'a [NameSet],
+    pub removes: &'a BTreeSet<String>,
+}
+
 /// The window's changes of `next` (version `next_v`) against the version before it (`prev`,
-/// version `prev_v`), in `prev`'s order. With `history` (every earlier version's sets, the
-/// publish gate), a set of `prev` that is gone while a command none of whose spellings any
-/// earlier version had appears is `noAlias`.
+/// version `prev_v`), in `prev`'s order. With a [`Gate`] (the publish gate), a set of `prev`
+/// that is gone, unless declared removed, is `noAlias` against each command none of whose
+/// spellings any earlier version had; gone without [`may_retire`], declared or not, it is
+/// `removedEarly`; a declared name no gone set has is `notRemoved`.
 pub fn window(
     prev_v: &Version,
     prev: &[PrevSet],
     next_v: &Version,
     next: &[CommandContribution],
-    history: Option<&[NameSet]>,
+    gate: Option<Gate<'_>>,
 ) -> Vec<NameChange> {
     let mut state: BTreeMap<&str, (&str, Option<CommandAliasState>)> = BTreeMap::new();
     for c in next {
@@ -226,14 +249,28 @@ pub fn window(
             }
         }
     }
-    if let Some(history) = history {
+    if let Some(g) = gate {
         let new: Vec<&str> = next
             .iter()
-            .filter(|c| spellings(c).all(|n| !history.iter().any(|s| s.spellings.contains(n))))
+            .filter(|c| spellings(c).all(|n| !g.history.iter().any(|s| s.spellings.contains(n))))
             .map(|c| c.name.as_str())
             .collect();
-        for (p, c) in gone.iter().flat_map(|p| new.iter().map(move |c| (p, c))) {
-            out.push(change(ChangeReason::NoAlias, &p.command, c));
+        let retire = may_retire(prev_v, next_v);
+        for p in &gone {
+            if !g.removes.contains(&p.command) {
+                for c in &new {
+                    out.push(change(ChangeReason::NoAlias, &p.command, c));
+                }
+            }
+            if !retire {
+                out.push(change(ChangeReason::RemovedEarly, &p.command, &p.command));
+            }
+        }
+        for r in g.removes {
+            if !gone.iter().any(|p| p.command == *r) {
+                let holder = state.get(r.as_str()).map_or(r.as_str(), |s| s.0);
+                out.push(change(ChangeReason::NotRemoved, r, holder));
+            }
         }
     }
     out
@@ -306,22 +343,30 @@ pub fn repointed_refusal(id: &str, version: &str, names: &[Repointed]) -> NameRe
 /// `PLUGIN_COMMAND_RENAMED {id, version, from, changes: [{reason, name, command}]}`.
 pub fn renamed_refusal(id: &str, version: &str, from: &str, changes: &[NameChange]) -> NameRefusal {
     let first = &changes[0];
-    let why = match first.reason {
-        ChangeReason::Dropped => "drops",
-        ChangeReason::RetiredEarly => "retires before a higher major version",
-        ChangeReason::Revived => "revives the retired",
-        ChangeReason::NoAlias => "renames without an alias",
+    let (name, command) = (&first.name, &first.command);
+    let what = match first.reason {
+        ChangeReason::Dropped => format!("drops {name} (of {command})"),
+        ChangeReason::RetiredEarly => {
+            format!("retires {name} (of {command}) before a higher major version")
+        }
+        ChangeReason::Revived => format!("revives the retired {name} (of {command})"),
+        ChangeReason::NoAlias => format!("renames {name} to {command} without an alias"),
+        ChangeReason::RemovedEarly => format!("removes {name} before a higher major version"),
+        ChangeReason::NotRemoved => format!("declares {name} removed, but it is not"),
     };
     NameRefusal {
         code: "PLUGIN_COMMAND_RENAMED",
-        message: format!(
-            "{id} {version} {why} {} (of {}) against {from}",
-            first.name, first.command
-        ),
+        message: format!("{id} {version} {what} against {from}"),
         details: json!({ "id": id, "version": version, "from": from, "changes": changes }),
         fix: match first.reason {
             ChangeReason::NoAlias => {
-                "keep the earlier name as an alias of the command that replaces it, or publish the removal in its own version"
+                "keep the earlier name as an alias of the command that replaces it, or declare the removal (`--removes <name>`) in a higher major version (0.x: minor)"
+            }
+            ChangeReason::RemovedEarly => {
+                "keep the command until a higher major version (0.x: minor), then declare its removal (`--removes <name>`)"
+            }
+            ChangeReason::NotRemoved => {
+                "declare exactly the commands of the version before that this version removes"
             }
             _ => {
                 "keep every earlier name as an alias (live until a higher major version, then retired, never removed)"

@@ -1,10 +1,13 @@
 //! Command names across versions (#727): name sets never merge or split (`repointed`), and the
 //! alias window (`window`): no spelling of a living command dropped, a running one retired only
-//! in a higher major (0.x: minor), a retired one never revived, no rename without an alias.
+//! in a higher major (0.x: minor), a retired one never revived, no rename without an alias,
+//! and at the publish gate a removal only where a retire is, declared or not (#747).
 
 use fin_plugin_api::CommandContribution;
+use std::collections::BTreeSet;
+
 use fin_plugin_api::command_history::{
-    ChangeReason, NameSet, may_retire, prev_sets, repointed, sets_of, window,
+    ChangeReason, Gate, NameSet, may_retire, prev_sets, renamed_refusal, repointed, sets_of, window,
 };
 use semver::Version;
 use serde_json::json;
@@ -34,13 +37,29 @@ fn changes(
     next: &[(&str, &[(&str, &str)])],
     history: bool,
 ) -> Vec<(ChangeReason, String, String)> {
+    removing(pv, prev, nv, next, history.then_some(&[]))
+}
+
+/// [`changes`] at the publish gate (`Some`), with the commands declared removed.
+fn removing(
+    pv: &str,
+    prev: &[(&str, &[(&str, &str)])],
+    nv: &str,
+    next: &[(&str, &[(&str, &str)])],
+    removes: Option<&[&str]>,
+) -> Vec<(ChangeReason, String, String)> {
     let sets = sets_of([cmds(prev).as_slice()]);
+    let removes: Option<BTreeSet<String>> =
+        removes.map(|r| r.iter().map(|s| s.to_string()).collect());
     window(
         &v(pv),
         &prev_sets(&cmds(prev)),
         &v(nv),
         &cmds(next),
-        history.then_some(sets.as_slice()),
+        removes.as_ref().map(|removes| Gate {
+            history: &sets,
+            removes,
+        }),
     )
     .into_iter()
     .map(|c| (c.reason, c.name, c.command))
@@ -181,21 +200,103 @@ fn the_window() {
         ),
         [s(RetiredEarly, "tidy", "sweep")]
     );
-    // A plain rename: with the history (the publish gate) it is `noAlias`; a removal alone is not.
+    // A plain rename: with the history (the publish gate) it is `noAlias`, in a minor also a
+    // removal too early (#747); a removal alone in a major is not refused.
     let plain: &[(&str, &[(&str, &str)])] = &[("tidy", &[])];
     assert_eq!(
-        changes("1.0.0", plain, "1.1.0", &[("sweep", &[])], true),
+        changes("1.0.0", plain, "2.0.0", &[("sweep", &[])], true),
         [s(NoAlias, "tidy", "sweep")]
     );
-    assert!(changes("1.0.0", plain, "1.1.0", &[("sweep", &[])], false).is_empty());
-    assert!(
-        changes(
-            "1.0.0",
-            &[("tidy", &[]), ("sort", &[])],
-            "1.1.0",
-            &[("sort", &[])],
-            true
-        )
-        .is_empty()
+    assert_eq!(
+        changes("1.0.0", plain, "1.1.0", &[("sweep", &[])], true),
+        [s(NoAlias, "tidy", "sweep"), s(RemovedEarly, "tidy", "tidy")]
     );
+    assert!(changes("1.0.0", plain, "1.1.0", &[("sweep", &[])], false).is_empty());
+    let two: &[(&str, &[(&str, &str)])] = &[("tidy", &[]), ("sort", &[])];
+    assert!(changes("1.0.0", two, "2.0.0", &[("sort", &[])], true).is_empty());
+    assert!(changes("0.3.0", two, "0.4.0", &[("sort", &[])], true).is_empty());
+}
+
+#[test]
+fn removals_are_held_to_the_retire_window_and_may_be_declared() {
+    use ChangeReason::*;
+    let s = |r, n: &str, c: &str| (r, n.to_string(), c.to_string());
+    let prev: &[(&str, &[(&str, &str)])] = &[("tidy", &[("clean", "live")]), ("sort", &[])];
+    let swept: &[(&str, &[(&str, &str)])] = &[("sort", &[]), ("sweep", &[])];
+    // Declared in a major: neither a rename without an alias nor early.
+    assert!(removing("1.0.0", prev, "2.0.0", swept, Some(&["tidy"])).is_empty());
+    assert!(removing("0.3.0", prev, "0.4.0", swept, Some(&["tidy"])).is_empty());
+    // Declared in a minor or patch: too early, declared or not.
+    for nv in ["1.1.0", "1.0.1", "0.3.1"] {
+        let pv = if nv.starts_with('0') {
+            "0.3.0"
+        } else {
+            "1.0.0"
+        };
+        assert_eq!(
+            removing(pv, prev, nv, swept, Some(&["tidy"])),
+            [s(RemovedEarly, "tidy", "tidy")],
+            "{nv}"
+        );
+    }
+    // A plain removal (no new command) in a minor is too early; in a major it passes.
+    let sorted: &[(&str, &[(&str, &str)])] = &[("sort", &[])];
+    assert_eq!(
+        removing("1.0.0", prev, "1.1.0", sorted, Some(&[])),
+        [s(RemovedEarly, "tidy", "tidy")]
+    );
+    assert!(removing("1.0.0", prev, "2.0.0", sorted, Some(&[])).is_empty());
+    // Undeclared in a major while a new command appears: still `noAlias`.
+    assert_eq!(
+        removing("1.0.0", prev, "2.0.0", swept, Some(&[])),
+        [s(NoAlias, "tidy", "sweep")]
+    );
+    // The wrong set: a declared command that did not go (still there, or never there), and the
+    // one that went stays undeclared.
+    assert_eq!(
+        removing("1.0.0", prev, "2.0.0", swept, Some(&["sort", "nope"])),
+        [
+            s(NoAlias, "tidy", "sweep"),
+            s(NotRemoved, "nope", "nope"),
+            s(NotRemoved, "sort", "sort"),
+        ]
+    );
+    // An alias is not the command: `clean` names `tidy`, which is what is declared.
+    assert_eq!(
+        removing("1.0.0", prev, "2.0.0", swept, Some(&["clean"])),
+        [s(NoAlias, "tidy", "sweep"), s(NotRemoved, "clean", "clean")]
+    );
+    // The host's plan holds no removal (no gate): nothing changes for updates already published.
+    assert!(removing("1.0.0", prev, "1.0.1", sorted, None).is_empty());
+}
+
+#[test]
+fn the_fix_offers_both_remedies() {
+    let refusal = |pv: &str, nv: &str, next: &[(&str, &[(&str, &str)])]| {
+        let prev: &[(&str, &[(&str, &str)])] = &[("tidy", &[])];
+        let sets = sets_of([cmds(prev).as_slice()]);
+        let none = BTreeSet::new();
+        let changes = window(
+            &v(pv),
+            &prev_sets(&cmds(prev)),
+            &v(nv),
+            &cmds(next),
+            Some(Gate {
+                history: &sets,
+                removes: &none,
+            }),
+        );
+        renamed_refusal("@acme/tool", nv, pv, &changes)
+    };
+    let r = refusal("1.0.0", "2.0.0", &[("sweep", &[])]);
+    assert!(r.fix.contains("alias"), "{}", r.fix);
+    assert!(r.fix.contains("--removes <name>"), "{}", r.fix);
+    assert_eq!(
+        r.message,
+        "@acme/tool 2.0.0 renames tidy to sweep without an alias against 1.0.0"
+    );
+    let r = refusal("1.0.0", "1.1.0", &[]);
+    assert_eq!(r.details["changes"][0]["reason"], "removedEarly");
+    assert!(r.fix.contains("higher major version"), "{}", r.fix);
+    assert!(r.fix.contains("--removes <name>"), "{}", r.fix);
 }

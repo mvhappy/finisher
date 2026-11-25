@@ -61,6 +61,16 @@ impl Gate {
     }
 
     fn publish(&mut self, version: &str, commands: Cmds) -> Result<(), EditorError> {
+        self.publish_removing(version, commands, &[])
+    }
+
+    /// Publishes with `removes` declared (`fin-plugin registry publish --removes`, #747).
+    fn publish_removing(
+        &mut self,
+        version: &str,
+        commands: Cmds,
+        removes: &[&str],
+    ) -> Result<(), EditorError> {
         let fx_dir = self.r.tmp.path().join(format!("src-{version}"));
         let m = serde_json::to_vec(&tool(version, commands)).unwrap();
         let mut all: Vec<(&str, &[u8])> = vec![("finisher-plugin.json", &m)];
@@ -69,7 +79,11 @@ impl Gate {
         support::write_tree(&fx_dir, &all);
         let out = self.r.tmp.path().join(format!("tool-{version}.finpkg"));
         pack(&fx_dir, &["bin/tool".to_string()], &out).unwrap();
-        self.r.b.publish(&out, &self.key).map(|_| ())
+        let removes = removes.iter().map(|r| r.to_string()).collect();
+        self.r
+            .b
+            .publish_removing(&out, &self.key, &removes)
+            .map(|_| ())
     }
 }
 
@@ -88,7 +102,7 @@ fn the_publish_gate_compares_with_every_published_version() {
         ],
     )
     .unwrap();
-    // A plain rename (`sort` gone, `order` new) is `noAlias`.
+    // A plain rename (`sort` gone, `order` new) is `noAlias`, and in a minor too early (#747).
     let e = g
         .publish(
             "1.2.0",
@@ -102,7 +116,10 @@ fn the_publish_gate_compares_with_every_published_version() {
     assert_eq!(e.details["from"], "1.1.0");
     assert_eq!(
         e.details["changes"],
-        json!([{ "reason": "noAlias", "name": "sort", "command": "order" }])
+        json!([
+            { "reason": "noAlias", "name": "sort", "command": "order" },
+            { "reason": "removedEarly", "name": "sort", "command": "sort" }
+        ])
     );
     typed(&e.code, &e.details);
     assert!(e.fix.is_some());
@@ -296,7 +313,8 @@ fn the_host_plan_refuses_re_pointing_and_holds_an_update_to_the_window() {
         )
         .is_ok()
     );
-    // A removed command alone is the plan's warning, not a refusal; a downgrade is not held to the window.
+    // A removed command alone, even in a minor, is the plan's warning, not a refusal (#747 holds
+    // removals at the publish gate only); a downgrade is not held to the window.
     assert!(
         plan(
             &[("a", &[("z", "live")])],
@@ -343,32 +361,76 @@ fn a_retired_name_is_never_revived_across_versions() {
     let mut g = Gate::new();
     g.publish("1.0.0", &[("tidy", &[("x", "retired")]), ("sort", &[])])
         .unwrap();
-    // `tidy` removed with its names (a removal alone is allowed), then brought back with `x` live.
-    g.publish("1.1.0", &[("sort", &[])]).unwrap();
+    // `tidy` removed with its names (a removal alone is allowed in a major), then brought back
+    // with `x` live.
+    g.publish("2.0.0", &[("sort", &[])]).unwrap();
     let e = g
-        .publish("1.2.0", &[("sort", &[]), ("tidy", &[("x", "live")])])
+        .publish("2.1.0", &[("sort", &[]), ("tidy", &[("x", "live")])])
         .unwrap_err();
     assert_eq!(e.code, "PLUGIN_COMMAND_RENAMED");
     assert_eq!(
         e.details["changes"],
         json!([{ "reason": "revived", "name": "x", "command": "tidy" }])
     );
-    g.publish("1.2.0", &[("sort", &[]), ("tidy", &[("x", "retired")])])
+    g.publish("2.1.0", &[("sort", &[]), ("tidy", &[("x", "retired")])])
         .unwrap();
 }
 
 #[test]
-fn a_rename_without_an_alias_offers_a_separate_removal() {
+fn a_rename_without_an_alias_offers_the_alias_or_a_declared_removal() {
     let mut g = Gate::new();
     g.publish("1.0.0", &[("tidy", &[])]).unwrap();
-    let e = g.publish("1.1.0", &[("sweep", &[])]).unwrap_err();
+    let e = g.publish("2.0.0", &[("sweep", &[])]).unwrap_err();
     assert_eq!(e.details["changes"][0]["reason"], "noAlias");
-    assert!(
-        e.fix
-            .as_deref()
-            .unwrap()
-            .contains("publish the removal in its own version"),
-        "{:?}",
-        e.fix
+    let fix = e.fix.as_deref().unwrap();
+    assert!(fix.contains("as an alias"), "{fix}");
+    assert!(fix.contains("--removes <name>"), "{fix}");
+}
+
+#[test]
+fn a_declared_removal_passes_only_where_a_retire_does() {
+    let mut g = Gate::new();
+    g.publish("1.0.0", &[("tidy", &[]), ("sort", &[])]).unwrap();
+    let swept: Cmds = &[("sort", &[]), ("sweep", &[])];
+    // In a minor: too early, declared or not.
+    let e = g.publish_removing("1.1.0", swept, &["tidy"]).unwrap_err();
+    assert_eq!(e.code, "PLUGIN_COMMAND_RENAMED");
+    assert_eq!(
+        e.details["changes"],
+        json!([{ "reason": "removedEarly", "name": "tidy", "command": "tidy" }])
     );
+    typed(&e.code, &e.details);
+    // A plain removal (no new command) in a minor is too early as well.
+    let e = g.publish("1.1.0", &[("sort", &[])]).unwrap_err();
+    assert_eq!(e.details["changes"][0]["reason"], "removedEarly");
+    // The wrong set: `sort` did not go, `tidy` (undeclared) went while `sweep` came.
+    let e = g.publish_removing("2.0.0", swept, &["sort"]).unwrap_err();
+    assert_eq!(
+        e.details["changes"],
+        json!([
+            { "reason": "noAlias", "name": "tidy", "command": "sweep" },
+            { "reason": "notRemoved", "name": "sort", "command": "sort" }
+        ])
+    );
+    typed(&e.code, &e.details);
+    // Undeclared in a major while a new command appears: still `noAlias`.
+    let e = g.publish("2.0.0", swept).unwrap_err();
+    assert_eq!(
+        e.details["changes"],
+        json!([{ "reason": "noAlias", "name": "tidy", "command": "sweep" }])
+    );
+    // Declared exactly, in a major: published.
+    g.publish_removing("2.0.0", swept, &["tidy"]).unwrap();
+    // The removed name is history: it cannot come back for another command.
+    let e = g
+        .publish("2.1.0", &[("sort", &[("tidy", "live")]), ("sweep", &[])])
+        .unwrap_err();
+    assert_eq!(e.code, "PLUGIN_COMMAND_REPOINTED");
+    // Nothing before it, nothing to remove.
+    let mut first = Gate::new();
+    let e = first
+        .publish_removing("1.0.0", &[("tidy", &[])], &["tidy"])
+        .unwrap_err();
+    assert_eq!(e.code, "INVALID_REQUEST");
+    assert_eq!(e.details["reason"], "noVersionBefore");
 }

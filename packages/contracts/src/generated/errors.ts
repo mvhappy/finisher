@@ -388,12 +388,15 @@ export type ErrorCode = keyof typeof ERROR_CLASS;
 /**
  * `dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live
  * alias turned retired without a higher major version (0.x: minor); `revived`: a retired
- * alias runs again; `noAlias`: a command went with all its names while a new one came.
+ * alias runs again; `noAlias`: a command went with all its names while a new one came, and
+ * its removal was not declared; `removedEarly`: a command went with all its names without a
+ * higher major version (0.x: minor; #747); `notRemoved`: a command declared removed
+ * (`--removes`) did not go.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "NameChangeReason".
  */
-export type NameChangeReason = "dropped" | "retiredEarly" | "revived" | "noAlias";
+export type NameChangeReason = "dropped" | "retiredEarly" | "revived" | "noAlias" | "removedEarly" | "notRemoved";
 /**
  * Why `SANDBOX_NETWORK_UNFILTERED` was raised.
  *
@@ -1637,11 +1640,14 @@ export interface PluginCommandRenamed {
  */
 export interface NameChange {
   /**
-   * The command of the version that names it (for `noAlias`, the new command).
+   * The command of the version that names it (for `noAlias`, the new command; for
+   * `removedEarly`, the removed one; for `notRemoved`, the one still naming it, else the
+   * declared name).
    */
   command: string;
   /**
-   * The spelling (for `noAlias`, the removed command's name).
+   * The spelling (for `noAlias` and `removedEarly`, the removed command's name; for
+   * `notRemoved`, the declared name).
    */
   name: string;
   reason: NameChangeReason;
@@ -1797,7 +1803,7 @@ export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
 export const libraryIdTakenMatches: Same<typeof LibraryIdTakenSchema.Type, LibraryIdTaken> = true;
-export const NameChangeReasonSchema = Schema.Literals(["dropped", "retiredEarly", "revived", "noAlias"]);
+export const NameChangeReasonSchema = Schema.Literals(["dropped", "retiredEarly", "revived", "noAlias", "removedEarly", "notRemoved"]);
 export const nameChangeReasonMatches: Same<typeof NameChangeReasonSchema.Type, NameChangeReason> = true;
 export const NameChangeSchema = Schema.Struct({
   command: Schema.String,
