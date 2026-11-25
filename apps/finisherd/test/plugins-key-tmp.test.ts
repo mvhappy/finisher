@@ -58,12 +58,13 @@ describe("a retired key's temp", () => {
     const { spawn } = await import("node:child_process");
     const held = join(dir, "left-by-a-retired-process");
     const ready = join(root, "held");
-    const ps = `$f = [IO.File]::Open('${held}', 'Open', 'Read', 'None'); Set-Content -LiteralPath '${ready}' x; Start-Sleep 20`;
+    const q = (p: string) => `'${p.replaceAll("'", "''")}'`;
+    const ps = `$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open(${q(held)}, 'Open', 'Read', 'None'); Set-Content -LiteralPath ${q(ready)} x; Start-Sleep 20`;
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore", windowsHide: true });
     const exited = new Promise((r) => child.once("exit", r));
-    for (let i = 0; i < 300 && !existsSync(ready); i++) await new Promise((r) => setTimeout(r, 50));
-    expect(existsSync(ready)).toBe(true);
     try {
+      for (let i = 0; i < 300 && !existsSync(ready); i++) await new Promise((r) => setTimeout(r, 50));
+      expect(existsSync(ready)).toBe(true);
       expect(removeKeyTmp(dir)).toBe(false);
       expect(() => keyTmpReady(dir)).toThrow(expect.objectContaining({ code: "PLUGIN_RUNTIME_UNAVAILABLE" }));
     } finally {

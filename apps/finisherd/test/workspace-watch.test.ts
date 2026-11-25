@@ -104,12 +104,13 @@ const waitFor = async (f: () => boolean, ms = 5000) => {
 const settle = () => new Promise((r) => setTimeout(r, 150));
 /**
  * Windows reports the folder a test wrote just before the watcher armed once more, right after
- * it arms (one hint, measured on Windows 11, #710): that burst is let through, then the test's
- * own checks start. Nothing on Linux and macOS.
+ * it arms (one hint, measured on Windows 11, #710): that burst is waited for (up to a second)
+ * and let through, then the test's own checks start. Nothing on Linux (#699 reports macOS
+ * failures in these cases, not measured here).
  */
 const passArmingHint = async () => {
   if (process.platform !== "win32") return;
-  await settle();
+  await waitFor(() => timers.ms().includes(2000), 1000).catch(() => undefined);
   if (timers.ms().includes(2000)) timers.fireMs(2000);
   await settle();
 };
