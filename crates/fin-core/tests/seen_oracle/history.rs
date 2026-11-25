@@ -57,7 +57,12 @@ impl History {
     /// the planner's `CONFLICT` when it cannot carry the inverses to the head (nothing is
     /// committed); panics on any other error, or when she has no record.
     pub fn undo(&mut self, author: &str, tx_id: &str) -> Result<(), CoreError> {
-        let own = self.log.records.iter().rev().find(|c| c.tx.author == author);
+        let own = self
+            .log
+            .records
+            .iter()
+            .rev()
+            .find(|c| c.tx.author == author);
         let redo = matches!(
             own.expect("a record to undo").link.as_deref(),
             Some(Link::Undo { .. })
@@ -75,7 +80,10 @@ impl History {
             author: author.into(),
             ..p.intent.clone()
         };
-        assert!(tx.seen_rev.is_none(), "{tx_id}: a planned record carries no seenRev");
+        assert!(
+            tx.seen_rev.is_none(),
+            "{tx_id}: a planned record carries no seenRev"
+        );
         self.log.push(tx, p.applied.clone(), Some(p.link.clone()));
         self.mem.push(BRANCH, p.link, p.intent, p.applied);
         Ok(())

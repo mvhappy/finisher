@@ -116,8 +116,9 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 /// The share of a run's cases a count reaches, per mille, measured over seeds 1-200 of 4096
 /// cases ([`measure_shares`]; #721, re-measured with undos committed as internal applies,
 /// #729, with a rippling write of ours checked exactly, #726, and with an unjudged record of
-/// alice's above bob's compared, #746, at 4096 cases only): its mean and standard
-/// deviation. In the comments by each, the least of those runs
+/// alice's above bob's compared, #746, at 4096 cases only, and with undos planned as the store
+/// plans them, #745, which moved linked moves' checked by 0.1‰ and no other): its mean and
+/// standard deviation. In the comments by each, the least of those runs
 /// (2.4-3.1 deviations below the mean), and the deviation measured over seeds 1-400 of 512
 /// cases, which the 4096 one predicts (times √8) within 10%, but for placements' checked
 /// (17%), whose larger one is kept.
@@ -145,7 +146,7 @@ const PLACED_HOISTED: Share = share(36.2, 2.8);
 /// binds at 4096 ([`measure_shares`]).
 const PLACED_CARRIED: Share = share(6.9, 1.3);
 /// Linked moves ([`run_linked`]) reaching the check: least 72.3‰; 13.1‰ at 512.
-const LINKED_CHECKED: Share = share(86.3, 4.4);
+const LINKED_CHECKED: Share = share(86.4, 4.4);
 /// Linked-move histories hoisting alice's records: least 6.1‰; 4.6‰ at 512.
 const LINKED_HOISTED: Share = share(10.8, 1.6);
 /// Linked moves the judge passes, compared with a record of bob's: least 7.3‰; 4.9‰ at 512.
@@ -174,16 +175,16 @@ const RIPPLED_MAX: usize = 5;
 /// (`run_linked`; placement 13.7%, mixed 8.1%; #746).
 const GATED_SHARE_MAX: usize = 40;
 
-/// The most stale undos a run's histories drop, in percent of its cases (`seen_oracle::Undos`):
-/// undos a record of the other author since meets, which the history would rebase and `mixed`
-/// writes another record in place of. More means the runners reach fewer undos than they
-/// claim. Measured at most 0.93% over seeds 1-200 of 4096 cases (placement; mixed 0.49%,
-/// linked 0.63%), 1.56% over seeds 1-400 of 512 (#729). Before #729, every undo refused in a
-/// client's apply (unless an op was internal) was dropped so: 11.8% of mixed cases, 4.0% of
-/// placements, 2.1% of linked moves. Not the only undo unlike the history's: one over records
-/// of the other author that still applies is committed raw, not rebased over them (#745),
-/// far more often (`Undos::over`, seeds 1-20 of 4096: 9.1% of mixed cases, 2.7% of
-/// placements, 0.7% of linked moves, none of put-backs).
+/// The most undos the planner refuses in a run's histories, in percent of its cases
+/// (`seen_oracle::Undos::refused`): `mixed` plans each undo as the store does
+/// (`history::plan_undo`, #745), and one it cannot carry over the other author's records since
+/// (`CONFLICT`: he removed what it puts back, set what it sets, …) is not committed; the author
+/// writes another record instead. More means the runners reach fewer undos than they claim.
+/// Measured at most 1.03% over seeds 1-200 of 4096 cases (placement, mean 0.53%; mixed at most
+/// 0.61%, linked 0.66%, put-backs none). Before #745 `mixed` committed the raw inverse unrebased
+/// and dropped it only when it did not apply (at most 0.93%, placement); the planner commits
+/// ops other than the raw inverse in 0.03-0.1% of cases (`Undos::rebased`) and plans undos over
+/// the other author's records in 9.2% of mixed cases, 2.7% of placements, 0.7% of linked moves.
 const REFUSED_MAX: usize = 3;
 
 /// A floor on a count measured at `share` of a run of `cases`: its mean less four standard
@@ -227,7 +228,7 @@ struct Tally {
 
 impl Tally {
     /// Checks a run of `cases`: at least `min` cases reached the check, few were excused
-    /// without it, few dropped a stale undo.
+    /// without it, the planner refused few undos.
     fn check(&self, what: &str, cases: usize, min: usize) {
         assert!(
             self.checked >= min,

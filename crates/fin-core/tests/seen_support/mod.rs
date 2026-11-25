@@ -5,9 +5,9 @@
 use crate::common::*;
 use fin_core::rebase::{Conflict, Judge, Since, Window, rewind};
 use fin_core::{
-    Applied, ApplyMode, ChangeKind, CommittedTx, DeleteMode, Edge, EffectAdd, InsertMode, Interp, ItemBody,
-    ItemDelete, ItemInsert, ItemTrim, KeyframeSet, Link, MemIds, Op, ParamSet, ParamValue, Project,
-    Rational, TrimMode, Tx, apply_tx_mode,
+    Applied, ApplyMode, ChangeKind, CommittedTx, DeleteMode, Edge, EffectAdd, InsertMode, Interp,
+    ItemBody, ItemDelete, ItemInsert, ItemTrim, KeyframeSet, Link, MemIds, Op, ParamSet,
+    ParamValue, Project, Rational, TrimMode, Tx, apply_tx_mode,
 };
 
 /// A branch's records, the state after each (`states[rev]`) and each record's inverse. Ids are
