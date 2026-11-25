@@ -12,7 +12,9 @@
 //! job directory ([`DirInput::open_for_read`], #675): the cache swapped for a link is refused.
 //!
 //! **Kept bytes** (#130 re-review, R3; #584): a face's bytes, once read, are given again while a
-//! no-follow stat of their file stamps as the handle they were read through did (size, mtime,
+//! handle opened again the way they were read (the same no-follow opener: under `--replay` by
+//! the whole chain from the job directory, so a directory swapped for a link since is refused,
+//! #722) stamps as the handle they were read through did (size, mtime,
 //! file identity and, on Unix, ctime: a rewrite in place that keeps the size and puts the mtime
 //! back still moves the ctime; on Windows, with no ctime, such a rewrite is not seen, and the
 //! bytes given out still hash to the pinned SHA-256), at most [`KEPT_BYTES`] of them, the least recently given out
@@ -22,14 +24,11 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fin_fonts::{MAX_FILE_SIZE, is_sha256, sha256_hex};
 use fin_library::Expect;
-#[cfg(not(unix))]
-use fin_library::RawRel;
 use fin_media::jobs::ManifestFonts;
 use fin_text::FontBytes;
 
@@ -81,41 +80,40 @@ impl Stamp {
     fn of_handle(f: &File) -> Option<Stamp> {
         Stamp::of(&f.metadata().ok()?, fin_library::file_identity(f)?)
     }
+}
 
-    /// The stamp of what is at `path` now, never through a link.
-    fn at(path: &Path) -> Option<Stamp> {
-        // A font file the job's sources name (`scripts/clippy-allow.json`).
-        #[allow(clippy::disallowed_methods)]
-        let m = std::fs::symlink_metadata(path).ok()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            Stamp::of(&m, (m.dev(), u128::from(m.ino())))
-        }
-        // No file id in a stat here: from the handle the no-follow opener gives (against what
-        // the stat saw), as it takes it.
-        #[cfg(not(unix))]
-        {
-            if !m.file_type().is_file() {
-                return None;
+/// Where a face's bytes were read: the font cache or a font asset's file.
+#[derive(Clone)]
+enum Origin {
+    Cache(Arc<DirInput>),
+    File(FileInput),
+}
+
+impl Origin {
+    /// The stamp of a handle opened again as the bytes were (the no-follow opener, checked
+    /// against `was`'s size and mtime for the cache, the bound facts for a file); `None` when
+    /// there is no such file now.
+    fn stamp_now(&self, sha256: &str, was: &Stamp) -> Option<Stamp> {
+        let f = match self {
+            Origin::Cache(dir) => {
+                let expect = Expect {
+                    size: was.size,
+                    mtime_ns: was.mtime_ns,
+                    file_id: None,
+                    dev: None,
+                };
+                dir.open_for_read(sha256.as_bytes(), &expect).ok()?
             }
-            let (dir, name) = (path.parent()?, path.file_name()?.to_str()?);
-            let rel = RawRel::new(vec![name.as_bytes().to_vec()]).ok()?;
-            let expect = Expect {
-                size: m.len(),
-                mtime_ns: mtime_ns(&m),
-                file_id: None,
-                dev: None,
-            };
-            Stamp::of_handle(&fin_library::open_for_read(dir, &rel, &expect, false).ok()?)
-        }
+            Origin::File(o) => o.open().ok()?,
+        };
+        Stamp::of_handle(&f)
     }
 }
 
-/// A face's bytes, kept with the file they were read from, its stamp then, and when they were
+/// A face's bytes, kept with where they were read from, its stamp then, and when they were
 /// last given.
 struct Kept {
-    path: PathBuf,
+    origin: Origin,
     stamp: Stamp,
     bytes: Arc<[u8]>,
     used: u64,
@@ -125,7 +123,8 @@ struct Kept {
 struct Memo {
     sources: Sources,
     /// The bytes read from them, by SHA-256: given again while their file stamps the same (a
-    /// stat, not a read and a hash, for every frame that draws them), read again once it does not.
+    /// no-follow reopen and fstat, not a read and a hash, for every frame that draws them), read
+    /// again once it does not.
     kept: HashMap<String, Kept>,
     /// Their bytes together, at most `cap`.
     held: usize,
@@ -178,10 +177,10 @@ impl Memo {
     }
 }
 
-/// What a read of a face's file found: the sources' job, the file, its bytes and stamp.
+/// What a read of a face's file found: the sources' job, where, its bytes and stamp.
 struct Fetched {
     job: u64,
-    path: PathBuf,
+    origin: Origin,
     bytes: Arc<[u8]>,
     stamp: Stamp,
 }
@@ -265,7 +264,7 @@ impl Provider {
         m.tick += 1;
         let tick = m.tick;
         if let Some(k) = m.kept.get_mut(sha256) {
-            if Stamp::at(&k.path) == Some(k.stamp) {
+            if k.origin.stamp_now(sha256, &k.stamp) == Some(k.stamp) {
                 k.used = tick;
                 return Ok(k.bytes.clone());
             }
@@ -287,18 +286,18 @@ impl Provider {
             .get(sha256)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let (path, (bytes, stamp)) = sources
+        let (origin, (bytes, stamp)) = sources
             .cache
             .as_ref()
-            .and_then(|d| from_cache(d, sha256).map(|b| (d.path().join(sha256), b)))
+            .and_then(|d| from_cache(d, sha256).map(|b| (Origin::Cache(d.clone()), b)))
             .or_else(|| {
                 files
                     .iter()
-                    .find_map(|o| from_file(o, sha256).map(|b| (PathBuf::from(o.path()), b)))
+                    .find_map(|o| from_file(o, sha256).map(|b| (Origin::File(o.clone()), b)))
             })?;
         Some(Fetched {
             job,
-            path,
+            origin,
             bytes,
             stamp,
         })
@@ -312,7 +311,7 @@ impl Provider {
         }
         let used = m.tick;
         let k = Kept {
-            path: f.path.clone(),
+            origin: f.origin.clone(),
             stamp: f.stamp,
             bytes: f.bytes.clone(),
             used,
