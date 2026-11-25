@@ -35,6 +35,8 @@ export function makeVerdictStore<V>(dir: string, keepFiles: number, log: ((messa
   const kept = new Map<string, V>();
   /** Keys with no file, until a verdict is stored under them (only this process writes `dir`: the server lock). */
   const missing = new Set<string>();
+  /** Stores so far: a lookup remembers its miss only if no store began since its read did. */
+  let generation = 0;
   let stores = 0;
   let pruning: Promise<void> = Promise.resolve();
   const fileOf = (key: string) => join(dir, `${createHash("sha256").update(key).digest("hex")}.json`);
@@ -58,6 +60,7 @@ export function makeVerdictStore<V>(dir: string, keepFiles: number, log: ((messa
       const hit = kept.get(key);
       if (hit !== undefined) return hit;
       if (missing.has(key)) return undefined;
+      const began = generation;
       try {
         const file = fileOf(key);
         const stored = JSON.parse(await readFile(file, "utf8")) as StoredVerdict<V>;
@@ -68,7 +71,7 @@ export function makeVerdictStore<V>(dir: string, keepFiles: number, log: ((messa
         await utimes(file, now, now).catch(() => undefined);
         return stored.verdict;
       } catch (e) {
-        if ((e as { code?: unknown }).code === "ENOENT") {
+        if ((e as { code?: unknown }).code === "ENOENT" && generation === began) {
           if (missing.size >= MISSES_KEPT) missing.clear();
           missing.add(key);
         }
@@ -76,6 +79,7 @@ export function makeVerdictStore<V>(dir: string, keepFiles: number, log: ((messa
       }
     },
     async store(key, v) {
+      generation += 1;
       missing.delete(key);
       remember(key, v);
       try {
