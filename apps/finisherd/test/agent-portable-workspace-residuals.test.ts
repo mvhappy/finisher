@@ -12,6 +12,7 @@ import type { Approval, Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { subjectOf } from "../src/agent/approvals.ts";
+import { portableNameIn } from "../src/agent/portable-names.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import type { PathEnv } from "../src/agent/cli-kernel.ts";
 import { useProbeClock } from "../src/agent/path-probe.ts";
@@ -218,5 +219,15 @@ describe("tests the P4 review listed as missing", () => {
       expect(await explainOn(env, "/Users/me/P", "/users/me/p/workspace/S1/NOTES/SECRET.md")).toMatchObject({ decision: "deny", rule: "d1" });
       expect(await explainOn(env, "/Users/me/P", "/Users/me/P/workspace/S1/Notes/a.md")).toMatchObject({ decision: "ask" });
     });
+  });
+});
+
+describe("the sessions folder itself in the ordinary layout (#763 review)", () => {
+  test("it gets no name, with the workspace in place or gone", () => {
+    const roots = { project: "/p/proj", workspace: "/p/proj/workspace/S1", sessions: "/p/proj/workspace" };
+    expect(portableNameIn("Read", "/p/proj/workspace", roots, "linux")).toBeUndefined();
+    expect(portableNameIn("Read", "/p/proj/workspace", { project: "/p/proj", sessions: "/p/proj/workspace" }, "linux")).toBeUndefined();
+    // Beside it, the project's own files keep their name.
+    expect(portableNameIn("Read", "/p/proj/docs/a.md", roots, "linux")).toBe("tool:Read(${project}/docs/a.md)");
   });
 });

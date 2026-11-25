@@ -45,8 +45,8 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
 };
 
 /**
- * What a card offers and why (module docs), from its command, never from a stored marker (a card
- * written before this rule is judged the same), in order: a built-in workspace card, `session`
+ * What a card offers and why (module docs), from its command and, for a built-in card, the server's own `subject.portableOnly` marker (#763; a card
+ * written before either is judged the same, a marker-less one by its command alone), in order: a built-in workspace card, `session`
  * (#592); a shell text card (`tool:Bash(…)`, `tool:shell(…)`: its text may hold a host path no
  * rule can see), `session` and `projectLocal` (#672); a host-absolute path card
  * (`host-paths.ts`), or any other `tool:` card whose text holds a host-path token (an MCP

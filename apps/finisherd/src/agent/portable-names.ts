@@ -164,7 +164,8 @@ export function portableNameIn(tool: string, real: string, roots: PortableRoots,
     if (inSessions && relativeTo(sessions, workspace, platform) !== undefined) return undefined;
     if (relativeTo(real, workspace, platform) !== undefined) return portableName(tool, real, workspace, platform, PORTABLE_WORKSPACE);
   }
-  if (sessions !== undefined && relativeTo(real, sessions, platform)) return undefined;
+  // Nothing in the sessions folder, the folder itself included (`relativeTo` gives "" for it).
+  if (inSessions) return undefined;
   // Under the project: its `${project}` name or none, never a root's (P5: a folder mapped inside it changes no P1 name).
   if (project !== undefined && relativeTo(real, project, platform) !== undefined) return portableName(tool, real, project, platform);
   return mapped === undefined ? undefined : rootName(tool, real, mapped, platform);
