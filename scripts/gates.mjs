@@ -17,6 +17,8 @@ export const steps = [
   ["node", ["scripts/check-a0-history.mjs"]],
   // The N-1 client pin moves with every model schema step (arch D49, #317): build-skew-client.mjs builds it.
   ["node", ["scripts/check-skew-pin.mjs"]],
+  // fin-core's test-only skew features (a server one synthetic model step newer) are built only by build-skew-next.mjs (#317).
+  ["node", ["scripts/check-skew-features.mjs"]],
   // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
   ["node", ["scripts/check-commit-messages.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],

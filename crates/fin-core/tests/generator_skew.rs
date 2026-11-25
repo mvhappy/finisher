@@ -4,6 +4,12 @@
 //! wrong times: a schema-8 reader refuses every such record as `NEWER_FORMAT {class:
 //! "breaking"}` and never builds a partial state, while this code reads them in full. A
 //! committed undo of a track removal (a `track.restore` holding the generator) is covered too.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -72,6 +78,7 @@ fn breaking_for_8_whole_for_9(rec: &LogRec) {
     assert_eq!(read, rec.record);
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_8_to_9_step_is_breaking_and_9_writes_no_lower_floor() {
     assert_eq!(SCHEMA_VERSION, 10);
@@ -89,6 +96,7 @@ fn the_8_to_9_step_is_breaking_and_9_writes_no_lower_floor() {
     breaking_for_8_whole_for_9(&plain);
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn ripple_edits_of_a_generator_are_breaking_for_a_schema_8_reader() {
     let mut log = MemLog::new(with_clips(&[4, 4]));
@@ -153,6 +161,7 @@ fn ripple_edits_of_a_generator_are_breaking_for_a_schema_8_reader() {
     );
 }
 
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn a_committed_undo_of_a_track_removal_holding_a_generator_is_breaking_for_8() {
     let mut p = with_clips(&[4]);

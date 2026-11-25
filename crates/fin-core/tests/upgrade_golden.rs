@@ -1,5 +1,11 @@
 //! Golden tests of the frozen upcaster steps (plan 4C Decision 5): frozen old shapes in, the
 //! expected new shapes out. The snapshot goldens are `upgrade_golden/snapshot_v{1,2}.json`.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -588,6 +594,7 @@ fn upcast_v1_snapshot_golden() {
 /// then paths in order, effect paths included), and nothing else changes. `corpus_05_v2.json`
 /// is the v2 corpus case 05 (item and effect keys); the corpus holds it at v7 (the steps from
 /// v3 on only stamp the version).
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn upcast_v2_snapshot_labels_keys_in_document_order() {
     let case = |dir: &str, name: &str| -> Value {
@@ -777,6 +784,7 @@ fn undo_of_a_4b_trim_after_a_link_trims_the_item_alone() {
 /// The v3 → v4 snapshot step is the identity (spec §5.13): `corpus_20_v3.json` (corpus case
 /// 20 as schema 3 wrote it: a graphic, linked A/V, keyed items) upcasts to the current (v7)
 /// corpus case exactly, with no graphic `sourceIn` and no fade offset guessed.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn upcast_v3_snapshot_is_identity() {
     let case = |dir: &str, name: &str| -> Value {
