@@ -12,8 +12,8 @@ use super::*;
 const LIB: &str = "01jd0000000000000000000001";
 const FOLDER: &str = "01jd0000000000000000000002";
 
-/// `p` without Windows' verbatim prefix (`\\?\C:\…` → `C:\…`), the form a stored path takes
-/// (the host's roots and a legacy string never carry it); elsewhere `p`.
+/// `p` without Windows' verbatim prefix (`\\?\C:\…` → `C:\…`): a legacy asset's stored string
+/// is bound in that plain form (the test's canonical tree carries the prefix); elsewhere `p`.
 fn plain(p: PathBuf) -> PathBuf {
     match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
         Some(rest) if cfg!(windows) && rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
@@ -25,7 +25,7 @@ fn plain(p: PathBuf) -> PathBuf {
 /// (other bytes each), the first three mapped.
 fn tree() -> (tempfile::TempDir, PathBuf, Roots) {
     let tmp = tempfile::tempdir().unwrap();
-    let base = plain(fs::canonicalize(tmp.path()).unwrap());
+    let base = fs::canonicalize(tmp.path()).unwrap();
     for dir in ["project", "lib", "shoot", "elsewhere"] {
         fs::create_dir_all(base.join(dir).join("sub")).unwrap();
         fs::write(base.join(dir).join("sub").join("a.mov"), dir.as_bytes()).unwrap();
@@ -126,10 +126,9 @@ fn binds_an_original_under_each_root_kind() {
         ("asset:f", "shoot"),
         ("asset:g", "elsewhere"),
     ] {
-        assert_eq!(
-            present(&b, name),
-            base.join(dir).join("sub/a.mov").to_str().unwrap()
-        );
+        let want = base.join(dir).join("sub/a.mov");
+        let want = if name == "asset:g" { plain(want) } else { want };
+        assert_eq!(present(&b, name), want.to_str().unwrap());
     }
     // Without its stored string a legacy asset is not placed (never guessed).
     let b = materialise_local(
