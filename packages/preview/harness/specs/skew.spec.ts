@@ -19,9 +19,11 @@
 // 2026-11-25, #317): no schema-9 build has the tolerant read. From 10 → 11 on S1 must prove it.
 // An older client's tx is committed at the server's version, floor unchanged (S2).
 // A client ahead (S5, S6) reads and follows the older server's records (upcast, as storage reads
-// them). Its writes wait on the owner (#720 options 1-3): today's server refuses its newer stamp,
-// which the client reads as one final SERVER_TOO_OLD; through a breaking step it is read-only
-// before sending. The server is unharmed.
+// them). Its writes (#720, owner ruling option 1): through an additive step it sends at its own
+// version with its floor; the server meets the floor, reads each edit strictly and stores one that
+// uses nothing new at its own version, and refuses one that does (`skew.probe`) as EDIT_TOO_NEW,
+// for that edit only: the client stays writable. Through a breaking step it is read-only before
+// sending, one final SERVER_TOO_OLD. The server is unharmed.
 // Builds: `skew.ts` names the command of any that is missing.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -346,26 +348,49 @@ test.describe("skew", () => {
     });
   });
 
-  test("s5_ahead_write_is_update_needed_once", async ({ shell }) => {
-    // Until the owner decides #720 options 1-3, today's server refuses a newer stamp.
+  test("s5_ahead_plain_edit_stored_at_server_version", async ({ shell }) => {
     await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
       const before = await writer.head(projectId);
       expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
-      const first = await refusedGuard(page, edits(NEXT, "plain", timeline), NEXT);
-      expect(first).toContain("SERVER_TOO_OLD");
+      // Sent at the client's own version with its floor; stored at the server's.
+      const plain = await guarded(page, edits(NEXT, "plain", timeline), NEXT);
+      expect(plain.rev).toBe(before.rev + 1);
+      expect(plain.schemaVersion, "a record carries the version of the code that wrote it").toBe(SCHEMA_VERSION);
       const p = await probe(page);
-      expect(p.failure?.code).toBe("SERVER_TOO_OLD");
-      expect(p.failure?.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT });
       expect(p.txCommitSchemas, "one frame, at the client's own version").toEqual([NEXT]);
-      // Final: the next write is refused before sending; nothing retries or re-snapshots.
-      expect(await refusedGuard(page, edits(NEXT, "plain", timeline), NEXT)).toContain("SERVER_TOO_OLD");
+      expect(p.failure, JSON.stringify(p.failure)).toBeUndefined();
+      expect(p.writable).toEqual({ ok: true });
+      expect(p.rev, "it follows its own edit").toBe(plain.rev);
+      await assertUnharmed(server, projectId, plain.rev);
+    });
+  });
+
+  test("s5_ahead_new_edit_refused_per_edit", async ({ shell }) => {
+    await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
+      const before = await writer.head(projectId);
+      expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
+      // An edit using the newer step: the server cannot read `skew.probe`; that edit is refused.
+      expect(await refusedGuard(page, edits(NEXT, "new", timeline), NEXT)).toContain("EDIT_TOO_NEW");
+      const p = await probe(page);
+      expect(p.failure?.code).toBe("EDIT_TOO_NEW");
+      expect(p.failure?.details).toEqual({ serverSchema: SCHEMA_VERSION, clientSchema: NEXT, op: "skew.probe" });
+      expect(p.failure?.message).toContain("server update needed");
+      // Per edit, not final: the copy stays writable and its next plain edit is stored.
+      expect(p.writable).toEqual({ ok: true });
+      const plain = await guarded(page, edits(NEXT, "plain", timeline), NEXT);
+      expect([plain.rev, plain.schemaVersion]).toEqual([before.rev + 1, SCHEMA_VERSION]);
       await settle();
       const after = await probe(page);
-      expect(after.txCommitFrames, "no second frame").toBe(1);
+      expect(after.txCommitSchemas, "both edits were sent, at the client's version").toEqual([NEXT, NEXT]);
       expect(after.events.error, JSON.stringify(after.error)).toBe(0);
-      expect(after.events.snapshot).toBe(1);
-      expect(after.snapshotGets, "no re-snapshot").toBe(1);
-      await assertUnharmed(server, projectId, before.rev);
+      expect(after.events.snapshot, "no re-snapshot loop").toBe(1);
+      expect(after.snapshotGets).toBe(1);
+      expect(DAMAGE).not.toContain(after.failure?.code);
+      expect(after.rev).toBe(plain.rev);
+      const state = await page.evaluate(() => window.__harness.clientPath.state());
+      expect(state.hash, "replay equals a fresh snapshot").toBe(state.freshHash);
+      await assertUnharmed(server, projectId, plain.rev);
+      expect(await damageEvents(server)).toEqual([]);
     });
   });
 
@@ -393,8 +418,8 @@ test.describe("skew", () => {
     await withRow(shell, { ahead: "additive" }, async ({ server, page, writer, projectId, timeline }) => {
       const before = await writer.head(projectId);
       expect(await subscribe(page, projectId, AHEAD)).toBe("subscribed");
-      expect(await refusedGuard(page, edits(NEXT, "plain", timeline), NEXT)).toContain("SERVER_TOO_OLD");
-      // The head is unchanged by the client ahead, verify passes, and nothing is damaged.
+      expect(await refusedGuard(page, edits(NEXT, "new", timeline), NEXT)).toContain("EDIT_TOO_NEW");
+      // The head is unchanged by the refused edit, verify passes, and nothing is damaged.
       await assertUnharmed(server, projectId, before.rev);
       expect(await damageEvents(server)).toEqual([]);
       // The server keeps serving: a current writer's edit commits, and the client ahead follows it.
