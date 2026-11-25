@@ -24,7 +24,7 @@ import { inventory } from "./cli-inventory.ts";
 import { bothSpellings, listWorkspaceRoots, type Overlap, overlapOf, ruleOverlap, type Unlisted } from "./cli-overlap-core.ts";
 import { cliResolve, type CliHomeVerdict, cliHomeVerdict, guardFields, insideAsOpened, kernelPath } from "./cli-paths.ts";
 import { pathForPlatform } from "./platform-path.ts";
-import { type FileAsk, type FileGot, readFileAsk } from "./path-files.ts";
+import { type FileAsk, type FileGot, readFileAsk, type WriteAsk, type Wrote, writeFileAsk } from "./path-files.ts";
 import { field, patchInput, put, rawOf, type Resolved, resolveRequest, type SpellJob } from "./path-spell.ts";
 import type { WorkspaceOf } from "./session-workspace.ts";
 
@@ -76,6 +76,8 @@ export interface PathJob {
   readonly realpaths?: readonly string[];
   /** A project's configuration files to read (`path-files.ts`, `file-cache.ts` `prefetchFiles`): with it, the job does nothing else. */
   readonly files?: { readonly asks: readonly FileAsk[]; readonly racyMs: number };
+  /** A rules file to write (`path-files.ts` `writeFileAsk`): with it, the job does nothing else. */
+  readonly writeFile?: WriteAsk;
 }
 
 /** One path of a `realpaths` job: its real path, `missing` (nothing there: `ENOENT`), or neither (any other failure). */
@@ -91,6 +93,7 @@ export interface PathAnswer {
   readonly checked?: { readonly overlap?: Overlap; readonly unlisted?: Unlisted };
   readonly realpaths?: readonly RealPath[];
   readonly files?: readonly FileGot[];
+  readonly wrote?: Wrote;
 }
 
 /** The answer when a job cannot be answered (a deadline, a dead worker, an error): the guard denies, the write is outside. */
@@ -134,6 +137,7 @@ export function runPathJob(job: PathJob, platform: NodeJS.Platform | PathEnv = j
     if (job.spell !== undefined) return { resolved: resolveRequest(job.workspace, job.spell, env) };
     if (job.naming !== undefined) return { named: nameNow(job.naming, env) };
     if (job.realpaths !== undefined) return { realpaths: job.realpaths.map((p) => realOf(p, env)) };
+    if (job.writeFile !== undefined) return { wrote: writeFileAsk(job.writeFile, env) };
     if (job.files !== undefined) {
       const { asks, racyMs } = job.files;
       return { files: asks.map((a) => readFileAsk(a, env, racyMs)) };
@@ -201,6 +205,7 @@ export function touchedBy(job: PathJob): string[] {
   if (job.naming !== undefined) return [ws, ...[job.naming.target, job.naming.workspace].filter((p) => p !== undefined)];
   if (job.realpaths !== undefined) return [...job.realpaths];
   if (job.files !== undefined) return job.files.asks.map((a) => a.path);
+  if (job.writeFile !== undefined) return [job.writeFile.path];
   if (job.spell === undefined) return [];
   const env = { platform: job.platform, path: pathForPlatform(job.platform) };
   const out = [ws];

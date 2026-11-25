@@ -219,7 +219,10 @@ export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: u
 export interface Remembered {
   readonly rule: ListedRule;
   readonly notice?: string;
-  readonly undo: () => void;
+  /** Takes it back out (best effort; a project's file in the path worker). */
+  readonly undo: () => void | Promise<void>;
+  /** Writes a project's file in the path worker, bounded (#530 re-check): a late or failed write takes the rule's record back and fails; awaited before the answer is recorded. */
+  readonly write?: () => Promise<void>;
   /** Writes its `agent.rule.add` audit row (once; #751): an undone remember is never audited as added. */
   readonly commit: () => void;
 }
@@ -466,7 +469,9 @@ export class AgentApprovals implements Approvals {
       // timeouts): never put a step that can wait without bound in this block.
       return yield* Effect.uninterruptible(Effect.gen(function* () {
         const written = writes ? yield* Effect.try({ try: () => d.remember!(a, decision, remember!, by, now), catch: toFinError }) : undefined;
-        const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.sync(() => written?.undo()));
+        // The project's file, off the event loop and bounded: a late write saves nothing and refuses the answer.
+        if (written?.write !== undefined) yield* Effect.tryPromise({ try: () => written.write!(), catch: toFinError });
+        const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.promise(async () => written?.undo()));
         // Audited only once the answer is recorded (#751): an undone remember leaves no `agent.rule.add` row.
         written?.commit();
         self.notify(id);

@@ -212,7 +212,7 @@ describe("one answer lifts the relative path in every session's own workspace (Q
     writeRemembered({ version: 1, rules: [], portable: [{ id: "keep", effect: "deny", command: "tool:Read(${workspace}/notes/secret.md)" }] });
     const before = readFileSync(remembered());
     const r = await rememberAt((await card(read(ws("P1", "S1", "notes", "a.md")))).approval);
-    r.undo();
+    await r.undo();
     expect(readFileSync(remembered())).toEqual(before);
     expect(ruleStore.fileOfRecord("P1", r.rule.id)).toBeUndefined();
     const again = await rememberAt((await card(read(ws("P1", "S1", "notes", "a.md")))).approval);

@@ -301,10 +301,10 @@ describe.skipIf(HOST === "win32")("a request's paths in the path worker (#530)",
       const deps = (paths: PathWorker) => ({ sessions: { get: () => session }, dirOf: () => proj, platform: HOST, paths }) as unknown as RememberDeps;
       expect(await portableNowOf(deps(worker()), a, "session")).toEqual({ workspace: ws });
       const r = await ticking(() => portableNowOf(deps(worker([ws])), a, "session"));
-      expect(r.value).toBeUndefined();
+      expect(r.value).toEqual({ workspaceMissing: "late" });
       expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
       // Without the workspace the lookup resolved, `remember` refuses: it never resolves one on the loop.
-      expect(() => remember(deps(worker()), a, "allow", "session", PEOPLE, r.value)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "workspaceUnresolved" }) }));
+      expect(() => remember(deps(worker()), a, "allow", "session", PEOPLE, r.value)).toThrow(expect.objectContaining({ message: expect.stringContaining("did not resolve in time"), details: expect.objectContaining({ reason: "workspaceUnresolved", why: "late" }) }));
     });
   });
   test("a Codex instance's skills and hooks are placed in the path worker: a dead one refuses isolationUnchecked, the loop free (#530 review)", async () => {
