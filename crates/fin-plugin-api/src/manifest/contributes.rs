@@ -37,7 +37,7 @@ pub struct CaptionStyleContribution {
     pub title: Option<String>,
 }
 
-/// The most aliases one command lists (#550).
+/// The most live aliases one command lists (#550); retired ones do not count (#727).
 pub const MAX_COMMAND_ALIASES: usize = 16;
 
 /// Whether a command's old name still runs (arch D54 for `plugin:` names, #550), as `fin`'s
@@ -78,7 +78,7 @@ pub struct CommandContribution {
     /// Seconds, 1 to 60; 10 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u16>,
-    /// Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.
+    /// Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<CommandAlias>,
 }

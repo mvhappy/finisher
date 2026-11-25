@@ -223,7 +223,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
             if (prev === undefined) tables.addPlugin({ ...fields, installedBy: actorOf(by), installedAt: now });
             else tables.replacePlugin(fields, now);
             tables.setGrants(placed.id, placed.version, grants, actorOf(by), now);
-            names.record(placed.id, commands);
+            names.record(placed.id, commands, placed.version);
             tables.deletePlan(row.id);
           }),
         catch: toFinError,
@@ -339,6 +339,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
           // An older app than the installed version (a rollback) installs its own version.
           allowDowngrade: prev !== undefined && rebuilt === undefined,
           ...(prev === undefined || rebuilt !== undefined ? {} : { installed: installedPlugin(prev, tables.grants(entry.id), names.running(entry.id)) }),
+          commandSets: names.sets(entry.id),
         };
         const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));
         if (rebuilt !== undefined) {
