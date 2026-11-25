@@ -34,7 +34,7 @@ async function rotate(ctx: CommandContext): Promise<number> {
   requireTty(ctx.prompt, "tls rotate");
   const r = await withConnection(ctx, async (c) => {
     const env = valueOf<Environment>(await c.call("env.describe", {}));
-    return confirmed<{ spki: string; revoked: number }>(
+    return confirmed<{ spki: string; revokedTotal: number }>(
       c,
       ctx.prompt,
       `This gives "${safe(env.name)}" a new identity key and certificate. Every paired device is revoked and must pair again; the app's pin changes.`,
@@ -43,6 +43,6 @@ async function rotate(ctx: CommandContext): Promise<number> {
       {},
     );
   });
-  ctx.output.out(`New identity pin: ${pinGroups(r.spki)}. Revoked ${r.revoked} device(s).`);
+  ctx.output.out(`New identity pin: ${pinGroups(r.spki)}. Revoked ${r.revokedTotal} device(s).`);
   return 0;
 }

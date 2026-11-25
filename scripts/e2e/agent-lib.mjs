@@ -47,7 +47,7 @@ export const outcomesOf = (serverData, sessionId) =>
   controlDb(serverData, (db) => db.prepare("SELECT txId, via, verdict, by FROM session_tx_outcomes WHERE sessionId = ? ORDER BY seq").all(sessionId));
 
 /** The session as `agent.session.get` answers it (a read: no challenge code). */
-export const getSession = async (server, sessionId) => (await consoleRpc(server, "agent.session.get", { sessionId }, { confirm: false })).session;
+export const getSession = async (server, sessionId) => (await consoleRpc(server, "agent.session.get", { sessionId }, { confirm: false })).sessionInfo;
 
 /** Waits until the session's status is one of `statuses`; returns the session. */
 export async function waitSession(server, sessionId, statuses, timeoutMs = 60_000) {

@@ -13,8 +13,9 @@
 //   session's workspace (a `workspace` segment followed by another, at any depth, so a nested
 //   project's sessions too: P4, #671), nor for a name the portable form cannot hold exactly (a
 //   `*`, a character outside `RuleCommand`'s charset, a segment of dots and spaces only or ending
-//   in a dot or a space, a `:` (a Linux or macOS name; on Windows a stream or a drive, #717),
-//   past 200 characters: such a card offers what a host-path card does). A project
+//   in a dot or a space, a `:` (a Linux or macOS name; on Windows a stream or a drive, #717), a
+//   Windows device name (`NUL`, `con.txt`; contracts `portableSegmentRefused`, #751), past 200
+//   characters: such a card offers what a host-path card does). A project
 //   whose real path holds a `*` (the one glob character) is **unmapped**: nothing in it is named,
 //   and its portable rules match nothing.
 // - **Case.** The target is taken under the project as the platform compares paths (`foldFor`:
@@ -35,7 +36,7 @@
 //   A folder that fails or does not answer in time holds the deny for its whole family, late (as
 //   a rule folder that never answered); an unmapped project matches nothing. A portable allow is
 //   never expanded: it lifts only by its portable name, for the session's own project (`rules.ts`).
-import { PortableCommand, type Rule } from "@finisher/contracts";
+import { PortableCommand, portableSegmentRefused, type Rule } from "@finisher/contracts";
 import { Schema } from "effect";
 import { PROJECT_STATE } from "../project-state.ts";
 import { envOf, foldFor, kernelPath, type PathEnv } from "./cli-kernel.ts";
@@ -68,8 +69,8 @@ export function portablePath(real: string, projectReal: string, platform: NodeJS
   if (target.length <= prefix.length || fold(target.slice(0, prefix.length)) !== fold(prefix)) return undefined;
   const rel = target.slice(prefix.length);
   const segments = rel.split("/");
-  // Every segment named: not only dots and spaces, not ending in a dot or a space, no `:` (contracts `PortableCommand`).
-  if (segments.some((x) => /^[. ]*$/.test(x) || /[. ]$/.test(x) || x.includes(":"))) return undefined;
+  // Every segment named: not only dots and spaces, not ending in a dot or a space, none refused (a `:`, a Windows device name; contracts `PortableCommand`).
+  if (segments.some((x) => /^[. ]*$/.test(x) || /[. ]$/.test(x) || portableSegmentRefused(x))) return undefined;
   const folded = segments.map((x) => x.normalize("NFC").toLowerCase());
   // A state name at any depth (a nested project's too), and a session's workspace at any depth.
   if (folded.some((x, i) => STATE.has(x) || (x === "workspace" && i < folded.length - 1))) return undefined;

@@ -166,7 +166,7 @@ pub fn tracks(backend: &dyn Backend, g: &Globals, a: &TrackLsArgs) -> Result<Val
             };
             rows.push(json!({
                 "id": t.id, "name": t.name, "kind": kind, "timeline": tl.id, "index": index,
-                "items": t.items.len(), "end": addr::track_end(p, &t.id)?,
+                "itemsTotal": t.items.len(), "end": addr::track_end(p, &t.id)?,
                 "mute": t.mute, "solo": t.solo, "lock": t.lock, "gain": t.gain,
             }));
         }
@@ -249,7 +249,7 @@ pub fn bins(backend: &dyn Backend, g: &Globals, a: &BinLsArgs) -> Result<Value, 
             let bins = p.bins.values().filter(|c| c.parent.as_deref() == Some(&id));
             let assets = p.assets.values().filter(|x| x.bin.as_deref() == Some(&id));
             json!({ "id": id, "name": b.name, "parent": b.parent, "path": path(&id),
-                    "depth": depth, "bins": bins.count(), "assets": assets.count() })
+                    "depth": depth, "binsTotal": bins.count(), "assetsTotal": assets.count() })
         })
         .collect();
     let top = p.assets.values().filter(|x| x.bin.is_none()).count();

@@ -17,8 +17,8 @@ second edit that compensates for the first.
   person's work or another session's by accident. `fin redo` puts it back.
 - `fin checkpoint before-tighten`: names the current head. `fin undo --to before-tighten` takes
   back everything you did since, as one step.
-- `fin log --limit 10`: the branch's records, newest first. `fin log 01JDZ3K1W9TB` shows one
-  record's operations and changes.
+- `fin log --limit 10`: the branch's records, newest first, with how many ops each holds
+  (`opsTotal`). `fin log 01JDZ3K1W9TB` shows one record's `ops` and `changes`.
 - `fin try tighten-intro`: forks a try branch and switches to it. `fin try keep` merges it back;
   `fin try drop` archives it and returns you to where you were.
 - `fin revert 01JDZ3M8K2QF` undoes a merge on the branch, given the merge's id from `fin log`.

@@ -139,13 +139,13 @@ export async function run() {
     sockets.push(ws);
     const { rev: head, generation } = await ws.call("snapshot.get", { projectId, branch: "main" });
     // The model's schema version, as fin sent it (a tx of another version is SCHEMA_VERSION).
-    const { schemaVersion } = (await ws.call("tx.get", { projectId, txId: e1.txId })).tx;
+    const { schemaVersion } = (await ws.call("tx.get", { projectId, txId: e1.txId })).record.tx;
     const tx = (txId, baseRev, ops) => ({ txId, author: "e2e", branch: "main", baseRev, schemaVersion, ops });
     const stale = tx(`${marker}-stale`, head - 1, [
       { op: "clip.insert", id: "$c", track: "t1", at: "30", asset: id("a1"), sourceIn: "0", duration: "1" },
     ]);
     const rebased = await ws.call("tx.commit", { projectId, tx: stale, generation });
-    const retried = (await ws.call("tx.get", { projectId, txId: e1.txId })).tx;
+    const retried = (await ws.call("tx.get", { projectId, txId: e1.txId })).record.tx;
     await ws.call("tx.commit", { projectId, tx: retried, generation });
     const clash = tx(`${marker}-clash`, doomed.rev - 1, [{ op: "clip.delete", clip: id("c1") }]);
     const refused = await ws.call("tx.commit", { projectId, tx: clash, generation }).then(
@@ -216,7 +216,7 @@ export async function run() {
       const raw = known.get(e.ctx.txId);
       if (raw === undefined) throw new Error(`log.commit ${e.id} names txId ${e.ctx.txId}, which no run committed`);
       const got = await ws.call("tx.get", { projectId, txId: raw });
-      if (got?.tx?.txId !== raw) throw new Error(`tx.get ${raw} (log.commit ${e.id}): ${JSON.stringify(got)}`);
+      if (got?.record?.tx?.txId !== raw) throw new Error(`tx.get ${raw} (log.commit ${e.id}): ${JSON.stringify(got)}`);
     }
     for (const e of commits) {
       for (const link of e.payload.links ?? []) {
@@ -232,14 +232,14 @@ export async function run() {
     assertEqual(found, [], "leaks in events/");
 
     step(4, "project never: earlier entries purged, new ones dropped, also on a following server");
-    assertEqual(f(["diagnostics", "project", "never"]), { project: projectId, collect: "never" }, "project never");
+    assertEqual(f(["diagnostics", "project", "never"]), { projectId, collect: "never" }, "project never");
     f(["marker", "add", "--at", "6s", "--label", `${marker}-never`]);
     assertEqual(exported(["--project", projectId]), [], "entries of a never project");
     const follower = await startServer(sdB, {});
     servers.push(follower);
     fin(sdB, project, ["project", "open", project]);
-    assertEqual(fin(sdB, project, ["project", "status"]).status.readOnly?.reason, "LEASE_HELD", "the second server follows");
-    assertEqual(fin(sdB, project, ["diagnostics", "show"]).projects[projectId], "never", "the follower reads never");
+    assertEqual(fin(sdB, project, ["project", "status"]).projectStatus.readOnly?.reason, "LEASE_HELD", "the second server follows");
+    assertEqual(fin(sdB, project, ["diagnostics", "show"]).byProject[projectId], "never", "the follower reads never");
     assertEqual(exportEntries(sdB, project, ["--project", projectId]), [], "the follower's entries of a never project");
     if (!exportEntries(sdB, project).some((e) => e.kind === "session.start")) throw new Error("the follower's journal is not recording");
     await stopServer(follower);
@@ -293,7 +293,7 @@ export async function run() {
     // The console sends no events, so nothing writes a new key after the purge.
     humanOnly(["diagnostics", "purge", "--all"]);
     const purged = await consoleCall(server, "diagnostics.purge", { selector: "all" });
-    if (!(purged.removed >= 1)) throw new Error(`purge --all removed nothing: ${JSON.stringify(purged)}`);
+    if (!(purged.removedTotal >= 1)) throw new Error(`purge --all removed nothing: ${JSON.stringify(purged)}`);
     assertEqual([existsSync(join(events, "key")), existsSync(join(events, "blobs"))], [false, false], "key and blobs/ after purge --all");
     log(`PASS diagnostics in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } finally {

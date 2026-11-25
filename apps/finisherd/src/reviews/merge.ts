@@ -125,7 +125,7 @@ function engineMerge(w: ReviewWorkflow, c: Caller, item: ReviewItem, include: Re
 function archiveIfFinished(w: ReviewWorkflow, c: Caller, item: ReviewItem, idemKey: string, retry = false): Effect.Effect<boolean> {
   const self = Effect.gen(function* () {
     const source = (yield* w.engine.branches(item.projectId)).find((b) => b.id === item.source);
-    if (source === undefined || !CREDENTIAL_AUTHOR.test(source.createdBy)) return false;
+    if (source === undefined || !CREDENTIAL_AUTHOR.test(source.author)) return false;
     const set = (archived: boolean) =>
       w.engine.write(item.projectId, "branchSet", { projectId: item.projectId, txId: `${idemKey}.${archived ? "archive" : "unarchive"}`, author: c.author, branch: source.id, archived }, c.meta);
     const shared = (authors: ReadonlyArray<string>, live: ReadonlyArray<string>) => {
@@ -240,7 +240,7 @@ export function mergeReview(w: ReviewWorkflow, c: Caller, req: ReviewMergeReq): 
     yield* w.planner.ownOrigins(item, scope, fresh, include);
     yield* authorUnchanged(w, item);
     // Pinned to the fresh plan's source generation: a rewind since refuses the whole merge (#355).
-    const report = yield* engineMerge(w, c, item, include, req.idemKey, fresh.source.generation);
+    const report = yield* engineMerge(w, c, item, include, req.idemKey, fresh.sourceHead.branchGeneration);
     const by = principalKey(c.principal);
     const merged = yield* sync(() => w.store.setState(item.id, "merged", by, { mergeId: report.mergeId }));
     const isProtected = w.store.policy(item.projectId).protected.includes(item.target!);

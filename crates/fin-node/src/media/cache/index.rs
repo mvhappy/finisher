@@ -304,7 +304,7 @@ impl Index {
                 Ok((
                     r.get::<_, String>(0)?,
                     RecipeUsage {
-                        entries: r.get::<_, i64>(1)? as u64,
+                        entries_total: r.get::<_, i64>(1)? as u64,
                         bytes: r.get::<_, i64>(2)? as u64,
                     },
                 ))
@@ -312,7 +312,7 @@ impl Index {
             .map_err(db)?;
         let by: BTreeMap<String, RecipeUsage> =
             rows.collect::<rusqlite::Result<_>>().map_err(db)?;
-        let entries = by.values().map(|u| u.entries).sum();
+        let entries = by.values().map(|u| u.entries_total).sum();
         let pinned: i64 = self
             .conn
             .query_row("SELECT count(DISTINCT key) FROM pins", [], |r| r.get(0))

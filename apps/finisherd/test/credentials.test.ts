@@ -315,7 +315,7 @@ describe("credentials on a server", () => {
       expect(file.env).toBe(running!.info.envId);
       const c = await agentClient(file);
       const p = ok<{ principal: Principal }>(await c.call("auth.whoami", {})).principal;
-      expect(p).toEqual({ kind, id: credential.id, scopes: ["server.read", "project.read"], projects: ["01aaaaaaaaaaaaaaaaaaaaaaaa"], branches: "*", human: false });
+      expect(p).toEqual({ kind, id: credential.id, scopes: ["server.read", "project.read"], projects: ["01aaaaaaaaaaaaaaaaaaaaaaaa"], branches: ["*"], human: false });
     }
     // An unknown id, or a key for another id, gets no proof and cannot prove.
     const { file } = await mint({});
@@ -368,9 +368,9 @@ describe("credentials on a server", () => {
     const a = await agentClient(file);
     expect(code(await commit(a, projectId, tx("t1", 1, [insert(0, 1, asset)])))).toBe("BRANCH_NOT_ALLOWED");
     ok(await a.call("branch.create", { projectId, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb", author: "someone", from: "main", name: "mine" }));
-    const branches = ok<{ branches: Array<{ id: string; name: string; createdBy: string }> }>(await a.call("branch.list", { projectId })).branches;
+    const branches = ok<{ branches: Array<{ id: string; name: string; author: string }> }>(await a.call("branch.list", { projectId })).branches;
     const mine = branches.find((b) => b.name === "mine");
-    expect(mine?.createdBy, JSON.stringify(branches)).toBe(`agent:${file.id}`);
+    expect(mine?.author, JSON.stringify(branches)).toBe(`agent:${file.id}`);
     expect(code(await commit(a, projectId, { ...tx("t2", 1, [insert(0, 1, asset)]), branch: mine!.id }))).toBeUndefined();
   });
 

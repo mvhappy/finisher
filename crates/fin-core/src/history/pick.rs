@@ -139,7 +139,7 @@ pub fn plan_cherry_pick(
             .is_some_and(|h| h.record.upcast_from.is_some()),
     );
     let absorbs = super::absorbs::of_ops(log, &rec)?;
-    let reads = super::source_frame(log, &rec, &tx, mode)?;
+    let reads = super::source_frame(log, &rec, &tx)?;
     let rebase = Rebase {
         tx: &tx,
         own: &rec.diff,

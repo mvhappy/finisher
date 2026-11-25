@@ -82,9 +82,10 @@ describe("media.folder.map on a running server", () => {
     const owner = await connectProved(server, "console");
     // Without the challenge code: asked for it, nothing mapped.
     expect(failed(await owner.call("media.folder.map", { id: ID, root: shoot }))?.code).toBe("CONFIRMATION_REQUIRED");
-    // Accepted: the id kept lower-case, the root canonical; mapping it again moves it.
-    expect(ok(await confirmed(owner, "media.folder.map", { id: ID, root: shoot }))).toEqual({ folder: { id: ID.toLowerCase(), root: shoot } });
-    expect(ok(await confirmed(owner, "media.folder.map", { id: ID.toLowerCase(), root: join(moved, ".") }))).toEqual({ folder: { id: ID.toLowerCase(), root: moved } });
+    // Accepted: the id kept lower-case, the root canonical (`rootPath` on the wire, #571);
+    // mapping it again moves it.
+    expect(ok(await confirmed(owner, "media.folder.map", { id: ID, root: shoot }))).toEqual({ folder: { id: ID.toLowerCase(), rootPath: shoot } });
+    expect(ok(await confirmed(owner, "media.folder.map", { id: ID.toLowerCase(), root: join(moved, ".") }))).toEqual({ folder: { id: ID.toLowerCase(), rootPath: moved } });
     for (const [payload, field, reason] of [
       [{ id: "not-a-ulid", root: shoot }, "id", "notUlid"],
       [{ id: ID, root: join(tmp, "missing") }, "root", "notFound"],

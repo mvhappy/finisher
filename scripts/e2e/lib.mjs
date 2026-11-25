@@ -363,7 +363,7 @@ export const consoleCall = (server, tag, payload) => consoleRpc(server, tag, pay
 
 /**
  * `finisherd library add <root>` as the console runs it (5D Task 14): `library.add` with the
- * console's typed code. Answers `{ library, job? }`, `job` being the first full scan.
+ * console's typed code. Answers `{ libraryView, jobView? }`, `jobView` being the first full scan.
  */
 export const consoleLibraryAdd = (server, root, options = {}) => consoleCall(server, "library.add", { root, ...options });
 

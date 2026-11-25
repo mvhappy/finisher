@@ -46,7 +46,8 @@ export async function provider(ctx: CommandContext): Promise<number> {
   return usage(group === undefined ? "provider needs key, local, account, signin or signout" : `unknown provider command: ${group}`);
 }
 
-type ProviderLine = { harness: string; accountHash?: string; problem?: { code: string; message: string; fix?: string } };
+/** An `agent.providers` line as sent (#571: the problem is `error` on the wire). */
+type ProviderLine = { harness: string; accountHash?: string; error?: { code: string; message: string; fix?: string } };
 
 /** The CLI harnesses with an account record, as the console names them. */
 const ACCOUNT_HARNESSES: readonly CliHarness[] = ["claudeCode", "codex"];
@@ -62,9 +63,9 @@ async function accountConfirm(ctx: CommandContext, rest: ReadonlyArray<string>):
   const r = await withConnection(ctx, async (c) => {
     const { providers } = await call<{ providers: ProviderLine[] }>(c, "agent.providers", {});
     const line = providers.find((p) => p.harness === harness);
-    if (line?.problem?.code !== "PROVIDER_ACCOUNT_CHANGED") return undefined;
+    if (line?.error?.code !== "PROVIDER_ACCOUNT_CHANGED") return undefined;
     // No account to show (none named, or the record unreadable): nothing a confirmation can take.
-    if (line.accountHash === undefined) throw consoleError(line.problem.code, line.problem.message, { harness }, line.problem.fix);
+    if (line.accountHash === undefined) throw consoleError(line.error.code, line.error.message, { harness }, line.error.fix);
     // The server takes this account only if it is still the one waiting (else ACCOUNT_CONFIRM_STALE).
     return confirmed<{ confirmed: boolean; accountHash?: string; previous?: string }>(
       c,
@@ -146,7 +147,7 @@ async function keySet(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   // The store's own rule, checked before anything is sent (and never quoted back).
   if (!KEY_RULE.test(key)) throw consoleError("SECRET_INVALID", KEY_RULE_TEXT, { field: "key" }, "Copy the key again from OpenRouter's keys page.");
   const saved = await withConnection(ctx, (c) =>
-    confirmed<{ key: ProviderKey }>(
+    confirmed<{ keyInfo: ProviderKey }>(
       c,
       ctx.prompt,
       `This stores the OpenRouter key ${projectId === undefined ? "as the server's default (for every project without its own)" : `for project ${projectId}`}, replacing the one set there before. Built-in agent sessions spend from it.`,
@@ -155,7 +156,7 @@ async function keySet(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
       { provider: providerName, key, ...(label === undefined ? {} : { label }), ...(projectId === undefined ? {} : { projectId }) },
     ),
   );
-  ctx.output.out(`Stored key ${saved.key.id} ("${safe(saved.key.label)}")${saved.key.projectId === undefined ? " as the server's default" : ` for project ${saved.key.projectId}`}.`);
+  ctx.output.out(`Stored key ${saved.keyInfo.id} ("${safe(saved.keyInfo.label)}")${saved.keyInfo.projectId === undefined ? " as the server's default" : ` for project ${saved.keyInfo.projectId}`}.`);
   return 0;
 }
 
@@ -221,11 +222,11 @@ async function localTest(ctx: CommandContext, rest: ReadonlyArray<string>): Prom
   onlyFlags(ctx.args, "provider local test", ["json"]);
   if (rest.length > 0) usage("provider local test takes --json only");
   const r = await withConnection(ctx, (c) =>
-    call<{ configured: boolean; reachable: boolean; models?: string[]; problem?: { code: string; message: string; fix?: string } }>(c, "agent.local.test", {}),
+    call<{ configured: boolean; reachable: boolean; models?: string[]; error?: { code: string; message: string; fix?: string } }>(c, "agent.local.test", {}),
   );
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
   else if (r.reachable) ctx.output.out(`The local model server answers. Models: ${(r.models ?? []).map(safe).join(", ") || "(none listed)"}`);
-  if (!r.reachable) throw consoleError(r.problem?.code ?? "PROVIDER_UNAVAILABLE", r.problem?.message ?? "the local model server does not answer", { provider: "local" }, r.problem?.fix);
+  if (!r.reachable) throw consoleError(r.error?.code ?? "PROVIDER_UNAVAILABLE", r.error?.message ?? "the local model server does not answer", { provider: "local" }, r.error?.fix);
   return 0;
 }
 

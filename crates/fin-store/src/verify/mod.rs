@@ -89,6 +89,7 @@ use crate::{MAIN, Store, StoreError, db};
 pub struct Check {
     pub name: String,
     pub ok: bool,
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub details: Value,
 }
 

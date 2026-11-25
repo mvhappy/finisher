@@ -2,7 +2,7 @@
 //! transaction. Every edit is parsed as its command line is (`lines.rs`) and planned into one
 //! [`Builder`] before anything is sent; the first failure is `APPLY_INVALID {index, error}`
 //! (exit 3; a denial such as `PATH_NOT_ALLOWED` keeps its code, with `index`) and nothing is
-//! committed. The answer is the commit's delta plus `resolved: [{index,
+//! committed. The answer is the commit's delta plus `steps: [{index,
 //! cmd, resolved}]`; edit `i` binds the ids it creates as `$clip<i>`, `$track<i>`, ….
 //!
 //! `expect.rev` is the branch head the spec was written against: the commit is sent with

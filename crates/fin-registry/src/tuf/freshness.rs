@@ -79,6 +79,9 @@ pub(crate) fn check(
             };
             Ok(Some(Warning {
                 code: "REGISTRY_STALE",
+                message: format!(
+                    "{role} metadata expired {days} day(s) ago, within the {max} allowed"
+                ),
                 details,
             }))
         }

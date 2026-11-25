@@ -4,7 +4,8 @@
 //! it is allowed (the grant is one-time and exact: the same command and arguments).
 //!
 //! - `fin approval wait <id> [--timeout <dur>]` (default and most: 90 s, below every CLI tool
-//!   timeout; a duration in the time grammar, a longer one is `USAGE`): `{approval}` and exit 0 when a person allowed
+//!   timeout; a duration in the time grammar, a longer one is `USAGE`): `{approval}` (its
+//!   session is `session`, in `ls` too, #571) and exit 0 when a person allowed
 //!   it; `APPROVAL_DENIED` (exit 7: do not retry) when denied or expired; `APPROVAL_PENDING`
 //!   (exit 8) when no one answered in time, so the agent runs it again.
 //! - `fin approval ls [--status open|answered|expired] [--session <id>]`: newest first; under a

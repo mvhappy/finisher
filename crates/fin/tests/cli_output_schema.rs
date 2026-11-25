@@ -60,9 +60,16 @@ fn the_output_of_an_untyped_command_says_so() {
     let s = ok(fin(
         dir.path(),
         dir.path(),
-        &["schema", "schema", "--output"],
+        &["schema", "schema.param", "--output"],
     ));
     assert_eq!(s["x-untyped"], true, "{s}");
+    // `fin schema <cmd>` answers the named command's JSON Schema (#571 item 1).
+    let s = ok(fin(
+        dir.path(),
+        dir.path(),
+        &["schema", "schema", "--output"],
+    ));
+    assert_eq!(s["x-dynamic"], true, "{s}");
 }
 
 #[test]
@@ -275,16 +282,20 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         By::Person,
         &["--branch", "r1", "review", "request", "--title", "R1"],
     ),
-    ("review.show", By::Person, &["review", "show", "@/item/id"]),
+    (
+        "review.show",
+        By::Person,
+        &["review", "show", "@/review/id"],
+    ),
     (
         "review.refresh",
         By::Person,
-        &["review", "refresh", "@/item/id"],
+        &["review", "refresh", "@/review/id"],
     ),
     (
         "review.comment",
         By::Person,
-        &["review", "comment", "@/item/id", "looks good"],
+        &["review", "comment", "@/review/id", "looks good"],
     ),
     (
         "review.decide",
@@ -294,7 +305,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     (
         "review.merge",
         By::Person,
-        &["review", "merge", "@/item/id"],
+        &["review", "merge", "@/review/id"],
     ),
     ("review.ls", By::Person, &["review", "ls"]),
     ("branch.new", By::Person, &["branch", "new", "r2"]),
@@ -311,7 +322,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     (
         "review.close",
         By::Person,
-        &["review", "close", "@/item/id", "--dismissed"],
+        &["review", "close", "@/review/id", "--dismissed"],
     ),
     // edits (`asset` … `style`): a write answers its delta, the command's part in `resolved`
     ("asset.add", By::Person, &["asset", "add", "logo.png"]),
@@ -629,7 +640,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("job.pause", By::Person, &["job", "pause", "@/id"]),
     ("job.ls", By::Person, &["job", "ls", "--state", "paused"]),
     ("job.resume", By::Person, &["job", "resume", "@/jobs/0/id"]),
-    ("job.cancel", By::Person, &["job", "cancel", "@/job/id"]),
+    ("job.cancel", By::Person, &["job", "cancel", "@/jobs/0/id"]),
     ("job.resume", By::Person, &["job", "resume", "--all"]),
     (
         "media.wave",
@@ -1030,7 +1041,7 @@ fn add_library(host: &AgentHost) {
         "library.add",
         json!({ "root": root.to_str().unwrap(), "name": "Raw" }),
     );
-    let job = added["job"]["id"].as_str().unwrap();
+    let job = added["jobView"]["id"].as_str().unwrap();
     let waited = ok(host.fin(&host.server.root, &["wait", job, "--timeout", "120"]));
     assert_eq!(waited["jobs"][0]["state"], "succeeded", "{waited}");
 }

@@ -85,7 +85,7 @@ function selfOf(store: AgentStore, options: object): Effect.Effect<Session, FinE
 function selfView(store: AgentStore, s: Session) {
   const st = store.state(s.id);
   return {
-    sessionId: s.id,
+    session: s.id,
     projectId: s.projectId,
     ...(s.rootBranch === undefined ? {} : { rootBranch: s.rootBranch }),
     defaultBranch: st.defaultBranch,
@@ -208,7 +208,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
           if (gc === undefined) return Effect.succeed({ deleted: true as const, gcError: { code: "INTERNAL", message: "workspace gc is not wired on this server" } });
           return Effect.match(gc(p, s.projectId, s.id), {
             onSuccess: (r) => ({ deleted: true as const, gc: r }),
-            onFailure: (e) => ({ deleted: true as const, gcError: { code: e.code, message: e.message } }),
+            onFailure: (e) => ({ deleted: true as const, gcError: { code: e.code, message: e.message, ...(e.fix === undefined ? {} : { fix: e.fix }) } }),
           });
         }),
       ),

@@ -78,6 +78,9 @@ export const steps = [
   ["cargo", ["build", "-q", "-p", "fin-errors", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-text", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-plugin-api", "--target", "wasm32-unknown-unknown"]],
+  // The manifest freeze (#742): a manifest field added after the first release has a `field:`
+  // feature id, so an older host refuses it as PLUGIN_HOST_API, not as a schema error.
+  ["cargo", ["test", "-q", "-p", "fin-plugin-api", "--test", "manifest_freeze"]],
   ["cargo", ["build", "-q", "-p", "fin-media", "-p", "fin-container", "--target", "wasm32-unknown-unknown"]],
   // The audio crate: mixer, resampler, effects and limiter build for the browser too (6C).
   ["cargo", ["build", "-q", "-p", "fin-audio", "--target", "wasm32-unknown-unknown"]],

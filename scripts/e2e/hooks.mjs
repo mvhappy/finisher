@@ -7,7 +7,7 @@
 //      `PROJECT_HOOKS_UNTRUSTED`; 2. `agent.hooks.list` shows the hooks, trust binds their hash;
 //   3. the trim is `HOOK_BLOCKED` (exit 7) with one `hook.block` row; 4. the context is a
 //      `notice {hookContext}` in `agent.watch`; 5. a person's `fin merge` is refused by `PreMerge`;
-//   6. editing the file turns the block off until trusted again; 7. `server.status.hooks`.
+//   6. editing the file turns the block off until trusted again; 7. `server.status.hookStats`.
 // On Linux, where the `hook` profile is ready (fin-sandbox's `READY`, #425), the user-layer probe hook
 // runs under the launcher: its write into the project folder fails and the profile is not disabled.
 // Observed through that probe and `server.status`, not a journal entry: the engine journals no
@@ -88,15 +88,15 @@ export async function run() {
     // The session's branch forks from main: the first trim must move it away from main's state.
     const beforeFirst = await branchState(ws, projectId, "main", clip);
     const start = await consoleRpc(server, "agent.session.start", { projectId, harness: "fake", prompt: "one" });
-    const id = start.session.id;
+    const id = start.sessionInfo.id;
     need((start.warnings ?? []).some((w) => w.code === "PROJECT_HOOKS_UNTRUSTED"), `agent.session.start did not warn PROJECT_HOOKS_UNTRUSTED: ${JSON.stringify(start.warnings)}`);
     assertEqual((await waitSession(server, id, ["idle", "interrupted", "ended"])).status, "idle", "session after turn 1");
     const first = childrenOf(nodesOf(sd, id));
     assertEqual([first.length, first[0]?.code], [1, 0], `the first trim lands (${first[0]?.stdout})`);
     const own = (nodes) => contextsOf(nodes).filter((c) => c.hooks.includes("style"));
     assertEqual(own(nodesOf(sd, id)), [], "no context from the untrusted project hook");
-    const ranBefore = (await hookStats(server)).events;
-    assertEqual([ranBefore.PreCommand.runs, ranBefore.UserPrompt.runs], [0, launched ? 1 : 0], "no project hook ran (only the user layer's probe)");
+    const ranBefore = (await hookStats(server)).byEvent;
+    assertEqual([ranBefore.PreCommand.runsTotal, ranBefore.UserPrompt.runsTotal], [0, launched ? 1 : 0], "no project hook ran (only the user layer's probe)");
     const branch = (await getSession(server, id)).rootBranch;
     const state = () => branchState(ws, projectId, branch, clip);
     const afterFirst = await state();
@@ -126,7 +126,7 @@ export async function run() {
     assertEqual(blocks.length, 1, "one PreCommand hook.block row");
     assertEqual([blocks[0].details.hookId, blocks[0].details.layer, blocks[0].details.session, blocks[0].details.projectId], ["no-trim", "project", id, projectId], "the row's details");
     need(!JSON.stringify(blocks[0]).includes("frozen"), "the row holds the reason");
-    assertEqual((await hookStats(server)).events.PreCommand.runs, 1, "the blocking hook ran once");
+    assertEqual((await hookStats(server)).byEvent.PreCommand.runsTotal, 1, "the blocking hook ran once");
 
     step(4);
     // The user layer's probe adds its own context first (joined with a blank line).
@@ -138,7 +138,7 @@ export async function run() {
       // Landlock refuses with EACCES, Seatbelt with EPERM.
       for (const c of probe) assertEqual(JSON.parse(c.text.split("\n\n")[0]).write, process.platform === "darwin" ? "EPERM" : "EACCES", "a hook's write into the project folder under the launcher");
       assertEqual(existsSync(join(project, "planted.txt")), false, "nothing planted in the project");
-      assertEqual((await hookStats(server)).events.UserPrompt.failures, 0, "the sandboxed hooks did not fail");
+      assertEqual((await hookStats(server)).byEvent.UserPrompt.failuresTotal, 0, "the sandboxed hooks did not fail");
     } else rmSync(join(project, "planted.txt"), { force: true });
 
     step(5);
@@ -165,12 +165,12 @@ export async function run() {
     assertEqual(await state(), afterThird, "the blocked trim left the session branch unchanged");
 
     step(7);
-    const stats = (await hookStats(server)).events;
+    const stats = (await hookStats(server)).byEvent;
     // PreCommand: the two trims after trust. UserPrompt: the style hook for prompts two and four, the probe for each of the four.
-    assertEqual([stats.PreCommand.runs, stats.PreCommand.blocks], [2, 2], "PreCommand counters");
-    assertEqual([stats.PreMerge.runs, stats.PreMerge.blocks], [1, 1], "PreMerge counters");
-    assertEqual(stats.UserPrompt.runs, 2 + (launched ? 4 : 0), "UserPrompt runs");
-    assertEqual(stats.UserPrompt.blocks, 0, "UserPrompt blocks");
+    assertEqual([stats.PreCommand.runsTotal, stats.PreCommand.blocksTotal], [2, 2], "PreCommand counters");
+    assertEqual([stats.PreMerge.runsTotal, stats.PreMerge.blocksTotal], [1, 1], "PreMerge counters");
+    assertEqual(stats.UserPrompt.runsTotal, 2 + (launched ? 4 : 0), "UserPrompt runs");
+    assertEqual(stats.UserPrompt.blocksTotal, 0, "UserPrompt blocks");
 
     await consoleRpc(server, "agent.session.end", { sessionId: id });
     need((await Promise.race([watch.exited, new Promise((r) => setTimeout(() => r("timeout"), 15_000))])) === 0, "agent watch did not exit when the session ended");

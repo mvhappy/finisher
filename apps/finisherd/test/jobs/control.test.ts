@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { closeTestEngines, failure, hostOf, OWNER, processGone, procOf, run, testEngine, type TestEngine, until } from "../support/jobs.ts";
+import type { JobView } from "@finisher/contracts";
+import { cancelJob } from "../../src/jobs/control.ts";
+import { Engine } from "../../src/jobs/engine.ts";
 import { unconfinedHost } from "../support/sandbox-env.ts";
 
 afterEach(closeTestEngines);
@@ -51,6 +54,25 @@ describe("cancel", () => {
     const t0 = Date.now();
     expect((await run(t.engine.cancel(v.id))).state).toBe("cancelled");
     expect(Date.now() - t0).toBeLessThan(1500);
+  });
+  test("a_cancel_before_the_run_control_registers_is_asked_of_the_run", async () => {
+    // Dispatch publishes `running` before it registers the run's control: a cancel in that
+    // window is a cancel asked (the run stops as it registers), never an ended job (#571 review).
+    const t = await testEngine();
+    const engine = t.engine;
+    if (!(engine instanceof Engine)) throw new Error("not a job engine");
+    let asked: Promise<JobView> | undefined;
+    const off = engine.onEvent((ev) => {
+      if (ev.type === "state" && ev.job.state === "running" && asked === undefined) {
+        expect(engine.runs.has(ev.job.id)).toBe(false);
+        asked = cancelJob(engine, ev.job.id);
+      }
+    });
+    await t.submit("test.sleep", { ms: 60_000 });
+    const c = await (await until(() => asked));
+    off();
+    expect(c).toMatchObject({ state: "cancelled", error: { code: "JOB_CANCELLED" } });
+    expect(engine.cancelAsked.size).toBe(0);
   });
 });
 

@@ -153,6 +153,18 @@ fn create_output_replaces_what_is_there_without_following_it() {
     assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
 }
 
+/// An output whose name is a directory is not a regular file (#693): `notRegular`, never an
+/// I/O failure of the removal that would replace a file there, and the directory is kept.
+#[test]
+fn create_output_refuses_a_directory_of_that_name() {
+    let (_t, root) = tmp();
+    let out = root.join("out/made");
+    std::fs::create_dir(&out).unwrap();
+    write(&out.join("kept"), b"x");
+    assert_eq!(reason(&create_output(&out).unwrap_err()), "notRegular");
+    assert_eq!(std::fs::read(out.join("kept")).unwrap(), b"x");
+}
+
 /// L2: inputs are written below no link, and a link planted at the final name is replaced.
 #[cfg(unix)]
 #[test]

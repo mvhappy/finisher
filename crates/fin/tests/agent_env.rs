@@ -83,7 +83,7 @@ fn batch_lines_share_the_call_key() {
     let lines = "{\"cmd\":\"clip.delete\",\"args\":{\"clip\":\"c1\"}}\n{\"cmd\":\"clip.delete\",\"args\":{\"clip\":\"c2\"}}\n";
     let doc = ok(offline(Some(CALL), &["batch"], lines));
     assert_eq!(doc["txId"], CALL, "{doc}");
-    assert_eq!(doc["resolved"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["steps"].as_array().unwrap().len(), 2);
 }
 
 #[test]

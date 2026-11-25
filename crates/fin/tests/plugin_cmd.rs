@@ -313,8 +313,15 @@ fn fin_plugin_ls_shows_staleness() {
     let warnings = ls["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1, "{ls}");
     assert_eq!(warnings[0]["code"], "REGISTRY_STALE");
-    assert_eq!(warnings[0]["plugin"], "@acme/old");
-    assert_eq!(warnings[0]["registry"], "team");
+    assert_eq!(warnings[0]["details"]["plugin"], "@acme/old");
+    assert_eq!(warnings[0]["details"]["registry"], "team");
+    assert!(
+        warnings[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("@acme/old"),
+        "{ls}"
+    );
 }
 
 #[test]

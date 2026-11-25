@@ -35,7 +35,8 @@ export type PluginContentGetRequest = typeof PluginContentGetPayload.Type;
  * without its `id` (the project gives its copy one). `title` is the pack's `en` message for the
  * style, else its key. The server validated `style` with the host's own parser
  * (`parse_style_file`), so the schema checks the envelope and the type below narrows `style` to
- * the generated `CaptionStyle`.
+ * the generated `CaptionStyle`. On the wire `style` is `captionStyle` (#571: `style` names a
+ * style by id).
  */
 export const PluginContentStyleSuccess = Schema.Struct({
   id: Schema.String,
@@ -44,7 +45,7 @@ export const PluginContentStyleSuccess = Schema.Struct({
   name: PackStyleNameSchema,
   title: Schema.optional(Schema.String),
   style: Schema.Record(Schema.String, Schema.Unknown),
-});
+}).pipe(Schema.encodeKeys({ style: "captionStyle" }));
 export type PluginContentStyle = Omit<typeof PluginContentStyleSuccess.Type, "style"> & { readonly style: Omit<CaptionStyle, "id"> };
 
 /** `@<publisher>/<pack>:<name>`; the server parses references with fin-node's `Registry.parseContentRef`. */
@@ -55,7 +56,7 @@ export const PackContentRefSchema = Schema.String.check(Schema.isPattern(/^@[a-z
  * host's own `template::parse` (so the schema checks the envelope and the type narrows
  * `template` to the generated `FormatTemplate`). `ref` is how it is named everywhere else
  * (`@pub/pack:name`); its bare `name` never names it, so a pack cannot shadow a first-party
- * template.
+ * template. On the wire `template` is `formatTemplate` (#571: `template` names one by id).
  */
 export const PluginContentTemplateSuccess = Schema.Struct({
   id: Schema.String,
@@ -64,7 +65,7 @@ export const PluginContentTemplateSuccess = Schema.Struct({
   name: PackTemplateNameSchema,
   ref: PackContentRefSchema,
   template: Schema.Record(Schema.String, Schema.Unknown),
-});
+}).pipe(Schema.encodeKeys({ template: "formatTemplate" }));
 // A mapped copy of the generated interface: an interface has no index signature, so it would not
 // be assignable to the schema's `Record<string, unknown>` (`Omit<CaptionStyle, "id">` is mapped too).
 export type PluginContentTemplate = Omit<typeof PluginContentTemplateSuccess.Type, "template"> & { readonly template: { readonly [K in keyof FormatTemplate]: FormatTemplate[K] } };

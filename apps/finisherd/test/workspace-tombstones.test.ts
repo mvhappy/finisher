@@ -182,10 +182,10 @@ describe("gc of a tombstoned folder", () => {
     write(`workspace/${s}/sub/b.txt`, "b");
     await store.delete(s);
     const { listed, done } = await listThenDelete();
-    expect(listed.deleted).toEqual([`workspace/${s}/a.png`, `workspace/${s}/sub/b.txt`]);
-    expect(done.deleted).toEqual(listed.deleted);
+    expect(listed.deletedFiles).toEqual([`workspace/${s}/a.png`, `workspace/${s}/sub/b.txt`]);
+    expect(done.deletedFiles).toEqual(listed.deletedFiles);
     // `sub` and the session's own folder.
-    expect(done.folders).toBe(2);
+    expect(done.foldersTotal).toBe(2);
     expect(existsSync(join(dir, "workspace", s))).toBe(false);
     expect(existsSync(join(dir, "workspace"))).toBe(true);
     expect(tombstones()).toEqual([]);
@@ -196,7 +196,7 @@ describe("gc of a tombstoned folder", () => {
     write(`workspace/${s}/a.png`, "a");
     await store.delete(s);
     const { listed } = await listThenDelete({ session: s });
-    expect(listed.deleted).toEqual([`workspace/${s}/a.png`]);
+    expect(listed.deletedFiles).toEqual([`workspace/${s}/a.png`]);
     expect(existsSync(join(dir, "workspace", s))).toBe(false);
     // Another: a file written between the listing and the deletion stays, and so do its root and tombstone.
     const t = await ended();
@@ -205,7 +205,7 @@ describe("gc of a tombstoned folder", () => {
     const l = await gc({ dryRun: true });
     write(`workspace/${t}/late.png`, "late");
     const done = await gc({ list: l.list });
-    expect(done.deleted).toEqual([`workspace/${t}/a.png`]);
+    expect(done.deletedFiles).toEqual([`workspace/${t}/a.png`]);
     expect(existsSync(join(dir, "workspace", t, "late.png"))).toBe(true);
     expect(tombstones().map((x) => x.sessionId)).toEqual([t]);
   });
@@ -214,8 +214,8 @@ describe("gc of a tombstoned folder", () => {
     const s = await ended();
     write(`workspace/${s}/a.png`, "a");
     const { done } = await listThenDelete();
-    expect(done.deleted).toEqual([`workspace/${s}/a.png`]);
-    expect(done.folders).toBe(0);
+    expect(done.deletedFiles).toEqual([`workspace/${s}/a.png`]);
+    expect(done.foldersTotal).toBe(0);
     expect(existsSync(join(dir, "workspace", s))).toBe(true);
   });
 
@@ -230,17 +230,17 @@ describe("gc of a tombstoned folder", () => {
     await store.delete(kept);
     const listed = await gc({ dryRun: true, olderMs: DAY });
     // Nothing to list, but a deletion has folders to remove: the dry run says so.
-    expect(listed).toMatchObject({ deleted: [], folders: 1 });
+    expect(listed).toMatchObject({ deletedFiles: [], foldersTotal: 1 });
     const done = await gc({ olderMs: DAY, list: listed.list });
-    expect(done.deleted).toEqual([]);
+    expect(done.deletedFiles).toEqual([]);
     // `deeper`, `sub` and the root.
-    expect(done.folders).toBe(3);
+    expect(done.foldersTotal).toBe(3);
     expect(existsSync(join(dir, "workspace", empty))).toBe(false);
     expect(existsSync(join(dir, "workspace", kept, "fresh.png"))).toBe(true);
     expect(existsSync(join(dir, "workspace", kept, "sub"))).toBe(true);
     expect(tombstones().map((x) => x.sessionId)).toEqual([kept]);
     // `--session` of the other: nothing.
-    expect((await gc({ dryRun: true, session: kept, olderMs: DAY })).folders).toBe(0);
+    expect((await gc({ dryRun: true, session: kept, olderMs: DAY })).foldersTotal).toBe(0);
   });
 
   test("a tombstone whose folder is gone is dropped by a deletion; one of another project stays", async () => {
@@ -263,8 +263,8 @@ describe("gc of a tombstoned folder", () => {
     write("workspace/shared/look/x.png", "x");
     await store.delete(s);
     const done = await run(sessionWorkspaceGc(deps, LOCAL, P, s));
-    expect(done.deleted).toEqual([`workspace/${s}/a.png`, `workspace/${s}/b.png`]);
-    expect(done.folders).toBe(1);
+    expect(done.deletedFiles).toEqual([`workspace/${s}/a.png`, `workspace/${s}/b.png`]);
+    expect(done.foldersTotal).toBe(1);
     expect(existsSync(join(dir, "workspace/shared/look/x.png"))).toBe(true);
     expect(audits).toEqual([{ projectId: P, count: 2, bytes: 2, skipped: 0, folders: 1 }]);
     expect(tombstones()).toEqual([]);
@@ -278,9 +278,9 @@ describe("unknown folders", () => {
     const elsewhere = await ended(Q);
     write(`workspace/${elsewhere}/b.png`, "b");
     await store.delete(elsewhere);
-    expect((await gc({ dryRun: true })).deleted).toEqual([]);
-    expect((await gc({ dryRun: true, session: "01STRANGER000000000000000" })).deleted).toEqual([]);
-    expect((await gc({ dryRun: true, session: elsewhere })).deleted).toEqual([]);
+    expect((await gc({ dryRun: true })).deletedFiles).toEqual([]);
+    expect((await gc({ dryRun: true, session: "01STRANGER000000000000000" })).deletedFiles).toEqual([]);
+    expect((await gc({ dryRun: true, session: elsewhere })).deletedFiles).toEqual([]);
     expect(existsSync(join(dir, "workspace/01STRANGER000000000000000/a.png"))).toBe(true);
   });
 
@@ -290,7 +290,7 @@ describe("unknown folders", () => {
     write("workspace/01PEER0000000000000000000/b.png", "b");
     await store.delete(own);
     const listed = await gc({ dryRun: true });
-    expect(listed.deleted).toEqual([`workspace/${own}/a.png`]);
+    expect(listed.deletedFiles).toEqual([`workspace/${own}/a.png`]);
   });
 
   test("workspace.list marks an unknown folder's files `unknown`; a live, ended or tombstoned one's are not", async () => {

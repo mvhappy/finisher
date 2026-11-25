@@ -6,7 +6,7 @@
 // placed copy's, and the asset's path is `placed.path`. Any other file (the project folder
 // outside `workspace/`, a library root) is linked where it lies: no `placed`, nothing copied.
 import { Schema } from "effect";
-import { AssetLocationSchema, ProbeSchema } from "./generated/schemas.ts";
+import { AssetLocationSchema, AudioTrackInfoSchema, ColourTagsSchema, HdrInfoSchema, IgnoredTrackSchema, LottieInfoSchema, MasteringDisplaySchema, MediaInfoSchema, ProbeSchema, VideoInfoSchema, VideoTrackInfoSchema } from "./generated/schemas.ts";
 
 /** The project folder's agent workspace, and the folder placed copies go to. */
 export const WORKSPACE_DIR = "workspace";
@@ -25,14 +25,39 @@ export type Placed = typeof PlacedSchema.Type;
  * arch D40 (schema 9): `location`, the root the server chose for the file and its path below
  * it (what `asset.add` records), and `path`, the file's canonical absolute path, echoed for
  * display only (no record holds it). A server without its roots (no control store) answers
- * neither, and `fin` refuses such an answer.
+ * neither, and `fin` refuses such an answer. The stored records' names change on the wire (#571:
+ * a key has one type across outputs): a font's `font` is `fontFile`, a video's `display` is
+ * `displaySize`, a template's `fonts` and `slots` are `fontFamilies` and `slotDefs` (and the
+ * answer-only `media` as `MediaWire` says).
  */
+/**
+ * fin-media's `MediaInfo` on the wire (#571: a key has one type across outputs): a track's
+ * `display` is `displaySize`, its colour `range` `signalRange`, the mastering display's
+ * `primaries` `displayPrimaries`, the audio's `start` `startSamples` and an ignored track's `id`
+ * its `trackId`.
+ */
+const MediaWire = Schema.Struct({
+  ...MediaInfoSchema.fields,
+  video: Schema.optionalKey(
+    Schema.Struct({
+      ...VideoTrackInfoSchema.fields,
+      colour: ColourTagsSchema.pipe(Schema.encodeKeys({ range: "signalRange" })),
+      hdr: Schema.optionalKey(Schema.Struct({ ...HdrInfoSchema.fields, mastering: Schema.optionalKey(MasteringDisplaySchema.pipe(Schema.encodeKeys({ primaries: "displayPrimaries" }))) })),
+    }).pipe(Schema.encodeKeys({ display: "displaySize" })),
+  ),
+  audio: Schema.optionalKey(AudioTrackInfoSchema.pipe(Schema.encodeKeys({ start: "startSamples" }))),
+  ignored: Schema.optionalKey(Schema.mutable(Schema.Array(IgnoredTrackSchema.pipe(Schema.encodeKeys({ id: "trackId" }))))),
+});
+
 export const AssetProbeAnswerSchema = Schema.Struct({
   ...ProbeSchema.fields,
+  video: Schema.optionalKey(VideoInfoSchema.pipe(Schema.encodeKeys({ display: "displaySize" }))),
+  lottie: Schema.optionalKey(LottieInfoSchema.pipe(Schema.encodeKeys({ fonts: "fontFamilies", slots: "slotDefs" }))),
+  media: Schema.optionalKey(MediaWire),
   placed: Schema.optional(PlacedSchema),
   path: Schema.optional(Schema.String),
   location: Schema.optional(AssetLocationSchema),
-});
+}).pipe(Schema.encodeKeys({ font: "fontFile" }));
 export type AssetProbeAnswer = typeof AssetProbeAnswerSchema.Type;
 
 /**
@@ -137,15 +162,17 @@ export const WorkspaceGcPayload = Schema.Struct({
 });
 /**
  * What was deleted (a dry run: what would be), what was skipped and why, the bytes freed (would
- * be), the folders the deletion emptied and removed (#668; a dry run: 0) and the list; `more`:
+ * be), how many folders the deletion emptied and removed (`foldersTotal`) and the list; `more`:
  * candidates past the `WORKSPACE_LIST_MAX` listed, for another run.
  */
 export const WorkspaceGcSuccess = Schema.Struct({
   list: GcListSchema,
-  deleted: Schema.Array(Schema.String),
+  /** The files deleted (#571: `deleted` is a yes/no elsewhere). */
+  deletedFiles: Schema.Array(Schema.String),
   skipped: Schema.Array(Schema.Struct({ path: Schema.String, reason: GcSkipReason })),
   bytes: Schema.Number,
-  folders: Schema.Number,
+  /** How many folders the deletion emptied and removed (#668; a dry run: 0). */
+  foldersTotal: Schema.Number,
   dryRun: Schema.optional(Schema.Literal(true)),
   more: Schema.optional(Schema.Literal(true)),
 });

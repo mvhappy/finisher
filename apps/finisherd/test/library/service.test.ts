@@ -179,7 +179,7 @@ describe("offline and back", () => {
     await settle();
     await h.time.advance(4 * MIN);
     expect(h.registry.get(lib.id)).toMatchObject({ state: "offline", offlineReason: "ROOT_VOLUME_CHANGED" });
-    expect(h.svc.view(h.registry.get(lib.id)!).warnings).toContainEqual({ code: "ROOT_VOLUME_CHANGED" });
+    expect(h.svc.view(h.registry.get(lib.id)!).warnings).toContainEqual(expect.objectContaining({ code: "ROOT_VOLUME_CHANGED", message: expect.any(String) }));
     expect(scans(h)).toHaveLength(0);
     // The owner accepts: the volume is measured again and stored, and a full scan runs.
     h.measured = identity("bb");
@@ -238,7 +238,7 @@ describe("watches", () => {
     h.emitWatch({ type: "watchDegraded", lib: lib.id, reason: "ENOSPC" });
     await settle();
     expect(h.svc.status(lib.id)).toMatchObject({ watch: "degraded", watchReason: "ENOSPC" });
-    expect(h.svc.view(h.registry.get(lib.id)!).warnings).toContainEqual({ code: "WATCH_DEGRADED" });
+    expect(h.svc.view(h.registry.get(lib.id)!).warnings).toContainEqual(expect.objectContaining({ code: "WATCH_DEGRADED", message: expect.any(String) }));
     await h.time.advance(5 * MIN);
     expect(scans(h, "poll")).toHaveLength(2);
     await finishAll(h);

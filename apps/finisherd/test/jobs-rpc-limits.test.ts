@@ -85,8 +85,8 @@ describe("jobs RPC limits", () => {
     expect(code(await limited.call("jobs.pause", { job: own.id }))).toBeUndefined();
     // The same scopes over every project may.
     const everywhere = as(agent("01ctl2", { scopes: ["jobs.read", "jobs.control"], projects: "*" }));
-    expect(await everywhere.ok("jobs.pause", { all: true })).toEqual({});
-    expect(await everywhere.ok("jobs.resume", { all: true })).toEqual({});
+    expect(await everywhere.ok("jobs.pause", { all: true })).toEqual({ jobs: [], dispatch: "paused" });
+    expect(await everywhere.ok("jobs.resume", { all: true })).toEqual({ jobs: [], dispatch: "running" });
     expect(await everywhere.ok<{ caps: unknown }>("jobs.workers", {})).toHaveProperty("caps");
     await as(LOCAL).ok("jobs.cancel", { job: own.id });
   }, 60_000);

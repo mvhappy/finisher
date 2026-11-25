@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { FinError, ListedRule, Rule } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ruleRef } from "../src/agent/audit-rule.ts";
 import { adoptable } from "../src/agent/adopt.ts";
 import { manualClock } from "../src/agent/clock.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
@@ -69,7 +70,7 @@ const handlers = () =>
     principalOf: () => PERSON,
   } as never);
 type Listing = { rules: ListedRule[]; rulesHash?: string; rememberedHash?: string };
-type Trusted = { rulesHash: string; rules: number; adopted?: number; rememberedHash?: string; trustedAt: number };
+type Trusted = { rulesHash: string; rulesTotal: number; adoptedTotal?: number; rememberedHash?: string; trustedAt: number };
 const run = <A>(e: unknown) => Effect.runSync(e as Effect.Effect<A, FinError>);
 const fail = (e: unknown) => Effect.runSync(Effect.flip(e as Effect.Effect<unknown, FinError>));
 const list = () => run<Listing>(handlers()["agent.rules.list"]({ projectId: P }, {}));
@@ -134,7 +135,7 @@ describe("adoption at trust", () => {
     ask("checkpoint");
     write([allow("a", "checkpoint")]);
     const r = run<Trusted>(trustCall());
-    expect(r.adopted).toBe(0);
+    expect(r.adoptedTotal).toBe(0);
     expect(records()).toEqual([]);
     expect(decide("checkpoint")).toBe("ask");
     expect(listedOf("a")).toMatchObject({ adoptable: true, applies: true });
@@ -146,7 +147,7 @@ describe("adoption at trust", () => {
     write([allow("a", "checkpoint"), allow("h", "tool:Read(/etc/hosts)"), allow("s", "tool:Bash(ls)"), { id: "d", effect: "deny", command: "export" }], [allow("p", PORTABLE_A)]);
     const hash = list().rememberedHash!;
     const r = trust();
-    expect(r).toMatchObject({ adopted: 2, rememberedHash: hash, rules: 0, rulesHash: NO_FILE });
+    expect(r).toMatchObject({ adoptedTotal: 2, rememberedHash: hash, rulesTotal: 0, rulesHash: NO_FILE });
     expect(records()).toEqual([
       { ruleId: "a", command: "checkpoint", file: "remembered", origin: "adopt", adoptedBy: "console:owner", approvalId: `adopt:${T0}` },
       { ruleId: "p", command: PORTABLE_A, file: "remembered", origin: "adopt", adoptedBy: "console:owner", approvalId: `adopt:${T0}` },
@@ -157,8 +158,8 @@ describe("adoption at trust", () => {
     expect(listedOf("h")?.adoptable).toBeUndefined();
     expect(audits.find((a) => a.kind === "agent.project.trust")?.details).toEqual({ rpc: "agent.project.trust", projectId: P, rulesHash: NO_FILE, rememberedHash: hash, adopted: 2 });
     expect(audits.filter((a) => a.kind === "agent.rule.add").map((a) => a.details)).toEqual([
-      { rpc: "agent.project.trust", ruleId: "a", layer: "project", value: "allow", projectId: P, from: "adopt" },
-      { rpc: "agent.project.trust", ruleId: "p", layer: "project", value: "allow", projectId: P, from: "adopt" },
+      { rpc: "agent.project.trust", ruleRef: ruleRef("a"), layer: "project", value: "allow", projectId: P, from: "adopt" },
+      { rpc: "agent.project.trust", ruleRef: ruleRef("p"), layer: "project", value: "allow", projectId: P, from: "adopt" },
     ]);
   });
 
@@ -198,7 +199,7 @@ describe("adoption at trust", () => {
     write([allow("a", "checkpoint"), allow("c", "export")]);
     expect(listedOf("a")?.adoptable).toBeUndefined();
     expect(list().rules.find((r) => r.id === "c" && r.source === REMEMBERED_FILE)?.adoptable).toBeUndefined();
-    expect(trust().adopted).toBe(0);
+    expect(trust().adoptedTotal).toBe(0);
     expect(listedOf("a")).toMatchObject({ remembered: true });
     expect(listedOf("a")?.origin).toBeUndefined();
     expect(records()).toEqual([
@@ -219,11 +220,11 @@ describe("adoption at trust", () => {
     writeFileSync(join(proj, RULES_FILE), JSON.stringify({ rules: [] }));
     write([allow("x", "export")]);
     expect(list().rules.find((r) => r.id === "x" && r.source === REMEMBERED_FILE)?.adoptable).toBeUndefined();
-    expect(trust().adopted).toBe(0);
+    expect(trust().adoptedTotal).toBe(0);
     expect(decide("export")).toBe("ask");
     // The stale record is gone now, so the next listing shows it, and the next trust adopts what it showed.
     expect(list().rules.find((r) => r.id === "x" && r.source === REMEMBERED_FILE)?.adoptable).toBe(true);
-    expect(trust().adopted).toBe(1);
+    expect(trust().adoptedTotal).toBe(1);
     expect(decide("export")).toBe("allow");
   });
 
@@ -236,8 +237,8 @@ describe("adoption at trust", () => {
     write([allow("x", "export")]);
     const shown = shownOf(list());
     expect(shown.expectedAdopt).toEqual([]);
-    expect(run<Trusted>(trustCall(shown)).adopted).toBe(0);
-    expect(run<Trusted>(trustCall(shown)).adopted).toBe(0);
+    expect(run<Trusted>(trustCall(shown)).adoptedTotal).toBe(0);
+    expect(run<Trusted>(trustCall(shown)).adoptedTotal).toBe(0);
     expect(decide("export")).toBe("ask");
   });
 
@@ -245,26 +246,26 @@ describe("adoption at trust", () => {
     ask("checkpoint");
     ask("render");
     write([allow("a", "checkpoint"), allow("b", "render")]);
-    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash! })).adopted).toBe(0);
-    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash!, expectedAdopt: ["a", "zz"] })).adopted).toBe(1);
+    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash! })).adoptedTotal).toBe(0);
+    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash!, expectedAdopt: ["a", "zz"] })).adoptedTotal).toBe(1);
     expect(decide("checkpoint")).toBe("allow");
     expect(decide("render")).toBe("ask");
     // `a` is adopted now: sending it again adopts nothing more.
-    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash!, expectedAdopt: ["a"] })).adopted).toBe(0);
+    expect(run<Trusted>(trustCall({ expectedRememberedHash: list().rememberedHash!, expectedAdopt: ["a"] })).adoptedTotal).toBe(0);
   });
 
   test("a line added after the trust lists as adoptable and lifts nothing until the next trust adopts it", () => {
     ask("checkpoint");
     ask("render");
     write([allow("a", "checkpoint")]);
-    expect(trust().adopted).toBe(1);
+    expect(trust().adoptedTotal).toBe(1);
     write([allow("a", "checkpoint"), allow("b", "render")]);
     expect(listedOf("b")).toMatchObject({ adoptable: true, applies: true });
     expect(decide("render")).toBe("ask");
     // Reading (and syncing) never adopts.
     list();
     expect(records()).toHaveLength(1);
-    expect(trust().adopted).toBe(1);
+    expect(trust().adoptedTotal).toBe(1);
     expect(decide("render")).toBe("allow");
   });
 
@@ -289,7 +290,7 @@ describe("adoption at trust", () => {
     expect(rules.project(P).status).toBe("changed");
     expect(decide("checkpoint")).toBe("allow");
     write([allow("a", "checkpoint"), allow("b", "render")]);
-    expect(trust()).toMatchObject({ adopted: 1, rules: 1 });
+    expect(trust()).toMatchObject({ adoptedTotal: 1, rulesTotal: 1 });
     expect([decide("checkpoint"), decide("render"), decide("export")]).toEqual(["allow", "allow", "deny"]);
   });
 
@@ -303,7 +304,7 @@ describe("adoption at trust", () => {
       writeFileSync(rememberedFile(), body);
       const hash = list().rememberedHash;
       expect(hash, body).toBe(hashOf(Buffer.from(body)));
-      expect(trust(), body).toMatchObject({ adopted: 0, rememberedHash: hash });
+      expect(trust(), body).toMatchObject({ adoptedTotal: 0, rememberedHash: hash });
       expect(ruleStore.trustOf(P), body).toBeDefined();
       expect(records(), body).toEqual([]);
     }
@@ -323,8 +324,8 @@ describe("revoking an adopted allow", () => {
     expect(declinedRows()).toEqual([{ projectId: P, ruleId: "a", command: "checkpoint", by: "console:owner" }]);
     expect(listedOf("a")).toMatchObject({ declined: true });
     expect(listedOf("a")?.adoptable).toBeUndefined();
-    expect(audits.find((a) => a.kind === "agent.rule.remove")?.details).toEqual({ rpc: "agent.rules.remove", ruleId: "a", layer: "project", projectId: P, declined: true });
-    expect(trust().adopted).toBe(0);
+    expect(audits.find((a) => a.kind === "agent.rule.remove")?.details).toEqual({ rpc: "agent.rules.remove", ruleRef: ruleRef("a"), layer: "project", projectId: P, declined: true });
+    expect(trust().adoptedTotal).toBe(0);
     expect(decide("checkpoint")).toBe("ask");
     // `b` is untouched.
     expect(listedOf("b")).toMatchObject({ remembered: true, origin: "adopt" });
@@ -358,7 +359,7 @@ describe("revoking an adopted allow", () => {
     write([allow("a", "render")]);
     // The edit dropped the decline (its line is gone) and the new line is adoptable.
     expect(listedOf("a")).toMatchObject({ adoptable: true });
-    expect(trust().adopted).toBe(1);
+    expect(trust().adoptedTotal).toBe(1);
   });
 
   test("rm of this server's own remembered allow (not adopted) still takes the line out for everyone", () => {

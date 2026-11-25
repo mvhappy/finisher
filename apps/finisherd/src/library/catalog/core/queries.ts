@@ -200,7 +200,7 @@ function file(db: DatabaseSync, args: unknown): { matches: Array<FileRow & { rel
   }));
   const fp = matches.length === 1 ? matches[0]?.fp : null;
   const stages =
-    fp == null ? [] : db.prepare("SELECT stage, version, state, code, jobId, attempts, at FROM stages WHERE fp = ? ORDER BY stage").all(fp);
+    fp == null ? [] : db.prepare("SELECT stage, version, state, code, jobId, attempts, at AS updatedAt FROM stages WHERE fp = ? ORDER BY stage").all(fp);
   return { matches, stages };
 }
 

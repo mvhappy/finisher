@@ -707,8 +707,8 @@ describe("rules on a server", () => {
   test("agent.rules.list for a session: its role's rules with the others", async () => {
     const { owner, session } = await setUp();
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", sessionId: session.id }));
-    const { rules } = ok<{ rules: Array<Rule & { applies: boolean; sessionId?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
+    const { rules } = ok<{ rules: Array<Rule & { applies: boolean; session?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
     expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.render-long-draft"]));
-    expect(rules.find((r) => r.layer === "local")).toMatchObject({ sessionId: session.id, applies: true });
+    expect(rules.find((r) => r.layer === "local")).toMatchObject({ session: session.id, applies: true });
   });
 });

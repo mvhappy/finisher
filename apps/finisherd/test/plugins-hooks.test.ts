@@ -17,7 +17,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { DatabaseSync } from "node:sqlite";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { HookEvent, JobView, Node, Session } from "@finisher/contracts";
+import type { HookEvent, JobView, JobViewSchema, Node, Session } from "@finisher/contracts";
 import type { HookContribution, HookRequest, Permission, PluginHookRequest } from "@finisher/core-types";
 import { jobKindVersions, sandboxStatus, serverIdentity, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -164,7 +164,7 @@ const hookNotices = (sessionId: string) => nodes(sessionId).filter((x) => x.kind
 
 /** A session `local` started on the fake harness, in its first run; its credential's client. */
 async function started(b: Booted, mode?: "plan") {
-  const { session } = ok<{ session: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await b.local.call("agent.session.start", { projectId: b.projectId, harness: "fake", prompt: "go", ...(mode === undefined ? {} : { mode }) }));
   await until(() => status(session.id) === "running", `${session.id} running`);
   return { session, a: await srv().agent(credentialPath(srv().core.store.root, session.id)) };
 }
@@ -178,7 +178,8 @@ const edit = async (c: NdjsonClient, projectId: string, on: string, at = 0) => {
   return c.call("tx.commit", { projectId, tx: { ...tx(id(), await head(srvLocal!, projectId, on), [insert(at, 1, assetOf.get(projectId))]), branch: on }, generation });
 };
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
-const hookJobs = async (b: Booted) => ok<{ jobs: JobView[] }>(await b.local.call("jobs.list", { kind: "plugin.hook" })).jobs.sort((x, y) => (x.id < y.id ? -1 : 1));
+/** Jobs as `jobs.list` sends them: a job's project is `projectId` (#571). */
+const hookJobs = async (b: Booted) => ok<{ jobs: Array<typeof JobViewSchema.Encoded> }>(await b.local.call("jobs.list", { kind: "plugin.hook" })).jobs.sort((x, y) => (x.id < y.id ? -1 : 1));
 /** What the probe's handlers received (their `plugin.hook` jobs' params), in order. */
 const received = async (b: Booted): Promise<Array<{ handler: string; event: HookEvent; request: PluginHookRequest & { payload: Record<string, any> } }>> => // eslint-disable-line @typescript-eslint/no-explicit-any
   (await hookJobs(b)).map((j) => {
@@ -199,7 +200,7 @@ function auditRows(kind: string): Array<{ principalKind: string; principalId: st
 
 /** A person's merge of a fresh feature branch into `main`. */
 async function merge(b: Booted): Promise<Exit> {
-  const feat = ok<{ branch: { id: string } }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", from: "main", name: `feat-${id()}` })).branch.id;
+  const feat = ok<{ branchInfo: { id: string } }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", from: "main", name: `feat-${id()}` })).branchInfo.id;
   ok(await edit(b.local, b.projectId, feat));
   return b.local.call("history.merge", { projectId: b.projectId, txId: id(), author: "x", from: feat, into: "main" });
 }
@@ -422,9 +423,9 @@ describe("timeouts and rights", () => {
     }, "the hook job");
     expect(job!.owner).toEqual({ kind: "agent", id: session.id });
     expect(job!.via).toEqual({ plugin: `${PLUGIN}@1.0.0` });
-    expect(job!.project).toBe(b.projectId);
-    expect(job!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, scopes: ["project.read"], projects: [b.projectId], branch: { root, subtree: true } });
-    expect((job!.rights as { grants: Permission[] }).grants).toEqual([{ perm: "project:read" }, observe("PreCommand")]);
+    expect(job!.projectId).toBe(b.projectId);
+    expect(job!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, scopes: ["project.read"], projects: [b.projectId], branchReach: { rootBranch: root, subtree: true } });
+    expect(job!.rights?.grants).toEqual([{ perm: "project:read" }, observe("PreCommand")]);
     // Host calls of a hook job pin no branch: no project reads (least privilege).
     const steered = await until(() => nodes(session.id).find((x) => x.kind === "userMessage" && payloadOf(x).trigger === "hook"), "the steer");
     expect(String(payloadOf(steered).text)).toContain('"error":"BRANCH_NOT_ALLOWED"');
@@ -816,8 +817,8 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
       return js.length > 0 && js.every((j) => j.state === "succeeded") ? js : undefined;
     }, "the guard's job");
     expect((mine[0]!.params as { request: HookRequest }).request.event).toBe("PreCommand");
-    expect(mine[0]!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, projects: [b.projectId], branch: { root: session.base.branch, subtree: false } });
-    expect((mine[0]!.rights as { scopes: string[] }).scopes).toEqual(["project.read"]);
+    expect(mine[0]!.rights).toMatchObject({ principal: { kind: "agent", id: session.id }, projects: [b.projectId], branchReach: { rootBranch: session.base.branch, subtree: false } });
+    expect(mine[0]!.rights?.scopes).toEqual(["project.read"]);
   });
 
   test("draft_session_meets_an_allowing_guard: the guard's job is the session's, through the host", { timeout: 30_000 }, async () => {

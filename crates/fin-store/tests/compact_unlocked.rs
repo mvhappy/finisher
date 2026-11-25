@@ -485,7 +485,7 @@ fn a_supersede_fenced_out_before_its_write_writes_nothing() {
     let at = seed_support::wrong(a.project_at(MAIN, 4).unwrap());
     seed_support::write_snapshot(&e.dir, &id, (MAIN, 4, &hash), &at, "x");
     // The names are listed again.
-    e.advance(61);
+    e.advance_held(&a, 61);
     let server = a.server_id().to_string();
     let a = Shared::new(a);
     let hooks = a.call(|s| s.tick_hooks());

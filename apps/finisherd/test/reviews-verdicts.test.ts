@@ -3,7 +3,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CredentialFile, MINT_DEFAULT_SCOPES, type ReviewItem, type ReviewView } from "@finisher/contracts";
+import { type CredentialFile, MINT_DEFAULT_SCOPES, type ReviewItem } from "@finisher/contracts";
+import type { WireReviewView } from "./support/review-wire.ts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -130,12 +131,12 @@ async function scenario(local: NdjsonClient): Promise<{ projectId: string; items
   ok(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
   const items: ReviewItem[] = [];
   for (const name of ["one", "two"]) {
-    const { branch } = ok<{ branch: BranchView }>(await local.call("branch.create", { projectId, txId: `b-${name}`, author: "ann", name, from: "main" }));
+    const { branchInfo: branch } = ok<{ branchInfo: BranchView }>(await local.call("branch.create", { projectId, txId: `b-${name}`, author: "ann", name, from: "main" }));
     for (const t of ["1", "2", "3"]) {
       const head = ok<{ branches: BranchView[] }>(await local.call("branch.list", { projectId })).branches.find((b) => b.id === branch.id)!.head;
       ok(await commit(local, projectId, { ...tx(`${name}${t}`, head, [edit(`${name}${t}`)]), branch: branch.id }));
     }
-    const { item } = ok<{ item: ReviewItem }>(await local.call("review.request", { projectId, source: branch.id, title: TITLE, summary: SUMMARY }));
+    const { review: item } = ok<{ review: ReviewItem }>(await local.call("review.request", { projectId, source: branch.id, title: TITLE, summary: SUMMARY }));
     ok(await local.call("review.comment", { itemId: item.id, body: COMMENT, txId: `${name}1` }));
     items.push(item);
   }
@@ -150,7 +151,7 @@ describe("verdicts through the server", () => {
     const local = await connect("local");
     const { items } = await scenario(local);
     const [one, two] = items as [ReviewItem, ReviewItem];
-    const decided = ok<ReviewView>(
+    const decided = ok<WireReviewView>(
       await local.call("review.decide", {
         itemId: one.id,
         expect: one.snapshot,
@@ -162,7 +163,7 @@ describe("verdicts through the server", () => {
         requestChanges: { reason: REASON },
       }),
     );
-    ok(await local.call("review.merge", { itemId: one.id, expect: decided.item.snapshot, idemKey: "m1" }));
+    ok(await local.call("review.merge", { itemId: one.id, expect: decided.review.snapshot, idemKey: "m1" }));
     // An agent with `review.decide` closes the second item.
     const console = await connect("console");
     const { file } = ok<{ file: CredentialFile }>(await confirmed(console, "auth.credential.mint", { kind: "agent", label: "t", scopes: [...MINT_DEFAULT_SCOPES, "review.decide"] }));
@@ -203,10 +204,10 @@ describe("verdicts through the server", () => {
     const local = await connect("local");
     const { items } = await scenario(local);
     const [one, two] = items as [ReviewItem, ReviewItem];
-    const decided = ok<ReviewView>(
+    const decided = ok<WireReviewView>(
       await local.call("review.decide", { itemId: one.id, expect: one.snapshot, decisions: [{ txId: "one1", decision: "reject", reason: REASON }, { txId: "one2", decision: "accept", reason: REASON }], requestChanges: { reason: REASON } }),
     );
-    ok(await local.call("review.merge", { itemId: one.id, expect: decided.item.snapshot, idemKey: "m1", acceptPending: true }));
+    ok(await local.call("review.merge", { itemId: one.id, expect: decided.review.snapshot, idemKey: "m1", acceptPending: true }));
     // A stale expect's error carries the change list, never the item's text (on an open item).
     const stale = await local.call("review.decide", { itemId: two.id, expect: { ...two.snapshot!, sourceSeq: 0 }, decisions: [] });
     expect(stale.ok ? undefined : stale.error.code).toBe("REVIEW_STALE");

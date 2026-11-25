@@ -82,7 +82,7 @@ async function until<A>(f: () => A | undefined | false, what: string, ms = 8000)
 
 /** A root session the owner started, running (its run never ends), and its credential's client. */
 async function running(owner: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
-  const { session } = ok<{ session: Session }>(await start(owner, projectId, { prompt: "go", ...more }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await start(owner, projectId, { prompt: "go", ...more }));
   await until(() => store().get(session.id)?.status === "running", `${session.id} running`);
   return { session, client: await server.agent(credentialPath(store().root, session.id)) };
 }
@@ -91,18 +91,18 @@ describe("the eval tag", () => {
   test("eval_tag_from_console_recorded: the owner's console and local start one; trigger eval, the tag kept, read back", async () => {
     const { local, owner, projectId } = await setUp();
     for (const c of [owner, local]) {
-      const r = ok<{ session: Session }>(await start(c, projectId, { prompt: BRIEF, eval: TAG }));
-      expect(r.session).toMatchObject({ trigger: "eval", eval: TAG });
+      const r = ok<{ sessionInfo: Session }>(await start(c, projectId, { prompt: BRIEF, eval: TAG }));
+      expect(r.sessionInfo).toMatchObject({ trigger: "eval", eval: TAG });
       // From the store again (the row, not the answer): `agent.session.get` and the list.
-      const got = ok<{ session: Session }>(await local.call("agent.session.get", { sessionId: r.session.id })).session;
+      const got = ok<{ sessionInfo: Session }>(await local.call("agent.session.get", { sessionId: r.sessionInfo.id })).sessionInfo;
       expect(got.trigger).toBe("eval");
       expect(got.eval).toEqual(TAG);
-      expect(store().get(r.session.id)).toMatchObject({ trigger: "eval", eval: TAG });
+      expect(store().get(r.sessionInfo.id)).toMatchObject({ trigger: "eval", eval: TAG });
     }
     // A session started without it has neither.
-    const plain = ok<{ session: Session }>(await start(owner, projectId));
-    expect(plain.session.trigger).toBeUndefined();
-    expect(plain.session.eval).toBeUndefined();
+    const plain = ok<{ sessionInfo: Session }>(await start(owner, projectId));
+    expect(plain.sessionInfo.trigger).toBeUndefined();
+    expect(plain.sessionInfo.eval).toBeUndefined();
   });
 
   test("eval_tag_from_agent_refused: a session's own start (a spawn) is SCOPE_DENIED {reason: evalTag}; nothing is opened", async () => {
@@ -179,17 +179,17 @@ describe("the eval tag", () => {
     }
     expect(sessionCount()).toBe(before);
     // An accepted one: the first prompt is the brief as given, and no node carries the tag.
-    const r = ok<{ session: Session; run?: { id: string } }>(await start(owner, projectId, { prompt: BRIEF, eval: TAG }));
-    expect(r.run).toBeDefined();
-    const nodes = store().nodes(r.session.id, 1, 50);
+    const r = ok<{ sessionInfo: Session; runInfo?: { id: string } }>(await start(owner, projectId, { prompt: BRIEF, eval: TAG }));
+    expect(r.runInfo).toBeDefined();
+    const nodes = store().nodes(r.sessionInfo.id, 1, 50);
     expect((nodes.find((n) => n.kind === "userMessage")?.payload as { text?: string }).text).toBe(BRIEF);
     const all = JSON.stringify(nodes);
     for (const v of [TAG.runId, TAG.variant, "evalTag"]) expect(all).not.toContain(v);
     // The row stores exactly the three keys: another key is dropped as on every RPC payload.
-    expect(Object.keys(store().get(r.session.id)!.eval!).sort()).toEqual(["runId", "taskId", "variant"]);
-    const extra = ok<{ session: Session }>(await start(owner, projectId, { eval: { ...TAG, brief: BRIEF, prompt: BRIEF } }));
-    expect(extra.session.eval).toEqual(TAG);
-    expect(store().get(extra.session.id)!.eval).toEqual(TAG);
+    expect(Object.keys(store().get(r.sessionInfo.id)!.eval!).sort()).toEqual(["runId", "taskId", "variant"]);
+    const extra = ok<{ sessionInfo: Session }>(await start(owner, projectId, { eval: { ...TAG, brief: BRIEF, prompt: BRIEF } }));
+    expect(extra.sessionInfo.eval).toEqual(TAG);
+    expect(store().get(extra.sessionInfo.id)!.eval).toEqual(TAG);
   });
 });
 
@@ -197,13 +197,13 @@ describe("eval sessions never feed training (Decision 12)", () => {
   test("the variant takes any model id the planner takes: a local one of 200 characters, not ASCII, with a fin build", async () => {
     const { owner, projectId } = await setUp();
     const variant = `local:${"é".repeat(199)}x+fin=0123456789ab`;
-    const r = ok<{ session: Session }>(await start(owner, projectId, { eval: { ...TAG, variant } }));
-    expect(store().get(r.session.id)!.eval).toEqual({ ...TAG, variant });
+    const r = ok<{ sessionInfo: Session }>(await start(owner, projectId, { eval: { ...TAG, variant } }));
+    expect(store().get(r.sessionInfo.id)!.eval).toEqual({ ...TAG, variant });
   });
 
   test("a stored tag that is not an EvalTag (a corrupt row) is left out of the session, never thrown on each list", async () => {
     const { owner, projectId } = await setUp();
-    const id = ok<{ session: Session }>(await start(owner, projectId, { eval: TAG })).session.id;
+    const id = ok<{ sessionInfo: Session }>(await start(owner, projectId, { eval: TAG })).sessionInfo.id;
     await server.stop();
     for (const bad of ["{not json", JSON.stringify({ ...TAG, variant: "has space" }), "null"]) {
       const db = new DatabaseSync(join(server.serverData, "control.db"));
@@ -221,7 +221,7 @@ describe("eval sessions never feed training (Decision 12)", () => {
   test("eval_child_inherits_tag: a running eval session's child is tagged as its root; neither writes to agent-traces with training on", async () => {
     const { owner, projectId } = await setUp({ scripts: [WORKING], privacy: { diagnostics: "on", training: "on" } });
     const root = await running(owner, projectId, { eval: TAG });
-    const child = ok<{ session: Session }>(await start(root.client, projectId, { role: "fixer", prompt: "a child's brief" })).session;
+    const child = ok<{ sessionInfo: Session }>(await start(root.client, projectId, { role: "fixer", prompt: "a child's brief" })).sessionInfo;
     expect(child).toMatchObject({ parent: root.session.id, trigger: "eval", eval: TAG });
     expect(store().get(child.id)).toMatchObject({ trigger: "eval", eval: TAG });
     // A session without the tag, last: once its entries are in the trace store, the others' would be.
@@ -243,7 +243,7 @@ describe("eval sessions never feed training (Decision 12)", () => {
     db.close();
     expect(store().get(root.session.id)).toMatchObject({ trigger: "eval" });
     expect(store().get(root.session.id)!.eval).toBeUndefined();
-    const child = ok<{ session: Session }>(await start(root.client, projectId, { role: "fixer", prompt: "a child's brief" })).session;
+    const child = ok<{ sessionInfo: Session }>(await start(root.client, projectId, { role: "fixer", prompt: "a child's brief" })).sessionInfo;
     expect(store().get(child.id)).toMatchObject({ parent: root.session.id, trigger: "eval" });
     expect(store().get(child.id)!.eval).toBeUndefined();
     const plain = await running(owner, projectId);
