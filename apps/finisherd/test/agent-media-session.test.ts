@@ -338,7 +338,8 @@ describe("Claude Code's Bash(fin ...)", () => {
     expect(store().approvals(s.id)).toEqual([]);
     expect(jobsOf(s.id, "media.render")).toHaveLength(1);
     // Admitted at once (`--no-wait`): the file is the built-in test's, where it is waited for.
-    expect(two).toMatchObject({ exit: 0, json: { job: { kind: "media.render", owner: { kind: "agent", id: s.id } } } });
+    // `job` is the job's id (#571): the one render job the session owns.
+    expect(two).toMatchObject({ exit: 0, json: { kind: "queued", job: jobsOf(s.id, "media.render")[0]!.id } });
     // `fin`'s own agent-session path check (`agent_paths::check_matches`), exit 7: Bash has no tool-side check.
     expect(out).toMatchObject({ exit: 7, json: { error: { code: "PATH_NOT_ALLOWED" } } });
     expect(existsSync(outside)).toBe(false);

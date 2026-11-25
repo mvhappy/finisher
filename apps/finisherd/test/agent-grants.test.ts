@@ -489,7 +489,7 @@ describe("on a server", () => {
       const sent = await s.send(n, ops, retry);
       refusedMoved(sent);
       expect(await s.headNow()).toBe(n + 1);
-      expect(ok(await s.local.call("tx.get", { projectId: s.projectId, txId: retry }))).toBeNull();
+      expect(ok(await s.local.call("tx.get", { projectId: s.projectId, txId: retry }))).toEqual({ kind: "unseen" });
       expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
     });
 
@@ -595,7 +595,7 @@ describe("on a server", () => {
     await server.start();
     const local2 = await server.local();
     expect(await head(local2, projectId, root)).toBe(before);
-    expect(ok(await local2.call("tx.get", { projectId, txId: crashedTx }))).toBeNull();
+    expect(ok(await local2.call("tx.get", { projectId, txId: crashedTx }))).toEqual({ kind: "unseen" });
     expect(server.core.store.approval(approvalId)).toMatchObject({ status: "answered", decision: "allow" });
     expect(server.core.store.approval(approvalId)!.consumedAt).toBeTypeOf("number");
     // The session (interrupted by the restart) runs again; the agent's retry asks again.
@@ -697,8 +697,9 @@ describe("on a server", () => {
       const { owner, projectId, session, a } = await setUp();
       const root = session.rootBranch!;
       const id1 = String(details(await checkpoint(a, projectId, root, "c1"))!.approval);
+      // On the wire a listed rule's session is `session` (#571).
       const r1 = ok<{ approval: Approval; rule: ListedRule; notice?: string }>(await answer(owner, id1, "deny", "session"));
-      expect(r1.rule).toMatchObject({ effect: "deny", command: "checkpoint", layer: "local", source: `approval:${id1}`, sessionId: session.id, projectId });
+      expect(r1.rule).toMatchObject({ effect: "deny", command: "checkpoint", layer: "local", source: `approval:${id1}`, session: session.id, projectId });
       expect(r1.approval).toMatchObject({ status: "answered", decision: "deny" });
       // The remembered deny applies: the same command is now refused, with any arguments.
       expect(code(await checkpoint(a, projectId, root, "other"))).toBe("RULE_DENIED");
@@ -710,7 +711,8 @@ describe("on a server", () => {
       const id2 = String(details(await checkpoint(a, projectId, root, "c2"))!.approval);
       const r2 = ok<{ rule: ListedRule; notice?: string }>(await answer(owner, id2, "allow", "projectLocal"));
       expect(r2.rule).toMatchObject({ effect: "allow", command: "checkpoint", layer: "local", projectId });
-      expect(r2.rule.sessionId).toBeUndefined();
+      expect(r2.rule).not.toHaveProperty("session");
+      expect(r2.rule).not.toHaveProperty("sessionId");
       // A remembered allow lifts the ask that asked (owner decision 2026-11-08): no notice.
       expect(r2.notice).toBeUndefined();
       const entries = await audits(owner);

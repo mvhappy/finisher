@@ -74,7 +74,7 @@ describe("workspace gc from an agent", () => {
     write(`workspace/${ended.id}/b.png`, "b changed");
     ok(await confirmed(owner, "agent.approval.answer", { id: card.id, decision: "allow" }));
     const done = ok<WorkspaceGcSuccess>(await a.call("workspace.gc", { projectId, list: listed.list }));
-    expect(done).toMatchObject({ deleted: [`workspace/${ended.id}/a.png`], skipped: [{ path: `workspace/${ended.id}/b.png`, reason: "changed" }], bytes: 1 });
+    expect(done).toMatchObject({ deletedFiles: [`workspace/${ended.id}/a.png`], skipped: [{ path: `workspace/${ended.id}/b.png`, reason: "changed" }], bytes: 1 });
     expect(existsSync(join(dir, `workspace/${ended.id}/new.png`))).toBe(true);
     expect(readFileSync(join(dir, `workspace/${ended.id}/b.png`), "utf8")).toBe("b changed");
     // The grant was used once: another list asks again.
@@ -175,7 +175,7 @@ describe("finisherd workspace gc", () => {
     const yes = person();
     const done = await run([...args, "--json"], yes);
     expect(done.exit, done.err).toBe(0);
-    expect(JSON.parse(done.out)).toMatchObject({ deleted: [`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`], bytes: 2 });
+    expect(JSON.parse(done.out)).toMatchObject({ deletedFiles: [`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`], bytes: 2 });
     expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(false);
     // Nothing left: nothing is asked.
     const quiet = person();

@@ -114,7 +114,7 @@ const spawnRaw = (parent: NdjsonClient, projectId: string, role: string, more: R
 
 /** A child of `parent` (`coWriter` unless `more` says otherwise): its session and credential's client. */
 async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", more: Record<string, unknown> = { coWriter: true }) {
-  const r = ok<{ sessionInfo: Session; run?: Run }>(await spawnRaw(parent, projectId, role, more));
+  const r = ok<{ sessionInfo: Session; runInfo?: Run }>(await spawnRaw(parent, projectId, role, more));
   return { session: r.sessionInfo, client: await clientOf(r.sessionInfo.id) };
 }
 
@@ -130,7 +130,7 @@ async function edit(c: NdjsonClient, projectId: string, branch: string, at = 0):
 }
 const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commitAtHead(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
-const authorOf = async (c: NdjsonClient, projectId: string, txId: string) => ok<{ tx: { author: string } }>(await c.call("tx.get", { projectId, txId })).tx.author;
+const authorOf = async (c: NdjsonClient, projectId: string, txId: string) => ok<{ record: { tx: { author: string } } }>(await c.call("tx.get", { projectId, txId })).record.tx.author;
 
 /** A branch beneath `from` made by `c` and recorded as its try; its id. */
 async function tryBranch(c: NdjsonClient, projectId: string, from: string, name: string): Promise<string> {
@@ -163,8 +163,9 @@ describe("joining the parent's root", () => {
     expect(server.core.store.txsOfSession(c.session.id).map((t) => t.txId)).toEqual([theirs]);
     // A wait answers the root as the child's branch.
     ok(await p.client.call("agent.session.end", { sessionId: c.session.id }));
-    const { children } = ok<{ children: ChildResult[] }>(await p.client.call("agent.session.wait", { ids: [c.session.id], timeoutMs: 2000 }));
-    expect(children).toEqual([expect.objectContaining({ child: c.session.id, status: "ended", branch: r })]);
+    // On the wire a child's id is `session` (#571).
+    const { children } = ok<{ children: Array<Omit<ChildResult, "child"> & { session: string }> }>(await p.client.call("agent.session.wait", { ids: [c.session.id], timeoutMs: 2000 }));
+    expect(children).toEqual([expect.objectContaining({ session: c.session.id, status: "ended", branch: r })]);
     // The parent still writes its root once the co-writer ended.
     await edit(p.client, projectId, r, 2);
   });

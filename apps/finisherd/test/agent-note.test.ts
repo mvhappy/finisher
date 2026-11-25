@@ -73,7 +73,7 @@ describe("agent.note", () => {
     expect(nodes).toHaveLength(1);
     expect(nodes[0]).toMatchObject({ id: answer.node, runId: store().activeRun(s.id), payload: { text: "the intro is the weak spot\nfix it after the audio pass" } });
     const seen = await firstItem(s.id, nodes[0]!.seq);
-    expect(seen).toMatchObject({ type: "nodeAdded", node: { id: answer.node, kind: "note" } });
+    expect(seen).toMatchObject({ type: "nodeAdded", nodeInfo: { id: answer.node, kind: "note" } });
 
     // The second note is the second file; the number is the note's, not the node's.
     const again = ok<Noted>(await note(await clientOf(s), "second"));

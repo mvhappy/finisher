@@ -238,7 +238,7 @@ describe("what gc deletes", () => {
     const l = await dry();
     session("S1", "idle");
     const r = await gc({ list: l.list });
-    expect(r).toMatchObject({ deleted: [], skipped: [{ path: "workspace/S1/a.png", reason: "resumed" }], bytes: 0 });
+    expect(r).toMatchObject({ deletedFiles: [], skipped: [{ path: "workspace/S1/a.png", reason: "resumed" }], bytes: 0 });
     expect(existsSync(join(dir, "workspace/S1/a.png"))).toBe(true);
   });
 
@@ -259,7 +259,7 @@ describe("what gc deletes", () => {
     Effect.runSync(Deferred.succeed(release, undefined));
     expect(await Effect.runPromise(Fiber.join(commit))).toBe("landed");
     const r = await deleting;
-    expect(r).toMatchObject({ deleted: [], skipped: [{ path: "assets/p-1111111111111111.png", reason: "committed" }] });
+    expect(r).toMatchObject({ deletedFiles: [], skipped: [{ path: "assets/p-1111111111111111.png", reason: "committed" }] });
     expect(existsSync(join(dir, "assets/p-1111111111111111.png"))).toBe(true);
   });
 
@@ -280,7 +280,7 @@ describe("what gc deletes", () => {
     renameSync(join(dir, "workspace/S1"), join(outside, "S1"));
     linkOrSkip(join(outside, "S1"), join(dir, "workspace/S1"), true);
     const r = await gc({ list: l.list });
-    expect(r).toMatchObject({ deleted: [], bytes: 0 });
+    expect(r).toMatchObject({ deletedFiles: [], bytes: 0 });
     expect(r.skipped).toEqual([
       { path: "workspace/S1/a.png", reason: "changed" },
       { path: "workspace/S1/sub/b.png", reason: "changed" },

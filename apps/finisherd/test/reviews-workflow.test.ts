@@ -765,20 +765,21 @@ describe("changes requested and the watch", () => {
     const projectId = await project();
     const feature = await branch(projectId, "feature", "ann", ["f1"]);
     const item = await request(projectId, "feature");
-    const seen: Array<{ type: string; item?: WireReviewItem }> = [];
+    // On the wire a watch's item is `review` (#571).
+    const seen: Array<{ type: string; review?: WireReviewItem }> = [];
     const watcher = await connect("local");
-    const watch = watcher.stream("review.watch", { projectId }, (v) => seen.push(v as { type: string; item?: WireReviewItem }));
+    const watch = watcher.stream("review.watch", { projectId }, (v) => seen.push(v as { type: string; review?: WireReviewItem }));
     await waitFor(() => seen.length >= 1);
     const asked = ok<WireReviewView>(await decide(item, [], { requestChanges: { reason: "too loud" } }));
     expect(asked.review.state).toBe("changesRequested");
-    await waitFor(() => seen.some((e) => e.item?.state === "changesRequested"));
+    await waitFor(() => seen.some((e) => e.review?.state === "changesRequested"));
     // Someone else's refresh keeps it handed back; the requester's hands it in again.
     const console = await connect("console");
     expect((await call<WireReviewView>("review.refresh", { itemId: item.id }, console)).review.state).toBe("changesRequested");
     await commitOn(projectId, feature, "f2", [edit("f2")]);
     const reopened = await call<WireReviewView>("review.refresh", { itemId: item.id });
     expect(reopened.review.state).toBe("open");
-    await waitFor(() => seen.some((e) => e.item?.state === "open"));
+    await waitFor(() => seen.some((e) => e.review?.state === "open"));
     watcher.interrupt(watch.id);
   });
 
@@ -789,13 +790,14 @@ describe("changes requested and the watch", () => {
     const console = await connect("console");
     const { credential, file } = ok<{ credential: { id: string }; file: CredentialFile }>(await confirmed(console, "auth.credential.mint", { kind: "agent", label: "test" }));
     const agent = await agentClient(file);
-    const seen: Array<{ type: string; items?: ReviewItem[]; item?: ReviewItem }> = [];
+    // On the wire the snapshot's items are `reviews`, an item's `review` (#571).
+    const seen: Array<{ type: string; reviews?: WireReviewItem[]; review?: WireReviewItem }> = [];
     const watch = agent.stream("review.watch", { projectId }, (v) => seen.push(v as (typeof seen)[number]));
     await waitFor(() => seen.length >= 1);
     expect(seen[0]).toMatchObject({ type: "snapshot" });
-    expect(seen[0]!.items?.map((i) => i.id)).toEqual([first.id]);
+    expect(seen[0]!.reviews?.map((i) => i.id)).toEqual([first.id]);
     await call("review.comment", { itemId: first.id, body: "a note" });
-    await waitFor(() => seen.some((e) => e.type === "item" && e.item?.id === first.id));
+    await waitFor(() => seen.some((e) => e.type === "item" && e.review?.id === first.id));
     ok(await confirmed(console, "auth.credential.revoke", { id: credential.id }));
     expect(code(await watch.done)).toBe("CREDENTIAL_REVOKED");
   });

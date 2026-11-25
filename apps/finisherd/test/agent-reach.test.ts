@@ -187,7 +187,7 @@ describe("reach on a server", () => {
     // Each one's commits are its own author's.
     const mine = id();
     ok(await commitAtHead(b, projectId, { ...tx(mine, 1, [insert(0, 1, asset)]), branch: root }));
-    expect(ok<{ tx: { author: string } }>(await a.call("tx.get", { projectId, txId: mine })).tx.author).toBe(sessionAuthor(co.session));
+    expect(ok<{ record: { tx: { author: string } } }>(await a.call("tx.get", { projectId, txId: mine })).record.tx.author).toBe(sessionAuthor(co.session));
     // The fork's session ends: its branch is in both writers' reach again.
     server.core.store.apply(forked.session.id, { kind: "ended", reason: "done" });
     expect(await at(a, fork)).toBeUndefined();
@@ -210,8 +210,8 @@ describe("reach on a server", () => {
     const { projectId, s1, a } = await setUp();
     const txId = id();
     ok(await commit(a, projectId, { ...tx(txId, 1, [insert(0, 1, asset)]), branch: s1.rootBranch!, author: "someone-else" }));
-    const got = ok<{ tx: { author: string } }>(await a.call("tx.get", { projectId, txId }, [["fin-author", "someone-else"]]));
-    expect(got.tx.author).toBe(`agent:editor:${s1.id}`);
+    const got = ok<{ kind: string; record: { tx: { author: string } } }>(await a.call("tx.get", { projectId, txId }, [["fin-author", "someone-else"]]));
+    expect(got.record.tx.author).toBe(`agent:editor:${s1.id}`);
   });
 
   test("session_txs_written_after_every_agent_write: with and without a call, undo, merge into its root; never another's", async () => {
@@ -243,8 +243,8 @@ describe("reach on a server", () => {
     const { local, projectId, s1, s2, a } = await setUp();
     const root = s1.rootBranch!;
     const child = ok<{ branchInfo: { id: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branchInfo.id;
-    type Self = { sessionId: string; projectId: string; rootBranch?: string; defaultBranch: string; tries: Array<{ branch: string; previousDefault: string }> };
-    expect(ok<Self>(await a.call("agent.self", {}))).toEqual({ sessionId: s1.id, projectId, rootBranch: root, defaultBranch: root, tries: [] });
+    type Self = { session: string; projectId: string; rootBranch?: string; defaultBranch: string; tries: Array<{ branch: string; previousDefault: string }> };
+    expect(ok<Self>(await a.call("agent.self", {}))).toEqual({ session: s1.id, projectId, rootBranch: root, defaultBranch: root, tries: [] });
     expect(ok<Self>(await a.call("agent.self.try", { action: "record", branch: "try-1" })).tries).toEqual([{ branch: child, previousDefault: root }]);
     expect(ok<Self>(await a.call("agent.self.try", { action: "setDefault", branch: child })).defaultBranch).toBe(child);
     expect(ok<{ defaultBranch?: string }>(await a.call("auth.whoami", {})).defaultBranch).toBe(child);

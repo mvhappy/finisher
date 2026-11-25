@@ -100,7 +100,7 @@ describe("plugin commands on a server", () => {
     expect(dry).toMatchObject({ outcome: "data", dryRun: true, rev: 2 });
     const done = ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut(ops)));
     expect(done).toMatchObject({ outcome: "accepted", rev: 3 });
-    const got = ok<{ tx: { via?: unknown; author: string } }>(await local.call("tx.get", { projectId, txId: done.txId }));
+    const got = ok<{ kind: string; record: { tx: { via?: unknown; author: string } } }>(await local.call("tx.get", { projectId, txId: done.txId })).record;
     expect(got.tx.via).toEqual({ plugin: "@test/probe@1.0.0", command: "edit" });
     // A person's command keeps the author it always had (#339: `stampedAuthor` names none for local).
     expect(got.tx.author).toMatch(/^local:/);
@@ -123,7 +123,7 @@ describe("plugin commands on a server", () => {
     expect(mine.outcome).toBe("accepted");
     // The command's record carries the author `auth.whoami` names for the session (D3, #339).
     const stamped = ok<{ author?: string }>(await a.call("auth.whoami", {})).author;
-    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: mine.txId }));
+    const record = ok<{ kind: string; record: { tx: { author: string } } }>(await local.call("tx.get", { projectId, txId: mine.txId })).record;
     expect(stamped).toBe(record.tx.author);
     expect(stamped).toBe(`agent:editor:${opened.session.id}`);
     // Refused before its snapshot is read or a job runs (#532), a dry run and an empty transaction alike.

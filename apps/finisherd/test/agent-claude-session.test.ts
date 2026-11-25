@@ -326,8 +326,8 @@ describe("a turn through the runtime", () => {
     expect((observed(r.serverData, s.id).at(-1)!.userLines as { content: { text?: string }[] }[]).flatMap((l) => l.content.map((b) => b.text))).not.toContain("also this");
     // The resend: one call (the resumed CLI is a new process, which plays this script).
     writeFileSync(join(dirname(r.binary), "script.json"), JSON.stringify({ steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] }));
-    const resumed = ok<{ sessionInfo: Session; run?: { id: string } }>(await r.local.call("agent.session.resume", { sessionId: s.id, prompt: "also this\n\nand this" }));
-    expect(resumed.run?.id).toBeDefined();
+    const resumed = ok<{ sessionInfo: Session; runInfo?: { id: string } }>(await r.local.call("agent.session.resume", { sessionId: s.id, prompt: "also this\n\nand this" }));
+    expect(resumed.runInfo?.id).toBeDefined();
     expect((await settle(r, s.id)).status).toBe("idle");
     const last = (observed(r.serverData, s.id).at(-1)!.userLines as { content: { text?: string }[] }[]).at(-1)!;
     expect(last.content.map((b) => b.text)).toContain("also this\n\nand this");

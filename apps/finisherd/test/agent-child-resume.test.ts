@@ -108,16 +108,16 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
     ok(await p.client.call("agent.session.interrupt", { sessionId: c.id }));
     expect(await interrupted(c.id)).toMatchObject({ statusReason: "parentInterrupt" });
     // The texts come from the notice: nobody copies them.
-    const resumed = ok<{ sessionInfo: Session; run?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
-    expect(resumed.run?.trigger).toBe("prompt");
+    const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
+    expect(resumed.runInfo?.trigger).toBe("prompt");
     await until(() => fake().log.turns.at(-1)?.text === "first\n\nsecond", "the resent texts");
-    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
+    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.runInfo!.id);
     expect(prompts.map((x) => (x.payload as { text: string }).text)).toEqual(["first\n\nsecond"]);
     // Interrupted again by the parent: a resume with a prompt.
     ok(await p.client.call("agent.session.interrupt", { sessionId: c.id }));
     await interrupted(c.id);
-    const again = ok<{ sessionInfo: Session; run?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, prompt: "go on" }));
-    expect(again.run).toBeDefined();
+    const again = ok<{ sessionInfo: Session; runInfo?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, prompt: "go on" }));
+    expect(again.runInfo).toBeDefined();
     await until(() => fake().log.turns.at(-1)?.text === "go on", "the prompt");
     // The last run handed nothing back: resendReturned has nothing to send.
     ok(await p.client.call("agent.session.interrupt", { sessionId: c.id }));
@@ -251,12 +251,12 @@ describe("resendReturned over a malformed steerReturned notice (#606)", () => {
     await until(() => srv().core.store.nodes(session.id).some((x) => x.kind === "notice" && "steerReturned" in (x.payload as object)), "the notice");
     ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
     await interrupted(session.id);
-    const resumed = ok<{ sessionInfo: Session; run?: Run }>(await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true }));
-    expect(resumed.run).toBeDefined();
+    const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true }));
+    expect(resumed.runInfo).toBeDefined();
     const block = clientContextBlock({ selection: sel });
     await until(() => fake().log.turns.length === 2, "the resend");
     expect(fake().log.turns.at(-1)?.text).toBe(`first\n\nsecond\n\nthird\n\n${block}`);
-    const prompts = srv().core.store.nodes(session.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
+    const prompts = srv().core.store.nodes(session.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.runInfo!.id);
     expect(prompts.map((x) => x.payload)).toEqual([{ text: "first\n\nsecond\n\nthird", clientContext: { selection: sel }, trigger: "prompt" }]);
   });
 
@@ -299,8 +299,8 @@ describe("a queued run's steers are handed back too (review of the hand-back)", 
     expect(await interrupted(c.id)).toMatchObject({ statusReason: "parentInterrupt" });
     await until(() => returnedIn(c.id).length > 0, "the hand-back");
     expectBack(c.id, ["one", "two"]);
-    const resumed = ok<{ sessionInfo: Session; run?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
-    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.run!.id);
+    const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
+    const prompts = srv().core.store.nodes(c.id).filter((x) => x.kind === "userMessage" && x.runId === resumed.runInfo!.id);
     expect(prompts.map((x) => (x.payload as { text: string }).text)).toEqual(["one\n\ntwo"]);
   });
 

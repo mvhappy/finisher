@@ -112,10 +112,10 @@ const spawnRaw = (parent: NdjsonClient, projectId: string, role: string, more: R
 
 /** A child of `parent`: its session, first run and credential's client (none once a brief ended it). */
 async function spawn(parent: NdjsonClient, projectId: string, role = "fixer", more: Record<string, unknown> = {}) {
-  const r = ok<{ sessionInfo: Session; run?: Run }>(await spawnRaw(parent, projectId, role, more));
+  const r = ok<{ sessionInfo: Session; runInfo?: Run }>(await spawnRaw(parent, projectId, role, more));
   const ended = () => undefined as unknown as NdjsonClient;
   const client = await server.agent(credentialPath(server.core.store.root, r.sessionInfo.id)).catch(ended);
-  return { session: r.sessionInfo, run: r.run, client };
+  return { session: r.sessionInfo, run: r.runInfo, client };
 }
 
 const branches = async (c: NdjsonClient, projectId: string) =>
@@ -124,6 +124,9 @@ const branches = async (c: NdjsonClient, projectId: string) =>
 const write = (c: NdjsonClient, projectId: string, branch: string, at = 0) => commit(c, projectId, { ...tx(id(), 1, [insert(at, 1, asset)]), branch });
 
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
+
+/** `agent.session.wait`'s child on the wire: its id is `session` (#571). */
+type WireChild = Omit<ChildResult, "child"> & { session: string };
 
 const nodes = (sessionId: string): Node[] => server.core.store.nodes(sessionId, 1, 1000);
 
@@ -137,7 +140,7 @@ describe("spawning", () => {
     const head = (await branches(local, projectId)).find((b) => b.id === parentRoot)!.head;
     const c = await spawn(p.client, projectId, "fixer");
     expect(c.session).toMatchObject({ parent: p.session.id, rootSession: p.session.id, depth: 1, role: "fixer", mode: "draft", harness: "fake", base: { branch: parentRoot, seq: head } });
-    expect(c.session.createdBy.principal).toEqual({ kind: "agent", id: p.session.id });
+    expect((c.session as unknown as { creator: Session["createdBy"] }).creator.principal).toEqual({ kind: "agent", id: p.session.id });
     // At once: the brief's run is still going.
     expect(c.run?.status).toBe("running");
     const all = await branches(local, projectId);
@@ -263,12 +266,12 @@ describe("a spawn needs a live run", () => {
     const sub = subjectOf({ command: "checkpoint", tag: "history.checkpoint", payload: { projectId, branch: a.rootBranch!, name: "c" }, rule: "r1", layer: "local" });
     await Effect.runPromise(server.agents.approvals.ask(get(a.id), "rule", sub, argsHash(server.agents.approvalKey, sub)));
     expect(get(a.id).status).toBe("waitingApproval");
-    const b = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" }));
+    const b = ok<{ sessionInfo: Session; runInfo: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job b" }));
     expect(nodes(b.sessionInfo.id).find((x) => x.kind === "notice")?.payload).toEqual({ code: "SESSION_QUEUED", kind: "builtin", limit: 1, position: 1 });
     expect(fake().log.turns).toHaveLength(1);
     ok(await local.call("agent.session.end", { sessionId: a.id }));
     await until(() => fake().log.turns.length === 2, "b's turn");
-    expect(fake().log.turns.at(-1)).toMatchObject({ runId: b.run.id, text: "job b" });
+    expect(fake().log.turns.at(-1)).toMatchObject({ runId: b.runInfo.id, text: "job b" });
   });
 });
 
@@ -283,7 +286,7 @@ describe("own children only", () => {
     await status(c2.session.id, "idle");
     const s1 = c1.session.id;
     // The parent drives its own child.
-    expect(ok<{ run: Run }>(await p.client.call("agent.session.prompt", { sessionId: s1, text: "go on" })).run.status).toBe("running");
+    expect(ok<{ runInfo: Run }>(await p.client.call("agent.session.prompt", { sessionId: s1, text: "go on" })).runInfo.status).toBe("running");
     await status(s1, "running");
     expect(ok<{ queued: boolean }>(await p.client.call("agent.session.steer", { sessionId: s1, text: "faster" }))).toEqual({ queued: false });
     expect(ok<{ sessionInfo: Session }>(await p.client.call("agent.session.interrupt", { sessionId: s1 })).sessionInfo.status).toBe("interrupted");
@@ -448,8 +451,8 @@ describe("bounds", () => {
     }
     await until(() => fake().log.turns.length === 8, "8 turns");
     // The 9th: the call succeeds, its run is recorded, its turn waits.
-    const ninth = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 8" }));
-    expect(ninth.run.status).toBe("running");
+    const ninth = ok<{ sessionInfo: Session; runInfo: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 8" }));
+    expect(ninth.runInfo.status).toBe("running");
     const queued = nodes(ninth.sessionInfo.id).find((x) => x.kind === "notice");
     expect(queued?.payload).toEqual({ code: "SESSION_QUEUED", kind: "builtin", limit: 8, position: 1 });
     expect(fake().log.turns).toHaveLength(8);
@@ -457,16 +460,16 @@ describe("bounds", () => {
     // A slot frees: the oldest waiting run starts, with the held steer.
     ok(await local.call("agent.session.end", { sessionId: started[3]!.id }));
     await until(() => fake().log.turns.length === 9, "the 9th turn");
-    expect(fake().log.turns.at(-1)).toMatchObject({ runId: ninth.run.id, text: "job 8" });
+    expect(fake().log.turns.at(-1)).toMatchObject({ runId: ninth.runInfo.id, text: "job 8" });
     await until(() => fake().log.steers.some((x) => x.text === "and hurry"), "the held steer");
     // A queued run that is interrupted leaves the queue: the next free slot goes to the one after it.
-    const tenth = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 9" }));
-    const eleventh = ok<{ sessionInfo: Session; run: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 10" }));
+    const tenth = ok<{ sessionInfo: Session; runInfo: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 9" }));
+    const eleventh = ok<{ sessionInfo: Session; runInfo: Run }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "job 10" }));
     expect(nodes(eleventh.sessionInfo.id).find((x) => x.kind === "notice")?.payload).toMatchObject({ position: 2 });
     ok(await local.call("agent.session.interrupt", { sessionId: tenth.sessionInfo.id }));
     ok(await local.call("agent.session.end", { sessionId: started[0]!.id }));
     await until(() => fake().log.turns.length === 10, "the 11th's turn");
-    expect(fake().log.turns.at(-1)).toMatchObject({ runId: eleventh.run.id, text: "job 10" });
+    expect(fake().log.turns.at(-1)).toMatchObject({ runId: eleventh.runInfo.id, text: "job 10" });
   });
 });
 
@@ -482,7 +485,9 @@ describe("ending and waiting", () => {
     expect(node.payload).toEqual(want);
     // The parent's run is the one it had: nothing was injected into a turn.
     expect(node.runId).toBe(server.core.store.runs(p.session.id).at(-1)!.id);
-    expect(ok<{ children: ChildResult[] }>(await p.client.call("agent.session.wait", { ids: [c.session.id], timeoutMs: 1000 })).children).toEqual([want]);
+    // On the wire a child's id is `session` (#571).
+    const { child, ...rest } = want;
+    expect(ok<{ children: WireChild[] }>(await p.client.call("agent.session.wait", { ids: [c.session.id], timeoutMs: 1000 })).children).toEqual([{ session: child, ...rest }]);
     // Its credential ended with it.
     await expect(server.agent(credentialPath(server.core.store.root, c.session.id))).rejects.toThrow(/CREDENTIAL_REVOKED/);
   });
@@ -492,8 +497,8 @@ describe("ending and waiting", () => {
     const p = await root(local, projectId);
     const a = await spawn(p.client, projectId, "fixer");
     const b = await spawn(p.client, projectId, "fixer");
-    const any = ok<{ children: ChildResult[] }>(await p.client.call("agent.session.wait", { ids: [a.session.id, b.session.id], any: true, timeoutMs: 5000 }));
-    expect(any.children).toEqual([{ child: b.session.id, status: "ended", reason: "briefDone", branch: b.session.rootBranch!, summary: "b done" }]);
+    const any = ok<{ children: WireChild[] }>(await p.client.call("agent.session.wait", { ids: [a.session.id, b.session.id], any: true, timeoutMs: 5000 }));
+    expect(any.children).toEqual([{ session: b.session.id, status: "ended", reason: "briefDone", branch: b.session.rootBranch!, summary: "b done" }]);
     for (let i = 0; i < 2; i++) {
       const timedOut = await p.client.call("agent.session.wait", { ids: [a.session.id], timeoutMs: 50 });
       expect(code(timedOut)).toBe("WAIT_TIMEOUT");
@@ -504,7 +509,7 @@ describe("ending and waiting", () => {
     expect(code(await p.client.call("agent.session.wait", { ids: [a.session.id, b.session.id], timeoutMs: 50 }))).toBe("WAIT_TIMEOUT");
     // An interrupted child is done (a person may resume it).
     ok(await p.client.call("agent.session.interrupt", { sessionId: a.session.id }));
-    const all = ok<{ children: ChildResult[] }>(await p.client.call("agent.session.wait", { ids: [a.session.id, b.session.id], timeoutMs: 1000 }));
+    const all = ok<{ children: WireChild[] }>(await p.client.call("agent.session.wait", { ids: [a.session.id, b.session.id], timeoutMs: 1000 }));
     expect(all.children.map((c) => c.status)).toEqual(["interrupted", "ended"]);
   });
 

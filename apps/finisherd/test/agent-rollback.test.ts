@@ -79,8 +79,8 @@ async function recorded(local: NdjsonClient, projectId: string, f: () => Promise
   const out: Array<{ author: string; stack: string | undefined }> = [];
   // A write the engine refused (`NOTHING_TO_UNDO`) left no record.
   for (const txId of written) {
-    const got = ok<{ tx: { author: string; stack?: string } } | null>(await local.call("tx.get", { projectId, txId }));
-    if (got !== null && "tx" in got) out.push({ author: got.tx.author, stack: got.tx.stack });
+    const got = ok<{ kind: string; record?: { tx: { author: string; stack?: string } } }>(await local.call("tx.get", { projectId, txId }));
+    if (got.kind === "committed") out.push({ author: got.record!.tx.author, stack: got.record!.tx.stack });
   }
   return out;
 }
