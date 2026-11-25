@@ -57,7 +57,7 @@ function steps(prompt, [one, two]) {
       () => spawn(`${PROMPTS.findTwo}: trim ${two}`),
       ([a, b]) => fin("agent", "wait", a.stdout.session, b.stdout.session, "--any", "--timeout", "60"),
       ([a, b, first]) => {
-        const done = first.stdout.children.find((c) => c.status === "ended" || c.status === "idle").child;
+        const done = first.stdout.sessions.find((c) => c.status === "ended" || c.status === "idle").session;
         return fin("agent", "wait", done === a.stdout.session ? b.stdout.session : a.stdout.session, "--any", "--timeout", "60");
       },
     ];

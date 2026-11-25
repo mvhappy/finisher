@@ -104,7 +104,7 @@ export async function run() {
 
     step(1);
     const started1 = await start([{ argv: ["context"] }, { argv: ["guide", "timeline-basics"] }]);
-    const sessionId = started1.session.id;
+    const sessionId = started1.sessionInfo.id;
     const [context, guide] = await runner.finish(sessionId);
     const ctx = ok(context, "fin context");
     assertEqual([ctx.project?.name, typeof ctx.branch === "string" || typeof ctx.branch?.name === "string"], ["Film", true], `fin context: ${context.stdout.slice(0, 400)}`);
@@ -162,7 +162,7 @@ export async function run() {
     const specStep = [{ write: { path: "spec.json", text: JSON.stringify(spec) } }, { argv: ["apply", "spec.json"] }];
     const [, applied, again] = await runner.run(sessionId, [...specStep, { argv: ["apply", "spec.json"] }]);
     const landed = ok(applied, "fin apply");
-    assertEqual([landed.rev, landed.resolved?.length], [written + 1, 6], `fin apply: ${applied.stdout.slice(0, 400)}`);
+    assertEqual([landed.rev, landed.steps?.length], [written + 1, 6], `fin apply: ${applied.stdout.slice(0, 400)}`);
     const moved = refused(again, "CONFLICT", 4, "the same spec again");
     assertEqual([moved.details?.reason, moved.details?.expected, moved.details?.head], ["headMoved", written, written + 1], "headMoved details");
 
@@ -171,15 +171,15 @@ export async function run() {
     const [batched, afterBatch] = await runner.run(sessionId, [{ argv: ["batch"], stdin: jsonl(batchLines) }, { argv: ["status"] }]);
     const b = ok(batched, "fin batch");
     assertEqual([b.rev, ok(afterBatch, "fin status").rev], [written + 2, written + 2], `one commit for both lines: ${batched.stdout.slice(0, 300)}`);
-    assertEqual([b.resolved?.length, typeof b.bindings?.$image1 === "string" || Object.keys(b.bindings ?? {}).length > 0], [2, true], `both lines resolved: ${batched.stdout.slice(0, 300)}`);
+    assertEqual([b.steps?.length, typeof b.bindings?.$image1 === "string" || Object.keys(b.bindings ?? {}).length > 0], [2, true], `both lines resolved: ${batched.stdout.slice(0, 300)}`);
 
     step(7);
     const [noted, ctxAfter] = await runner.run(sessionId, [{ argv: ["note", "the intro is the weak spot"] }, { argv: ["context"] }]);
     const n = ok(noted, "fin note");
-    assertEqual(n.file, `workspace/${sessionId}/notes/0001.md`, "the note's file");
-    assertEqual(readFileSync(join(project, n.file), "utf8"), "the intro is the weak spot", "the note's text");
+    assertEqual(n.path, `workspace/${sessionId}/notes/0001.md`, "the note's file");
+    assertEqual(readFileSync(join(project, n.path), "utf8"), "the intro is the weak spot", "the note's text");
     const c = ok(ctxAfter, "fin context");
-    assertEqual([c.notes?.count, c.notes?.newest?.[0]?.text], [1, "the intro is the weak spot"], "fin context shows the note");
+    assertEqual([c.notesTotal, c.notes?.[0]?.text], [1, "the intro is the weak spot"], "fin context shows the note");
 
     step(8);
     const caps = person(["media", "caps"], tmp);
@@ -202,19 +202,23 @@ export async function run() {
     if (gpu) {
       const shot = ok(look, "fin look");
       // The frame's file is a host path (`\` on Windows, #719).
-      need((shot.frames ?? []).some((f) => String(f.file).replaceAll("\\", "/").includes("workspace/shared/look/")), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
+      need((shot.stills ?? []).some((f) => String(f.file).replaceAll("\\", "/").includes("workspace/shared/look/")), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
       ok(short, "the 2-minute render");
       need(readdirSync(join(project, "workspace", "shared", "exports")).some((f) => f.endsWith(".mp4") && f !== "long.mp4"), "the 2-minute render's file is in shared/exports");
     } else {
       need(process.env.FIN_REQUIRE_GPU !== "1", "FIN_REQUIRE_GPU=1 but the media worker opened no GPU adapter");
       log("SKIP step 8's drawing: no GPU adapter (set FIN_GPU, or FIN_REQUIRE_GPU=1 to fail); the admission and the card are asserted");
       assertEqual([look.code, look.json?.error?.code], [5, "GPU_UNAVAILABLE"], `fin look without an adapter: ${look.stdout}`);
-      const job = ok(short, "the 2-minute render's admission (--no-wait)");
-      assertEqual([typeof job.job?.id, job.job?.kind, job.job?.owner?.kind], ["string", "media.render", "agent"], `the render is the agent's job: ${short.stdout.slice(0, 300)}`);
+      // `--no-wait` answers the job by its id (#571 item 4): `fin job show` has its view.
+      const job = ok(short, "the 2-minute render's admission (--no-wait)").job;
+      need(typeof job === "string", `the render's job id: ${short.stdout.slice(0, 300)}`);
+      const view = person(["job", "show", job], tmp);
+      assertEqual([view.kind, view.owner?.kind], ["media.render", "agent"], `the render is the agent's job: ${JSON.stringify(view).slice(0, 300)}`);
     }
     const longJob = ok(admitted, "the approved 12-minute render").job;
-    assertEqual([typeof longJob?.id, longJob?.kind], ["string", "media.render"], `the approved render is admitted as a job: ${admitted.stdout.slice(0, 300)}`);
-    personRaw(["job", "cancel", longJob.id], tmp); // not wanted past its admission (it may have ended already: either answer is fine)
+    need(typeof longJob === "string", `the approved render is admitted as a job: ${admitted.stdout.slice(0, 300)}`);
+    assertEqual(person(["job", "show", longJob], tmp).kind, "media.render", "the approved render's job");
+    personRaw(["job", "cancel", longJob], tmp); // not wanted past its admission (it may have ended already: either answer is fine)
 
     step(9);
     const seen = [];
@@ -243,7 +247,7 @@ export async function run() {
     need((listed.paths ?? listed.list?.paths ?? []).every((p) => p.startsWith("workspace/") || p.startsWith(".finisher/")), `only workspace files are candidates: ${JSON.stringify(listed).slice(0, 600)}`);
     need(JSON.stringify(listed).includes(`workspace/${sessionId}/notes/0001.md`), "the ended session's note is a candidate");
     // The second session's one turn: gc asks, the turn waits for the answer, then deletes the approved list.
-    const second = (await start([{ argv: ["workspace", "gc"] }, { wait: gate("gc") }, { argv: ["workspace", "gc", "--list", hash] }])).session.id;
+    const second = (await start([{ argv: ["workspace", "gc"] }, { wait: gate("gc") }, { argv: ["workspace", "gc", "--list", hash] }])).sessionInfo.id;
     await waitSession(server, second, ["waitingApproval"]);
     const [gcPending, ...gcMore] = (await cardsOf(second)).filter((c) => c.status === "open");
     assertEqual([gcMore.length, gcPending.subject?.rule, gcPending.subject?.command], [0, "default.workspace-gc", "workspace.gc"], "the gc card");
@@ -253,21 +257,21 @@ export async function run() {
     const [asked, , deleted] = await runner.finish(second);
     assertEqual([asked.code, asked.json?.error?.code, asked.json?.error?.details?.approval], [8, "APPROVAL_PENDING", gcPending.id], `the agent's workspace gc asked: ${asked.stdout.slice(0, 500)}${asked.stderr}`);
     const done = ok(deleted, "fin workspace gc --list");
-    need(done.deleted?.includes(`workspace/${sessionId}/notes/0001.md`), `the note was deleted: ${deleted.stdout.slice(0, 400)}`);
+    need(done.deletedFiles?.includes(`workspace/${sessionId}/notes/0001.md`), `the note was deleted: ${deleted.stdout.slice(0, 400)}`);
     need(!existsSync(join(project, `workspace/${sessionId}/notes/0001.md`)), "the note is gone from disk");
-    assertEqual([...done.deleted].sort(), [...listed.deleted].sort(), "exactly the list a person approved was deleted");
+    assertEqual([...done.deletedFiles].sort(), [...listed.deletedFiles].sort(), "exactly the list a person approved was deleted");
     // `ls` calls a file registered only when a placement of its bytes is used at the head of main or
     // the caller's branch; gc keeps whatever any commit ever named. After step 4's undo, logo-v2.svg is
     // an unregistered draft for `ls` and still kept by gc (the history names its placement).
     const own = `workspace/${sessionId}/`;
     const draftFiles = (drafts.files ?? []).map((f) => f.path).filter((p) => p.startsWith(own));
-    need(done.deleted.every((p) => draftFiles.includes(p)), `gc deleted only drafts: ${JSON.stringify({ deleted: done.deleted, draftFiles })}`);
-    assertEqual(draftFiles.filter((p) => !done.deleted.includes(p)), [`${own}logo-v2.svg`], "the one draft gc keeps is the file a commit named (undone, still in history)");
+    need(done.deletedFiles.every((p) => draftFiles.includes(p)), `gc deleted only drafts: ${JSON.stringify({ deletedFiles: done.deletedFiles, draftFiles })}`);
+    assertEqual(draftFiles.filter((p) => !done.deletedFiles.includes(p)), [`${own}logo-v2.svg`], "the one draft gc keeps is the file a commit named (undone, still in history)");
     assertEqual(listing(workspace).filter((n) => n !== "notes").sort(), ["logo-v2.svg", "logo.svg"], "nothing else is left in the first session's workspace");
     need(existsSync(join(workspace, "logo.svg")), "the registered draft stays: only unregistered files are collected");
     assertEqual(listing(join(project, "assets")), assetsBefore, "assets/ keeps the placed files");
     assertEqual(sha(interview), interviewSha, "the linked project file is untouched");
-    need(!done.deleted.some((p) => !p.startsWith("workspace/") && !p.startsWith(".finisher/")), `gc deleted only workspace files: ${JSON.stringify(done.deleted)}`);
+    need(!done.deletedFiles.some((p) => !p.startsWith("workspace/") && !p.startsWith(".finisher/")), `gc deleted only workspace files: ${JSON.stringify(done.deletedFiles)}`);
 
     step(11);
     log("SKIP paper edit by quote: 8C Task 19 (compose::paper_edit) is not merged and 7G Task 5 is not built (fin apply refuses `paper` as an unknown edit)");
@@ -299,7 +303,7 @@ export async function run() {
 
 /** The session's approval cards (every status), oldest first. */
 async function cardsFor(server, sessionId) {
-  return (await consoleRpc(server, "agent.approval.list", {}, { confirm: false })).approvals.filter((a) => a.sessionId === sessionId);
+  return (await consoleRpc(server, "agent.approval.list", {}, { confirm: false })).approvals.filter((a) => a.session === sessionId);
 }
 
 /** Waits for the first event of `seen` that `pred` accepts. */
