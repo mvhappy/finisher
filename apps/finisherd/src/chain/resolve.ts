@@ -127,14 +127,15 @@ function workspaceLinkOut(deps: ChainProjects, projectId: string, sent: string, 
   return Effect.gen(function* () {
     const dir = deps.dirOf(projectId) ?? (yield* indexedProjectDir(deps, projectId));
     if (dir === undefined) return undefined;
-    // A project folder with no UTF-8 spelling (#543) is no root at all (`rootsOf`): nothing to tell here.
+    // A workspace with no UTF-8 spelling (#543) is no root at all (`rootsOf`): nothing to tell here.
     const [realWs, realDir, realAbove] = yield* Effect.all([canonicalKnown(join(dir, WORKSPACE_DIR)), canonicalKnown(dir), canonicalKnown(dirname(sent))]);
-    if (realWs === undefined || realDir === undefined || realAbove === undefined) return undefined;
+    if (realWs === undefined) return undefined;
     if (inside(real, realWs)) return undefined;
-    // Named in the workspace: as sent (a link on the way below it), or once the folders above the file are followed.
-    const forms = [join(dir, WORKSPACE_DIR), join(realDir, WORKSPACE_DIR)];
-    const above = join(realAbove, basename(sent));
-    if (![sent, above].some((p) => forms.concat(realWs).some((f) => p !== f && inside(p, f)))) return undefined;
+    // Named in the workspace: as sent (a link on the way below it), or once the folders above the
+    // file are followed. A form with no UTF-8 spelling is left out; the others still tell.
+    const forms = [join(dir, WORKSPACE_DIR), realWs, ...(realDir === undefined ? [] : [join(realDir, WORKSPACE_DIR)])];
+    const named = [sent, ...(realAbove === undefined ? [] : [join(realAbove, basename(sent))])];
+    if (!named.some((p) => forms.some((f) => p !== f && inside(p, f)))) return undefined;
     return finError(
       "PATH_NOT_ALLOWED",
       `${sent} is a link in the agent workspace to a file outside it, which cannot be placed`,
@@ -283,7 +284,7 @@ export function resolve(
       const recorded = found === undefined ? undefined : yield* Effect.option(requireAbsolute("dir", found));
       if (byId === undefined || recorded?._tag === "Some") {
         const given = yield* byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!);
-        const dir = yield* canonical(given, "dir");
+        const dir = yield* canonical(given, byId === undefined ? "dir" : "projectId");
         out = { ...out, dir };
         openDir = dir;
         if (byId !== undefined || isUnspellable(dir)) openDirShown = given;

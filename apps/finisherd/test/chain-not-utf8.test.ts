@@ -4,12 +4,13 @@
 // out of them. Such a path is checked as inside no root: a caller with roots is refused it as out
 // of reach (`PATH_NOT_ALLOWED`, #503: nothing of where a link leads), and a caller in reach gets
 // `INVALID_REQUEST {field, reason: "notUtf8"}`; it is never used.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FinError, type Principal, type RpcRule, ruleOf } from "@finisher/contracts";
+import { type FinError, type Principal, type RpcRule, ruleOf, WORKSPACE_DIR } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { PathReach } from "../src/agent/reach.ts";
 import { authorize } from "../src/chain/authorize.ts";
 import { type ChainProjects, isUnspellable, resolve, type Resolved, rootsOf } from "../src/chain/resolve.ts";
 import { resolveThroughLinks } from "../src/fs-links.ts";
@@ -144,5 +145,30 @@ describe.skipIf(process.platform !== "linux")("a path with no UTF-8 spelling is 
   test("a_root_with_no_utf8_spelling_is_no_root", async () => {
     roots = [link, sibling];
     expect(await Effect.runPromise(rootsOf(device(), deps()))).toEqual([sibling]);
+    // An agent session's libraries too (`PathReach`).
+    const session = { id: agent.id, projectId: A } as never;
+    const reach = new PathReach({ get: (id) => (id === agent.id ? session : undefined), recordTx: () => undefined }, deps(), () => Effect.succeed([link, sibling]));
+    expect(await reach.roots(agent, A)).toEqual([join(tmp, "project"), join(tmp, "project", "workspace", agent.id), sibling]);
+  });
+
+  // Review round 2: a folder above the sent file with no UTF-8 spelling does not hide a link in
+  // the workspace to a file outside it (placing it loops: the commit refuses `workspaceAsset`).
+  test("a_workspace_link_below_a_folder_with_no_utf8_spelling_is_still_refused_when_placed", async () => {
+    const ws = join(tmp, "project", WORKSPACE_DIR);
+    mkdirSync(ws);
+    symlinkSync(raw, join(ws, "sub"));
+    const outside = join(tmp, "outside.txt");
+    writeFileSync(outside, "x");
+    symlinkSync(outside, Buffer.concat([raw, Buffer.from("/link")]));
+    const got = await resolved(rule("probePath"), { projectId: A, path: join(ws, "sub", "link"), place: true });
+    expect(got.paths).toEqual([outside]);
+    expect(got.afterReach).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { reason: "workspaceLink" } });
+  });
+
+  test("a_project_opened_by_id_whose_recorded_folder_has_no_utf8_spelling_is_refused_as_projectId", async () => {
+    recorded = join(link, "inner");
+    const got = await Effect.runPromise(resolve(ruleOf("project.open"), { projectId: P }, deps(), { principal: LOCAL }));
+    expect(got.afterReach).toMatchObject(notUtf8("projectId"));
+    expect(got.openDirShown).toBe(recorded);
   });
 });
