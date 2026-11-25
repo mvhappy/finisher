@@ -143,7 +143,9 @@ describe("errors", () => {
 
 describe("results", () => {
   test("{tx} and {data} become a CommandOut; nothing is null data", () => {
-    // Ops are stamped with the model schema this SDK was built against (PLUG-1).
+    // Ops are stamped with the model schema this SDK was built against (PLUG-1): its ops are
+    // core-types' `Op`, so an older stamp sends them through the host's upcasters, which refuse
+    // a schema-10 `asset.add` stamped 8 (#683). The typecheck pins the two as well (runtime.ts).
     expect(MODEL_SCHEMA).toBe(SCHEMA_VERSION);
     expect(toCommandOut({ tx: [] })).toEqual({ kind: "tx", ops: [], schemaVersion: SCHEMA_VERSION });
     expect(toCommandOut({ data: { a: 1 } })).toEqual({ kind: "data", value: { a: 1 } });
