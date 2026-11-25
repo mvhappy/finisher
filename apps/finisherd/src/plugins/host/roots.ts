@@ -4,9 +4,9 @@
 //   here and of those closed here this run (`openDirs`), the libraries and the linked folders
 //   (pending ones too: `media.rootDirs`). Read again only after `onChange` tells of a change (the
 //   project registry's `onRootsChanged`: a project opened or closed, a library mapped or removed,
-//   a folder linked: `rootsSignal`), at the next scrub or `hostRoots()`; a scrub of many strings
-//   reads nothing, and the scrub recompiles only when what they name changed. A pending folder
-//   alone tells of no change: it is a root from the next re-read on.
+//   a folder linked; and the media wiring's `onPendingFolders`: a folder pending in the probe
+//   ledger came or went, #761: `rootsSignal`), at the next scrub or `hostRoots()`; a scrub of
+//   many strings reads nothing, and the scrub recompiles only when what they name changed.
 // - **Per project** (`rootsOf`): `hostRoots()` and the event's or job's project folder
 //   (`dirOf`), so a hook payload's text and a pinned snapshot lose that folder even when no
 //   open project names it. Cached per project and kept while `hostRoots()` is the same array
