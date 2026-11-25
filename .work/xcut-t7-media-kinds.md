@@ -4,20 +4,16 @@
 Arch-registries plan Task 7 (#230): one descriptor per media job kind, generated kind tables.
 
 ## Status
-- Refactor done: descriptors in fin-media/src/jobs/kinds/, emitter scripts/registries/media-kinds.mjs.
-- fin-media -> fin-jobs edge refused by check-crate-deps (fin-wasm, fin-audio): fin-node makes the rows.
-- Pins deleted (Step 6); not merged into sp4c (by instruction).
+- Refactor done; sp4c (with l4-224's media.probe) merged in; media.probe is kinds/probe.rs (ORDER 35).
+- Review fixes B1, S1, O1-O5, nit applied. Not merged into sp4c (by instruction).
 
 ## Next step
 - Task 8 (finisherd per-kind registration), separate branch.
 
 ## Blockers/questions
-- l4-224 merge: its `media.probe` becomes `kinds/probe.rs` (NAME media.probe, VERSION 1, ORDER 35,
-  MediaProbeParams; CHECK = check + check_submitted of `file`); drop its params.rs/export_schema
-  hunks; worker KINDS/arm as `(k::probe::NAME, k::probe::VERSION) => media_probe::run(...)`.
-- fu-84 merge: add "test.qos" to OTHER_JOB_KINDS in names_jobs.rs (list re-indented here).
+- fu-84-qos-deadlines merge: add "test.qos", to OTHER_JOB_KINDS (names_jobs.rs) after "test.fail",.
 
 ## Last verification
-- cargo test -p fin-media -p fin-core: pass. cargo test -p fin-workers --features test-hooks --test media_look: 32 pass.
-- cargo test -p fin-node --features test-hooks: pass except media_matte_sweep (pre-existing, case-insensitive FS).
-- vitest jobhost.test.ts: 24 pass, 1 skip. pnpm gates: 57 pass. pnpm regen: core-types byte-identical.
+- O5 (merged tree 5295b599b): restored kinds_pin (+ media.probe) passes with and without test-hooks;
+  job_kinds_pin (+ media.probe) passes; both deleted again.
+- pnpm regen --merge: git diff --exit-code home/sp4c-edit-breadth -- packages/core-types empty.

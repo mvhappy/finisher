@@ -13,7 +13,10 @@
 // dispatch each kind on its constants, `(<path>::<kind>::NAME, <path>::<kind>::VERSION) =>`
 // (MEDIA_KIND_UNDISPATCHED <kind>), and list it in its hello, `KindVersion::new(<path>::<kind>::NAME,
 // <path>::<kind>::VERSION)` (MEDIA_KIND_UNLISTED <kind>); both lines stay hand-written (the arms take
-// different arguments).
+// different arguments). Commented-out lines do not count; neither line may sit under a `cfg` unless
+// the descriptor names the worker feature it runs under (`pub const WORKER_FEATURE: &str = "…";`),
+// and then exactly `#[cfg(feature = "…")]` (MEDIA_KIND_CFG). A `"media.…"` literal in a hello line
+// or an arm is a kind without a descriptor (MEDIA_KIND_LITERAL).
 // Outputs, each a function of the descriptor files only:
 // - `crates/fin-media/src/jobs/kinds_gen.rs` (`fin_media::jobs::kinds`): the modules, `KIND_VERSIONS`
 //   in registration order (`ORDER`, then name) and `schema_roots`. Ordered: no `merge=union`;
@@ -51,27 +54,57 @@ const LINE = {
   KIND: /^pub const KIND: MediaKind<[^>]+> = /m,
   register_schemas: /^pub fn register_schemas\(g: &mut SchemaGenerator\)/m,
 };
+// A kind the worker runs only under one feature of its own (`media.testMatteProducer`) says so in
+// its descriptor; its worker arm and hello line then carry exactly `#[cfg(feature = "<feature>")]`.
+const WORKER_FEATURE = /^pub const WORKER_FEATURE: &str = "([a-z][a-z0-9-]*)";$/m;
+
+/** The outer attributes right above `index` in `text` (each whole, multi-line ones too),
+ * skipping comment lines between them. */
+export function attributesAbove(text, index) {
+  const attrs = [];
+  let i = index;
+  for (;;) {
+    let j = i - 1;
+    while (j >= 0 && /\s/.test(text[j])) j--;
+    if (j < 0) break;
+    const start = text.lastIndexOf("\n", j) + 1;
+    if (text.slice(start, j + 1).trim().startsWith("//")) {
+      i = start;
+      continue;
+    }
+    if (text[j] !== "]") break;
+    let depth = 0;
+    let k = j;
+    for (; k >= 0; k--) {
+      if (text[k] === "]") depth++;
+      else if (text[k] === "[" && --depth === 0) break;
+    }
+    if (k < 1 || text[k - 1] !== "#") break;
+    attrs.push(text.slice(k - 1, j + 1));
+    i = k - 1;
+  }
+  return attrs;
+}
+
+const isCfg = (attr) => /^#\[\s*cfg(_attr)?\b/.test(attr);
 
 /** The descriptor in `text` (file `f`), or a MEDIA_KIND_* error. */
 export function parse(f, text) {
   const path = `${DIR}/${f}`;
   const cfg = () => new Error(`MEDIA_KIND_CFG ${path}: a descriptor holds no \`cfg\`; a kind only one crate's feature has is a hand-written row in that crate`);
-  if (/^\s*#!\[cfg/m.test(text)) throw cfg();
+  if (/^\s*#!\[\s*cfg/m.test(text)) throw cfg();
   const got = {};
   for (const [key, re] of Object.entries(LINE)) {
     const m = text.match(re);
     if (!m) throw new Error(`MEDIA_KIND_FORM ${path}: no one-line \`${key}\` item (${re.source})`);
-    // The attributes right above the item (a `cfg` there would leave some builds without it).
-    const above = text.slice(0, m.index).split("\n").slice(0, -1).reverse();
-    for (const l of above) {
-      if (!/^\s*(#\[|\/\/)/.test(l)) break;
-      if (/^\s*#\[cfg/.test(l)) throw cfg();
-    }
+    // A `cfg` above the item would leave some builds without it.
+    if (attributesAbove(text, m.index).some(isCfg)) throw cfg();
     got[key] = m[1];
   }
   const mod = f.slice(0, -3);
   if (moduleOf(got.NAME) !== mod) throw new Error(`MEDIA_KIND_FORM ${path}: the descriptor of ${got.NAME} is named ${moduleOf(got.NAME)}.rs`);
-  return { mod, kind: got.NAME, version: Number(got.VERSION), order: Number(got.ORDER) };
+  const feature = text.match(WORKER_FEATURE)?.[1] ?? null;
+  return { mod, kind: got.NAME, version: Number(got.VERSION), order: Number(got.ORDER), feature };
 }
 
 /** Every descriptor under `dir`, sorted by module name. */
@@ -85,15 +118,31 @@ export function descriptors(dir) {
 
 const byOrder = (ks) => [...ks].sort((a, b) => a.order - b.order || (a.mod < b.mod ? -1 : a.mod > b.mod ? 1 : 0));
 
-/** The worker's arm and hello line of each kind, else MEDIA_KIND_UNDISPATCHED / _UNLISTED. */
-export function checkWorker(ks, text) {
+/** `text` without comments (each comment line left empty, so offsets of code stay per line). */
+const uncommented = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " ")).replace(/^[ \t]*\/\/.*$/gm, "");
+
+/** The worker's arm and hello line of each kind (not commented out, under no `cfg` but the
+ * feature its descriptor names), else MEDIA_KIND_UNDISPATCHED / _UNLISTED / _CFG; and no kind
+ * there by a string literal (MEDIA_KIND_LITERAL: a kind with no descriptor). */
+export function checkWorker(ks, raw) {
+  const text = uncommented(raw);
+  const literal = text.match(/KindVersion::new\(\s*"(media\.[^"]*)"/) ?? text.match(/\(\s*"(media\.[^"]*)"\s*,[^()]*\)\s*=>/);
+  if (literal) throw new Error(`MEDIA_KIND_LITERAL ${literal[1]}: ${WORKER} names a media kind by a literal; declare it in ${DIR}/<kind>.rs and use its NAME and VERSION`);
   for (const k of ks) {
     const c = (item) => String.raw`(?:\w+::)*\b${k.mod}::${item}`;
-    if (!new RegExp(String.raw`\(\s*${c("NAME")}\s*,\s*${c("VERSION")}\s*\)\s*=>`).test(text)) {
-      throw new Error(`MEDIA_KIND_UNDISPATCHED ${k.kind}: ${WORKER} has no arm \`(<path>::${k.mod}::NAME, <path>::${k.mod}::VERSION) =>\``);
-    }
-    if (!new RegExp(String.raw`KindVersion::new\(\s*${c("NAME")}\s*,\s*${c("VERSION")}\s*,?\s*\)`).test(text)) {
-      throw new Error(`MEDIA_KIND_UNLISTED ${k.kind}: ${WORKER}'s hello has no \`KindVersion::new(<path>::${k.mod}::NAME, <path>::${k.mod}::VERSION)\``);
+    const entries = [
+      ["UNDISPATCHED", "an arm", new RegExp(String.raw`\(\s*${c("NAME")}\s*,\s*${c("VERSION")}\s*\)\s*=>`), `(<path>::${k.mod}::NAME, <path>::${k.mod}::VERSION) =>`],
+      ["UNLISTED", "a hello line", new RegExp(String.raw`KindVersion::new\(\s*${c("NAME")}\s*,\s*${c("VERSION")}\s*,?\s*\)`), `KindVersion::new(<path>::${k.mod}::NAME, <path>::${k.mod}::VERSION)`],
+    ];
+    for (const [code, what, re, form] of entries) {
+      const m = re.exec(text);
+      if (!m) throw new Error(`MEDIA_KIND_${code} ${k.kind}: ${WORKER} has no ${what} \`${form}\``);
+      const cfgs = attributesAbove(text, m.index).filter(isCfg);
+      const allowed = k.feature === null ? [] : [`#[cfg(feature = "${k.feature}")]`];
+      const bad = cfgs.filter((a) => !allowed.includes(a.replace(/\s+/g, " ").replace("#[cfg( ", "#[cfg(")));
+      if (bad.length || (k.feature !== null && cfgs.length !== 1)) {
+        throw new Error(`MEDIA_KIND_CFG ${k.kind}: ${what} in ${WORKER} is under ${cfgs.join(" ") || "no cfg"}; ${k.feature === null ? "its descriptor names no WORKER_FEATURE" : `its descriptor's WORKER_FEATURE asks for exactly #[cfg(feature = "${k.feature}")]`}`);
+      }
     }
   }
 }

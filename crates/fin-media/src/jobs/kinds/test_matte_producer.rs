@@ -9,6 +9,8 @@ pub const NAME: &str = "media.testMatteProducer";
 pub const VERSION: u32 = 1;
 pub const ORDER: u32 = 180;
 pub const KIND: MediaKind<TestMatteProducerParams> = MediaKind::new(NAME, VERSION);
+/// The worker runs it only in its `test-hooks` builds (`scripts/registries/media-kinds.mjs`).
+pub const WORKER_FEATURE: &str = "test-hooks";
 
 impl MediaParams for TestMatteProducerParams {}
 

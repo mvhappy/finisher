@@ -156,3 +156,59 @@ test("no_kinds_gives_the_declared_empty_files", () => {
   assert.match(read(r, NODE), /^pub\(super\) static MEDIA: &\[KindParams\] = &\[\];$/m);
   for (const p of [INDEX, NODE, MIRROR]) assert.doesNotMatch(read(r, p), /\n\n\n/, p);
 });
+
+const withWorker = (kinds, text) =>
+  fixtureRoot({
+    "scripts/registries/media-kinds.mjs": EMITTER,
+    [WORKER]: text,
+    ...Object.fromEntries(Object.entries(kinds).map(([f, t]) => [`${DIR}/${f}`, t])),
+  });
+
+test("a_kind_named_by_a_literal_is_reported", () => {
+  const kinds = { "look.rs": descriptor("media.look", 1, 10) };
+  const hello = worker(["look"]).replace("static KINDS: &[KindVersion] = &[\n", '$&    KindVersion::new("media.old", 1),\n');
+  const o = gen(withWorker(kinds, hello));
+  assert.notEqual(o.code, 0);
+  assert.match(o.out, /MEDIA_KIND_LITERAL media\.old/);
+  const arm = worker(["look"]).replace("        (k::look::NAME", '        ("media.old", 2) => old::run(job),\n        (k::look::NAME');
+  const o2 = gen(withWorker(kinds, arm));
+  assert.notEqual(o2.code, 0);
+  assert.match(o2.out, /MEDIA_KIND_LITERAL media\.old/);
+  // A literal in a comment is no kind.
+  const commented = worker(["look"]).replace("fn run() {", '// ("media.old", 1) => old::run(job),\nfn run() {');
+  assert.equal(gen(withWorker(kinds, commented)).code, 0);
+});
+
+test("a_commented_out_or_cfg_gated_worker_line_is_reported", () => {
+  const kinds = { "look.rs": descriptor("media.look", 1, 10) };
+  const out = worker(["look"]).replace("        (k::look::NAME", "        // (k::look::NAME");
+  const o = gen(withWorker(kinds, out));
+  assert.notEqual(o.code, 0);
+  assert.match(o.out, /MEDIA_KIND_UNDISPATCHED media\.look/);
+  const blocked = worker(["look"]).replace("    KindVersion::new(k::look", "    /* KindVersion::new(k::look").replace("VERSION),\n];", "VERSION), */\n];");
+  assert.match(gen(withWorker(kinds, blocked)).out, /MEDIA_KIND_UNLISTED media\.look/);
+  for (const attr of ['#[cfg(feature = "test-hooks")]', "#[cfg(all(\n            unix,\n            feature = \"test-hooks\"\n        ))]"]) {
+    const gated = worker(["look"]).replace("        (k::look::NAME", `        ${attr}\n        (k::look::NAME`);
+    const g = gen(withWorker(kinds, gated));
+    assert.notEqual(g.code, 0, attr);
+    assert.match(g.out, /MEDIA_KIND_CFG media\.look/, attr);
+  }
+  // A descriptor that names its worker feature takes exactly that cfg on both lines.
+  const opted = { "look.rs": `${descriptor("media.look", 1, 10)}pub const WORKER_FEATURE: &str = "test-hooks";\n` };
+  const both = worker(["look"])
+    .replace("    KindVersion::new(k::look", '    #[cfg(feature = "test-hooks")]\n    KindVersion::new(k::look')
+    .replace("        (k::look::NAME", '        #[cfg(feature = "test-hooks")]\n        (k::look::NAME');
+  assert.equal(gen(withWorker(opted, both)).code, 0);
+  const other = both.replace('#[cfg(feature = "test-hooks")]\n        (k::look', '#[cfg(feature = "testing")]\n        (k::look');
+  assert.match(gen(withWorker(opted, other)).out, /MEDIA_KIND_CFG media\.look/);
+  assert.match(gen(withWorker(opted, worker(["look"]))).out, /MEDIA_KIND_CFG media\.look/);
+});
+
+test("a_multi_line_cfg_above_a_descriptor_item_is_reported", () => {
+  for (const item of ["pub const KIND", "pub const NAME"]) {
+    const text = descriptor("media.look", 1, 10).replace(item, `#[cfg(all(\n    unix,\n    feature = "x"\n))]\n/// doc\n${item}`);
+    const o = gen(root({ "look.rs": text }));
+    assert.notEqual(o.code, 0, item);
+    assert.match(o.out, /MEDIA_KIND_CFG .*look\.rs/, item);
+  }
+});
