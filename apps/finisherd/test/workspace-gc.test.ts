@@ -219,6 +219,35 @@ describe("what gc deletes", () => {
     expect(audits).toEqual([{ projectId: P, count: 2, bytes: r.bytes, skipped: 1, folders: r.folders }]);
   });
 
+  // 7G Task 17 (#689): on Windows a file another process holds open without delete sharing
+  // cannot go: it is skipped `busy`, kept, and the next gc after the close deletes it. Node opens
+  // every file with delete sharing, so PowerShell holds it.
+  test.runIf(process.platform === "win32")("gc_busy_file_skipped_then_deleted_after_close", async () => {
+    session("S1", "ended");
+    const held = write("workspace/S1/held.png", "h");
+    write("workspace/S1/free.png", "f");
+    const ready = join(work, `held-${basename(dir)}`);
+    const q = (p: string) => `'${p.replaceAll("'", "''")}'`;
+    const ps = `$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open(${q(held)}, 'Open', 'Read', 'None'); Set-Content -LiteralPath ${q(ready)} x; Start-Sleep 30`;
+    const { spawn } = await import("node:child_process");
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore", windowsHide: true });
+    const exited = new Promise((r) => child.once("exit", r));
+    try {
+      for (let i = 0; i < 300 && !existsSync(ready); i++) await new Promise((r) => setTimeout(r, 50));
+      expect(existsSync(ready)).toBe(true);
+      const { done } = await listThenDelete();
+      expect(done.deleted).toEqual(["workspace/S1/free.png"]);
+      expect(done.skipped).toEqual([{ path: "workspace/S1/held.png", reason: "busy" }]);
+      expect(existsSync(held)).toBe(true);
+    } finally {
+      child.kill();
+      await exited;
+    }
+    const again = await listThenDelete();
+    expect(again.done.deleted).toEqual(["workspace/S1/held.png"]);
+    expect(existsSync(held)).toBe(false);
+  }, 60_000);
+
   test("the list sent must be the one the server made; a deletion needs one", async () => {
     session("S1", "ended");
     write("workspace/S1/a.png", "a");
