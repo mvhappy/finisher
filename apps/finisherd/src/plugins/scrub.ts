@@ -52,6 +52,28 @@ export function rootStripper(roots: readonly string[]): (text: string) => string
 }
 
 /**
+ * `t` with `dir` and the paths below it (either separator; `\` on Windows or for a Windows-shaped
+ * `dir`, never one that escapes a quote: `\"` in JSON text) as `as`: `"."` makes them relative
+ * (`dir/a` is `a`, `dir` itself `.`), another word stands for the folder (`${project}/a`).
+ * Case-folded on Windows.
+ */
+export function rebase(t: string, dir: string, as: string, platform: NodeJS.Platform = process.platform): string {
+  let out = t;
+  const win = platform === "win32" || /^(?:[A-Za-z]:[\\/]|\\\\)/.test(dir);
+  const flags = platform === "win32" ? "gi" : "g";
+  for (const d of new Set([dir, dir.replaceAll("\\", "/")])) {
+    if (d.length < 2) continue;
+    const e = escapeRe(d.replace(/[\\/]$/, ""));
+    if (e === "") continue;
+    const sep = win ? `(/|\\\\(?!["']))` : "(/)";
+    out = out
+      .replace(new RegExp(`${e}${sep}`, flags), (_m, s: string) => (as === "." ? "" : `${as}${s}`))
+      .replace(new RegExp(`${e}(?![\\w.@~+-])`, flags), () => as);
+  }
+  return out;
+}
+
+/**
  * `text` with each path run opened by a bracket, a brace, a quote or a backtick replaced by
  * `<path>` up to its closer on the line, spaces and all (`open(/x/My Project/a.mov)`, #531),
  * one level of brackets inside it too (`Trip (2024)`); an opener without its closer is left to

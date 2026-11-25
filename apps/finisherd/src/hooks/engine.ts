@@ -83,7 +83,7 @@ import { globMatch } from "../agent/glob.ts";
 import type { AuditInput } from "../control/audit.ts";
 import { finError } from "../errors.ts";
 import type { Invoker } from "../plugins/host/rights.ts";
-import { stripRoots } from "../plugins/scrub.ts";
+import { rebase, stripRoots } from "../plugins/scrub.ts";
 import type { ConfiguredHook, HookConfig } from "./config.ts";
 import type { HookCredentialPort } from "./credential.ts";
 import { failureBlockedError, type HookBlockFailure, PLUGIN_ALWAYS_CLOSED, type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
@@ -239,18 +239,8 @@ const failsClosed = (h: ConfiguredHook, event: HookEvent) =>
 /** A hook's timeout in seconds, as configured (a plugin handler's from its manifest). */
 const timeoutOf = (h: ConfiguredHook): number => h.spec?.timeoutS ?? h.timeoutS ?? HOOK_LIMITS.timeoutS.default;
 
-/** `t` with `dir` and the paths below it (either separator) relative to it: a lint hook's file names stay useful. */
-const relativeTo = (t: string, dir: string): string => {
-  let out = t;
-  for (const d of new Set([dir, dir.replaceAll("\\", "/")])) {
-    if (d.length < 2) continue;
-    const e = d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // A separator after it: `/`, and on Windows a `\` that does not escape a quote (`\"` in JSON text).
-    const sep = process.platform === "win32" ? `(?:/|\\\\(?!["']))` : "/";
-    out = out.replace(new RegExp(`${e}${sep}`, "g"), "").replace(new RegExp(`${e}(?![\\w.@~+-])`, "g"), ".");
-  }
-  return out;
-};
+/** `t` with `dir` and the paths below it relative to it: a lint hook's file names stay useful. */
+const relativeTo = (t: string, dir: string): string => rebase(t, dir, ".");
 
 /**
  * A plugin handler's request (fin-plugin-api's `From<HookRequest>`): the command hook's with
