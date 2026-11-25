@@ -12018,10 +12018,27 @@ export interface PluginCommandRunRequest {
   name: string;
   projectId: string;
   /**
+   * The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`
+   * sends its file cursor's own; without one the server takes the pinned snapshot's. Ignored
+   * with an `agent` or `mcp` invoker's `seenRev`.
+   */
+  seenGeneration?: SeenGeneration;
+  /**
    * The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;
    * for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
    */
   seenRev?: number;
+}
+/**
+ * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+ * incarnation and the branch's rewind count in it (fin-store's `Generation`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeenGeneration".
+ */
+export interface SeenGeneration {
+  incarnation: string;
+  n: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

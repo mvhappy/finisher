@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use support::scripted::{Reply, Scripted, empty_snapshot};
 
 const FEATURE: &str = "tx.seenRev";
+const PLUGIN_GENERATION: &str = "plugin.command.seenGeneration";
 const DRY_RUN: &str = "tx.commit.dryRun";
 const PROJECT: &str = "01fakeproject0000000000000";
 const HEAD: u64 = 7;
@@ -270,6 +271,7 @@ fn older_server_gets_no_seen_fields() {
     support::ok(fake.run(&["@acme/tools", "edit", "--op", "x"]));
     let run = &fake.sent("plugin.command.run")[0];
     assert!(run.get("seenRev").is_none(), "{run}");
+    assert!(run.get("seenGeneration").is_none(), "{run}");
     assert_eq!(
         fake.cursor(),
         json!({ "rev": 3, "generation": generation("g1") })
@@ -438,22 +440,57 @@ fn apply_and_batch_send_one_seen_rev() {
     assert_eq!(commits[1]["tx"]["seenRev"], HEAD + 1);
 }
 
+/// The `seenRev` and `seenGeneration` of a person's `fin @acme/tools edit` against `fake`.
+fn plugin_seen(fake: &Fake) -> (Value, Option<Value>) {
+    fake.fake.clear();
+    support::ok(fake.run(&["@acme/tools", "edit", "--op", "x"]));
+    let run = fake.sent("plugin.command.run")[0].clone();
+    (run["seenRev"].clone(), run.get("seenGeneration").cloned())
+}
+
 #[test]
-fn person_plugin_run_sends_seen_rev() {
-    let run = |fake: &Fake| {
-        fake.fake.clear();
-        support::ok(fake.run(&["@acme/tools", "edit", "--op", "x"]));
-        fake.sent("plugin.command.run")[0]["seenRev"].clone()
-    };
+fn person_plugin_run_sends_the_file_cursor_at_its_generation() {
+    // #690: against a server that announces `plugin.command.seenGeneration`, the cursor goes
+    // with the generation it was read at, as a `tx.commit`'s does.
+    let fake = Fake::start(&[FEATURE, PLUGIN_GENERATION], |_, p| committed(p));
+    // No cursor: the snapshot's rev at its generation, a blind write.
+    assert_eq!(plugin_seen(&fake), (json!(HEAD), Some(generation("g1"))));
+    fake.set_cursor(3, "g1");
+    assert_eq!(plugin_seen(&fake), (json!(3), Some(generation("g1"))));
+    // One read before a rewind is sent at its own generation, for the store to judge.
+    fake.set_cursor(3, "g0");
+    assert_eq!(plugin_seen(&fake), (json!(3), Some(generation("g0"))));
+    // The run's answer moves no cursor.
+    assert_eq!(
+        fake.cursor(),
+        json!({ "rev": 3, "generation": generation("g0") })
+    );
+    // An agent sends neither: the server stamps its own.
+    let cred = agent_credential(&fake.fake);
+    fake.fake.clear();
+    let run = fake.run_with(
+        &["@acme/tools", "edit", "--op", "x"],
+        &[("FIN_CREDENTIAL", cred.to_str().unwrap())],
+        None,
+    );
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let sent = &fake.sent("plugin.command.run")[0];
+    assert!(sent.get("seenRev").is_none(), "{sent}");
+    assert!(sent.get("seenGeneration").is_none(), "{sent}");
+}
+
+#[test]
+fn person_plugin_run_without_plugin_seen_generation_keeps_the_old_rule() {
+    // A server without `plugin.command.seenGeneration` gets no `seenGeneration` field.
     let fake = Fake::person();
     // No cursor: the head fin sees, a blind write.
-    assert_eq!(run(&fake), HEAD);
+    assert_eq!(plugin_seen(&fake), (json!(HEAD), None));
     // A cursor read at the branch's generation now.
     fake.set_cursor(3, "g1");
-    assert_eq!(run(&fake), 3);
+    assert_eq!(plugin_seen(&fake), (json!(3), None));
     // One of a rewound history the payload cannot name: blind again.
     fake.set_cursor(3, "g0");
-    assert_eq!(run(&fake), HEAD);
+    assert_eq!(plugin_seen(&fake), (json!(HEAD), None));
     // The run's answer moves no cursor.
     assert_eq!(
         fake.cursor(),

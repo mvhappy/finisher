@@ -55,6 +55,20 @@ pub struct PluginCommandRunRequest {
     /// for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_rev: Option<u64>,
+    /// The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`
+    /// sends its file cursor's own; without one the server takes the pinned snapshot's. Ignored
+    /// with an `agent` or `mcp` invoker's `seenRev`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_generation: Option<SeenGeneration>,
+}
+
+/// A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+/// incarnation and the branch's rewind count in it (fin-store's `Generation`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SeenGeneration {
+    pub incarnation: String,
+    pub n: u64,
 }
 
 /// What became of a command run.

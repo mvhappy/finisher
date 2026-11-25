@@ -427,14 +427,15 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
         timeline: None,
     };
     let branch = target_branch(backend, &globals)?;
-    // A writing command's `seenRev`, asked once (a read-only one commits nothing, D41).
-    let mut seen: Option<Option<u64>> = None;
+    // A writing command's `seenRev` and generation, asked once (a read-only one commits none).
+    let mut seen = None;
     loop {
         let info = list.commands.iter().find(|c| c.name == name);
         let writes = info.is_none_or(|c| c.writes);
         if writes && seen.is_none() {
             seen = Some(crate::seen::write::for_plugin(backend, &branch)?);
         }
+        let (seen_rev, seen_generation) = seen.clone().filter(|_| writes).unwrap_or_default();
         let timeout_s = info.map_or(60, |c| u64::from(c.timeout_s));
         let req = PluginCommandRunRequest {
             project_id: project_id.clone(),
@@ -442,7 +443,8 @@ pub fn run(backend: &dyn Backend, inv: &Invocation) -> Result<Value, CoreError> 
             name: name.clone(),
             args: args.clone(),
             dry_run: inv.dry_run.then_some(true),
-            seen_rev: seen.flatten().filter(|_| writes),
+            seen_rev,
+            seen_generation,
         };
         let payload = serde_json::to_value(&req)
             .map_err(|e| internal(format!("cannot encode the run: {e}"), json!({})))?;
