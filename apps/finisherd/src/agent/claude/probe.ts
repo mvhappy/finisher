@@ -33,7 +33,7 @@
 // excess keys refused validates it on read, and an invalid file is probed over.
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, posix } from "node:path";
+import { basename, dirname, join, posix, win32 } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect, Schema } from "effect";
 import { finError, toFinError } from "../../errors.ts";
@@ -41,6 +41,7 @@ import type { Detection } from "../adapter.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { parseSandboxStatus, type SandboxProbe, type SandboxSettings } from "./bash-sandbox.ts";
+import { claudeFrameRules } from "../cli/frames.ts";
 import { APPROVE_TOOL, CLI_TOOLS, type ClaudeMode, cliTools, instancePlan, type LaunchPlan, writeLaunchFiles } from "./launch.ts";
 import { checkInit, checkInitialize, type CheckOptions, mcpReply, versionError } from "./probe-check.ts";
 import type { ProbeResult } from "./probe-types.ts";
@@ -62,6 +63,8 @@ export interface ProbeDeps {
   readonly mode?: ClaudeMode;
   /** The flags' Bash-sandbox keys (`bash-sandbox.ts`), when they write any. */
   readonly bashSandboxKeys?: SandboxSettings;
+  /** The flags carry the frames' deny rules (#365), for the host sandbox's own workspace. */
+  readonly framesWithheld?: true;
   /**
    * The Bash sandbox's confinement proof on this host (`bash-sandbox.ts` module docs): none on
    * 2.1.321, which runs `Bash` only for a paid model turn. TODO(7D Task 18): a proof route.
@@ -152,6 +155,8 @@ export interface ProbeFlags {
   readonly bashSandboxKeys?: SandboxSettings;
   /** The Linux sandbox's helpers on this host's `PATH` (`sandboxHelpers`): `sandbox status`'s answer depends on them. */
   readonly helpers?: readonly string[];
+  /** The settings carry the frames' deny rules (#365): the probe vouches that such a file is applied. */
+  readonly framesWithheld?: true;
 }
 
 /** The first version verified to have `sandbox status` (2.1.322, run unsigned on the Linux VM). TODO(7D Task 18): 2.1.321. */
@@ -186,13 +191,14 @@ export function sandboxHelpers(pathEnv: string, isFile: (p: string) => boolean):
  */
 export function probeFlagsHash(os: NodeJS.Platform = process.platform, flags: ProbeFlags = {}): string {
   const root = os === "win32" ? "C:\\fin" : "/fin";
-  return flagsHashOf(probePlan("claude", sessionDirs(root, "probe", os), os, "stdio", "00000000-0000-0000-0000-000000000000", flags), flags.helpers);
+  const workspace = (os === "win32" ? win32 : posix).join(root, "workspace", "probe");
+  return flagsHashOf(probePlan("claude", sessionDirs(root, "probe", os), os, "stdio", "00000000-0000-0000-0000-000000000000", flags, workspace), flags.helpers);
 }
 
 // ---- the process ----
 
 /** The probe instance's plan: every CLI tool Finisher maps (`Bash` too), the canary, a cent of budget. */
-function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string, flags: ProbeFlags): Omit<LaunchPlan, "dropped"> {
+function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string, flags: ProbeFlags, workspace: string): Omit<LaunchPlan, "dropped"> {
   const { tools } = cliTools([...CLI_TOOLS, "fin"]);
   return instancePlan({
     binary,
@@ -203,6 +209,7 @@ function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: Nod
     tools,
     mode: flags.mode ?? "auto",
     ...(flags.bashSandboxKeys === undefined ? {} : { sandbox: flags.bashSandboxKeys }),
+    ...(flags.framesWithheld === true ? { framesDeny: claudeFrameRules([workspace], os) } : {}),
     probe: { permissionPath: path },
     model: "default",
     system: "Finisher capability probe.",
@@ -352,7 +359,7 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
   const timeoutMs = deps.timeoutMs ?? 30_000;
   const { dirs } = hostDirs(box, os);
   const uuid = randomUUID();
-  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps);
+  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps, box.workspace);
   await writeLaunchFiles(plan, os);
   const child = await Effect.runPromise(
     Effect.result(box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }) })),

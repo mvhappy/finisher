@@ -34,6 +34,10 @@
 //   for the documented `mcp__finisher__approve` permission-prompt fallback (Decision 10) only.
 // - **Claude Code's own Bash sandbox** (AM-18, owner Q-B): `bash-sandbox.ts` decides the
 //   `sandbox` keys an instance's settings carry (none on Windows, Q-W).
+// - **Frames withheld** (#365, `agents.frames` off for the session's project): the settings'
+//   `permissions.deny` holds `cli/frames.ts`' `Read` rules for image files under the session's
+//   workspace and `workspace/shared/`, and the role file ends with the note saying why; the argv
+//   is unchanged. They are the only `deny` rules a session's settings hold (`checkSettings`).
 // - **Paths come from the sandbox**: `settings/` and `CLAUDE_CODE_TMPDIR` are derived from the
 //   session environment's `TMPDIR`, so they name the directories the sandbox protects and grants.
 // - **The session id** is the session ULID's 128 bits written as a UUID (Decision 12), so a
@@ -45,6 +49,7 @@ import type { Session } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
+import { claudeFrameRules, withFramesNote } from "../cli/frames.ts";
 import { assertSpawnEnv } from "../sandbox-env.ts";
 import { type SessionDirs, sessionDirs } from "../session-dirs.ts";
 import type { SandboxSettings } from "./bash-sandbox.ts";
@@ -90,6 +95,11 @@ export interface LaunchContext {
   readonly mode?: ClaudeMode;
   /** Claude Code's own Bash sandbox keys for this instance (`bash-sandbox.ts`), when it gets them. */
   readonly sandbox?: SandboxSettings;
+  /**
+   * `agents.frames` withholds frames for the session's project (#365, read per process start):
+   * the session workspace's spellings (as given, as resolved) the deny rules cover.
+   */
+  readonly framesWithheld?: { readonly workspaces: readonly string[] };
 }
 
 /** The CLI tools Finisher maps, in `--tools` order (Decision 2; `Bash` again since 7D Task 20, AM-13). */
@@ -139,6 +149,8 @@ const ClaudeSettings = Schema.Struct({
     blockWritesOutsideWorkingDirectories: Schema.Literal(true),
     // Manual mode only: absent in auto mode (module docs; `checkSettings`).
     ask: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
+    // Frames withheld only (#365): `Read(//…)` rules of `cli/frames.ts` (`checkSettings`).
+    deny: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
   }),
   // Claude Code's own Bash sandbox (AM-18; keys from the 2.1.322 bundle, TODO(7D Task 18) on
   // 2.1.321): on, no per-call escape, no auto-allow, and only the allowance `fin` needs.
@@ -165,6 +177,9 @@ export type ClaudeSettings = typeof ClaudeSettings.Type;
 
 const decodeSettings = Schema.decodeUnknownResult(ClaudeSettings);
 
+/** A deny rule the settings may hold: `Read` of an absolute path (`cli/frames.ts`). */
+const FRAME_DENY = /^Read\(\/\/[^\n]+\)$/;
+
 /**
  * `body` as the session settings, or throws `INTERNAL`: a key of another type (or an unknown
  * one) would make the CLI drop the whole file without a sign (Task 0).
@@ -176,6 +191,10 @@ export function checkSettings(body: unknown): ClaudeSettings {
     if (r.success.permissions.defaultMode === "auto" && r.success.permissions.ask !== undefined) {
       throw finError("INTERNAL", "the Claude Code session settings name ask rules in auto mode", { issue: "askInAuto" });
     }
+    // Only the frames' path rules (#365): a deny of a whole tool would beat every allow of it.
+    if (r.success.permissions.deny?.some((d) => !FRAME_DENY.test(d))) {
+      throw finError("INTERNAL", "the Claude Code session settings deny something other than an absolute Read path", { issue: "denyNotRead" });
+    }
     return r.success;
   }
   throw finError("INTERNAL", "the Claude Code session settings do not match their schema", { issue: String(r.failure) });
@@ -184,14 +203,20 @@ export function checkSettings(body: unknown): ClaudeSettings {
 /**
  * The session settings for an instance whose `--tools` are `tools` in `mode` (Decision 4, AM-1):
  * in manual mode every enabled tool asks; in auto mode none does (the classifier decides), and
- * `sandbox` turns on Claude Code's own Bash sandbox (AM-18).
+ * `sandbox` turns on Claude Code's own Bash sandbox (AM-18); `deny` is the frames' rules (#365).
  */
-export function sessionSettings(tools: readonly string[], mode: ClaudeMode, sandbox?: SandboxSettings, canary = false): ClaudeSettings {
+export function sessionSettings(tools: readonly string[], mode: ClaudeMode, sandbox?: SandboxSettings, canary = false, deny?: readonly string[]): ClaudeSettings {
   return checkSettings({
     crossSessionInbound: "refuse",
-    // No `deny`/`allow` path rules: deny beats allow, and a single-`/` path is relative to the
-    // settings file. The `ask` list makes every call of every enabled tool a `can_use_tool`.
-    permissions: { defaultMode: mode === "auto" ? "auto" : "default", blockWritesOutsideWorkingDirectories: true, ...(mode === "auto" ? {} : { ask: [...tools] }) },
+    // No `allow` and no other `deny` path rules: deny beats allow, and a single-`/` path is
+    // relative to the settings file (the frames' rules are `//`, absolute). The `ask` list makes
+    // every call of every enabled tool a `can_use_tool`.
+    permissions: {
+      defaultMode: mode === "auto" ? "auto" : "default",
+      blockWritesOutsideWorkingDirectories: true,
+      ...(mode === "auto" ? {} : { ask: [...tools] }),
+      ...(deny === undefined ? {} : { deny: [...deny] }),
+    },
     ...(sandbox === undefined ? {} : { sandbox }),
     env: {},
     ...(canary ? { outputStyle: CANARY_STYLE } : {}),
@@ -280,7 +305,23 @@ export function launchPlan(s: Session, spec: SessionSpec, probe: ProbeResult, os
   }
   const { tools, dropped } = cliTools(spec.tools);
   const budget = ctx.remainingMoneyMicros !== null && !ctx.planSignIn ? maxBudgetUsd(s, ctx.remainingMoneyMicros, ref === null ? 0 : (ctx.restoredCostMicros ?? 0)) : null;
-  const plan = instancePlan({ binary: ctx.binary, dirs, os, uuid, resume: ref !== null, tools, mode: ctx.mode ?? "auto", ...(ctx.sandbox === undefined ? {} : { sandbox: ctx.sandbox }), probe, model: spec.model, system: spec.system, budgetUsd: budget });
+  // Frames withheld (#365): the deny rules (a path they cannot spell refuses the launch) and the note.
+  const frames = ctx.framesWithheld;
+  const plan = instancePlan({
+    binary: ctx.binary,
+    dirs,
+    os,
+    uuid,
+    resume: ref !== null,
+    tools,
+    mode: ctx.mode ?? "auto",
+    ...(ctx.sandbox === undefined ? {} : { sandbox: ctx.sandbox }),
+    ...(frames === undefined ? {} : { framesDeny: claudeFrameRules(frames.workspaces, os) }),
+    probe,
+    model: spec.model,
+    system: frames === undefined ? spec.system : withFramesNote(spec.system),
+    budgetUsd: budget,
+  });
   // The CLI's temporary directory is the sandbox's own (`assertSessionEnv` holds it to `TMPDIR`).
   assertSpawnEnv(plan.env, s, os);
   return { ...plan, dropped };
@@ -308,6 +349,8 @@ export interface InstanceArgs {
   readonly budgetUsd: string | null;
   /** The probe's settings canary (Decision 4): `outputStyle` the init must show. */
   readonly canary?: boolean;
+  /** The frames' `Read` deny rules (#365, `cli/frames.ts`), when frames are withheld. */
+  readonly framesDeny?: readonly string[];
 }
 
 /** The argv, files and environment of one instance (Decision 1's order). Throws `INTERNAL` for settings that fail their schema. */
@@ -316,7 +359,7 @@ export function instancePlan(a: InstanceArgs): Omit<LaunchPlan, "dropped"> {
   const tools = [...a.tools];
   const mcpTools = a.probe.permissionPath === "mcp" ? [APPROVE_TOOL] : [];
   const files = [
-    { path: at(SETTINGS_FILE), body: `${JSON.stringify(sessionSettings(tools, a.mode, a.sandbox, a.canary === true), null, 2)}\n` },
+    { path: at(SETTINGS_FILE), body: `${JSON.stringify(sessionSettings(tools, a.mode, a.sandbox, a.canary === true, a.framesDeny), null, 2)}\n` },
     { path: at(MCP_FILE), body: `${JSON.stringify(mcpConfig(), null, 2)}\n` },
     { path: at(ROLE_FILE), body: a.system },
   ];

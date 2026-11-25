@@ -18,6 +18,7 @@ import { CLAUDE_FLOOR } from "../src/agent/claude/detect.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { ClaudeModelCache } from "../src/agent/claude/models.ts";
 import { readProbeCache, SANDBOX_STATUS_SINCE } from "../src/agent/claude/probe.ts";
+import { FRAMES_CLI_NOTE } from "../src/agent/cli/frames.ts";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import type { KeyFs } from "../src/auth/keys.ts";
@@ -1411,6 +1412,28 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     await run(manual.provider.startTurn({ runId: "r1", text: "go" }));
     await waitFor(manual, "turnCompleted");
     expect(named(manual, "rulesAdvisory")).toEqual([]);
+  });
+
+  withFake("frames_withheld_per_instance (#365): settings.json withholds frames: Read of images denied, the note, the notice", async () => {
+    const off = (d: string) => writeFileSync(join(d, "settings.json"), JSON.stringify({ agents: { frames: { send: false } } }));
+    for (const withheld of [true, false]) {
+      const w = await openWatched(oneTurn, { autoMode: true, ...(withheld ? { before: off } : {}) });
+      await run(w.provider.startTurn({ runId: "r1", text: "go" }));
+      await waitFor(w, "turnCompleted");
+      const argv = w.spawns.at(-1)!.argv;
+      const deny = (JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")) as { permissions: { deny?: string[] } }).permissions.deny;
+      const role = readFileSync(argv[argv.indexOf("--append-system-prompt-file") + 1]!, "utf8");
+      expect(named(w, "framesWithheld")).toEqual(withheld ? [{ harness: "claudeCode", reason: "off" }] : []);
+      expect(role.endsWith(FRAMES_CLI_NOTE)).toBe(withheld);
+      if (!withheld) expect(deny).toBeUndefined();
+      else {
+        // The CLI runs in the session workspace (its cwd): that folder and its `shared/` sibling.
+        const ws = String(w.spawns.at(-1)!.opts.cwd);
+        expect(deny).toContain(`Read(/${ws}/**/*.png)`);
+        expect(deny).toContain(`Read(/${join(dirname(ws), "shared")}/**/*.png)`);
+      }
+      await w.close();
+    }
   });
 
   withFake("windows_session_refused_without_git_bash: no process starts, the fix names Git for Windows", async () => {

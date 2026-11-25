@@ -32,12 +32,17 @@
 //   start or blocks `fin`'s server: `danger-full-access` + `untrusted` in both modes (non-safe
 //   commands still reach the guardian or a person). On Windows (Q-W) Codex's own Windows sandbox
 //   runs as the plain CLI's: no proof, no fallback, no `[windows]` key set by Finisher.
+// - **Frames withheld** (#365, `agents.frames` off for the session's project): `view_image` is
+//   `--disable`d whatever its row's default or policy (a default-off row too: the flag outranks the
+//   user's `config.toml`, and the instance check reads it back off), a pin with no such row
+//   refuses the launch, and the developer instructions end with `cli/frames.ts`' note.
 // - **No `forced_login_method`**: its values (`chatgpt | api`) would each refuse the other sign-in.
 import { readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
+import { withFramesNote } from "../cli/frames.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra } from "../sandbox-env.ts";
 import type { Closed, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
 import { codexBinary } from "./pin.ts";
@@ -101,6 +106,8 @@ export interface CodexLaunchOptions {
    * session), checked as one (`assertSessionEnv` with `host`), and `s.id` is its `host-<ulid>`.
    */
   readonly host?: boolean;
+  /** `agents.frames` withholds frames for the session's project (#365, read per process start). */
+  readonly framesWithheld?: boolean;
 }
 
 /**
@@ -156,7 +163,8 @@ export const FEATURE_POLICY: Readonly<Record<string, FeaturePolicy>> = {
   bedrock_setup_wizard: "off",
   // Changes the interrupt Decision 16 relies on.
   instant_interrupt: "off",
-  // TODO(owner O9): effect not known; built `off` until shown harmless (plan Q15).
+  // TODO(owner O9): effect not known; built `off` until shown harmless (plan Q15). Whatever O9
+  // decides, a session whose frames are withheld has it off (#365, `FeatureContext.framesWithheld`).
   view_image: "off",
   sleep_tool: "off",
   goals: "off",
@@ -232,7 +240,12 @@ export interface FeatureContext {
   /** The role runs commands (`CodexTools.commands`). */
   readonly commands: boolean;
   readonly mode: CodexMode;
+  /** Frames withheld (#365): `view_image` is disabled whatever its row says. */
+  readonly framesWithheld?: boolean;
 }
+
+/** Codex's tool that shows the model a local image (#365). */
+export const VIEW_IMAGE = "view_image";
 
 /** Whether one classified row is `--disable`d for `c` (Decision 6 as amended by Task 9S). */
 export function featureOffFor(policy: FeaturePolicy, c: FeatureContext): boolean {
@@ -244,14 +257,16 @@ export function featureOffFor(policy: FeaturePolicy, c: FeatureContext): boolean
 
 /**
  * The features of a `features list` output (`name  stage  default`, the stage one or two words)
- * that are on by default and disabled for `c` (`featureOffFor`), in the file's order. Throws
- * `INTERNAL` for a default-on row the table does not classify (decided at the re-pin, never by
- * default), a row whose default is neither `true` nor `false`, or a text with no rows: a list
- * that cannot be read cannot prove anything off.
+ * that are on by default and disabled for `c` (`featureOffFor`), and `view_image` whatever its
+ * default when `c.framesWithheld` (#365), in the file's order. Throws `INTERNAL` for a default-on
+ * row the table does not classify (decided at the re-pin, never by default), a row whose default
+ * is neither `true` nor `false`, a text with no rows (a list that cannot be read cannot prove
+ * anything off), or frames withheld and no `view_image` row.
  */
 export function disabledFeatures(text: string, c: FeatureContext): string[] {
   const out: string[] = [];
   let rows = 0;
+  let viewImage = false;
   for (const line of text.split("\n")) {
     const cols = line.trim().split(/\s+/);
     if (cols.length === 1 && cols[0] === "") continue;
@@ -260,12 +275,18 @@ export function disabledFeatures(text: string, c: FeatureContext): string[] {
       throw finError("INTERNAL", "the pinned Codex feature list has a row that is not `name stage default`", { row: line.slice(0, 120) });
     }
     rows++;
-    if (last !== "true") continue;
+    const frames = c.framesWithheld === true && name === VIEW_IMAGE;
+    viewImage ||= name === VIEW_IMAGE;
+    if (last !== "true") {
+      if (frames) out.push(name);
+      continue;
+    }
     const policy = Object.hasOwn(FEATURE_POLICY, name) ? FEATURE_POLICY[name] : undefined;
     if (policy === undefined) throw finError("INTERNAL", `the pinned Codex turns on ${name}, which Finisher has not classified`, { feature: name.slice(0, 80) });
-    if (featureOffFor(policy, c)) out.push(name);
+    if (frames || featureOffFor(policy, c)) out.push(name);
   }
   if (rows === 0) throw finError("INTERNAL", "the pinned Codex feature list is empty", {});
+  if (c.framesWithheld === true && !viewImage) throw finError("INTERNAL", "frames are withheld and the pinned Codex has no view_image feature to turn off", { feature: VIEW_IMAGE });
   return out;
 }
 
@@ -440,7 +461,8 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   const env = { NO_COLOR: "1" };
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
-  const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned), { commands: tools.commands, mode: o.mode });
+  const withheld = o.framesWithheld === true;
+  const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned), { commands: tools.commands, mode: o.mode, ...(withheld ? { framesWithheld: true } : {}) });
   const enabled = forcedFeatures({ commands: tools.commands, mode: o.mode });
   const config = [
     ...FIXED_CONFIG,
@@ -460,7 +482,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     cwd,
     model: spec.model,
     ...thread,
-    developerInstructions: spec.system,
+    developerInstructions: withheld ? withFramesNote(spec.system) : spec.system,
     ephemeral: false,
     serviceName: "finisher",
     config: {},

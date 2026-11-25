@@ -16,6 +16,11 @@
 // (`auto.ts`). Its `Bash` calls' attribution windows open as `map.ts` decodes their `tool_use`
 // (`attribution.announced`, AM-5), after the open awaited the index (`attribution.ready`).
 //
+// Each process also reads `agents.frames` for the session's project (#365): withheld, its settings
+// deny `Read` of image files under the workspace and `workspace/shared/` and its role file says
+// why (`launch.ts`, `cli/frames.ts`), the probe vouches for such a settings file (its flags), and
+// the instance's first events carry `notice {framesWithheld: {harness, reason}}`.
+//
 // The adapter is always registered; planning (live: detected and `agents.claudeCode.enabled`)
 // decides whether a session may start on it, and each open checks the setting again. Nothing
 // runs the CLI at boot.
@@ -32,7 +37,8 @@ import type { Ids } from "../clock.ts";
 import { systemIds } from "../clock.ts";
 import { aliveProcesses, type CliBaseline, forgetProcess, lastBaseline, lastEnd, noteResult, recordProcess } from "../provider-pid.ts";
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
-import { claudeAutoMode, claudeBashSandbox, claudeCodeSettings } from "../settings.ts";
+import type { FramesPolicy } from "../builtin/tool-images.ts";
+import { claudeAutoMode, claudeBashSandbox, claudeCodeSettings, framesPolicy } from "../settings.ts";
 import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
 import { launchPlan, sessionUuid, writeLaunchFiles } from "./launch.ts";
 import { instanceSandbox, probeServer, sandboxKeys, underFinisherProfile } from "./bash-sandbox.ts";
@@ -95,6 +101,8 @@ export interface ClaudeDeps {
   readonly autoMode?: () => boolean;
   /** `agents.claudeCode.bashSandbox`, read at each process start (default: `settings.json`, on). */
   readonly bashSandbox?: () => boolean;
+  /** `agents.frames` for a project (#365), read at each process start (default: `settings.json`'s `framesPolicy`). */
+  readonly frames?: (projectId: string) => FramesPolicy;
   /**
    * The number of `tool:*` `deny`/`ask` rules applying to a session (`auto.ts` `toolRuleCount`):
    * an auto-mode instance's `rulesAdvisory` notice (`wiring.ts` counts the session's layers).
@@ -198,7 +206,10 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         const probeKeys = sandboxOn && !underProfile ? sandboxKeys(os, probeServer(finServer)) : undefined;
         // Linux's sandbox helpers decide `sandbox status`'s answer: their presence is in the flags hash.
         const helpers = probeKeys !== undefined && os === "linux" ? sandboxHelpers((deps.sandbox.parent ?? process.env).PATH ?? "", isFile) : undefined;
-        const flags = { mode, ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }), ...(helpers === undefined ? {} : { helpers }) } as const;
+        // `agents.frames` (#365), read per process start: withheld, the deny rules cover each spelling of the workspace.
+        const frames = (deps.frames ?? ((p: string) => framesPolicy(deps.sandbox.serverData, p)))(spec.projectId);
+        const workspaces = [...new Set([spec.cwd, box.workspaceGiven, box.workspace].filter((w): w is string => typeof w === "string" && w !== ""))];
+        const flags = { mode, ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }), ...(helpers === undefined ? {} : { helpers }), ...(frames.send ? {} : { framesWithheld: true as const }) } as const;
         const flagsHash = probeFlagsHash(os, flags);
         const found = yield* probe(asDetection(d), flagsHash, { sandbox: deps.sandbox, binary, os, extraRead, ...flags, ...(deps.bashSandboxProof === undefined ? {} : { bashSandboxProof: deps.bashSandboxProof }) });
         const sb = instanceSandbox({ setting: sandboxOn, os, underProfile, ...(found.bashSandbox === undefined ? {} : { probe: found.bashSandbox }), ...(finServer === undefined ? {} : { finServer }) });
@@ -225,7 +236,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // O2: the baseline at each `result` (an unseen end then re-charges only the unseen tail).
         let pid: number | null = null;
         const plan = yield* attempt(() =>
-          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }) }),
+          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(frames.send ? {} : { framesWithheld: { workspaces } }) }),
         );
         const usage: ClaudeUsage = new ClaudeUsage({
           baseline: offset,
@@ -248,7 +259,11 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // Decision 17: recorded before the instance takes any work, or killed and refused.
         const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.cliTotals(), offset: usage.offset, charged }), () => usage.lastIsError());
         pid = child.pid;
-        const notices: ProviderEvent[] = [...startNotices(mode, sb, toolRules), ...plan.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "claudeCode", tool } }))];
+        const notices: ProviderEvent[] = [
+          ...startNotices(mode, sb, toolRules),
+          ...(frames.send ? [] : [{ type: "notice", name: "framesWithheld", details: { harness: "claudeCode", reason: frames.reason } } satisfies ProviderEvent]),
+          ...plan.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "claudeCode", tool } })),
+        ];
         if (unseen && first) notices.push({ type: "notice", name: "unseenTail", details: { harness: "claudeCode", reason: "exitedWhileServerDown" } });
         first = false;
         const key = { version: d.version, flagsHash, os };
