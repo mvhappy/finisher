@@ -116,14 +116,58 @@ pub struct Warning {
 
 /// The check's half of a key that is always emitted, `null` or a value (#571 item 7): a
 /// missing key is refused (serde takes a missing `Option` as `None` unless the field says how
-/// to read it). Paired with `#[schemars(required)]`, so the schema says `required` too:
-/// `#[serde(deserialize_with = "crate::registry_output::nullable")] #[schemars(required)]`.
+/// to read it). Paired with `#[schemars(required, transform = crate::registry_output::or_null)]`,
+/// so the schema says `required` and still admits `null` ([`or_null`]).
 pub fn nullable<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(d)
+}
+
+/// The schema's half of [`nullable`]: `#[schemars(required, transform = crate::registry_output::or_null)]` on an `Option<T>` makes the
+/// property from `T`'s schema, which refuses `null`; this adds `null` back as `schemars` does
+/// for an `Option` (a `type` gains `"null"`, a `const` or `enum` the value `null`, a schema
+/// with subschemas becomes `anyOf: [it, {type: null}]`), so the key is required and nullable.
+pub fn or_null(schema: &mut schemars::Schema) {
+    let Some(obj) = schema.as_object_mut() else {
+        if schema.as_bool() == Some(false) {
+            *schema = schemars::json_schema!({ "type": "null" });
+        }
+        return;
+    };
+    let is_null = |v: &Value| v.get("type") == Some(&json!("null"));
+    if obj.len() == 1
+        && obj
+            .get("anyOf")
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(is_null))
+    {
+        return;
+    }
+    if ["if", "allOf", "anyOf", "oneOf", "$ref"]
+        .iter()
+        .any(|k| obj.contains_key(*k))
+    {
+        let inner = Value::Object(std::mem::take(obj));
+        *schema = schemars::json_schema!({ "anyOf": [inner, { "type": "null" }] });
+        return;
+    }
+    match obj.get_mut("type") {
+        Some(Value::Array(a)) if !a.contains(&json!("null")) => a.push(json!("null")),
+        Some(t @ Value::String(_)) if t != "null" => *t = json!([t.take(), "null"]),
+        _ => {}
+    }
+    if let Some(c) = obj.remove("const") {
+        if !c.is_null() {
+            obj.insert("enum".into(), json!([c, null]));
+        }
+    } else if let Some(Value::Array(e)) = obj.get_mut("enum") {
+        if !e.contains(&Value::Null) {
+            e.push(Value::Null);
+        }
+    }
 }
 
 /// A command answering one document of type `T`.

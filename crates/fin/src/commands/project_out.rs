@@ -108,7 +108,7 @@ pub struct RecoverOutput {
     pub skipped_files: Vec<SkippedFile>,
     pub dismissed: usize,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub manual: Option<String>,
     pub dry_run: bool,
 }

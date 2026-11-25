@@ -21,8 +21,11 @@ struct Sample {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Always {
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     tx_id: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
+    inner: Option<Inner>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -82,12 +85,101 @@ fn a_timestamp_is_ms_and_says_so() {
 #[test]
 fn a_nullable_key_always_emitted_is_required_in_schema_and_check() {
     let s = shape(output_of::<Always>());
-    assert_eq!((s.check)(&json!({ "txId": null })), Ok(()));
-    assert_eq!((s.check)(&json!({ "txId": "t" })), Ok(()));
-    let missing = (s.check)(&json!({})).unwrap_err();
+    assert_eq!((s.check)(&json!({ "txId": null, "inner": null })), Ok(()));
+    assert_eq!(
+        (s.check)(&json!({ "txId": "t", "inner": { "n": 1 } })),
+        Ok(())
+    );
+    let missing = (s.check)(&json!({ "inner": null })).unwrap_err();
     assert!(missing.contains("txId"), "{missing}");
     let schema = (s.schema)();
-    assert_eq!(schema["required"], json!(["txId"]), "{schema}");
+    assert_eq!(schema["required"], json!(["txId", "inner"]), "{schema}");
+    // Required and still nullable (#571 item 7): a type gains "null".
+    assert_eq!(
+        schema["properties"]["txId"]["type"],
+        json!(["string", "null"]),
+        "{schema}"
+    );
+    assert_eq!(
+        schema["properties"]["inner"]["type"],
+        json!(["object", "null"]),
+        "{schema}"
+    );
+}
+
+#[test]
+fn or_null_admits_null_as_an_option_does() {
+    let mut reference = schemars::json_schema!({ "$ref": "#/$defs/Inner" });
+    or_null(&mut reference);
+    assert_eq!(
+        reference.to_value(),
+        json!({ "anyOf": [{ "$ref": "#/$defs/Inner" }, { "type": "null" }] })
+    );
+    let mut constant = schemars::json_schema!({ "const": "a" });
+    or_null(&mut constant);
+    assert_eq!(constant.to_value(), json!({ "enum": ["a", null] }));
+    let mut listed = schemars::json_schema!({ "type": ["string", "integer"], "enum": ["a", 1] });
+    or_null(&mut listed);
+    assert_eq!(
+        listed.to_value(),
+        json!({ "type": ["string", "integer", "null"], "enum": ["a", 1, null] })
+    );
+    let mut nullable =
+        schemars::json_schema!({ "anyOf": [{ "type": "string" }, { "type": "null" }] });
+    let before = nullable.clone();
+    or_null(&mut nullable);
+    assert_eq!(nullable, before);
+}
+
+/// The attributes of each field (the `#[…]` lines before it) in `src`.
+fn field_attrs(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for line in src.lines().map(str::trim) {
+        if line.starts_with("#[") {
+            cur.push_str(line);
+        } else if !line.starts_with("//") {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+    }
+    out
+}
+
+/// Every always-sent nullable key is both halves (#571 item 7): the check's `nullable` (a
+/// missing key is refused, `null` taken) with the schema's `required` plus `or_null` (the key is
+/// required and admits `null`), never one without the other, in every source of `fin`.
+#[test]
+fn every_always_sent_nullable_key_is_required_and_nullable_in_both() {
+    let check = "deserialize_with = \"crate::registry_output::nullable\"";
+    let schema = "#[schemars(required, transform = crate::registry_output::or_null)]";
+    let mut files = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let (mut seen, mut bad) = (0, Vec::new());
+    while let Some(p) = files.pop() {
+        if p.is_dir() {
+            files.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if p.extension().is_none_or(|e| e != "rs") || p.ends_with("registry_output.rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&p).unwrap();
+        for attrs in field_attrs(&src) {
+            let (c, s) = (attrs.contains(check), attrs.contains(schema));
+            let required = attrs.contains("schemars(required");
+            seen += usize::from(c);
+            if c != s || (required && !s) {
+                bad.push(format!("{}: {attrs}", p.display()));
+            }
+        }
+    }
+    assert!(seen > 50, "found only {seen} always-sent nullable keys");
+    assert!(
+        bad.is_empty(),
+        "fields with one half only:\n{}",
+        bad.join("\n")
+    );
 }
 
 #[test]

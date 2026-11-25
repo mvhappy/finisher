@@ -256,10 +256,10 @@ pub struct LibraryDir {
     pub display: String,
     pub state: DirState,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub code: Option<String>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub placeholder: Option<String>,
     pub collision: bool,
 }
@@ -276,43 +276,43 @@ pub struct LibraryFile {
     /// The path below the root in NFC, `/`-separated.
     pub display: String,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub ext: Option<String>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub kind: Option<String>,
     pub size: u64,
     /// Nanoseconds since the Unix epoch, as text.
     pub mtime_ns: String,
     pub state: FileState,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub code: Option<String>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub placeholder: Option<String>,
     /// `fp1:…`, once probed.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub fp: Option<String>,
     /// `blake3:…`, once hashed on demand.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub full_hash: Option<String>,
     /// fin-probe's `Probe` as stored (`LibraryFileSchema.probe` is `Schema.Unknown`), with the
     /// row's `kind`, `fingerprint` and `size` put back; `null` until probed.
     pub probe: Value,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub probe_version: Option<u32>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub duration_ms: Option<u64>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub width: Option<u32>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub height: Option<u32>,
     /// Another file's name folds to the same key here (`NAME_COLLISION`).
     pub collision: bool,
@@ -321,7 +321,7 @@ pub struct LibraryFile {
     pub last_seen: u64,
     pub last_change: u64,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub missing_since: Option<u64>,
 }
 
@@ -359,10 +359,10 @@ pub struct FileStage {
     pub version: String,
     pub state: String,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub code: Option<String>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job_id: Option<String>,
     pub attempts: u32,
     pub updated_at: UnixMs,
@@ -378,20 +378,20 @@ pub struct SearchHit {
     pub rel_key: String,
     pub display: String,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub kind: Option<String>,
     pub size: u64,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub duration_ms: Option<u64>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub width: Option<u32>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub height: Option<u32>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub fp: Option<String>,
     pub state: FileState,
     pub collision: bool,

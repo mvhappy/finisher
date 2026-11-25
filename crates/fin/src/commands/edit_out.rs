@@ -51,7 +51,7 @@ pub struct Committed<R> {
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
 }
 
@@ -68,7 +68,7 @@ pub struct Planned<R> {
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
 }
 
@@ -126,7 +126,7 @@ pub struct Line<C, R> {
     pub line: usize,
     pub cmd: C,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
     #[serde(default)]
     pub deprecated: Option<Deprecated>,
@@ -143,7 +143,7 @@ pub struct Edit<C, R> {
     pub index: usize,
     pub cmd: C,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
     #[serde(default)]
     pub deprecated: Option<Deprecated>,

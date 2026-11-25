@@ -37,7 +37,7 @@ pub struct CapsOutput {
     pub provisional: Option<bool>,
     /// `null`: no adapter can be opened, so nothing renders.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub gpu: Option<Value>,
     pub worker: Value,
     /// `--requalify`: the job checking the hardware encoders' export quality again.
@@ -143,7 +143,7 @@ pub struct ProxyOutput {
     pub cached: bool,
     /// The job making it; `null` for a cache hit or the server's own job.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<ProxyResult>,
@@ -260,7 +260,7 @@ pub struct ThumbsOutput {
     pub cached: bool,
     /// The job making it; `null` for a cache hit or the server's own job.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<ThumbsResult>,
@@ -301,7 +301,7 @@ pub struct PcmOutput {
     pub cached: bool,
     /// The job making it; `null` for a cache hit or the server's own job.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<PcmResult>,
@@ -344,7 +344,7 @@ pub struct WaveOutput {
     pub cached: bool,
     /// The job making it; `null` for a cache hit or the server's own job.
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<WaveResult>,

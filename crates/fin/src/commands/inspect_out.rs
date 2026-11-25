@@ -22,7 +22,7 @@ macro_rules! page {
                 pub total: usize,
                 pub offset: usize,
                 #[serde(deserialize_with = "crate::registry_output::nullable")]
-                #[schemars(required)]
+                #[schemars(required, transform = crate::registry_output::or_null)]
                 pub next: Option<String>,
                 pub rev: u64,
                 $($(#[$xdoc])* pub $extra: $xty,)?
@@ -73,10 +73,10 @@ resolved! {
         #[serde(default)]
         pub location: Option<Value>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub bin: Option<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
     }
 
@@ -85,7 +85,7 @@ resolved! {
         pub id: String,
         pub name: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub parent: Option<String>,
         pub path: String,
         pub depth: usize,

@@ -236,7 +236,7 @@ pub struct ViewOutput {
     pub rev: u64,
     /// `--timeline` as given (`null`: every timeline).
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub timeline: Option<String>,
     pub lines: Vec<String>,
     pub elided: Vec<Elided>,
@@ -294,9 +294,9 @@ pub struct ViewResolved {
 #[serde(deny_unknown_fields)]
 pub struct ViewRange {
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub from: Option<Rational>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub to: Option<Rational>,
 }

@@ -105,12 +105,12 @@ resolved! {
         pub key: String,
         pub source: Value,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub fallback: Option<usize>,
         pub styles: Vec<String>,
         pub captions: Vec<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub cache: Option<FileState>,
         #[serde(default)]
         pub sha256: Option<String>,
@@ -127,7 +127,7 @@ resolved! {
         pub catalog_version: String,
         pub auto_fetch: bool,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub damaged: Option<Value>,
         pub files: Vec<FontFile>,
     }
@@ -156,7 +156,7 @@ resolved! {
         pub sha256: String,
         pub source: Value,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub fallback: Option<u32>,
         #[serde(default)]
         pub unchanged: Option<bool>,
@@ -168,7 +168,7 @@ resolved! {
     FontsRepin {
         pub key: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub before: Option<RepinFile>,
         pub after: RepinFile,
         #[serde(default)]

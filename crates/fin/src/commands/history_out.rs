@@ -33,10 +33,10 @@ macro_rules! history_result {
         pub struct $name {
             /// The last record's rev; `null` when nothing was committed (`noOp` says why).
             #[serde(deserialize_with = "crate::registry_output::nullable")]
-            #[schemars(required)]
+            #[schemars(required, transform = crate::registry_output::or_null)]
             pub rev: Option<u64>,
             #[serde(deserialize_with = "crate::registry_output::nullable")]
-            #[schemars(required)]
+            #[schemars(required, transform = crate::registry_output::or_null)]
             pub tx_id: Option<String>,
             /// Where each item a ripple restore or move put back went (`fin_core`'s
             /// `Placement`), at most 20.
@@ -91,7 +91,7 @@ pub struct MergeOutput {
 pub struct MergeSummary {
     pub merge_id: String,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub rev: Option<u64>,
     pub records_total: usize,
     pub merged: Vec<String>,
@@ -161,7 +161,7 @@ pub struct LogPage {
     pub head: u64,
     pub records: Vec<LogLine>,
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub next: Option<String>,
 }
 

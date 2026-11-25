@@ -28,7 +28,7 @@ resolved! {
     PlannedPin {
         pub op: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
         pub source: Value,
     }
@@ -39,7 +39,7 @@ resolved! {
         pub path: String,
         pub value: Value,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub unit: Option<String>,
     }
 
@@ -49,10 +49,10 @@ resolved! {
         pub item: String,
         pub path: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub value: Value,
         pub interp: Value,
@@ -63,10 +63,10 @@ resolved! {
         pub item: String,
         pub path: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
     }
 
@@ -76,7 +76,7 @@ resolved! {
         pub kind: String,
         pub effect: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub index: Option<u32>,
         pub params: BTreeMap<String, Value>,
     }
@@ -110,7 +110,7 @@ resolved! {
     CaptionImport {
         pub track: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub style: String,
         pub words: usize,
@@ -140,7 +140,7 @@ resolved! {
         pub item: String,
         pub text: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub words: Option<usize>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -160,7 +160,7 @@ resolved! {
         pub item: String,
         pub with: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub words: Option<usize>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -171,7 +171,7 @@ resolved! {
         pub item: String,
         pub style: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub overrides: Option<BTreeMap<String, Value>>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,
@@ -183,7 +183,7 @@ resolved! {
         pub style: String,
         pub name: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub from: Option<String>,
         pub set: BTreeMap<String, Value>,
         #[serde(default)]
@@ -191,7 +191,7 @@ resolved! {
         #[serde(default)]
         pub origin: Option<String>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub font: Option<String>,
         #[serde(default)]
         pub pack: Option<StylePack>,
@@ -215,7 +215,7 @@ resolved! {
         #[serde(default)]
         pub safe_area: Option<Value>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
-        #[schemars(required)]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub font: Option<String>,
         #[serde(default)]
         pub fonts: Option<FontsEcho>,

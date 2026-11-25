@@ -33,7 +33,7 @@ pub struct BranchLsOutput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchDefaultOutput {
     #[serde(deserialize_with = "crate::registry_output::nullable")]
-    #[schemars(required)]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub default: Option<String>,
     #[serde(default)]
     pub branch_info: Option<BranchView>,
