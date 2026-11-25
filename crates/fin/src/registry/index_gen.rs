@@ -18,6 +18,8 @@ pub mod history;
 pub mod image;
 #[path = "item.rs"]
 pub mod item;
+#[path = "marker.rs"]
+pub mod marker;
 #[path = "project.rs"]
 pub mod project;
 #[path = "read.rs"]
@@ -51,6 +53,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (transition::ORDER, transition::COMMANDS),
     (track::ORDER, track::COMMANDS),
     (timeline::ORDER, timeline::COMMANDS),
+    (marker::ORDER, marker::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -70,4 +73,5 @@ pub const ROWS: &[&[Row]] = &[
     transition::ROWS,
     track::ROWS,
     timeline::ROWS,
+    marker::ROWS,
 ];
