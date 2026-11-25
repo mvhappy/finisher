@@ -150,7 +150,9 @@ fn an_id_ours_is_given_is_not_bobs_entity() {
 
 /// Bob deleted his caption where ours later overwrites (on `t3`). Applied first where it
 /// stood, ours overwrote it and his delete failed (#608, excused); read back through his
-/// ripple, ours lands below his caption and the sides commute (#635).
+/// ripple, ours lands below his caption and the sides commute (#635). Alice's own delete and
+/// its undo since no longer carry ours' place to the track's old end: his delete is met at it
+/// and the judge refuses (#714).
 #[test]
 fn a_caption_bob_deleted_from_ours_overwrite_is_no_meeting() {
     use G::*;
@@ -191,7 +193,7 @@ fn a_caption_bob_deleted_from_ours_overwrite_is_no_meeting() {
         kind: 0,
     }];
     let got = commutes(&log, (0, 3), &ours).unwrap();
-    assert!(matches!(got, Case::Checked), "{got:?}");
+    assert!(matches!(got, Case::Refused), "{got:?}");
 }
 
 /// Bob copies a style ours changes and appends a timeline beside ours: each escape alone does
@@ -231,7 +233,9 @@ fn a_copy_beside_an_append_is_excused() {
 
 /// Bob's ripple trim of the caption before ours' overwrite moves ours' place with it (#608):
 /// read back through his shift, ours lands where his ripple then carries it, and the sides
-/// are equal, not excused as differing on that track only (#635).
+/// are equal, not excused as differing on that track only (#635). Alice's own delete and its
+/// undo since map ours' place through their shifts only, so his trim is met at it and the
+/// judge refuses (#714).
 #[test]
 fn a_ripple_under_our_place_is_read_back() {
     use G::*;
@@ -274,7 +278,7 @@ fn a_ripple_under_our_place_is_read_back() {
         kind: 0,
     }];
     let got = commutes(&log, (0, 3), &ours);
-    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+    assert!(matches!(got, Ok(Case::Refused)), "{got:?}");
 }
 
 /// Bob's record removes and restores an item as it was (beside a real change): replayed

@@ -451,7 +451,7 @@ pub fn commutes_ops(
     }
     // Her records moved first, below bob's, when they commute with his: then his records
     // below hers are judged too (the judge reads ours' places back through her shifts,
-    // `seen_pos::follow`), with ours applied right above hers (#635).
+    // `seen_pos::back`), with ours applied right above hers (#635).
     let (start, shifts) = match hoisted(log, (seen, base), &mine, &all) {
         Some((start, shifts)) => {
             replayed = all;
