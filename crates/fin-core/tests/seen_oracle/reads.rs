@@ -61,7 +61,7 @@ fn a_place_read_back_through_bobs_ripple() {
 
 /// Bob lifts c2 [10,20); alice ripples 40 s in at 0, then overwrites [52,56): past the end as
 /// bob's record left the track, but read back through her own ripple, [12,16), inside c2 as
-/// she read it: the read back through her own records (`seen_pos::follow`).
+/// she read it: the read back through her own records (`seen_pos::back`).
 #[test]
 fn a_place_read_back_through_our_own_ripple() {
     let mut log = Log::new(with_clips(&[10, 10, 10]));
