@@ -29,7 +29,7 @@ const clock = (): number => now;
 const human: Actor = { kind: "local", id: "console" };
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "libraries-")));
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), "libraries-")));
   serverData = join(base, "data");
   mkdirSync(serverData);
   mkdirSync(join(base, "libs"));
@@ -94,10 +94,12 @@ describe("registry", () => {
     const real = dir("real");
     // A junction on Windows: a directory symlink needs a privilege a non-elevated user lacks.
     symlinkSync(real, join(base, "libs", "link"), process.platform === "win32" ? "junction" : "dir");
-    const lib = await add({ root: join(base, "libs", "link") });
+    // A root in any spelling is canonicalised only when the caller opts out of the checked compare (#542).
+    expect((await failure(registry.add({ root: join(base, "libs", "link") }, human))).details).toMatchObject({ reason: "notCanonical" });
+    const lib = await run(registry.add({ root: join(base, "libs", "link") }, human, { canonicalise: true }));
     expect(lib.root).toBe(real);
     // The same folder through its link overlaps itself.
-    expect((await failure(registry.add({ root: join(base, "libs", "link") }, human))).code).toBe("LIBRARY_OVERLAP");
+    expect((await failure(registry.add({ root: join(base, "libs", "link") }, human, { canonicalise: true }))).code).toBe("LIBRARY_OVERLAP");
   });
 
   test("overlap_is_refused_in_both_directions", async () => {
@@ -119,7 +121,7 @@ describe("registry", () => {
     expect(lib.root.endsWith(join("Media", "A"))).toBe(true);
     if (lib.volume.caseSensitive) return; // `MEDIA` is another folder there: nothing to compare.
     for (const variant of [join(base, "libs", "MEDIA"), join(base, "libs", "media", "a"), join(base, "libs", "MEDIA", "a", "..")]) {
-      expect((await failure(registry.add({ root: variant, name: "V" }, human))).code).toBe("LIBRARY_OVERLAP");
+      expect((await failure(registry.add({ root: variant, name: "V" }, human, { canonicalise: true }))).code).toBe("LIBRARY_OVERLAP");
     }
     expect(registry.list()).toHaveLength(1);
   });

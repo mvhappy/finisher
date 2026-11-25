@@ -60,7 +60,7 @@ const dirs: string[] = [];
 
 /** A temp directory for library roots (never inside a server data folder). */
 export function rootsDir(): string {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), "fin-libk-")));
+  const d = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-libk-")));
   dirs.push(d);
   return d;
 }
@@ -93,7 +93,7 @@ export function overlay(root: string, spec: Record<string, unknown>): void {
 }
 
 export async function libraryRig(opts: RigOptions = {}): Promise<Rig> {
-  const serverData = opts.serverData ?? realpathSync(mkdtempSync(join(tmpdir(), "fin-libk-data-")));
+  const serverData = opts.serverData ?? realpathSync.native(mkdtempSync(join(tmpdir(), "fin-libk-data-")));
   if (opts.serverData === undefined) dirs.push(serverData);
   const jobsRoot = join(serverData, "jobs");
   mkdirSync(jobsRoot, { recursive: true, mode: 0o700 });

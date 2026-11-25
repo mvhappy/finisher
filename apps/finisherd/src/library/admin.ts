@@ -17,7 +17,11 @@ const KEPT = new Set(["vectors"]);
 
 const notFound = (id: string): FinError => new FinError({ code: "LIBRARY_NOT_FOUND", message: "there is no such library", details: { id } });
 
-/** Adds a library and starts its first full scan (`trigger: add`): `{library, job}` (Decision 48). */
+/**
+ * Adds a library and starts its first full scan (`trigger: add`): `{library, job}` (Decision 48).
+ * `input.root` is the folder the chain checked (`libraryRoot`), added only while fin-node still
+ * resolves it to itself (#542).
+ */
 export async function addLibrary(svc: LibraryService, input: NewLibrary, actor: Actor): Promise<{ library: LibraryView; job?: JobView }> {
   const row = await exec(svc.registry.add(input, actor));
   await svc.attach(row, { isNew: true });
