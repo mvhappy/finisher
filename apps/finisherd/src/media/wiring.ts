@@ -35,7 +35,9 @@
 // Arch-schema9 Tasks 11 and 15: at open, a writable project's `legacy` assets are converted
 // (`legacy-relink.ts`), then every asset without a hash (and each whose file's stat moved) is
 // hashed in the background (`hash-fill.ts`); so is each asset a commit adds or changes and
-// leaves without a hash (an add, an `asset.update`, a relink: review N4).
+// leaves without a hash (an add, an `asset.update`, a relink: review N4). The store's `rebuilt`
+// event runs the open's work again: a seed rebuild's `CATCHING_UP` branches were skipped (#762);
+// one run per project at a time, so an open-time rebuild's event joins the open's run.
 // #363: after each engine load of a project, the orphan matte sweep (`matte-sweep.ts`; a project
 // opened before `start` is swept once it runs).
 import type { DatabaseSync } from "node:sqlite";
@@ -52,6 +54,8 @@ import type { ProxyKindDeps } from "../jobs/kinds/media.proxy.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { MEDIA_PREVIEW_FRAMES } from "../jobs/kinds/media.previewFrames.ts";
 import { evalFrameVia, makePreviewFramesService, type PreviewFramesService } from "./preview-frames.ts";
+import { makePreviewRetry, type PreviewRetry } from "./preview-retry.ts";
+import { type LookTemplateJobs, makeLookTemplateJobs } from "./template-size-wait.ts";
 import type { LibraryService } from "../library/service.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import type { MediaCacheService } from "./cache.ts";
@@ -73,6 +77,7 @@ import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeLookCheckQueue } from "./look-check-queue.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
+import { type MediaProbeWorker, mediaProbeWorker } from "./probe-worker.ts";
 import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
 import { type CommitCheck, type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
@@ -101,15 +106,19 @@ export interface MediaWiring {
   /** A listener's `/media/` route, under its policy. */
   readonly http: (policy: ListenerPolicy) => MediaRequestHandler;
   readonly onOpened: (projectId: string) => void;
+  /** The registry's `onRebuilt`: the open's file work again, for the branches a seed rebuild held (#762). */
+  readonly onRebuilt: (projectId: string) => void;
   readonly onCommitted: (projectId: string, committed: CommittedTx) => void;
   /** For `registerMediaKinds`' `proxy`. */
-  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string> };
+  readonly kindDeps: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking: (codec: string) => ReadonlyArray<string>; readonly previewRetry?: PreviewRetry };
   /** For `registerMediaKinds`' `shaderCache` (bound to the engine by `start`); given `serverData`. */
   readonly shaderCache: ShaderCache | undefined;
   /** For `registerMediaKinds`' `svgChecks` and `asset.probe` (bound to the engine by `start`). */
   readonly svgChecks: SvgChecks;
   /** For `registerMediaKinds`' `templateChecks` and `asset.probe` (bound to the engine by `start`). */
   readonly templateChecks: TemplateChecks;
+  /** For `registerMediaKinds`' `templateJobs` (each job's listing dropped at its end). */
+  readonly templateJobs: LookTemplateJobs;
   /** The registry's `commitGate` (6D Decision 27). */
   readonly commitGate: CommitGate;
   /** For `registerMediaKinds`' `renderHooks` (bound to the hook engine by `startAgentReviews`). */
@@ -122,6 +131,8 @@ export interface MediaWiring {
   readonly onPendingFolders: (changed: () => void) => () => void;
   /** For the `media.hash` kind: its hook commits through the hash fill (bound by `start`). */
   readonly hashKindDeps: MediaHashKindDeps;
+  /** `media.probe` of a file over the in-process sample limit (MEDIAIO-2 part 2; its engine bound by `start`). */
+  readonly mediaProbes: MediaProbeWorker;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
@@ -179,8 +190,12 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
   // One looks' queue for both kinds: a look's checks run one at a time per server (#568).
   const looks = makeLookCheckQueue();
+  let jobEngine: JobEngine | undefined;
+  const mediaProbes = mediaProbeWorker({ engine: () => jobEngine });
   const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
   const templateChecks = makeTemplateChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
+  const previewRetry = serverData === undefined ? undefined : makePreviewRetry(serverData, templateChecks, log);
+  const templateJobs = makeLookTemplateJobs();
   const exportsSwept =
     serverData === undefined
       ? undefined
@@ -214,6 +229,29 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     const branches = await Effect.runPromise(Effect.orElseSucceed(projects.branches(id, false), () => ({ branches: [] })));
     for (const b of branches.branches) if (b.state !== "archived") await hashFill.used(id, b.id);
   };
+  /**
+   * One file work run per project at a time (#762): a call while one runs joins it. An open that
+   * rebuilt the database queues its own `rebuilt` (fin-store `open.rs`), so the open's run and
+   * that event's would read every file twice. A live seed rebuild's swap comes long after the
+   * open's run (it waits for a quiet engine and every record exported) and starts a run of its own.
+   */
+  const running = new Map<string, Promise<void>>();
+  // A call while a run is in flight (a `rebuilt` during the open's run) is not swallowed: one
+  // more run follows it, which finds what the first hashed already known (#762).
+  const again = new Set<string>();
+  const fileWorkOnce = (id: string): Promise<void> => {
+    const now = running.get(id);
+    if (now !== undefined) {
+      again.add(id);
+      return now;
+    }
+    const run = fileWork(id).finally(() => {
+      running.delete(id);
+      if (again.delete(id)) void fileWorkOnce(id);
+    });
+    running.set(id, run);
+    return run;
+  };
   const pcmUses = coalesced((id, branch, items) => pcm?.used(id, items, branch) ?? Promise.resolve());
   const proxyUses = coalesced((id, branch, assets) => proxies?.used(id, assets, branch) ?? Promise.resolve());
   return {
@@ -228,10 +266,11 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
-      void fileWork(id);
+      void fileWorkOnce(id);
       if (matteSweep === undefined) unswept.add(id);
       else void matteSweep.atOpen(id);
     },
+    onRebuilt: (id) => void fileWorkOnce(id),
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {
@@ -249,15 +288,17 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else proxyUses.add(id, committed.tx.branch, added);
     },
-    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current(), checking: (codec) => caps?.checking(codec) ?? [] },
+    kindDeps: { cache: () => mediaCache.cache, report: () => caps?.current(), checking: (codec) => caps?.checking(codec) ?? [], ...(previewRetry === undefined ? {} : { previewRetry }) },
     shaderCache,
     svgChecks,
     templateChecks,
+    templateJobs,
     commitGate: commitGateOf(vetted, templateGate({ checks: templateChecks })),
     renderHooks: new RenderHooks(),
     exportsSwept,
     rootDirs,
     onPendingFolders: (changed) => vetted?.ledger.onPendingChange(changed) ?? (() => undefined),
+    mediaProbes,
     hashKindDeps: { settle: (host, hash, job) => (hashFill === undefined ? Effect.succeed({}) : hashFill.settle(host, hash, job)) },
     start(engine, library, projects) {
       libraryDirs = () => library.registry.list();
@@ -265,6 +306,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       library.registry.onRootsChanged(() => projects.rootsChanged?.());
       // A project opened before the library service ran knows its folder alone so far.
       projects.rootsChanged?.();
+      jobEngine = engine;
       svgChecks.bind(engine);
       templateChecks.bind(engine);
       if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));
@@ -290,6 +332,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         hashFill?.jobDone(job);
         if (job.kind === MEDIA_FRAMES) frames?.jobEnded(job);
         if (job.kind === MEDIA_LOOK || job.kind === MEDIA_THUMBS || job.kind === MEDIA_LISTEN || job.kind === MEDIA_PREVIEW_FRAMES) void mediaCache.cache?.release(`job:${job.id}`).catch(() => undefined);
+        if (job.kind === MEDIA_LOOK || job.kind === MEDIA_PREVIEW_FRAMES) templateJobs.ended(job.id);
         const missing = adapterMissingOf(job);
         if (missing !== undefined) capabilities.adapterMissing(missing);
       });
@@ -318,7 +361,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         void assetUrls.sweep();
       }
       // 6F Task 19: server-rendered preview frames (Decision 22).
-      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache });
+      const previewFrames = makePreviewFramesService({ registry: projects, evalFrame: evalFrameVia(projects.onBranch), engine, capabilities, cache: () => mediaCache.cache, ...(previewRetry === undefined ? {} : { retry: previewRetry }) });
       // Arch-schema9 Tasks 11 and 15: the hash fill and the conversion of `legacy` assets.
       hashFill = new HashFill({
         registry: projects,
@@ -339,7 +382,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         },
         log,
       });
-      for (const id of opened) void fileWork(id);
+      for (const id of opened) void fileWorkOnce(id);
       opened.clear();
       matteSweep = makeMatteSweep({ projects, log });
       for (const id of unswept) void matteSweep.atOpen(id);

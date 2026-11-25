@@ -127,7 +127,11 @@ export interface ProjectRegistryShape {
   /**
    * `f` on the engine open now, under its commit lock (no commit or history write in flight),
    * its JSON answer parsed: the orphan matte sweep at open (#363). Never reopens the project:
-   * one closed or evicted meanwhile is `ENGINE_CLOSED`.
+   * one closed or evicted meanwhile is `ENGINE_CLOSED`. A long call the client never asked
+   * for: every call through the registry on the project waits for it rather than answer its
+   * `ENGINE_BUSY` (the open's own library hold reads the engine directly and does not). `f`
+   * must use only the engine it is handed: a call back into the registry for the same project
+   * would wait on this long call forever.
    */
   readonly locked: <A>(projectId: string, f: (engine: Engine) => Promise<string>) => Effect.Effect<A, FinError>;
   /** @internal Tests only (no production caller: it skips call accounting, the reopen retry and eviction): the engine registered for `projectId`. */
@@ -146,6 +150,8 @@ export interface RegistryOptions {
    */
   readonly idleCloseMs?: number;
   readonly onOpened?: (projectId: string) => void; // 5E Decision 22: a project was loaded (re-derived reviews)
+  /** The engine swapped in a rebuilt database (its `rebuilt` event): a seed rebuild's `CATCHING_UP` branches take writes again (#762). */
+  readonly onRebuilt?: (projectId: string) => void;
   /** A record was written through `commit` or `history` (6B-1 Task 14: assets used for the first time get a 1080 proxy; NODE-4: merges and picks too). */
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
   /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */

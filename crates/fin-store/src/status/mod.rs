@@ -323,6 +323,9 @@ impl Follow {
 impl Store {
     /// Why the project is read-only, if it is (precedence in [`ReadOnlyReason`]).
     pub fn read_only(&self) -> Option<ReadOnlyReason> {
+        if self.phase.disconnected.is_some() {
+            return Some(ReadOnlyReason::Disconnected);
+        }
         if let Some(r) = self.import.read_only() {
             // `ChainFork` and `ConflictCopy` outrank the project file's reasons, and a newer
             // segment or record (`NewerFormat`) an old project file.

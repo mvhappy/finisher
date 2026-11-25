@@ -172,6 +172,24 @@ describe("the orphan matte sweep at project open (#363)", () => {
     expect(calls).toEqual([projectId]);
   });
 
+  test("a call while the sweep at open has the engine waits for it: never its ENGINE_BUSY", async () => {
+    let swept: Promise<unknown> | undefined;
+    const r: ProjectRegistryShape = await registry({
+      onOpened: (id) => {
+        // The sweep holds the store 400 ms: create's own head read, and the reads below, land in it.
+        r.engineOf(id)!.delayNextLongCallForTest(400);
+        swept = sweeper(r).atOpen(id);
+      },
+    });
+    const started = Date.now();
+    const { projectId } = await project(r);
+    const [status, snap] = await Promise.all([run(r.status(projectId)), run(r.snapshot(projectId, "main"))]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(350);
+    expect(status).toBeDefined();
+    expect((snap as { rev: number }).rev).toBe(0);
+    expect(await swept).toMatchObject({ outcome: "none" });
+  });
+
   test("a failed sweep is logged and resolves: the open that started it never fails", async () => {
     const failing: Pick<ProjectRegistryShape, "locked"> = { locked: () => Effect.fail(finError("IO_ERROR", "the folder went away", { path: "assets" })) };
     const s = makeMatteSweep({ projects: failing, log, minAgeS: AGE_S });

@@ -31,14 +31,20 @@ import { mediaEncoderQualityKind } from "./media.encoderQuality.ts";
 import { type ShaderCache, mediaShaderCacheKind } from "../../media/shader-cache.ts";
 import { type SvgChecks, writeLookSvgChecks } from "../../media/svg-check.ts";
 import { type TemplateChecks, writeLookTemplateChecks } from "../../media/template-check.ts";
+import { noteTemplateSizeSkips } from "../../media/template-size-check.ts";
+import { type LookTemplateJobs, type LookTemplateListing, templateSizeOnCall } from "../../media/template-size-wait.ts";
+import type { PreviewRetry } from "../../media/preview-retry.ts";
 import { mediaCapabilitiesKind } from "./media.capabilities.ts";
 import { mediaJournal } from "./media.journal.ts";
 import { mediaListenKind } from "./media.listen.ts";
 import { type MatteKindDeps, mediaMatteEncodeKind, mediaTestMatteProducerKind } from "./media.matteEncode.ts";
 import { type SvgCheckKindDeps, mediaSvgCheckKind } from "./media.svgCheck.ts";
+import { mediaProbeKind } from "./media.probe.ts";
+import type { MediaProbeWorker } from "../../media/probe-worker.ts";
 import { type TemplateCheckKindDeps, mediaTemplateCheckKind } from "./media.templateCheck.ts";
+import { mediaTemplateSizeCheckKind } from "./media.templateSizeCheck.ts";
 import { mediaPcmKind } from "./media.pcm.ts";
-import { mediaPreviewFramesKind } from "./media.previewFrames.ts";
+import { MEDIA_PREVIEW_FRAMES, mediaPreviewFramesKind, PREVIEW_TIMEOUT_S } from "./media.previewFrames.ts";
 import { mediaProbeDeepKind } from "./media.probeDeep.ts";
 import { mediaRenderKind } from "./media.render.ts";
 import type { RenderHooks } from "../../media/render-hooks.ts";
@@ -84,15 +90,19 @@ export interface MediaKindDeps {
   /** How the family's jobs get their inputs (#327); absent: the local materialiser. */
   readonly materialiser?: JobInputMaterialiser;
   /** `media.proxy`'s cache and capability report (6B-1 Task 14); absent: the kind is not registered. */
-  readonly proxy?: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking?: (codec: string) => ReadonlyArray<string> };
+  readonly proxy?: Pick<ProxyKindDeps, "cache" | "report"> & { readonly checking?: (codec: string) => ReadonlyArray<string>; readonly previewRetry?: PreviewRetry };
   /** The GPU shader cache media workers read (spec 6 §26.7 answer 8); absent: none, and no `media.shaderCache`. */
   readonly shaderCache?: ShaderCache;
   /** `media.svgCheck`'s verdicts (6D Decision 13); absent: no `media.svgCheck`, and a look draws no SVG. */
   readonly svgChecks?: Pick<SvgChecks, "staged" | "font" | "lookPass" | "ensure">;
   /** Tests shorten `media.svgCheck`'s limits. */
   readonly svgCheckLimits?: Pick<SvgCheckKindDeps, "timeoutS" | "memory">;
+  /** `media.probe` for a file over the in-process sample limit (the matte's probe; MEDIAIO-2 part 2). */
+  readonly mediaProbes?: MediaProbeWorker;
   /** `media.templateCheck`'s verdicts (6D Decisions 17, 27 and 29); absent: no `media.templateCheck`, and a look loads no template. */
   readonly templateChecks?: Pick<TemplateChecks, "staged" | "passing" | "ensure">;
+  /** What each look's and preview's `prepare` listed, which their size questions trust (#238; `template-size-wait.ts`). */
+  readonly templateJobs?: LookTemplateJobs;
   /** Tests shorten `media.templateCheck`'s limits. */
   readonly templateCheckLimits?: Pick<TemplateCheckKindDeps, "timeoutS" | "memory">;
   /** `media.render`'s `PostRender` binder (6E Task 13); absent: no hooks fire. */
@@ -204,8 +214,13 @@ export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked:
 }
 
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
-export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy">): void {
+export function registerMediaFamily(
+  registry: KindRegistry,
+  deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy" | "templateChecks" | "templateJobs">,
+): void {
   const shaders = deps?.shaderCache;
+  const checks = deps?.templateChecks;
+  const jobs = deps?.templateJobs;
   // The local materialiser unless the server binds another (a cell's, #327). The kinds hand it
   // what they hold (the roots their prepare resolved under, the caches); these are fallbacks.
   const rootsOf = deps?.projects.rootsOf;
@@ -228,8 +243,22 @@ export function registerMediaFamily(registry: KindRegistry, deps?: Pick<MediaKin
     env: ["FIN_GPU", "FIN_GPU_ADAPTER", "VK_ICD_FILENAMES", "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES"],
     // The kinds the worker may send as `diag` (Task 14); the journal sink records them.
     diagKinds: ["media.capabilities", "render.stats"],
+    // A look's wait for a template's size class (#238, `template-size-wait.ts`).
+    ...(checks === undefined || jobs === undefined
+      ? {}
+      : {
+          onCall: templateSizeOnCall({
+            checks,
+            jobs,
+            kinds: { [MEDIA_LOOK]: { timeoutS: LOOK_TIMEOUT_S, stallS: LOOK_STALL_S }, [MEDIA_PREVIEW_FRAMES]: { timeoutS: PREVIEW_TIMEOUT_S, stallS: PREVIEW_TIMEOUT_S } },
+          }),
+        }),
   });
 }
+
+/** A look's time and stall limits (s). */
+export const LOOK_TIMEOUT_S = 60;
+export const LOOK_STALL_S = 30;
 
 /** `media.look` v1: frames of a timeline at some times, as PNGs in the project's workspace. */
 export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, LookResult> {
@@ -243,8 +272,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
     warm: true,
     defaultPriority: "interactive",
     qos: "normal",
-    timeoutS: 60,
-    stallS: 30,
+    timeoutS: LOOK_TIMEOUT_S,
+    stallS: LOOK_STALL_S,
     maxAttempts: 2,
     files: [
       { name: "in/snapshot.json", mode: "read" },
@@ -298,7 +327,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
         // one is kept (#275).
         yield* Effect.tryPromise({ try: () => writeLookSvgChecks(join(dirs.job, "in"), deps.svgChecks), catch: toFinError });
         // The templates it may load: those with a passing `media.templateCheck` of their bytes.
-        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks), catch: toFinError });
+        const listed = (l: LookTemplateListing) => deps.templateJobs?.listed(ctx.job.id, l);
+        yield* Effect.tryPromise({ try: () => writeLookTemplateChecks(join(dirs.job, "in"), deps.templateChecks, listed), catch: toFinError });
         // What the capability report left out, which the worker must not open (6B-1 Task 8
         // review round 2): for originals and proxies alike.
         return { extra: { planSamples: done.planSamples, rev: done.rev, ...avoidExtra(deps.proxy?.report()) } };
@@ -313,6 +343,8 @@ export function mediaLookKind(deps: MediaKindDeps): KindSpec<LookJobParams, Look
           if (dir === undefined) throw finError("PROJECT_NOT_FOUND", `project ${p.projectId ?? ""} is not open`, { projectId: p.projectId ?? null }, "open the project and look again");
           const dest = await lookDestination(dir, p.outDir, [deps.serverData]);
           const jobDir = jobDirs(root, ctx.job.id).job;
+          // #238: a template skipped for its size class has that class checked, unwaited.
+          await noteTemplateSizeSkips(join(jobDir, "in"), ctx.result.skipped, deps.templateChecks).catch(() => undefined);
           const samples = planSamplesOf(ctx.extra);
           const name = new RegExp(`^${p.outName}-(\\d+)\\.png$`);
           const frames: LookFrame[] = [];
@@ -364,7 +396,7 @@ function planSamplesOf(extra: unknown): ReadonlyArray<string> {
 }
 
 /**
- * Registers the family and its kinds (`media.look`, `media.capabilities`; `media.shaderCache`
+ * Registers the family and its kinds (`media.look`, `media.capabilities`, `media.probe`; `media.shaderCache`
  * given `shaderCache`, spec 6 §26.7 answer 8; `media.svgCheck` given `svgChecks`, 6D Decision 13; `media.probeDeep` given
  * `projects.onBranch`; `media.proxy` and `media.thumbs` given that and `proxy`, 6B-1 Tasks 14 and 15
  * (`media.frames` likewise, 6B-2 Task 16);
@@ -376,16 +408,22 @@ export function registerMediaKinds(registry: KindRegistry, deps: MediaKindDeps):
   registry.registerKind(mediaLookKind(deps));
   registry.registerKind(mediaCapabilitiesKind());
   registry.registerKind(mediaEncoderQualityKind());
+  // MEDIAIO-2 part 2: `asset.probe`'s cold probe of a file over the in-process sample limit.
+  registry.registerKind(mediaProbeKind());
   if (deps.shaderCache !== undefined) registry.registerKind(mediaShaderCacheKind(deps.shaderCache, deps.jobsRoot ?? join(deps.serverData, "jobs")));
   if (deps.svgChecks !== undefined) registry.registerKind(mediaSvgCheckKind({ staged: deps.svgChecks.staged, font: deps.svgChecks.font, ...deps.svgCheckLimits }));
   if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
+  if (deps.templateChecks !== undefined) registry.registerKind(mediaTemplateSizeCheckKind({ staged: deps.templateChecks.staged, ...deps.templateCheckLimits }));
   const { onBranch } = deps.projects;
   const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
   if (onBranch !== undefined) registry.registerKind(mediaProbeDeepKind({ ...deps, ...report, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaProxyKind({ ...deps, ...deps.proxy, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaThumbsKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaFramesKind({ ...deps, ...report, cache: deps.proxy.cache, projects: { onBranch } }));
-  if (deps.proxy !== undefined) registry.registerKind(mediaPreviewFramesKind({ ...deps, ...report, cache: deps.proxy.cache })); // 6F Task 19
+  if (deps.proxy !== undefined) {
+    const retry = deps.proxy.previewRetry === undefined ? {} : { previewRetry: deps.proxy.previewRetry };
+    registry.registerKind(mediaPreviewFramesKind({ ...deps, ...report, ...retry, cache: deps.proxy.cache })); // 6F Task 19
+  }
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaPcmKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaWaveformKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));
   if (onBranch !== undefined && deps.proxy !== undefined) registry.registerKind(mediaListenKind({ ...deps, cache: deps.proxy.cache, projects: { onBranch } }));

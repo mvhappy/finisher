@@ -116,6 +116,7 @@ fn schemas() -> Vec<Schema> {
         s::<TestMatteProducerParams>(),
         s::<TestMatteProducerResult>(),
         s::<ProbeDeepParams>(),
+        s::<MediaProbeParams>(),
         s::<ProbeDeepResult>(),
         s::<ProxyParams>(),
         s::<ProxyResult>(),
@@ -406,6 +407,7 @@ const MODULES: &[(&str, &str)] = &[
     ("look", include_str!("../src/jobs/look.rs")),
     ("manifest", include_str!("../src/jobs/manifest.rs")),
     ("matte", include_str!("../src/jobs/matte.rs")),
+    ("media_probe", include_str!("../src/jobs/media_probe.rs")),
     ("pcm", include_str!("../src/jobs/pcm.rs")),
     (
         "preview_frames",

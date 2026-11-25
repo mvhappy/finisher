@@ -127,6 +127,7 @@ fn time(base: &Project, window: usize) {
         before: &records,
         after: &[],
         mode: Some(ApplyMode::Client),
+        own_copies: &[],
     };
     let inv: Vec<&[Op]> = inverses.iter().map(Vec::as_slice).collect();
     let start = Instant::now();
