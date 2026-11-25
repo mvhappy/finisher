@@ -142,6 +142,9 @@ export async function run() {
     const clash = agentOk(agent, ["branch", "new", "clash"]).branch;
     const firstClip = clipsOf(await mainSnap()).t1[0].split(":")[0];
     agentOk(agent, ["--branch", "clash", "clip", "trim", firstClip, "--end", "+1s"]);
+    // The clip came from a WebSocket snapshot: fin reads the branch first, or its seen cursor (arch
+    // D41) is behind the merged records and the trim is refused CHANGED_SINCE_SEEN.
+    local(["status"]);
     local(["clip", "trim", firstClip, "--end", "-1s"]);
     const conflict = raw(["merge", clash.id]);
     refused(conflict, 4, "CONFLICT", "the plain merge conflicts");

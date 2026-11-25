@@ -17,6 +17,7 @@ import { diffDrafts, WATCH_POLL_MS, type WatchDeps, type WatchTimers, workspaceW
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { LOCAL } from "../src/principal.ts";
 import { trustRoot } from "../src/project-root.ts";
+import { DIR_LINK } from "./support/link-or-skip.ts";
 
 const P = "01PROJECT00000000000000000P";
 
@@ -428,7 +429,7 @@ describe("the triggers", () => {
   test("link_hints_ignored: a write behind a link inside workspace/ arms nothing", async () => {
     const outside = mkdtempSync(join(work, "out-"));
     write("workspace/S1/a.png", "a");
-    symlinkSync(outside, join(dir, "workspace/S1/link"));
+    symlinkSync(outside, join(dir, "workspace/S1/link"), DIR_LINK);
     deps = { ...deps, watchTiming: { quietMs: 2000, timers } };
     start();
     await waitFor(() => seen.length === 1);
@@ -627,13 +628,13 @@ describe("the re-review", () => {
     start();
     await waitFor(() => seen.length === 1);
     // A new link the bin never listed: its activity is dropped.
-    symlinkSync(outside, join(dir, "workspace/S1/other"));
+    symlinkSync(outside, join(dir, "workspace/S1/other"), DIR_LINK);
     w.hint?.("S1/other/x");
     w.hint?.("S1/other");
     expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     // `rm f.png; ln -s dir f.png`: arrives only as `rename f.png/x`.
     unlinkSync(join(dir, "workspace/S1/f.png"));
-    symlinkSync(outside, join(dir, "workspace/S1/f.png"));
+    symlinkSync(outside, join(dir, "workspace/S1/f.png"), DIR_LINK);
     w.hint?.("S1/f.png/x");
     expect(timers.ms()).toContain(2000);
     timers.fireMs(2000);

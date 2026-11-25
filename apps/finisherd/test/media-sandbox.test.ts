@@ -144,6 +144,9 @@ function ok(v: JobView, what: string): boolean {
 }
 
 /** A spawn's `read` grants. */
+// A media job's own documents (#327): its manifest and the inputs list and binding beside it.
+const jobDocs = (dir: string, manifest = true): string[] =>
+  [...(manifest ? [join(dir, "in", "manifest.json")] : []), join(dir, "in", "inputs.json"), join(dir, "in", "inputs.local.json")];
 const readsOf = (r: JobSpawnRequest | undefined) => (r?.grants ?? []).filter((g) => g.mode === "read").map((g) => g.path);
 
 /** A library holding the clip and another file, as the `proxy540` stage hands one to `media.proxy`. */
@@ -191,16 +194,16 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     const proxied = await Effect.runPromise(Effect.result(s.proxies.request(OWNER, { projectId: s.pid, asset: s.asset })));
     if (proxied._tag === "Failure") throw proxied.failure;
     const proxyJob = s.reqs.find((r) => (r.grants ?? []).some((g) => g.path === join(r.cwd, "in", "manifest.json")) && readsOf(r).includes(s.clip));
-    expect(readsOf(proxyJob).sort()).toEqual([join(proxyJob!.cwd, "in", "manifest.json"), s.clip].sort());
+    expect(readsOf(proxyJob).sort()).toEqual([...jobDocs(proxyJob!.cwd), s.clip].sort());
     // Thumbnails and the deep probe: the same.
     const planned = mediaThumbsPlan({ fingerprint: fakeFp2("a1"), mode: { thumbs: { times: ["0", "1/10"], maxSide: 64 } }, sourceCodec: "av1", decoders: ["dav1d"] });
     const thumbs: ThumbsParams = { fingerprint: fakeFp2("a1"), asset: s.asset, mode: planned.mode, decoderClass: planned.decoderClass, key: planned.key, projectId: s.pid, branch: "main" };
     const th = await s.t.runJob("media.thumbs", thumbs, project);
     if (!ok(th, "media.thumbs")) return;
-    expect(readsOf(s.spawnOf(th))).toEqual([join(job(th), "in", "manifest.json"), s.clip]);
+    expect(readsOf(s.spawnOf(th)).sort()).toEqual([...jobDocs(job(th)), s.clip].sort());
     const deep = await s.t.runJob("media.probeDeep", { asset: s.asset, fingerprint: fakeFp2("a1"), projectId: s.pid, branch: "main" }, project);
     expect(deep.state, JSON.stringify(deep.error)).toBe("succeeded");
-    expect(readsOf(s.spawnOf(deep))).toEqual([join(job(deep), "in", "manifest.json"), s.clip]);
+    expect(readsOf(s.spawnOf(deep)).sort()).toEqual([...jobDocs(job(deep)), s.clip].sort());
     // Every spawn under the profile.
     for (const r of s.reqs) expect(r.profile).toBe("worker");
   }, 300_000);
@@ -222,7 +225,7 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     expect(asked.success).toMatchObject({ state: "ready", result: { frames: 12 } });
     const spawn = s.reqs.find((r) => basename(r.cwd) === asked.success.job);
     expect(spawn?.profile).toBe("worker");
-    expect(readsOf(spawn)).toEqual([join(spawn!.cwd, "in", "manifest.json"), s.clip]);
+    expect(readsOf(spawn).sort()).toEqual([...jobDocs(spawn!.cwd), s.clip].sort());
   }, 300_000);
 
   test("a_library_file_s_proxy_reads_that_file_not_its_library", async () => {
@@ -231,7 +234,8 @@ describe.runIf(LINUX)("media workers under the worker profile", () => {
     const { params, root, file } = libraryFile(s);
     const v = await s.t.runJob(MEDIA_PROXY, params, { library: "l1" });
     if (!ok(v, "media.proxy of a library file")) return;
-    expect(readsOf(s.spawnOf(v))).toEqual([file]);
+    // The library file and its job's inputs list and binding (no manifest: a library proxy has none).
+    expect(readsOf(s.spawnOf(v)).sort()).toEqual([...jobDocs(s.spawnOf(v)!.cwd, false), file].sort());
     expect(readsOf(s.spawnOf(v))).not.toContain(root);
   }, 300_000);
 

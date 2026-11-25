@@ -33,6 +33,7 @@ import { evalTagRefusal } from "./eval-tag.ts";
 import { agentNote } from "./notes.ts";
 import { BUNDLED_TOPICS, guide } from "./guide.ts";
 import type { BranchReach } from "./reach.ts";
+import { type ReadAt, readAtFor } from "./read-at.ts";
 import { rollbackGuard } from "./rollback.ts";
 import { projectsFilter, sessionInReach } from "./session-access.ts";
 import type { AgentStore } from "./store.ts";
@@ -65,6 +66,8 @@ export interface AgentRpcDeps {
   readonly projects: ContextProjects;
   /** The agent clock (`agent.context`'s lapsed cards). */
   readonly now: () => number;
+  /** The read check of a caller for a `ClientContext`'s branch head (#319, `read-at.ts`); none: no head is read. */
+  readonly readAt?: (p: Principal) => ReadAt;
 }
 
 /** The session the calling credential is (its id); `SESSION_NOT_FOUND` for any other. */
@@ -104,6 +107,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
   const { guard, store, agents } = deps;
   const { runtime, admin } = agents;
   const by = deps.principalOf;
+  const readAt = (p: Principal) => deps.readAt?.(p);
   /** `f` on the session `sessionId` when it is in the caller's reach. */
   const onSession = <A>(tag: string, options: object, sessionId: string, f: (s: Session, p: Principal) => Effect.Effect<A, FinError>) =>
     guard(tag, Effect.suspend(() => {
@@ -127,24 +131,24 @@ export function agentHandlers(deps: AgentRpcDeps) {
         if (parent === undefined) {
           // A co-writer is a running session's child (arch D42): a person has no branch to share.
           if (req.coWriter === true) return Effect.fail(finError("INVALID_REQUEST", "only a running session adds a co-writer of its own branch", { field: "coWriter", reason: "noParent" }, "start it without coWriter"));
-          return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options)));
+          return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options), undefined, undefined, readAt(p)));
         }
         if (req.base !== undefined) return Effect.fail(finError("INVALID_REQUEST", "a child starts from its parent's branch", { field: "base", reason: "subagent" }, "spawn it without base"));
         if (req.prompt === undefined || req.prompt.trim() === "") return Effect.fail(finError("INVALID_REQUEST", "a child starts with a brief", { field: "prompt", reason: "subagent" }, "spawn it with a brief (`fin agent spawn --brief`)"));
         // Reach keeps a session to its project; a child is of its parent's in any case.
         if (req.projectId !== parent.projectId) return Effect.fail(finError("PROJECT_NOT_FOUND", "no such project", { projectId: req.projectId }, "spawn children in your own project"));
-        return withHookWarnings(req.projectId, runtime.spawnChild(parent, req, p, metaOf(options)));
+        return withHookWarnings(req.projectId, runtime.spawnChild(parent, req, p, metaOf(options), readAt(p)));
       })),
     "agent.session.wait": ({ ids, any, timeoutMs }: { ids: ReadonlyArray<string>; any?: boolean; timeoutMs: number }, options: Options) =>
       guard("agent.session.wait", Effect.map(runtime.waitChildren(by(options), ids, any === true, timeoutMs), (children) => ({ children }))),
     "agent.session.prompt": ({ sessionId, text, attachments, context }: { sessionId: string; text: string; attachments?: ReadonlyArray<unknown>; context?: ClientContext }, options: Options) =>
-      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments, context), (run) => ({ run }))),
+      onSession("agent.session.prompt", options, sessionId, (s, p) => Effect.map(runtime.prompt(s.id, text, p, attachments, context, readAt(p)), (run) => ({ run }))),
     "agent.session.steer": ({ sessionId, text, context }: { sessionId: string; text: string; context?: ClientContext }, options: Options) =>
-      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p, context)),
+      onSession("agent.session.steer", options, sessionId, (s, p) => runtime.steer(s.id, text, p, context, readAt(p))),
     "agent.session.interrupt": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.interrupt", options, sessionId, (s, p) => Effect.map(runtime.interrupt(s.id, p), (session) => ({ session }))),
     "agent.session.resume": ({ sessionId, prompt, resendReturned, context }: { sessionId: string; prompt?: string; resendReturned?: boolean; context?: ClientContext }, options: Options) =>
-      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true, context)),
+      onSession("agent.session.resume", options, sessionId, (s, p) => runtime.resume(s.id, p, prompt, resendReturned === true, context, readAt(p))),
     "agent.session.end": ({ sessionId }: { sessionId: string }, options: Options) =>
       onSession("agent.session.end", options, sessionId, (s, p) => Effect.map(runtime.end(s.id, p), (session) => ({ session }))),
     // 7B Decision 23: the guard is the session's reach (its subtree less its live children's) with the caller's credential.
@@ -279,5 +283,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { registry } = ctx;
-  return agentHandlers({ guard: ctx.guard, store: ctx.agents.store, reach: ctx.reach, agents: ctx.agentRuntime, principalOf: ctx.principalOf, protect: { gate: ctx.reviews.gate, protectedBranches: ctx.reviews.chain.protectedBranches }, projects: { branches: ctx.projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: ctx.agents.clock.now });
+  // #319: a `ClientContext`'s head only for a branch the caller (the chain's `snapshot.get` checks) and the session may read.
+  const readAt = (p: Principal) => readAtFor({ projects: ctx.projects, hooks: ctx.hooks, inReach: (s, id) => ctx.reach.reads(s, id) }, p);
+  return agentHandlers({ readAt, guard: ctx.guard, store: ctx.agents.store, reach: ctx.reach, agents: ctx.agentRuntime, principalOf: ctx.principalOf, protect: { gate: ctx.reviews.gate, protectedBranches: ctx.reviews.chain.protectedBranches }, projects: { branches: ctx.projects.branches, snapshot: registry.snapshot, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), rootOf: (id) => Effect.runPromise(registry.rootOf(id)) }, now: ctx.agents.clock.now });
 };

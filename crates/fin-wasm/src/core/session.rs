@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
 use fin_core::upgrade::read_snapshot;
-use fin_core::{CommittedTx, CoreError, Project, Rational, SCHEMA_VERSION, TextMeasurer};
+use fin_core::{Applied, CommittedTx, CoreError, Project, Rational, SCHEMA_VERSION, TextMeasurer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -165,7 +165,7 @@ impl Session {
         self.next_rev(c.rev)?;
         let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
             .map_err(|e| e.with_fix(REPLAY_FIX))?;
-        Ok(self.advance(&c, applied.project))
+        Ok(self.advance(&c, applied))
     }
 
     /// `rev` if it is the one after the session's, else `INVALID_FORMAT` or `REV_GAP`.
@@ -195,16 +195,17 @@ impl Session {
                 schema_version: read.version,
             });
         }
-        Ok(self.advance(c, applied.project))
+        Ok(self.advance(c, applied))
     }
 
-    /// Takes `project` as the state at `c.rev` and recomputes the pending txs over it.
-    fn advance(&mut self, c: &CommittedTx, project: Project) -> u64 {
-        let before = std::mem::replace(&mut self.project, project);
+    /// Takes `applied.project` as the state at `c.rev` and recomputes the pending txs over it;
+    /// `applied.inverse` is what the seen-rev judgment (#599) reads of the record.
+    fn advance(&mut self, c: &CommittedTx, applied: Applied) -> u64 {
+        let before = std::mem::replace(&mut self.project, applied.project);
         self.rev = c.rev;
         let m = self.measurer.as_deref();
         self.pending
-            .committed(c, &before, &self.project, self.rev, m);
+            .committed(c, &applied.inverse, &before, &self.project, self.rev, m);
         self.rev
     }
 
@@ -252,6 +253,33 @@ impl Session {
     pub fn withdraw(&mut self, tx_id: &str) -> Result<(), CoreError> {
         let m = self.measurer.as_deref();
         self.pending.withdraw(tx_id, &self.project, self.rev, m)
+    }
+
+    /// The author the server stamps on this session's writes (the embedder's, from
+    /// `auth.whoami`); `None` or empty: unstamped, the default. A stamped session sends each
+    /// tx's proposing rev as `seenRev` with the snapshot's generation, and drops a pending tx
+    /// the server would refuse for what another author changed since (arch D41, #599;
+    /// [`crate::core::pending`]). `INVALID_REQUEST` without a generation: the server takes no
+    /// `seenRev` without one.
+    pub fn set_author(&mut self, author: Option<&str>) -> Result<(), CoreError> {
+        let author = author.filter(|a| !a.is_empty());
+        if author.is_some() && self.generation.is_none() {
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
+                "a stamped session needs the snapshot's generation to send seenRev",
+            )
+            .with_details(json!({ "field": "generation" }))
+            .with_fix("read the branch with snapshot.get and pass its generation"));
+        }
+        self.pending.set_stamp(author.map(str::to_owned), self.rev);
+        Ok(())
+    }
+
+    /// Whether a stamped session judges its pending txs (it does unless turned off: then it
+    /// still sends `seenRev` and the server decides); for tests.
+    #[doc(hidden)]
+    pub fn set_seen_judgment(&mut self, on: bool) {
+        self.pending.set_judging(on);
     }
 
     /// The pending txs in queue order.

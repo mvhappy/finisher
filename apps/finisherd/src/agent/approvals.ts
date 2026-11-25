@@ -154,6 +154,8 @@ export interface Subject {
   readonly workspace?: "real" | "given";
   /** The scopes an answer may remember this card at (module docs, `scopesOf`), so no client hard-codes them. */
   readonly rememberScopes: readonly RememberScope[];
+  /** A file-tool card's target by its portable name (`portable-names.ts`, #687 P1): `project` remembers it. */
+  readonly portable?: string;
 }
 
 export interface Asked {
@@ -243,13 +245,13 @@ export function canonicalJson(v: unknown): string {
 }
 
 /** The card of a request (module docs): the server's words only. */
-export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[]; escalation?: Escalation; remember?: false; workspace?: "real" | "given"; sessionId?: string }): Subject {
+export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[]; escalation?: Escalation; remember?: false; workspace?: "real" | "given"; sessionId?: string; portable?: string }): Subject {
   const args = requestArgs(r.tag, r.payload);
   const json = canonicalJson(args);
   const branches = [...(r.branches ?? [])];
   const full = `${r.command} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false ? { remember: false as const } : {}) };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
   const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
   if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.

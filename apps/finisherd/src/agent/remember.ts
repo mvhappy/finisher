@@ -14,8 +14,14 @@
 // naming a host-absolute path (`host-paths.ts`; a text card holding a host-path token too) or a
 // shell text card is never written to the shared file: `project` is refused (`reason: hostPath | shellCard`; a host path in the session's
 // workspace offers `session` alone, as #592), so the file never holds one machine's paths, which
-// lift nothing elsewhere (owner decision 2026-11-24, #672; a portable form follows it). Both
-// amend the shared-file default below. Where it is written (owner decision 2026-11-08):
+// lift nothing elsewhere (owner decision 2026-11-24, #672). **Except a portable card** (#687 P1,
+// `portable-names.ts`): a file-tool card naming a file of the session's project carries its
+// portable name (`subject.portable`, `tool:<Tool>(${project}/<relative>)`) and offers `project`
+// again; there the portable name is written, to the file's `portable` list, never the host path.
+// The name is recomputed from the card's host path at answer time; a file moved or linked since
+// (another name, or none) is refused `project` (`INVALID_REQUEST {reason: portableChanged}`). A
+// portable card whose host path no rule can hold offers `project` alone (`portableOnly`).
+// These amend the shared-file default below. Where it is written (owner decision 2026-11-08):
 //
 // - `session`: the user's `local` layer (`control.db`, never travels), for that session only;
 // - `projectLocal`: the `local` layer, for the session's project;
@@ -52,9 +58,11 @@ import { finError } from "../errors.ts";
 import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals.ts";
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
+import type { PathEnv } from "./cli-kernel.ts";
+import { cardPortable, portableAt } from "./portable-names.ts";
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
-import { encodeRules as encode, fileFull, isObject, NEW_MODE, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, withRemembered } from "./rules-file.ts";
+import { encodeRules as encode, fileFull, isObject, NEW_MODE, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, withoutEntry, withRemembered } from "./rules-file.ts";
 import { RULES_FILE_MAX } from "./trust.ts";
 
 export { exactlyRememberable };
@@ -66,6 +74,8 @@ export interface RememberDeps {
   readonly dirOf: (projectId: string) => string | undefined;
   readonly audit: Audit;
   readonly clock: Clock;
+  /** The file system a portable card's path is resolved on (tests); default this process's. */
+  readonly platform?: NodeJS.Platform | PathEnv;
 }
 
 /** Errors name the remembered file and the answer's `remember`, and offer `projectLocal` instead (`rules-file.ts`). */
@@ -95,10 +105,12 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (!scopesOf(a).includes(scope)) throw scopeRefused(a, scope);
   const command = commandOf(d, a);
   if (command === undefined) throw finError("INVALID_REQUEST", "this approval names no command to remember", { field: "remember", reason: "noCommand" }, "answer without remember");
+  // At `project`, a portable card writes its portable name (module docs): that is what must be exact.
+  const portable = scope === "project" ? cardPortable(a.subject, command) : undefined;
   // Exactly the card's command: one a rule cannot hold, holding a `*` (a rule would read it as a
   // glob and match more), or a bare tool name (`tool:Read`: every call of the tool, Batch M
   // review) is refused, so a remembered rule never breaks a layer or widens.
-  if (!exactlyRememberable(command)) {
+  if (portable === undefined && !exactlyRememberable(command)) {
     throw finError("INVALID_REQUEST", "this approval's command cannot be written as an exact rule", { field: "remember", reason: "notExact" }, "answer without remember, and add a rule by hand if you want one (`finisherd agent rules add`)");
   }
   const s = d.sessions.get(a.sessionId);
@@ -127,14 +139,27 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
 
   const dir = d.dirOf(s.projectId);
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not on this server", { projectId: s.projectId }, "open the project, or remember with projectLocal");
+  // A portable card writes its portable name, still the one it was asked with (module docs).
+  if (portable !== undefined && portableAt(command, dir, d.platform) !== portable) {
+    // The other scopes only where the card offers them (a portable-only card offers none: its host path no rule can hold).
+    const other = exactlyRememberable(command) ? "session or projectLocal" : undefined;
+    throw finError(
+      "INVALID_REQUEST",
+      `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked): ${other === undefined ? "it cannot be remembered now" : `it can be remembered for ${other} only, not project`}`,
+      { field: "remember", reason: "portableChanged", approval: a.id, scope },
+      other === undefined ? "answer without remember" : `answer with remember ${other}, or without remember`,
+    );
+  }
+  const stored = portable ?? command;
   const path = join(dir, REMEMBERED_FILE);
   const found = readFile(path);
   const before = found?.bytes;
   const id = ulid(now);
-  const next = withRemembered(before, [{ id, effect: decision, command }], USE);
+  const entry = { id, effect: decision, command: stored };
+  const next = portable === undefined ? withRemembered(before, [entry], USE) : withRemembered(before, [], USE, [entry]);
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
-  if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command, approvalId: a.id, createdAt: now, file: "remembered" });
+  if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command: stored, approvalId: a.id, createdAt: now, file: "remembered" });
   try {
     replaceFile(path, next, found?.mode ?? NEW_MODE);
   } catch (e) {
@@ -144,7 +169,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   // It applies with any trust row of the project on this server (`trust.ts`, #678).
   const applies = d.ruleStore.trustOf(s.projectId) !== undefined;
   audit("agent.rule.add", { ruleId: id, layer: "project", value: decision, projectId: s.projectId, from: a.id });
-  const listed: ListedRule = { id, effect: decision, command, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
+  const listed: ListedRule = { id, effect: decision, command: stored, layer: "project", source: REMEMBERED_FILE, createdBy: who, createdAt: now, applies };
   return {
     rule: listed,
     ...(applies ? {} : { notice: NOTICE_UNTRUSTED }),
@@ -176,10 +201,10 @@ function undoWrite(d: RememberDeps, w: Written): void {
   if (now === undefined) return;
   const j = parsed(now.bytes);
   if (j === undefined) return;
-  const rules = j.rules.filter((r) => !(isObject(r) && r.id === w.id));
-  if (rules.length === j.rules.length) return;
+  const less = withoutEntry(j, w.id);
+  if (less === undefined) return;
   // Nothing in between: the previous bytes exactly (or no file). Else the file as it is, less the rule.
-  const after = now.bytes.equals(w.next) ? w.before : encode({ ...j, rules });
+  const after = now.bytes.equals(w.next) ? w.before : encode(less);
   if (after === undefined) rmSync(w.path, { force: true });
   else replaceFile(w.path, after, now.mode);
 }
@@ -212,14 +237,15 @@ export function removeRemembered(d: Pick<RememberDeps, "dirOf" | "ruleStore">, p
     return { removed: false, forgotten: true };
   }
   const j = found === undefined ? undefined : parsed(found.bytes)!;
-  const rules = j === undefined ? [] : j.rules.filter((r) => !(isObject(r) && r.id === id));
-  if (j === undefined || rules.length === j.rules.length) {
+  // Out of `rules` or `portable` (#687 P1), every other key kept.
+  const less = j === undefined ? undefined : withoutEntry(j, id);
+  if (less === undefined) {
     if (record === "rules") {
       throw finError("INVALID_REQUEST", `rule ${id} is in finisher.rules.json, not ${REMEMBERED_FILE}`, { field: "id", reason: "inRulesFile", projectId }, "edit finisher.rules.json and trust the project again, or run `finisherd agent rules localize`");
     }
     return { removed: false };
   }
-  replaceFile(path, encode({ ...j, rules }), found!.mode);
+  replaceFile(path, encode(less), found!.mode);
   if (record === "remembered") d.ruleStore.forget(projectId, id);
   return { removed: true };
 }

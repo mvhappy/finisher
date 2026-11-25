@@ -149,7 +149,7 @@ fn open_entry(
     }
     // An entry gone since the job was asked for is bound absent: the worker decodes.
     let dir = bound.dir(&r.input)?;
-    let src = CachedSource::open(dir, key).ok()?;
+    let src = CachedSource::open(dir.path(), key).ok()?;
     let meta = src.meta();
     let class = meta.decoder_class;
     let usable = src.entry().recipe == PcmRecipe::Pcm48

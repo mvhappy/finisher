@@ -56,7 +56,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import type { Clock } from "./clock.ts";
 import { hostPathOf, hostPathRule } from "./host-paths.ts";
-import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
+import { exactlyRememberable, PORTABLE_KEY, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
 import { listed } from "./rules-rpc.ts";
 import { encodeRules, fileFull, isObject, NEW_MODE, notRules, parsedRules, readRulesFile, replaceFile, type RulesFileUse, withRemembered } from "./rules-file.ts";
@@ -149,7 +149,10 @@ export function localize(d: LocalizeDeps, projectId: string, by: Principal, o: L
   const flagged = (r: Rule, hostPath: "own" | "foreign") => ({ ...listed(r, applies), hostPath });
   // An id the remembered file holds with another rule is a conflict (not moved, reported), one it
   // holds as is is not written twice (a run cut short).
-  const heldBy = new Map<unknown, unknown>((sibling === undefined ? [] : (parsedRules(sibling.bytes)?.rules ?? [])).flatMap((r) => (isObject(r) ? [[r.id, r] as const] : [])));
+  // Its portable entries' ids too (#687 P1): ids are unique across both lists.
+  const held = sibling === undefined ? undefined : parsedRules(sibling.bytes);
+  const portable = held?.[PORTABLE_KEY];
+  const heldBy = new Map<unknown, unknown>([...(held?.rules ?? []), ...(Array.isArray(portable) ? portable : [])].flatMap((r) => (isObject(r) ? [[r.id, r] as const] : [])));
   const same = (x: Own) => {
     const h = heldBy.get(x.rule.id);
     return isObject(h) && h.effect === "allow" && h.command === x.rule.command && h.where === undefined;

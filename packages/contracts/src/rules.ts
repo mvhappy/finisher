@@ -31,6 +31,26 @@ export const RuleCommand = Schema.String.check(
   Schema.isPattern(/^(?:tool:.*|[^A-Z]*)$/, { message: "a command pattern is lowercase (only a tool: rule names a capitalised tool)" }),
 );
 
+/** The one root token of a portable command (#687 P1): the project's folder on whichever server reads it. */
+export const PORTABLE_PROJECT = "${project}";
+
+/**
+ * A portable path rule (#687 P1), held only by `finisher.remembered.json`'s `portable` list:
+ * `tool:<Tool>(${project}/<relative path>)`, `RuleCommand`'s charset plus exactly one leading
+ * `${project}` root token in the path argument, which each server reads as its own folder of the
+ * project; every path segment is named (none empty, none only dots and spaces, none ending in a
+ * dot or a space, no trailing `/`), so an entry never names the project folder itself, anything
+ * above it, or (on Windows) another file. `RuleCommand`, `finisher.rules.json` and `agent.rules.add` never take it.
+ */
+export const PortableCommand = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(200),
+  // Each segment named: never only dots and spaces (`.`, `..`, `. `, `...`), never ending in a dot or
+  // a space (Windows drops those, and a rule's text is trimmed), none empty, no trailing `/`: an
+  // entry names a path below the project, never it, above it, or another file.
+  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.:@*() -]*[A-Za-z0-9_:@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one" }),
+);
+
 const RuleWhereFields = Schema.Struct({
   /** A branch reference, resolved per project. */
   branch: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))),
@@ -82,6 +102,8 @@ export type ProjectRulesStatus = typeof ProjectRulesStatus.Type;
 /** A rule as listed: where it applies (`local` rules) and whether it applies now. */
 export const ListedRule = Schema.Struct({
   ...Rule.fields,
+  /** A rule's command, or the portable form of `finisher.remembered.json`'s `portable` list (#687). */
+  command: Schema.Union([RuleCommand, PortableCommand]),
   projectId: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
   /** False for a project rule while the project is untrusted or its file changed. */

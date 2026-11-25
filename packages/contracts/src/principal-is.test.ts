@@ -1,4 +1,5 @@
 // Arch D53 (#309): the named principal predicates and the rule predicates, over every kind.
+import { readFileSync } from "node:fs";
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import { PrincipalKind } from "./auth.ts";
@@ -91,8 +92,12 @@ describe("rule predicates", () => {
 
 describe("SubjectIdSchema", () => {
   const ok = Schema.is(SubjectIdSchema);
-  test("a plain path part of 1–64 characters", () => {
-    for (const s of ["owner", "u_1", "0", "a-b", "a".repeat(64)]) expect(ok(s), s).toBe(true);
-    for (const s of ["", "A", "a/b", "_a", "-a", "a.b", "a b", "a".repeat(65)]) expect(ok(s), JSON.stringify(s)).toBe(false);
+  // One list with fin-core's `subject_id_ok` (`crates/fin-core/tests/data/subject-ids.json`,
+  // tested in `tx_fields.rs`, #645): a case added for one side holds for the other.
+  const cases = JSON.parse(readFileSync(new URL("../../../crates/fin-core/tests/data/subject-ids.json", import.meta.url), "utf8")) as { ok: string[]; bad: string[] };
+  test("a plain path part of 1–64 characters, as fin-core's subject_id_ok", () => {
+    expect(cases.ok.length > 0 && cases.bad.length > 0).toBe(true);
+    for (const s of cases.ok) expect(ok(s), JSON.stringify(s)).toBe(true);
+    for (const s of cases.bad) expect(ok(s), JSON.stringify(s)).toBe(false);
   });
 });
