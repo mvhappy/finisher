@@ -39,7 +39,7 @@ use crate::common::gen4c::frames;
 use crate::common::gen4c::{G, Shape, base4c};
 use crate::common::moves::link;
 use crate::common::{r, secs};
-use crate::seen_support::{named, since};
+use crate::seen_support::{named, one, since};
 use fin_core::rebase::reasons;
 use fin_core::{
     ChangeKind, DeleteMode, Edge, InsertMode, ItemBody, ItemDelete, ItemInsert, ItemMove,
@@ -745,15 +745,12 @@ fn a_span_end_inside_an_earlier_insert_of_ours_reads_its_edge() {
 
 /// `t2`: `c1|c2|c3`. Alice lifts `c1`; bob trims `c3`'s start; alice moves `c3` into the gap
 /// at 0, before `c2`. In her frame `c3` is `c2`'s prev neighbour, so ours' trim of `c2`'s
-/// start into `c3`'s end meets bob's trim: it should be refused (the judge before #723 did,
-/// reading `c3` on the next side). Below her move `c3` lies on `c2`'s next side, where it is
-/// taken and not her neighbour, so the read passes over it there; on the prev side, which the
-/// skip being per side leaves reading it, it never lies. Refusing it needs the read to follow
-/// her-frame neighbours wherever they lie below her records (an item she moved next to ours'
-/// item from elsewhere), the wider gap left out of #723. (Her move does not commute with his
-/// trim: the oracle skips it, so the judge's verdict is asserted.)
+/// start into `c3`'s end meets bob's trim (the judge before #723 refused it, reading `c3` on
+/// the next side). Below her move `c3` lies on `c2`'s next side, where the read passes over it;
+/// her-frame neighbour `c3` is read by its extent wherever it lies, so bob's trim refuses ours.
+/// (Her move does not commute with his trim: the oracle skips it, so the judge's verdict is
+/// asserted.)
 #[test]
-#[ignore = "an item she moves beside ours' item is not read below her record (out of #723)"]
 fn an_item_taken_on_one_side_is_still_read_on_the_other() {
     let log = log_of(
         row(1, 3),
@@ -763,6 +760,29 @@ fn an_item_taken_on_one_side_is_still_read_on_the_other() {
             ("alice", vec![mv("c3", "t2", "0", InsertMode::Overwrite)]),
         ],
     );
-    let all = log.judge(1, 3, vec![trim("c2", Edge::Start, -3)]);
-    assert!(all.is_some(), "the judge passed it");
+    assert_eq!(
+        one(log.judge(1, 3, vec![trim("c2", Edge::Start, -3)])),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some("r1".into()))
+    );
+}
+
+/// The wider form: `t2`: `c1|c2|c3|c4`. Alice lifts `c1`; bob trims `c4`'s start; alice moves
+/// `c4`, two items away, into the gap before `c2`. Below her move nothing she took lies beside
+/// `c2` (`c3` stays its next neighbour), so no item is passed over, yet in her frame `c4` is
+/// `c2`'s prev neighbour: read by its extent wherever it lies, bob's trim of it refuses ours'
+/// trim of `c2`'s start into it.
+#[test]
+fn an_own_move_from_far_away_beside_the_item_is_read() {
+    let log = log_of(
+        row(1, 4),
+        vec![
+            ("alice", vec![lift("c1")]),
+            ("bob", vec![trim("c4", Edge::Start, 3)]),
+            ("alice", vec![mv("c4", "t2", "0", InsertMode::Overwrite)]),
+        ],
+    );
+    assert_eq!(
+        one(log.judge(1, 3, vec![trim("c2", Edge::Start, -3)])),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some("r1".into()))
+    );
 }

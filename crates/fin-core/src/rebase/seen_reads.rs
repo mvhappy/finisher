@@ -16,7 +16,8 @@
 //!   is at or past it, and the items an overwrite from it covers ([`at`], `seen_legs`); an op that places reads where its own
 //!   shifts start too (a linked move's other members). A list slot reads the list's members
 //!   ([`list`]). A trim, slide or caption merge reads the neighbours of the items it writes
-//!   ([`around`]), which its edit meets; a style made from another reads that one's value.
+//!   ([`around`]), which its edit meets, and the extents of their neighbours in its author's
+//!   frame ([`extents`]); a style made from another reads that one's value.
 //! - **Item-relative values** (a time-form key's time, a split's offset, a caption's words, a
 //!   mask's keys) count from an item the op writes, so no address of their own is read: the
 //!   written entity's value holds what moves or re-resolves them (the item's content offset,
@@ -208,7 +209,9 @@ pub(super) struct Reads {
     pub entities: Vec<Option<Entity>>,
     pub positions: Vec<At>,
     pub slot: Option<Option<Vec<String>>>,
-    pub neighbours: Vec<Option<Around>>,
+    /// Per item whose neighbours it reads: its neighbours on its track, and the extents of
+    /// its neighbours in ours' author's frame wherever they lie ([`extents`]).
+    pub neighbours: Vec<(Option<Around>, Extents)>,
 }
 
 /// An item's neighbours on its track: the one before it with its end, the one after it with
@@ -245,7 +248,10 @@ impl Reads {
                 .map(|(n, i)| {
                     let beside = plan.beside.get(n).cloned().unwrap_or_default();
                     let skip = plan.skip.get(n).cloned().unwrap_or_default();
-                    around(project, i, &skip, &beside)
+                    (
+                        around(project, i, &skip, &beside),
+                        extents(project, &beside),
+                    )
                 })
                 .collect(),
         }
@@ -502,6 +508,24 @@ pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Optio
         .filter(|x| !b.items.iter().any(|i| i.id == x.id))
         .collect();
     (kept && !new.is_empty() && new.iter().all(|x| x.start >= old)).then_some(old)
+}
+
+/// The start and length of an item's neighbours in ours' author's frame, before it and after
+/// it, where they lie in a state; `None` for one that does not exist there.
+pub(super) type Extents = (Option<(Rational, Rational)>, Option<(Rational, Rational)>);
+
+/// The [`Extents`] of `beside` (an item's neighbours' ids in ours' author's frame) in
+/// `project`, wherever they lie: a neighbour she moved beside the item, from elsewhere or from
+/// its other side, is read below her records though the read by position never meets it
+/// (#723). Its length is what her move carries to the item's side; its start, where another
+/// author moved it.
+fn extents(project: &Project, beside: &(Option<String>, Option<String>)) -> Extents {
+    let of = |x: &Option<String>| {
+        let (at, k) = find_item(project, x.as_deref()?)?;
+        let it = &at.get(project).items[k];
+        Some((it.start, it.duration))
+    };
+    (of(&beside.0), of(&beside.1))
 }
 
 /// Items on each side of an item: before it, after it.
