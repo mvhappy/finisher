@@ -300,3 +300,23 @@ fn the_fix_offers_both_remedies() {
     assert!(r.fix.contains("higher major version"), "{}", r.fix);
     assert!(r.fix.contains("--removes <name>"), "{}", r.fix);
 }
+
+#[test]
+fn a_full_spelling_declared_removed_is_told_to_use_the_bare_name() {
+    let prev = cmds(&[("tidy", &[])]);
+    let sets = sets_of([prev.as_slice()]);
+    let removes: BTreeSet<String> = ["plugin:@acme/tool/tidy".to_string()].into();
+    let changes = window(
+        &v("1.0.0"),
+        &prev_sets(&prev),
+        &v("2.0.0"),
+        &[],
+        Some(Gate {
+            history: &sets,
+            removes: &removes,
+        }),
+    );
+    let r = renamed_refusal("@acme/tool", "2.0.0", "1.0.0", &changes);
+    assert_eq!(r.details["changes"][0]["reason"], "notRemoved");
+    assert!(r.fix.contains("bare command name"), "{}", r.fix);
+}

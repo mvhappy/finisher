@@ -164,7 +164,7 @@ export interface Subject {
 }
 
 /** A `plugin.command.run` call's spelling when it is not `command` (#727). */
-function spellingOf(command: string, tag: string, payload: unknown): string | undefined {
+export function spellingOf(command: string, tag: string, payload: unknown): string | undefined {
   const name = tag === "plugin.command.run" ? (payload as { name?: unknown } | null)?.name : undefined;
   return typeof name === "string" && name !== command ? name : undefined;
 }
@@ -560,6 +560,9 @@ export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "heade
 }
 
 /** What `commandRules` asks of grants: one consumed for this call, and how to give it back. */
+/** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
+export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
+
 export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
 
 /**

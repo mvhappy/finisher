@@ -157,13 +157,19 @@ impl RepoBuilder {
         }
         // A backport: the next higher published version must still follow from it, or a host on
         // the backport could never update to that version (its plan holds it to the window).
+        // Removals too (#747): a command of the backport the next version lacks must go only
+        // where a retire may. `sets` holds that version, so this adds only `removedEarly`.
         if let Some(after) = history.iter().find(|p| p.version > m.version) {
+            let none = BTreeSet::new();
             let changes = window(
                 &m.version,
                 &prev_sets(next),
                 &after.version,
                 &after.commands,
-                None,
+                Some(Gate {
+                    history: &sets,
+                    removes: &none,
+                }),
             );
             if !changes.is_empty() {
                 let from = after.version.to_string();

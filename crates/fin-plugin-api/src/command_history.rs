@@ -365,6 +365,10 @@ pub fn renamed_refusal(id: &str, version: &str, from: &str, changes: &[NameChang
             ChangeReason::RemovedEarly => {
                 "keep the command until a higher major version (0.x: minor), then declare its removal (`--removes <name>`)"
             }
+            // A full spelling (`plugin:@acme/tool/tidy`) is never a command's name here.
+            ChangeReason::NotRemoved if first.name.contains('/') || first.name.contains(':') => {
+                "pass --removes the bare command name (`tidy`, not `plugin:@acme/tool/tidy`), declaring exactly the commands of the version before that this version removes"
+            }
             ChangeReason::NotRemoved => {
                 "declare exactly the commands of the version before that this version removes"
             }

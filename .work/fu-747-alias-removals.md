@@ -5,17 +5,21 @@
 Q2 explicit `--removes` at publish and removals held to the retire window.
 
 ## Status
-- Q2: command_history Gate {history, removes}; removedEarly, notRemoved; fix texts; editor
-  publish_removing; fin-plugin `registry publish --removes`; errors regen: done.
-- Q1: ruling written in sp8 §3.8 item 6; calledAs note at `plugin.command` in fin-core kinds.rs.
-- Spec: sp8 §3.8 item 6, arch D54 row: done.
+- Q2: command_history Gate {history, removes}; removedEarly, notRemoved; fix texts (bare-name
+  hint for a full spelling); editor publish_removing, backports held too; fin-plugin
+  `registry publish --removes`; errors regen: done.
+- Q1: a CLI harness's `fin @id <old>` through Bash is a provider request, already recorded as an
+  `approval` node with its input. The gap was a chain-level lift (built-in agent, MCP): a
+  remembered allow lifting an ask in `commandRules` wrote no record. Fixed: `lifts` port
+  (`agent/lift-record.ts`) appends an `approval` node `by: policy, reason: remembered` with
+  `spelling`; open payload, no schema change.
+- Spec: sp8 §3.8 item 6, arch D54; calledAs note at `plugin.command` in fin-core kinds.rs.
 
 ## Next step
-Owner: decide whether a remembered-allow-lifted plugin command call gets a decision record.
+Review and merge into sp4c-edit-breadth; close #747 citing the merge.
 
 ## Blockers/questions
-- Q1 finding: a call a remembered allow lifts writes no decision record at all (commandRules
-  returns no opinion), so nothing records its spelling; adding one is a new record, not a field.
+None.
 
 ## Last verification
-See the branch's final commit.
+Pending: see the next commit.

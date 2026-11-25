@@ -357,6 +357,40 @@ fn a_backport_must_let_the_next_higher_version_follow_it() {
 }
 
 #[test]
+fn a_backport_is_held_to_the_removal_window_against_the_next_version() {
+    // The next version lacks a command the backport adds: it would go in a minor.
+    let mut g = Gate::new();
+    g.publish("1.0.0", &[("tidy", &[])]).unwrap();
+    g.publish("1.2.0", &[("tidy", &[])]).unwrap();
+    let e = g
+        .publish("1.1.0", &[("tidy", &[]), ("scrub", &[])])
+        .unwrap_err();
+    assert_eq!(e.code, "PLUGIN_COMMAND_RENAMED");
+    assert_eq!(e.details["from"], "1.2.0");
+    assert_eq!(
+        e.details["changes"],
+        json!([{ "reason": "removedEarly", "name": "scrub", "command": "scrub" }])
+    );
+    typed(&e.code, &e.details);
+    g.publish("1.1.0", &[("tidy", &[])]).unwrap();
+    // A first version published below one that lacks its command.
+    let mut g = Gate::new();
+    g.publish("1.1.0", &[("sort", &[])]).unwrap();
+    let e = g
+        .publish("1.0.0", &[("sort", &[]), ("tidy", &[])])
+        .unwrap_err();
+    assert_eq!(
+        e.details["changes"],
+        json!([{ "reason": "removedEarly", "name": "tidy", "command": "tidy" }])
+    );
+    // Below a major that lacks it, the removal is in the window.
+    g.publish("2.0.0", &[("sort", &[])]).unwrap();
+    let mut g = Gate::new();
+    g.publish("2.0.0", &[("sort", &[])]).unwrap();
+    g.publish("1.0.0", &[("sort", &[]), ("tidy", &[])]).unwrap();
+}
+
+#[test]
 fn a_retired_name_is_never_revived_across_versions() {
     let mut g = Gate::new();
     g.publish("1.0.0", &[("tidy", &[("x", "retired")]), ("sort", &[])])
