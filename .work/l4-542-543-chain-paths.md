@@ -5,7 +5,7 @@
 - #543: every chain path is read as bytes; no UTF-8 spelling is inside no root, notUtf8 only after reach.
 
 ## Status
-- Fixes, review round 1 (2 blockers, 3 optional) and tests done; awaiting coordinator review/landing.
+- Fixes, review rounds 1 and 2 and tests done; awaiting coordinator review/landing.
 
 ## Next step
 - Coordinator review; then merge into sp4c-edit-breadth (this file goes with the merge commit).
@@ -15,6 +15,5 @@
 
 ## Last verification
 - tsc -p apps/finisherd/tsconfig.json --noEmit: clean.
-- vitest chain*, chain-not-utf8, media-folder-map, media-roots, device-roots, test/library/: 31 files, 323 passed.
-- vitest asset-place, media-render-rpc/-preflight, agent-reach, agent-path-probe, asset-probe, project-list, open-share: 8 files, 118 passed.
-- Reopen-by-id test fails on the old lossy check, passes with the fix.
+- vitest chain-not-utf8, chain, test/library/, asset-place, agent-reach, device-roots: 29 files, 311 passed.
+- Round-2 tests (workspace link, open by id) fail on the previous resolve.ts, pass with the fix.
