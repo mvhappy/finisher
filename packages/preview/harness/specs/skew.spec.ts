@@ -153,6 +153,9 @@ test.describe("skew", () => {
         const p = await probe(page);
         expect(p.events.error, JSON.stringify(p.error)).toBe(0);
         expect(p.events.snapshot).toBe(1);
+        // It skipped what the new step wrote: read-only from that record (codes only).
+        expect(p.writable?.ok, "read-only after the new edit").toBe(false);
+        expect(p.writable?.ok === false ? p.writable.error.code : undefined).toBe("NEWER_FORMAT");
         await assertUnharmed(row.server, projectId, used.rev);
       }
     });

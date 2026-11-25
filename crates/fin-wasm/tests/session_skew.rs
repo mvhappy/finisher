@@ -209,3 +209,47 @@ fn served_record_floor_is_the_key_the_client_reads() {
     assert_eq!(sess.apply(&own.to_string()).unwrap(), s.rev());
     assert_eq!(sess.project(), &s.head());
 }
+
+/// A tx queued while the copy was writable is not sent once it goes partial (the plan: the next
+/// commit is refused by the client's own core before anything is sent): `mark_sent` and
+/// `send_form` refuse as [`Session::writable`] does. The tx stays queued; a reconnect onto a
+/// branch the copy reads in full, or the user, decides its fate.
+#[test]
+fn queued_tx_is_not_sent_once_the_copy_is_partial() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let q = serde_json::to_value(marker(&s, "$q", 2)).unwrap();
+    sess.propose(&proposal("p1", &[q])).unwrap();
+    sess.send_form("p1").unwrap();
+    let op = marker(&s, "$m", 1);
+    let item = next_item(&mut s, "n1", vec![op], Some(SCHEMA_VERSION), &[probe()]);
+    let at = s.rev();
+    sess.apply(&item).unwrap();
+    let e = sess.mark_sent("p1").unwrap_err();
+    assert_newer(&e, "additive");
+    assert_eq!(e.details["sinceRev"], at);
+    assert_newer(&sess.send_form("p1").unwrap_err(), "additive");
+    let rows = sess.pending();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tx_id, "p1");
+}
+
+/// The client's key check differs from fin-core's `count_unread` (which probes every key the
+/// decode lacks): a key the decode lacks whose value is `null` counts as read here, as an
+/// optional member a newer writer left empty, so the copy stays writable. Any other value of
+/// such a key is unread ([`additive_record_with_an_unknown_member_is_read_only`]).
+#[test]
+fn additive_record_with_an_unknown_null_member_stays_writable() {
+    let mut s = server();
+    let mut sess = pending_support::session(&s);
+    let op = marker(&s, "$m", 1);
+    let c = s.foreign("n1", vec![op]);
+    let mut v = serde_json::to_value(&c).unwrap();
+    v["tx"]["schemaVersion"] = json!(NEXT);
+    v[RECORD_FLOOR_KEY] = json!(SCHEMA_VERSION);
+    v["tx"]["ops"][0]["skewProbe"] = Value::Null;
+    v["tx"]["skewProbe"] = Value::Null;
+    sess.apply(&v.to_string()).unwrap();
+    assert_eq!(sess.project(), &s.head());
+    sess.writable().unwrap();
+}

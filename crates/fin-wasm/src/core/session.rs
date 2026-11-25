@@ -212,8 +212,11 @@ impl Session {
     /// then `NEWER_FORMAT {kind: "branch", class: "additive", sinceRev, schemaVersion,
     /// supported}`: it skipped something a newer Finisher wrote at `sinceRev` and its checks
     /// know nothing of it. Owner decision (2026-11-23, #298): a copy that understood every
-    /// record in full writes at its own version. `commitGuarded` (`@finisher/preview`) and
-    /// [`Session::propose`] ask it before anything is sent.
+    /// record in full sends at its own version (the server stores at its own). `commitGuarded`
+    /// (`@finisher/preview`), [`Session::propose`], [`Session::send_form`] and
+    /// [`Session::mark_sent`] ask it before anything is sent: a tx queued while the copy was
+    /// writable stays queued, unsent, until a reconnect onto a branch the copy reads in full (or
+    /// the user, withdrawing it) decides.
     pub fn writable(&self) -> Result<(), CoreError> {
         let Some(m) = self.partial else {
             return Ok(());
@@ -261,15 +264,19 @@ impl Session {
         self.pending.bindings(tx_id)
     }
 
-    /// What the sender transmits for `tx_id` (frozen once [`Session::mark_sent`]).
+    /// What the sender transmits for `tx_id` (frozen once [`Session::mark_sent`]). Errors are
+    /// [`Session::writable`]'s first.
     pub fn send_form(&self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.writable()?;
         self.pending
             .send_form(tx_id, self.rev, self.generation.as_ref())
     }
 
     /// Freezes the send form of the head of the queue and returns it: the sender sends what this
     /// returned, and every retry sends those bytes ([`Session::send_form`] returns them too).
+    /// Errors are [`Session::writable`]'s first: nothing is frozen then.
     pub fn mark_sent(&mut self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.writable()?;
         let m = self.measurer.as_deref();
         let g = self.generation.as_ref();
         self.pending.mark_sent(tx_id, &self.project, self.rev, g, m)
