@@ -22,7 +22,9 @@
 //   them: same bytes, same fingerprint, nothing made twice) and the lines run there, so
 //   `asset add media/x.mp4` records the same `{root: project, path}` location as in the key's
 //   project (run from the key's folder, the file lies outside the replay's project and is
-//   recorded under a linked folder: #715). Ids are allocated from
+//   recorded under a linked folder: #715). Only those files are copied: a setup line that
+//   reads a file an earlier `fin` line wrote into the folder fails in the replay, and a fixture
+//   or generated path must not carry `<tag>` (the replay's tag differs). Ids are allocated from
 //   per-project counters, so the replay's agree with the key's project up to the left-out
 //   line, and after it too when that line allocates none (a delete, a trim, a parameter): the
 //   task's to keep so. The runner checks what it can: every id of the key's project after setup
