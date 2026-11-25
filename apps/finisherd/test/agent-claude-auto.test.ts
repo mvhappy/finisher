@@ -15,6 +15,11 @@ import { AgentServer } from "./support/agent-server.ts";
 import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { addAsset, commit, confirmed, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+holdProbeClock();
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");

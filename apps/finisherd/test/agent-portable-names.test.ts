@@ -13,6 +13,11 @@ import { cardPortable, expandPortable, isPortable, originOf, portableAt, portabl
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { PROJECT_STATE } from "../src/project-state.ts";
 import { symlinkOrSkip } from "./support/link-or-skip.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+holdProbeClock();
 
 const ALL = ["session", "projectLocal", "project"];
 const LOCAL = ["session", "projectLocal"];
