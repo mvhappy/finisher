@@ -273,3 +273,20 @@ fn a_write_through_the_store_discards_the_build_and_status_says_so() {
     assert_eq!(seed_warning(&s)["rebuild"], "due");
     assert!(rebuild_now(&mut s).is_some());
 }
+
+/// A swap whose reconnect fails (#762) leaves no usable connection: every call is refused,
+/// clearly, until the project is opened again (no empty stand-in database that accepts writes).
+#[test]
+fn a_failed_reconnect_after_a_swap_refuses_every_call() {
+    let e = env();
+    let mut s = lied(&e);
+    let job = s.take_due_seed_rebuild().expect("due");
+    let out = job.run(&RebuildCancel::default());
+    fin_store::fail_next_rebuild_reconnect_for_test();
+    assert!(s.finish_seed_rebuild(&job, out).is_none());
+    let err = s.tick(std::time::Instant::now()).unwrap_err();
+    assert_eq!(err.code(), "DB_ERROR", "{err}");
+    assert!(err.to_string().contains("reopen"), "{err}");
+    assert!(s.project_at(MAIN, 4).is_err());
+    assert!(try_commit(&mut s, "late", vec![asset("/m/late.mov")]).is_err());
+}

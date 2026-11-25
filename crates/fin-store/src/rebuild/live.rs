@@ -369,11 +369,7 @@ impl Store {
                 return Err(e);
             }
         };
-        // Close our connection: the file is renamed (Windows cannot rename it while open).
-        drop(std::mem::replace(
-            &mut self.conn,
-            Connection::open_in_memory()?,
-        ));
+        self.disconnect()?;
         let swapped = files::swap(&self.db_path, &prep.tmp, prep.kept.as_deref()).map(|moved| {
             report.corrupt_copy = prep.kept.clone().filter(|_| moved);
             report
