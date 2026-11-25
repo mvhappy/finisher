@@ -219,16 +219,16 @@ impl Tally {
             "only {} of {cases} {what} cases reached the check (floor {min})",
             self.checked
         );
-        let excused = self.enabled
-            + self.depends
-            + self.reindexed
-            + self.renamed
-            + self.copied
-            + self.met
-            + self.linked_mapped;
+        let excused =
+            self.enabled + self.depends + self.reindexed + self.renamed + self.copied + self.met;
         assert!(
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
+        );
+        assert!(
+            self.linked_mapped * 1000 <= cases * LINKED_MAPPED_MAX,
+            "{} of {cases} {what} cases excused as a linked move mapped through a close: {self:?}",
+            self.linked_mapped
         );
         assert!(
             self.undos.stale * 100 <= cases * STALE_MAX,
@@ -551,7 +551,14 @@ fn a_passed_close_commutes_with_the_window() {
     let t = run_closes(&mut TestRunner::new(config)).unwrap();
     eprintln!("{cases} close cases: {t:?}");
     assert!(t.checked * 1000 >= cases * CLOSED_CHECKED, "{t:?}");
+    assert!(t.linked_mapped * 1000 <= cases * LINKED_MAPPED_MAX, "{t:?}");
 }
+
+/// The most, in ‰ of a run's cases, the oracle may excuse as a linked move of bob's mapped
+/// through a close of ours (`Case::LinkedMapped`, produced by the fixed case
+/// `seen_oracle::closes::a_linked_move_onto_the_closed_track_is_linked_mapped`): measured 0-1
+/// of 4096 close cases over seeds 1-6 (#724).
+const LINKED_MAPPED_MAX: usize = 5;
 
 /// Closes the judge passed and the oracle checked exactly, in ‰ of [`run_closes`]' cases: at
 /// least this many. Measured 252-269‰ over seeds 1-6 of 4096 cases (#724); the binomial

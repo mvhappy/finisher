@@ -12,6 +12,7 @@ use crate::tx::{ChangeKind, Diff, EntityKind};
 use super::conflict::{Conflict, reasons};
 use super::engine::PreparedRebase;
 use super::footprint::{Footprint, Touch};
+use super::map::StepMap;
 
 /// The op that failed to re-run, as [`rerun_conflict`] reads it: its footprint, the
 /// footprints of our earlier ops, and the placeholders bound so far.
@@ -154,20 +155,37 @@ pub(super) fn carve_conflict(
 /// it by a ripple), and an item merely shifted into it was neither created nor changed by
 /// anyone, so [`carve_conflict`] would let the re-run delete it silently. Anything the re-run
 /// removed or edge-moved beyond what the op did in its own frame is `SAME_EDGE`, blamed on the
-/// earliest intervening record that created or changed it, else on the earliest one on its
-/// track (one that shifted it there), else on none.
+/// earliest intervening record that created or changed it; else on the earliest whose step
+/// shifted its track or moved an item there (`shifters`: each unmirrored step's map); else on
+/// the earliest on its track at all (a footprint's `tracks` also holds the tracks of any
+/// change); else on none.
 pub(super) fn range_conflict(
     ours: &Footprint,
     rerun: &Diff,
     bound: &std::collections::BTreeMap<String, String>,
     created: &BTreeSet<String>,
     theirs: &[(&str, &Footprint)],
+    shifters: &[(&str, Option<&StepMap>)],
 ) -> Option<(&'static str, Option<String>)> {
     let (x, c) = beyond(ours, rerun, bound, created).next()?;
-    let on_track = |f: &Footprint| c.track.as_ref().is_some_and(|t| f.tracks.contains(t));
+    // Every item and transition change names its track; none would only lose the blame.
+    let track = c.track.as_deref().unwrap_or_default();
+    let on_track = |f: &Footprint| f.tracks.contains(track);
+    let moved = |f: &Footprint| {
+        on_track(f)
+            && f.touches
+                .iter()
+                .any(|(_, t)| *t == Touch::Param("start".into()))
+    };
+    let shifted = |tx: &str| {
+        shifters
+            .iter()
+            .any(|(t, m)| *t == tx && m.is_some_and(|m| m.shifts_track(track)))
+    };
     let blame = theirs
         .iter()
         .find(|(_, f)| changed(f, x))
+        .or_else(|| theirs.iter().find(|(tx, f)| shifted(tx) || moved(f)))
         .or_else(|| theirs.iter().find(|(_, f)| on_track(f)))
         .map(|(tx, _)| tx.to_string());
     Some((reasons::SAME_EDGE, blame))

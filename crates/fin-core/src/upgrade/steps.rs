@@ -132,9 +132,9 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
 /// their time form, spec §5.12), though the stored record step is not; 3 → 4 through 7 → 8 are
 /// identities for records and snapshots too (the module docs of [`super`]). 8 → 9 is not: a
 /// schema-8 `asset.add` no longer decodes, and the client-op step from 8
-/// ([`super::client_ops`]) refuses it. 9 → 10 is (additive); so is 10 → 11 (breaking for
-/// readers, since `track.closeRange` moves items they know, but a client tx at 10 means the same
-/// at 11). A bump adds its `from` here, or leaves it out when the
+/// ([`super::client_ops`]) refuses it. 9 → 10 is one (an additive step), and 10 → 11 is one
+/// too: that step is breaking for readers (`track.closeRange` moves items they know), but a
+/// client tx at 10 means the same at 11. A bump adds its `from` here, or leaves it out when the
 /// step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
 /// step reads it, as is any version above the current one). The test-only additive skew step
 /// from [`crate::model::REAL_SCHEMA_VERSION`] (#317) is one; the breaking one has a client-op

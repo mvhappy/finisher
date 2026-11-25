@@ -859,8 +859,8 @@ fn check(
         return Ok(Case::Met);
     }
     if !linked_mapped.is_empty()
-        && left.as_ref().map(|p| strip(p, &linked_mapped))
-            == right.as_ref().map(|p| strip(p, &linked_mapped))
+        && left.as_ref().map(|p| closes::unstarted(p, &linked_mapped))
+            == right.as_ref().map(|p| closes::unstarted(p, &linked_mapped))
     {
         return Ok(Case::LinkedMapped);
     }

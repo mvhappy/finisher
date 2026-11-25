@@ -203,6 +203,27 @@ fn a_range_stretched_over_an_item_merely_shifted_into_it_conflicts() {
     );
 }
 
+/// Lane C's probe (#724 review): the stretch is blamed on the ripple that shifted the track (the
+/// move, tx-m), not on an earlier edit that merely touched an item there (tx-p).
+#[test]
+fn a_stretch_is_blamed_on_the_record_that_shifted_the_track() {
+    let mut log = MemLog::new(four());
+    log.commit("main", "tx-p", "bob", vec![opacity("c4")]);
+    log.commit(
+        "main",
+        "tx-m",
+        "bob",
+        vec![move_to("c2", "t1", secs(0), InsertMode::Ripple)],
+    );
+    let e = log
+        .commit_at("main", "tx-b", "alice", 0, vec![close(2, 4)])
+        .unwrap_err();
+    assert_eq!(
+        conflict(Err(e)),
+        (reasons::SAME_EDGE.to_string(), Some("tx-m".into()))
+    );
+}
+
 /// An undo of a close after another author's ripple before `from`: the range comes back where it
 /// is now, his insert stays.
 #[test]

@@ -299,8 +299,14 @@ pub fn rebase_prepared(
         }
         // A closed range may do at the head only what it did in its own frame (`range_conflict`).
         if matches!(op, Op::TrackCloseRange(_))
-            && let Some((reason, against)) =
-                range_conflict(&fp, &rerun, run.bound(), &created, &theirs)
+            && let Some((reason, against)) = range_conflict(
+                &fp,
+                &rerun,
+                run.bound(),
+                &created,
+                &theirs,
+                &shifters(r.steps),
+            )
         {
             return Err(Conflict::new(tx_id, k, reason, against));
         }
@@ -516,6 +522,18 @@ fn unmirrored_footprints(steps: &[Prepared]) -> Result<Vec<(&str, &Footprint)>, 
         }
     }
     Ok(out)
+}
+
+/// The txIds of the unmirrored steps, each with its map: what shifted a track
+/// (`range_conflict`'s blame).
+fn shifters(steps: &[Prepared]) -> Vec<(&str, Option<&StepMap>)> {
+    let paired = mirrored(steps).unwrap_or_else(|_| vec![false; steps.len()]);
+    steps
+        .iter()
+        .zip(paired)
+        .filter(|(_, p)| !p)
+        .map(|(s, _)| (&*s.tx_id, s.map.as_ref().ok()))
+        .collect()
 }
 
 /// Which steps are in a mirrored pair. A `mirror_of` must name an earlier step that is in no

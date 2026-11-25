@@ -101,3 +101,58 @@ pub fn carried(ours: &[Shift], c: &CommittedTx) -> Vec<Shift> {
         })
         .collect()
 }
+
+/// `p` with the `start` of items `ids` set to zero, each track's items in id order: the sides
+/// compared on everything of those items but where they start.
+pub fn unstarted(p: &Project, ids: &[String]) -> Project {
+    let mut p = p.clone();
+    for t in p.timelines.iter_mut().flat_map(|tl| &mut tl.tracks) {
+        for i in t.items.iter_mut().filter(|i| ids.contains(&i.id)) {
+            i.start = Rational::zero();
+        }
+        t.items.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    p
+}
+
+/// A linked ripple move of bob's onto the track ours closes, after the range: mapped through
+/// our shift, the moved item lands where it is at the base, but its member on another track
+/// moves by the mapped delta, a second earlier (`Case::LinkedMapped`).
+#[test]
+fn a_linked_move_onto_the_closed_track_is_linked_mapped() {
+    use crate::common::moves::{link, move_to};
+    use crate::common::{apply, audio_asset, insert, secs, with_clips};
+    let t4: Op = fin_core::TrackAdd {
+        id: "$t".into(),
+        timeline: "tl1".into(),
+        kind: fin_core::TrackKind::Video,
+        index: None,
+        name: None,
+    }
+    .into();
+    let p = apply(
+        &with_clips(&[4]),
+        vec![
+            t4,
+            audio_asset("$b", secs(20)),
+            insert("$s", "t2", secs(0), "$b", secs(0), secs(4)),
+            insert("$x", "$t", secs(0), "a1", secs(10), secs(6)),
+            link(&["c1", "$s"], "$l"),
+        ],
+    )
+    .project;
+    let mut log = super::Log::new(p);
+    log.commit(
+        "bob",
+        "b1",
+        vec![move_to("c1", "t3", secs(6), fin_core::InsertMode::Ripple)],
+    );
+    let close: Op = TrackCloseRange {
+        track: "t3".into(),
+        from: Rational::zero(),
+        to: secs(1),
+    }
+    .into();
+    let got = super::commutes_ops(&log, (0, 1), vec![close]).unwrap();
+    assert!(matches!(got, super::Case::LinkedMapped), "{got:?}");
+}
