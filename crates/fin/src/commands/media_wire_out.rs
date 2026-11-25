@@ -174,4 +174,3 @@ pub struct PlanSample {
     pub at: Rational,
     pub blake3: String,
 }
-

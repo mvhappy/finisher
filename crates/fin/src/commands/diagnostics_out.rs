@@ -145,7 +145,9 @@ pub struct ExportLine {
     pub ctx: Option<EntryCtx>,
     /// The kind's payload (`Envelope.payload` is a `Value`, its schema `AnyPayload`'s), its
     /// content fields removed for `fin`: a stored type, typed by its reference (#740).
-    #[schemars(schema_with = "crate::registry_output::stored_value::<fin_core::events::AnyPayload>")]
+    #[schemars(
+        schema_with = "crate::registry_output::stored_value::<fin_core::events::AnyPayload>"
+    )]
     pub payload: Value,
 }
 

@@ -155,7 +155,13 @@ fn every_always_sent_nullable_key_is_required_and_nullable_in_both() {
     // The schema half by reference (#740): a type's reference or `null` (`ref_or_null`), marked
     // `x-stored` for a stored type (`stored_or_null`).
     let by_ref = |a: &str| {
-        ["stored_or_null::<", "ref_or_null::<", "stored_probe_or_null\""].iter().any(|f| {
+        [
+            "stored_or_null::<",
+            "ref_or_null::<",
+            "stored_probe_or_null\"",
+        ]
+        .iter()
+        .any(|f| {
             a.contains(&format!(
                 "#[schemars(required, schema_with = \"crate::registry_output::{f}"
             ))
@@ -370,8 +376,12 @@ fn every_output_type_refuses_unknown_keys() {
             all_closed(&raw, "", &mut here);
             let stored = stored_defs(&raw);
             here.retain(|at| {
-                let def = at.strip_prefix("/$defs/").map(|r| r.split('/').next().unwrap_or(r));
-                !OPEN_DEFS.iter().any(|d| at == d || at.starts_with(&format!("{d}/")))
+                let def = at
+                    .strip_prefix("/$defs/")
+                    .map(|r| r.split('/').next().unwrap_or(r));
+                !OPEN_DEFS
+                    .iter()
+                    .any(|d| at == d || at.starts_with(&format!("{d}/")))
                     && !def.is_some_and(|d| stored.contains(d))
             });
             open.extend(here.into_iter().map(|at| format!("{}: {at}", c.id())));

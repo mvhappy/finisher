@@ -112,7 +112,12 @@ pub struct ReviewItem {
 /// A review's subject on the wire (`ReviewSubjectSchema`): a `mergeConflict`'s conflicts
 /// (`fin_core`'s `Conflict`s the merge reported) or a `pluginSuggestion`'s plugin.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ReviewSubject {
     Conflicts { conflicts: Vec<fin_core::Conflict> },
     Plugin { plugin_id: String },
