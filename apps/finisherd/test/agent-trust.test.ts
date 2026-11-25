@@ -315,7 +315,7 @@ describe("the console", () => {
 
 describe("agent migration 0004", () => {
   test("a server before 0004 refuses the database (it would enforce no rules)", () => {
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 17, minReaderVersion: 15 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 18, minReaderVersion: 15 });
   });
 
   test("rootSession and depth: rows before it are their own root at depth 0; new rows too", () => {

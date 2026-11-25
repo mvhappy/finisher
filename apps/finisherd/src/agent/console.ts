@@ -435,7 +435,7 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
     return confirmed<{ gc?: { deleted: readonly string[]; bytes: number; skipped: readonly unknown[]; more?: true }; gcError?: { code: string; message: string } }>(
       c,
       ctx.prompt,
-      `This deletes agent session ${id} (${session.role}, ${session.status}): it ends now and its conversation, runs and approvals are removed. ${session.rootBranch === undefined ? "" : `Its branch ${session.rootBranch} stays. `}${gc ? `Its unregistered files in workspace/${id}/ are deleted too. ` : ""}What the journal recorded under your consent stays too.`,
+      `This deletes agent session ${id} (${session.role}, ${session.status}): it ends now and its conversation, runs and approvals are removed. ${session.rootBranch === undefined ? "" : `Its branch ${session.rootBranch} stays. `}${gc ? `Its unregistered files in workspace/${id}/, and the copies it placed in assets/ that no commit ever named and that are 24 h old or more, are deleted too. ` : ""}What the journal recorded under your consent stays too.`,
       typeName("session id's first 8 characters", id.slice(0, 8)),
       "agent.session.delete",
       { sessionId: id, ...(gc ? { gcWorkspace: true } : {}) },

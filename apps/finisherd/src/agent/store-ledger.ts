@@ -16,6 +16,9 @@ import { TOMBSTONE_SQL } from "./workspace/tombstones.ts";
  */
 export async function purgeTxRows(cs: ControlStore, of: { readonly projectId: string } | { readonly sessionId: string }): Promise<number> {
   const [column, value] = "projectId" in of ? ["projectId", of.projectId] : ["sessionId", of.sessionId];
+  // A removed project's tombstones first, in a transaction of their own (#731 review): the batched
+  // deletes below are many transactions, and a purge cut short is run again.
+  if ("projectId" in of) cs.tx(() => cs.db.prepare("DELETE FROM workspace_tombstones WHERE projectId = ?").run(of.projectId));
   // Their outcomes first, while the rows still name them.
   await Effect.runPromise(
     cs.deleteInBatches(
@@ -23,9 +26,7 @@ export async function purgeTxRows(cs: ControlStore, of: { readonly projectId: st
       [value],
     ),
   );
-  const n = await Effect.runPromise(cs.deleteInBatches(`DELETE FROM session_txs WHERE txId IN (SELECT txId FROM session_txs WHERE ${column} = ? LIMIT ?)`, [value]));
-  if ("projectId" in of) cs.db.prepare("DELETE FROM workspace_tombstones WHERE projectId = ?").run(of.projectId);
-  return n;
+  return Effect.runPromise(cs.deleteInBatches(`DELETE FROM session_txs WHERE txId IN (SELECT txId FROM session_txs WHERE ${column} = ? LIMIT ?)`, [value]));
 }
 
 /**

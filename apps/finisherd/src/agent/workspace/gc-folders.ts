@@ -10,9 +10,11 @@
 // - below `workspace/shared/look/` and `workspace/shared/qa/` (`SHARED_GC`), each only when its own
 //   modification time, read before any file went, passes the shared rule's age (7 days, or the
 //   request's `olderMs`).
+// - a tombstoned session's folder that held no file at the listing (#731 review: one #668's gc
+//   emptied while keeping its root), with its subfolders, deepest first (`removeBareRoots`).
 // Never `workspace/`, `workspace/shared/` or a folder directly under it, `assets/` or anything in
 // it, `.finisher/tmp/place/`, a live session's folders, or a folder this deletion did not empty.
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { WORKSPACE_DIR } from "@finisher/contracts";
 import { workspaceRemoveFolders } from "@finisher/fin-node";
@@ -67,4 +69,27 @@ export async function removeEmptied(root: TrustedRoot, removed: readonly GcEntry
   const order = [...folders].sort((a, b) => depth(b) - depth(a) || (a < b ? 1 : a > b ? -1 : 0));
   const results = await workspaceRemoveFolders(root.real, order, { dev: root.dev, ino: root.ino });
   return results.filter((r) => r === "removed").length;
+}
+
+/** The folders beneath `rel` (no link entered), deepest first; the listing only proposes, the removal checks each. */
+async function foldersBeneath(root: TrustedRoot, rel: string): Promise<string[]> {
+  const out: string[] = [];
+  const entries = await readdir(join(root.real, rel), { withFileTypes: true }).catch(() => []);
+  for (const e of entries) if (e.isDirectory()) out.push(...(await foldersBeneath(root, `${rel}/${e.name}`)), `${rel}/${e.name}`);
+  return out;
+}
+
+/**
+ * Removes each tombstoned session folder of `sessions` (one that held no file at the listing)
+ * with its subfolders, deepest first, each only while empty (a folder above one refused is not
+ * tried, so one holding anything new stays); answers how many went.
+ */
+export async function removeBareRoots(root: TrustedRoot, sessions: readonly string[]): Promise<number> {
+  let n = 0;
+  for (const s of sessions) {
+    const top = `${WORKSPACE_DIR}/${s}`;
+    const results = await workspaceRemoveFolders(root.real, [...(await foldersBeneath(root, top)), top], { dev: root.dev, ino: root.ino });
+    n += results.filter((r) => r === "removed").length;
+  }
+  return n;
 }

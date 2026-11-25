@@ -6,8 +6,9 @@
 // stored or listed), so no remembered allow lifts it (`RuleSet`: a managed ask never is) and a role,
 // local, project or user `allow` never does (an allow lifts no ask). **Only an explicit managed
 // `allow`** lifts it: a rule of the managed file whose command is exactly `workspace.gc` (or
-// `rpc:workspace.gc`; a glob is not explicit), its `where` holding. A `deny` anywhere still wins,
-// and another layer's ask on the command still stands. The ask is the chain's: a running session's
+// `rpc:workspace.gc`; a glob is not explicit), its `where` holding. For an agent principal a `deny`
+// of any layer still wins and another layer's ask on the command still stands; an MCP or plugin
+// principal sees no command rules (`commandRules`), only this ask and the managed allow that lifts it. The ask is the chain's: a running session's
 // durable card (its arguments, and so its grant, the list), else `APPROVAL_REQUIRED`, as for any
 // rule ask of a principal with no active run (`approvals.ts` `agentAsk`).
 import type { Rule } from "@finisher/contracts";

@@ -166,7 +166,7 @@ describe("agent.session.delete {gcWorkspace} (#731)", () => {
   test("an agent cannot reach it: agent.session.delete is a session driver's (a person's), flag or not", async () => {
     const { ended, a } = await sessions();
     const e = await a.call("agent.session.delete", { sessionId: ended.id, gcWorkspace: true, challenge: "x" });
-    expect(e.ok).toBe(false);
+    expect(code(e)).toBe("SCOPE_DENIED");
     expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(true);
     expect(server.core.store.get(ended.id)).toBeDefined();
   });
@@ -234,5 +234,18 @@ describe("finisherd workspace gc", () => {
     expect([bare.exit, bare.err.includes("--older takes a duration")]).toEqual([2, true]);
     const aged = await run([...args, "--older", "36h"], person());
     expect(aged.out, aged.err).toContain("Nothing to delete.");
+  });
+
+  test("an emptied tombstoned folder is offered and removed though no file is listed (#731 review)", async () => {
+    const { ended } = await sessions();
+    for (const f of ["a.png", "b.png"]) rmSync(join(dir, "workspace", ended.id, f));
+    mkdirSync(join(dir, "workspace", ended.id, "sub"));
+    ok(await confirmed(await server.console(), "agent.session.delete", { sessionId: ended.id }));
+    const yes = person();
+    const done = await run(["workspace", "gc", "--project", projectId, "--json"], yes);
+    expect(done.exit, done.err).toBe(0);
+    expect(yes.shown[0]).toContain("1 emptied session folder");
+    expect(JSON.parse(done.out)).toMatchObject({ deleted: [], folders: 2 });
+    expect(existsSync(join(dir, "workspace", ended.id))).toBe(false);
   });
 });

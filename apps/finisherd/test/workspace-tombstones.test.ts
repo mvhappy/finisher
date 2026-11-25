@@ -219,6 +219,30 @@ describe("gc of a tombstoned folder", () => {
     expect(existsSync(join(dir, "workspace", s))).toBe(true);
   });
 
+  test("an emptied tombstoned folder (no file left: #668's gc kept its root) is removed with its empty subfolders, and its tombstone dropped; one with a file left keeps its root (#731 review)", async () => {
+    const empty = await ended();
+    const kept = await ended();
+    mkdirSync(join(dir, "workspace", empty, "sub", "deeper"), { recursive: true });
+    mkdirSync(join(dir, "workspace", kept, "sub"), { recursive: true });
+    // Not a candidate: younger than the request's age.
+    write(`workspace/${kept}/fresh.png`, "f");
+    await store.delete(empty);
+    await store.delete(kept);
+    const listed = await gc({ dryRun: true, olderMs: DAY });
+    // Nothing to list, but a deletion has folders to remove: the dry run says so.
+    expect(listed).toMatchObject({ deleted: [], folders: 1 });
+    const done = await gc({ olderMs: DAY, list: listed.list });
+    expect(done.deleted).toEqual([]);
+    // `deeper`, `sub` and the root.
+    expect(done.folders).toBe(3);
+    expect(existsSync(join(dir, "workspace", empty))).toBe(false);
+    expect(existsSync(join(dir, "workspace", kept, "fresh.png"))).toBe(true);
+    expect(existsSync(join(dir, "workspace", kept, "sub"))).toBe(true);
+    expect(tombstones().map((x) => x.sessionId)).toEqual([kept]);
+    // `--session` of the other: nothing.
+    expect((await gc({ dryRun: true, session: kept, olderMs: DAY })).folders).toBe(0);
+  });
+
   test("a tombstone whose folder is gone is dropped by a deletion; one of another project stays", async () => {
     const s = await ended();
     const other = await ended(Q);
