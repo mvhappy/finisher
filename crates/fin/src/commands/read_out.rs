@@ -10,8 +10,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `fin look`: the frames drawn, or (`--no-wait`) the job drawing them; `timeline` and `at`
-/// as resolved; `kind` says which (#571). A `job` is the job's id in every answer.
+/// `fin look`: the stills drawn, or (`--no-wait`) the job drawing them; `timeline` and `times`
+/// (`--at`) as resolved; `kind` says which (#571). A `job` is the job's id in every answer.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum LookOutput {
@@ -19,14 +19,14 @@ pub enum LookOutput {
     Queued(LookQueued),
 }
 
-/// `media.look`'s result (`fin-media`'s `LookResult`).
+/// `media.look`'s result (`fin-media`'s `LookResult`, its `frames` as `stills`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LookDrawn {
     pub timeline: String,
-    pub at: Vec<Rational>,
-    /// In `at` order: each frame's file, size, plan digest and source.
-    pub frames: Vec<Value>,
+    pub times: Vec<Rational>,
+    /// In `times` order: each frame's file, size, plan digest and source.
+    pub stills: Vec<Value>,
     /// The layers left out, and why.
     pub skipped: Vec<Value>,
     /// The GPU adapter that drew them.
@@ -38,7 +38,7 @@ pub struct LookDrawn {
 #[serde(deny_unknown_fields)]
 pub struct LookQueued {
     pub timeline: String,
-    pub at: Vec<Rational>,
+    pub times: Vec<Rational>,
     /// The job's id.
     pub job: String,
 }
@@ -113,16 +113,16 @@ pub struct RenderTemplates {
     pub lines: Vec<String>,
 }
 
-/// A format template (`media.templates`); `note` says why it is not supported here,
-/// `unsupported` is the refusal.
+/// A format template (`media.templates`): its version and codecs; `note` says why it is not
+/// supported here, `unsupported` is the refusal.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Template {
     pub name: String,
     pub title: String,
-    pub version: u32,
-    pub video: String,
-    pub audio: String,
+    pub template_version: u32,
+    pub video_codec: String,
+    pub audio_codec: String,
     #[serde(default)]
     pub pack: Option<TemplatePack>,
     pub supported: bool,

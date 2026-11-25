@@ -817,8 +817,8 @@ fn render_second_interrupt_exits() {
 #[test]
 fn render_pack_template_reference() {
     let templates = json!({ "templates": [
-        { "name": "av1-web", "title": "AV1 for the web", "version": 1, "video": "av1", "audio": "opus", "supported": true },
-        { "name": "@acme/pack:reel", "title": "Reel", "version": 2, "video": "av1", "audio": "opus",
+        { "name": "av1-web", "title": "AV1 for the web", "templateVersion": 1, "videoCodec": "av1", "audioCodec": "opus", "supported": true },
+        { "name": "@acme/pack:reel", "title": "Reel", "templateVersion": 2, "videoCodec": "av1", "audioCodec": "opus",
           "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
     ] });
     let ev = json!({ "type": "state", "job": view("succeeded", Some(report())) });

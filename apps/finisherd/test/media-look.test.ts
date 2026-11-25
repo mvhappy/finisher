@@ -91,10 +91,13 @@ const noGpu = (e: FinError): boolean => {
   return false;
 };
 
-/** The look's result, or `undefined` where there is no GPU. */
-async function rendered(s: Setup, over: Partial<LookRequest> = {}): Promise<LookResult | undefined> {
+/** `media.look`'s answer: the job's `LookResult`, its `frames` as `stills` (#571). */
+type LookAnswer = Omit<LookResult, "frames"> & { stills: LookResult["frames"] };
+
+/** The look's answer, or `undefined` where there is no GPU. */
+async function rendered(s: Setup, over: Partial<LookRequest> = {}): Promise<LookAnswer | undefined> {
   const exit = await Effect.runPromiseExit(s.look(over));
-  if (Exit.isSuccess(exit)) return exit.value as LookResult;
+  if (Exit.isSuccess(exit)) return exit.value as LookAnswer;
   const e = (exit.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error;
   if (e !== undefined && noGpu(e)) return undefined;
   throw new Error(`look failed: ${JSON.stringify(e ?? exit.cause)}`);
@@ -105,14 +108,14 @@ describe("media.look", () => {
     const s = await setup();
     const r = await rendered(s, { at: ["0", "1/10", "7/10"], size: { width: 80, height: 45 } });
     if (r === undefined) return;
-    expect(r.frames.map((f) => f.at)).toEqual(["0", "1/10", "7/10"]);
+    expect(r.stills.map((f) => f.at)).toEqual(["0", "1/10", "7/10"]);
     const dest = join(s.p.dir, "workspace", "shared", "look");
-    for (const f of r.frames) {
+    for (const f of r.stills) {
       expect(dirname(f.file)).toBe(dest);
       expect([f.width, f.height]).toEqual([80, 45]);
       expect(f.plan).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(readdirSync(dest).sort()).toEqual(r.frames.map((f) => basename(f.file)).sort());
+    expect(readdirSync(dest).sort()).toEqual(r.stills.map((f) => basename(f.file)).sort());
     expect(r.adapter.backend).not.toBe("");
     // The second clip's file is missing (a2): its frame is drawn and what it left out is reported.
     expect(r.skipped.map((k) => k.code)).toContain("ORIGINALS_MISSING");
@@ -175,7 +178,7 @@ describe("media.look", () => {
     expect(done.state).toBe("succeeded");
     // The same look again, waiting, is the same files (equal looks share their names).
     const again = (await rendered(s, { at: ["0", "1/10"], size: { width: 40, height: 24 } }))!;
-    expect(again.frames.map((f) => f.file)).toEqual((done.result as LookResult).frames.map((f) => f.file));
+    expect(again.stills.map((f) => f.file)).toEqual((done.result as LookResult).frames.map((f) => f.file));
   });
 
   test("the job carries the head it read, as ids", async () => {

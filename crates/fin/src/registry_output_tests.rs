@@ -171,7 +171,6 @@ const OPEN_DEFS: &[&str] = &[
     // `fin-store`'s, in its `ReviewPlan`'s heads.
     "/$defs/Generation",
     // `fin_core`'s worker diagnostics (`events::payloads`), in `fin media probe`'s `media`.
-    "/$defs/JobMedia",
     "/$defs/JobEncoder",
 ];
 

@@ -318,7 +318,7 @@ describe("the job and the RPCs", () => {
     const l = live(report, fakeFp2("a1"));
     expect(a).toMatchObject({ asset: ids.a1, tier: "540", codec: l.codec, state: "ready", key: l.key });
     const r = a.result as ProxyResult;
-    expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoder: l.decoder, frames: 12, size: { width: 160, height: 90 } });
+    expect(r).toMatchObject({ key: a.key, tier: "540", codec: l.codec, backend: l.encoder.backend, class: l.encoder.class, decoderName: l.decoder, frames: 12, dimensions: { width: 160, height: 90 } });
     // Committed for the project that asked.
     const meta = (await cache.lookup(a.key)) as EntryMeta;
     expect(meta).toMatchObject({ recipe: "proxy-540", fingerprint: fakeFp2("a1"), decoderClass: l.decoderClass, encoder: { backend: l.encoder.backend, class: l.encoder.class } });

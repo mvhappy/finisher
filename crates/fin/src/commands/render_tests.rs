@@ -91,9 +91,9 @@ fn the_report_as_lines() {
 #[test]
 fn templates_say_whether_they_are_supported_here() {
     let answer = json!({ "templates": [
-        { "name": "social-9x16-1080p", "title": "Social 9:16", "version": 1, "video": "h264", "audio": "aac",
+        { "name": "social-9x16-1080p", "title": "Social 9:16", "templateVersion": 1, "videoCodec": "h264", "audioCodec": "aac",
           "supported": false, "note": "needs the codec plugin; try av1-web" },
-        { "name": "@acme/pack:reel", "title": "Reel", "version": 2, "video": "av1", "audio": "opus",
+        { "name": "@acme/pack:reel", "title": "Reel", "templateVersion": 2, "videoCodec": "av1", "audioCodec": "opus",
           "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
     ] });
     assert_eq!(
@@ -109,9 +109,9 @@ fn templates_say_whether_they_are_supported_here() {
 fn templates_show_a_software_encoder() {
     // 6E Task 32: a template that forces a software encoder says so; `auto` says nothing.
     let answer = json!({ "templates": [
-        { "name": "@acme/pack:same", "title": "Same everywhere", "version": 1, "video": "av1", "audio": "opus",
+        { "name": "@acme/pack:same", "title": "Same everywhere", "templateVersion": 1, "videoCodec": "av1", "audioCodec": "opus",
           "encoder": "software", "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
-        { "name": "av1-web", "title": "AV1 web", "version": 1, "video": "av1", "audio": "opus", "supported": true },
+        { "name": "av1-web", "title": "AV1 web", "templateVersion": 1, "videoCodec": "av1", "audioCodec": "opus", "supported": true },
     ] });
     assert_eq!(
         template_lines(&answer),

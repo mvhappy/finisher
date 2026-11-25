@@ -125,8 +125,15 @@ function checkRequest(r: LookRequest): FinError | undefined {
 }
 
 /** A finished job's result, or its error. */
+/** The job's `LookResult` as the answer names it: its drawn `frames` as `stills` (#571). */
+function answerOf(result: unknown): unknown {
+  if (result === null || typeof result !== "object" || !("frames" in result)) return result;
+  const { frames, ...rest } = result as { frames: unknown };
+  return { stills: frames, ...rest };
+}
+
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
-  if (job.state === "succeeded") return Effect.succeed(job.result);
+  if (job.state === "succeeded") return Effect.succeed(answerOf(job.result));
   const e = job.error;
   return Effect.fail(
     e === undefined

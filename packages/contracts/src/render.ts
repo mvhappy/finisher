@@ -49,9 +49,9 @@ export const MediaTemplatesSuccess = Schema.Struct({
     Schema.Struct({
       name: Schema.String,
       title: Schema.String,
-      version: Schema.Number,
-      video: Schema.String,
-      audio: Schema.String,
+      templateVersion: Schema.Number,
+      videoCodec: Schema.String,
+      audioCodec: Schema.String,
       pack: Schema.optional(Schema.Struct({ id: Schema.String, version: Schema.String })),
       supported: Schema.Boolean,
       note: Schema.optional(Schema.String),

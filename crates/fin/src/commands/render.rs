@@ -287,10 +287,10 @@ pub fn template_lines(answer: &Value) -> Vec<String> {
             format!(
                 "{} v{} ({}): {}/{}{encoder}{pack}; {here}",
                 text(&t["name"]),
-                t["version"],
+                t["templateVersion"],
                 text(&t["title"]),
-                text(&t["video"]),
-                text(&t["audio"])
+                text(&t["videoCodec"]),
+                text(&t["audioCodec"])
             )
         })
         .collect()

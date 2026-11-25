@@ -45,7 +45,7 @@ fn a_default_look_on_a_4k_timeline_fits_both_caps_keeping_the_aspect() {
     let Some(doc) = rendered(fin(sd, &dir, &["look", "--at", "0"])) else {
         return;
     };
-    let frame = &doc["frames"][0];
+    let frame = &doc["stills"][0];
     assert_eq!(
         (&frame["width"], &frame["height"]),
         (&1500.into(), &844.into()),
@@ -70,7 +70,7 @@ fn a_default_look_on_a_4k_timeline_fits_both_caps_keeping_the_aspect() {
     );
 
     let doc = ok(fin(sd, &dir, &["look", "--at", "0", "--size", "64x36"]));
-    let frame = &doc["frames"][0];
+    let frame = &doc["stills"][0];
     assert_eq!(
         (&frame["width"], &frame["height"]),
         (&64.into(), &36.into()),

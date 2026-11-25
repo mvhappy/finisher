@@ -480,13 +480,13 @@ pub struct ProxyResult {
     pub backend: String,
     pub class: VendorClass,
     /// The decoder's backend.
-    pub decoder: String,
+    pub decoder_name: String,
     /// Proxy frames: the original's presented frames.
     pub frames: u64,
     /// The entry's bytes (its files, `meta.json` not included).
     pub bytes: u64,
     /// The proxy's coded size.
-    pub size: Size,
+    pub dimensions: Size,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ToneMapped")]
     pub tone_mapped: Option<ToneMapped>,

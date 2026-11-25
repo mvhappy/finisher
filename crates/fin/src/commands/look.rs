@@ -169,7 +169,7 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &LookArgs) -> Result<Val
         };
         m.insert("kind".into(), json!(kind));
         m.insert("timeline".into(), json!(tl.id));
-        m.insert("at".into(), json!(at));
+        m.insert("times".into(), json!(at));
     }
     Ok(answer)
 }

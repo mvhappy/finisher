@@ -7,7 +7,7 @@
 //! level is spelled out here; `fin` does not depend on `fin-media`, so a part of one that takes
 //! unknown keys there stays `Value`, named in its field's documentation.
 
-use fin_core::events::payloads::JobMedia;
+use fin_core::events::payloads::JobEncoder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +24,7 @@ use crate::commands::media_proxy::{CodecArg, TierArg};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapsOutput {
     pub codecs: Vec<Value>,
-    pub audio: Vec<Value>,
+    pub audio_codecs: Vec<Value>,
     pub encoders: Vec<Value>,
     /// Hardware encoders that failed their test clip (absent when none did).
     #[serde(default)]
@@ -78,7 +78,26 @@ pub struct ProbeOutput {
     pub failure: Option<ProbeFailure>,
     /// The job's `job.done` `media` object, when diagnostics were on at the worker.
     #[serde(default)]
-    pub media: Option<JobMedia>,
+    pub media: Option<ProbeMedia>,
+}
+
+/// The probe job's worker diagnostics: `fin_core`'s `JobMedia` (the `job.done` `media`
+/// object) as the answer names it, its `resolution` bucket as `resolutionClass`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProbeMedia {
+    pub codec: String,
+    pub backend: String,
+    pub hw: bool,
+    /// The largest frame's class (`sd`, `hd720`, `hd1080`, `qhd`, `uhd4k`, `uhd8k`).
+    pub resolution_class: String,
+    pub frames: u32,
+    pub rt_factor_milli: u32,
+    pub cache_hit: bool,
+    /// `copy` or `zeroCopy`.
+    pub copy_path: String,
+    #[serde(default)]
+    pub encoder: Option<JobEncoder>,
 }
 
 /// The first decoded picture (`fin-media`'s `FirstFrame`).
@@ -142,11 +161,11 @@ pub struct ProxyResult {
     /// Its vendor class (`fin-media`'s `VendorClass`).
     pub class: String,
     /// The decoder's backend.
-    pub decoder: String,
+    pub decoder_name: String,
     pub frames: u64,
     pub bytes: u64,
     /// The proxy's coded size.
-    pub size: FrameSize,
+    pub dimensions: FrameSize,
     /// How an HDR source was brought to SDR: `os` or `shader`.
     #[serde(default)]
     pub tone_mapped: Option<String>,
