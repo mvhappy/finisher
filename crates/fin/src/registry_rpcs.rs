@@ -79,30 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("library.ls", rpc!("library.list"), NONE),
-    row!("library.status", rpc!("library.status"), &["id"]),
-    row!(
-        "library.scan",
-        rpc!("library.scan"),
-        &["id", "full", "dirs"]
-    ),
-    row!(
-        "library.files",
-        rpc!("library.files"),
-        &["id", "dir", "state", "kind"]
-    ),
-    row!(
-        "library.show",
-        rpc!("library.file"),
-        &["id", "path", "fileId"]
-    ),
-    row!(
-        "library.search",
-        rpc!("library.search"),
-        &["query", "libraries"]
-    ),
-    row!("library.set", rpc!("library.set"), &["id"]),
-    row!("search", rpc!("library.search"), &["query", "libraries"]),
     row!("approval.wait", rpc!("agent.approval.wait"), &["id"]),
     row!(
         "approval.ls",

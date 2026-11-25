@@ -36,6 +36,8 @@ pub mod item;
 pub mod job;
 #[path = "keyframe.rs"]
 pub mod keyframe;
+#[path = "library.rs"]
+pub mod library;
 #[path = "marker.rs"]
 pub mod marker;
 #[path = "mask.rs"]
@@ -99,6 +101,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (plugin::ORDER, plugin::COMMANDS),
     (registry::ORDER, registry::COMMANDS),
     (job::ORDER, job::COMMANDS),
+    (library::ORDER, library::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -134,4 +137,5 @@ pub const ROWS: &[&[Row]] = &[
     plugin::ROWS,
     registry::ROWS,
     job::ROWS,
+    library::ROWS,
 ];
