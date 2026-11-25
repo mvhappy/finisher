@@ -158,6 +158,7 @@ fn a_malformed_node_is_invalid_at_fetch_not_absent() {
             v.as_ref(),
             &out,
             r.clock.as_ref(),
+            &this_host(),
         )
     };
     for (id, version) in [

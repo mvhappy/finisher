@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { assetFor, copyDist, distOf, fetchElectronFfmpeg, libraryPath, readRecords, sha256Of, verifySha256 } from "./fetch-electron-ffmpeg.mjs";
+import { NO_LINKS } from "./gate-helpers.mjs";
 
 test("assetFor reads the record of the platform and builds the release URL", () => {
   const records = readRecords();
@@ -24,9 +25,10 @@ test("the recorded Electron version is the pinned one", () => {
 });
 
 test("libraryPath: beside the executable, inside the framework on macOS", () => {
-  assert.equal(libraryPath("/d", "linux"), "/d/libffmpeg.so");
-  assert.equal(libraryPath("/d", "win32"), "/d/ffmpeg.dll");
-  assert.match(libraryPath("/d", "darwin"), /Electron Framework\.framework\/Versions\/A\/Libraries\/libffmpeg\.dylib$/);
+  // Joined with the host's separator: `dist` is a host path (#689).
+  assert.equal(libraryPath("/d", "linux"), join("/d", "libffmpeg.so"));
+  assert.equal(libraryPath("/d", "win32"), join("/d", "ffmpeg.dll"));
+  assert.ok(libraryPath("/d", "darwin").endsWith(join("Electron Framework.framework", "Versions", "A", "Libraries", "libffmpeg.dylib")));
 });
 
 test("a download whose SHA-256 differs from the record is refused and nothing is kept", async () => {
@@ -55,7 +57,7 @@ test("distOf: the folder of the executable, on macOS the folder holding Electron
   assert.equal(distOf("/d/Electron.app/Contents/MacOS/Electron", "darwin"), "/d");
 });
 
-test("copyDist keeps relative symbolic links relative (a framework's Versions/Current)", () => {
+test("copyDist keeps relative symbolic links relative (a framework's Versions/Current)", { skip: NO_LINKS }, () => {
   const dir = mkdtempSync(join(tmpdir(), "fin-copy-"));
   try {
     const from = join(dir, "dist");

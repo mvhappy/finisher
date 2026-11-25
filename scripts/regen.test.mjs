@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fixtureRoot } from "./gate-helpers.mjs";
+import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
 
 const REGEN = fileURLToPath(new URL("./regen.mjs", import.meta.url));
 
@@ -377,7 +377,7 @@ test("an exporter changing the lock without --lock fails and is undone", () => {
   }
 });
 
-test("symlinked_generated_path_is_refused", () => {
+test("symlinked_generated_path_is_refused", { skip: NO_LINKS }, () => {
   // out/schema.json points at a tracked source: writing it would overwrite notes.txt.
   const root = repo();
   rmSync(join(root, "out/schema.json"));
@@ -453,7 +453,7 @@ test("emitter paths with a Windows separator are normalized", () => {
   assert.equal(read(root, "gen/mirror.txt"), "m:a.txt\nm:b.txt\nm:c.txt\n");
 });
 
-test("runs as main through a symlinked path", () => {
+test("runs as main through a symlinked path", { skip: NO_LINKS }, () => {
   const dir = fixtureRoot({});
   symlinkSync(REGEN, join(dir, "regen-link.mjs"));
   const r = spawnSync(process.execPath, [join(dir, "regen-link.mjs"), "--bogus"], { encoding: "utf8" });

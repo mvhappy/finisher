@@ -80,6 +80,8 @@ export async function run() {
     outputs.push({ name: `eval ${args[0]}`, text: `${r.stdout}${r.stderr}` });
     return { status: r.status, signal: r.signal, out: `${r.stdout}${r.stderr}` };
   };
+  /** Whether a runner killed itself (`FIN_EVAL_TEST_CRASH`): SIGKILL on POSIX; on Windows no signal and a non-zero exit code (#488, #689). */
+  const killedItself = (r) => (process.platform === "win32" ? r.signal === null && r.status !== null && r.status !== 0 : r.signal === "SIGKILL");
   /** `pnpm eval report`, in this process: the command has no `--root` (it reads the checkout's `archive/`), so `main` takes the temp checkout as its context. */
   const reportCmd = async (root, args) => {
     const { main } = await import(pathToFileURL(CLI).href);
@@ -205,7 +207,7 @@ export async function run() {
     const deep = makeRoot(tmp, "d".repeat(72));
     const crash = { FIN_TEST_HOOKS: "1", FIN_EVAL_TEST_CRASH: "running" };
     const killed = evalCmd(deep, ["run", "--cli", "fake", "--tasks", tasksA, "--run-id", "kill", "--yes"], crash);
-    assertEqual(killed.signal, "SIGKILL", `the runner was not killed: ${killed.out}`);
+    assertEqual(killedItself(killed), true, `the runner was not killed: ${killed.out}`);
     const killDir = runDirOf(deep, "kill");
     runs.push([killDir, deep]);
     const firstPid = serverPid(killDir);
@@ -239,7 +241,7 @@ export async function run() {
 
     step(6, "pnpm eval clean removes a deep run's server data and stops its server");
     const gone = evalCmd(deep, ["run", "--cli", "fake", "--tasks", tasksA, "--only", "title-card", "--run-id", "gone", "--yes"], crash);
-    assertEqual(gone.signal, "SIGKILL", `the second runner was not killed: ${gone.out}`);
+    assertEqual(killedItself(gone), true, `the second runner was not killed: ${gone.out}`);
     const goneDir = runDirOf(deep, "gone");
     runs.push([goneDir, deep]);
     const gonePid = serverPid(goneDir);
@@ -250,15 +252,13 @@ export async function run() {
     const cleaned = evalCmd(deep, ["clean", "gone"]);
     assertEqual(cleaned.status, 0, `clean: ${cleaned.out}`);
     if (WIN) {
-      // Nothing of the run is outside archive/: clean removes nothing and stops nothing.
+      // Nothing of the run is outside archive/, so clean removes no data; it stops the server as
+      // on every OS (#475: the server first, wherever its data is; #689).
       if (!cleaned.out.includes("keeps no server data outside archive/")) throw new Error(`clean on Windows: ${cleaned.out}`);
+      if (!cleaned.out.includes(`stopped run gone's server (pid ${gonePid})`)) throw new Error(`clean did not stop the server (Windows): ${cleaned.out}`);
       if (lstatOf(join(goneDir, "server"))?.isDirectory() !== true) throw new Error("clean removed the run folder's own server data (Windows)");
-      if (!alive(gonePid)) throw new Error("the second eval server is gone before the scenario stopped it (Windows)");
-      process.kill(gonePid, "SIGKILL");
-      const deadline = Date.now() + 10_000;
-      while (alive(gonePid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
     }
-    if (alive(gonePid)) throw new Error(WIN ? "the second eval server outlived its SIGKILL" : "clean left the server running");
+    if (alive(gonePid)) throw new Error("clean left the server running");
     servers.delete(gonePid);
     assertEqual(shortFolders(), [], "server data after clean");
     if (!WIN) assertEqual(lstatOf(join(goneDir, "server")), undefined, "the run folder's link after clean");
@@ -295,7 +295,8 @@ export async function run() {
       for (const n of needles) if (s.text.includes(n)) throw new Error(`the planted ${n === BRIEF_MARK ? "brief marker" : "secret"} is in ${s.name}`);
     }
     for (const name of ["runs.jsonl", "summary.md", "attempts.jsonl", "run.json"]) {
-      if (!sources.some((s) => s.name.endsWith(`/${name}`) || s.name === name)) throw new Error(`the leak grep did not read ${name}`);
+      // A file's name is its path below the run folder, with the host's separator (#689).
+      if (!sources.some((s) => s.name.replaceAll("\\", "/").endsWith(`/${name}`) || s.name === name)) throw new Error(`the leak grep did not read ${name}`);
     }
     log(`leak grep: ${needles.length} needles over ${sources.length} sources (${files} run files, ${taskCopies} of them a key's task with its brief), no hit`);
 

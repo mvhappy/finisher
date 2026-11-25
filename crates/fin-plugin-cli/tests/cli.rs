@@ -305,6 +305,46 @@ fn publish_refuses_existing_version() {
 }
 
 #[test]
+fn publish_passes_declared_removals_to_the_name_gate() {
+    let r = registry();
+    let publish_removing = |pkg: &str, removes: &[&str]| {
+        let mut args = vec![
+            "registry",
+            "publish",
+            &r.repo,
+            pkg,
+            "--keys",
+            &r.keys,
+            "--key",
+            &r.publisher,
+            "--removes",
+        ];
+        args.extend_from_slice(removes);
+        r.env.run(&args)
+    };
+    // Nothing before it: nothing to remove (#747).
+    let first = r.env.pkg("@acme/pack", "1.0.0", None);
+    let o = publish_removing(&first, &["tidy"]);
+    assert_ne!(o.code, 0);
+    assert_eq!(o.err()["code"], "INVALID_REQUEST", "{}", o.stderr);
+    assert_eq!(o.err()["details"]["reason"], "noVersionBefore");
+    assert_eq!(r.publish(&first).code, 0);
+    // A declared command that did not go is refused, even in a major.
+    let next = r.env.pkg("@acme/pack", "2.0.0", None);
+    let o = publish_removing(&next, &["tidy", "sort"]);
+    assert_ne!(o.code, 0);
+    assert_eq!(o.err()["code"], "PLUGIN_COMMAND_RENAMED", "{}", o.stderr);
+    assert_eq!(
+        o.err()["details"]["changes"],
+        json!([
+            { "reason": "notRemoved", "name": "sort", "command": "sort" },
+            { "reason": "notRemoved", "name": "tidy", "command": "tidy" }
+        ])
+    );
+    assert_eq!(r.publish(&next).code, 0);
+}
+
+#[test]
 fn publish_fills_custom_metadata_from_manifest() {
     let r = registry();
     let pkg = r.env.pkg(

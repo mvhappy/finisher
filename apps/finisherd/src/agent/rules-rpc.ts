@@ -24,6 +24,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import { adoptionOf, withAdoption } from "./adopt.ts";
+import { auditRule } from "./audit-rule.ts";
 import { type CommandNaming, NAMING } from "./command-of.ts";
 import { hostPathFlag, localize } from "./localize.ts";
 import { originOf } from "./portable-names.ts";
@@ -98,7 +99,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
     deps.audit.append({ kind, principal: { kind: p.kind, id: p.id }, outcome: "ok", details });
   const ruleDetails = (rpc: string, r: LocalRule) => ({
     rpc,
-    ruleId: r.id,
+    ...auditRule(r.id),
     layer: r.layer,
     value: r.effect,
     ...(r.projectId === undefined ? {} : { projectId: r.projectId }),
@@ -184,19 +185,19 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         if (project === undefined || !inReach(p, project)) return { removed: false };
         // An adopted allow named without its project is declined here, the file left for everyone (#687 P2).
         if (projectId === undefined && ruleStore.decline(project, id, `${p.kind}:${p.id}`, deps.clock.now())) {
-          audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project, declined: true });
+          audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ...auditRule(id), layer: "project", projectId: project, declined: true });
           return { removed: false, declined: true as const };
         }
         // A rules-file record's id is refused with its hint (`inRulesFile`); an unreadable file forgets the record alone.
         const r = removeRemembered({ dirOf: deps.dirOf, ruleStore }, project, id);
-        if (r.removed || r.forgotten === true) audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ruleId: id, layer: "project", projectId: project });
+        if (r.removed || r.forgotten === true) audited("agent.rule.remove", p, { rpc: "agent.rules.remove", ...auditRule(id), layer: "project", projectId: project });
         return r;
       })),
     "agent.rules.localize": (
       { projectId, dryRun, expectedHash, expectedRememberedHash }: { projectId: string; dryRun?: boolean; expectedHash?: string; expectedRememberedHash?: string },
       options: object,
     ) =>
-      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock }, projectId, by(options), {
+      guard("agent.rules.localize", sync(() => localize({ ruleStore, dirOf: deps.dirOf, audit: deps.audit, clock: deps.clock, ...(deps.naming === undefined ? {} : { naming: deps.naming }) }, projectId, by(options), {
         dryRun: dryRun === true,
         ...(expectedHash === undefined ? {} : { expectedHash }),
         ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
@@ -224,7 +225,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         const hashes = { ...(promptsHash === undefined ? {} : { promptsHash }), ...(hooksHash === undefined ? {} : { hooksHash }) };
         const remembered = rememberedHash === undefined ? {} : { rememberedHash };
         audited("agent.project.trust", p, { rpc: "agent.project.trust", projectId, rulesHash: trust.rulesHash, ...hashes, ...remembered, adopted: adopted.length });
-        for (const r of adopted) audited("agent.rule.add", p, { rpc: "agent.project.trust", ruleId: r.id, layer: "project", value: "allow", projectId, from: "adopt" });
+        for (const r of adopted) audited("agent.rule.add", p, { rpc: "agent.project.trust", ...auditRule(r.id), layer: "project", value: "allow", projectId, from: "adopt" });
         return { projectId, rulesHash: trust.rulesHash, rulesTotal: count, ...hashes, ...remembered, adoptedTotal: adopted.length, trustedAt: trust.trustedAt };
       })),
   };

@@ -37,6 +37,7 @@ import type { SessionEvent } from "./session.ts";
 import type { AgentStore, Appended, Applied, NewNode } from "./store.ts";
 import { sessionNotFound } from "./store-rows.ts";
 import { WatchHub } from "./watch-hub.ts";
+import { approvalNode } from "./runtime-nodes.ts";
 
 /** What the engine is built from (`runtime-deps.ts`). */
 export type { RuntimeDeps } from "./runtime-deps.ts";
@@ -180,6 +181,12 @@ export abstract class RuntimeEngine {
   }
 
   // Writes, then the watchers ---------------------------------------------------------------
+
+  /** A chain call a remembered allow let through (#747): its decision record, an `approval` node in the active run. */
+  async approvalLifted(sessionId: string, payload: Record<string, unknown>): Promise<void> {
+    const runId = this.store.activeRun(sessionId);
+    if (runId !== null) await this.append(approvalNode(sessionId, runId, payload));
+  }
 
   protected async append(n: NewNode): Promise<Appended> {
     const a = await this.store.appendNode(n);

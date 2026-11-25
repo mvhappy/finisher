@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { FinError, ListedRule, Rule } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ruleRef } from "../src/agent/audit-rule.ts";
 import { adoptable } from "../src/agent/adopt.ts";
 import { manualClock } from "../src/agent/clock.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
@@ -157,8 +158,8 @@ describe("adoption at trust", () => {
     expect(listedOf("h")?.adoptable).toBeUndefined();
     expect(audits.find((a) => a.kind === "agent.project.trust")?.details).toEqual({ rpc: "agent.project.trust", projectId: P, rulesHash: NO_FILE, rememberedHash: hash, adopted: 2 });
     expect(audits.filter((a) => a.kind === "agent.rule.add").map((a) => a.details)).toEqual([
-      { rpc: "agent.project.trust", ruleId: "a", layer: "project", value: "allow", projectId: P, from: "adopt" },
-      { rpc: "agent.project.trust", ruleId: "p", layer: "project", value: "allow", projectId: P, from: "adopt" },
+      { rpc: "agent.project.trust", ruleRef: ruleRef("a"), layer: "project", value: "allow", projectId: P, from: "adopt" },
+      { rpc: "agent.project.trust", ruleRef: ruleRef("p"), layer: "project", value: "allow", projectId: P, from: "adopt" },
     ]);
   });
 
@@ -323,7 +324,7 @@ describe("revoking an adopted allow", () => {
     expect(declinedRows()).toEqual([{ projectId: P, ruleId: "a", command: "checkpoint", by: "console:owner" }]);
     expect(listedOf("a")).toMatchObject({ declined: true });
     expect(listedOf("a")?.adoptable).toBeUndefined();
-    expect(audits.find((a) => a.kind === "agent.rule.remove")?.details).toEqual({ rpc: "agent.rules.remove", ruleId: "a", layer: "project", projectId: P, declined: true });
+    expect(audits.find((a) => a.kind === "agent.rule.remove")?.details).toEqual({ rpc: "agent.rules.remove", ruleRef: ruleRef("a"), layer: "project", projectId: P, declined: true });
     expect(trust().adoptedTotal).toBe(0);
     expect(decide("checkpoint")).toBe("ask");
     // `b` is untouched.

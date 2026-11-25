@@ -13,6 +13,8 @@
 // allows other people wrote (#687 P2, `adopt.ts`), each listed in full before the confirmation,
 // bound to the remembered file as listed (`expectedRememberedHash`, sent only when it was shown);
 // `agent rules rm <id>` of an adopted one declines it on this server, the file left as it is.
+// Both `agent rules ls` and `project trust` print what of `finisher.remembered.json` is skipped
+// (`skippedLines`), a portable entry refused for its segment (#751) with its fix.
 import type { WireListedHook as ListedHook, WireListedRule as ListedRule, WireSavedPrompt as ListedSavedPrompt } from "./console-wire.ts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
@@ -96,7 +98,7 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   const project = one(ctx.args, "project");
   const session = one(ctx.args, "session");
   const payload = { ...(project === undefined ? {} : { projectId: await projectArg(project) }), ...(session === undefined ? {} : { sessionId: session }) };
-  const r = await withConnection(ctx, (c) => call<{ rules: ListedRule[]; projectRules?: string; rememberedSkipped?: Array<{ id?: string; reason: string }> }>(c, "agent.rules.list", payload));
+  const r = await withConnection(ctx, (c) => call<{ rules: ListedRule[]; projectRules?: string; rememberedSkipped?: Skipped[] }>(c, "agent.rules.list", payload));
   if (has(ctx.args, "json")) {
     ctx.output.out(JSON.stringify(r));
     return 0;
@@ -104,12 +106,34 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   if (r.projectRules !== undefined) ctx.output.out(`project rules (finisher.rules.json): ${r.projectRules}`);
   if (r.rules.length === 0) ctx.output.out("No command rules: every command is allowed within the credential's scopes.");
   for (const rule of r.rules) ctx.output.out(ruleLine(rule));
-  // What of finisher.remembered.json is skipped (#678): an entry, or the whole file.
-  // A conflicted file (#687 Q9) says how to fix it.
-  for (const k of r.rememberedSkipped ?? []) {
-    ctx.output.out(`skipped in finisher.remembered.json: ${k.id === undefined ? "the whole file" : safe(k.id)} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`);
-  }
+  for (const line of skippedLines(r.rememberedSkipped)) ctx.output.out(line);
   return 0;
+}
+
+/** An entry of `rememberedSkipped` as the server answers it (contracts `AgentRulesListSuccess`). */
+type Skipped = { id?: string; reason: string; effect?: string; command?: string };
+
+/** A refused portable command with its root replaced by `<absolute path to the project>` (the deny hint, #751 review). */
+const hostForm = (command: string): string => command.replace("${project}", "<absolute path to the project>");
+
+const REFUSED_WHY = "a path segment holds ':' or is a Windows device name";
+
+/**
+ * What of finisher.remembered.json is skipped (#678), for `agent rules ls` and the `project trust`
+ * prompt: an entry, or the whole file. A conflicted file (#687 Q9) says how to fix it; a portable
+ * entry refused for its segment (#751) says that it applies on no server, and how to fix it.
+ */
+export function skippedLines(skipped: readonly Skipped[] | undefined): string[] {
+  return (skipped ?? []).map((k) => {
+    const head = `skipped in finisher.remembered.json: ${k.id === undefined ? "the whole file" : safe(k.id)}`;
+    if (k.reason === "refusedSegment" && k.id !== undefined && k.command !== undefined) {
+      const rm = `\`finisherd agent rules rm ${safe(k.id)} --project <p>\``;
+      return k.effect === "deny"
+        ? `${head} (refusedSegment): deny ${safe(k.command)} does NOT apply on any server: ${REFUSED_WHY}. Remove the line with ${rm}, then rename the file, or deny its host path on each server (\`finisherd agent rules add deny '${safe(hostForm(k.command))}' --project <p>\`).`
+        : `${head} (refusedSegment): allow ${safe(k.command)} lifts nothing: ${REFUSED_WHY}. Remove the line with ${rm}; answer the card again and remember it for this machine (projectLocal).`;
+    }
+    return `${head} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`;
+  });
 }
 
 const whole = (flag: string, v: string | undefined) => {
@@ -234,7 +258,7 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
   const projectId = await projectArg(target);
   requireTty(ctx.prompt, "project trust");
   const r = await withConnection(ctx, async (c) => {
-    const { rules, rulesHash, rememberedHash } = await call<{ rules: ListedRule[]; rulesHash?: string; rememberedHash?: string }>(c, "agent.rules.list", { projectId });
+    const { rules, rulesHash, rememberedHash, rememberedSkipped } = await call<{ rules: ListedRule[]; rulesHash?: string; rememberedHash?: string; rememberedSkipped?: Skipped[] }>(c, "agent.rules.list", { projectId });
     if (rulesHash === undefined) {
       throw consoleError("INVALID_REQUEST", `project ${projectId}'s finisher.rules.json cannot be read`, { projectId, reason: "unreadable" }, "fix or remove it, then trust the project again");
     }
@@ -244,6 +268,8 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     // Shown only with the remembered file's hash (an older server gives none): the trust binds what was shown.
     const adoption = rememberedHash === undefined ? { adopting: 0, ids: [] } : adoptionBlock(rules);
     if (adoption.text !== undefined) ctx.prompt.show(adoption.text);
+    // What of the remembered file the trust does not take (#751: a refused line, said loudly).
+    for (const line of skippedLines(rememberedSkipped)) ctx.prompt.show(line);
     // The project's saved prompts (prompts/*.json) are trusted as shown too, when every file loads.
     const saved = await call<{ prompts: ListedSavedPrompt[]; ignored?: ListedSavedPrompt[]; invalid?: unknown[]; promptsHash?: string }>(c, "agent.savedPrompt.list", { projectId });
     const own = [...saved.prompts.filter((p) => p.source === "project"), ...(saved.ignored ?? [])];

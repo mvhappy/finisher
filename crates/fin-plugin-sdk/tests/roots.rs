@@ -730,6 +730,7 @@ fn job_files_open_by_handle_under_fin_shm_rules() {
         file("out", "sized.bin", "write", Some(8)),
         file("out", "ro.bin", "read", None),
         file("out", "o-link/o.bin", "write", None),
+        file("out", "sub", "write", None),
     ]);
     let input_op = |name: &str, cap: u64| json!({ "op": "input", "name": name, "cap": cap });
     let output_op = |name: &str, declared: u64, chunks: &[&str]| json!({ "op": "output", "name": name, "declared": declared, "chunks": chunks });
@@ -776,6 +777,11 @@ fn job_files_open_by_handle_under_fin_shm_rules() {
         (
             output_op("out/sized.bin", 4, &["abcd"]),
             shm("PLUGIN_OUTPUT_INVALID", "size", "out/sized.bin"),
+        ),
+        // An output that is a directory is not a regular file (#693), never an I/O failure.
+        (
+            output_op("out/sub", 1, &["x"]),
+            shm("PLUGIN_OUTPUT_INVALID", "notRegular", "out/sub"),
         ),
         (
             output_op("out/ro.bin", 4, &["abcd"]),
