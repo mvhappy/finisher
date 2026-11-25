@@ -47,7 +47,7 @@ export function readCached<T>(path: string, slot: string, parse: (json: unknown)
 /** As `readCached`, for any file (`parse` takes its bytes), at most `max` bytes. */
 export function readCachedBytes<T>(path: string, slot: string, parse: (bytes: Buffer) => T, max = CONFIG_FILE_MAX): Read<T> {
   const got = current?.files.get(path);
-  if (got !== undefined) return fromSnapshot(got, slot, parse);
+  if (got !== undefined) return fromSnapshot(got, slot, parse, current?.held?.get(path));
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | NONBLOCK);
@@ -119,10 +119,18 @@ export interface FileWanted {
   readonly regular?: true;
 }
 
-/** A decision's files read off the event loop (module docs); `late`: they did not answer in time, or the read failed. */
+/**
+ * A decision's files read off the event loop (module docs); `late`: they did not answer in time,
+ * the read failed, or a file the worker found unchanged has no read kept for it (fail closed).
+ * `held`: each slot's kept read as it was when its key was sent, so a cache cleared or replaced
+ * before the layers run never loses it (#530 re-check). `takenAt`: when it was asked (monotonic
+ * ms), so a remembered record written since is never judged by it (`trust.ts` `pruneRemembered`).
+ */
 export interface FileSnapshot {
   readonly files: ReadonlyMap<string, FileGot>;
   readonly late: boolean;
+  readonly held?: ReadonlyMap<string, { readonly key: string; readonly read: Read<unknown> }>;
+  readonly takenAt?: number;
 }
 
 /** How long a decision waits for its files (ms): the path worker's run bound for a guard check. */
@@ -130,19 +138,24 @@ export const FILES_DEADLINE_MS = 1000;
 
 /** `wanted` read in the path worker (module docs), sending the key each slot holds so unchanged bytes never cross. */
 export async function prefetchFiles(wanted: readonly FileWanted[], worker: PathWorker = pathWorker(), runMs = FILES_DEADLINE_MS): Promise<FileSnapshot> {
-  if (wanted.length === 0) return { files: new Map(), late: false };
-  const asks = wanted.map((w) => ({ path: w.path, max: CONFIG_FILE_MAX, ...(w.regular === true ? { regular: true as const } : {}), ...known(w.slot) }));
+  const takenAt = performance.now();
+  if (wanted.length === 0) return { files: new Map(), late: false, takenAt };
+  // Each slot's kept read, captured with the key sent: what an unchanged answer stands for.
+  const held = new Map<string, { readonly key: string; readonly read: Read<unknown> }>();
+  for (const w of wanted) {
+    const hit = cache.get(w.slot);
+    if (hit !== undefined) held.set(w.path, hit);
+  }
+  const asks = wanted.map((w) => ({ path: w.path, max: CONFIG_FILE_MAX, ...(w.regular === true ? { regular: true as const } : {}), ...(held.has(w.path) ? { known: held.get(w.path)!.key } : {}) }));
   const job = { workspace: "", platform: process.platform, files: { asks, racyMs: RACY_MS } };
   const answer = await worker.run(job, process.platform, undefined, runMs);
   const got = answer === LATE ? undefined : answer.files;
-  if (got === undefined || got.length !== wanted.length) return { files: new Map(wanted.map((w) => [w.path, { error: "late" }])), late: true };
-  return { files: new Map(wanted.map((w, i) => [w.path, got[i]!])), late: false };
+  if (got === undefined || got.length !== wanted.length) return { files: new Map(wanted.map((w) => [w.path, { error: "late" }])), late: true, takenAt };
+  const files = new Map(wanted.map((w, i) => [w.path, got[i]!]));
+  // An unchanged answer with no read held for that very key cannot be judged: fail closed.
+  const unjudged = [...files].some(([path, g]) => "key" in g && g.bytes === undefined && held.get(path)?.key !== g.key);
+  return { files, late: unjudged, held, takenAt };
 }
-
-const known = (slot: string): { readonly known?: string } => {
-  const key = cache.get(slot)?.key;
-  return key === undefined ? {} : { known: key };
-};
 
 /** The snapshot the synchronous readers take files from now (`withSnapshot`). */
 let current: FileSnapshot | undefined;
@@ -171,14 +184,12 @@ export function entryKind(path: string): "file" | "absent" | "other" {
 }
 
 /** `readCachedBytes` on a snapshot's read (module docs): kept as a read from the disk is. */
-function fromSnapshot<T>(got: FileGot, slot: string, parse: (bytes: Buffer) => T): Read<T> {
+function fromSnapshot<T>(got: FileGot, slot: string, parse: (bytes: Buffer) => T, held: { readonly key: string; readonly read: Read<unknown> } | undefined): Read<T> {
   if ("absent" in got) return { absent: true };
   if ("error" in got) return { error: got.error };
   if ("notRegular" in got) return { error: "not a regular file" };
-  const hit = cache.get(slot);
-  if (hit?.key === got.key && !got.racy) return hit.read as Read<T>;
-  // Unchanged by its key, but no longer kept here (the cache started again): read at the next decision.
-  if (got.bytes === undefined) return { error: "late" };
+  // Unchanged: the read held when its key was sent, whatever the cache holds now (#530 re-check).
+  if (got.bytes === undefined) return held?.key === got.key ? (held.read as Read<T>) : { error: "late" };
   const bytes = Buffer.from(got.bytes.buffer, got.bytes.byteOffset, got.bytes.byteLength);
   let read: Read<T>;
   try {
