@@ -746,12 +746,12 @@ fn a_span_end_inside_an_earlier_insert_of_ours_reads_its_edge() {
 /// `t2`: `c1|c2|c3`. Alice lifts `c1`; bob trims `c3`'s start; alice moves `c3` into the gap
 /// at 0, before `c2`. In her frame `c3` is `c2`'s prev neighbour, so ours' trim of `c2`'s
 /// start into `c3`'s end meets bob's trim (the judge before #723 refused it, reading `c3` on
-/// the next side). Below her move `c3` lies on `c2`'s next side, where the read passes over it;
-/// her-frame neighbour `c3` is read by its extent wherever it lies, so bob's trim refuses ours.
-/// (Her move does not commute with his trim: the oracle skips it, so the judge's verdict is
-/// asserted.)
+/// the next side). Below her move `c3` lies on `c2`'s next side, where the read passes over it
+/// and never meets it on the prev side; her-frame neighbour `c3` is read by its length there,
+/// so bob's trim refuses ours. (Her move does not commute with his trim: the oracle skips it,
+/// so the judge's verdict is asserted.)
 #[test]
-fn an_item_taken_on_one_side_is_still_read_on_the_other() {
+fn an_own_move_from_the_other_side_beside_the_item_is_read() {
     let log = log_of(
         row(1, 3),
         vec![
@@ -785,4 +785,84 @@ fn an_own_move_from_far_away_beside_the_item_is_read() {
         one(log.judge(1, 3, vec![trim("c2", Edge::Start, -3)])),
         (0, reasons::CHANGED_SINCE_SEEN.into(), Some("r1".into()))
     );
+}
+
+/// The her-frame neighbours' lengths are read only where the read by position does not meet
+/// them on that side: another author's change to a neighbour's far edge, which ours does not
+/// meet, refuses nothing. `t2`: `c1|c2|c3`, no record of alice's. Bob trims `c1`'s start; ours
+/// trims `c2`'s start (before the base, and after it, where the oracle has nothing before the
+/// base to replay and skips). Bob trims `c3`'s end; ours trims `c2`'s end. Each passes.
+#[test]
+fn a_change_to_a_neighbours_far_edge_refuses_nothing() {
+    let checked = |log: &Log, window: (usize, usize), ours: Op| {
+        let got = passed(log, window, vec![ours]);
+        assert!(matches!(got, Ok(Case::Checked)), "{window:?}: {got:?}");
+    };
+    let log = log_of(row(1, 3), vec![("bob", vec![trim("c1", Edge::Start, 3)])]);
+    checked(&log, (0, 1), trim("c2", Edge::Start, 3));
+    let got = passed(&log, (0, 0), vec![trim("c2", Edge::Start, 3)]);
+    assert!(matches!(got, Ok(Case::Skipped)), "{got:?}");
+    let log = log_of(row(1, 3), vec![("bob", vec![trim("c3", Edge::End, -3)])]);
+    checked(&log, (0, 1), trim("c2", Edge::End, -3));
+}
+
+/// An item ours' earlier op makes is a her-frame neighbour by its placeholder, never by the id
+/// its replay at the base takes, which an item of a lower state may hold. `t2`: `c1|c2|c3|c4`.
+/// Alice lifts `c1`; bob lifts `c4`, the highest id, so a new item at the base takes `c4`
+/// again. Ours puts `$n` in the gap at 0, then trims `c2`'s start: `$n` is `c2`'s prev
+/// neighbour in her frame, and bob's `c4`, at the far end, is nothing ours meets. It passes.
+#[test]
+fn a_new_item_of_ours_is_no_older_item_by_its_id() {
+    let log = log_of(
+        row(1, 4),
+        vec![("alice", vec![lift("c1")]), ("bob", vec![lift("c4")])],
+    );
+    let ours = vec![
+        put_as("$n", "t2", "0", "1/15", InsertMode::Overwrite),
+        trim("c2", Edge::Start, -1),
+    ];
+    let got = passed(&log, (1, 2), ours);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+}
+
+/// Below the record of alice's that made ours' item, the item does not exist, so ours meets
+/// no neighbour there. `t2`: `c1|c2|c3`. Bob puts `$b` in a gap alice lifted; alice then puts
+/// `$a` right after it. Ours trims `$a`'s start, away from `$b`: it passes.
+#[test]
+fn below_the_record_that_made_ours_item_no_neighbour_is_read() {
+    let mut log = log_of(row(1, 3), vec![("alice", vec![lift("c2")])]);
+    log.commit(
+        "bob",
+        "b1",
+        vec![put_as("$b", "t2", "2/5", "1/5", InsertMode::Overwrite)],
+    );
+    log.commit(
+        "alice",
+        "a2",
+        vec![put_as("$a", "t2", "3/5", "1/5", InsertMode::Overwrite)],
+    );
+    let new = log.records[2].bindings["$a"].clone();
+    let got = passed(&log, (1, 3), vec![trim(&new, Edge::Start, 2)]);
+    assert!(got.is_ok(), "{got:?}");
+}
+
+/// A her-frame neighbour's length is compared only where it exists on both sides of a record:
+/// one another author's record makes is no length her move carries. `t2`: `c1|c2|c3`. Bob puts
+/// `$b` at 0 on `t1`; alice moves `c3` right after it. Ours trims `c3`'s start, away from
+/// `$b`: in her frame `$b` is `c3`'s prev neighbour, but below bob's record it does not exist.
+/// It passes.
+#[test]
+fn a_neighbour_another_author_made_is_no_length_change() {
+    let log = log_of(
+        row(1, 3),
+        vec![
+            (
+                "bob",
+                vec![put_as("$b", "t1", "0", "2/5", InsertMode::Overwrite)],
+            ),
+            ("alice", vec![mv("c3", "t1", "2/5", InsertMode::Overwrite)]),
+        ],
+    );
+    let got = passed(&log, (0, 2), vec![trim("c3", Edge::Start, 1)]);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
 }

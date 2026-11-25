@@ -290,7 +290,7 @@ impl Mapping {
     }
 
     /// `pos` through `maps[start..]`, never refused: a position strictly inside a removed range
-    /// collapses to its edge as `assoc` reads it and carries on, and no mirror is followed. The
+    /// collapses to the range's start, whatever `assoc`, and carries on; no mirror is followed. The
     /// seen-rev judgment reads a span's end back to the base this way (`seen_frame`).
     pub(crate) fn map_edge(
         &self,

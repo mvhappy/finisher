@@ -15,8 +15,10 @@
 //!   engine's slot rule.
 //!
 //! Before the base, `(w, baseRev]`, everything is compared; after it, `(baseRev, head]`, the
-//! entities only: positions there are the engine's and [`super::remap_conflict`]'s. So an
-//! append raced by another author's append after the base, which the engine carries past it,
+//! entities and the neighbours of what a trim, slide or merge writes, not the positions, list
+//! slots or her-frame neighbours' lengths (`seen_reads::lengths`): positions there are the
+//! engine's and [`super::remap_conflict`]'s. So an append raced by another author's append
+//! after the base, which the engine carries past it,
 //! is refused by the identity rule (decided, plan Task 3): it costs a re-read and a retry.
 //! Before the base an append after an append passes (plan Task 2 point 3).
 //!
@@ -51,7 +53,7 @@ use super::seen_entity::{label, removed_changes};
 use super::seen_frame::{earlier, own_record, span_end};
 use super::seen_legs::{groups, legs, unshift};
 use super::seen_pos::{back, back_as, exempt, geometry, slot_changes};
-use super::seen_reads::{Plan, Reads, Role, kinds};
+use super::seen_reads::{Plan, Reads, Role, kinds, neighbours_differ};
 
 #[cfg(feature = "test-hooks")]
 thread_local! {
@@ -369,7 +371,7 @@ impl<'a> Judge<'a> {
             .neighbours
             .iter()
             .zip(b.neighbours.iter().zip(&a.neighbours));
-        if let Some((item, _)) = nb.into_iter().find(|(_, (x, y))| x != y) {
+        if let Some((item, _)) = nb.into_iter().find(|(_, (x, y))| neighbours_differ(x, y)) {
             let track = [b, a]
                 .iter()
                 .flat_map(|r| r.entities.iter().zip(&plan.entities))

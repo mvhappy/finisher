@@ -13,11 +13,13 @@
 //!   value while it exists, never its removal.
 //! - **Addresses**: a position `(track, p)` reads the item covering `p` (and where in it), the
 //!   items starting and ending at `p`, the transition at a cut there, the track's end when `p`
-//!   is at or past it, and the items an overwrite from it covers ([`at`], `seen_legs`); an op that places reads where its own
-//!   shifts start too (a linked move's other members). A list slot reads the list's members
-//!   ([`list`]). A trim, slide or caption merge reads the neighbours of the items it writes
-//!   ([`around`]), which its edit meets, and the extents of their neighbours in its author's
-//!   frame ([`extents`]); a style made from another reads that one's value.
+//!   is at or past it, and the items an overwrite from it covers ([`at`], `seen_legs`); an op
+//!   that places reads where its own shifts start too (a linked move's other members). A list
+//!   slot reads the list's members ([`list`]). A trim, slide or caption merge reads the
+//!   neighbours of the items it writes ([`around`]), which its edit meets, in every state, and,
+//!   before the base, the lengths of their neighbours in its author's frame where that read
+//!   does not meet them ([`lengths`], compared by [`neighbours_differ`]); a style made from
+//!   another reads that one's value.
 //! - **Item-relative values** (a time-form key's time, a split's offset, a caption's words, a
 //!   mask's keys) count from an item the op writes, so no address of their own is read: the
 //!   written entity's value holds what moves or re-resolves them (the item's content offset,
@@ -209,9 +211,10 @@ pub(super) struct Reads {
     pub entities: Vec<Option<Entity>>,
     pub positions: Vec<At>,
     pub slot: Option<Option<Vec<String>>>,
-    /// Per item whose neighbours it reads: its neighbours on its track, and the extents of
-    /// its neighbours in ours' author's frame wherever they lie ([`extents`]).
-    pub neighbours: Vec<(Option<Around>, Extents)>,
+    /// Per item whose neighbours it reads: its neighbours on its track, and, before the base,
+    /// the lengths of its neighbours in ours' author's frame where that read does not meet
+    /// them ([`lengths`]).
+    pub neighbours: Vec<(Option<Around>, Lengths)>,
 }
 
 /// An item's neighbours on its track: the one before it with its end, the one after it with
@@ -248,10 +251,13 @@ impl Reads {
                 .map(|(n, i)| {
                     let beside = plan.beside.get(n).cloned().unwrap_or_default();
                     let skip = plan.skip.get(n).cloned().unwrap_or_default();
-                    (
-                        around(project, i, &skip, &beside),
-                        extents(project, &beside),
-                    )
+                    let near = around(project, i, &skip, &beside);
+                    let far = if addresses {
+                        lengths(project, &beside, near.as_ref())
+                    } else {
+                        Lengths::default()
+                    };
+                    (near, far)
                 })
                 .collect(),
         }
@@ -510,22 +516,47 @@ pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Optio
     (kept && !new.is_empty() && new.iter().all(|x| x.start >= old)).then_some(old)
 }
 
-/// The start and length of an item's neighbours in ours' author's frame, before it and after
-/// it, where they lie in a state; `None` for one that does not exist there.
-pub(super) type Extents = (Option<(Rational, Rational)>, Option<(Rational, Rational)>);
+/// The lengths of an item's neighbours in ours' author's frame, before it and after it; `None`
+/// for one that does not exist or that the read by position meets on that side.
+pub(super) type Lengths = (Option<Rational>, Option<Rational>);
 
-/// The [`Extents`] of `beside` (an item's neighbours' ids in ours' author's frame) in
-/// `project`, wherever they lie: a neighbour she moved beside the item, from elsewhere or from
-/// its other side, is read below her records though the read by position never meets it
-/// (#723). Its length is what her move carries to the item's side; its start, where another
-/// author moved it.
-fn extents(project: &Project, beside: &(Option<String>, Option<String>)) -> Extents {
-    let of = |x: &Option<String>| {
-        let (at, k) = find_item(project, x.as_deref()?)?;
-        let it = &at.get(project).items[k];
-        Some((it.start, it.duration))
+/// The [`Lengths`] of `beside` (an item's neighbours' ids in ours' author's frame) in
+/// `project`, where the item exists and `near` (its neighbours by position there) does not
+/// already return it on that side: a neighbour she moved beside the item, from its other side
+/// or from further away, is read below her records though the read by position never meets it,
+/// and its length is what her move carries to the item's side (#723). Where the read by
+/// position meets it, that read covers it, so a change to its far edge refuses nothing; where
+/// the item does not exist (below the record that made it), ours meets nothing there.
+fn lengths(
+    project: &Project,
+    beside: &(Option<String>, Option<String>),
+    near: Option<&Around>,
+) -> Lengths {
+    let Some((prev, next)) = near.cloned() else {
+        return Lengths::default();
     };
-    (of(&beside.0), of(&beside.1))
+    let of = |x: &Option<String>, met: Option<(String, Rational)>| {
+        let x = x.as_deref()?;
+        if met.is_some_and(|(id, _)| id == x) {
+            return None;
+        }
+        let (at, k) = find_item(project, x)?;
+        Some(at.get(project).items[k].duration)
+    };
+    (of(&beside.0, prev), of(&beside.1, next))
+}
+
+/// Whether an item's neighbours read before a record (`b`) and after it (`a`) differ: its
+/// neighbours by position, or the length of a her-frame neighbour that exists on both sides
+/// of the record. One that appears or goes there is no length her move carries (an item
+/// another author made or removed, beside ours' item only in her frame), and the read by
+/// position meets it where it lies beside the item.
+pub(super) fn neighbours_differ(
+    b: &(Option<Around>, Lengths),
+    a: &(Option<Around>, Lengths),
+) -> bool {
+    let both = |x: Option<Rational>, y: Option<Rational>| x.zip(y).is_some_and(|(x, y)| x != y);
+    b.0 != a.0 || both(b.1.0, a.1.0) || both(b.1.1, a.1.1)
 }
 
 /// Items on each side of an item: before it, after it.

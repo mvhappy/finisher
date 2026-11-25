@@ -15,7 +15,7 @@
 //!   only slid, moved within its place, put back, or moved away and back is still read where
 //!   another author changed it (#714), and one she removed or moved past ours' item is not.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::apply::{Applier, ApplyEnv, ApplyMode};
 use crate::error::CoreError;
@@ -50,14 +50,26 @@ fn places(changes: &[Change]) -> bool {
     })
 }
 
-/// The neighbours' ids of each item `plan` reads the neighbours of, in `project`.
-fn beside(project: &Project, plan: &Plan) -> Vec<(Option<String>, Option<String>)> {
+/// The neighbours' ids of each item `plan` reads the neighbours of, in `project`; one ours'
+/// earlier ops made (`bound`: placeholder to the id its replay took) by its placeholder,
+/// which no item of a lower state holds, though its id may.
+fn beside(
+    project: &Project,
+    plan: &Plan,
+    bound: &BTreeMap<String, String>,
+) -> Vec<(Option<String>, Option<String>)> {
     let none = (None, None);
+    let name = |id: String| {
+        bound
+            .iter()
+            .find(|(_, v)| **v == id)
+            .map_or(id, |(k, _)| k.clone())
+    };
     plan.neighbours
         .iter()
         .map(|x| {
             let (prev, next) = around(project, x, &Sides::default(), &none).unwrap_or_default();
-            (prev.map(|n| n.0), next.map(|n| n.0))
+            (prev.map(|n| name(n.0)), next.map(|n| name(n.0)))
         })
         .collect()
 }
@@ -68,9 +80,16 @@ fn beside(project: &Project, plan: &Plan) -> Vec<(Option<String>, Option<String>
 /// or that is that item's neighbour on that side in ours' author's frame (`plan.beside`).
 /// What is passed over on one side is still read on the other (`Plan::skip` is per side).
 ///
-/// Stopping at the first item it left alone (condition 2) only reads more: the read stops at
-/// the first item it does not pass over, so an item beyond one she left alone is met only
-/// where that one is absent, and passing over it too could only hide a change there.
+/// Stopping at the first item it left alone (condition 2) stops the read nearer to ours' item:
+/// the read stops at the first item it does not pass over, so an item beyond one she left
+/// alone is met only where that one is absent, and passing over it too could only hide a
+/// change there.
+///
+/// The per-side skip is defensive: no case needs it. An item passed over on one side that lies
+/// on the other side in a lower state is either her-frame neighbour on that side, which
+/// [`around`] never passes over, or not, and then passing over it there matches her frame;
+/// what lies beyond it is still read, and a her-frame neighbour elsewhere is read by its
+/// length (`seen_reads::lengths`).
 fn pass(plan: &mut Plan, changes: &[Change], before: &Project) {
     let taken = taken(changes);
     if taken.is_empty() {
@@ -121,7 +140,7 @@ pub(super) fn earlier(
     };
     if !own[..last].iter().any(|d| places(&d.changes)) {
         for plan in plans.iter_mut().filter(|p| !p.neighbours.is_empty()) {
-            plan.beside = beside(base, plan);
+            plan.beside = beside(base, plan, &BTreeMap::new());
         }
         return Ok(());
     }
@@ -138,7 +157,7 @@ pub(super) fn earlier(
         if plan.neighbours.is_empty() {
             continue;
         }
-        plan.beside = beside(&states[k], plan);
+        plan.beside = beside(&states[k], plan, run.bound());
         for j in (0..k).rev() {
             pass(plan, &own[j].changes, &states[j]);
         }
