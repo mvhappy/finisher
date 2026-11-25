@@ -529,20 +529,43 @@ export function conventions(outputs, { fin = false, exceptions = [], openObjects
 
 /**
  * The one-time growths of the allow-list a coordinator or owner approved, by the issue that
- * records the approval: an entry new in a branch with `approved` naming one of these, and a
- * `reason` saying why it is pinned, is no addition (`exceptionsAdded`). A new approval is a
- * reviewed change to this map.
+ * records the approval, each with the exact entries (`"<rule> <key> at <id> <path>"`) it
+ * allows: an entry new in a branch with `approved` naming one of these, a place in its list
+ * and a `reason` citing an issue or a plan, is no addition (`exceptionsAdded`). A new approval,
+ * or a place added to one, is a reviewed change to this map.
  */
 export const APPROVALS = new Map([
-  ["#740", "coordinator 2026-11-25 (#740 review B2): a whole RPC answer with no generated type, where writing one is disproportionate, is pinned at `(root)`"],
+  [
+    "#740",
+    {
+      why: "coordinator 2026-11-25 (#740 review B2): a whole RPC answer with no generated type, where writing one is disproportionate, is pinned at `(root)`",
+      places: [
+        "OUTPUT_UNION_TAG (root) at rpc:media.look (root)",
+        "OUTPUT_UNION_TAG (root) at rpc:media.listen (root)",
+        "OUTPUT_UNION_TAG (root) at rpc:media.render (root)",
+        "OUTPUT_UNTYPED (root) at rpc:diagnostics.export (root)",
+        "OUTPUT_UNTYPED (root) at rpc:fonts.catalog (root)",
+        "OUTPUT_UNTYPED (root) at rpc:jobs.workers (root)",
+        "OUTPUT_UNTYPED (root) at rpc:media.frames (root)",
+        "OUTPUT_UNTYPED (root) at rpc:media.previewFrames (root)",
+        "OUTPUT_UNTYPED (root) at rpc:plugin.command.run (root)",
+        "OUTPUT_UNTYPED (root) at rpc:plugin.plan (root)",
+        "OUTPUT_UNTYPED (root) at plugin:<id>/<command> (root)",
+      ],
+    },
+  ],
 ]);
+
+/** What a reason must cite: an issue (`#771`) or a plan file. */
+const REASON_CITES = /#\d+|plans?\/\S+\.md|plan \S+\.md/;
 
 /**
  * The exception entries (`rule key at`) `after` lists that `before` did not (`undefined`: no
  * such file). A place (`<id> <path>`) inside an output `before` excepted whole is no addition:
  * pinning narrows an exception (#740). Nor is an entry new here that carries an approval
- * (`approved`, one of `approvals`) and a `reason`; an `approved` naming no approval, or without
- * a reason, is reported as an addition whatever the base held.
+ * (`approved`, one of `approvals`) listing that exact place, and a `reason` of at least 20
+ * characters citing an issue or a plan; an `approved` that fails any of these is reported as
+ * an addition whatever the base held, with what is wrong.
  */
 export function exceptionsAdded(before, after, approvals = APPROVALS) {
   if (before === undefined || after === undefined) return [];
@@ -550,10 +573,19 @@ export function exceptionsAdded(before, after, approvals = APPROVALS) {
   const had = new Set(JSON.parse(before).flatMap(places));
   const out = [];
   for (const e of JSON.parse(after)) {
-    const added = places(e).filter((k) => !had.has(k) && !had.has(k.replace(/^(\S+ \S+ at \S+) .*$/, "$1")));
-    const approved = e.approved !== undefined && approvals.has(e.approved) && String(e.reason ?? "").length >= 20;
-    if (e.approved !== undefined && !approved) out.push(...places(e).map((k) => `${k} (approved: ${e.approved} is no approval, or it gives no reason)`));
-    else if (!approved) out.push(...added);
+    const all = places(e);
+    const added = all.filter((k) => !had.has(k) && !had.has(k.replace(/^(\S+ \S+ at \S+) .*$/, "$1")));
+    if (e.approved === undefined) {
+      out.push(...added);
+      continue;
+    }
+    const approval = approvals.get(e.approved);
+    const reason = String(e.reason ?? "");
+    for (const k of added) {
+      if (approval === undefined) out.push(`${k} (approved: ${e.approved} is no approval)`);
+      else if (!approval.places.includes(k)) out.push(`${k} (approved: ${e.approved} does not list this place)`);
+      else if (reason.length < 20 || !REASON_CITES.test(reason)) out.push(`${k} (approved: ${e.approved} needs a reason of 20+ characters citing an issue or a plan)`);
+    }
   }
   return out;
 }

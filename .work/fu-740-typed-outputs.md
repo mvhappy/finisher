@@ -9,7 +9,7 @@ clashing keys renamed at the wire), and the #740 review's findings (B1-B3, S1-S4
   report renamed (B1), `kept` pass-throughs with byte tests (S2), the contracts config (S3).
 
 ## Next step
-- Coordinator: decide the pins below, then review and land the branch; close #740 and #771 after.
+- The pins are decided (coordinator, 2026-11-25); land the branch into sp4c-edit-breadth, then close #740 and #771 citing the merge.
 
 ## Blockers/questions
 - Owner: rename the seven pinned answers' clashing keys (a third breaking pass) or keep them pinned.

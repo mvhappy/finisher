@@ -364,10 +364,33 @@ test("a whole answer that says nothing of its type is a finding (#740 review B2)
   assert.deepEqual(exceptionsAdded("[]", JSON.stringify(exceptions)), ["OUTPUT_UNTYPED (root) at a (root)"]);
   // a coordinator's approval lets the list grow once (#740 review B2), with a reason
   assert.ok(APPROVALS.has("#740"));
-  const approved = [{ ...exceptions[0], approved: "#740", reason: "no generated type: plan Task 3" }];
-  assert.deepEqual(exceptionsAdded("[]", JSON.stringify(approved)), []);
-  assert.match(exceptionsAdded("[]", JSON.stringify([{ ...approved[0], approved: "#1" }]))[0], /approved: #1 is no approval/);
-  assert.match(exceptionsAdded("[]", JSON.stringify([{ ...approved[0], reason: "" }]))[0], /gives no reason/);
+  const grant = new Map([["#740", { why: "test", places: ["OUTPUT_UNTYPED (root) at a (root)"] }]]);
+  const approved = [{ ...exceptions[0], approved: "#740", reason: "no generated type, see plan 2026-11-23-arch-fin-commands.md Task 3" }];
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify(approved), grant), []);
+  assert.match(exceptionsAdded("[]", JSON.stringify([{ ...approved[0], approved: "#1" }]), grant)[0], /approved: #1 is no approval/);
+  assert.match(exceptionsAdded("[]", JSON.stringify([{ ...approved[0], reason: "" }]), grant)[0], /needs a reason/);
+  // the committed approval's places are the ones it was given for: every allow-list entry naming it is no addition
+  const allow = JSON.parse(readFileSync(join(ROOT, "scripts/output-conventions-allow.json"), "utf8"));
+  const given = allow.filter((e) => e.approved === "#740");
+  assert.equal(given.length, 11);
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify(given)), []);
+});
+
+test("an approval allows only its own places, with a reason that cites an issue or a plan (#740 recheck B1)", () => {
+  // the reviewer's probes, against an empty base
+  const device = { rule: "OUTPUT_KEY_TYPE", key: "device", at: ["rpc:media.frames result.gpu.device"], reason: "a number here, per the owner's call (#771)", approved: "#740" };
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify([device])), ["OUTPUT_KEY_TYPE device at rpc:media.frames result.gpu.device (approved: #740 does not list this place)"]);
+  const junk = { rule: "OUTPUT_UNTYPED", key: "(root)", at: ["rpc:media.frames (root)"], reason: "abcdefghijklmnopqrstuvwxy", approved: "#740" };
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify([junk])), ["OUTPUT_UNTYPED (root) at rpc:media.frames (root) (approved: #740 needs a reason of 20+ characters citing an issue or a plan)"]);
+  // a listed place under the same approval but another rule, key or output is refused too
+  for (const other of [{ rule: "OUTPUT_UNION_TAG" }, { key: "x" }, { at: ["rpc:media.other (root)"] }]) {
+    const e = { ...junk, reason: "the answer is a union (#740 B2)", ...other };
+    assert.equal(exceptionsAdded("[]", JSON.stringify([e])).length, 1, JSON.stringify(other));
+  }
+  // a plan citation and an issue citation each pass; a short or uncited reason does not
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify([{ ...junk, reason: "typed, it breaks one type per key (plan 2026-11-23-arch-fin-commands.md)" }])), []);
+  assert.deepEqual(exceptionsAdded("[]", JSON.stringify([{ ...junk, reason: "the owner's call as #771's was, 2026-11-25" }])), []);
+  assert.equal(exceptionsAdded("[]", JSON.stringify([{ ...junk, reason: "short #1" }])).length, 1);
   // open objects off: a root `{type: object}` is not judged, an untyped root still is
   assert.deepEqual(conventions({ b: { type: "object" } }, { openObjects: false }), []);
   assert.equal(conventions({ a: {} }, { openObjects: false }).length, 1);

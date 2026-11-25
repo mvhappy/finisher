@@ -444,6 +444,35 @@ describe("confinement (review B1)", () => {
   });
 });
 
+describe("the waited answer without a GPU (#740 recheck B2)", () => {
+  /** A job engine whose `wait` answers a succeeded job holding `result` as the worker stored it. */
+  const finishedEngine = (result: unknown): RenderRpcDeps["engine"] => ({
+    submit: (_owner, spec) => Effect.succeed({ id: "job-1", kind: spec.kind, state: "queued" } as unknown as JobView),
+    wait: () => Effect.succeed([{ id: "job-1", kind: MEDIA_RENDER, state: "succeeded", result }] as unknown as JobView[]),
+  });
+
+  test("render_rpc_wait_answers_the_wire_names: a stored report's old keys leave as templateRef and dimensions", async () => {
+    const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
+    const p = await project(serverData);
+    // As the worker stored it: `template` and `size`, `media.resolution`.
+    const stored = Object.freeze({
+      report: { file: { external: false, name: "export.mp4" }, frames: 15, size: { width: 160, height: 90 }, template: { name: "av1-web", version: 1 }, video: { codec: "av1", profile: "main", encoder: "svt", class: "software", hw: false } },
+      media: { codec: "av1", backend: "svt", hw: false, resolution: "sd", frames: 15, rtFactorMilli: 1, cacheHit: false, copyPath: "copy" },
+    });
+    const s = depsOf(serverData, p, finishedEngine(stored));
+    const out = (await run(render(s.deps, caller, { projectId: p.id, template: "av1-web" }))) as { report: Record<string, any>; media: Record<string, unknown> };
+    expect(out.report.templateRef).toEqual({ name: "av1-web", templateVersion: 1 });
+    expect(out.report.dimensions).toEqual({ width: 160, height: 90 });
+    expect("template" in out.report).toBe(false);
+    expect("size" in out.report).toBe(false);
+    expect(out.report.video).toMatchObject({ codecProfile: "main", encoderName: "svt" });
+    expect(out.media.resolutionClass).toBe("sd");
+    // the stored result itself is untouched
+    expect(Object.keys(stored.report)).toContain("template");
+    expect(s.fired.map((f) => f.event)).toEqual(["PreRender"]);
+  }, 60_000);
+});
+
 describe("a whole render", () => {
   test("render_rpc_waits_and_answers_report", async () => {
     const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
