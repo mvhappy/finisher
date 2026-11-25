@@ -181,7 +181,8 @@ pub(super) struct Plan {
     /// over on that side.
     pub beside: Vec<(Option<String>, Option<String>)>,
     /// Per item of `neighbours`, whether a record or earlier op of ours' author moved its
-    /// her-frame neighbour on each side by name, `item.move` (`seen_frame`).
+    /// her-frame neighbour on each side by name, `item.move`, or with its link group; on the
+    /// next side, only off the item's own track (`seen_frame`).
     pub moved: Vec<(bool, bool)>,
     /// Per item of `neighbours`, its her-frame neighbours' lengths in the nearest state above
     /// where they were read (`seen_frame::follow`).
