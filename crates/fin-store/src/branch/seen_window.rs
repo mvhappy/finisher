@@ -16,8 +16,8 @@ use fin_core::rebase::{
     Conflict, Conflicts, Judge, SEEN_WINDOW_MAX, SeenWindow, Window, judge_rewinding, own_frames,
     reasons, remap_conflict,
 };
-use fin_core::{ApplyMode, CommittedTx, CoreError, Diff, Op, Project, Tx};
-use rusqlite::Connection;
+use fin_core::{ApplyMode, CommittedTx, CoreError, Diff, Link, Op, Project, Tx};
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
 use crate::branch::lineage;
@@ -105,6 +105,8 @@ pub(crate) struct SeenRead {
     seen: SeenWindow,
     records: Vec<CommittedTx>,
     inverses: Vec<Vec<Op>>,
+    /// Per record, whether it is her own copy (`own_copy`, #760).
+    own_copies: Vec<bool>,
     /// Records `..before` are at or below the base.
     before: usize,
 }
@@ -139,27 +141,34 @@ impl SeenRead {
                 .unzip();
         reads(records.len());
         let before = records.iter().take_while(|c| c.rev <= tx.base_rev).count();
+        let own_copies = records
+            .iter()
+            .map(|c| own_copy(conn, &tx.author, c))
+            .collect::<Result<_, _>>()?;
         Ok(SeenRead {
             seen,
             records,
             inverses,
+            own_copies,
             before,
         })
     }
 
     /// `seenThrough` of `tx`, committed at `rev` (the own-records rule, #634): the largest `t` in
     /// `[seenRev, rev]` with no compared record in `(seenRev, t]` (`own_frames`: another
-    /// author's, or one of hers the judge compares as his, a copy or an undo above his, #746),
+    /// author's, or one of hers the judge compares as his: a copy not her own, or any record of
+    /// hers above a compared one but a judged one, #746, #760),
     /// so the content of such a record is never taken as seen. The window holds every record
     /// above `seenRev`, so nothing more is read; the history it covers is fixed under the write
     /// lock, so another author's commit can only land above `rev`.
     pub(crate) fn through(&self, author: &str, rev: u64) -> u64 {
-        let above: Vec<&CommittedTx> = self
+        let skip = self
             .records
             .iter()
-            .filter(|r| r.rev > self.seen.seen_rev)
-            .collect();
-        let frames = own_frames(author, &above);
+            .take_while(|r| r.rev <= self.seen.seen_rev)
+            .count();
+        let above: Vec<&CommittedTx> = self.records[skip..].iter().collect();
+        let frames = own_frames(author, &above, &self.own_copies[skip..]);
         above
             .iter()
             .zip(frames)
@@ -188,6 +197,7 @@ impl SeenRead {
             before: &self.records[..self.before],
             after: self.after(),
             mode: Some(ApplyMode::Client),
+            own_copies: &self.own_copies,
         };
         let inverses: Vec<&[Op]> = self.inverses.iter().map(Vec::as_slice).collect();
         let found =
@@ -221,6 +231,7 @@ impl SeenRead {
             before: &self.records[..self.before],
             after: self.after(),
             mode: Some(ApplyMode::Client),
+            own_copies: &self.own_copies,
         };
         match Judge::failed_op(tx, op, &window) {
             Ok(Some(c)) => self.decorate(c.into()),
@@ -232,6 +243,40 @@ impl SeenRead {
     pub(crate) fn decorate(&self, e: CoreError) -> CoreError {
         with_seen(with_since(e, &self.records), &self.seen)
     }
+}
+
+/// Whether `c` is `author`'s own copy (#760): a merge or cherry-pick she made that re-ran an
+/// `edit` record of hers carrying `seenRev` (a merge's `origin`; a pick's `origin` only when
+/// its `originHash` names that same record). An origin that cannot be read, or that is a copy,
+/// an undo, a redo or a revert, makes it no own copy. One origin read per copy of hers.
+fn own_copy(conn: &Connection, author: &str, c: &CommittedTx) -> Result<bool, StoreError> {
+    if c.tx.author != author {
+        return Ok(false);
+    }
+    let (origin, hash) = match c.link.as_deref() {
+        Some(Link::Merge { origin, .. }) => (origin, None),
+        Some(Link::CherryPick {
+            origin,
+            origin_hash: Some(h),
+            ..
+        }) => (origin, Some(h)),
+        _ => return Ok(false),
+    };
+    let Some(o) = crate::db::find_tx(conn, origin)? else {
+        return Ok(false);
+    };
+    let edit = matches!(o.link.as_deref(), None | Some(Link::Edit));
+    if !edit || o.tx.author != author || o.tx.seen_rev.is_none() {
+        return Ok(false);
+    }
+    let Some(hash) = hash else {
+        return Ok(true);
+    };
+    let named: Option<String> = conn
+        .prepare_cached("SELECT tx_hash FROM txs WHERE tx_id = ?1")?
+        .query_row([origin], |r| r.get(0))
+        .optional()?;
+    Ok(named.as_deref() == Some(hash.as_str()))
 }
 
 /// `e`, a `CONFLICT`, with `details.seen`.
@@ -274,3 +319,7 @@ pub(crate) fn with_since(mut e: CoreError, records: &[CommittedTx]) -> CoreError
     }
     e
 }
+
+#[cfg(test)]
+#[path = "seen_window_tests.rs"]
+mod tests;

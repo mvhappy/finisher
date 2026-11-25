@@ -336,12 +336,13 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(prop::bool::weighted(0.2), 1..8),
         prop::collection::vec(g_any(), 1..4),
         (any::<usize>(), any::<usize>()),
+        copies(),
     );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
-            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b), copy)| {
+            let log = mixed_with(&base4c(&s), &gs, &alice, &undo, &copy);
             let n = log.records.len();
             if n == 0 {
                 return Ok(());
@@ -354,6 +355,11 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
         })
         .map_err(|e| e.to_string())?;
     Ok(take_counts().into_tally(t.into_inner()))
+}
+
+/// Which of alice's records [`mixed_with`] commits as her own copies (#760).
+fn copies() -> impl Strategy<Value = Vec<bool>> {
+    prop::collection::vec(prop::bool::weighted(0.25), 1..8)
 }
 
 /// Placing edits on few items of the clip tracks (`t1`, `t2`, `t4`): ripples, lifts, trims,
@@ -387,12 +393,13 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(prop::bool::weighted(0.15), 1..6),
         prop::collection::vec(g_place(), 1..3),
         (any::<usize>(), any::<usize>()),
+        copies(),
     );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
-            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b), copy)| {
+            let log = mixed_with(&base4c(&s), &gs, &alice, &undo, &copy);
             let n = log.records.len();
             if n == 0 {
                 return Ok(());
@@ -454,12 +461,13 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
         prop::collection::vec(prop::bool::weighted(0.15), 1..5),
         ours,
         (any::<usize>(), any::<usize>()),
+        copies(),
     );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, gs, alice, undo, ours, (w, b))| {
-            let log = mixed(&base4c(&s), &gs, &alice, &undo);
+        .run(&strategy, |(s, gs, alice, undo, ours, (w, b), copy)| {
+            let log = mixed_with(&base4c(&s), &gs, &alice, &undo, &copy);
             let n = log.records.len();
             if n == 0 {
                 return Ok(());
@@ -493,16 +501,23 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
         ]
     };
     let take = (tk(), any::<bool>()).prop_map(|((t, k), lift)| G::Delete { t, k, lift });
-    let strategy = (shape(), edit(), take, prop::collection::vec(edit(), 1..3));
+    let strategy = (
+        shape(),
+        edit(),
+        take,
+        prop::collection::vec(edit(), 1..3),
+        prop::bool::weighted(0.25),
+    );
     take_counts();
     let t = std::cell::RefCell::new(Tally::default());
     runner
-        .run(&strategy, |(s, x, a, ours)| {
-            let log = mixed(
+        .run(&strategy, |(s, x, a, ours, copy)| {
+            let log = mixed_with(
                 &base4c(&s),
                 &[x, a.clone(), a],
                 &[false, true, true],
                 &[false, false, true],
+                &[false, copy, false],
             );
             if log.records.len() == 3 && log.records[2].tx.author == "alice" {
                 tally(&t, &log, commutes(&log, (0, 3), &ours)?);
@@ -701,7 +716,7 @@ fn measure_shares() {
     let mut got = got.into_inner().unwrap();
     got.sort_by_key(|(i, seed, _)| (*i, *seed));
     type Count = fn(&Tally) -> usize;
-    let counts: [(&str, Count); 14] = [
+    let counts: [(&str, Count); 15] = [
         ("checked", |t| t.checked),
         ("refused", |t| t.refused),
         ("rippled", |t| t.rippled),
@@ -715,6 +730,7 @@ fn measure_shares() {
         ("planner-refused undos", |t| t.undos.refused),
         ("undos over others' records", |t| t.undos.over),
         ("rebased undos", |t| t.undos.rebased),
+        ("own copies", |t| t.undos.copies),
         ("excused", |t| {
             t.enabled + t.depends + t.reindexed + t.renamed + t.copied + t.met + t.rippled
         }),

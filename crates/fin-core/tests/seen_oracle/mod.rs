@@ -8,6 +8,7 @@ mod cases_723;
 mod cases_726;
 mod cases_746;
 mod cases_753;
+mod cases_760;
 mod cases_767;
 mod history;
 mod reads;
@@ -67,6 +68,13 @@ pub enum Case {
 /// ([`take_undos`]), the author writes `gs[i]` instead; it panics when the planner refuses
 /// an undo of the head record.
 pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
+    mixed_with(base, gs, alice, undo, &[false])
+}
+
+/// [`mixed`], with each record of alice's whose `copy[i]` is set (and that is no undo)
+/// committed as her own copy (#760, [`History::copy`]): a merge of her own judged edit from
+/// another branch, which carries no `seenRev` and is flagged `Log::own_copies`.
+pub fn mixed_with(base: &Project, gs: &[G], alice: &[bool], undo: &[bool], copy: &[bool]) -> Log {
     let mut h = History::new(base);
     for (i, g) in gs.iter().enumerate() {
         let author = if alice[i % alice.len()] {
@@ -92,7 +100,13 @@ pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
         let Some(op) = w.realise(g) else { continue };
         let op = w.resolved(&op);
         let t = mine(author, "probe", 0, vec![op.clone()]);
-        if apply_tx_mode(&state, &t, &mut MemIds::after(&state), mode_of(&t)).is_ok() {
+        if apply_tx_mode(&state, &t, &mut MemIds::after(&state), mode_of(&t)).is_err() {
+            continue;
+        }
+        if author == "alice" && copy[i % copy.len()] {
+            h.copy(author, &format!("m{i}"), vec![op]);
+            bump(&OWN_COPIES);
+        } else {
             h.commit(author, &format!("r{i}"), vec![op]);
         }
     }
@@ -117,6 +131,8 @@ pub struct Undos {
     /// Committed with ops other than the raw inverse: the planner rebased them (#745); before
     /// #745 `mixed` committed the raw inverse, or dropped it when it did not apply.
     pub rebased: usize,
+    /// Alice's own copies committed ([`mixed_with`], #760).
+    pub copies: usize,
 }
 
 /// Counts the undo just committed at the head of `log` (`state`: the head before it), of
@@ -148,6 +164,7 @@ pub fn take_undos() -> Undos {
         refused: take(&UNDO_REFUSED),
         over: take(&UNDO_OVER),
         rebased: take(&UNDO_REBASED),
+        copies: take(&OWN_COPIES),
     }
 }
 
@@ -426,6 +443,7 @@ thread_local! {
     static UNDO_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_OVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_REBASED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static OWN_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COMPARED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -482,6 +500,7 @@ fn passes_at_seen(log: &Log, seen: usize, r: usize) -> Result<bool, TestCaseErro
         records: log.records[..r].to_vec(),
         inverses: log.inverses[..r].to_vec(),
         ids: MemIds::after(&log.states[r]),
+        own_copies: log.own_copies[..r].to_vec(),
     };
     let c = &log.records[r];
     let w = cut.window(seen as u64, r as u64);

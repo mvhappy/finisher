@@ -1,25 +1,21 @@
 # fu-760-undo-frame
 
 ## Goal
-#760: the e2e history scenario's step 14 write (seen-rev judged) passes, with an oracle proof.
+#760: the e2e history scenario's step 14 write (seen-rev judged) passes: her own copy
+(judge ruling 2026-11-25) moves her frame like her undo; oracle proof.
 
 ## Status
-- Reproduced in `crates/fin-store/tests/seen_history.rs` (ignored until the ruling below).
-- Root cause: her own merge/pick copies are compared (#746 copy exclusion). The step 6 merge
-  copy stops `seenThrough`, so her cursor stays at rev 6; at step 14 every own record since
-  is in the window. First hit: her `undo --to` (rev 14, above the copy). With the undo
-  refinement prototyped, the next hit is the try-keep copy (rev 16).
-- Undo/redo/revert refinement alone does not fix step 14. Letting her copies be frames
-  (no compared record below) alone does: but a copy names the merging author, not its
-  source's, so the judge cannot tell a copy of her record from a copy of bob's.
+- Rule built (fin-core `own_frames` + `Window::own_copies`, store `own_copy`, wasm none).
+- Oracle cases_760, mixed_with own copies in all four runners, store seen_history green.
+- Specs D41 and sp4 §4.3 updated.
 
 ## Next step
-- Judge ruling on copies of her own records (options in the coordinator report), then
-  implement test-first, oracle cases, sweep, spec D41 and sp4 §4.3.
+- Finish the release sweep (seeds 1-300 x 4096), re-measure floors in seen_rev_props.
+- Targeted verification list, clippy, fmt, gates; e2e history scenario.
 
 ## Blockers/questions
-- Copy rule needs a judge decision (source author/judged facts are not in the window).
+- None.
 
 ## Last verification
-- `cargo test -p fin-store --features test-hooks --test seen_history -- --include-ignored`:
-  fails as described (seenRev 6, MOVED_SINCE_SEEN naming rev 14). Clippy clean on the test.
+- fin-core seen_rev_props (debug, test-hooks): 106 passed. fin-store seen_history: 5 passed;
+  lib own_copy: passed.
