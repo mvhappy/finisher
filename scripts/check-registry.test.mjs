@@ -140,6 +140,6 @@ test("an output that breaks a convention fails, naming the output and the key (#
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /OUTPUT_SESSION_KEY: agent\.wait: child: /);
   assert.match(r.out, /OUTPUT_TIMESTAMP: agent\.wait: doneAt: /);
-  writeFileSync(join(root, "scripts/output-conventions-allow.json"), JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", scope: "fin" }, { rule: "OUTPUT_TIMESTAMP", key: "doneAt", scope: "fin" }]));
+  writeFileSync(join(root, "scripts/output-conventions-allow.json"), JSON.stringify([{ rule: "OUTPUT_SESSION_KEY", key: "child", at: ["agent.wait"] }, { rule: "OUTPUT_TIMESTAMP", key: "doneAt", at: ["agent.wait"] }]));
   assert.equal(gate(root).code, 0);
 });

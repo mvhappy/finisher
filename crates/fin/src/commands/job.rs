@@ -7,7 +7,8 @@
 //! - `fin job ls [--state <s>]… [--kind <k>] [--mine] [--limit <n>] [--cursor <c>]`: newest
 //!   first, `{jobs, next?}`; `--mine` keeps a `jobs.control` principal to its own.
 //! - `fin job show <id>`: the job's view (a failed job is a read: exit 0).
-//! - `fin job cancel <id>`: the view once the run ended (`cancelled`, or what it ended as first).
+//! - `fin job cancel <id>`: the view once its run stopped (`cancelled`); a job that had ended
+//!   first (or passed its last cancellable phase) is `JOB_ENDED` (exit 4, `details.state`).
 //! - `fin job pause|resume (<id> | --all)`: one job, or dispatch and every job (`--all`,
 //!   `jobs.control`); either answers `{jobs, dispatch}` (the job's view, none for `--all`).
 //! - `fin wait <id>… [--any] [--timeout <dur>]` (default 90 s, at most 600 s, the budget table
@@ -45,7 +46,7 @@ pub enum JobCmd {
     Ls(LsArgs),
     /// One job's view.
     Show(IdArgs),
-    /// Cancels a job and answers its view once its run ended.
+    /// Cancels a job and answers its view once its run stopped (`JOB_ENDED` if it had ended).
     Cancel(IdArgs),
     /// Pauses a job, or (--all) dispatch and every running resumable job.
     Pause(TargetArgs),

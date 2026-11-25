@@ -2,6 +2,7 @@
 // live in `control.db` and no Rust type models them. The change list of a `branchReview` is the
 // generated `ReviewPlan` (fin-core), derived at the item's snapshot and never stored.
 import { Schema } from "effect";
+import { anyObject } from "./agent-nodes.ts";
 
 /** Open `branchReview`/`mergeConflict`/`pluginSuggestion` items one project may hold (Decision 10; `REVIEW_LIMIT`). */
 export const REVIEW_LIMIT = 256;
@@ -70,7 +71,7 @@ export type Snapshot = typeof SnapshotSchema.Type;
  * Who asked: the principal (`kind:id`; `principalId` on the wire, #571: `principal` is a
  * principal's object) and the actor the call carried (`actorFor`).
  */
-export const RequestedBySchema = Schema.Struct({ principal: Schema.String, actor: Schema.optional(Schema.Unknown) }).pipe(Schema.encodeKeys({ principal: "principalId" }));
+export const RequestedBySchema = Schema.Struct({ principal: Schema.String, actor: Schema.optional(anyObject) }).pipe(Schema.encodeKeys({ principal: "principalId" }));
 export type RequestedBy = typeof RequestedBySchema.Type;
 
 /** One review item. `source`/`target` are branch ids; `subject` is a conflict list or `{pluginId}`. */
@@ -92,7 +93,7 @@ export const ReviewItemSchema = Schema.Struct({
   mergeId: Schema.optional(Schema.String),
   /** Made by the server after a move or a reset, not requested (Decision 22). */
   rederived: Schema.Boolean,
-  subject: Schema.optional(Schema.Unknown),
+  subject: Schema.optional(anyObject),
   /**
    * A `branchReview` that is one writer's review of a branch several sessions write (arch D42,
    * #307): the record author `agent:<role>:<sessionId>` whose records it covers. Absent: the
@@ -117,7 +118,7 @@ export const CommentSchema = Schema.Struct({
   id: Schema.String,
   itemId: Schema.String,
   principal: Schema.String,
-  actor: Schema.optional(Schema.Unknown),
+  actor: Schema.optional(anyObject),
   body: Schema.String,
   /** A rational time on the timeline, as the ops write it. */
   at: Schema.optional(Schema.String),

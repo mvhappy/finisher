@@ -16,8 +16,9 @@
 //   unknown member by it; a boolean cannot grow a third value). One branch may take any other
 //   string there: D39's open last member (`otherTyped`).
 // - OUTPUT_KEY_TYPE: a key has one JSON type across all outputs (integer and number are one;
-//   `null` aside; a map's keys are data, not keys). An untyped value (`{}`, `Value`) under a key
-//   that has a type elsewhere is a finding too: it hides the second type.
+//   `null` aside; a map's keys are data, not keys). An untyped value (`{}`, `Value`, or a union
+//   with such a branch) under a key that has a type elsewhere is a finding too: it hides the
+//   second type.
 // - OUTPUT_SESSION_KEY: a session id is `session` (another's `<role>Session`), never `child`,
 //   `childId` or `sessionId`.
 //
@@ -206,9 +207,9 @@ function walk(s, res, where, ctx, seen) {
     if (types.length > 0) {
       const byType = (ctx.keys[key] ??= {});
       for (const t of types) (byType[t] ??= []).push(loc);
-    } else if (isUntyped(p, res)) {
-      (ctx.untyped[key] ??= []).push(loc);
     }
+    // An untyped branch (`anyOf: [{type: object}, {}]`) hides a second type as much as `{}` does.
+    if (isUntyped(p, res) || variants(p, res).some((b) => isUntyped(b, res))) (ctx.untyped[key] ??= []).push(loc);
     checkTimestamp(key, p, res, at, ctx.fin(where.id), ctx.out);
     if (key === "warnings" || key === "warning") checkWarnings(key, p, res, at, ctx.out);
     if (SESSION_KEY.test(key)) ctx.out.push(finding("OUTPUT_SESSION_KEY", key, at, `${at.id}: ${at.path}: a session id's key is \`session\` (another session's \`<role>Session\`)`));

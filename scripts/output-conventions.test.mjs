@@ -82,6 +82,9 @@ test("an untyped value under a key typed elsewhere is a finding", () => {
   // untyped everywhere, or null only, says nothing either way
   assert.deepEqual(run({ a: obj({ v: {} }), b: obj({ v: true }) }), []);
   assert.deepEqual(run({ a: obj({ v: { type: "null" } }), b: obj({ v: { type: "string" } }) }), []);
+  // a union with an untyped branch hides a type as well
+  const hidden = run({ a: obj({ job: { anyOf: [{ type: "string" }, {}] } }) });
+  assert.match(hidden.join("\n"), /^OUTPUT_KEY_TYPE: job is untyped in a \(job\); string in a \(job\) elsewhere/m);
 });
 
 test("tuples and pattern maps are walked", () => {

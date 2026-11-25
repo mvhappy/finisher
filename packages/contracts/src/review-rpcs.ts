@@ -4,6 +4,7 @@
 import type { ReviewPlan } from "@finisher/core-types";
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
+import { anyObject } from "./agent-nodes.ts";
 import { MergeReportSchema } from "./generated/schemas.ts";
 import {
   AutoMergePolicySchema,
@@ -60,7 +61,7 @@ export const ReviewCommentSuccess = Schema.Struct({ comment: CommentSchema });
 export const ReviewViewSchema = Schema.Struct({
   item: ReviewItemSchema,
   stale: Schema.Boolean,
-  plan: Schema.optional(Schema.Unknown),
+  plan: Schema.optional(anyObject),
   decisions: Schema.Array(DecisionSchema),
   comments: Schema.Array(CommentSchema),
   /**

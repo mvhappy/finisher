@@ -166,6 +166,14 @@ fn look_no_wait_then_fin_wait_and_the_job_commands() {
 
     // `local` cancels its queued look; waiting on it is then JOB_FAILED.
     assert_eq!(ok(run(&["job", "cancel", &queued]))["state"], "cancelled");
+    // Cancelling it again cancels nothing: JOB_ENDED, exit 4, with how it ended (#571 item 23).
+    let again = run(&["job", "cancel", &queued]);
+    assert_error(&again, 4, "JOB_ENDED");
+    assert_eq!(
+        again.json["error"]["details"]["state"], "cancelled",
+        "{}",
+        again.stdout
+    );
     let w = run(&["wait", &queued]);
     assert_error(&w, 4, "JOB_FAILED");
     assert_eq!(
