@@ -73,8 +73,9 @@ export function submitJob(e: Engine, owner: JobOwner, spec: SubmitSpec): JobView
     // The owner's own only (5C-2 Decision 7): another owner's job is one this caller may not see.
     const active = store.activeByDedupe(kind.kind, dedupeKey, owner) ?? (kind.rememberPoison === true ? store.poisonedByDedupe(kind.kind, dedupeKey, owner) : undefined);
     if (active !== undefined) {
-      // A request above `background` joining it promotes a running background job (spec 5 §6.2, #84).
-      if ((spec.priority ?? kind.defaultPriority) !== "background") e.promote(active.id);
+      // A request above `background` joining it promotes a background-QoS job (spec 5 §6.2, #84).
+      const priority = spec.priority ?? kind.defaultPriority;
+      if (priority !== "background") e.promote(active.id, priority);
       return e.view(active.id) ?? active;
     }
   }

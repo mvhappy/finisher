@@ -7,8 +7,8 @@ import { pausedAfterRun } from "./control.ts";
 import { data, type Engine, finished } from "./engine.ts";
 import type { FamilySpec, KindSpec } from "./kinds.ts";
 import { interruptRow } from "./restart.ts";
-import { afterFailure, afterSuccess, cancelled, completeIsolation, runPlan } from "./retry.ts";
-import type { RunControl } from "./run-control.ts";
+import { afterFailure, afterSuccess, cancelled, completeIsolation, memoOf, runPlan } from "./retry.ts";
+import { RunControl } from "./run-control.ts";
 import { type AttemptOutcome, runAttempt } from "./runner.ts";
 import type { JobRow } from "./store.ts";
 
@@ -27,6 +27,30 @@ export function stoppedRun(o: AttemptOutcome): boolean {
   if (o.ok) return false;
   if (o.cause === "stopped") return true;
   return o.stopSent && (o.cause === "exit" || o.cause === "helper" || (o.cause === "worker" && o.error.code === "JOB_CANCELLED"));
+}
+
+/**
+ * Starts the run of queued job `row`, its slots taken (`Engine.dispatch`): `running`, its
+ * `RunControl` registered (a cancel asked before it registered applies at once; a promoted
+ * job's run starts promoted, so each of its spawns starts at utility, spec 5 §6.2, Gitea #84),
+ * then the attempt.
+ */
+export function startRun(e: Engine, row: JobRow, resources: ReadonlyArray<string>, lease?: WarmLease): void {
+  const id = row.id;
+  e.queue.remove(id);
+  // An isolation run spends no attempt (spec §6.5): the job keeps the one that crashed into
+  // isolation, and a stop of the run refunds nothing (readiness audit CTRL-J7).
+  const spends = memoOf(row).isolation === undefined;
+  const view = e.transition(id, "running", { attempts: spends ? row.attempts + 1 : row.attempts, nextRunAt: null, warm: lease !== undefined });
+  e.publish({ type: "state", job: view });
+  const control = new RunControl(spends);
+  // No attempt is bound yet: nothing to tell, every spawn of the run reads `promoted`.
+  if (e.promoted.has(id)) control.promote();
+  e.runs.set(id, control);
+  const asked = e.cancelAsked.get(id);
+  if (asked !== undefined) control.request("cancel", asked);
+  e.track(runDispatched(e, id, resources, control, lease));
+  if (asked !== undefined) e.wakeWaiters(id);
 }
 
 /** One attempt of dispatched job `id` and what follows it. */

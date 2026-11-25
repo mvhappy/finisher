@@ -207,7 +207,10 @@ export class Helpers {
           });
         }
       };
-      this.#env.host.spawn(this.#group(), this.#request(p), listener, this.#row.id).then(
+      const req = this.#request(p);
+      // Spawned above background (a promoted run's): it never needs `promote`.
+      if (req.qos !== "background") p.promoted = true;
+      this.#env.host.spawn(this.#group(), req, listener, this.#row.id).then(
         (proc) => {
           p.proc ??= proc;
           this.#promote(p);

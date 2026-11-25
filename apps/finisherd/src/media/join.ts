@@ -63,7 +63,7 @@ export interface SystemJobs {
   readonly join: (key: string, opts: JoinOptions) => Effect.Effect<Joined, FinError>;
 }
 
-export function systemJobs(engine: Pick<JobEngine, "get" | "wait" | "failQueued"> & Partial<Pick<JobEngine, "promote">>): SystemJobs {
+export function systemJobs(engine: Pick<JobEngine, "get" | "wait" | "failQueued" | "promote">): SystemJobs {
   const byKey = new Map<string, string>();
   const forget = (key: string, id: string): void => {
     if (byKey.get(key) === id) byKey.delete(key);
@@ -84,7 +84,7 @@ export function systemJobs(engine: Pick<JobEngine, "get" | "wait" | "failQueued"
         }
       }
       if (view !== undefined && MAKING.has(view.state)) {
-        engine.promote?.(id);
+        engine.promote(id);
         if (!opts.wait) return { making: id };
         // A job that ends between the lookup and the wait is answered at once by the wait.
         const [done] = yield* engine.wait([id], { timeoutMs: opts.timeoutMs }).pipe(

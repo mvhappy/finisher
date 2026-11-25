@@ -727,7 +727,9 @@ fn hung_limit_scales_with_background_qos() {
     assert!(exit.lifetime_ms < 300 * scale + 5_000, "{exit:?}");
 }
 
-/// `promote` brings a background worker's hung limit back to the utility one at once.
+/// `promote` brings a background worker's hung limit back to the utility one at once. Only
+/// macOS exercises it: on Linux and Windows the background scale is 1, so the limit never
+/// changed and this passes trivially.
 #[test]
 fn promote_restores_the_utility_hung_limit() {
     let mut h = host_with(|o| o.timing.hung_ms = 300);

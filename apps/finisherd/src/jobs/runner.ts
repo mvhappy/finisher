@@ -220,7 +220,9 @@ class ColdAttempt extends AttemptBase {
       return this.fault === undefined ? { ok: false, error: stopped(), cause: "stopped" } : { ok: false, ...this.fault };
     }
     try {
-      await env.host.spawn(this.#group, this.#request(), (e, proc) => this.#onEvent(e, proc, memoryBytes, grants), row.id);
+      const req = this.#request();
+      this.spawnedAt(req.qos);
+      await env.host.spawn(this.#group, req, (e, proc) => this.#onEvent(e, proc, memoryBytes, grants), row.id);
     } catch (e) {
       await this.#endGroup();
       const raw = toFinError(e);
@@ -280,7 +282,7 @@ class ColdAttempt extends AttemptBase {
   #onEvent(e: ProcEvent, proc: number, memoryBytes: number | undefined, grants: HelperGrant[]): void {
     if (this.proc === undefined) {
       this.proc = proc;
-      // Promoted between its spawn request and now: it started at background.
+      // Promoted between its spawn request (at background) and now: `promote` skips one spawned above.
       if (this.a.control.promoted) this.promote();
     }
     switch (e.type) {

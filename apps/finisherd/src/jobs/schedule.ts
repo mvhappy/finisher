@@ -9,7 +9,7 @@ import type { Priority } from "@finisher/contracts";
 import { type Pools, slotCounts } from "./pools.ts";
 
 export const AGING_MS = 10 * 60_000;
-const LEVEL: Readonly<Record<Priority, number>> = { interactive: 0, normal: 1, background: 2 };
+export const LEVEL: Readonly<Record<Priority, number>> = { interactive: 0, normal: 1, background: 2 };
 
 export interface QueuedJob {
   readonly id: string;

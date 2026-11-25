@@ -63,7 +63,7 @@ export interface PcmAnswer {
 
 export interface PcmServiceDeps {
   readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued"> & Partial<Pick<JobEngine, "promote">>;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "failQueued" | "promote">;
   readonly cache: () => MediaCache | undefined;
   /** fin-node's `probe` (JSON); tests replace it. */
   readonly probe?: (path: string) => Promise<string>;

@@ -3,7 +3,7 @@
 // limit, the encoder's) are the utility ones. `test.qos` reports its class and the encoder
 // deadline a 2 s base gets.
 import { afterEach, describe, expect, test } from "vitest";
-import { closeTestEngines, hostOf, type TestEngine, testEngine, until } from "../support/jobs.ts";
+import { closeTestEngines, hostOf, run, type TestEngine, testEngine, until } from "../support/jobs.ts";
 
 afterEach(closeTestEngines);
 
@@ -11,6 +11,24 @@ const BACKGROUND = { "test.qos": { defaultPriority: "background", qos: "backgrou
 /** What a background worker reports before any promotion: macOS lowers it; elsewhere nice 10, the class unchanged. */
 const LOWERED = process.platform === "darwin" ? "background" : "default";
 const SCALE = process.platform === "darwin" ? 20 : 1;
+
+/** A utility spawn is never lowered: it reports `default` throughout, its deadlines unscaled. */
+const UTILITY_SPAWN = { before: "default", class: "default", encoderHangMs: 2000 };
+
+/** The QoS of each worker spawn the job host is asked for, in order; `first` runs before the first one goes out. */
+function spawnQos(t: TestEngine, first: (job: string | undefined) => void = () => {}): string[] {
+  const host = hostOf(t.engine);
+  const spawn = host.spawn.bind(host);
+  const seen: string[] = [];
+  host.spawn = (group, req, listener, job) => {
+    if (req.role === "worker") {
+      if (seen.length === 0) first(job);
+      seen.push(req.qos ?? "normal");
+    }
+    return spawn(group, req, listener, job);
+  };
+  return seen;
+}
 
 async function started(t: TestEngine, wait: number): Promise<string> {
   const v = await t.submit("test.qos", { waitMs: wait });
@@ -70,5 +88,54 @@ describe("promotion on join", () => {
     // The worker's goes out at once, or at its first event when it had none yet.
     await until(() => new Set(promoted).size === 2);
     expect((await t.wait(v.id)).state).toBe("succeeded");
+  });
+
+  test("a_normal_request_joining_a_queued_background_job_spawns_it_at_utility", async () => {
+    const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
+    const qos = spawnQos(t);
+    await run(t.engine.pause({ all: true }));
+    const v = await t.submit("test.qos", { waitMs: 1000 });
+    expect((await t.submit("test.qos", { waitMs: 1000 }, { priority: "normal" })).id).toBe(v.id);
+    // The joiner's priority is the job's from now on (it is scheduled as a normal one).
+    expect((await run(t.engine.get(v.id))).priority).toBe("normal");
+    await run(t.engine.resume({ all: true }));
+    const done = await t.wait(v.id);
+    expect(done.result).toEqual(UTILITY_SPAWN);
+    expect(qos).toEqual(["utility"]);
+  });
+
+  test("a_promoted_job_retries_at_utility", async () => {
+    const t = await testEngine({ testKinds: { overrides: { "test.fail": { defaultPriority: "background", qos: "background" } } } });
+    // Promoted while its first attempt runs: that attempt spawns at background, the retry at utility.
+    const qos = spawnQos(t, (job) => job !== undefined && t.engine.promote(job));
+    const v = await t.runJob("test.fail", { code: "GPU_DEVICE_LOST", retry: "fresh", failUntil: 1 }, { maxAttempts: 2 });
+    expect(v.state).toBe("succeeded");
+    expect(qos).toEqual(["background", "utility"]);
+  });
+
+  test("a_promoted_job_resumes_at_utility", async () => {
+    const t = await testEngine({ testKinds: { overrides: { "test.qos": { ...BACKGROUND["test.qos"], resumable: true } } } });
+    const qos = spawnQos(t);
+    const id = await started(t, 15_000);
+    t.engine.promote(id);
+    await run(t.engine.pause({ job: id }));
+    expect((await run(t.engine.get(id))).state).toBe("paused");
+    await run(t.engine.resume({ job: id }));
+    const v = await t.wait(id);
+    expect(v.result).toEqual(UTILITY_SPAWN);
+    expect(qos).toEqual(["background", "utility"]);
+  });
+
+  test("a_job_promoted_while_paused_resumes_at_utility", async () => {
+    const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
+    const qos = spawnQos(t);
+    await run(t.engine.pause({ all: true }));
+    const v = await t.submit("test.qos", { waitMs: 1000 });
+    await run(t.engine.pause({ job: v.id }));
+    t.engine.promote(v.id);
+    await run(t.engine.resume({ all: true }));
+    await run(t.engine.resume({ job: v.id }));
+    expect((await t.wait(v.id)).result).toEqual(UTILITY_SPAWN);
+    expect(qos).toEqual(["utility"]);
   });
 });

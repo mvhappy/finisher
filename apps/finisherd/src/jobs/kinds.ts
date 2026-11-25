@@ -526,6 +526,8 @@ export function makeKindRegistry(): KindRegistry {
       }
       // `crashRestarts` (6C Task 18) is for a cold batch: its one-item count is checked per job.
       if (k.crashRestarts === true && (k.batch === undefined || k.warm === true)) refuse(`kind ${k.kind}: crashRestarts needs a cold batch kind`);
+      // Promotion (spec 5 §6.2, Gitea #84) reaches cold runs only: a warm worker is spawned for its family, not a job.
+      if (k.warm === true && k.qos === "background") refuse(`kind ${k.kind}: a warm kind cannot run at background QoS`);
       if (k.files !== undefined && typeof k.files !== "function") {
         const errors = validateMappedFiles(k.files);
         if (errors.length > 0) refuse(`kind ${k.kind}: ${errors.join("; ")}`);

@@ -162,6 +162,11 @@ export abstract class AttemptBase {
     return kind.qos === "background" && control.promoted ? "utility" : kind.qos;
   }
 
+  /** The worker is spawned at `qos`: one spawned above background never needs `promote`. */
+  protected spawnedAt(qos: string | undefined): void {
+    if (qos !== "background") this.#promoteSent = true;
+  }
+
   /** The run was promoted: the worker (and the helpers) get `promote`, bundled processes only. */
   protected promote(): void {
     this.helpers.promote();
