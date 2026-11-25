@@ -514,9 +514,15 @@ other is final, and a code the client knows keeps its own rules whatever the wir
      `commitGuarded` and the pending send form), so a server at its version gets the form it
      always got. S5 asserts it: a plain edit is stored at the server's version, a `skew.probe`
      edit is `EDIT_TOO_NEW` and the next plain edit is stored, with no `REPLAY_FAILED`, no
-     re-snapshot and the server unharmed; S6 is unchanged. Not done: `fin` and the plugin SDKs
-     do not send a floor (they write at their own version with none; neither has a floor
-     notion), so ahead of a server they keep the `SCHEMA_VERSION` refusal.
+     re-snapshot and the server unharmed; S6 is unchanged. The other writers send their floor
+     too: `fin` beside a tx to a server whose snapshot is behind it (`backend::send_floor`, in
+     `tx.commit`'s `tx.minSchemaVersion`), and both plugin SDKs always (`CommandOut::Tx`'s
+     `minSchemaVersion`: the Rust SDK's `floor_for(SCHEMA_VERSION)`, the TS SDK's
+     `MODEL_FLOOR`, generated with core-types into `plugin-sdk/src/generated/model.ts` beside
+     `MODEL_SCHEMA`). Finality is the copy's core's: `Session.serverRefused` (called by
+     `commitGuarded`, and by `reject` for the pending queue) keeps a final refusal, after which
+     `writable()`, `propose`, `sendForm` and `markSent` refuse `SERVER_TOO_OLD` locally;
+     `EDIT_TOO_NEW` never makes it final.
 4. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
    tolerant read, so S1 at 9→10 asserts the strict behaviour (one final "update needed", no
    loop, no damage) through the additive step. A one-time exception: from 10→11 on S1 must
