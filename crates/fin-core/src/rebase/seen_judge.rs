@@ -157,7 +157,7 @@ impl<'a> Judge<'a> {
                     // Inside a range our own earlier op removed: no place on the branch.
                     match mapping.map_from(n - k, &t, p, Assoc::After) {
                         Ok(at) => {
-                            let end = len.map(|l| span_end(&mapping, n - k, &t, (p, at), l));
+                            let end = len.map(|l| span_end(&mapping, n - k, &t, p, l));
                             plan.positions.push((t, at));
                             plan.spans.push(end.transpose()?);
                         }

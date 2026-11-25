@@ -25,8 +25,8 @@ use crate::ops::util::find_item;
 use crate::time::Rational;
 use crate::tx::{Change, ChangeKind, CommittedTx, Diff, EntityKind, Tx};
 
-use super::map::{Assoc, Mapping, Unmapped};
-use super::seen_reads::{Plan, around};
+use super::map::{Assoc, Mapping};
+use super::seen_reads::{Plan, Sides, around};
 
 /// The items `changes` take out of their place: removed, or moved (`updated`, path `start`).
 fn taken(changes: &[Change]) -> BTreeSet<&str> {
@@ -56,46 +56,52 @@ fn beside(project: &Project, plan: &Plan) -> Vec<(Option<String>, Option<String>
     plan.neighbours
         .iter()
         .map(|x| {
-            let (prev, next) = around(project, x, &[], &none).unwrap_or_default();
+            let (prev, next) = around(project, x, &Sides::default(), &none).unwrap_or_default();
             (prev.map(|n| n.0), next.map(|n| n.0))
         })
         .collect()
 }
 
 /// Below a record or op with `changes`, applied to `before`: `plan`'s neighbour read passes
-/// over each item it took that lies beside an item read, walking outwards on both sides in
-/// `before` over items already passed over, until the first item it left alone or that is
-/// that item's neighbour on that side in ours' author's frame (`plan.beside`).
+/// over each item it took that lies beside an item read, walking outwards on each side in
+/// `before` over items already passed over on that side, until the first item it left alone
+/// or that is that item's neighbour on that side in ours' author's frame (`plan.beside`).
+/// What is passed over on one side is still read on the other (`Plan::skip` is per side).
+///
+/// Stopping at the first item it left alone (condition 2) only reads more: the read stops at
+/// the first item it does not pass over, so an item beyond one she left alone is met only
+/// where that one is absent, and passing over it too could only hide a change there.
 fn pass(plan: &mut Plan, changes: &[Change], before: &Project) {
     let taken = taken(changes);
     if taken.is_empty() {
         return;
     }
-    let mut more: Vec<String> = Vec::new();
+    plan.skip.resize(plan.neighbours.len(), Sides::default());
     for (n, x) in plan.neighbours.iter().enumerate() {
         let Some((at, i)) = find_item(before, x) else {
             continue;
         };
         let items = &at.get(before).items;
         let (prev, next) = plan.beside.get(n).cloned().unwrap_or_default();
-        let mut walk = |side: &mut dyn Iterator<Item = &Item>, own: Option<String>| {
-            for z in side {
-                if own.as_deref() == Some(z.id.as_str()) {
-                    break;
+        let walk =
+            |side: &mut dyn Iterator<Item = &Item>, own: Option<String>, skip: &mut Vec<String>| {
+                for z in side {
+                    if own.as_deref() == Some(z.id.as_str()) {
+                        break;
+                    }
+                    if skip.contains(&z.id) {
+                        continue;
+                    }
+                    if !taken.contains(z.id.as_str()) {
+                        break;
+                    }
+                    skip.push(z.id.clone());
                 }
-                if plan.skip.contains(&z.id) || more.contains(&z.id) {
-                    continue;
-                }
-                if !taken.contains(z.id.as_str()) {
-                    break;
-                }
-                more.push(z.id.clone());
-            }
-        };
-        walk(&mut items[..i].iter().rev(), prev);
-        walk(&mut items[i + 1..].iter(), next);
+            };
+        let (before_it, after_it) = &mut plan.skip[n];
+        walk(&mut items[..i].iter().rev(), prev, before_it);
+        walk(&mut items[i + 1..].iter(), next, after_it);
     }
-    plan.skip.extend(more);
 }
 
 /// Ours' ops in her frame at `base` (`tx`, applied in `mode`; `own`: their diffs, in order):
@@ -148,19 +154,16 @@ pub(super) fn own_record(c: &CommittedTx, before: &Project, plans: &mut [Plan]) 
     }
 }
 
-/// The end of the span `len` from position `p` that op `start`'s frame names (`at`: `p` read
-/// back to the base), read back to the base through ours' earlier ops (`mapping`) with
-/// `Assoc::Before`; inside a range one of them removed, `at` plus `len`.
+/// The end of the span `len` from position `p` that op `start`'s frame names, read back to
+/// the base through ours' earlier ops (`mapping`) with `Assoc::Before`: an end inside a range
+/// one of them inserted collapses to that range's edge (`Mapping::map_edge`), never to `p`'s
+/// place plus `len`.
 pub(super) fn span_end(
     mapping: &Mapping,
     start: usize,
     track: &str,
-    (p, at): (Rational, Rational),
+    p: Rational,
     len: Rational,
 ) -> Result<Rational, CoreError> {
-    match mapping.map_from(start, track, p.checked_add(len)?, Assoc::Before) {
-        Ok(end) => Ok(end),
-        Err(Unmapped::Deleted { .. }) => Ok(at.checked_add(len)?),
-        Err(Unmapped::Overflow) => Err(super::engine::overflow()),
-    }
+    mapping.map_edge(start, track, p.checked_add(len)?, Assoc::Before)
 }

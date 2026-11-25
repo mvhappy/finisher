@@ -702,3 +702,67 @@ fn an_earlier_op_sliding_the_neighbour_names_the_later_op_too() {
     let ops: Vec<usize> = all.iter().map(|c| c.op_index).collect();
     assert_eq!(ops, [0, 1], "{all:?}");
 }
+
+/// An insert of ours' with id `id` (`put`, any id).
+fn put_as(id: &str, track: &str, at: &str, len: &str, mode: InsertMode) -> Op {
+    let Op::ItemInsert(mut i) = put(track, at, len, mode) else {
+        unreachable!()
+    };
+    i.id = id.into();
+    (*i).into()
+}
+
+/// `t2`: `c1|c2|c3|c4`. Bob (seen) trims `c3`'s start and end; bob (unseen) lifts `c3`. Ours
+/// ripple-deletes `c2`, ripple-inserts `$z` at 4/5, then overwrites from 1/5 to 5/6, an end
+/// inside `$z`. Read back through `$z`'s insert, the end collapses to its start (4/5), so the
+/// span reaches `c3`, which bob lifted: op 2 is refused, not read as start plus length.
+#[test]
+fn a_span_end_inside_an_earlier_insert_of_ours_reads_its_edge() {
+    let log = log_of(
+        row(1, 4),
+        vec![
+            (
+                "bob",
+                vec![trim("c3", Edge::Start, 6), trim("c3", Edge::End, -3)],
+            ),
+            ("bob", vec![lift("c3")]),
+        ],
+    );
+    let ours = vec![
+        ripple_delete("c2"),
+        put_as("$z", "t2", "4/5", "1/15", InsertMode::Ripple),
+        put_as("$o", "t2", "1/5", "19/30", InsertMode::Overwrite),
+    ];
+    refused_case(&log, (1, 2), ours.clone());
+    let all = log.judge(1, 2, ours).expect("a conflict");
+    let op2 = all.iter().find(|c| c.op_index == 2).expect("op 2 refused");
+    assert_eq!(
+        (op2.reason.as_str(), op2.against_tx.as_deref()),
+        (reasons::MOVED_SINCE_SEEN, Some("r1")),
+        "{all:?}"
+    );
+}
+
+/// `t2`: `c1|c2|c3`. Alice lifts `c1`; bob trims `c3`'s start; alice moves `c3` into the gap
+/// at 0, before `c2`. In her frame `c3` is `c2`'s prev neighbour, so ours' trim of `c2`'s
+/// start into `c3`'s end meets bob's trim: it should be refused (the judge before #723 did,
+/// reading `c3` on the next side). Below her move `c3` lies on `c2`'s next side, where it is
+/// taken and not her neighbour, so the read passes over it there; on the prev side, which the
+/// skip being per side leaves reading it, it never lies. Refusing it needs the read to follow
+/// her-frame neighbours wherever they lie below her records (an item she moved next to ours'
+/// item from elsewhere), the wider gap left out of #723. (Her move does not commute with his
+/// trim: the oracle skips it, so the judge's verdict is asserted.)
+#[test]
+#[ignore = "an item she moves beside ours' item is not read below her record (out of #723)"]
+fn an_item_taken_on_one_side_is_still_read_on_the_other() {
+    let log = log_of(
+        row(1, 3),
+        vec![
+            ("alice", vec![lift("c1")]),
+            ("bob", vec![trim("c3", Edge::Start, 3)]),
+            ("alice", vec![mv("c3", "t2", "0", InsertMode::Overwrite)]),
+        ],
+    );
+    let all = log.judge(1, 3, vec![trim("c2", Edge::Start, -3)]);
+    assert!(all.is_some(), "the judge passed it");
+}
