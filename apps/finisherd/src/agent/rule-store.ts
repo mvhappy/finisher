@@ -15,6 +15,9 @@
 //   is proven only by a rule read from that file, one of `finisher.rules.json` only by that file's.
 //   A record's `origin` (agent 0018, #687 P2) is `remember` or `adopt`: a person trusting the
 //   project adopted another person's remembered allow (`adopt.ts`), recorded as one of this server's.
+//   A record of a `${folder:<id>}` or `${library:<id>}` allow keeps `rootBinding` (agent 0020, #687
+//   P5, `portable-roots.ts`): the digest of the root's mapping it was given under; one bound to
+//   another mapping lifts nothing, and a trust adopting the line again replaces it (`adopt`).
 // - **Declined adoptions** (`agent_adoption_declined`, agent 0018): an adopted allow a person took
 //   back on this server only (`decline`); no trust adopts that id with that command again while
 //   the file holds the line (`keepDeclined` drops the row once it does not).
@@ -62,6 +65,8 @@ export interface RememberedRule {
   /** How it came to be (agent 0018): a `remember` (default), or adopted at trust (#687 P2) by `adoptedBy`. */
   readonly origin?: RecordOrigin;
   readonly adoptedBy?: string;
+  /** A root allow's binding (agent 0020, #687 P5): the root's mapping it was given under. */
+  readonly rootBinding?: string;
   readonly command: string;
   readonly approvalId: string;
   readonly createdAt: number;
@@ -104,10 +109,10 @@ const decodeWhere = Schema.decodeUnknownSync(RuleWhere);
 const SQL = {
   insert: `INSERT INTO agent_rules (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   remove: "DELETE FROM agent_rules WHERE id = ?",
-  record: "INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  adopt: `INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy)
-    VALUES (?, 'project', ?, NULL, 'allow', ?, ?, ?, 'remembered', 'adopt', ?) ON CONFLICT DO NOTHING`,
-  recordOf: "SELECT file, origin, command FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ?",
+  record: "INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy, rootBinding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  adopt: `INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy, rootBinding)
+    VALUES (?, 'project', ?, NULL, 'allow', ?, ?, ?, 'remembered', 'adopt', ?, ?) ON CONFLICT DO NOTHING`,
+  recordOf: "SELECT file, origin, command, rootBinding FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ?",
   origins: "SELECT ruleId, origin FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND file = 'remembered'",
   decline: "INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
   declined: "SELECT ruleId, command FROM agent_adoption_declined WHERE projectId = ?",
@@ -191,20 +196,29 @@ export class RuleStore {
 
   /** Records a rule a `remember` wrote (a project file's, or through `add`). */
   remembered(m: RememberedRule): void {
-    this.#s.record.run(m.ruleId, m.layer, m.projectId, m.sessionId ?? null, m.effect, m.command, m.approvalId, m.createdAt, m.file ?? "rules", m.origin ?? "remember", m.adoptedBy ?? null);
+    this.#s.record.run(m.ruleId, m.layer, m.projectId, m.sessionId ?? null, m.effect, m.command, m.approvalId, m.createdAt, m.file ?? "rules", m.origin ?? "remember", m.adoptedBy ?? null, m.rootBinding ?? null);
   }
 
   /**
    * Records `rule` (an allow of `finisher.remembered.json`) as adopted at a trust by `by` at `at`
    * (#687 P2): approval `adopt:<at>`. Whether it was recorded (`false`: a record of its id is there).
+   * `binding` (a root allow's, #687 P5): a record of the same line bound to another mapping is
+   * replaced (call it inside the trust's transaction).
    */
-  adopt(projectId: string, rule: Rule, by: string, at: number): boolean {
-    return Number(this.#s.adopt.run(rule.id, projectId, rule.command, `adopt:${at}`, at, by).changes) > 0;
+  adopt(projectId: string, rule: Rule, by: string, at: number, binding?: string): boolean {
+    const r = binding === undefined ? undefined : this.recordOf(projectId, rule.id);
+    if (r !== undefined && r.file === "remembered" && r.command === rule.command && r.rootBinding !== binding) this.forget(projectId, rule.id);
+    return Number(this.#s.adopt.run(rule.id, projectId, rule.command, `adopt:${at}`, at, by, binding ?? null).changes) > 0;
   }
 
-  /** A project record of `ruleId`: its file, origin and command (`undefined`: none). */
-  recordOf(projectId: string, ruleId: string): { file: ProjectFile; origin: RecordOrigin; command: string } | undefined {
-    return this.#s.recordOf.get(projectId, ruleId) as { file: ProjectFile; origin: RecordOrigin; command: string } | undefined;
+  /** A project record of `ruleId`: its file, origin, command and root binding (`undefined`: none). */
+  recordOf(projectId: string, ruleId: string): { file: ProjectFile; origin: RecordOrigin; command: string; rootBinding: string | null } | undefined {
+    return this.#s.recordOf.get(projectId, ruleId) as { file: ProjectFile; origin: RecordOrigin; command: string; rootBinding: string | null } | undefined;
+  }
+
+  /** The root binding of a project record (`null`: none kept; `undefined`: no record). */
+  bindingOf(projectId: string, ruleId: string): string | null | undefined {
+    return this.recordOf(projectId, ruleId)?.rootBinding;
   }
 
   /** The ids of a project's `finisher.remembered.json` records adopted at trust. */

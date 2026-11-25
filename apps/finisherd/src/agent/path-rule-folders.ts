@@ -22,17 +22,20 @@
 //   request does not normalise, so it meets every rule of its family already; one whose real
 //   path holds a `*` is `UNMAPPED`. The stated residual: such a deny covers each session's own
 //   workspace, not one session reaching another session's folder by its absolute path.
-import type { Rule } from "@finisher/contracts";
+// - **`${folder:<id>}` and `${library:<id>}` denies** (#687 P5) are bound to their root's registered
+//   folder (`rule-layers.ts`; one not mapped here never reaches this) and expanded like a
+//   `${project}` deny, with one difference: a root that fails to resolve (an unplugged NAS) is
+//   matched at its registered path (owner question 3, as recommended), not held late; one that does
+//   not answer in time is `{late}`.
+import { portableRootIdOf, portableTokenOf, type Rule } from "@finisher/contracts";
 import type { PathEnv } from "./cli-kernel.ts";
 import { resolveFolders } from "./path-folders.ts";
 import { expandPortable, isWorkspaceDeny, portableDirOf } from "./portable-names.ts";
 
-/** A portable rule of a project whose real path holds a `*` (`portable-names.ts`): it matches nothing. */
+/** A portable rule of a project (or root, P5) whose real path holds a `*` (`portable-names.ts`): it matches nothing. */
 export const UNMAPPED = Symbol("unmapped");
 export type RuleText = string | { readonly late: string } | typeof UNMAPPED;
 
-/** The project root token (contracts `PORTABLE_PROJECT`). */
-const TOKEN = "${project}";
 /** A folder text its deny's folder cannot be asked under (module docs, "One wait"). */
 const ODD = /\*|(?:^|[\\/])\.{1,2}(?:[\\/]|$)/;
 
@@ -76,7 +79,7 @@ export async function ruleFolders<L extends { readonly folder: string | undefine
     if (lex === undefined) return undefined;
     if (o !== undefined) return typeof o === "string" ? lex(o).folder : undefined;
     if (dir === undefined) return lex(pathOf(r.command)).folder;
-    return ODD.test(dir) ? undefined : lex(dir + pathOf(r.command).slice(TOKEN.length)).folder;
+    return ODD.test(dir) ? undefined : lex(dir + pathOf(r.command).slice(portableTokenOf(r.command).length)).folder;
   });
   const asked = new Set([...bound, ...early].flatMap((f) => (f === undefined ? [] : [f])));
   const found = asked.size === 0 ? new Map<string, string | null | undefined>() : await resolveFolders(asked, env);
@@ -85,7 +88,8 @@ export async function ruleFolders<L extends { readonly folder: string | undefine
     const o = own[i];
     if (o !== undefined) return o;
     if (dir === undefined) return pathOf(r.command);
-    const root = found.get(dir);
+    // A mapped root that fails to resolve is matched at its registered path (module docs, P5).
+    const root = found.get(dir) ?? (found.get(dir) === null && portableRootIdOf(r.command) !== undefined ? dir : undefined);
     if (root === undefined || root === null) return { late: dir };
     const x = expandPortable(r, root);
     if (x === undefined) return UNMAPPED;
