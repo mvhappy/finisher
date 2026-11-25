@@ -1,9 +1,9 @@
 // Runs pnpm and other `.cmd` tools (npm) the same way on every OS (#738, #764). On Windows `pnpm`
-// is `pnpm.cmd`, which only a shell runs, and the shell joins a command line unquoted: here each argument is quoted for cmd.exe and
-// for the argument parser `pnpm.cmd` hands the line to, and the line goes to the shell whole,
-// with no argument list (Node warns DEP0190 for arguments with `shell: true`). Node and cargo
-// steps never need this: run them with `spawnSync` and no shell. Not handled: a `%NAME%` inside
-// an argument, which cmd.exe expands even within quotes.
+// is `pnpm.cmd`, which only a shell runs, and the shell joins a command line unquoted: here each
+// argument is quoted for cmd.exe and for the argument parser `pnpm.cmd` hands the line to, and the
+// line goes to the shell whole, with no argument list (Node warns DEP0190 for arguments with
+// `shell: true`). Node and cargo steps never need this: run them with `spawnSync` and no shell.
+// Not handled: a `%NAME%` inside an argument, which cmd.exe expands even within quotes.
 import { spawnSync } from "node:child_process";
 
 /** `a` as one argument of a cmd.exe command line: quoted when it holds a space or a shell character. */
