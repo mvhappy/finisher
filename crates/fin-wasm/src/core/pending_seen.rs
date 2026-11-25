@@ -22,6 +22,10 @@
 //!   (`reject`: the frame moves to the head, the rest are rebased past its form inverted), not
 //!   removed in the frame as a withdrawal is: there a later tx written over the head's effect
 //!   can meet the records since the frame and be dropped, though the store commits it.
+//! - **Copies.** The session cannot read a copy's origin, so no copy is the author's own here
+//!   (`own_frames` with no `own_copies`, #760): when her own merge or cherry-pick lands while
+//!   edits are queued, a tx may be dropped that the store, which finds her own copies, would
+//!   commit. That is the safe side: it refuses more, never less.
 //! - **Not judged:** anything while a sent tx is in flight (the judgment would count it
 //!   committed, and a queued tx dropped on that premise would be lost if the server refuses it;
 //!   the queue is judged once its record arrives or it is refused), a held queue (nothing is
@@ -196,11 +200,12 @@ impl Pending {
             .filter(|&p| p >= from)
             .min();
         // A record the judge compares in some window: another author's, or one of hers it
-        // compares as his (a copy, or an undo above his: `own_frames`, #746).
+        // compares as his (a copy, none her own here, or an undo above his: `own_frames`,
+        // #746, #760).
         let foreign = floor.is_some_and(|f| {
             let start = self.seen.log.partition_point(|c| c.rev <= f);
             let window: Vec<&CommittedTx> = self.seen.log[start..].iter().collect();
-            own_frames(&stamp, &window).contains(&false)
+            own_frames(&stamp, &window, &[]).contains(&false)
         });
         if !foreign {
             // Nothing compared in any window: only a window too long is refused.
@@ -285,6 +290,7 @@ fn judge_one(seen: &Seen, tx: &Tx, applied: &Applied, base: &Project) -> Option<
         before: &seen.log[start..],
         after: &[],
         mode: Some(ApplyMode::Client),
+        own_copies: &[],
     };
     match judge_rewinding(tx, &applied.diff, &w, base, &inverses) {
         Ok(Some(c)) => Some(c.into()),

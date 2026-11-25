@@ -17,6 +17,9 @@ pub struct Log {
     pub records: Vec<CommittedTx>,
     pub inverses: Vec<Vec<Op>>,
     pub ids: MemIds,
+    /// Per record, whether it is a copy of its author's own judged edit (#760: the store's
+    /// provenance fact, `Window::own_copies`).
+    pub own_copies: Vec<bool>,
 }
 
 /// The mode a tx is applied in: internal when an op is (an undo's `track.restore`).
@@ -35,6 +38,7 @@ impl Log {
             states: vec![p],
             records: Vec::new(),
             inverses: Vec::new(),
+            own_copies: Vec::new(),
         }
     }
 
@@ -79,6 +83,7 @@ impl Log {
         });
         self.inverses.push(a.inverse);
         self.states.push(a.project);
+        self.own_copies.push(false);
     }
 
     /// The window of a write planned at `base` by an author who last read `seen`.
@@ -89,6 +94,7 @@ impl Log {
             before: &self.records[w..b],
             after: &self.records[b..],
             mode: None,
+            own_copies: &self.own_copies[w..],
         }
     }
 
