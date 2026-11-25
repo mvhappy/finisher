@@ -278,6 +278,27 @@ test("a malformed pin fails", () => {
   }
 });
 
+test("a pin at schema 10 or later must name the tolerant read in the seam", () => {
+  const { root, commits } = history(8, 9, 10, 11);
+  pin(root, { commit: commits[2], schemaVersion: 10 });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /SKEW_PIN_INVALID: .*Session\.writable/);
+  // Another file listing it does not count.
+  pin(root, { commit: commits[2], schemaVersion: 10, seam: { ...SEAM, "packages/preview/dist/session/snapshot.js": ["Session.writable"] } });
+  assert.match(gate(root).out, /SKEW_PIN_INVALID: .*Session\.writable/);
+  pin(root, { commit: commits[2], schemaVersion: 10, seam: { "packages/preview/dist/wasm/fin_wasm.js": ["Session", "Session.writable"] } });
+  const ok = gate(root);
+  assert.equal(ok.code, 0, ok.out);
+});
+
+test("a pin below schema 10 needs no tolerant read", () => {
+  const { root, commits } = history(8, 9, 10);
+  pin(root, { commit: commits[1], schemaVersion: 9 });
+  const r = gate(root);
+  assert.equal(r.code, 0, r.out);
+});
+
 test("a missing pin fails", () => {
   const { root } = history(8);
   const r = gate(root);
