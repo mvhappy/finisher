@@ -97,6 +97,27 @@ const dirRow = (relKey: string) => {
 const probe = (fileId: number, fp: string, size = 100) =>
   c.indexer.applyProbed(lib, [{ fileId, size, mtimeNs: "1700000000000000000", fp, probeVersion: 1, state: "present" }]);
 
+/** Real `fp2:` fingerprints, which the catalog stores as 33-byte BLOBs (#643, `core/fp-store.ts`). */
+const FP_A = `fp2:${"0123456789abcdef".repeat(4)}`;
+const FP_B = `fp2:${"fedcba9876543210".repeat(4)}`;
+const FP_C = `fp2:${"00112233445566778899aabbccddeeff".repeat(2)}`;
+/** The stored form of `fp`: a BLOB of tag 0x02 and the digest. */
+const blobOf = (fp: string) => ({ t: "blob", h: `02${fp.slice(4).toUpperCase()}` });
+
+/** How `table` stores its fingerprints: the files' by display path, the stage rows sorted. */
+function storedFps(table: "files" | "stages"): unknown {
+  const db = new DatabaseSync(catalogPath(s.serverData, lib), { readOnly: true });
+  try {
+    if (table === "stages") return db.prepare("SELECT typeof(fp) AS t, hex(fp) AS h FROM stages ORDER BY hex(fp)").all().map((r) => ({ ...r }));
+    const all = db
+      .prepare("SELECT d.relKey AS dir, f.nameNfc, typeof(f.fp) AS t, hex(f.fp) AS h FROM files f JOIN dirs d ON d.id = f.dirId ORDER BY f.id")
+      .all() as Array<Record<string, unknown>>;
+    return Object.fromEntries(all.map((r) => [`${r.dir === "" ? "" : `${r.dir}/`}${r.nameNfc}`, { t: r.t, h: r.h }]));
+  } finally {
+    db.close();
+  }
+}
+
 /** A root with `A/` holding `a.mov` and `b.mov`, listed completely by job `s1`. */
 async function seed(): Promise<void> {
   await apply("s1", batch([dirEntry([], "A"), entry(["A"], "a.mov"), entry(["A"], "b.mov")], [done([], 1), done(["A"], 2)]));
@@ -244,6 +265,27 @@ describe("renames, hard links and moves", () => {
     expect((await run(c.reader.search(lib, { query: "z", limit: 10 }))).hits).toEqual([]);
   });
 
+  test("rename_and_move_copy_a_real_fp2_blob_byte_for_byte", async () => {
+    // Rename: the missing row keeps its own stored fingerprint through the merge.
+    await apply("s1", batch([dirEntry([], "A"), dirEntry([], "B"), ...tree("A", "a.mov"), entry(["A"], "m.mov"), entry(["A"], "k.mov")], [done([], 2), done(["A"], 3), done(["B"], 0)]));
+    const old = rows()["A/a.mov"]!;
+    await run(probe(old.id as number, FP_A));
+    expect(storedFps("files")).toMatchObject({ "A/a.mov": blobOf(FP_A) });
+    await apply("s2", batch([entry(["A"], "m.mov"), entry(["A"], "k.mov"), ...tree("B", "z.mov")], [done(["A"], 2), done(["B"], 1)]));
+    expect(rows()["B/z.mov"]).toMatchObject({ id: old.id, state: "present" });
+    expect(storedFps("files")).toMatchObject({ "B/z.mov": blobOf(FP_A) });
+    expect((await run(c.reader.file(lib, { fileId: old.id as number }))).matches[0]).toMatchObject({ fp: FP_A });
+    // Move by fingerprint: the new row's stored fingerprint lands on the missing row.
+    const m = rows()["A/m.mov"]!;
+    await run(probe(m.id as number, FP_B));
+    await apply("s3", batch([entry(["A"], "k.mov"), entry(["B"], "copy.mov"), ...tree("B", "z.mov")], [done(["A"], 1), done(["B"], 2)]));
+    expect(rows()["A/m.mov"]).toMatchObject({ state: "missing" });
+    const fresh = rows()["B/copy.mov"]!;
+    expect(await run(probe(fresh.id as number, FP_B))).toMatchObject({ moved: [{ from: fresh.id, to: m.id }], probed: [{ fileId: m.id, fp: FP_B }] });
+    expect(storedFps("files")).toEqual({ "B/z.mov": blobOf(FP_A), "B/copy.mov": blobOf(FP_B), "A/k.mov": { t: "null", h: "" } });
+    expect((await run(c.reader.file(lib, { fileId: m.id as number }))).matches[0]).toMatchObject({ fp: FP_B });
+  });
+
   test("hard_links_stay_two_rows", async () => {
     await apply("s1", batch([dirEntry([], "A"), ...tree("A", "a.mov"), ...tree("A", "link.mov")], [done([], 1), done(["A"], 2)]));
     const r = rows();
@@ -369,6 +411,25 @@ test("missing_purged_after_90_days_in_batches", async () => {
   const stats = await run(c.indexer.stats());
   expect(stats.transactions - before).toBeGreaterThanOrEqual(Math.ceil(n / 500) + 1);
   expect((await run(c.reader.counts(lib))).dirs).toEqual({ present: 1 });
+});
+
+test("purge_drops_the_stage_rows_of_a_purged_fp2_blob_and_keeps_the_rest", async () => {
+  // a (FP_A) goes and takes its stage rows; c (FP_C) goes but d shares FP_C; b (FP_B) stays.
+  const names = ["a.mov", "b.mov", "c.mov", "d.mov"];
+  await apply("s1", batch([dirEntry([], "A"), ...names.map((n) => entry(["A"], n))], [done([], 1), done(["A"], 4)]));
+  const r = rows();
+  for (const [n, fp] of [["a.mov", FP_A], ["b.mov", FP_B], ["c.mov", FP_C], ["d.mov", FP_C]] as const) await run(probe(r[`A/${n}`]!.id as number, fp));
+  const st = (fp: string, stage: string) => ({ fp, stage, version: "v1", state: "done" as const, at: 1 });
+  await run(c.indexer.stagesSet(lib, [st(FP_A, "proxy540"), st(FP_A, "thumbs"), st(FP_B, "proxy540"), st(FP_C, "proxy540")]));
+  const sorted = (fps: string[]) => fps.map(blobOf).sort((x, y) => (x.h < y.h ? -1 : x.h > y.h ? 1 : 0));
+  expect(storedFps("stages")).toEqual(sorted([FP_A, FP_A, FP_B, FP_C]));
+  await apply("s2", batch([entry(["A"], "b.mov"), entry(["A"], "d.mov")], [done(["A"], 2)]));
+  expect(Object.values(rows()).map((x) => x.state)).toEqual(["missing", "present", "missing", "present"]);
+  expect(await run(c.indexer.purgeMissing(lib, { before: now + 1, beforeGen: 2 }))).toEqual({ deleted: 2, dirs: 0 });
+  expect(storedFps("stages")).toEqual(sorted([FP_B, FP_C]));
+  expect((await run(c.reader.stageRows(lib, {}))).rows.map((x) => [x.fp, x.stage])).toEqual(
+    [[FP_B, "proxy540"], [FP_C, "proxy540"]].sort(),
+  );
 });
 
 describe("review fixes (7a/7b)", () => {
