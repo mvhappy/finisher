@@ -436,6 +436,9 @@ impl<'a> Builder<'a> {
             let inputs = self.inputs.clone();
             self.look_up(globals, &inputs)?;
         }
+        if let Some(doc) = self.unchanged_repin(globals, &resolved) {
+            return Ok(doc);
+        }
         let mut tx = self.tx(self.ops.clone());
         tx.tx_id = (globals.idem_key.clone()).unwrap_or_else(|| ulid::Ulid::new().to_string());
         tx.args_hash = self.hash.clone();
