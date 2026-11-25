@@ -1861,6 +1861,10 @@ export type EngineEvent =
   | {
       collect: CollectPolicy;
       type: "collect";
+    }
+  | {
+      branches: string[];
+      type: "readOnlyChanged";
     };
 /**
  * The lease as one server sees it.

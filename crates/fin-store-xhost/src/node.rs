@@ -221,7 +221,9 @@ impl Node<'_> {
                     self.em
                         .emit("rebuilt", None, json!({ "incarnation": incarnation }));
                 }
-                StoreEvent::Status(_) | StoreEvent::Collect(_) => {}
+                StoreEvent::Status(_)
+                | StoreEvent::Collect(_)
+                | StoreEvent::ReadOnlyChanged { .. } => {}
             }
         }
     }

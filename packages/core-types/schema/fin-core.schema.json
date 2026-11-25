@@ -5778,6 +5778,27 @@
             "collect"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The subtree read-only state (`CHAIN_FORK`, `CONFLICT_COPY`) of `branches` changed:\nsee `branches[].readOnly` in the status.",
+          "properties": {
+            "branches": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "readOnlyChanged",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "branches"
+          ],
+          "type": "object"
         }
       ]
     },

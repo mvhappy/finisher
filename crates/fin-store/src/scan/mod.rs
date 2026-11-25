@@ -11,6 +11,9 @@
 //! - `.finisher/compaction/*`: compaction manifests (spec §3.9) are listed by name only
 //!   ([`Entry::Manifest`]; compaction reads them itself). Anything else there is foreign (a
 //!   sync client's copy of a manifest is a conflict copy), and so is any directory in it.
+//! - `.finisher/devices/*`: only sync clients' conflict copies are listed (`Foreign`, never
+//!   read): a copy of a per-device file makes nothing read-only (spec 4 §4.9.2,
+//!   `crate::scope`). The claims themselves are read by `crate::devices`.
 //! - Not scanned: any other directory.
 //!
 //! A path that is not a regular file (symlink, FIFO, socket, device) is `Foreign` and never
@@ -308,6 +311,8 @@ impl Scanner {
                 file::entry(&mut w, folder, &it, Place::Compaction);
             }
         }
+        listed.push(FolderKey::devices());
+        file::device_copies(&mut w, folder)?;
         // A link swapped in while the files were read: nothing read through it is used.
         folder.validate(&listed)?;
         self.cache = w.new;

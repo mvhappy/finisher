@@ -8,6 +8,8 @@
 //!   (`snapshots/<b>/`), the branch directory itself (`segments/<b> (conflicted copy)`, and
 //!   the files in it), or its compaction manifest (a copy of `compaction/<ulid>.json` whose
 //!   content names the branch). It scopes like a fork.
+//! - A conflict copy of a per-device file under `devices/` (a claim or a claim set) is listed
+//!   only: each device writes its own, so it makes nothing read-only (§4.9.2).
 //! - Any other conflict copy (a Finisher file under a name not its own, a lease file, a copy
 //!   that cannot be read) keeps the project-wide `CONFLICT_COPY` (owner review 2026-11-25,
 //!   fix 5: lease files are stage 3's).
@@ -49,6 +51,8 @@ pub(crate) enum CopyScope {
     Branch(String),
     /// The whole project (`CONFLICT_COPY`).
     Project,
+    /// Nowhere: listed only (a per-device file).
+    Listed,
 }
 
 /// The scope of a foreign file at `path` that is a conflict copy of `provider` (module docs).
@@ -65,6 +69,11 @@ pub(crate) fn copy_scope(folder: &dyn SegmentStore, path: &Path, provider: Provi
             .then(|| dir.to_string())
             .or_else(|| conflict_names::original_branch_dir(dir))
     };
+    if let [".finisher", crate::devices::claims::DIR, file] = parts.as_slice()
+        && conflict_names::classify_device_file(file).is_some()
+    {
+        return CopyScope::Listed;
+    }
     let scoped = match parts.as_slice() {
         // A conflicted branch directory.
         [".finisher", "segments" | "snapshots", dir] => conflict_names::original_branch_dir(dir),
@@ -156,6 +165,19 @@ pub(crate) fn compute(
         }
     }
     Ok(out)
+}
+
+/// The branches whose scope differs between `old` and `new`, sorted.
+pub(crate) fn changed(old: &Scopes, new: &Scopes) -> Vec<String> {
+    let mut out: Vec<String> = old
+        .keys()
+        .chain(new.keys())
+        .filter(|b| old.get(*b) != new.get(*b))
+        .cloned()
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// `PROJECT_READ_ONLY` for a write on `branch`, read-only by its subtree:

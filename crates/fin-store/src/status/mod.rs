@@ -98,6 +98,9 @@ pub enum StoreEvent {
     Rebuilt { incarnation: String },
     /// The project file's `collect` flag changed (another server set it, or this one did).
     Collect(crate::collect::CollectPolicy),
+    /// An import pass changed the subtree read-only state (`CHAIN_FORK`, `CONFLICT_COPY`,
+    /// [`crate::scope`]) of `branches` (sorted ids): see `branches[].readOnly` in the status.
+    ReadOnlyChanged { branches: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -326,7 +329,11 @@ impl Store {
     /// project's reasons, then the lease's. A branch's subtree reason is not among them
     /// ([`Store::read_only_for`], U2 stage 2).
     pub fn read_only(&self) -> Option<ReadOnlyReason> {
-        self.project_read_only().or_else(|| self.lease_read_only())
+        // `main`'s subtree is the whole project: a fork or a conflict copy scoped to it is
+        // the project's reason too (`status.readOnly`, and the callers that gate on it).
+        self.project_read_only()
+            .or_else(|| self.import.scopes.get(crate::MAIN).map(|s| s.reason))
+            .or_else(|| self.lease_read_only())
     }
 
     /// Why a write on `branch` is refused, if it is: the project's reason, else its

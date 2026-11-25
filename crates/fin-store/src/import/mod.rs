@@ -455,9 +455,17 @@ impl Store {
                     causes.push((b, ReadOnlyReason::ConflictCopy));
                 }
                 crate::scope::CopyScope::Project => conflict_copy = true,
+                crate::scope::CopyScope::Listed => {}
             }
         }
-        import.scopes = crate::scope::compute(conn, &causes)?;
+        let scopes = crate::scope::compute(conn, &causes)?;
+        let changed = crate::scope::changed(&import.scopes, &scopes);
+        if !changed.is_empty() {
+            self.follow
+                .queued
+                .push(crate::StoreEvent::ReadOnlyChanged { branches: changed });
+        }
+        import.scopes = scopes;
         import.read_only = if conflict_copy {
             Some(ReadOnlyReason::ConflictCopy)
         } else if newer {

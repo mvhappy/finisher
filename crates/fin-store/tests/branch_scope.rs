@@ -413,3 +413,73 @@ fn a_conflict_copy_of_a_branch_file_scopes_to_its_subtree() {
     assert_eq!(f.read_only(), Some(ReadOnlyReason::ConflictCopy));
     assert!(scoped(&f).iter().all(|s| s.1.is_none()));
 }
+
+/// Conflict copies of per-device files under `devices/` (claims, claim sets) are listed only
+/// (spec 4 §4.9.2): each device writes its own, so nothing goes read-only.
+#[test]
+fn a_conflict_copy_of_a_device_file_is_listed_only() {
+    let Setup { e, mut f, br, .. } = setup(false);
+    let a1 = a1(&f);
+    let devices = e.dir.join(".finisher").join("devices");
+    let claim = first_segment(&devices);
+    let name = claim.file_name().unwrap().to_str().unwrap().to_string();
+    assert!(
+        fin_store::names::ClaimName::parse(&name).is_some(),
+        "{name}"
+    );
+    let set = fin_store::names::ClaimSetName::new().to_string();
+    let copies = [devices.join(dropbox(&name)), devices.join(dropbox(&set))];
+    fs::copy(&claim, &copies[0]).unwrap();
+    fs::write(&copies[1], b"{}").unwrap();
+    let r = f.import().unwrap();
+    for c in &copies {
+        let listed = r
+            .foreign
+            .iter()
+            .any(|x| x.path.file_name() == c.file_name() && x.conflict_copy.is_some());
+        assert!(listed, "{c:?} in {:?}", r.foreign);
+    }
+    assert_eq!(f.read_only(), None);
+    assert!(scoped(&f).iter().all(|s| s.1.is_none()));
+    on(&mut f, "w", &br[0], vec![insert(1, &a1)]);
+}
+
+/// `main`'s subtree is the whole project: a conflict copy of a `main` file is the project's
+/// reason too (`read_only`, `status.readOnly`), and the import reports which branches' scope
+/// changed.
+#[test]
+fn mains_subtree_reason_is_the_projects() {
+    let Setup { e, mut f, br, .. } = setup(false);
+    let segs = e.dir.join(".finisher").join("segments");
+    let seg = first_segment(&segs.join(MAIN));
+    let name = seg.file_name().unwrap().to_str().unwrap().to_string();
+    let copy = segs.join(MAIN).join(dropbox(&name));
+    fs::copy(&seg, &copy).unwrap();
+    let _ = f.take_events();
+    f.import().unwrap();
+    let cc = ReadOnlyReason::ConflictCopy;
+    assert_eq!(f.read_only(), Some(cc));
+    assert_eq!(f.status().read_only.map(|r| r.reason), Some(cc));
+    let mut all: Vec<String> = br.to_vec();
+    all.push(MAIN.to_string());
+    all.sort();
+    assert_eq!(scope_events(&mut f), [all.clone()]);
+    fs::remove_file(&copy).unwrap();
+    f.import().unwrap();
+    assert_eq!(f.read_only(), None);
+    assert_eq!(f.status().read_only, None);
+    assert_eq!(scope_events(&mut f), [all]);
+    f.import().unwrap();
+    assert!(scope_events(&mut f).is_empty(), "only on a change");
+}
+
+/// The `ReadOnlyChanged` events queued since the last call, each its branches (sorted).
+fn scope_events(s: &mut Store) -> Vec<Vec<String>> {
+    s.take_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            fin_store::StoreEvent::ReadOnlyChanged { branches } => Some(branches),
+            _ => None,
+        })
+        .collect()
+}

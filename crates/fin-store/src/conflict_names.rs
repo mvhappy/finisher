@@ -120,6 +120,17 @@ fn copy_of(name: &str, ours: impl Fn(&str) -> bool) -> Option<(Provider, String)
         .find_map(|(p, f)| first(f(&s)).map(|n| (p, n)))
 }
 
+/// A conflict copy of a per-device file in `devices/` (a claim or a claim set): each device
+/// writes its own, so a copy is listed only (spec 4 §4.9.2).
+pub fn classify_device_file(name: &str) -> Option<Provider> {
+    let ours =
+        |c: &str| names::ClaimName::parse(c).is_some() || names::ClaimSetName::parse(c).is_some();
+    if ours(name) {
+        return None;
+    }
+    classify_with(name, ours)
+}
+
 /// A conflict copy of a lease probe file: each server writes only its own probe, so a copy
 /// is harmless (listed, never read-only).
 pub fn is_probe_copy(name: &str) -> bool {
