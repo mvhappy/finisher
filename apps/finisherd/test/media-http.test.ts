@@ -790,7 +790,8 @@ describe("on a running server", () => {
     const got = ok<{ url: string; expiresAt: number }>(await c.call("media.url", { key, file: "proxy.mp4" }));
     expect(got.url).toMatch(/^\/media\/cap\/[A-Za-z0-9_-]{43}\/proxy\.mp4$/);
     expect(got.expiresAt).toBeGreaterThan(Date.now());
-    expect(got.expiresAt).toBeLessThanOrEqual(Date.now() + CAP_TTL_MS);
+    // The server's clock and this one, read at millisecond granularity (1 ms apart on Windows, #710).
+    expect(got.expiresAt).toBeLessThanOrEqual(Date.now() + CAP_TTL_MS + 5);
     const base = `http://127.0.0.1:${server.info.wsPort}`;
     const res = await fetch(base + got.url, { headers: { range: "bytes=1000-1999" } });
     expect(res.status).toBe(206);
