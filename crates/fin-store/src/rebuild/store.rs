@@ -128,6 +128,7 @@ impl Store {
         }
         self.db_lock = Some(dblock::shared(&dir)?);
         self.conn = db::connect(&db_path, false)?;
+        crate::branch::authority::ensure(&self.conn)?;
         // Another connection: its change counters say nothing about the last summary.
         *self.quarantine_seen.get_mut() = None;
         // A new database: the next write lists `devices/` and claims again (spec 4 §4.9.1).

@@ -241,6 +241,7 @@ impl Store {
             }
         }
         db::set_meta(&conn, "lastOpenedBy", &db::written_by())?;
+        crate::branch::authority::ensure(&conn)?;
         copies::record(&conn, project_dir)?;
         let mut heads = HashMap::new();
         for branch in db::branches(&conn)? {

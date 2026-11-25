@@ -595,3 +595,34 @@ fn hidden<T>(files: &[PathBuf], f: impl FnOnce() -> T) -> T {
     }
     out
 }
+
+/// Resolving a branch, the status and an ordinary write read the authority kept beside the
+/// index: none derives it from the whole log again; a `branchSet` write does, once.
+#[test]
+fn resolves_and_status_never_scan_the_log() {
+    let e = env();
+    let (mut a, one) = two_folders(&e);
+    let two = branch(&mut a, "b2", "two", MAIN).unwrap();
+    ins(&mut a, "w1", &two, 0);
+    let n = Store::authority_scans_for_test();
+    let _ = a.status();
+    let _ = a.branches(true).unwrap();
+    for b in [MAIN, one.as_str(), two.as_str()] {
+        assert_eq!(a.read_only_for(b), None, "{b}");
+        let _ = a.snapshot(b).unwrap();
+    }
+    ins(&mut a, "w2", &two, 0);
+    let three = branch(&mut a, "b3", "three", &two).unwrap();
+    ins(&mut a, "w3", &three, 0);
+    assert_eq!(
+        Store::authority_scans_for_test(),
+        n,
+        "no scan per resolve or write"
+    );
+    set(&mut a, "ren", &two, Some("deux"), None).unwrap();
+    assert_eq!(
+        Store::authority_scans_for_test(),
+        n + 1,
+        "a branchSet derives it once"
+    );
+}

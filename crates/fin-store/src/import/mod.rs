@@ -349,6 +349,7 @@ impl Store {
         if ctx.folded {
             // Inert marks from the log alone, before the leftovers read them.
             crate::derived::remark(&txn)?;
+            crate::branch::authority::refresh(&txn)?;
         }
         let foreign = quarantine::foreign(&mut ctx, project_dir, foreign)?;
         if !import.ids_checked {

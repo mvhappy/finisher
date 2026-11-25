@@ -51,7 +51,8 @@ pub(crate) fn recompute(txn: &Connection) -> Result<(), StoreError> {
     crate::drops_index::forget_gone(txn)?;
     let d = compute(txn)?;
     write_marks(txn, &d)?;
-    index::replace_all(txn, &d.index)
+    index::replace_all(txn, &d.index)?;
+    crate::branch::authority::refresh(txn)
 }
 
 /// Writes the inert marks [`compute`] derives (`record_links.ignored`), leaving the index

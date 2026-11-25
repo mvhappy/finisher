@@ -143,19 +143,44 @@ pub(crate) fn absorb(
         // the record makes the branch, so the staged row gives way to it.
         ix.forget_staged(branch);
     }
-    match ix.absorb(branch, seq, rec, tx_hash)? {
-        Absorbed::Nothing => Ok(()),
-        Absorbed::Made(id) | Absorbed::Set(id) => {
-            let info = ix.get(&id).ok_or_else(|| missing(&id))?;
-            save(conn, info)
+    let made = match ix.absorb(branch, seq, rec, tx_hash)? {
+        Absorbed::Nothing => None,
+        Absorbed::Made(id) => {
+            save(conn, ix.get(&id).ok_or_else(|| missing(&id))?)?;
+            Some(id)
         }
-        Absorbed::Replaced { id, .. } | Absorbed::Lost { id, .. } => Err(CoreError::new(
-            "DB_ERROR",
-            format!("record {} makes branch {id}, which exists", rec.tx_id),
-        )
-        .with_details(serde_json::json!({ "branch": id, "txId": rec.tx_id }))
-        .into()),
+        Absorbed::Set(id) => {
+            save(conn, ix.get(&id).ok_or_else(|| missing(&id))?)?;
+            None
+        }
+        Absorbed::Replaced { id, .. } | Absorbed::Lost { id, .. } => {
+            return Err(collided(&id, rec));
+        }
+    };
+    // The authority kept beside the index (`super::authority`): a new branch's appender at
+    // once; a `branchSet` (rare: a rename, an archive, a transfer) derives it again.
+    match (rec.kind, made) {
+        (RecordKind::Branch, Some(id)) => {
+            let appender = match rec.link().ok() {
+                Some(fin_core::Link::Branch { appender, .. }) => appender,
+                _ => None,
+            };
+            super::authority::note_branch(conn, &id, appender)
+        }
+        (RecordKind::BranchSet, _) => super::authority::refresh(conn),
+        _ => Ok(()),
     }
+}
+
+/// A write's record that makes an id the index already holds: damage (a write makes only new
+/// ids).
+fn collided(id: &str, rec: &Record) -> StoreError {
+    CoreError::new(
+        "DB_ERROR",
+        format!("record {} makes branch {id}, which exists", rec.tx_id),
+    )
+    .with_details(serde_json::json!({ "branch": id, "txId": rec.tx_id }))
+    .into()
 }
 
 /// The `txHash` at `seq` on `branch`'s lineage as `ix` knows it (`None` at 0, or when that

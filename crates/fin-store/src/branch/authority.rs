@@ -13,11 +13,20 @@
 //! - Otherwise a write on the branch is `PROJECT_READ_ONLY`, reason `REMOTE_OWNER`, with the
 //!   fork-a-child fix ([`refusal`]). An older folder's branch (a `branch` record without
 //!   `appender`) has no authority to check.
+//!
+//! **Kept beside the index.** Each branch's appender and the foreign archives naming it are
+//! derived once, where the branch index is kept (a write's `branch`/`branchSet` record, an
+//! import pass that folded such records, `crate::derived::recompute`, open and rebuild:
+//! [`refresh`], [`note_branch`]), into `meta` rows `authority:<branch>` (no schema change).
+//! A resolve or a status reads one row per branch and, for an archived one, its head: never a
+//! scan of the log.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fin_core::Link;
+use fin_core::record::LogPos;
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::{MAIN, ReadOnlyReason, StoreError};
 
@@ -84,39 +93,152 @@ impl Authority<'_> {
     }
 }
 
-/// The effective appender of `branch` (module docs), from the database's log.
+/// The effective appender of `branch` (module docs), as kept beside the index.
 pub(crate) fn effective(conn: &Connection, branch: &str) -> Result<Appender, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT record_bytes FROM txs WHERE branch = ?1 AND kind = 'branchSet' ORDER BY seq DESC",
-    )?;
-    let rows = stmt.query_map(params![branch], |r| r.get::<_, Vec<u8>>(0))?;
-    for bytes in rows {
-        if let Some(Link::BranchSet {
-            appender: Some(a),
-            branch_id,
-            ..
-        }) = link_of(&bytes?)
-            && branch_id == branch
-        {
-            return Ok(Appender::Device(a));
+    Ok(match state(conn, branch)?.and_then(|s| s.appender) {
+        Some(a) => Appender::Device(a),
+        None if branch == MAIN => Appender::Home,
+        None => Appender::Unknown,
+    })
+}
+
+/// What is kept for one branch (module docs).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct State {
+    /// Its latest transfer's appender, else its `branch` record's (`None`: `main`
+    /// untransferred, or an older folder's branch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    appender: Option<String>,
+    /// The `at` of each valid foreign archive naming it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    archives: Vec<LogPos>,
+}
+
+const PREFIX: &str = "authority:";
+/// Set once the rows are derived for this database ([`ensure`]).
+const READY: &str = "authorityReady";
+
+fn state(conn: &Connection, branch: &str) -> Result<Option<State>, StoreError> {
+    let raw: Option<String> = conn
+        .prepare_cached("SELECT value FROM meta WHERE key = ?1")?
+        .query_row(params![format!("{PREFIX}{branch}")], |r| r.get(0))
+        .optional()?;
+    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
+}
+
+fn save(conn: &Connection, branch: &str, s: &State) -> Result<(), StoreError> {
+    let value = serde_json::to_string(s)
+        .map_err(|e| fin_core::CoreError::new("DB_ERROR", format!("authority state: {e}")))?;
+    crate::db::set_meta(conn, &format!("{PREFIX}{branch}"), &value)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static SCANS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn scans_for_test() -> u32 {
+    SCANS.with(std::cell::Cell::get)
+}
+
+/// [`refresh`] when this database has never been derived (an older one, a rebuilt one).
+pub(crate) fn ensure(conn: &Connection) -> Result<(), StoreError> {
+    if crate::db::meta(conn, READY)?.is_none() {
+        refresh(conn)?;
+    }
+    Ok(())
+}
+
+/// Derives every branch's row from the log (module docs): one pass over the `branch` and
+/// `branchSet` records.
+pub(crate) fn refresh(conn: &Connection) -> Result<(), StoreError> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    SCANS.with(|c| c.set(c.get() + 1));
+    let mut out: BTreeMap<String, State> = BTreeMap::new();
+    let ix = super::index::load(conn)?;
+    let mut records: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut sets: Vec<(String, i64, Vec<u8>)> = vec![];
+    {
+        let mut stmt = conn.prepare(
+            "SELECT kind, branch, seq, tx_hash, record_bytes FROM txs
+             WHERE kind IN ('branch', 'branchSet') ORDER BY branch, seq",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Vec<u8>>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (kind, branch, seq, hash, bytes) = row?;
+            if kind == "branch" {
+                records.insert(hash, bytes);
+            } else {
+                sets.push((branch, seq, bytes));
+            }
         }
     }
-    if branch == MAIN {
-        return Ok(Appender::Home);
-    }
-    let record: Option<Vec<u8>> = conn
-        .prepare_cached(
-            "SELECT t.record_bytes FROM branches b JOIN txs t ON t.tx_hash = b.record
-             WHERE b.id = ?1",
-        )?
-        .query_row(params![branch], |r| r.get(0))
-        .optional()?;
-    Ok(match record.as_deref().and_then(link_of) {
-        Some(Link::Branch {
+    for (_, info) in ix.list() {
+        let made = info.record.as_ref().and_then(|h| records.get(h));
+        if let Some(Link::Branch {
             appender: Some(a), ..
-        }) => Appender::Device(a),
-        _ => Appender::Unknown,
-    })
+        }) = made.and_then(|b| link_of(b))
+        {
+            out.entry(info.id.clone()).or_default().appender = Some(a);
+        }
+    }
+    // In seq order per log: the latest transfer wins.
+    for (log, seq, bytes) in sets {
+        match link_of(&bytes) {
+            Some(Link::BranchSet {
+                appender: Some(a),
+                branch_id,
+                ..
+            }) if branch_id == log => out.entry(log).or_default().appender = Some(a),
+            Some(Link::BranchSet {
+                branch_id,
+                archived: Some(true),
+                appender: None,
+                at: Some(at),
+                ..
+            }) if branch_id != log && merged_at(conn, &log, seq, &branch_id, &at)? => {
+                out.entry(branch_id).or_default().archives.push(at);
+            }
+            _ => {}
+        }
+    }
+    conn.execute(
+        "DELETE FROM meta WHERE substr(key, 1, ?1) = ?2",
+        params![PREFIX.len() as i64, PREFIX],
+    )?;
+    for (b, st) in &out {
+        save(conn, b, st)?;
+    }
+    crate::db::set_meta(conn, READY, "1")
+}
+
+/// A write's new branch `id`, made by a `branch` record naming `appender`.
+pub(crate) fn note_branch(
+    conn: &Connection,
+    id: &str,
+    appender: Option<String>,
+) -> Result<(), StoreError> {
+    let s = State {
+        appender,
+        archives: vec![],
+    };
+    if s == State::default() {
+        conn.execute(
+            "DELETE FROM meta WHERE key = ?1",
+            params![format!("{PREFIX}{id}")],
+        )?;
+        return Ok(());
+    }
+    save(conn, id, &s)
 }
 
 fn link_of(bytes: &[u8]) -> Option<Link> {
@@ -151,44 +273,19 @@ pub(crate) fn refusal(project_id: &str, branch: &str, a: &Appender) -> StoreErro
 /// hold a merge of `branch` with `sourceAt` = `at`, while `branch`'s head is still `at`. A later
 /// record on `branch` (its appender's work, its own `branchSet`) voids it.
 pub(crate) fn foreign_archived(conn: &Connection, branch: &str) -> Result<bool, StoreError> {
+    let archives = match state(conn, branch)? {
+        Some(s) if !s.archives.is_empty() => s.archives,
+        _ => return Ok(false),
+    };
     let head: Option<(i64, String)> = conn
         .prepare_cached("SELECT seq, tx_hash FROM txs WHERE branch = ?1 ORDER BY seq DESC LIMIT 1")?
         .query_row(params![branch], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    let Some((head_seq, head_hash)) = head else {
+    let Some((seq, hash)) = head else {
         return Ok(false);
     };
-    let head_seq = crate::db::to_u64(head_seq)?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT branch, seq, record_bytes FROM txs WHERE kind = 'branchSet' AND branch != ?1",
-    )?;
-    let rows = stmt.query_map(params![branch], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, Vec<u8>>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (log, seq, bytes) = row?;
-        let Some(Link::BranchSet {
-            branch_id,
-            archived: Some(true),
-            appender: None,
-            at: Some(at),
-            ..
-        }) = link_of(&bytes)
-        else {
-            continue;
-        };
-        if branch_id != branch || at.seq != head_seq || at.hash != head_hash {
-            continue;
-        }
-        if merged_at(conn, &log, seq, branch, &at)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let seq = crate::db::to_u64(seq)?;
+    Ok(archives.iter().any(|at| at.seq == seq && at.hash == hash))
 }
 
 /// Whether `log`'s records below `before` hold a merge of `from` whose `sourceAt` is `at`.
@@ -248,6 +345,13 @@ impl crate::Store {
             ctx.append(draft)
         })?
         .ok_or_else(|| fin_core::CoreError::new("INVALID_OP", "a retry").into())
+    }
+
+    /// Test hook: how many times this thread derived the authority rows from the whole log
+    /// (`refresh`): a resolve, a status or an ordinary write never does.
+    #[doc(hidden)]
+    pub fn authority_scans_for_test() -> u32 {
+        scans_for_test()
     }
 
     /// Test hook: this device's hash in the project.
