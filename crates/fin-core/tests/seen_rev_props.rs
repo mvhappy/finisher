@@ -159,6 +159,13 @@ impl Tally {
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
         );
+        // Cases the hoisting gate sends to the baseline: at most 0.7% in any run of 4096
+        // (#702, 335 runs); more means the gate, not the judge, is deciding the cases.
+        assert!(
+            self.gated * 100 <= cases * EXCUSED_MAX,
+            "{} of {cases} {what} cases unhoisted by the gate: {self:?}",
+            self.gated
+        );
     }
 }
 
