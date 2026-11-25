@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type Explained, providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { PathWorker } from "../src/agent/path-worker.ts";
 import { portableNowAt } from "../src/agent/portable-names.ts";
+import { placeAgent } from "../src/agent/codex/agent-places.ts";
+import { checkAgentRoots, isPlaces } from "../src/agent/codex/probe-check.ts";
 import { portableNowOf, remember, type RememberDeps } from "../src/agent/remember.ts";
 import type { Approval } from "@finisher/contracts";
 import type { RuleSource } from "../src/agent/rules.ts";
@@ -302,5 +304,22 @@ describe.skipIf(HOST === "win32")("a request's paths in the path worker (#530)",
       // Without the workspace the lookup resolved, `remember` refuses: it never resolves one on the loop.
       expect(() => remember(deps(worker()), a, "allow", "session", PEOPLE, r.value)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "workspaceUnresolved" }) }));
     });
+  });
+  test("a Codex instance's skills and hooks are placed in the path worker: a dead one refuses isolationUnchecked, the loop free (#530 review)", async () => {
+    const plan = { startParams: { cwd: ws } };
+    const live = join(tmp, "live", "a.txt");
+    const placed = await placeAgent(plan, [live, join(tmp, "gone.txt")], worker());
+    expect(isPlaces(placed)).toBe(true);
+    if (!isPlaces(placed)) return;
+    expect(placed.real.get(live)).toBe(live);
+    expect(placed.real.get(join(tmp, "gone.txt"))).toBeNull();
+    expect(placed.roots).toEqual(expect.arrayContaining([ws, join(proj, "workspace", "shared")]));
+    const dead = join(tmp, "dead");
+    const r = await ticking(() => placeAgent(plan, [join(dead, "s", "SKILL.md")], worker([dead]), DEADLINE_MS));
+    expect(r.value).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "isolationUnchecked" } });
+    expect(r.ticks).toBeGreaterThan(DEADLINE_MS / 10 / 4);
+    // A path the places do not hold was never resolved: the check counts it in the agent's folders.
+    const skills = { data: [{ cwd: ws, errors: [], skills: [{ name: "s", description: "", enabled: true, scope: "user" as const, path: join(dead, "s", "SKILL.md") }] }] };
+    expect(checkAgentRoots(skills as never, { data: [] }, placed)).toMatchObject({ details: { item: "agentLayer", kind: "skill" } });
   });
 });

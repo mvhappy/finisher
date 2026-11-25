@@ -71,7 +71,12 @@ export interface PathJob {
   readonly naming?: NamingJob;
   /** The overlap check: with it, the job does nothing else. */
   readonly overlap?: OverlapJob;
+  /** Absolute paths to resolve (`realpath`), as a Codex instance's isolation check places them (`codex/agent-places.ts`): with it, the job does nothing else. */
+  readonly realpaths?: readonly string[];
 }
+
+/** One path of a `realpaths` job: its real path, `missing` (nothing there: `ENOENT`), or neither (any other failure). */
+export type RealPath = { readonly real: string } | { readonly missing: true } | Record<string, never>;
 
 /** The guard's verdict (with `guard`), its folder (`inventoryWritable`), and whether every write is inside (with `write`, when the guard allowed); a spelling's or a naming's answer. */
 export interface PathAnswer {
@@ -81,6 +86,7 @@ export interface PathAnswer {
   readonly resolved?: Resolved;
   readonly named?: Named;
   readonly checked?: { readonly overlap?: Overlap; readonly unlisted?: Unlisted };
+  readonly realpaths?: readonly RealPath[];
 }
 
 /** The answer when a job cannot be answered (a deadline, a dead worker, an error): the guard denies, the write is outside. */
@@ -123,6 +129,7 @@ export function runPathJob(job: PathJob, platform: NodeJS.Platform | PathEnv = j
     const env = envOf(platform);
     if (job.spell !== undefined) return { resolved: resolveRequest(job.workspace, job.spell, env) };
     if (job.naming !== undefined) return { named: nameNow(job.naming, env) };
+    if (job.realpaths !== undefined) return { realpaths: job.realpaths.map((p) => realOf(p, env)) };
     if (job.overlap !== undefined) {
       const o = job.overlap;
       const listed = listWorkspaceRoots(o.projectDirs, env, o.sessionRoots);
@@ -153,6 +160,15 @@ export function runPathJob(job: PathJob, platform: NodeJS.Platform | PathEnv = j
   }
 }
 
+/** `p`'s real path, or whether it is missing (`RealPath`). */
+function realOf(p: string, env: PathEnv): RealPath {
+  try {
+    return { real: env.realpath(p) };
+  } catch (e) {
+    return (e as { code?: unknown } | null)?.code === "ENOENT" ? { missing: true } : {};
+  }
+}
+
 /** A card's target now (`NamingJob`): the workspace's real path first, then the target's kernel path. */
 function nameNow(job: NamingJob, env: PathEnv): Named {
   let workspace: string | undefined;
@@ -170,11 +186,12 @@ function nameNow(job: NamingJob, env: PathEnv): Named {
 /**
  * The places a spelling or a naming job will reach first, as written (no file system call): the
  * workspace and each path named, normalised lexically. `path-worker.ts` answers such a job late at
- * once when one is at or under a place a thread is stuck on. Empty for any other job.
+ * once when one is at or under a place a thread is stuck on. A `realpaths` job: its paths. Empty for any other job.
  */
 export function touchedBy(job: PathJob): string[] {
   const ws = typeof job.workspace === "string" ? job.workspace : job.workspace.real;
   if (job.naming !== undefined) return [ws, ...[job.naming.target, job.naming.workspace].filter((p) => p !== undefined)];
+  if (job.realpaths !== undefined) return [...job.realpaths];
   if (job.spell === undefined) return [];
   const env = { platform: job.platform, path: pathForPlatform(job.platform) };
   const out = [ws];
