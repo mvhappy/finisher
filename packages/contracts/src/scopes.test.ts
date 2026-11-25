@@ -172,8 +172,8 @@ test("job_rpcs_need_jobs_scopes_by_ownership (5C-2 Decision 5)", () => {
   // `project.create` without a folder (#318): placed in the server's project folder, no project of the caller's.
   // `analysis.status` without a project (8C Task 17): the whole analysis cache's totals.
   expect(all).toEqual(["analysis.status", "jobs.pause", "jobs.resume", "jobs.workers", "project.create"]);
-  expect(ruleOf("analysis.status").allProjects?.({})).toBe(true);
-  expect(ruleOf("analysis.status").allProjects?.({ projectId: "p" })).toBe(false);
+  expect(ruleOf("analysis.status").allProjects?.({} as never)).toBe(true);
+  expect(ruleOf("analysis.status").allProjects?.({ projectId: "p" } as never)).toBe(false);
   expect(ruleOf("project.create").allProjects?.({ name: "n", rate: "30" } as never)).toBe(true);
   expect(ruleOf("project.create").allProjects?.({ dir: "/p", name: "n", rate: "30" } as never)).toBe(false);
   for (const t of ["jobs.pause", "jobs.resume"] as const) {
