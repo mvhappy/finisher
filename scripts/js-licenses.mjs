@@ -18,7 +18,12 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
  * the root's production dependencies, of which there are none, so nothing was checked.
  */
 export function discover(root = ROOT) {
-  const r = pnpmSync(["-r", "licenses", "list", "--json", "--prod"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 });
+  const r = pnpmSync(["-r", "licenses", "list", "--json", "--prod"], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`pnpm licenses list failed (exit ${r.status})`);
   return r.stdout;
