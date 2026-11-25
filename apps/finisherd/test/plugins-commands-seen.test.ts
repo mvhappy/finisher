@@ -160,7 +160,8 @@ describe("plugin commands carry the invoker's seenRev", () => {
     expect(last(r).payload.tx.seenRev).toBe(blind);
     expect(seenOf(r)).toBeUndefined();
     expect(hostCommitOf(last(r).options)).toMatchObject({ seenGeneration: g });
-    // A record after it is judged: the same blind rev is a conflict naming that record.
+    // Another author's record after the person's blind head is judged: a run sent at the head it
+    // saw then (blind + 1) is a conflict naming that record.
     await r.commit(tx("t-after", blind + 1, [insert(20, 2, r.ids["$a"])]));
     const after = value(await r.run("edit", { op: "command", out: JSON.stringify({ kind: "tx", ops: [insert(20, 1, r.ids["$a"])] }) }, { seenRev: blind + 1 }));
     expect(after).toMatchObject({ outcome: "conflict", rev: blind + 2, details: { seen: { seenRev: blind + 1, head: blind + 2 } } });
