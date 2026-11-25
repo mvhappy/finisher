@@ -21,6 +21,7 @@
 import type { CommandOut, CommandRun, HookReply, HookRun, HostMethod, JobError, Op, PluginContext, PluginHookRequest as HookRequest, PluginStart, WorkerMsg } from "@finisher/core-types";
 import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong } from "./envelope.ts";
 import { cancelledError, codes, fromJobError, type PluginError, protocolError, toPluginError } from "./errors.ts";
+import { MODEL_FLOOR, MODEL_SCHEMA } from "./generated/model.ts";
 import { Host } from "./host.ts";
 import { JobFiles, PLUGIN_PROTOCOL, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V, readRoots } from "./roots.ts";
 
@@ -56,19 +57,20 @@ export interface PluginDefinition {
   readonly hooks?: { readonly [handler: string]: HookHandler };
 }
 
-/**
- * The fin-core model schema this SDK's ops and types are written in: core-types' `SCHEMA_VERSION`
- * when it was built (a test pins them equal; the SDK bundles without core-types at run time).
- * Stamped on every transaction a command returns (audit PLUG-1).
- */
-export const MODEL_SCHEMA = 10;
+// `MODEL_SCHEMA` (core-types' `SCHEMA_VERSION`) and `MODEL_FLOOR` (its floor, #720) are generated
+// with core-types (`generated/model.ts`): the SDK bundles without core-types at run time. Every
+// transaction a command returns is stamped with both (audit PLUG-1; owner ruling option 1).
+export { MODEL_FLOOR, MODEL_SCHEMA };
 
 /** The `CommandOut` a handler's return value is sent as. */
 export function toCommandOut(r: CommandResult): CommandOut {
   if (r === undefined || r === null) return { kind: "data", value: null };
   // The ops are in this SDK's model schema; the host reads older ones only where each step up
   // is an identity (PLUG-1).
-  if (typeof r === "object" && "tx" in r && Array.isArray(r.tx)) return { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA };
+  // With the floor, a host one step behind that meets it reads them strictly (#720).
+  if (typeof r === "object" && "tx" in r && Array.isArray(r.tx)) {
+    return MODEL_FLOOR === undefined ? { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA } : { kind: "tx", ops: r.tx, schemaVersion: MODEL_SCHEMA, minSchemaVersion: MODEL_FLOOR };
+  }
   if (typeof r === "object" && "data" in r) return { kind: "data", value: r.data ?? null };
   throw protocolError("a command returned neither {tx} nor {data}", { reason: "badResult" });
 }

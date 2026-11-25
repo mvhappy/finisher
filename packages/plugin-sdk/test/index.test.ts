@@ -4,12 +4,13 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { SCHEMA_VERSION } from "@finisher/core-types";
+import { type Op, SCHEMA_VERSION } from "@finisher/core-types";
+import { pluginCommandOutcome } from "@finisher/fin-node";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { decodeLine, EXIT_HOST_GONE, Envelope, encodeLine, type Incoming, LineTooLong, MAX_LINE_BYTES } from "../src/envelope.ts";
 import { fromJobError } from "../src/errors.ts";
 import { InputFile, OutputFile, refuseLink } from "../src/files.ts";
-import { ENVELOPE_VERSION, EXIT_PROTOCOL, MODEL_SCHEMA, PluginError, toCommandOut, toPluginError } from "../src/index.ts";
+import { ENVELOPE_VERSION, EXIT_PROTOCOL, MODEL_FLOOR, MODEL_SCHEMA, PluginError, toCommandOut, toPluginError } from "../src/index.ts";
 import { JobFiles } from "../src/roots.ts";
 import { bundle } from "../tools/bundle.mjs";
 
@@ -145,10 +146,30 @@ describe("results", () => {
   test("{tx} and {data} become a CommandOut; nothing is null data", () => {
     // Ops are stamped with the model schema this SDK was built against (PLUG-1).
     expect(MODEL_SCHEMA).toBe(SCHEMA_VERSION);
-    expect(toCommandOut({ tx: [] })).toEqual({ kind: "tx", ops: [], schemaVersion: SCHEMA_VERSION });
+    // With the floor a host one step behind must meet (#720), when it is below the version.
+    const floor = MODEL_FLOOR === undefined ? {} : { minSchemaVersion: MODEL_FLOOR };
+    expect(toCommandOut({ tx: [] })).toEqual({ kind: "tx", ops: [], schemaVersion: SCHEMA_VERSION, ...floor });
     expect(toCommandOut({ data: { a: 1 } })).toEqual({ kind: "data", value: { a: 1 } });
     expect(toCommandOut(undefined)).toEqual({ kind: "data", value: null });
     expect(() => toCommandOut(7 as never)).toThrow(PluginError);
+  });
+
+  // #720: what this SDK sends is accepted by a host one model step behind it, plain ops committed
+  // at the host's version. That host is older code whose rule is relative to its version, so the
+  // outcome is shifted up one step and given to this tree's host (fin-node's `pluginCommandOutcome`),
+  // as a host at `SCHEMA_VERSION` reads a plugin built one step ahead of it.
+  test("a_plugin_one_step_ahead_with_plain_ops_is_committed_at_the_hosts_version", () => {
+    if (MODEL_FLOOR === undefined) throw new Error("the last model step is additive: the floor is below the version");
+    expect(MODEL_FLOOR).toBeLessThan(MODEL_SCHEMA);
+    const ops = [{ op: "marker.add", id: "$m", timeline: "tl1", at: "1", label: "m" }] as unknown as Op[];
+    const sent = toCommandOut({ tx: ops });
+    expect(sent).toEqual({ kind: "tx", ops, schemaVersion: MODEL_SCHEMA, minSchemaVersion: MODEL_FLOOR });
+    const ahead = { ...sent, schemaVersion: MODEL_SCHEMA + 1, minSchemaVersion: MODEL_FLOOR + 1 };
+    const timeline = { id: "tl1", name: "Main", rate: "30", resolution: { width: 1920, height: 1080 }, tracks: [] };
+    const project = JSON.stringify({ id: "p1", name: "Demo", schemaVersion: SCHEMA_VERSION, rate: "30", timelines: [timeline], assets: {} });
+    const fields = { txId: "01jd0000000000000000000720", author: "user:a", branch: "main", baseRev: 0, via: { plugin: "acme.tools", command: "mark" } };
+    const out = pluginCommandOutcome(project, ahead, fields);
+    expect(out, JSON.stringify(out)).toMatchObject({ ok: true, kind: "tx", tx: { schemaVersion: SCHEMA_VERSION } });
   });
 });
 

@@ -1,8 +1,11 @@
 // Regenerates schema/fin-core.schema.json (fin-core's types plus the envelope types of fin-store and
 // fin-probe: fin-store's `export_schema` example), src/generated/index.ts (from the schema) and the
 // contracts' Effect schemas of the RPC results (`packages/contracts/src/generated/schemas.ts`, by
-// `src/codegen/effect.ts`). `--out <dir>` writes all three under <dir> (the contracts file at
-// `<dir>/../contracts/...`) instead of the packages, for the drift gate.
+// `src/codegen/effect.ts`) and the plugin SDK's model constants (`packages/plugin-sdk/src/generated/
+// model.ts`: the schema its ops are stamped with and that schema's floor, #720; the SDK bundles
+// without core-types at run time). `--out <dir>` writes them all under <dir> (the contracts and
+// SDK files at `<dir>/../contracts/...` and `<dir>/../plugin-sdk/...`) instead of the packages,
+// for the drift gate.
 // Deterministic: no timestamps, sorted keys, fixed banner. Needs no network.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -69,6 +72,8 @@ const banner =
 const schema = JSON.parse(cargo.stdout);
 const version = schema["x-schemaVersion"];
 if (!Number.isInteger(version)) throw new Error("the schema names no x-schemaVersion");
+const minReader = schema["x-minReaderSchema"];
+if (!Number.isInteger(minReader) || minReader > version) throw new Error("the schema names no x-minReaderSchema at or below x-schemaVersion");
 const ts =
   (await compile(forTypeScript(schema), "FinCore", {
     bannerComment: banner,
@@ -95,3 +100,11 @@ mkdirSync(contracts, { recursive: true });
 writeFileSync(join(out, "schema/fin-core.schema.json"), cargo.stdout);
 writeFileSync(join(out, "src/generated/index.ts"), ts);
 writeFileSync(join(contracts, "schemas.ts"), effect);
+// fin-core's `floor_for(SCHEMA_VERSION)`: the floor beside the version, absent when it is the version.
+const floor = minReader < version ? String(minReader) : "undefined";
+const sdk = join(out, "../plugin-sdk/src/generated");
+mkdirSync(sdk, { recursive: true });
+writeFileSync(
+  join(sdk, "model.ts"),
+  `${banner}\n\n/** The fin-core model schema this SDK's ops and types are written in (core-types' \`SCHEMA_VERSION\`). */\nexport const MODEL_SCHEMA = ${version};\n\n/**\n * The oldest model schema that reads ops of \`MODEL_SCHEMA\` (fin-core's \`floor_for\`, #720), stamped as\n * \`minSchemaVersion\` beside it; \`undefined\` when it is \`MODEL_SCHEMA\` itself (after a breaking step).\n */\nexport const MODEL_FLOOR: number | undefined = ${floor};\n`,
+);
