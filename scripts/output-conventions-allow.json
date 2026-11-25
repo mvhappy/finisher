@@ -25,14 +25,6 @@
   },
   {
     "rule": "OUTPUT_UNTYPED",
-    "key": "payload",
-    "at": [
-      "stream:agent.watch nodeInfo.payload"
-    ],
-    "reason": "a journal kind's payload (one schema per kind, AnyPayload; diagnostics.export) and an agent node's payload (stream:agent.watch, Schema.Unknown), relayed untyped; typed by #740 (no output change)"
-  },
-  {
-    "rule": "OUTPUT_UNTYPED",
     "key": "adapter",
     "at": [
       "look adapter"
