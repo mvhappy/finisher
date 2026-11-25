@@ -197,7 +197,7 @@ pub enum ProgressUnit {
     Seconds,
 }
 
-/// A job's (or an item's) error as stored: `{code, message, details, fix?}`
+/// A job's (or an item's) error as answered: `{code, message, details, fix?, class?}`
 /// (`FinErrorDataSchema`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -209,6 +209,9 @@ pub struct JobError {
     pub details: crate::registry_output::Object,
     #[serde(default)]
     pub fix: Option<String>,
+    /// The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// One failed item of a batch job (`JobItemErrorSchema`).

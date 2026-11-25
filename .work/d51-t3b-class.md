@@ -5,19 +5,18 @@ its catalogue row; readers use it only for a code they do not know; unknown clas
 `internal`. Final commit: `feat(errors): an optional class on the wire for codes a reader does not know (#323)`.
 
 Status:
-- Done (3b.1 + 3b.2, reader side): `CoreError.class` (fin-core, serde default, skipped when
-  absent); `fin`'s client keeps it; `output::exit_code(code, class)`; contracts `FinError.class`,
-  `classOf(code, wireClass?)`, `exitCodeOf(code, wireClass?)`; tests beside each.
-- Blocked: the server stamp and the preview, on two design questions (below).
+- Done: reader side; server stamp (`strict-errors.ts` `wireJson`, protocol, HTTP front, media
+  route); fin output types and nested-error exits; contracts `FinErrorDataSchema.class`; the
+  Effect-free `error-class.ts` (contracts + preview copy, drift-gated); preview retry; spec,
+  client-gates criterion, plan ticks and As built.
 
-Next step: once answered, stamp at one place shared by `protocol.ts` (client.write), the HTTP
-front's `send` and the media route's `refuse`; preview `retryable`; then 3b.3 spec (arch §19
-Spec correction 4, client-gates acceptance criterion) and 3b.4 verify.
+Next step: recapture RPC fixtures (`pnpm --filter finisherd capture-rpc-fixtures`); run
+`FIN_REQUIRE_SERVER=1 cargo test -p fin --no-fail-fast`, fin-core, clippy, tsc, gates; squash-free
+final commit with the planned message.
 
-Blockers/questions:
-- Q1 stamp scope: (a, rec.) every error-shaped object except `warnings` entries; (b) only the
-  failure a frame or body carries; (c) everything Task 3's walk sees, warnings included.
-- Q2 preview's "known code": (a, rec.) an Effect-free generated class table the preview imports;
-  (b) its own lists only.
+Blockers/questions: none.
 
-Last verification: contracts vitest green; `cargo test -p fin-core --lib error::` green.
+Last verification: contracts vitest (25 files) green; preview snapshot+wire green; finisherd
+strict-errors, protocol, http-front, media-http, jobs-stored-shapes, jobs-rpc, plugins-errors,
+plugins-commands, console, console-protocol, agent-session, agent-console green; `cargo test -p
+fin --bins` 343 passed; `node scripts/check-registry.mjs` exit 0.

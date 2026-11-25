@@ -65,6 +65,13 @@ test("a typed details row generates valid TypeScript: imports first, no self-imp
   // `Open` code has none.
   assert.match(ts, /export const ERROR_DETAILS_SCHEMA = \{\n {2}SAMPLE_REFUSED: SampleDetailsSchema,\n\}/);
   assert.doesNotMatch(ts, /CONFLICT: \w+Schema/);
+  // The class table alone, with no import (#323 Task 3b: the preview reads it without Effect).
+  const table = readFileSync(join(dir, "out/src/generated/error-class.ts"), "utf8");
+  assert.doesNotMatch(table, /^import\b/m, "error-class.ts imports nothing");
+  assert.match(table, /export const ERROR_CLASS = \{\n {2}CONFLICT: "conflict",\n {2}SAMPLE_REFUSED: "\w+",\n\}/);
+  assert.match(ts, /export \{ ERROR_CLASS, type ErrorClass, type ErrorCode \} from "\.\/error-class\.ts";/);
+  // The preview's copy (its browser build takes relative imports only), beside the contracts package.
+  assert.equal(readFileSync(join(dir, "preview/src/generated/error-class.ts"), "utf8"), table);
 
   // Under the contracts package's options (an ES module package), resolving `effect` from its
   // node_modules.

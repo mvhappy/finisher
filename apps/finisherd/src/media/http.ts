@@ -32,7 +32,7 @@ import { MEDIA_READ_MAX, type MediaCache } from "@finisher/fin-node";
 import { hostRefused, originRefused } from "../http/front.ts";
 import { isHarnessRequest } from "../http/harness.ts";
 import { hostAllowed, type ListenerPolicy, originAllowed } from "../http/policy.ts";
-import { strictAnswer } from "../strict-errors.ts";
+import { strictAnswer, wireJson } from "../strict-errors.ts";
 import { type CapGrant, type CapTokens, capFileOf } from "./cap-tokens.ts";
 
 export const MEDIA_PREFIX = "/media/";
@@ -129,7 +129,8 @@ function refuse(res: ServerResponse, strict: boolean, status: number, e: { code:
   const raised = { status, body: { error: { code: e.code, message: e.message, details: {}, ...(e.fix === undefined ? {} : { fix: e.fix }) } } };
   // Strict mode (tests, #705) checks the error against the catalogue, as the HTTP front does.
   const a = strict ? strictAnswer(raised) : raised;
-  const text = JSON.stringify(a.body);
+  // The class stamp (#323 Task 3b), after the strict check, as the HTTP front's.
+  const text = wireJson(a.body);
   res.writeHead(a.status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
   res.end(text);
 }

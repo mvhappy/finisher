@@ -8,7 +8,7 @@ import { openNativePipe, usesNativePipe } from "./pipe-client.ts";
 export type Frame = Record<string, unknown> & { _tag: string };
 export type Exit =
   | { ok: true; value: unknown }
-  | { ok: false; error: { _tag: string; code: string; message: string; details: unknown; fix?: string } };
+  | { ok: false; error: { _tag: string; code: string; message: string; details: unknown; fix?: string; class?: string } };
 
 export interface Transcript {
   readonly dir: ">>" | "<<";

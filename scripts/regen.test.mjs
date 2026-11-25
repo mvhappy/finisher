@@ -470,7 +470,7 @@ test("the default rows mark the two ledgers", async () => {
 test("the error catalogue rows declare what the landed exporter and ledger writer write", async () => {
   const { ROWS } = await import("./regen.mjs");
   const catalogue = ROWS.find((r) => r.name === "error catalogue");
-  assert.deepEqual(catalogue.outputs, ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts"]);
+  assert.deepEqual(catalogue.outputs, ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts", "packages/contracts/src/generated/error-class.ts", "packages/preview/src/generated/error-class.ts"]);
   const ledger = ROWS.find((r) => r.name === "error class ledger");
   assert.equal(ledger.stage, 2);
   assert.ok(ROWS.indexOf(ledger) === ROWS.indexOf(catalogue) + 1);

@@ -21,7 +21,8 @@ const out = process.argv[process.argv.indexOf("--out") + 1];
 mkdirSync(join(out, "src/generated"), { recursive: true });
 writeFileSync(join(out, "src/generated/eval-types.ts"), "export type EvalTask = 1;\\n");
 `;
-// The error catalogue's generator (arch D51, #323): `errors.json` and `generated/errors.ts` in contracts.
+// The error catalogue's generator (arch D51, #323): `errors.json`, `generated/errors.ts` and
+// `generated/error-class.ts` (#323 Task 3b) in contracts, and that table's copy in the preview.
 const errorsGenerator = `
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,13 +30,19 @@ const out = process.argv[process.argv.indexOf("--out") + 1];
 mkdirSync(join(out, "src/generated"), { recursive: true });
 writeFileSync(join(out, "errors.json"), '{"version":1}\\n');
 writeFileSync(join(out, "src/generated/errors.ts"), "export type ErrorCode = \\"CONFLICT\\";\\n");
+writeFileSync(join(out, "src/generated/error-class.ts"), "export const ERROR_CLASS = {};\\n");
+mkdirSync(join(out, "../preview/src/generated"), { recursive: true });
+writeFileSync(join(out, "../preview/src/generated/error-class.ts"), "export const ERROR_CLASS = {};\\n");
 `;
 const ERRORS_JSON = '{"version":1}\n';
 const ERRORS_TS = 'export type ErrorCode = "CONFLICT";\n';
-const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type EvalTask = 1;\n", errors = { json: ERRORS_JSON, ts: ERRORS_TS }) => ({
+const ERRORS_CLASS = "export const ERROR_CLASS = {};\n";
+const files = (ts, effect = "export const ASchema = 1;\n", evalTs = "export type EvalTask = 1;\n", errors = { json: ERRORS_JSON, ts: ERRORS_TS, cls: ERRORS_CLASS }) => ({
   "packages/core-types/scripts/generate-errors.mjs": errorsGenerator,
   ...(errors.json === null ? {} : { "packages/contracts/errors.json": errors.json }),
   ...(errors.ts === null ? {} : { "packages/contracts/src/generated/errors.ts": errors.ts }),
+  ...(errors.cls === null ? {} : { "packages/contracts/src/generated/error-class.ts": errors.cls ?? ERRORS_CLASS }),
+  ...(errors.previewCls === null ? {} : { "packages/preview/src/generated/error-class.ts": errors.previewCls ?? ERRORS_CLASS }),
   "packages/eval/scripts/generate.mjs": evalGenerator,
   ...(evalTs === null ? {} : { "packages/eval/src/generated/eval-types.ts": evalTs }),
   "packages/core-types/scripts/generate.mjs": generator,
@@ -71,7 +78,7 @@ test("eval_types_generated: the eval harness's types match the Rust output; a ha
   assert.match(missing.out, /GENERATED_TYPES_DRIFT: packages\/eval\/src\/generated\/eval-types\.ts/);
 });
 
-test("error_catalogue_generated: a hand edit of errors.json or generated/errors.ts, or a missing one, is drift", () => {
+test("error_catalogue_generated: a hand edit of errors.json, generated/errors.ts or generated/error-class.ts, or a missing one, is drift", () => {
   const ok = gate(fixtureRoot(files("export type A = 1;\n")));
   assert.equal(ok.code, 0, ok.out);
   for (const [errors, file] of [
@@ -79,6 +86,9 @@ test("error_catalogue_generated: a hand edit of errors.json or generated/errors.
     [{ json: ERRORS_JSON, ts: 'export type ErrorCode = "OTHER";\n' }, /GENERATED_TYPES_DRIFT: packages\/contracts\/src\/generated\/errors\.ts/],
     [{ json: null, ts: ERRORS_TS }, /GENERATED_TYPES_DRIFT: packages\/contracts\/errors\.json/],
     [{ json: ERRORS_JSON, ts: null }, /GENERATED_TYPES_DRIFT: packages\/contracts\/src\/generated\/errors\.ts/],
+    [{ json: ERRORS_JSON, ts: ERRORS_TS, cls: "export const ERROR_CLASS = { X: 1 };\n" }, /GENERATED_TYPES_DRIFT: packages\/contracts\/src\/generated\/error-class\.ts/],
+    [{ json: ERRORS_JSON, ts: ERRORS_TS, cls: null }, /GENERATED_TYPES_DRIFT: packages\/contracts\/src\/generated\/error-class\.ts/],
+    [{ json: ERRORS_JSON, ts: ERRORS_TS, previewCls: "export const ERROR_CLASS = { X: 1 };\n" }, /GENERATED_TYPES_DRIFT: packages\/preview\/src\/generated\/error-class\.ts/],
   ]) {
     const r = gate(fixtureRoot(files("export type A = 1;\n", undefined, undefined, errors)));
     assert.equal(r.code, 1, r.out);

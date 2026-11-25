@@ -130,6 +130,15 @@ describe("wire", () => {
     expect(mixed.ok ? undefined : mixed.error).toEqual({ code: "ENGINE_CLOSED", message: "closed", details: {} });
   });
 
+  it("a_failure_keeps_the_class_the_server_stamped", () => {
+    // #323 Task 3b: what to do about a code this page does not know; a non-string class is dropped.
+    const fail = (error: unknown) => exitResult({ _tag: "Failure", cause: [{ _tag: "Fail", error }] });
+    const stamped = fail({ _tag: "FinError", code: "NEWER_CODE", message: "m", details: {}, class: "unavailable" });
+    expect(stamped.ok ? undefined : stamped.error).toEqual({ code: "NEWER_CODE", message: "m", details: {}, class: "unavailable" });
+    const odd = fail({ _tag: "FinError", code: "NEWER_CODE", message: "m", details: {}, class: 5 });
+    expect(odd.ok ? undefined : odd.error).toEqual({ code: "NEWER_CODE", message: "m", details: {} });
+  });
+
   it("interrupt_only_exit_is_not_coded", () => {
     const r = exitResult({ _tag: "Failure", cause: [{ _tag: "Interrupt", fiberId: 1 }] });
     expect(r.ok ? undefined : r.error).toBeInstanceOf(Error);

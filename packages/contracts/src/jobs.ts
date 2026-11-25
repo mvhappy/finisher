@@ -162,6 +162,11 @@ export const FinErrorDataSchema = Schema.Struct({
   /** An object (spec §19; #571: a key has one type). */
   details: anyObject,
   fix: Schema.optionalKey(Schema.String),
+  /**
+   * The class the server stamps from the catalogue on the wire (#323 Task 3b): never stored, so
+   * a row read from `control.db` has none; a reader uses it only for a code it does not know.
+   */
+  class: Schema.optionalKey(Schema.String),
 });
 export type FinErrorData = typeof FinErrorDataSchema.Type;
 

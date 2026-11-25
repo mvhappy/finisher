@@ -94,7 +94,7 @@ export const ROWS = [
     name: "error catalogue",
     input: "packages/core-types/scripts/generate-errors.mjs",
     run: ["node", "packages/core-types/scripts/generate-errors.mjs"],
-    outputs: ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts"],
+    outputs: ["packages/contracts/errors.json", "packages/contracts/src/generated/errors.ts", "packages/contracts/src/generated/error-class.ts", "packages/preview/src/generated/error-class.ts"],
   },
   {
     // The class ledger's owner write: `export_catalogue -- --ledger` adds every row's line.

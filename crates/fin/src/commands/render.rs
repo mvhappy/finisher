@@ -436,7 +436,7 @@ fn checked(mut answer: Value) -> Result<Value, CoreError> {
             message,
             details,
             fix: Some(fix.to_string()),
-            class: None,
+            class: crate::output::wire_class(first),
         });
     }
     lines.extend(refusal_lines(&pf["warnings"]));

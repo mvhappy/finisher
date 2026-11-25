@@ -17,6 +17,8 @@ export interface Failure {
   readonly message: string;
   readonly details?: unknown;
   readonly fix?: string | undefined;
+  /** The class the server stamped (#323 Task 3b): the exit of a code this console does not know. */
+  readonly class?: string | undefined;
 }
 
 /** An error the console prints and exits with (`fin`'s exit codes: the code's class in the error catalogue). */
