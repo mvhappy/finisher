@@ -53,9 +53,19 @@ export const ScanSettingsSchema = Schema.Struct({
   poll: PollWire,
   fullScan: FullSchema,
 });
-/** `library.add|set`: either half may be left out. */
-const ScanPatchSchema = Schema.Struct({ poll: Schema.optional(PollSchema), full: Schema.optional(FullSchema) });
+/**
+ * `library.add|set`: either half may be left out. Each takes the form an answer shows as well
+ * as the older one (#571, decided 2026-11-25): the poll as `"demand"`, seconds or the tagged
+ * `{kind: "demand"} | {kind: "interval", seconds}`, the full scan's schedule as `full` or
+ * `fullScan` (the server takes `fullScan` when both are sent).
+ */
+const ScanPatchSchema = Schema.Struct({
+  poll: Schema.optional(Schema.Union([PollSchema, PollWire])),
+  full: Schema.optional(FullSchema),
+  fullScan: Schema.optional(FullSchema),
+});
 
+/** The kinds `library.add|set` take: `"all"`, a list, or `["*"]` (every kind, as answers show it). */
 const KindsSchema = Schema.Union([Schema.Literal("all"), Schema.Array(Schema.String)]);
 /** The kinds a library probes, on the wire a list (`["*"]`: every kind, #571). */
 const KindsWire = wildcardList("all");
@@ -129,7 +139,8 @@ export const LibraryAddPayload = Schema.Struct({
 });
 export type LibraryAddRequest = typeof LibraryAddPayload.Type;
 /** `job`: the first full scan (absent when it could not be queued). */
-export const LibraryAddSuccess = Schema.Struct({ library: LibraryViewSchema, job: Schema.optionalKey(JobViewSchema) });
+/** The library and its first scan job, as views (#571: `library` and `job` name a library and a job by id; their views are `libraryView` and `jobView`). */
+export const LibraryAddSuccess = Schema.Struct({ library: LibraryViewSchema, job: Schema.optionalKey(JobViewSchema) }).pipe(Schema.encodeKeys({ library: "libraryView", job: "jobView" }));
 export type LibraryAddResult = typeof LibraryAddSuccess.Type;
 
 /** `library.remove` (`library.admin`): cancels its jobs and deletes its catalog; the files under the root are never touched. */
@@ -171,7 +182,7 @@ export const LibrarySetPayload = Schema.Struct({
 });
 export type LibrarySetRequest = typeof LibrarySetPayload.Type;
 /** `unmounted`: how many nested mount points an `acceptUnmounted` forgot (0: there was none offline at `dir`). */
-export const LibrarySetSuccess = Schema.Struct({ library: LibraryViewSchema, unmounted: Schema.optional(Schema.Number) });
+export const LibrarySetSuccess = Schema.Struct({ library: LibraryViewSchema, unmounted: Schema.optional(Schema.Number) }).pipe(Schema.encodeKeys({ library: "libraryView" }));
 
 export const LibraryListSuccess = Schema.Struct({ libraries: Schema.Array(LibraryViewSchema) });
 
@@ -199,7 +210,7 @@ export const LibraryStatusSuccess = Schema.Struct({
   watchReason: Schema.optionalKey(Schema.String),
   noChangePolls: Schema.Number,
   inUse: Schema.Boolean,
-});
+}).pipe(Schema.encodeKeys({ library: "libraryView" }));
 export type LibraryStatusResult = typeof LibraryStatusSuccess.Type;
 
 /** A catalogued file as `library.files|file` show it (no raw names, no file ids of the volume). */
@@ -333,7 +344,7 @@ export type LibrarySearchResult = typeof LibrarySearchSuccess.Type;
  * exact matches by fingerprint or whole-file hash in the libraries the caller reads. With
  * `hashCandidates`, present files of a matched size without a hash are hashed by one job per
  * library: `pending.job` is the first, `pending.jobs` all of them, `pending.more` says the cap
- * of 1,000 files cut a list.
+ * of 1,000 files cut a list. On the wire `pending` is `hashing` (#571: `pending` is a list elsewhere).
  */
 export const LibraryLookupPayload = Schema.Struct({
   fingerprints: Schema.optional(Schema.Array(Schema.String)),
@@ -359,7 +370,7 @@ export const LibraryLookupSuccess = Schema.Struct({
       more: Schema.Boolean,
     }),
   ),
-});
+}).pipe(Schema.encodeKeys({ pending: "hashing" }));
 export type LibraryLookupResult = typeof LibraryLookupSuccess.Type;
 
 /**
@@ -390,14 +401,15 @@ export const FileEventSchema = Schema.Struct({
  * What `library.watch` sends: a `snapshot` of the views first, then `library` (a view that
  * changed), `scan` (a scan job changed state), `progress` (its progress) and `files` (file
  * events, coalesced: at most 5 batches a second; `dropped` counts events a batch had no room
- * for). Holding the stream marks its libraries in use (Decision 28).
+ * for). Holding the stream marks its libraries in use (Decision 28). On the wire a view is
+ * `libraryView` or `jobView` and the count `droppedTotal` (#571: `library` and `job` name a library and a job by id; their views are `libraryView` and `jobView`).
  */
 export const LibraryWatchEventSchema = Schema.Union([
   Schema.Struct({ type: Schema.Literal("snapshot"), libraries: Schema.Array(LibraryViewSchema) }),
-  Schema.Struct({ type: Schema.Literal("library"), library: LibraryViewSchema }),
-  Schema.Struct({ type: Schema.Literal("scan"), library: Schema.String, job: JobViewSchema }),
+  Schema.Struct({ type: Schema.Literal("library"), library: LibraryViewSchema }).pipe(Schema.encodeKeys({ library: "libraryView" })),
+  Schema.Struct({ type: Schema.Literal("scan"), library: Schema.String, job: JobViewSchema }).pipe(Schema.encodeKeys({ job: "jobView" })),
   Schema.Struct({ type: Schema.Literal("progress"), library: Schema.String, job: Schema.String, progress: ProgressSchema }),
-  Schema.Struct({ type: Schema.Literal("files"), events: Schema.Array(FileEventSchema), dropped: Schema.Number }),
+  Schema.Struct({ type: Schema.Literal("files"), events: Schema.Array(FileEventSchema), dropped: Schema.Number }).pipe(Schema.encodeKeys({ dropped: "droppedTotal" })),
 ]);
 export type LibraryWatchEvent = typeof LibraryWatchEventSchema.Type;
 

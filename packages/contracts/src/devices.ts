@@ -165,7 +165,8 @@ export const PENDING_END_STATES = ["approved", "rejected", "expired"] as const;
 /** `auth.pair.pending` (stream): the snapshot first, then each request added or ended. */
 export const PairPendingItem = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("snapshot"), pending: Schema.Array(PendingViewSchema) }),
-  Schema.Struct({ kind: Schema.Literal("added"), pending: PendingViewSchema }),
+  /** `pairing` on the wire (#571: `pending` is the list of them). */
+  Schema.Struct({ kind: Schema.Literal("added"), pending: PendingViewSchema }).pipe(Schema.encodeKeys({ pending: "pairing" })),
   Schema.Struct({ kind: Schema.Literal("ended"), pendingId: Schema.String, state: Schema.Literals(PENDING_END_STATES) }),
 ]);
 export type PairPendingItem = typeof PairPendingItem.Type;

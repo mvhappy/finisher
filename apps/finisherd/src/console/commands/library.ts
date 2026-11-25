@@ -15,7 +15,7 @@
 //   `--no-aliases`, `--accept-volume`, `--accept-unmounted <dir>`, `--accept-empty-root`.
 //   `fin library set` changes the other fields (`--name`, `--include`, …).
 import { resolve } from "node:path";
-import type { LibraryAddSuccess, LibraryStatusResult, LibraryViewResult } from "@finisher/contracts";
+import type { LibraryAddSuccess, LibraryStatusSuccess, LibraryViewResult } from "@finisher/contracts";
 import { LIBRARY_STORAGES } from "@finisher/contracts";
 import { type ConsoleConnection, valueOf } from "../client.ts";
 import { confirmed, proceed, requireTty, typeName } from "../confirm.ts";
@@ -60,7 +60,7 @@ function hydrateOf(value: string | undefined): boolean {
 
 /** The name of library `lib` (an id or a name), as the server knows it; its error when there is none. */
 async function nameOf(c: ConsoleConnection, lib: string): Promise<string> {
-  return valueOf<LibraryStatusResult>(await c.call("library.status", { id: lib })).library.name;
+  return valueOf<typeof LibraryStatusSuccess.Encoded>(await c.call("library.status", { id: lib })).libraryView.name;
 }
 
 function libraryArg(command: string, rest: ReadonlyArray<string>): string {
@@ -112,10 +112,10 @@ async function add(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<nu
       payload,
     ),
   );
-  const lib = added.library;
+  const lib = added.libraryView;
   ctx.output.out(`Added library ${safe(lib.name)} (${lib.id}), ${lib.storage} storage, root ${safe(lib.rootPath)}.`);
-  if (added.job === undefined) ctx.output.out("Its first scan could not be queued yet; the library scans again on its own.");
-  else ctx.output.out(`Its first scan is job ${added.job.id}: \`fin wait ${added.job.id}\` waits for it, \`fin library status ${lib.id}\` shows how it goes.`);
+  if (added.jobView === undefined) ctx.output.out("Its first scan could not be queued yet; the library scans again on its own.");
+  else ctx.output.out(`Its first scan is job ${added.jobView.id}: \`fin wait ${added.jobView.id}\` waits for it, \`fin library status ${lib.id}\` shows how it goes.`);
   return 0;
 }
 
@@ -180,7 +180,7 @@ async function set(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<nu
   // Accepting a gone mount or an empty root can mark files missing: the name typed back.
   const marksMissing = unmounted !== undefined || has(ctx.args, "accept-empty-root");
   const done = await withConnection(ctx, async (c) =>
-    confirmed<{ library: LibraryViewResult; unmounted?: number }>(
+    confirmed<{ libraryView: LibraryViewResult; unmounted?: number }>(
       c,
       ctx.prompt,
       `This ${changes.join(", and ")}, for the library ${safe(lib)}.`,
@@ -189,7 +189,7 @@ async function set(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<nu
       payload,
     ),
   );
-  ctx.output.out(`Updated library ${safe(done.library.name)} (${done.library.id}), now ${done.library.state}.`);
+  ctx.output.out(`Updated library ${safe(done.libraryView.name)} (${done.libraryView.id}), now ${done.libraryView.state}.`);
   if (done.unmounted !== undefined) {
     ctx.output.out(done.unmounted === 0 ? "No nested mount was offline there, so nothing was forgotten." : `Forgot ${done.unmounted} nested mount point${done.unmounted === 1 ? "" : "s"}.`);
   }

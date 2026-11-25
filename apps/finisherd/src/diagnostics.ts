@@ -293,7 +293,7 @@ export interface ExportRequest {
   readonly limit?: number | undefined;
   readonly asUpload?: "diagnostics" | "training" | undefined;
   /** The diagnostics journal (default) or the agent-trace store (sp7 §12.1). */
-  readonly store?: "diagnostics" | "agentTraces" | undefined;
+  readonly store?: "diagnostics" | "journal" | "agentTraces" | undefined;
 }
 
 /** What `record` needs to know of the request's connection. */

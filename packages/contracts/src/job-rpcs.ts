@@ -77,16 +77,16 @@ export const JobsWatchPayload = Schema.Struct({ ids: Schema.optional(Schema.Arra
  * One `jobs.watch` item: a job's new state, its progress, or one of its items. An `item` event's
  * `job` is the view the attempt read once, at its first item (readiness audit CTRL-J4): its
  * `itemErrors` and other fields are as stored then, not re-read per item; the event's own
- * `item` and `error` are the delta.
+ * `item` and `error` are the delta. On the wire the view is `jobView` (#571: `job` is a job's id).
  */
 export const JobWatchEventSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literals(["state", "progress"]), job: JobViewSchema }),
+  Schema.Struct({ type: Schema.Literals(["state", "progress"]), job: JobViewSchema }).pipe(Schema.encodeKeys({ job: "jobView" })),
   Schema.Struct({
     type: Schema.Literal("item"),
     job: JobViewSchema,
     item: Schema.String,
     error: Schema.optional(Schema.Struct({ code: Schema.String })),
-  }),
+  }).pipe(Schema.encodeKeys({ job: "jobView" })),
 ]);
 export type JobWatchEvent = typeof JobWatchEventSchema.Type;
 

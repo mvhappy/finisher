@@ -25,7 +25,8 @@ pub struct LsOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
-    pub library: LibraryView,
+    /// The library's view (`libraryView`, #571: `library` names a library by id).
+    pub library_view: LibraryView,
     /// The ids of the library's scan jobs queued or running.
     pub jobs: Vec<String>,
     pub stages: Vec<StageCount>,
@@ -92,9 +93,10 @@ pub struct SearchOutput {
 
 /// `fin library set`: the library after the change (`LibrarySetSuccess`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetOutput {
-    pub library: LibraryView,
+    /// The library's view (`libraryView`, #571).
+    pub library_view: LibraryView,
     /// How many nested mount points an `acceptUnmounted` forgot: human-only, so never in an
     /// answer to `fin`.
     #[serde(default)]
