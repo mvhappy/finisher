@@ -4,14 +4,18 @@
 Arch-registries plan Task 7 (#230): one descriptor per media job kind, generated kind tables.
 
 ## Status
-- Step 1 pins committed (fin-node kinds_pin with/without test-hooks, fin-core job_kinds_pin).
-- fin-media -> fin-jobs edge refused by check-crate-deps (fin-wasm, fin-audio): fallback design.
+- Refactor done: descriptors in fin-media/src/jobs/kinds/, emitter scripts/registries/media-kinds.mjs.
+- fin-media -> fin-jobs edge refused by check-crate-deps (fin-wasm, fin-audio): fin-node makes the rows.
+- Pins deleted (Step 6); not merged into sp4c (by instruction).
 
 ## Next step
-- Step 2: emitter tests (scripts/registries/media-kinds.test.mjs).
+- Task 8 (finisherd per-kind registration), separate branch.
 
 ## Blockers/questions
-- None.
+- l4-224 merge: its `media.probe` becomes `kinds/probe.rs` (NAME media.probe, VERSION 1, ORDER 35,
+  MediaProbeParams; CHECK = check + check_submitted of `file`); drop its params.rs/export_schema
+  hunks; worker KINDS/arm as `(k::probe::NAME, k::probe::VERSION) => media_probe::run(...)`.
+- fu-84 merge: add "test.qos" to OTHER_JOB_KINDS in names_jobs.rs (list re-indented here).
 
 ## Last verification
-- cargo test -p fin-core --test events job_kinds_pin; cargo test -p fin-node [--features test-hooks] --test kinds_pin: pass.
+- See the PR/report: cargo tests, vitest jobhost, pnpm gates.

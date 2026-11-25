@@ -104,6 +104,8 @@ Sub-project 6 turns plans into pixels and sound. It delivers:
 
 Declared in `finisherd` (`jobs/kinds/media.*.ts`) with params and results generated from Rust (`fin-media::jobs`). Every kind runs on `worker:media`.
 
+*Design (2026-11-23, #230), built:* a media job kind is declared once, as a `KIND` descriptor in `fin-media` (`crates/fin-media/src/jobs/kinds/<kind>.rs`: its one-line `NAME`, `VERSION` and `ORDER`, its params type's checks beyond serde, its schema roots). `scripts/registries/media-kinds.mjs` generates from them `fin_media::jobs::kinds` (`kinds_gen.rs`), fin-node's `validateJobParams` rows (`media_kinds_gen.rs`, in `ORDER`; `fin-media` may not link `fin-jobs`, so fin-node makes the `KindParams` rows) and the `media.*` part of fin-core's `JOB_KINDS` (`names_jobs_gen.rs`), and checks that `fin-workers media` lists and dispatches each on its constants; the worker's arms stay hand-written. A kind only one crate's feature has stays a hand-written row in that crate.
+
 | Kind | Priority | Pools | Does |
 |---|---|---|---|
 | `media.look` | interactive (warm) | `interactive:media` | frames or a contact sheet of a timeline at given times, to PNG |

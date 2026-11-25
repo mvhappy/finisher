@@ -110,6 +110,8 @@ fn schemas() -> Vec<Schema> {
         s::<SvgChecks>(),
         s::<TemplateCheckParams>(),
         s::<TemplateCheckResult>(),
+        s::<TemplateSizeCheckParams>(),
+        s::<TemplateSizeCheckResult>(),
         s::<TemplateChecks>(),
         s::<MatteEncodeParams>(),
         s::<MatteEncodeResult>(),
@@ -402,6 +404,9 @@ const MODULES: &[(&str, &str)] = &[
     ),
     ("frames", include_str!("../src/jobs/frames.rs")),
     ("inputs", include_str!("../src/jobs/inputs.rs")),
+    // The kinds' descriptors (#230): no schema types of their own.
+    ("kind", include_str!("../src/jobs/kind.rs")),
+    ("kinds", include_str!("../src/jobs/kinds_gen.rs")),
     ("listen", include_str!("../src/jobs/listen.rs")),
     ("look", include_str!("../src/jobs/look.rs")),
     ("manifest", include_str!("../src/jobs/manifest.rs")),

@@ -106,30 +106,10 @@ fn main() {
         g.subschema_for::<fin_journal::DiagnosticsReport>();
         g.subschema_for::<fin_journal::ExportPage>();
         g.subschema_for::<fin_media::MediaInfo>();
-        g.subschema_for::<fin_media::jobs::LookParams>();
-        g.subschema_for::<fin_media::jobs::LookResult>();
-        g.subschema_for::<fin_media::jobs::CapabilitiesParams>();
-        g.subschema_for::<fin_media::jobs::MediaCapabilities>();
+        // Every media job kind's params, result and files (`fin_media::jobs::kinds`, #230).
+        fin_media::jobs::kinds::schema_roots(g);
         // What a media job must not open (`start.job.extra.avoid`, 6B-1 Task 8 review round 2).
         g.subschema_for::<fin_media::jobs::BackendAvoid>();
-        g.subschema_for::<fin_media::jobs::ShaderCacheParams>();
-        g.subschema_for::<fin_media::jobs::ShaderCacheResult>();
-        // `media.svgCheck` (6D Task 14): params, result, and the look's `in/svg-checks.json`.
-        g.subschema_for::<fin_media::jobs::SvgCheckParams>();
-        g.subschema_for::<fin_media::jobs::SvgCheckResult>();
-        g.subschema_for::<fin_media::jobs::SvgChecks>();
-        // `media.templateCheck` (6D Task 24): params, result, and the look's `in/template-checks.json`.
-        g.subschema_for::<fin_media::jobs::TemplateCheckParams>();
-        g.subschema_for::<fin_media::jobs::TemplateCheckResult>();
-        g.subschema_for::<fin_media::jobs::TemplateChecks>();
-        // `media.templateSizeCheck` (#238): params and result.
-        g.subschema_for::<fin_media::jobs::TemplateSizeCheckParams>();
-        g.subschema_for::<fin_media::jobs::TemplateSizeCheckResult>();
-        // `media.matteEncode` (6D Task 17) and its test-hooks producer.
-        g.subschema_for::<fin_media::jobs::MatteEncodeParams>();
-        g.subschema_for::<fin_media::jobs::MatteEncodeResult>();
-        g.subschema_for::<fin_media::jobs::TestMatteProducerParams>();
-        g.subschema_for::<fin_media::jobs::TestMatteProducerResult>();
         g.subschema_for::<fin_media::jobs::JobSnapshot>();
         g.subschema_for::<fin_media::jobs::RenderManifest>();
         // A media job's inputs by name and their binding (#327).
@@ -141,58 +121,15 @@ fn main() {
         g.subschema_for::<fin_media::cache::KeyInput>();
         g.subschema_for::<fin_media::cache::CacheStatus>();
         g.subschema_for::<fin_media::cache::CacheGcResult>();
-        g.subschema_for::<fin_media::jobs::ProbeDeepParams>();
-        g.subschema_for::<fin_media::jobs::ProbeDeepResult>();
-        // `media.proxy` (6B-1 Task 14): params, result, `media.proxy.status`.
-        g.subschema_for::<fin_media::jobs::ProxyParams>();
-        g.subschema_for::<fin_media::jobs::ProxyResult>();
-        g.subschema_for::<fin_media::jobs::ProxyStatus>();
-        // `media.thumbs` (6B-1 Task 15): params, an item's value, the filmstrip index, a run.
-        g.subschema_for::<fin_media::jobs::ThumbsParams>();
-        g.subschema_for::<fin_media::jobs::ThumbItem>();
-        g.subschema_for::<fin_media::jobs::StripIndex>();
-        g.subschema_for::<fin_media::jobs::ThumbsRun>();
-        g.subschema_for::<fin_media::jobs::ThumbsPlanRequest>();
-        g.subschema_for::<fin_media::jobs::ThumbsPlan>();
-        // `media.frames` (6B-2 Task 15): params, result, the GPU identity, `feed.json`, the plan.
-        g.subschema_for::<fin_media::jobs::FramesParams>();
-        g.subschema_for::<fin_media::jobs::FramesResult>();
-        g.subschema_for::<fin_media::jobs::FeedGpu>();
-        g.subschema_for::<fin_media::jobs::FeedMeta>();
-        g.subschema_for::<fin_media::jobs::FramesPlanRequest>();
-        g.subschema_for::<fin_media::jobs::FramesPlan>();
-        // `media.previewFrames` (6F Task 19): params, a frame, the result, a frame's plan.
-        g.subschema_for::<fin_media::jobs::PreviewFramesParams>();
-        g.subschema_for::<fin_media::jobs::PreviewFrame>();
-        g.subschema_for::<fin_media::jobs::PreviewFramesResult>();
-        g.subschema_for::<fin_media::jobs::PreviewFramePlanRequest>();
-        g.subschema_for::<fin_media::jobs::PreviewFramePlan>();
         // The audio backend table (6C Task 12).
         g.subschema_for::<fin_media::backend_audio::AudioBackendEntry>();
-        // `media.pcm` (6C Task 18): params and an item's value.
-        g.subschema_for::<fin_media::jobs::PcmParams>();
-        g.subschema_for::<fin_media::jobs::PcmResult>();
-        // `media.waveform` (6C Task 19): params and an item's value.
-        g.subschema_for::<fin_media::jobs::WaveParams>();
-        g.subschema_for::<fin_media::jobs::WaveResult>();
-        // `media.listen` (6C Task 21): params and result.
-        g.subschema_for::<fin_media::jobs::ListenParams>();
-        g.subschema_for::<fin_media::jobs::ListenResult>();
         // Format templates as data (6E Task 2): first-party and, from Task 2b, content packs.
         g.subschema_for::<fin_media::export::FormatTemplate>();
-        // `media.render` (6E Task 6): params, result and the export report.
-        g.subschema_for::<fin_media::jobs::RenderParams>();
-        g.subschema_for::<fin_media::jobs::RenderResult>();
-        g.subschema_for::<fin_media::jobs::ExportReport>();
         // An export's pre-submit facts (6E Task 7a: `renderFacts`, with fin-core's `RangeRefs`).
         g.subschema_for::<fin_media::export::facts::RenderFacts>();
         // The export preflight (6E Task 8a): its facts and its report.
         g.subschema_for::<fin_media::export::preflight::PreflightFacts>();
         g.subschema_for::<fin_media::export::preflight::PreflightReport>();
-        // `media.encoderQuality` (6E Task 30): params and result (`ExportQuality` rides the
-        // capability answer).
-        g.subschema_for::<fin_media::jobs::EncoderQualityParams>();
-        g.subschema_for::<fin_media::jobs::EncoderQualityResult>();
         g.subschema_for::<fin_library::RawRel>();
         g.subschema_for::<fin_library::Expect>();
         g.subschema_for::<fin_library::ScanEntry>();

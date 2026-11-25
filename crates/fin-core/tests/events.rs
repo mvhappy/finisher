@@ -1234,62 +1234,6 @@ fn job_kinds_registered() {
     }
 }
 
-/// Temporary pin (#230, arch-registries plan Task 7 Step 1): `JOB_KINDS` as a set (its order
-/// is not observable: a `NameTable` is looked up by name), while its `media.*` entries move to a
-/// generated mirror.
-#[test]
-fn job_kinds_pin() {
-    use fin_core::events::names_jobs::JOB_KINDS;
-    let mut got: Vec<&str> = JOB_KINDS.entries().to_vec();
-    got.sort_unstable();
-    let mut want = vec![
-        "test.sleep",
-        "test.echo",
-        "test.progressFlood",
-        "test.warm",
-        "test.crash",
-        "test.hang",
-        "test.stall",
-        "test.spawn",
-        "test.files",
-        "test.checkpoint",
-        "test.oom",
-        "test.call",
-        "test.diag",
-        "test.garbage",
-        "test.exitAfterResult",
-        "test.helper",
-        "test.badHello",
-        "test.pluginMinor",
-        "test.fail",
-        "test.stage",
-        "library.scan",
-        "library.probe",
-        "library.hash",
-        "media.look",
-        "media.capabilities",
-        "media.probeDeep",
-        "media.proxy",
-        "media.thumbs",
-        "media.frames",
-        "media.pcm",
-        "media.waveform",
-        "media.listen",
-        "media.shaderCache",
-        "media.svgCheck",
-        "media.templateCheck",
-        "media.templateSizeCheck",
-        "media.matteEncode",
-        "media.testMatteProducer",
-        "media.render",
-        "media.encoderQuality",
-        "media.previewFrames",
-        "media.hash",
-    ];
-    want.sort_unstable();
-    assert_eq!(got, want);
-}
-
 #[test]
 fn names_jobs_tables_valid() {
     use fin_core::events::names_jobs::{JOB_KINDS, SIGNALS, WORKER_FAMILIES};

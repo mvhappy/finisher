@@ -18,6 +18,8 @@
 //! [`matte`] (`media.matteEncode`, 6D), [`frames`] (`media.frames`, 6B-2), [`render`]
 //! (`media.render`, 6E), [`preview_frames`] (`media.previewFrames`, 6F), [`encoder_quality`]
 //! (`media.encoderQuality`, 6E Task 30).
+//!
+//! Each kind is declared once, by its descriptor in [`kinds`] (`kinds/<kind>.rs`, #230).
 
 pub mod caps;
 pub mod encoder_quality;
@@ -57,6 +59,11 @@ pub use svg_check::*;
 pub use template_check::*;
 pub use thumbs::*;
 pub use wave::*;
+
+mod kind;
+pub use kind::{MediaKind, MediaParams, ParamsCheck};
+#[path = "kinds_gen.rs"]
+pub mod kinds;
 
 use fin_core::CoreError;
 use serde_json::json;
