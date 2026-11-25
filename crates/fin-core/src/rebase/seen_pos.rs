@@ -71,13 +71,15 @@ fn put_back(q: &Shift, s: &Shift) -> bool {
 }
 
 /// What of record `c` moved a position on `track`: its item changes there and its shifts
-/// there.
-pub(super) fn geometry(c: &CommittedTx, track: &str) -> (Vec<Change>, Vec<Shift>) {
+/// there; with `cut` (the transition at the position's cut changed), its transition changes
+/// there too.
+pub(super) fn geometry(c: &CommittedTx, track: &str, cut: bool) -> (Vec<Change>, Vec<Shift>) {
     let changes = c
         .diff
         .changes
         .iter()
-        .filter(|ch| ch.kind == EntityKind::Item && ch.track.as_deref() == Some(track))
+        .filter(|ch| ch.kind == EntityKind::Item || (cut && ch.kind == EntityKind::Transition))
+        .filter(|ch| ch.track.as_deref() == Some(track))
         .cloned()
         .collect();
     let shifts = c
