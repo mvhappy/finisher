@@ -59,19 +59,6 @@ macro_rules! insert {
 pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
-    row!("item.insert", insert!("nested"), TX),
-    row!("item.move", op!("item.move"), TX),
-    row!("item.split", op!("item.split"), TX),
-    row!(
-        "item.delete",
-        op_or_alias!("item.delete", "clip.delete"),
-        TX
-    ),
-    row!("item.trim", op_or_alias!("item.trim", "clip.trim"), TX),
-    row!("item.slip", op!("item.slip"), TX),
-    row!("item.slide", op!("item.slide"), TX),
-    row!("item.link", op!("item.link"), TX),
-    row!("item.unlink", op!("item.unlink"), TX),
     row!("transition.set", op!("transition.set"), TX),
     row!("transition.remove", op!("transition.remove"), TX),
     row!("track.add", op!("track.add"), TX),

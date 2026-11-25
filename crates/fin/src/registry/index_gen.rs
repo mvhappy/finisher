@@ -16,6 +16,8 @@ pub mod graphic;
 pub mod history;
 #[path = "image.rs"]
 pub mod image;
+#[path = "item.rs"]
+pub mod item;
 #[path = "project.rs"]
 pub mod project;
 #[path = "read.rs"]
@@ -39,6 +41,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (clip::ORDER, clip::COMMANDS),
     (image::ORDER, image::COMMANDS),
     (graphic::ORDER, graphic::COMMANDS),
+    (item::ORDER, item::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -54,4 +57,5 @@ pub const ROWS: &[&[Row]] = &[
     clip::ROWS,
     image::ROWS,
     graphic::ROWS,
+    item::ROWS,
 ];
