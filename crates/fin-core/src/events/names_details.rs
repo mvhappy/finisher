@@ -160,6 +160,8 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "trackKind",
         "transition",
         "txId",
+        "undo",
+        "undoAuthor",
         "unit",
         "use",
         "value",
