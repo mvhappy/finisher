@@ -3,9 +3,11 @@
 //! sample a PCM frame), its chunk and time runs, from which a sample is computed when asked
 //! for. A uniform table then costs a run per chunk that does not follow the one before it in
 //! the file, and per `stts` delta change, whatever its sample count: only those runs count
-//! against `max_samples`. Every check the expanded table makes is made on the runs: the
-//! `stts` and the chunks must cover every sample, no sample may run past the end of the file,
-//! and every decode end must fit `i64`.
+//! against `max_samples`. Every check the expanded table makes is made on the runs, with its
+//! code and message: the `stts` and the chunks must cover every sample, no sample may run past
+//! the end of the file, and every decode end must fit `i64`. A file with several faults may be
+//! refused for another one first: the chunk and `stsc` boxes are read before the `stts`
+//! coverage is checked.
 
 use mp4_atom::{Stsc, Stts};
 
@@ -124,7 +126,7 @@ pub(crate) struct Tables<'a> {
 }
 
 /// The runs of a uniform table of `t.n` samples of `t.size` bytes, refused as the expanded table
-/// is ([`super::table::expand`]: the same checks, codes and messages).
+/// is ([`super::table::expand`]: the same checks, codes and messages; module docs on the order).
 pub(crate) fn uniform(t: Tables<'_>) -> Result<Samples, CoreError> {
     let (n, size, max) = (t.n, u64::from(t.size), t.max);
     let mut runs = 0u64;
