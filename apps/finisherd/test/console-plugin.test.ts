@@ -8,11 +8,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Listing } from "@finisher/core-types";
+import type { Listing, VersionInfo } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runConsole } from "../src/console/main.ts";
-import { listingLines } from "../src/console/plugin-render.ts";
+import { infoLines, listingLines } from "../src/console/plugin-render.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { person } from "./support/person.ts";
 import { type RunningServer, startServer } from "./support/ndjson-client.ts";
@@ -212,6 +212,20 @@ describe("plugin search", () => {
     // Hostile spellings go through `safe()`.
     const odd = listingLines({ ...base, nodeExcluded: { range: "x\u001b[2J", node: "y\u001b[2J" } });
     expect(odd[1]).toBe("  not installable here: needs Node x[2J (this host y[2J)");
+  });
+
+  // #652: signed metadata this host does not understand (`needsNewerHost`, the
+  // `PLUGIN_HOST_TOO_OLD` keys): marked in search and `info`, never hidden.
+  test("search_and_info_mark_a_version_that_needs_a_newer_finisher", () => {
+    const base: Listing = { registryId: "team", id: "@acme/glue", latest: "2.0.0", versions: ["2.0.0"], kind: "theme", license: "MIT" };
+    expect(listingLines({ ...base, needsNewerHost: { keys: ["embargo", "kind\u001b[2J"] } })).toEqual([
+      "@acme/glue 2.0.0  theme  MIT  registry team",
+      "  not installable here: needs a newer Finisher (does not understand embargo, kind[2J)",
+    ]);
+    const v: VersionInfo = { version: "2.0.0", yanked: false, kind: "code", hostApi: "^1.0", platforms: [], license: "MIT", permissionsDigest: "d", manifestSha256: "s", bytesUnpacked: 10, target: "acme/glue/2.0.0.finpkg", length: 10, sha256: "s" };
+    const lines = infoLines("@acme/glue", undefined, [{ registryId: "team", id: "@acme/glue", versions: [v, { ...v, needsNewerHost: { keys: ["embargo"] } }], advisories: [] }]);
+    expect(lines[3]).not.toContain("newer Finisher");
+    expect(lines[4]).toMatch(/^ {4}2\.0\.0 {2}code .*  needs a newer Finisher \(does not understand embargo\)$/);
   });
 
   /** This host's plugin platform, and one it is not. */

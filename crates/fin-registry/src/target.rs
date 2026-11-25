@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use fin_plugin_api::{FeatureId, Manifest, Permission, Platform, PluginKind, Runtime};
+use fin_plugin_api::{FeatureId, Lenient, Manifest, Permission, Platform, PluginKind, Runtime};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -12,15 +12,19 @@ use crate::plan::PlanWarning;
 
 /// A package target's signed custom metadata (`custom` in its publisher's delegated role): one
 /// type for the editor that signs it, the TUF client that reads it and the plan that checks it.
+/// The reader is tolerant (#652): a key this host does not know is ignored unless `critical`
+/// lists it, and a `kind` or platform it does not know is kept by its spelling.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TargetCustom {
     pub id: String,
     pub version: String,
-    pub kind: fin_plugin_api::PluginKind,
+    /// An unknown kind reads as needing a newer host ([`TargetCustom::needs_newer_host`]).
+    pub kind: Lenient<PluginKind>,
     pub host_api: String,
+    /// An unknown platform matches no host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub platforms: Vec<Platform>,
+    pub platforms: Vec<Lenient<Platform>>,
     pub license: String,
     /// [`permissions_digest`] of the manifest's permissions.
     pub permissions_digest: String,
@@ -49,6 +53,60 @@ pub struct TargetCustom {
         skip_serializing_if = "Option::is_none"
     )]
     pub node: Option<String>,
+    /// The keys a host must understand to use this version (#652; JWS `crit`): a listed key
+    /// this host does not know, present in the map, marks the version `needsNewerHost` and
+    /// install refuses it `PLUGIN_HOST_TOO_OLD`. Never lists a `BASELINE_KEYS` key. Anything
+    /// but a list of strings is not valid metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub critical: Vec<String>,
+}
+
+/// The keys of the first release (#652): every host reads them, so `critical` never lists one.
+pub const BASELINE_KEYS: [&str; 13] = [
+    "id",
+    "version",
+    "kind",
+    "hostApi",
+    "platforms",
+    "license",
+    "permissionsDigest",
+    "manifestSha256",
+    "yanked",
+    "bytesUnpacked",
+    "requires",
+    "node",
+    "critical",
+];
+
+/// Whether a host that does not know a key may ignore it (#652).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyClass {
+    Critical,
+    Hint,
+}
+
+/// Each key added after the first release with its class; the one place a key is declared a
+/// hint. [`custom_for`] lists in `critical` every key it writes that is neither baseline nor a
+/// hint here, so a key left out is critical.
+pub const LATER_KEYS: &[(&str, KeyClass)] = &[];
+
+/// Whether this host understands the signed `custom` key `k`.
+pub fn known_key(k: &str) -> bool {
+    BASELINE_KEYS.contains(&k) || LATER_KEYS.iter().any(|(n, _)| *n == k)
+}
+
+/// The keys of `m` a writer lists in `critical`: neither baseline nor declared a hint.
+fn critical_keys(m: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    m.keys()
+        .filter(|k| !BASELINE_KEYS.contains(&k.as_str()))
+        .filter(|k| {
+            LATER_KEYS
+                .iter()
+                .find(|(n, _)| n == k)
+                .is_none_or(|(_, c)| *c == KeyClass::Critical)
+        })
+        .cloned()
+        .collect()
 }
 
 impl TargetCustom {
@@ -78,10 +136,9 @@ impl TargetCustom {
             .requires
             .as_deref()
             .is_none_or(|r| r.iter().all(FeatureId::is_valid) && r.windows(2).all(|w| w[0] < w[1]));
-        let node_ok = c
-            .node
-            .as_deref()
-            .is_none_or(|n| c.kind == PluginKind::Code && semver::VersionReq::parse(n).is_ok());
+        let node_ok = c.node.as_deref().is_none_or(|n| {
+            c.kind != Lenient::Known(PluginKind::Content) && semver::VersionReq::parse(n).is_ok()
+        });
         (requires_ok && node_ok && semver::VersionReq::parse(&c.host_api).is_ok()).then_some(c)
     }
 
@@ -89,8 +146,8 @@ impl TargetCustom {
     /// what picks the version an install fetches, so a malformed newest version is fetched and
     /// refused `REGISTRY_INVALID {reason: custom}` rather than skipped (review of #428).
     /// A `requires` that is not a list of strings (`null`, a number, a list of numbers), and a
-    /// `node` that is not a string (#535), are read as absent here, so the version stays
-    /// eligible and its fetch says why.
+    /// `node` that is not a string (#535), and a `critical` that is not a list of strings
+    /// (#652), are read as absent here, so the version stays eligible and its fetch says why.
     pub fn parse_map(m: &serde_json::Map<String, serde_json::Value>) -> Option<TargetCustom> {
         let mut m = m.clone();
         if m.get("requires").is_some_and(|r| {
@@ -102,7 +159,36 @@ impl TargetCustom {
         if m.get("node").is_some_and(|n| !n.is_string()) {
             m.remove("node");
         }
+        if m.get("critical").is_some_and(|r| {
+            !r.as_array()
+                .is_some_and(|a| a.iter().all(serde_json::Value::is_string))
+        }) {
+            m.remove("critical");
+        }
         serde_json::from_value(serde_json::Value::Object(m)).ok()
+    }
+}
+
+impl TargetCustom {
+    /// Why this host cannot use the version `raw` (its signed `custom`) describes, sorted: each
+    /// key `critical` lists that is in `raw` and this host does not know, and `kind` when its
+    /// value is one this host does not know (#652). Empty when it can.
+    pub fn needs_newer_host(
+        &self,
+        raw: &serde_json::Map<String, serde_json::Value>,
+    ) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .critical
+            .iter()
+            .filter(|k| raw.contains_key(k.as_str()) && !known_key(k))
+            .cloned()
+            .collect();
+        if self.kind.known().is_none() {
+            keys.push("kind".into());
+        }
+        keys.sort();
+        keys.dedup();
+        keys
     }
 }
 
@@ -152,12 +238,17 @@ pub fn permissions_digest(perms: &[Permission]) -> String {
 /// The custom metadata a publisher signs for `manifest` (`fin-plugin registry publish`, tests).
 pub fn custom_for(manifest: &Manifest, manifest_bytes: &[u8], bytes_unpacked: u64) -> TargetCustom {
     use sha2::Digest;
-    TargetCustom {
+    let mut c = TargetCustom {
         id: manifest.id.to_string(),
         version: manifest.version.to_string(),
-        kind: manifest.kind,
+        kind: Lenient::Known(manifest.kind),
         host_api: manifest.host_api.to_string(),
-        platforms: manifest.platforms.clone(),
+        platforms: manifest
+            .platforms
+            .iter()
+            .copied()
+            .map(Lenient::Known)
+            .collect(),
         license: manifest.license.clone(),
         permissions_digest: permissions_digest(&manifest.permissions),
         manifest_sha256: crate::package::hex(&sha2::Sha256::digest(manifest_bytes)),
@@ -165,7 +256,10 @@ pub fn custom_for(manifest: &Manifest, manifest_bytes: &[u8], bytes_unpacked: u6
         bytes_unpacked,
         requires: signed_requires(manifest),
         node: node_range(manifest).map(ToString::to_string),
-    }
+        critical: Vec::new(),
+    };
+    c.critical = critical_keys(&c.to_map());
+    c
 }
 
 /// The manifest's Node range when its runtime is node, what a publisher signs as `node` (#535).

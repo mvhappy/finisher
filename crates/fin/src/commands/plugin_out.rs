@@ -14,7 +14,8 @@
 use std::collections::BTreeMap;
 
 use fin_plugin_api::{
-    FeatureId, Incompatible, NodeExcluded, Platform, PlatformExcluded, PluginKind, SchemaSubset,
+    FeatureId, Incompatible, Lenient, NodeExcluded, Platform, PlatformExcluded, PluginKind,
+    SchemaSubset,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -40,7 +41,7 @@ pub struct Listing {
     pub latest: String,
     /// Versions offered to new installs (not yanked), oldest first.
     pub versions: Vec<String>,
-    pub kind: PluginKind,
+    pub kind: Lenient<PluginKind>,
     pub license: String,
     /// Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details).
     #[serde(default)]
@@ -51,6 +52,16 @@ pub struct Listing {
     /// Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details).
     #[serde(default)]
     pub node_excluded: Option<NodeExcluded>,
+    /// Why this host cannot use `latest` at all (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652).
+    #[serde(default)]
+    pub needs_newer_host: Option<NeedsNewerHost>,
+}
+
+/// The signed keys this host does not understand (fin-registry's `NeedsNewerHost`).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NeedsNewerHost {
+    pub keys: Vec<String>,
 }
 
 /// `fin plugin info`: what each registry signs about the plugin, and its installed row
@@ -82,9 +93,9 @@ pub struct PluginInfo {
 pub struct VersionInfo {
     pub version: String,
     pub yanked: bool,
-    pub kind: PluginKind,
+    pub kind: Lenient<PluginKind>,
     pub host_api: String,
-    pub platforms: Vec<Platform>,
+    pub platforms: Vec<Lenient<Platform>>,
     pub license: String,
     pub permissions_digest: String,
     pub manifest_sha256: String,
@@ -99,6 +110,9 @@ pub struct VersionInfo {
     pub target: String,
     pub length: u64,
     pub sha256: String,
+    /// Set when this host cannot use the version (#652).
+    #[serde(default)]
+    pub needs_newer_host: Option<NeedsNewerHost>,
 }
 
 /// An advisory with the role that signed it (fin-registry's `SignedAdvisory`, its `Advisory`

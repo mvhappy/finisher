@@ -1,8 +1,11 @@
 //! The plugins feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "plugins";
 
@@ -43,6 +46,7 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PLUGIN_HOST_API", Validation),
     Entry::open(F, "PLUGIN_PLATFORM", Validation),
     Entry::open(F, "PLUGIN_NODE_VERSION", Validation),
+    Entry::typed::<PluginHostTooOld>(F, Validation),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).
@@ -79,3 +83,19 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "TOO_MANY_PLANS", Unavailable),
     Entry::open(F, "TOO_MANY_SUGGESTIONS", Unavailable),
 ];
+
+/// `PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host
+/// cannot use, refused before the download; the fix is to update Finisher.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PluginHostTooOld {
+    /// The plugin id and the version refused.
+    pub id: String,
+    pub version: String,
+    /// The signed keys this host does not understand (`kind` for a kind it does not know).
+    pub keys: Vec<String>,
+}
+
+impl Details for PluginHostTooOld {
+    const CODE: &'static str = "PLUGIN_HOST_TOO_OLD";
+}
