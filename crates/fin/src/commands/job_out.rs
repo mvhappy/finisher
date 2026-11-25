@@ -141,10 +141,10 @@ pub enum JobState {
     Interrupted,
 }
 
-/// A job's latest progress (`ProgressSchema`): `done` (of `total`) `unit`s, at `at` (ms since
-/// the Unix epoch).
+/// A job's latest progress (`ProgressSchema`): `done` (of `total`) `unit`s, reported at
+/// `updatedAt` (ms since the Unix epoch).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JobProgress {
     pub done: f64,
     #[serde(default)]
@@ -152,7 +152,7 @@ pub struct JobProgress {
     pub unit: ProgressUnit,
     #[serde(default)]
     pub phase: Option<String>,
-    pub at: UnixMs,
+    pub updated_at: UnixMs,
 }
 
 /// What a job's progress counts (`ProgressUnitSchema`).

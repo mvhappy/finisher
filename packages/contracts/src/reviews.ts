@@ -105,7 +105,7 @@ export const DecisionSchema = Schema.Struct({
   decision: Schema.Literals(["accept", "reject"]),
   decidedBy: Schema.String,
   reason: Schema.optional(Schema.String),
-  at: Schema.Number,
+  decidedAt: Schema.Number,
 });
 export type Decision = typeof DecisionSchema.Type;
 

@@ -271,7 +271,7 @@ export class ReviewStore {
       reason: string | null;
       at: number;
     }>;
-    return new Map(rows.map((r) => [r.txId, { txId: r.txId, decision: r.decision, decidedBy: r.decidedBy, ...(r.reason === null ? {} : { reason: r.reason }), at: r.at }]));
+    return new Map(rows.map((r) => [r.txId, { txId: r.txId, decision: r.decision, decidedBy: r.decidedBy, ...(r.reason === null ? {} : { reason: r.reason }), decidedAt: r.at }]));
   }
 
   /** Records decisions in one transaction; `pending` deletes the mark. Later entries win. `details` join the event (ids and counts only). */

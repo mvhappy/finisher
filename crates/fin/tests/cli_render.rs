@@ -722,7 +722,7 @@ fn render_watch_lagging_rewatches() {
     let ev = |kind: &str, v: Value| json!({ "type": kind, "job": v });
     let mut progress = view("running", None);
     progress["progress"] =
-        json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "at": 1 });
+        json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "updatedAt": 1 });
     let fake = Fake::start(
         vec![
             Watch::FailWith(

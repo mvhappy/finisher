@@ -142,7 +142,7 @@ pub struct Decision {
     pub decided_by: String,
     #[serde(default)]
     pub reason: Option<String>,
-    pub at: UnixMs,
+    pub decided_at: UnixMs,
 }
 
 /// A comment; `at`: a rational time on the timeline.

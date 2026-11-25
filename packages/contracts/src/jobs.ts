@@ -77,7 +77,8 @@ export const ProgressSchema = Schema.Struct({
   total: Schema.optionalKey(Schema.Number),
   unit: ProgressUnitSchema,
   phase: Schema.optionalKey(Schema.String),
-  at: Schema.Number,
+  /** When it was reported, ms since the epoch. */
+  updatedAt: Schema.Number,
 });
 export type Progress = typeof ProgressSchema.Type;
 /** The same as `Progress` (whose name the envelope's `Progress` also has). */
