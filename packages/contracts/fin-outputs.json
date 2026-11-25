@@ -55973,7 +55973,7 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n\nPrecedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,\n`ImportError` (the folder's content: a person or an update must act, whoever holds the\nlease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
           "enum": [
             "LEASE_HELD",
             "LEASE_LOST",
@@ -55982,7 +55982,8 @@
             "NEWER_FORMAT",
             "OLD_LAYOUT",
             "IMPORT_ERROR",
-            "CATCHING_UP"
+            "CATCHING_UP",
+            "DISCONNECTED"
           ],
           "type": "string"
         },
@@ -56645,7 +56646,7 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n\nPrecedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,\n`ImportError` (the folder's content: a person or an update must act, whoever holds the\nlease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
           "enum": [
             "LEASE_HELD",
             "LEASE_LOST",
@@ -56654,7 +56655,8 @@
             "NEWER_FORMAT",
             "OLD_LAYOUT",
             "IMPORT_ERROR",
-            "CATCHING_UP"
+            "CATCHING_UP",
+            "DISCONNECTED"
           ],
           "type": "string"
         },
@@ -63076,7 +63078,7 @@
               "type": "object"
             },
             {
-              "description": "A copy of `origin` (its origin root) from branch `from`; `origin_hash` names the\nexact record when known; `recovers`: the quarantined record a recovered copy stands for\n(plan 4B Decision 27).",
+              "description": "A copy of the record whose origin root is `origin`, from `from` (the root's branch,\nor the picked record's when the log does not hold the root);\n`origin_hash`: the root's txHash, when known (also on a recovered copy), not the\nrecord picked, which may be a copy of the root; `recovers`: the quarantined record a\nrecovered copy stands for (plan 4B Decision 27).",
               "properties": {
                 "from": {
                   "type": "string"
@@ -67867,7 +67869,7 @@
           "type": "object"
         },
         "ReadOnlyReason": {
-          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n\nPrecedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,\n`ImportError` (the folder's content: a person or an update must act, whoever holds the\nlease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
+          "description": "Why the project is read-only (spec §3.7). Import sets `ChainFork`, `ConflictCopy`,\n`NewerFormat` and `ImportError`; the project file sets `NewerFormat` and `OldLayout`\n(spec §4.9.5: a folder below this code's format, never converted); the lease sets\n`LeaseHeld`, `LeaseLost` and `CatchingUp` (`Store::read_only` combines them).\n\nNot in the spec's table (Task 20 adds them):\n- `ImportError`: a record on the resolved chain cannot be applied\n  ([`ImportReport::error`]). Writing past it would build a line that servers able to\n  replay it see as a fork, so commits and export wait until a later pass no longer\n  reports it.\n- `CatchingUp`: the lease was just acquired, and no import pass at the new epoch has yet\n  resolved every branch with nothing waiting (after waiting out the directory-cache\n  window when another server wrote before). Until then a commit or an export could extend\n  a line the folder has already moved past (plan Task 11, ordering rule).\n- `Disconnected`: the database was not reopened after a rebuild's swap (#762,\n  `Store::reconnect`): nothing is read or written until the project is opened again.\n\nPrecedence, highest first: `Disconnected` (there is no database to read the rest from),\n`ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's\ncontent: a person or an update must act, whoever holds the lease; neither `NewerFormat`\nnor `OldLayout` ever takes the lease), then\n`LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).",
           "enum": [
             "LEASE_HELD",
             "LEASE_LOST",
@@ -67876,7 +67878,8 @@
             "NEWER_FORMAT",
             "OLD_LAYOUT",
             "IMPORT_ERROR",
-            "CATCHING_UP"
+            "CATCHING_UP",
+            "DISCONNECTED"
           ],
           "type": "string"
         },
