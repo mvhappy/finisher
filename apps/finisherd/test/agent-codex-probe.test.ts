@@ -1046,7 +1046,7 @@ describe("the instance gate, mid-instance", () => {
         if (OS === "win32") {
           // Never on Windows (Q-W, `threadPolicy`): the mode's own policy, so the fallback's thread is refused (#710).
           expect(l.startParams.sandbox, codexSandbox).not.toBe("danger-full-access");
-          expect(verdictOf(checkThread({ ...dfa, cwd: l.startParams.cwd! }, l)), codexSandbox).toMatchObject({ code: "PROVIDER_VERSION", missing: "sandboxPlan" });
+          expect(verdictOf(checkThread({ ...dfa, cwd: l.startParams.cwd! }, l)), codexSandbox).toMatchObject({ code: "PROVIDER_VERSION", missing: "approvalPolicy" });
         } else {
           expect(checkThread({ ...dfa, cwd: l.startParams.cwd! }, l), codexSandbox).toBeNull();
         }
