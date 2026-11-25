@@ -36,7 +36,6 @@
 //   A folder that fails or does not answer in time holds the deny for its whole family, late (as
 //   a rule folder that never answered); an unmapped project matches nothing. A portable allow is
 //   never expanded: it lifts only by its portable name, for the session's own project (`rules.ts`).
-import { rulePath } from "./rule-path.ts";
 import { PortableCommand, portableSegmentRefused, type Rule } from "@finisher/contracts";
 import { Schema } from "effect";
 import { PROJECT_STATE } from "../project-state.ts";
@@ -44,6 +43,7 @@ import { envOf, foldFor, kernelPath, type PathEnv } from "./cli-kernel.ts";
 import { hostPathOf } from "./host-paths.ts";
 import { resolveFolders } from "./path-folders.ts";
 import { answered } from "./path-probe.ts";
+import { rulePath } from "./rule-path.ts";
 
 /** The root token (contracts `PORTABLE_PROJECT`). */
 const TOKEN = "${project}";

@@ -87,7 +87,6 @@
 // Shell commands (`tool:Bash(…)`) are not file tools: their rules match the command's text, a
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
 // `cli-paths.ts` describe.
-import { rulePath } from "./rule-path.ts";
 import type { Rule, Session } from "@finisher/contracts";
 import { cliResolve, globRoot, globRootText, guarded, patchPaths, refusedUnread, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, type PathEnv, ruleFoldFor } from "./cli-kernel.ts";
@@ -100,6 +99,7 @@ import { portableName } from "./portable-names.ts";
 export { RESOLVE_TTL_MS, RESOLVE_WAIT_MS } from "./path-folders.ts";
 import { givenOf, workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
 import { type FileTargets, holds, type Lifts, NOTHING_RESOLVED, RuleSet } from "./rules.ts";
+import { rulePath } from "./rule-path.ts";
 
 /** The read tools and the field holding each one's path (`search`: its root, the workspace without one). */
 const READS: Readonly<Record<string, { readonly field: string; readonly search: boolean }>> = {

@@ -18,10 +18,10 @@
 //   remembered rule is exactly the decided name the card was made from. The real root is
 //   resolved again at remember time; a workspace whose links changed since remembers a rule
 //   that lifts nothing (the next call asks again: fail safe).
-import { rulePath } from "../rule-path.ts";
 import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { foldFor } from "../cli-kernel.ts";
+import { rulePath } from "../rule-path.ts";
 
 export type WorkspaceRoot = "real" | "given";
 

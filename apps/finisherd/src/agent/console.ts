@@ -16,7 +16,7 @@ import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts"
 import { all, type Args, has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
 import { notRememberable } from "./approvals.ts";
-import { scopeRefused } from "./remember-scopes.ts";
+import { rememberable, scopeRefused } from "./remember-scopes.ts";
 import { rawOf } from "./tool-call.ts";
 
 export const SESSION_COMMANDS = new Set(["start", "ls", "list", "show", "prompt", "steer", "interrupt", "resume", "end", "rollback", "watch", "approve", "delete", "providers"]);
@@ -392,8 +392,9 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     // A scope the card does not offer (its `rememberScopes`, #672) is refused before the question, as the server would.
     const offered = (found.subject as { rememberScopes?: unknown } | null)?.rememberScopes;
     if (remember !== undefined && Array.isArray(offered) && !offered.includes(remember)) {
-      // None offered (`remember: false`): the server's `notRememberable`, before the question too.
-      const e = offered.length === 0 ? notRememberable(found) : scopeRefused(found, remember);
+      // As the server answers (`approvals.ts`): `notRememberable` under `remember: false`, else the
+      // scope's refusal, none offered included (a command no rule can hold: `notExact`, #756).
+      const e = !rememberable(found) ? notRememberable(found) : scopeRefused(found, remember);
       throw consoleError(e.code, `${e.message} (${String((e.details as { reason?: unknown } | undefined)?.reason)})`, e.details as Record<string, unknown>, e.fix);
     }
     const raised = pairs.map(([k, v]) => [k ?? String(subject.kind), v] as const);

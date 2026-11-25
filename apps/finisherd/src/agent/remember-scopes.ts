@@ -56,7 +56,7 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
  * portable name, or `project` alone when no rule can hold the host path itself (a folder named
  * with `~`, `'`, a non-ASCII letter, past 200 characters: `portableOnly`); any other card, every scope.
  * First of all (after a workspace card), a command no rule can hold exactly (`exactlyRememberable`:
- * a `\`, a `*`, a character outside the rule charset, past 200 characters) offers only what
+ * a bare tool name, a `\`, a `*`, a character outside the rule charset, past 200 characters) offers only what
  * `remember` accepts for it: `project` when it carries a portable name, else nothing (`notExact`),
  * so no writer of a card can offer a scope `remember` then refuses (#756).
  */

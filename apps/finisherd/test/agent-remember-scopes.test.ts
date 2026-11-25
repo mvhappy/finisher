@@ -81,7 +81,7 @@ describe("scopesOf", () => {
   test("a shell text card offers session and projectLocal, whatever its text", () => {
     for (const c of ["tool:Bash(ls)", "tool:Bash(cat /p/workspace/S1/a.txt)", "tool:shell(ls -la)"]) expect(offered(c), c).toEqual(LOCAL);
   });
-  test("a relative, glob or fin-command card offers every scope; a workspace card session; remember: false none", () => {
+  test("a relative or fin-command card offers every scope; a glob or bare tool name none; a workspace card session; remember: false none", () => {
     for (const c of ["tool:Read(a.txt)", "checkpoint"]) expect(offered(c), c).toEqual(ALL);
     // A command no rule can hold exactly offers nothing (#756: what a card offers, remember accepts):
     // a bare tool name (every call of the tool), a glob, relative or host-absolute.
@@ -178,6 +178,22 @@ describe("answers and remember over a real control.db", () => {
       expect(() => remember(deps(), a, "allow", scope, PEOPLE), scope).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "hostPath" }) }));
     }
     expect(remember(deps(), a, "allow", "session", PEOPLE).rule).toMatchObject({ sessionId: a.sessionId });
+  });
+  test("remember accepts what a card offers and refuses the rest before writing anything (#756)", async () => {
+    for (const command of ["tool:Read(/data/*.md)", "tool:WebFetch", "tool:Bash(type C:\\x\\a.txt)", "tool:mcp__x__run(a;/etc/x)", "tool:Read(/data/notes.md)"]) {
+      const a = await card(() => command);
+      const offered = (a.subject as { rememberScopes: RememberScope[] }).rememberScopes;
+      for (const scope of ["session", "projectLocal", "project"] as const) {
+        const before = ruleStore.all().length;
+        if (offered.includes(scope)) {
+          expect(remember(deps(), a, "allow", scope, PEOPLE).rule, `${command} ${scope}`).toMatchObject({ command });
+          continue;
+        }
+        expect(() => remember(deps(), a, "allow", scope, PEOPLE), `${command} ${scope}`).toThrow(expect.objectContaining({ code: "INVALID_REQUEST" }));
+        expect(ruleStore.all().length, `${command} ${scope}`).toBe(before);
+        expect(existsSync(join(proj, "finisher.remembered.json")), `${command} ${scope}`).toBe(false);
+      }
+    }
   });
   test("a text card naming a host path refuses project (hostPath); projectLocal is written", async () => {
     const a = await card(() => "tool:mcp__x__run(cat /home/u/notes.md)");
