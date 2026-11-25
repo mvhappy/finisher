@@ -375,7 +375,7 @@ pub fn take_hoisted() -> usize {
 }
 
 /// How many cases on this thread, since the last call, sent a linked move the judge and the
-/// identity rule passed.
+/// identity rule passed and compared it with a record of bob's replayed (not skipped, #721).
 pub fn take_linked() -> usize {
     LINKED.with(|g| g.replace(0))
 }
@@ -407,12 +407,14 @@ fn passes_at_seen(log: &Log, seen: usize, r: usize) -> Result<bool, TestCaseErro
     Ok(got.unwrap().is_none())
 }
 
+/// What [`hoisted`] gives: the start state and the shifts of bob's records replayed on it.
+type Hoisted = Option<(Project, Vec<Vec<fin_core::Shift>>)>;
+
 /// The state at `seen` with alice's records `mine` replayed on it, and the shifts of bob's
 /// records `theirs` replayed after them, when the two commute (hers then his give the base)
 /// and each of hers passes the judge at `seen` ([`passes_at_seen`]; else counted,
 /// [`take_gated`]); each hoist counted ([`take_hoisted`]). `None` when she has no such
 /// record, they do not commute, or one of hers does not pass.
-type Hoisted = Option<(Project, Vec<Vec<fin_core::Shift>>)>;
 fn hoisted(
     log: &Log,
     (seen, base): (usize, usize),
@@ -524,9 +526,6 @@ fn check(
             return Ok(Case::Refused);
         }
     }
-    if sent.ops.iter().any(|op| linked_move(frame, op)) {
-        bump(&LINKED);
-    }
     // The same ids on both sides: allocated after every state of the log.
     let mut union = head.clone();
     for p in &log.states {
@@ -589,6 +588,10 @@ fn check(
     };
     if replayed.is_empty() {
         return Ok(Case::Skipped);
+    }
+    // Counted only when compared: a skipped one checks nothing (#721).
+    if sent.ops.iter().any(|op| linked_move(frame, op)) {
+        bump(&LINKED);
     }
     let right = apply_at(frame, &sent);
     // Bob's replayed records' shifts, as replayed here and as recorded.
@@ -791,15 +794,12 @@ fn check(
                 .map(move |(track, p, _)| (track, p, linked))
         })
         .filter(|(track, p, linked)| {
-            replayed.iter().any(|&r| {
-                appended_under(log, r + 1, track, *p)
-                    || *linked
-                        && log.records[r]
-                            .diff
-                            .shifts
-                            .iter()
-                            .any(|s| shift_under(s, track, *p))
-            })
+            // The shifts as replayed (`shifted`), as `shifted_linked` and `unshifted` read
+            // them (#721).
+            replayed
+                .iter()
+                .any(|&r| appended_under(log, r + 1, track, *p))
+                || *linked && shifted.iter().any(|s| shift_under(s, track, *p))
         })
         .map(|(track, _, _)| track)
         .collect();

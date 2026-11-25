@@ -597,3 +597,29 @@ fn an_undo_of_ours_is_hoisted_without_the_gate() {
     assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
     assert_eq!(take_gated(), 0, "not gated");
 }
+
+/// The internal half of `unjudged` (#721): alice lifts c3, bob (unseen) trims c1's start, then
+/// alice, in one internal apply (not an undo: `r2`), trims c1's end and puts c3 back. The
+/// judge would refuse her record at seen (bob changed c1), but an internal apply is never
+/// judged (#703), so the gate passes it: it commutes with bob's trim, is hoisted below it, and
+/// ours (an opacity on c2) is compared above it, not skipped.
+#[test]
+fn an_internal_record_of_ours_is_hoisted_without_the_gate() {
+    use crate::common::with_clips;
+    use fin_core::Edge;
+    let mut log = Log::new(with_clips(&[10, 10, 10]));
+    log.commit("alice", "r0", vec![lift("c3")]);
+    log.commit("bob", "r1", vec![strict_trim("c1", Edge::Start, 2)]);
+    let mut ops = vec![strict_trim("c1", Edge::End, -1)];
+    ops.extend(log.inverses[0].clone());
+    assert!(ops.iter().any(Op::is_internal), "an internal apply");
+    assert!(
+        log.judge(1, 2, ops.clone()).is_some(),
+        "judged, refused at seen"
+    );
+    log.commit("alice", "r2", ops);
+    take_gated();
+    let got = commutes_ops(&log, (1, 3), vec![opacity("c2", 0.5)]);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+    assert_eq!(take_gated(), 0, "not gated");
+}
