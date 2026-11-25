@@ -295,7 +295,8 @@ export async function run() {
       for (const n of needles) if (s.text.includes(n)) throw new Error(`the planted ${n === BRIEF_MARK ? "brief marker" : "secret"} is in ${s.name}`);
     }
     for (const name of ["runs.jsonl", "summary.md", "attempts.jsonl", "run.json"]) {
-      if (!sources.some((s) => s.name.endsWith(`/${name}`) || s.name === name)) throw new Error(`the leak grep did not read ${name}`);
+      // A file's name is its path below the run folder, with the host's separator (#689).
+      if (!sources.some((s) => s.name.replaceAll("\\", "/").endsWith(`/${name}`) || s.name === name)) throw new Error(`the leak grep did not read ${name}`);
     }
     log(`leak grep: ${needles.length} needles over ${sources.length} sources (${files} run files, ${taskCopies} of them a key's task with its brief), no hit`);
 
