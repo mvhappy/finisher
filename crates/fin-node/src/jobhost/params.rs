@@ -7,8 +7,7 @@ use fin_media::jobs::{
     CapabilitiesParams, EncoderQualityParams, FramesParams, ListenParams, LookParams,
     MatteEncodeParams, PcmParams, PreviewFramesParams, ProbeDeepParams, ProxyLibraryFile,
     ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TemplateCheckParams,
-    TemplateSizeCheckParams,
-    TestMatteProducerParams, ThumbsParams, WaveParams,
+    TemplateSizeCheckParams, TestMatteProducerParams, ThumbsParams, WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
