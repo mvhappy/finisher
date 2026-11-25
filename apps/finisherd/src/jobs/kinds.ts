@@ -207,6 +207,8 @@ export interface CallCtx {
   readonly rights?: JobRights;
   /** The warm worker's key (`FamilySpec.warmKey`, `<project>/`-prefixed when confined); absent for a cold process. */
   readonly workerKey?: string;
+  /** The job's directory for this attempt (a warm job's visits its worker's: `warm-run.ts`); absent for a helper. */
+  readonly jobDir?: string;
 }
 
 /**

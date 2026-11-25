@@ -137,7 +137,13 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .unwrap_or_default(),
         templates: inputs::read_json_if_granted(ctx, &dir, TEMPLATE_CHECKS_FILE, MANIFEST_CAP)?
             .unwrap_or_default(),
-        sizes: SizeAsk::host(ctx),
+        // `--replay` has no host: the job directory's list is what the look drew with (the host
+        // records each answer there, `template-size-wait.ts`).
+        sizes: if warm.replay {
+            SizeAsk::default()
+        } else {
+            SizeAsk::host(ctx)
+        },
     };
     inputs::out_dir(ctx, &dir)?;
     warm.fonts.set(&manifest.fonts, warm.sources.inputs());

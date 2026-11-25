@@ -4,8 +4,9 @@
 // worker meeting a class its listed verdicts neither pass nor refuse asks the host
 // (`media.templateSizeCheck {fingerprint, blake3, side}`, fin-workers' `lottie_sizes.rs`), and
 // the host:
-// - finds the template in the job's own `in/manifest.json` and its original through the job's
-//   binding (the path is the host's, never the worker's): anything else answers `{}`;
+// - finds the template in the job's own `in/manifest.json` (in the job's directory for this
+//   attempt: a warm job's visits its worker's) and its original through the job's binding (the
+//   path is the host's, never the worker's): anything else answers `{}`;
 // - answers at once when the bytes' kept verdicts already cover the class, or when the pass
 //   listed for the fingerprint is of other bytes than the worker's (`{}`);
 // - else starts that class's check through the looks' queue (`ensure(fp, path, side)`: the base
@@ -13,16 +14,18 @@
 //   waits for it at most `templateSizeWaitMs`: half the job's own time limit, less what the job
 //   has used, so the rest of the job keeps the other half;
 // - answers the verdicts it then holds for those bytes (`{checked: TemplateChecked}`): the worker
-//   draws the template when they cover the class and skips it `sizeUnchecked` otherwise. A check
+//   draws the template when they cover the class and skips it `sizeUnchecked` otherwise, and the
+//   job's `in/template-checks.json` gets them in place of the entry the look started with, so the
+//   job directory says what the look drew with (`fin-workers media --replay` asks no host). A check
 //   still running at the wait's end goes on; the job's end asks for it again
 //   (`noteTemplateSizeSkips`), which joins it.
 // Every failure answers `{}` (the worker skips as before); only a malformed call fails.
 import { join } from "node:path";
 import { FinError } from "@finisher/contracts";
-import type { RenderManifest, TemplateChecked } from "@finisher/core-types";
+import type { RenderManifest, TemplateChecked, TemplateChecks as TemplateChecksFile } from "@finisher/core-types";
 import { Effect } from "effect";
-import { readFile } from "node:fs/promises";
-import { jobDirs } from "../jobs/files.ts";
+import { randomUUID } from "node:crypto";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import type { CallCtx, OnCall } from "../jobs/kinds.ts";
 import { readBinding } from "../jobs/materialiser.ts";
 import type { TemplateChecks } from "./template-check.ts";
@@ -33,8 +36,6 @@ export const TEMPLATE_SIZE_CALL = "media.templateSizeCheck";
 
 export interface TemplateSizeWaitDeps {
   readonly checks: Pick<TemplateChecks, "ensure" | "passing">;
-  /** Where the jobs' directories are (`<server-data>/jobs`). */
-  readonly jobsRoot: string;
   /** The kinds whose workers may ask, each with its time limit (s). */
   readonly kinds: Readonly<Record<string, number>>;
   /** Tests' clock. */
@@ -79,7 +80,8 @@ async function answer(deps: TemplateSizeWaitDeps, ctx: CallCtx, timeoutS: number
   const now = await deps.checks.passing(q.fingerprint);
   if (now === undefined || now.blake3 !== q.blake3) return {};
   if (decided(now, q.side)) return { checked: now };
-  const inDir = join(jobDirs(deps.jobsRoot, ctx.job.id).job, "in");
+  if (ctx.jobDir === undefined) return {};
+  const inDir = join(ctx.jobDir, "in");
   const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;
   const a = manifest.assets.find((x) => x.kind === "lottieTemplate" && x.fingerprint === q.fingerprint);
   const original = a === undefined ? undefined : (await readBinding(inDir)).file(a.input);
@@ -88,7 +90,20 @@ async function answer(deps: TemplateSizeWaitDeps, ctx: CallCtx, timeoutS: number
   const timer = sleep(wait);
   await Promise.race([deps.checks.ensure(q.fingerprint, original.path, q.side), timer.done]);
   timer.stop();
-  return ours(await deps.checks.passing(q.fingerprint));
+  const after = ours(await deps.checks.passing(q.fingerprint));
+  // A list that cannot be rewritten leaves a replay of the job to skip the layer; the look draws.
+  if (after.checked !== undefined) await record(inDir, after.checked).catch(() => undefined);
+  return after;
+}
+
+/** `checked` in place of its fingerprint's entry of the job's `in/template-checks.json` (module docs). */
+async function record(inDir: string, checked: TemplateChecked): Promise<void> {
+  const path = join(inDir, "template-checks.json");
+  const file = JSON.parse(await readFile(path, "utf8")) as TemplateChecksFile;
+  const checks = file.checks.map((c) => (c.fingerprint === checked.fingerprint ? checked : c));
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  await writeFile(tmp, JSON.stringify({ ...file, checks } satisfies TemplateChecksFile), { mode: 0o600 });
+  await rename(tmp, path);
 }
 
 /** The `media` family's host calls (`FamilySpec.onCall`): `media.templateSizeCheck`. */

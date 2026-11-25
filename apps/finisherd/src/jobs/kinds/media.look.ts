@@ -210,7 +210,7 @@ export function retireClosedLooks(engine: Pick<JobEngine, "retireWarm">, looked:
 /** The `media` family (`fin-workers media`; `--warm` is appended by the engine). */
 export function registerMediaFamily(
   registry: KindRegistry,
-  deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy" | "templateChecks" | "jobsRoot">,
+  deps?: Pick<MediaKindDeps, "projects" | "libraryRoots" | "serverData" | "shaderCache" | "materialiser" | "proxy" | "templateChecks">,
 ): void {
   const shaders = deps?.shaderCache;
   const checks = deps?.templateChecks;
@@ -239,7 +239,7 @@ export function registerMediaFamily(
     // A look's wait for a template's size class (#238, `template-size-wait.ts`).
     ...(checks === undefined || deps === undefined
       ? {}
-      : { onCall: templateSizeOnCall({ checks, jobsRoot: deps.jobsRoot ?? join(deps.serverData, "jobs"), kinds: { [MEDIA_LOOK]: LOOK_TIMEOUT_S, [MEDIA_PREVIEW_FRAMES]: PREVIEW_TIMEOUT_S } }) }),
+      : { onCall: templateSizeOnCall({ checks, kinds: { [MEDIA_LOOK]: LOOK_TIMEOUT_S, [MEDIA_PREVIEW_FRAMES]: PREVIEW_TIMEOUT_S } }) }),
   });
 }
 
