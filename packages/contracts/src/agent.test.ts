@@ -429,6 +429,23 @@ describe("host-path rules and agent.rules.localize (#672)", () => {
     for (const reason of ["unreadable", "notRules", "conflicted"]) expect(list({ rules: [], rememberedSkipped: [{ reason }] })._tag, reason).toBe("Success");
     expect(list({ rules: [], rememberedSkipped: [{ id: "g", reason: "glob" }] })._tag).toBe("Failure");
   });
+  it("a refusedSegment entry carries its effect (allow or deny) and its portable-shaped command (#751)", () => {
+    const list = Schema.decodeUnknownExit(AgentRulesListSuccess);
+    for (const effect of ["allow", "deny"]) {
+      for (const command of ["tool:Read(${project}/a:b)", "tool:Read(${project}/docs/NUL.txt)"]) {
+        expect(list({ rules: [], rememberedSkipped: [{ id: "x", reason: "refusedSegment", effect, command }] })._tag, `${effect} ${command}`).toBe("Success");
+      }
+    }
+    for (const bad of [
+      { id: "x", reason: "refusedSegment" },
+      { id: "x", reason: "refusedSegment", effect: "ask", command: "tool:Read(${project}/a:b)" },
+      { id: "x", reason: "refusedSegment", effect: "deny", command: "tool:Read(/data/a:b)" },
+      { id: "x", reason: "refusedSegment", effect: "deny", command: `tool:Read(\${project}/${"a".repeat(200)})` },
+      { reason: "refusedSegment", effect: "deny", command: "tool:Read(${project}/a:b)" },
+    ]) {
+      expect(list({ rules: [], rememberedSkipped: [bad] })._tag, JSON.stringify(bad)).toBe("Failure");
+    }
+  });
   it("a localize is confirmed, except a dry run (it changes nothing)", () => {
     expect(needsConfirmation("agent.rules.localize", { projectId: "p" })).toBe(true);
     expect(needsConfirmation("agent.rules.localize", { projectId: "p", dryRun: false })).toBe(true);

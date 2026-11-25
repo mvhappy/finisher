@@ -212,11 +212,13 @@ export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: u
   return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
 }
 
-/** What a `remember` wrote, and how to take it back when the answer is refused. */
+/** What a `remember` wrote, how to take it back when the answer is refused, and how to audit it once the answer is recorded. */
 export interface Remembered {
   readonly rule: ListedRule;
   readonly notice?: string;
   readonly undo: () => void;
+  /** Writes its `agent.rule.add` audit row (once; #751): an undone remember is never audited as added. */
+  readonly commit: () => void;
 }
 
 const plain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -462,6 +464,8 @@ export class AgentApprovals implements Approvals {
       return yield* Effect.uninterruptible(Effect.gen(function* () {
         const written = writes ? yield* Effect.try({ try: () => d.remember!(a, decision, remember!, by, now), catch: toFinError }) : undefined;
         const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.sync(() => written?.undo()));
+        // Audited only once the answer is recorded (#751): an undone remember leaves no `agent.rule.add` row.
+        written?.commit();
         self.notify(id);
         return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
       }));

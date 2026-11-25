@@ -83,6 +83,17 @@ describe("portableName", () => {
       expect(portableName("Read", p, root, platform), p).toBeUndefined();
     }
   });
+  test("none for a Windows device name in any segment (#751): such a card offers no project, as any unnameable card", () => {
+    for (const [p, root, platform] of [["/p/NUL", "/p", "linux"], ["/p/a/con.txt", "/p", "linux"], ["/p/Aux/x.md", "/p", "linux"], ["/p/docs/NUL .txt", "/p", "linux"], ["C:/P/docs/com1.log", "C:\\P", "win32"], ["/Users/me/p/LPT9", "/Users/me/p", "darwin"]] as const) {
+      expect(portablePath(p, root, platform), p).toBeUndefined();
+      expect(portableName("Read", p, root, platform), p).toBeUndefined();
+    }
+    for (const p of ["/p/console", "/p/com10", "/p/nul_", "/p/aux-1"]) expect(portableName("Read", p, "/p", "linux"), p).toBe(`tool:Read(\${project}/${p.slice(3)})`);
+    // A card that carries one anyway (an older server's) is not offered project.
+    const subject = { command: "tool:Read(/p/a/con.txt)", portable: "tool:Read(${project}/a/con.txt)" };
+    expect(cardPortable(subject, subject.command)).toBeUndefined();
+    expect(scopesOf({ subject, sessionId: "S1" })).toEqual(LOCAL);
+  });
 });
 
 describe("portableAt: the name recomputed from a card's host path at answer time", () => {

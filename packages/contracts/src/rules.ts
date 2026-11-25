@@ -35,21 +35,45 @@ export const RuleCommand = Schema.String.check(
 export const PORTABLE_PROJECT = "${project}";
 
 /**
- * A portable path rule (#687 P1), held only by `finisher.remembered.json`'s `portable` list:
- * `tool:<Tool>(${project}/<relative path>)`, `RuleCommand`'s charset plus exactly one leading
- * `${project}` root token in the path argument, which each server reads as its own folder of the
- * project; every path segment is named (none empty, none only dots and spaces, none ending in a
- * dot or a space, no trailing `/`, no `:`), so an entry never names the project folder itself,
- * anything above it, or (on Windows) another file, a stream or a drive. `RuleCommand`, `finisher.rules.json` and `agent.rules.add` never take it.
+ * The shape of a portable command (#751): `PortableCommand` without its refused segments
+ * (`portableSegmentRefused`), so a `:` may stand in a segment. An entry of this shape that
+ * `PortableCommand` refuses is skipped as `refusedSegment` rather than `invalid`; never a rule.
  */
-export const PortableCommand = Schema.String.check(
+export const PortableShape = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(200),
   // Each segment named: never only dots and spaces (`.`, `..`, `. `, `...`), never ending in a dot or
   // a space (Windows drops those, and a rule's text is trimmed), none empty, no trailing `/`: an
-  // entry names a path below the project, never it, above it, or another file. No `:` in a
-  // segment (#717): on Windows `a:b` is a stream of `a` and `C:` a drive, never a portable name.
-  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.@*() -]*[A-Za-z0-9_@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one, none holding a ':'" }),
+  // entry names a path below the project, never it, above it, or another file.
+  Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.:@*() -]*[A-Za-z0-9_:@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one" }),
+);
+
+/** A Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`9`, `LPT1`-`9`), in any case, alone or before spaces or an extension (#751). */
+const DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)/i;
+
+/**
+ * Whether a path segment can never be portable (#717, #751): it holds a `:` (on Windows `a:b` is a
+ * stream of `a` and `C:` a drive) or is a Windows device name (`NUL`, `con.txt`, `NUL .txt`: on
+ * Windows a device, not a file of the project). The one check of `PortableCommand` and of the
+ * server's portable names (`portable-names.ts`).
+ */
+export const portableSegmentRefused = (segment: string): boolean => segment.includes(":") || DEVICE.test(segment);
+
+/** The path segments of a portable-shaped command (`tool:<Tool>(${project}/a/b)` → `[a, b]`; a tool name holds no `(`). */
+const segmentsOf = (command: string): string[] => command.slice(command.indexOf("(") + 1 + PORTABLE_PROJECT.length + 1, -1).split("/");
+
+/**
+ * A portable path rule (#687 P1), held only by `finisher.remembered.json`'s `portable` list:
+ * `tool:<Tool>(${project}/<relative path>)`, `RuleCommand`'s charset plus exactly one leading
+ * `${project}` root token in the path argument, which each server reads as its own folder of the
+ * project; every path segment is named (`PortableShape`: none empty, none only dots and spaces,
+ * none ending in a dot or a space, no trailing `/`) and none refused (`portableSegmentRefused`: a
+ * `:`, a Windows device name), so an entry never names the project folder itself, anything above
+ * it, or (on Windows) another file, a stream, a drive or a device. `RuleCommand`,
+ * `finisher.rules.json` and `agent.rules.add` never take it.
+ */
+export const PortableCommand = PortableShape.check(
+  Schema.makeFilter((c: string) => !segmentsOf(c).some(portableSegmentRefused) || "a portable command's path segments hold no ':' and none is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"),
 );
 
 const RuleWhereFields = Schema.Struct({
@@ -158,10 +182,17 @@ export const AgentRulesListSuccess = Schema.Struct({
    * when it has none) that is not an exact `allow` or `deny` (`notExact`: a glob, a bare tool name,
    * a `where`, an `ask`) or does not decode (`invalid`, a repeated id too), or the whole file (no
    * `id`: `unreadable`, a link included, `notRules`, `unknownVersion`, a newer server's, or
-   * `conflicted`, holding git conflict markers, #687 Q9). Never a deny of everything.
+   * `conflicted`, holding git conflict markers, #687 Q9). Never a deny of everything. A portable
+   * entry of the portable shape whose path segment is refused (`refusedSegment`, #751: a `:`, a
+   * Windows device name) carries its `effect` and `command`: it applies on no server.
    */
   rememberedSkipped: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ id: Schema.optionalKey(Schema.String), reason: Schema.Literals(["unreadable", "notRules", "unknownVersion", "conflicted", "invalid", "notExact"]) })),
+    Schema.Array(
+      Schema.Union([
+        Schema.Struct({ id: Schema.optionalKey(Schema.String), reason: Schema.Literals(["unreadable", "notRules", "unknownVersion", "conflicted", "invalid", "notExact"]) }),
+        Schema.Struct({ id: Schema.String, reason: Schema.Literal("refusedSegment"), effect: Schema.Literals(["allow", "deny"]), command: PortableShape }),
+      ]),
+    ),
   ),
   /**
    * `finisher.remembered.json`'s hash, of the bytes listed (`none`: no file; absent when it cannot
