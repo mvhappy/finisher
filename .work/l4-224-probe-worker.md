@@ -7,20 +7,19 @@ fingerprint equal to in-process). Render facts read codec facts from the header.
 under the worker cap and the semaphore. Spec note in sp6 §6.1 MEDIAIO-2.
 
 ## Status
-- [ ] fin-container: samples peak hook, header-only codec facts
-- [ ] fin-probe: in-process/worker caps, hand-off signal, video_table at worker cap
-- [ ] fin-media params + fin-node validate + regen TS types
-- [ ] fin-workers media.probe (cold, RLIMIT_AS)
-- [ ] fin-node render facts from header
-- [ ] finisherd kind + probeFor hand-off
-- [ ] spec note
+Implemented and pushed; awaiting coordinator review. Not merged; #224 stays open.
 
 ## Next step
-fin-container tests + code.
+Coordinator: answer the two questions below, review, land into sp4c-edit-breadth.
 
 ## Blockers/questions
-- Worker cap 16 Mi vs container default 10 M (render workers still refuse past 10 M).
-- RLIMIT_AS "as svgCheck" (1 GiB) cannot hold 16 Mi samples (~165 B each); sized to the cap.
+- Worker cap 16 Mi > container default 10 M: decoders/render and library scan still refuse past
+  10 M, so a 10M–16Mi-sample file probes but cannot render. Raise Limits::default (and bump
+  PROBE_VERSION), or set the worker cap to 10 M?
+- RLIMIT_AS "as svgCheck" taken as the mechanism; value 4 GiB (1 GiB cannot hold 16 Mi samples:
+  measured 2.6 GiB heap peak at the cap).
 
 ## Last verification
-none yet
+cargo test fin-probe (release: probe_worker, probe_memory), fin-container header, fin-workers
+media_probe, fin-node render_facts: pass. vitest media-probe-worker, asset-probe, asset-reprobe:
+22 passed. finisherd typecheck clean. Full crate tests + clippy: see report.
