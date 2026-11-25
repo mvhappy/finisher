@@ -129,6 +129,9 @@ pub(crate) fn read(path: &Path) -> io::Result<Seen> {
 /// [`read`], the bytes read by `bytes` (the release reads through the folder's handle,
 /// `super::folder`). `path` names the record, for test faults.
 pub(crate) fn read_with(path: &Path, bytes: &dyn Fn() -> io::Result<Vec<u8>>) -> io::Result<Seen> {
+    // Read only by the test faults: a build without them still takes it (#649).
+    #[cfg(not(any(test, feature = "test-hooks")))]
+    let _ = path;
     let mut attempt = 0;
     loop {
         #[cfg(any(test, feature = "test-hooks"))]
