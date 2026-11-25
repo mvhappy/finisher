@@ -189,6 +189,12 @@ describe("rules", () => {
     expect(decide([rule("ask", P("c"))], "c", [rule("allow", P("z"))]).effect).toBe("allow");
   });
 
+  test("a call by a live alias is asked under the command's current name (its card adds the spelling, #727)", () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    expect(decide([rule("ask", P("tidy"))], "clean")).toMatchObject({ effect: "ask", command: P("tidy") });
+    expect(decide([rule("ask", P("clean"))], "clean")).toMatchObject({ effect: "ask", command: P("tidy") });
+  });
+
   test("a plugin's names are its own: another plugin's spelling lifts and denies nothing", () => {
     install([{ name: "tidy", aliases: [live("clean")] }]);
     install([{ name: "tidy" }], "@acme/other");
