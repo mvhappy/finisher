@@ -70,16 +70,21 @@ export function strictAnswer<A extends StrictHttpAnswer>(answer: A, log: (line: 
   return { status: 500, body: { error: { code: "INTERNAL", message: texts.message, details: { strict: refused } } } };
 }
 
-/** Could `text` hold an error at all (a `"code":` and a `"message":` key, or either in a string)? */
-const mayHoldError = (text: string): boolean => text.includes('"message":') && text.includes('"code":');
+/**
+ * Could `text` (`JSON.stringify`'s, so no spaces) hold an error at all: a `"message":` key and a
+ * `"code":` key whose value is of the code grammar? A key inside a string is escaped (`\"code\":`)
+ * and so does not match; a false hit only costs the walk.
+ */
+const mayHoldError = (text: string): boolean => text.includes('"message":') && /"code":"[A-Z][A-Z0-9_]*"/.test(text);
 
 /**
  * `value` as the text the wire carries (#323 Task 3b), JSON like `JSON.stringify`'s, with every
  * error in it (an object with a `code` of the code grammar and a string `message`: a request's or
  * a stream's failure, a job row's `error` and `itemErrors`, a node's or an event's error) stamped
  * with `class`, its code's catalogue row's. An entry of a list named `warnings` is not stamped,
- * nor is a code the catalogue does not list (a reader takes it as `internal`). Nothing is
- * changed in `value`: the stamp exists only in the text.
+ * nor is a code the catalogue does not list (arch §19: it gets no class, so one it arrives with
+ * is dropped; a reader takes it as `internal`). Nothing is changed in `value`: the stamp exists
+ * only in the text.
  */
 export function wireJson(value: unknown): string {
   const text = JSON.stringify(value);
@@ -94,6 +99,9 @@ export function wireJson(value: unknown): string {
     const o = v as Record<string, unknown>;
     if (!isError(o) || (Array.isArray(this) && warnings.has(this))) return v;
     const code = o.code as string;
-    return Object.hasOwn(ERROR_CLASS, code) ? { ...o, class: ERROR_CLASS[code as keyof typeof ERROR_CLASS] } : v;
+    if (Object.hasOwn(ERROR_CLASS, code)) return { ...o, class: ERROR_CLASS[code as keyof typeof ERROR_CLASS] };
+    if (!Object.hasOwn(o, "class")) return v;
+    const { class: _dropped, ...rest } = o;
+    return rest;
   });
 }

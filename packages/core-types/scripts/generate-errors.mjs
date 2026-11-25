@@ -14,8 +14,8 @@
 //   `ERROR_DETAILS_SCHEMA` (each typed code's schema, by code).
 // The Effect schemas live in `errors.ts` beside the types they are checked against, so they
 // name those types directly; their one import goes at the top of the file.
-// `--out <dir>` writes them under <dir> (the preview's copy under `<dir>/../preview`) instead of the
-// contracts package, for the drift gate
+// `--out <dir>` writes them under <dir> instead of the contracts package, and the preview's copy
+// under `<dir>/../preview` (`--preview-out <dir>` names that package's directory), for the drift gate
 // (`scripts/check-generated-types.mjs`); `--export <file>` reads the export from <file> instead
 // of running cargo (`scripts/generate-errors.test.mjs`). Deterministic: no timestamps, fixed
 // banner. Needs no network.
@@ -34,6 +34,9 @@ const arg = (name) => {
   return i === -1 ? undefined : resolve(process.argv[i + 1]);
 };
 const out = arg("--out") ?? join(repo, "packages/contracts");
+// The preview package is `contracts`' sibling, so a `--out <tmp>/contracts` puts its copy at
+// `<tmp>/preview`: the drift gate then compares it without touching the real preview package.
+const previewOut = arg("--preview-out") ?? join(out, "../preview");
 
 /** The export's JSON text: `--export`'s file, else `export_catalogue`'s output. */
 function exportText() {
@@ -125,6 +128,6 @@ mkdirSync(generated, { recursive: true });
 writeFileSync(join(out, "errors.json"), text);
 writeFileSync(join(generated, "errors.ts"), `${lines.join("\n")}\n`);
 writeFileSync(join(generated, "error-class.ts"), `${table.join("\n")}\n`);
-const preview = join(out, "../preview/src/generated");
+const preview = join(previewOut, "src/generated");
 mkdirSync(preview, { recursive: true });
 writeFileSync(join(preview, "error-class.ts"), `${table.join("\n")}\n`);

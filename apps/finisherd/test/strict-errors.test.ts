@@ -224,6 +224,20 @@ describe("wireJson", () => {
     expect(JSON.parse(wireJson({ error: { ...asData("CONFLICT", {}), class: "unavailable" } }))).toEqual({ error: { ...asData("CONFLICT", {}), class: "conflict" } });
   });
 
+  test("a code the catalogue does not list gets no class, even one it arrives with (arch §19)", () => {
+    const value = { error: { code: "NEWER", message: "m", class: "unavailable" } };
+    expect(JSON.parse(wireJson(value))).toEqual({ error: { code: "NEWER", message: "m" } });
+    expect(value.error.class).toBe("unavailable");
+  });
+
+  test("a frame with no code of the grammar is plain JSON.stringify output", () => {
+    for (const v of [
+      { error: { code: "lowercase", message: "m", class: "usage" } },
+      { error: { message: "m", class: "usage" } },
+      { text: 'a "code":"REV_GAP" and a "message":"m" in a string' },
+    ]) expect(wireJson(v)).toBe(JSON.stringify(v));
+  });
+
   test("text with no error in it is JSON.stringify's", () => {
     for (const v of [{ a: 1, message: "m" }, [1, "x"], "s", null, { code: "lower", message: "m" }]) expect(wireJson(v)).toBe(JSON.stringify(v));
   });
