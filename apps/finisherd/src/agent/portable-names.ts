@@ -25,7 +25,8 @@
 //   not at all: the workspace wins, never a `${project}` name (so a workspace folder linked inside
 //   the project is no `${project}/<link target>/<session>/…`); one under the project's sessions
 //   folder (`<project>/workspace` wherever it links: another session's, the shared folder) has
-//   none; the session id never enters a name. A project
+//   none, and a workspace at or above that folder's real path (a hand-made link, #763 O1) names
+//   nothing in it; the session id never enters a name. A project
 //   whose real path holds a `*` (the one glob character) is **unmapped**: nothing in it is named,
 //   and its portable rules match nothing.
 // - **Case.** The target is taken under the project as the platform compares paths (`foldFor`:
@@ -35,7 +36,8 @@
 //   `remember-scopes.ts` offers `project` again for it (`cardPortable`), and `remember.ts`
 //   recomputes it from the card's host path at answer time (`portableAt`): a file moved or linked
 //   since is refused `project`; with the session's workspace (`<project>/workspace/<session>`,
-//   its real path now) for a `${workspace}` name too. That lookup runs off the event loop (#717), as a decision's: the
+//   its real path now) for a `${workspace}` name too; a workspace that is gone names with the
+//   project root only (#763), one that fails otherwise nothing. That lookup runs off the event loop (#717), as a decision's: the
 //   project folder through `resolveFolders` (so a re-pointed project link is seen within
 //   `RESOLVE_TTL_MS` here too), the path probed (`answered`) before it is walked; a folder or a
 //   path that fails or does not answer within its wait names nothing, so `project` is refused.
@@ -155,11 +157,15 @@ function rootName(tool: string, real: string, mapped: readonly NamingRoot[], pla
  */
 export function portableNameIn(tool: string, real: string, roots: PortableRoots, platform: NodeJS.Platform): string | undefined {
   const { project, workspace, sessions, mapped } = roots;
+  const inSessions = sessions !== undefined && relativeTo(real, sessions, platform) !== undefined;
   if (workspace !== undefined) {
     if (workspace.includes("*")) return undefined;
+    // A workspace at or above the sessions folder (a hand-made link, #763 O1): nothing in that folder is named, another session's file included.
+    if (inSessions && relativeTo(sessions, workspace, platform) !== undefined) return undefined;
     if (relativeTo(real, workspace, platform) !== undefined) return portableName(tool, real, workspace, platform, PORTABLE_WORKSPACE);
   }
-  if (sessions !== undefined && relativeTo(real, sessions, platform)) return undefined;
+  // Nothing in the sessions folder, the folder itself included (`relativeTo` gives "" for it).
+  if (inSessions) return undefined;
   // Under the project: its `${project}` name or none, never a root's (P5: a folder mapped inside it changes no P1 name).
   if (project !== undefined && relativeTo(real, project, platform) !== undefined) return portableName(tool, real, project, platform);
   return mapped === undefined ? undefined : rootName(tool, real, mapped, platform);
@@ -222,13 +228,16 @@ export async function portableNowAt(command: string, projectDir: string, platfor
   const sessions = found.get(sessionsDir);
   // A sessions folder that never answered is unknown: nothing is named (one that fails, `null`, excludes nothing).
   if (!ok || project === undefined || project === null || sessions === undefined) return undefined;
-  // The workspace as a decision takes it (`session-workspace.ts` `workspaceCwd`): its real path now, once its probe answered; one that does not resolve names nothing.
+  // The workspace as a decision takes it (`session-workspace.ts` `workspaceCwd`): its real path now, once its probe answered. One
+  // that is gone names with the project root only (#763: the sessions folder and the refused `workspace` segment keep other
+  // sessions' files unnamed); one that fails otherwise names nothing.
   let workspace: string | undefined;
   if (ws !== undefined) {
     try {
       workspace = env.realpath(ws);
-    } catch {
-      return undefined;
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
     }
   }
   // Walked only once its probe answered (`path-probe.ts`), as a decision's paths are.

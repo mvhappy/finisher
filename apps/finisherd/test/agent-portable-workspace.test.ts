@@ -207,7 +207,7 @@ describe("one answer lifts the relative path in every session's own workspace (Q
     await expect(rememberAt(approval)).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "portableChanged" }) }));
     expect(existsSync(remembered())).toBe(false);
   });
-  test("a workspace that no longer resolves at answer time refuses project", async () => {
+  test("a workspace that no longer resolves at answer time refuses project (its file is gone with it)", async () => {
     const { approval } = await card(read(ws("P1", "S1", "notes", "a.md")));
     rmSync(ws("P1", "S1"), { recursive: true, force: true });
     await expect(rememberAt(approval)).rejects.toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "portableChanged" }) }));
@@ -278,7 +278,7 @@ describe("a remembered ${workspace} deny", () => {
     expect(x).toMatchObject(HARNESS_ASK);
     expect(x.late).toBeUndefined();
   });
-  test.runIf(NOT_WIN)("a workspace whose real path holds a `*` is unmapped: the deny matches nothing there", async () => {
+  test.runIf(NOT_WIN)("a workspace whose real path holds a `*` names nothing; its deny holds the family late (#763 O3)", async () => {
     const d = join(dir, "P*5");
     mkdirSync(join(d, "workspace", "S5", "notes"), { recursive: true });
     writeFileSync(join(d, "workspace", "S5", "notes", "secret.md"), "s");
@@ -287,7 +287,8 @@ describe("a remembered ${workspace} deny", () => {
     trust("P5");
     const S5 = session("S5", "P5");
     const x = await explain(read(join(d, "workspace", "S5", "notes", "secret.md")), S5);
-    expect(x).toMatchObject(HARNESS_ASK);
+    expect(x).toMatchObject({ decision: "deny", reason: "rule", rule: "d1" });
+    expect(x.late).toMatchObject({ what: "ruleFolder", rule: "d1" });
     expect(x.portable).toBeUndefined();
   });
   test("a remember of deny at project writes a ${workspace} deny (no record) that applies in another session", async () => {

@@ -45,8 +45,8 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
 };
 
 /**
- * What a card offers and why (module docs), from its command, never from a stored marker (a card
- * written before this rule is judged the same), in order: a built-in workspace card, `session`
+ * What a card offers and why (module docs), from its command and, for a built-in card, the server's own `subject.portableOnly` marker (#763; a card
+ * written before either is judged the same, a marker-less one by its command alone), in order: a built-in workspace card, `session`
  * (#592); a shell text card (`tool:Bash(…)`, `tool:shell(…)`: its text may hold a host path no
  * rule can see), `session` and `projectLocal` (#672); a host-absolute path card
  * (`host-paths.ts`), or any other `tool:` card whose text holds a host-path token (an MCP
@@ -58,7 +58,8 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
  * with `~`, `'`, a non-ASCII letter, past 200 characters: `portableOnly`); any other card, every
  * scope. **A `${workspace}` name** (#687 P4, #671) comes first: a built-in card relative to the
  * real workspace, or a host-path card, naming a file of the session's own workspace by it offers
- * `session` and `project` (`workspaceCard`), or `project` alone (`portableOnly`); never
+ * `session` and `project` (`workspaceCard`), or `project` alone (`portableOnly`: a host path no
+ * rule can hold, or a built-in card whose subject says `portableOnly`, #763); never
  * `projectLocal`, whose local rules hold only absolute commands. Then (after a workspace card), a
  * command no rule can hold exactly (`exactlyRememberable`: a bare tool name, a `\`, a `*`, a
  * character outside the rule charset, past 200 characters) offers only what `remember` accepts
@@ -69,7 +70,9 @@ export function limitOf(a: { readonly subject: unknown; readonly sessionId?: str
   const command = commandOf(a);
   const portable = command === undefined ? undefined : cardPortable(a.subject, command);
   if (portable !== undefined && portableRootOf(portable) === "workspace" && !SHELL_CARD.test(command!)) {
-    return isWorkspaceCard(a) || exactlyRememberable(command!) ? { scopes: WORKSPACE_SCOPES, reason: "workspaceCard" } : { scopes: PROJECT_ONLY, reason: "portableOnly" };
+    // A built-in card marked `portableOnly` (its decided host path no rule can hold, #763) offers what a CLI card with such a path does.
+    const holdable = (a.subject as { portableOnly?: unknown }).portableOnly !== true && (isWorkspaceCard(a) || exactlyRememberable(command!));
+    return holdable ? { scopes: WORKSPACE_SCOPES, reason: "workspaceCard" } : { scopes: PROJECT_ONLY, reason: "portableOnly" };
   }
   if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
   if (command === undefined) return { scopes: REMEMBER_SCOPES };

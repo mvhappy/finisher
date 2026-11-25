@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import "../src/agent/store.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { encodeRemembered } from "../src/agent/rules-file.ts";
+import { skippedLines } from "../src/agent/console-rules.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer, open } from "./support/agent-server.ts";
@@ -111,5 +112,13 @@ describe("a refused portable entry is said loudly (#751)", () => {
     const added = await run(["agent", "rules", "add", "deny", command, "--project", projectId], person());
     expect(added.exit).toBe(0);
     expect(added.out).toContain(`local  deny ${command}`);
+  });
+
+  test("a refused ${workspace} deny hints each session's own folder, exactly: no `*`, which crosses `/` in a tool rule (#763)", () => {
+    const [line] = skippedLines([{ id: "w", reason: "refusedSegment", effect: "deny", command: "tool:Read(${workspace}/docs/a:b.md)" }]);
+    expect(line).toBe(
+      "skipped in finisher.remembered.json: w (refusedSegment): deny tool:Read(${workspace}/docs/a:b.md) does NOT apply on any server: a path segment holds ':' or is a Windows device name. Remove the line with `finisherd agent rules rm w --project <p>`, then rename the file, or deny its host path in each session's workspace on each server (`finisherd agent rules add deny 'tool:Read(<absolute path to the project>/workspace/<session>/docs/a:b.md)' --project <p>`, once for each session, and again for each session started later).",
+    );
+    expect(line).not.toContain("workspace/*");
   });
 });
