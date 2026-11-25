@@ -146,6 +146,14 @@ impl Session {
         self.0.writable().map_err(|e| throw(&e))
     }
 
+    /// The floor to send as `tx.minSchemaVersion` beside a tx at `schemaVersion` (#720): this
+    /// build's reader floor when the tx is at this build's version and the server is behind it;
+    /// `undefined` otherwise. `commitGuarded` adds it; `sendForm` and `markSent` carry it.
+    #[wasm_bindgen(js_name = sendFloor)]
+    pub fn send_floor(&self, schema_version: u32) -> Option<u32> {
+        self.0.send_floor(schema_version)
+    }
+
     /// Applies a client tx (JSON `{txId, author, branch, schemaVersion, ops}`) speculatively and
     /// queues it; returns `{txId, bindings}` as JSON. A refused one queues nothing.
     pub fn propose(&mut self, tx_json: &str) -> Result<String, JsValue> {
@@ -180,7 +188,8 @@ impl Session {
     }
 
     /// What to send for `tx_id`, as JSON `{tx, generation?, seenGeneration?}` (`tx.commit`'s
-    /// payload fields); frozen once `markSent`.
+    /// payload fields; `tx.minSchemaVersion` to a server behind this build, #720); frozen once
+    /// `markSent`.
     #[wasm_bindgen(js_name = sendForm)]
     pub fn send_form(&self, tx_id: &str) -> Result<String, JsValue> {
         let form = self.0.send_form(tx_id).map_err(|e| throw(&e))?;

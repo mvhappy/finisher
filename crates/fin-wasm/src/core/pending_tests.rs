@@ -78,7 +78,7 @@ fn head_not_applying_in_its_frame_is_taken_out_alone() {
     let (p, rev, a1, _tmp) = project();
     let mut q = Pending::default();
     q.propose(&proposal("p1", &a1, 0), &p, rev, None).unwrap();
-    q.mark_sent("p1", &p, rev, None, None).unwrap();
+    q.mark_sent("p1", &p, rev, None, None, None).unwrap();
     q.propose(&proposal("p2", &a1, 0), &p, rev, None).unwrap();
     q.take_events();
     let gone: Op =
@@ -208,7 +208,7 @@ fn own_record_checked_against_the_exact_prediction() {
     .unwrap();
     q.propose(&tx_json("p1", &[moved]), &s.p, s.rev, None)
         .unwrap();
-    let form = q.mark_sent("p1", &s.p, s.rev, None, None).unwrap();
+    let form = q.mark_sent("p1", &s.p, s.rev, None, None, None).unwrap();
     let c = s.commit("other", "f1", vec![overwrite_trim(&c2, -1)]);
     s.apply(&mut q, &c);
     let a1 = s.a1.clone();

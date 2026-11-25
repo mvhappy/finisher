@@ -31,7 +31,7 @@
 use std::collections::BTreeMap;
 
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
-use fin_core::upgrade::{read_snapshot, upcast_committed};
+use fin_core::upgrade::{floor_for, read_snapshot, upcast_committed};
 use fin_core::{
     Applied, CommittedTx, CoreError, MIN_READER_SCHEMA, Project, Rational, SCHEMA_VERSION,
     TextMeasurer,
@@ -320,8 +320,9 @@ impl Session {
     /// [`Session::writable`]'s first.
     pub fn send_form(&self, tx_id: &str) -> Result<SendForm, CoreError> {
         self.writable()?;
+        let floor = self.send_floor(SCHEMA_VERSION);
         self.pending
-            .send_form(tx_id, self.rev, self.generation.as_ref())
+            .send_form(tx_id, self.rev, self.generation.as_ref(), floor)
     }
 
     /// Freezes the send form of the head of the queue and returns it: the sender sends what this
@@ -331,7 +332,21 @@ impl Session {
         self.writable()?;
         let m = self.measurer.as_deref();
         let g = self.generation.as_ref();
-        self.pending.mark_sent(tx_id, &self.project, self.rev, g, m)
+        let floor = self.send_floor(SCHEMA_VERSION);
+        self.pending
+            .mark_sent(tx_id, &self.project, self.rev, g, floor, m)
+    }
+
+    /// The floor to send beside a tx at `version` (`minSchemaVersion`, #720, owner ruling option
+    /// 1): this build's reader floor ([`floor_for`]) when `version` is this build's and the
+    /// served snapshot says the server is behind it, so the older server judges the edit by its
+    /// strict read; `None` otherwise (a server at this build's version gets the form it always
+    /// got).
+    pub fn send_floor(&self, version: u32) -> Option<u32> {
+        let behind = self.server_schema.is_some_and(|s| s < SCHEMA_VERSION);
+        (behind && version == SCHEMA_VERSION)
+            .then(|| floor_for(SCHEMA_VERSION))
+            .flatten()
     }
 
     /// The server definitively refused the sent tx `tx_id` with `error`: it is dropped with what

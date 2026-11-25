@@ -8,6 +8,7 @@ mod pending_rebase;
 mod pending_refs;
 mod pending_resolve;
 mod pending_seen;
+mod pending_send;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod pending_tests;
 pub mod session;

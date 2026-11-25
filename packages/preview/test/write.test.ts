@@ -1,7 +1,9 @@
 // `commitGuarded` (#317, arch D39, D49): a client's write goes out only when its copy of the
 // branch may write (`Session.writable()`); a partial copy is refused `NEWER_FORMAT
 // {class: "additive"}` by its own core and nothing is sent. A client one model step ahead (#720):
-// the older server's `SCHEMA_VERSION` refusal of its newer stamp is the final `SERVER_TOO_OLD`.
+// the older server's `SCHEMA_VERSION` refusal of its newer stamp is the final `SERVER_TOO_OLD`;
+// a server that meets its floor (sent as `tx.minSchemaVersion`, owner ruling option 1) refuses an
+// edit it cannot read with `EDIT_TOO_NEW`, for that edit only.
 import { describe, expect, it, vi } from "vitest";
 import type { FinErrorLike, TxCommitParams } from "../src/session/rpc.ts";
 import { commitGuarded, type WritableHandle } from "../src/session/write.ts";
@@ -85,5 +87,40 @@ describe("commitGuarded", () => {
     const txCommit = vi.fn(async () => ({}) as never);
     await expect(commitGuarded({ current: () => handle(tooOld) }, { txCommit }, { projectId: "p1", tx: TX })).rejects.toEqual(tooOld);
     expect(txCommit).not.toHaveBeenCalled();
+  });
+
+  it("a_tx_to_a_server_behind_carries_the_handles_floor", async () => {
+    const tx = { ...(TX as object), schemaVersion: 11 } as TxCommitParams["tx"];
+    const txCommit = vi.fn(async (_p: TxCommitParams) => ({ rev: 8 }) as never);
+    const sendFloor = vi.fn((v: number) => (v === 11 ? 10 : undefined));
+    await commitGuarded({ current: () => ({ ...handle(), sendFloor }) }, { txCommit }, { projectId: "p1", tx });
+    expect(sendFloor).toHaveBeenCalledWith(11);
+    expect(txCommit).toHaveBeenCalledExactlyOnceWith({ projectId: "p1", tx: { ...(tx as object), minSchemaVersion: 10 }, generation: GENERATION });
+    // No floor (a server at the client's version, or a build without `sendFloor`): the tx as given.
+    await commitGuarded({ current: () => ({ ...handle(), sendFloor: () => undefined }) }, { txCommit }, { projectId: "p1", tx });
+    await commitGuarded({ current: () => handle() }, { txCommit }, { projectId: "p1", tx });
+    expect(txCommit.mock.calls.slice(1).map(([p]) => p.tx)).toEqual([tx, tx]);
+  });
+
+  it("edit_too_new_is_per_edit_and_the_session_stays_writable", async () => {
+    const tx = { ...(TX as object), schemaVersion: 11 } as TxCommitParams["tx"];
+    const refusal: FinErrorLike = {
+      code: "EDIT_TOO_NEW",
+      message: "the server runs Finisher model 10, which cannot read the op skew.probe of model 11: server update needed for this edit",
+      details: { serverSchema: 10, clientSchema: 11, op: "skew.probe" },
+      fix: "update the server to model schema 11",
+    };
+    let refuse = true;
+    const txCommit = vi.fn(async () => {
+      if (refuse) throw refusal;
+      return { rev: 8 } as never;
+    });
+    const h = { ...handle(), sendFloor: () => 10 };
+    const session = { current: () => h };
+    await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).rejects.toBe(refusal);
+    // Not final: the next edit is sent and committed on the same copy.
+    refuse = false;
+    await expect(commitGuarded(session, { txCommit }, { projectId: "p1", tx })).resolves.toEqual({ rev: 8 });
+    expect(txCommit).toHaveBeenCalledTimes(2);
   });
 });
