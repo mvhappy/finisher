@@ -406,7 +406,7 @@ pub(super) fn picture<'a>(
     // are still pinned and their bytes here (#130 re-review, R3: a font file removed or replaced
     // between jobs or frames is drawn no more). Their bytes are the ones it was drawn with (the
     // same SHA-256), so a conversion now would load the same faces; the font sources give kept
-    // bytes after a stat of their file (`fonts.rs`), so a hit reads and parses no font. A
+    // bytes after a no-follow reopen of their file (`fonts.rs`), so a hit reads and parses no font. A
     // faceless one while one of them is still unpinned or without bytes (#584): a conversion now
     // would load none.
     let pinned = all_pinned(&named, ctx.project);
