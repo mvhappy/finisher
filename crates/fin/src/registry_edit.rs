@@ -9,6 +9,7 @@ use crate::registry_output::output_of;
 
 /// A composable write answering [`WriteOutput`] with `R` its `resolved` part.
 const fn write<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -16,6 +17,7 @@ const fn write<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
     schema: fn() -> serde_json::Value,
 ) -> Command {
     Command {
+        ord,
         name,
         group,
         args,
@@ -32,6 +34,7 @@ const fn write<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
 
 pub const EDIT_COMMANDS: &[Command] = &[
     write::<i::AssetAdd>(
+        390,
         "asset.add",
         "asset",
         "<path> [--matte]",
@@ -39,6 +42,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<asset::AddArgs>("asset.add"),
     ),
     write::<i::ClipInsert>(
+        400,
         "clip.insert",
         "clip",
         "--track <t> --at <time|after:cN|end> --asset <aN> [--in <time>] (--dur <time>|--out <time>) [--mode ripple|overwrite] [--no-audio] [--audio-track <t>]",
@@ -46,6 +50,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || one_of(schema_of::<clip::InsertArgs>("clip.insert"), "dur", "out"),
     ),
     write::<i::ClipTrim>(
+        410,
         "clip.trim",
         "clip",
         "<cN> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
@@ -53,6 +58,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || one_of(schema_of::<clip::TrimArgs>("clip.trim"), "start", "end"),
     ),
     write::<i::ClipDelete>(
+        420,
         "clip.delete",
         "clip",
         "<cN> [--mode ripple|lift]",
@@ -60,6 +66,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<clip::DeleteArgs>("clip.delete"),
     ),
     write::<i::ImageInsert>(
+        430,
         "image.insert",
         "image",
         "--track <t> --at <time|after:i|end> --asset <aN> --dur <time> [--mode overwrite|ripple]",
@@ -67,6 +74,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<media::ImageArgs>("image.insert"),
     ),
     write::<i::GraphicInsert>(
+        440,
         "graphic.insert",
         "graphic",
         "--track <t> --at <time|after:i|end> --template <aN> [--dur <time>] [--slot id=value]... [--mode]",
@@ -74,6 +82,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<media::GraphicArgs>("graphic.insert"),
     ),
     write::<i::ItemInsert>(
+        450,
         "item.insert",
         "item",
         "--track <t> --at <time|after:i|end> --nested <tl> [--source-in <time, frames at the nested rate>] [--dur <time, frames at the track rate>] [--mode]",
@@ -81,6 +90,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::InsertArgs>("item.insert"),
     ),
     write::<i::ItemMove>(
+        460,
         "item.move",
         "item",
         "<i> --to <time|after:i|end> [--track <t>] [--mode ripple|overwrite]",
@@ -88,6 +98,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::MoveArgs>("item.move"),
     ),
     write::<i::ItemSplit>(
+        470,
         "item.split",
         "item",
         "<i> --at <time>",
@@ -95,6 +106,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::SplitArgs>("item.split"),
     ),
     write::<i::ItemDelete>(
+        480,
         "item.delete",
         "item",
         "<i> [--mode ripple|lift]",
@@ -102,6 +114,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::DeleteArgs>("item.delete"),
     ),
     write::<i::ItemTrim>(
+        490,
         "item.trim",
         "item",
         "<i> (--start <±time>|--end <±time>) [--mode ripple|roll|overwrite]",
@@ -109,6 +122,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || one_of(schema_of::<item::TrimArgs>("item.trim"), "start", "end"),
     ),
     write::<i::ItemSlip>(
+        500,
         "item.slip",
         "item",
         "<i> <±time>",
@@ -116,6 +130,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::DeltaArgs>("item.slip"),
     ),
     write::<i::ItemSlide>(
+        510,
         "item.slide",
         "item",
         "<i> <±time>",
@@ -123,6 +138,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::DeltaArgs>("item.slide"),
     ),
     write::<i::ItemLink>(
+        520,
         "item.link",
         "item",
         "<i> <i>...",
@@ -130,6 +146,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::LinkArgs>("item.link"),
     ),
     write::<i::ItemUnlink>(
+        530,
         "item.unlink",
         "item",
         "<i|lkN>",
@@ -137,6 +154,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<item::UnlinkArgs>("item.unlink"),
     ),
     write::<i::TransitionSet>(
+        540,
         "transition.set",
         "transition",
         "--between <a> <b> --dur <time> [--kind dissolve|crossfade] [--curve linear|equalPower] [--no-linked]",
@@ -144,6 +162,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<transition::SetArgs>("transition.set"),
     ),
     write::<i::TransitionRemove>(
+        550,
         "transition.remove",
         "transition",
         "<trN>",
@@ -151,6 +170,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<transition::RemoveArgs>("transition.remove"),
     ),
     write::<i::TrackAdd>(
+        560,
         "track.add",
         "track",
         "--kind video|audio|caption [--index <n>] [--name <s>]",
@@ -158,6 +178,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<track::AddArgs>("track.add"),
     ),
     write::<i::TrackRemove>(
+        570,
         "track.remove",
         "track",
         "<t> [--with-items]",
@@ -165,6 +186,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<track::RemoveArgs>("track.remove"),
     ),
     write::<i::TrackMove>(
+        580,
         "track.move",
         "track",
         "<t> --index <n>",
@@ -172,6 +194,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<track::MoveArgs>("track.move"),
     ),
     write::<i::TrackSet>(
+        590,
         "track.set",
         "track",
         "<t> <name|mute|solo|lock|gain> (<value>|--reset)",
@@ -179,6 +202,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || one_of(schema_of::<track::SetArgs>("track.set"), "value", "reset"),
     ),
     write::<i::TimelineAdd>(
+        600,
         "timeline.add",
         "timeline",
         "--name <s> [--rate <fps>] [--resolution <WxH>]",
@@ -186,6 +210,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<timeline::AddArgs>("timeline.add"),
     ),
     write::<i::TimelineSet>(
+        610,
         "timeline.set",
         "timeline",
         "<tl> <name|resolution|rate> (<value>|--reset)",
@@ -199,6 +224,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         },
     ),
     write::<i::TimelineRemove>(
+        620,
         "timeline.remove",
         "timeline",
         "<tl>",
@@ -206,6 +232,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<timeline::RemoveArgs>("timeline.remove"),
     ),
     write::<i::MarkerAdd>(
+        630,
         "marker.add",
         "marker",
         "--at <time> --label <s> [--dur <time>] [--color <#hex>]",
@@ -213,16 +240,23 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<marker::AddArgs>("marker.add"),
     ),
     write::<i::MarkerSet>(
+        640,
         "marker.set",
         "marker",
         "<mN> <label|color|at|duration> (<value>|--reset)",
         "set a marker field",
         || one_of(schema_of::<track::SetArgs>("marker.set"), "value", "reset"),
     ),
-    write::<i::MarkerRemove>("marker.remove", "marker", "<mN>", "remove a marker", || {
-        schema_of::<marker::RemoveArgs>("marker.remove")
-    }),
+    write::<i::MarkerRemove>(
+        650,
+        "marker.remove",
+        "marker",
+        "<mN>",
+        "remove a marker",
+        || schema_of::<marker::RemoveArgs>("marker.remove"),
+    ),
     write::<i::BinAdd>(
+        660,
         "bin.add",
         "bin",
         "--name <s> [--parent <bN>]",
@@ -230,16 +264,23 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<bin::AddArgs>("bin.add"),
     ),
     write::<i::BinMove>(
+        670,
         "bin.move",
         "bin",
         "<bN> [--parent <bN>]",
         "move a bin (top level without --parent)",
         || schema_of::<bin::MoveArgs>("bin.move"),
     ),
-    write::<i::BinRemove>("bin.remove", "bin", "<bN>", "remove an empty bin", || {
-        schema_of::<bin::RemoveArgs>("bin.remove")
-    }),
+    write::<i::BinRemove>(
+        680,
+        "bin.remove",
+        "bin",
+        "<bN>",
+        "remove an empty bin",
+        || schema_of::<bin::RemoveArgs>("bin.remove"),
+    ),
     write::<i::AssetMove>(
+        690,
         "asset.move",
         "asset",
         "<aN> [--bin <bN>]",
@@ -247,6 +288,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         || schema_of::<asset::MoveArgs>("asset.move"),
     ),
     write::<i::AssetRemove>(
+        700,
         "asset.remove",
         "asset",
         "<aN>",
@@ -258,6 +300,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         composable: false,
         output: output_of::<ReprobeOutput>(),
         ..write::<serde_json::Value>(
+            710,
             "asset.reprobe",
             "asset",
             "<aN> [--deep]",
@@ -273,6 +316,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         composable: false,
         output: output_of::<HashOutput>(),
         ..write::<serde_json::Value>(
+            720,
             "asset.hash",
             "asset",
             "<aN> [--wait]",
@@ -288,6 +332,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         composable: false,
         output: output_of::<RelinkOutput>(),
         ..write::<serde_json::Value>(
+            730,
             "asset.relink",
             "asset",
             "<aN>",

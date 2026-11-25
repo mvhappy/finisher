@@ -7,6 +7,7 @@ use crate::registry_output::{Output, output_of, read_output_of};
 use crate::registry_rpcs::{Row, RpcUse, row, rpc};
 
 const fn read(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -14,6 +15,7 @@ const fn read(
     schema: fn() -> serde_json::Value,
 ) -> Command {
     Command {
+        ord,
         name,
         group,
         args,
@@ -32,6 +34,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<inspect::out::TrackLsOutput>(),
         ..read(
+            1130,
             "track.ls",
             "track",
             "[--offset <n>] [--limit <n>]",
@@ -42,6 +45,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<inspect::out::AssetLsOutput>(),
         ..read(
+            1140,
             "asset.ls",
             "asset",
             "[--bin <bN>] [--offset <n>] [--limit <n>]",
@@ -52,6 +56,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<inspect::out::BinLsOutput>(),
         ..read(
+            1150,
             "bin.ls",
             "bin",
             "[--offset <n>] [--limit <n>]",
@@ -62,6 +67,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<inspect::out::EffectLsOutput>(),
         ..read(
+            1160,
             "effect.ls",
             "effect",
             "[<i>] [--offset <n>] [--limit <n>]",
@@ -72,6 +78,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<log::out::LogOutput>(),
         ..read(
+            1170,
             "log",
             "history",
             "[<txId>] [--before <rev>] [--limit <n>]",

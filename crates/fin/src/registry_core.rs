@@ -9,6 +9,7 @@ use crate::registry_output::{output_of, read_output_of};
 
 pub const CORE_COMMANDS: &[Command] = &[
     Command {
+        ord: 10,
         name: "project.create",
         group: "project",
         args: "<dir> --name <s> [--rate <fps>=30]",
@@ -22,6 +23,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::CreateOutput>(),
     },
     Command {
+        ord: 20,
         name: "project.open",
         group: "project",
         args: "<dir> [--relocate] | --id <projectId>",
@@ -35,6 +37,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::OpenOutput>(),
     },
     Command {
+        ord: 30,
         name: "project.list",
         group: "project",
         args: "",
@@ -48,6 +51,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::ListOutput>(),
     },
     Command {
+        ord: 40,
         name: "project.status",
         group: "project",
         args: "",
@@ -61,6 +65,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::StatusOutput>(),
     },
     Command {
+        ord: 50,
         name: "project.takeover",
         group: "project",
         args: "[--confirm]",
@@ -74,6 +79,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::StatusOutput>(),
     },
     Command {
+        ord: 60,
         name: "project.verify",
         group: "project",
         args: "",
@@ -87,6 +93,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::ReportOutput>(),
     },
     Command {
+        ord: 70,
         name: "project.rebuild",
         group: "project",
         args: "",
@@ -100,6 +107,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::RebuildOutput>(),
     },
     Command {
+        ord: 80,
         name: "project.compact",
         group: "project",
         args: "",
@@ -113,6 +121,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::ReportOutput>(),
     },
     Command {
+        ord: 90,
         name: "project.recover",
         group: "project",
         args: "[--create <group|all>] [--import <dir>] [--dismiss <group>]",
@@ -126,6 +135,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::RecoverOutput>(),
     },
     Command {
+        ord: 100,
         name: "project.acknowledge",
         group: "project",
         args: "(--rewind <n>|--salvage <copy>)",
@@ -145,6 +155,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<project::out::AcknowledgeOutput>(),
     },
     Command {
+        ord: 110,
         name: "status",
         group: "read",
         args: "",
@@ -158,6 +169,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: read_output_of::<view::StatusOutput>(),
     },
     Command {
+        ord: 120,
         name: "look",
         group: "read",
         args: "--at <t>[,<t>…] [--out <dir>] [--size WxH] [--no-wait]",
@@ -171,6 +183,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<look::out::LookOutput>(),
     },
     Command {
+        ord: 130,
         name: "listen",
         group: "read",
         args: "[--from <t>] [--to <t>] [--json] [--no-wait]",
@@ -184,6 +197,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<look::out::ListenOutput>(),
     },
     Command {
+        ord: 140,
         name: "render",
         group: "read",
         args: "[--template <name>] [--from <t>] [--to <t>] [--out <file>] [--overwrite] [--qa] [--check] [--json] [--no-wait] | --list-templates",
@@ -197,6 +211,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<look::out::RenderOutput>(),
     },
     Command {
+        ord: 150,
         name: "view",
         group: "read",
         args: "[--track <t>] [--range <a..b>] [--budget <tokens> | --full] [--offset <n>] [--detail]",
@@ -210,6 +225,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: read_output_of::<look::out::ViewOutput>(),
     },
     Command {
+        ord: 160,
         name: "branch.new",
         group: "branch",
         args: "<name> [--from <b>[@<seq|checkpoint>]]",
@@ -223,6 +239,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<branch::out::BranchNewOutput>(),
     },
     Command {
+        ord: 170,
         name: "branch.ls",
         group: "branch",
         args: "[--all]",
@@ -236,6 +253,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<branch::out::BranchLsOutput>(),
     },
     Command {
+        ord: 180,
         name: "branch.rename",
         group: "branch",
         args: "<old> <new>",
@@ -249,6 +267,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::RecordOutput>(),
     },
     Command {
+        ord: 190,
         name: "branch.archive",
         group: "branch",
         args: "<b> [--restore [--as <new>]]",
@@ -262,6 +281,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::RecordOutput>(),
     },
     Command {
+        ord: 200,
         name: "branch.default",
         group: "branch",
         args: "[<b>|--clear]",
@@ -275,6 +295,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<branch::out::BranchDefaultOutput>(),
     },
     Command {
+        ord: 210,
         name: "checkpoint",
         group: "history",
         args: "<name>",
@@ -288,6 +309,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::RecordOutput>(),
     },
     Command {
+        ord: 220,
         name: "undo",
         group: "history",
         args: "[--to <checkpoint>]",
@@ -301,6 +323,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::UndoOutput>(),
     },
     Command {
+        ord: 230,
         name: "redo",
         group: "history",
         args: "",
@@ -314,6 +337,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::RedoOutput>(),
     },
     Command {
+        ord: 240,
         name: "merge",
         group: "history",
         args: "<branch> [--into <b>] [--skip-conflicting] [--include <txId>…] [--up-to <seq>] [--conflicts-from <n>]",
@@ -327,6 +351,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::MergeOutput>(),
     },
     Command {
+        ord: 250,
         name: "cherry-pick",
         group: "history",
         args: "<txId> [--into <b>]",
@@ -340,6 +365,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::CherryPickOutput>(),
     },
     Command {
+        ord: 260,
         name: "drop",
         group: "history",
         args: "<txId>… --from <b> [--into <b>] [--undo]",
@@ -353,6 +379,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::DropOutput>(),
     },
     Command {
+        ord: 270,
         name: "review.request",
         group: "review",
         args: "[--branch <b>] [--into <b>] --title <t> [--summary <s>]",
@@ -366,6 +393,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::RequestOutput>(),
     },
     Command {
+        ord: 280,
         name: "review.ls",
         group: "review",
         args: "[--state <s>] [--kind <k>]",
@@ -379,6 +407,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::LsOutput>(),
     },
     Command {
+        ord: 290,
         name: "review.show",
         group: "review",
         args: "<id>",
@@ -392,6 +421,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::ViewOutput>(),
     },
     Command {
+        ord: 300,
         name: "review.refresh",
         group: "review",
         args: "<id>",
@@ -405,6 +435,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::ViewOutput>(),
     },
     Command {
+        ord: 310,
         name: "review.comment",
         group: "review",
         args: "<id> <text> [--tx <txId>] [--at <t>]",
@@ -418,6 +449,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::CommentOutput>(),
     },
     Command {
+        ord: 320,
         name: "review.decide",
         group: "review",
         args: "<id> (--accept <txId>,… | --reject <txId>,… | --pending <txId>,…) [--reason <r>] [--request-changes] [--expect <json>]",
@@ -431,6 +463,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::ViewOutput>(),
     },
     Command {
+        ord: 330,
         name: "review.merge",
         group: "review",
         args: "<id> [--accept-pending] [--expect <json>] [--idem-key <k>]",
@@ -444,6 +477,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::MergeOutput>(),
     },
     Command {
+        ord: 340,
         name: "review.close",
         group: "review",
         args: "<id> --rejected|--dismissed",
@@ -457,6 +491,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<review::out::CloseOutput>(),
     },
     Command {
+        ord: 350,
         name: "revert",
         group: "history",
         args: "<mergeId>",
@@ -470,6 +505,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<log::out::RevertOutput>(),
     },
     Command {
+        ord: 360,
         name: "try",
         group: "try",
         args: "[name]",
@@ -483,6 +519,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<branch::out::BranchNewOutput>(),
     },
     Command {
+        ord: 370,
         name: "try.keep",
         group: "try",
         args: "",
@@ -496,6 +533,7 @@ pub const CORE_COMMANDS: &[Command] = &[
         output: output_of::<branch::out::TryKeepOutput>(),
     },
     Command {
+        ord: 380,
         name: "try.drop",
         group: "try",
         args: "",

@@ -13,6 +13,7 @@ use crate::registry_output::output_of;
 pub const AGENT7G_COMMANDS: &[Command] = &[
     // Task 4: a declarative edit list, planned like a batch, committed as one tx.
     Command {
+        ord: 1580,
         name: "apply",
         group: "batch",
         args: "<spec.json>|-",
@@ -27,6 +28,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
     },
     // Task 10: a project write a batch or apply line may hold (Decision 11, OD3).
     Command {
+        ord: 1590,
         name: "asset.update",
         group: "asset",
         args: "<aN> <path>",
@@ -44,6 +46,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
     // Task 11: the workspace's files (a read), and its gc (changes no project: not keyed, but
     // its own dry run lists what it would delete).
     Command {
+        ord: 1600,
         name: "workspace.ls",
         group: "workspace",
         args: "[--session <id>|--all] [--registered|--unregistered]",
@@ -57,6 +60,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         output: output_of::<workspace::out::LsOutput>(),
     },
     Command {
+        ord: 1610,
         name: "workspace.gc",
         group: "workspace",
         args: "[--session <id>] [--older <n>d|h|m] [--list <hash>]",
@@ -71,6 +75,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
     },
     // Task 6: reads of the server's `agent.context` view.
     Command {
+        ord: 1620,
         name: "context",
         group: "session",
         args: "",
@@ -84,6 +89,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         output: output_of::<context::ContextOutput>(),
     },
     Command {
+        ord: 1630,
         name: "budget",
         group: "session",
         args: "",
@@ -98,6 +104,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
     },
     // Task 7: a note changes the session's own record, no project write: not keyed, no dry run.
     Command {
+        ord: 1640,
         name: "note",
         group: "session",
         args: "<text>|-",
@@ -112,6 +119,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
     },
     // Task 8: a read of the server's bundled topics (`agent.guide`).
     Command {
+        ord: 1650,
         name: "guide",
         group: "agent",
         args: "[<topic>]",

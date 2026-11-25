@@ -10,6 +10,7 @@ use crate::registry::{Command, one_of, schema_of};
 use crate::registry_output::{Output, lines_of, output_of, read_output_of, read_output_with_rev};
 
 const fn cmd(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -18,6 +19,7 @@ const fn cmd(
     schema: fn() -> serde_json::Value,
 ) -> Command {
     Command {
+        ord,
         name,
         group,
         args,
@@ -34,6 +36,7 @@ const fn cmd(
 
 /// A composable write answering [`WriteOutput`] with `R` its `resolved` part.
 const fn edit<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -42,12 +45,13 @@ const fn edit<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
 ) -> Command {
     Command {
         output: output_of::<WriteOutput<R>>(),
-        ..cmd(name, group, args, summary, true, schema)
+        ..cmd(ord, name, group, args, summary, true, schema)
     }
 }
 
 /// A command that is no project write but changes something (`mutates`, D4).
 const fn act(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -56,12 +60,13 @@ const fn act(
 ) -> Command {
     Command {
         mutates: true,
-        ..cmd(name, group, args, summary, false, schema)
+        ..cmd(ord, name, group, args, summary, false, schema)
     }
 }
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     edit::<s::ParamSet>(
+        740,
         "param.set",
         "param",
         "<i> <path> (<value>|--reset)",
@@ -69,6 +74,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || one_of(schema_of::<track::SetArgs>("param.set"), "value", "reset"),
     ),
     edit::<s::KeyframeSet>(
+        750,
         "keyframe.set",
         "keyframe",
         "<i> <path> (--at <time> | --key <kfN> [--at <time>]) <value> [--interp hold|linear|ease|easeIn|easeOut|easeInOut|bezier:x1,y1,x2,y2]",
@@ -76,6 +82,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<keyframe::SetArgs>("keyframe.set"),
     ),
     edit::<s::KeyframeRemove>(
+        760,
         "keyframe.remove",
         "keyframe",
         "<i> <path> (--at <time> | --key <kfN>)",
@@ -83,6 +90,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<keyframe::RemoveArgs>("keyframe.remove"),
     ),
     edit::<s::EffectAdd>(
+        770,
         "effect.add",
         "effect",
         "<i> <colorAdjust|lut|blur|eq|compressor|gate|deEsser> [--index <n>] [--set p=v]...",
@@ -90,6 +98,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<effect::AddArgs>("effect.add"),
     ),
     edit::<s::EffectRemove>(
+        780,
         "effect.remove",
         "effect",
         "<i> <fxN>",
@@ -97,6 +106,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<effect::RemoveArgs>("effect.remove"),
     ),
     edit::<s::EffectMove>(
+        790,
         "effect.move",
         "effect",
         "<i> <fxN> --index <n>",
@@ -104,6 +114,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<effect::MoveArgs>("effect.move"),
     ),
     edit::<s::MaskSet>(
+        800,
         "mask.set",
         "mask",
         "<i> --matte <aN> [--feather <px>] [--choke <px>] [--invert]",
@@ -111,6 +122,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<mask::SetArgs>("mask.set"),
     ),
     edit::<s::MaskRemove>(
+        810,
         "mask.remove",
         "mask",
         "<i>",
@@ -118,6 +130,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<mask::RemoveArgs>("mask.remove"),
     ),
     edit::<s::CaptionImport>(
+        820,
         "caption.import",
         "caption",
         "--track <t> (--words <file.json>|--srt <file>) --style <s> [--at <time>]",
@@ -131,6 +144,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         },
     ),
     edit::<s::CaptionSetText>(
+        830,
         "caption.set-text",
         "caption",
         "<capN> <text>",
@@ -138,6 +152,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<caption::SetTextArgs>("caption.set-text"),
     ),
     edit::<s::CaptionSplit>(
+        840,
         "caption.split",
         "caption",
         "<capN> --word <n>",
@@ -145,6 +160,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<caption::SplitArgs>("caption.split"),
     ),
     edit::<s::CaptionMerge>(
+        850,
         "caption.merge",
         "caption",
         "<capN> <capN>",
@@ -152,6 +168,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<caption::MergeArgs>("caption.merge"),
     ),
     edit::<s::CaptionStyle>(
+        860,
         "caption.style",
         "caption",
         "<capN> <style> [--set p=v]... [--clear]",
@@ -159,6 +176,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<caption::StyleArgs>("caption.style"),
     ),
     edit::<s::StyleAdd>(
+        870,
         "style.add",
         "style",
         "--name <s> [--from <preset:x|stN|@pub/pack:name>] [--set p=v]...",
@@ -166,6 +184,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<style::AddArgs>("style.add"),
     ),
     edit::<s::StyleSet>(
+        880,
         "style.set",
         "style",
         "<stN> <path> (<value>|--reset)",
@@ -173,6 +192,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || one_of(schema_of::<track::SetArgs>("style.set"), "value", "reset"),
     ),
     edit::<s::StyleRemove>(
+        890,
         "style.remove",
         "style",
         "<stN>",
@@ -182,6 +202,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<s::StyleLsOutput>(),
         ..cmd(
+            900,
             "style.ls",
             "style",
             "",
@@ -193,6 +214,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: read_output_with_rev::<eval::out::EvalFrameOutput>(),
         ..cmd(
+            910,
             "eval.frame",
             "eval",
             "--at <time>",
@@ -204,6 +226,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: read_output_with_rev::<eval::out::EvalAudioOutput>(),
         ..cmd(
+            920,
             "eval.audio",
             "eval",
             "--range <a..b>",
@@ -215,6 +238,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::CapsOutput>(),
         ..cmd(
+            930,
             "media.caps",
             "media",
             "",
@@ -226,6 +250,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<cache::out::CacheStatusOutput>(),
         ..cmd(
+            940,
             "cache.status",
             "cache",
             "",
@@ -237,6 +262,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<cache::out::CacheGcOutput>(),
         ..act(
+            950,
             "cache.gc",
             "cache",
             "[--to <GiB>]",
@@ -247,6 +273,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::ProbeOutput>(),
         ..cmd(
+            960,
             "media.probe",
             "media",
             "<asset>",
@@ -258,6 +285,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::ProxyOutput>(),
         ..cmd(
+            970,
             "media.proxy",
             "media",
             "<asset> [--tier 540|1080] [--codec h264|av1] [--no-wait]",
@@ -269,6 +297,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::StatusOutput>(),
         ..cmd(
+            980,
             "media.status",
             "media",
             "<asset>",
@@ -280,6 +309,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::ThumbsOutput>(),
         ..cmd(
+            990,
             "media.thumbs",
             "media",
             "<asset> --at <t>[,<t>…] [--max-side <px>] | --strip [--tile-height <px>] [--no-wait]",
@@ -291,6 +321,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::PcmOutput>(),
         ..cmd(
+            1000,
             "media.pcm",
             "media",
             "<asset> [--recipe pcm48|pcm16m] [--no-wait]",
@@ -302,6 +333,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<crate::commands::media_caps::out::WaveOutput>(),
         ..cmd(
+            1010,
             "media.wave",
             "media",
             "<asset> [--no-wait]",
@@ -313,6 +345,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<fonts::out::FontsLsOutput>(),
         ..cmd(
+            1020,
             "fonts.ls",
             "fonts",
             "[--catalog|--cached|--pinned] [--detail]",
@@ -324,6 +357,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<fonts::out::FontsFetchOutput>(),
         ..act(
+            1030,
             "fonts.fetch",
             "fonts",
             "<key|entry|sha256> | --pinned",
@@ -334,6 +368,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<fonts::out::FontsStatusOutput>(),
         ..cmd(
+            1040,
             "fonts.status",
             "fonts",
             "",
@@ -343,6 +378,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         )
     },
     edit::<fonts::out::FontsPin>(
+        1050,
         "fonts.pin",
         "fonts",
         "<family> [--weight <n>] [--italic] [--asset <aN>] [--fallback <n>]",
@@ -350,6 +386,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<fonts::PinArgs>("fonts.pin"),
     ),
     edit::<fonts::out::FontsRepin>(
+        1060,
         "fonts.repin",
         "fonts",
         "<key> [--catalog-version <v>]",
@@ -357,6 +394,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         || schema_of::<fonts::RepinArgs>("fonts.repin"),
     ),
     edit::<fonts::out::FontsUnpin>(
+        1070,
         "fonts.unpin",
         "fonts",
         "<key>",
@@ -366,6 +404,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<diagnostics::out::DiagnosticsShowOutput>(),
         ..cmd(
+            1080,
             "diagnostics.show",
             "diagnostics",
             "",
@@ -377,6 +416,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: lines_of::<diagnostics::out::ExportLine>(),
         ..cmd(
+            1090,
             "diagnostics.export",
             "diagnostics",
             "[--since <date>] [--project <id>] [--kind <k>]... [--limit <n>] [--as-upload diagnostics|training]",
@@ -388,6 +428,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<diagnostics::out::DiagnosticsPurgeOutput>(),
         ..act(
+            1100,
             "diagnostics.purge",
             "diagnostics",
             "(--all|--project <id>|--before <date>)",
@@ -398,6 +439,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<diagnostics::out::DiagnosticsProjectOutput>(),
         ..act(
+            1110,
             "diagnostics.project",
             "diagnostics",
             "never|default [--project <dir|id>]",
@@ -408,6 +450,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<diagnostics::out::ConsentState>(),
         ..act(
+            1120,
             "diagnostics.consent",
             "diagnostics",
             "<diagnostics|training> <on|off|unset> (training: off|unset only)",

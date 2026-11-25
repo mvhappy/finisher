@@ -8,6 +8,10 @@ use crate::registry_output::{Output, output_of};
 
 #[derive(Clone, Copy)]
 pub struct Command {
+    /// The row's place in registry order (arch D54 Task 6, #230): [`commands`] lists rows by
+    /// `(ord, name)`, never by where they are declared. Assigned once from the order of
+    /// 2026-11-25 in steps of 10; a new command picks a free `ord` between its neighbours.
+    pub ord: u32,
     /// Dotted name, e.g. "clip.insert" (also the `batch` cmd and op-style name).
     pub name: &'static str,
     pub group: &'static str,
@@ -105,6 +109,7 @@ pub(crate) fn batch_line() -> Value {
 
 pub const COMMANDS: &[Command] = &[
     Command {
+        ord: 1660,
         name: "batch",
         group: "batch",
         args: "< JSONL {\"cmd\":\"clip.insert\",\"args\":{...}}",
@@ -118,6 +123,7 @@ pub const COMMANDS: &[Command] = &[
         output: output_of::<crate::commands::edit::out::BatchOutput>(),
     },
     Command {
+        ord: 1670,
         name: "help",
         group: "meta",
         args: "<group>",
@@ -131,6 +137,7 @@ pub const COMMANDS: &[Command] = &[
         output: output_of::<crate::commands::schema::out::HelpOutput>(),
     },
     Command {
+        ord: 1680,
         name: "whoami",
         group: "meta",
         args: "",
@@ -144,6 +151,7 @@ pub const COMMANDS: &[Command] = &[
         output: output_of::<crate::commands::schema::out::WhoamiOutput>(),
     },
     Command {
+        ord: 1690,
         name: "schema",
         group: "meta",
         args: "<cmd>",
@@ -157,6 +165,7 @@ pub const COMMANDS: &[Command] = &[
         output: Output::Dynamic,
     },
     Command {
+        ord: 1700,
         name: "schema.param",
         group: "meta",
         args: "[--scope <item|effect|track|timeline|marker|style|kind>] [--path <prefix>]",
@@ -171,11 +180,22 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-/// Every command: the 4B ones, then the 4C edits and settings, the 8A plugin and registry
-/// commands, the 5C-2 job commands, the 5D library commands, the 7B approval commands, the 7G ones, then
-/// `batch`, `help` and `schema`.
+/// Every command in registry order: by `(ord, name)`, wherever a row is declared (arch D54
+/// Task 6, #230). The order is observable: the server names the first matching command in it,
+/// and the map and `fin help` print in it.
 pub fn commands() -> impl Iterator<Item = &'static Command> {
-    rows().map(crate::registry_alias::fixture::with_aliases)
+    static ORDERED: std::sync::OnceLock<Vec<&'static Command>> = std::sync::OnceLock::new();
+    ORDERED
+        .get_or_init(|| in_order(rows()))
+        .iter()
+        .map(|c| crate::registry_alias::fixture::with_aliases(c))
+}
+
+/// `rows` in registry order.
+fn in_order(rows: impl Iterator<Item = &'static Command>) -> Vec<&'static Command> {
+    let mut list: Vec<&'static Command> = rows.collect();
+    list.sort_by_key(|c| (c.ord, c.name));
+    list
 }
 
 fn rows() -> impl Iterator<Item = &'static Command> {
@@ -216,3 +236,7 @@ pub fn names() -> Vec<&'static str> {
 #[cfg(test)]
 #[path = "registry_names_tests.rs"]
 mod names_tests;
+
+#[cfg(test)]
+#[path = "registry_order_tests.rs"]
+mod order_tests;

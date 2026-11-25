@@ -8,6 +8,7 @@ use crate::registry::{Command, schema_of};
 use crate::registry_output::{Output, output_of};
 
 const fn cmd(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -15,6 +16,7 @@ const fn cmd(
     schema: fn() -> serde_json::Value,
 ) -> Command {
     Command {
+        ord,
         name,
         group,
         args,
@@ -31,6 +33,7 @@ const fn cmd(
 
 /// A command that is no project write but changes something (`mutates`, D4).
 const fn act(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -39,7 +42,7 @@ const fn act(
 ) -> Command {
     Command {
         mutates: true,
-        ..cmd(name, group, args, summary, schema)
+        ..cmd(ord, name, group, args, summary, schema)
     }
 }
 
@@ -47,6 +50,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::SearchOutput>(),
         ..cmd(
+            1180,
             "plugin.search",
             "plugin",
             "[<text>] [--kind content|code] [--registry <r>]",
@@ -57,6 +61,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::InfoOutput>(),
         ..cmd(
+            1190,
             "plugin.info",
             "plugin",
             "<id>",
@@ -67,6 +72,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::LsOutput>(),
         ..cmd(
+            1200,
             "plugin.ls",
             "plugin",
             "",
@@ -77,6 +83,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::SuggestOutput>(),
         ..act(
+            1210,
             "plugin.suggest",
             "plugin",
             "<id> --reason <text>",
@@ -87,6 +94,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::InstallOutput>(),
         ..act(
+            1220,
             "plugin.install",
             "plugin",
             "<id>[@<v>] [--registry <r>]",
@@ -97,6 +105,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::InstallOutput>(),
         ..act(
+            1230,
             "plugin.update",
             "plugin",
             "<id>[@<v>] [--registry <r>]",
@@ -107,6 +116,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RemoveOutput>(),
         ..act(
+            1240,
             "plugin.rm",
             "plugin",
             "<id> [--purge-data]",
@@ -117,6 +127,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::StateOutput>(),
         ..act(
+            1250,
             "plugin.enable",
             "plugin",
             "<id>",
@@ -127,6 +138,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::StateOutput>(),
         ..act(
+            1260,
             "plugin.disable",
             "plugin",
             "<id>",
@@ -137,6 +149,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::CommandsOutput>(),
         ..cmd(
+            1270,
             "plugin.commands",
             "plugin",
             "[<id>]",
@@ -147,6 +160,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RegistryLsOutput>(),
         ..cmd(
+            1280,
             "registry.ls",
             "registry",
             "",
@@ -157,6 +171,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RegistryEntry>(),
         ..cmd(
+            1290,
             "registry.status",
             "registry",
             "<id>",
@@ -167,6 +182,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RefreshOutput>(),
         ..act(
+            1300,
             "registry.refresh",
             "registry",
             "[<id>]",
@@ -177,6 +193,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RegistryEntry>(),
         ..act(
+            1310,
             "registry.add",
             "registry",
             "<id> --dir <path> (--root <file>|--root-sha256 <hex>)",
@@ -187,6 +204,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::RemoveOutput>(),
         ..act(
+            1320,
             "registry.rm",
             "registry",
             "<id>",
@@ -197,6 +215,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::ForgetOutput>(),
         ..act(
+            1330,
             "registry.forget",
             "registry",
             "--root <sha256>",
@@ -210,6 +229,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::LsOutput>(),
         ..cmd(
+            1340,
             "job.ls",
             "job",
             "[--state <s>]… [--kind <k>] [--mine] [--limit <n>] [--cursor <c>]",
@@ -220,6 +240,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::JobView>(),
         ..cmd(
+            1350,
             "job.show",
             "job",
             "<id>",
@@ -230,6 +251,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::JobView>(),
         ..act(
+            1360,
             "job.cancel",
             "job",
             "<id>",
@@ -240,6 +262,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::TargetOutput>(),
         ..act(
+            1370,
             "job.pause",
             "job",
             "(<id>|--all)",
@@ -250,6 +273,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::TargetOutput>(),
         ..act(
+            1380,
             "job.resume",
             "job",
             "(<id>|--all)",
@@ -260,6 +284,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::WaitOutput>(),
         ..cmd(
+            1390,
             "wait",
             "job",
             "<id>… [--any] [--timeout <s>]",
@@ -273,6 +298,7 @@ pub const APPROVAL_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::ApprovalWaitOutput>(),
         ..cmd(
+            1480,
             "approval.wait",
             "approval",
             "<id> [--timeout <s>]",
@@ -283,6 +309,7 @@ pub const APPROVAL_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::ApprovalLsOutput>(),
         ..cmd(
+            1490,
             "approval.ls",
             "approval",
             "[--status open|answered|expired] [--session <id>]",
@@ -296,6 +323,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::SpawnOutput>(),
         ..act(
+            1500,
             "agent.spawn",
             "agent",
             "--role <r> --brief <text|@file> [--mode <m>] [--budget <tokens|usd>] [--model <m>] [--co-writer]",
@@ -306,6 +334,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::WaitOutput>(),
         ..cmd(
+            1510,
             "agent.wait",
             "agent",
             "<id>... [--any] [--timeout <s>]",
@@ -315,13 +344,14 @@ pub const AGENT_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::LsOutput>(),
-        ..cmd("agent.ls", "agent", "", "your children", || {
+        ..cmd(1520, "agent.ls", "agent", "", "your children", || {
             schema_of::<agent::LsArgs>("agent.ls")
         })
     },
     Command {
         output: output_of::<agent::out::SendOutput>(),
         ..act(
+            1530,
             "agent.send",
             "agent",
             "<id> <text>",
@@ -332,6 +362,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::SessionBrief>(),
         ..act(
+            1540,
             "agent.stop",
             "agent",
             "<id>",
@@ -342,6 +373,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::RollbackOutput>(),
         ..act(
+            1550,
             "agent.rollback",
             "agent",
             "<id> --to-run <seq>",
@@ -352,6 +384,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::ResumeOutput>(),
         ..act(
+            1560,
             "agent.resume",
             "agent",
             "<id> [text...] [--resend-returned]",
@@ -362,6 +395,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::SessionBrief>(),
         ..act(
+            1570,
             "agent.interrupt",
             "agent",
             "<id>",

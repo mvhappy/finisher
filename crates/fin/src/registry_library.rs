@@ -9,6 +9,7 @@ use crate::registry::{Command, schema_of};
 use crate::registry_output::{Output, output_of};
 
 const fn cmd(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -16,6 +17,7 @@ const fn cmd(
     schema: fn() -> serde_json::Value,
 ) -> Command {
     Command {
+        ord,
         name,
         group,
         args,
@@ -32,6 +34,7 @@ const fn cmd(
 
 /// A command that is no project write but changes something (`mutates`, D4).
 const fn act(
+    ord: u32,
     name: &'static str,
     group: &'static str,
     args: &'static str,
@@ -40,7 +43,7 @@ const fn act(
 ) -> Command {
     Command {
         mutates: true,
-        ..cmd(name, group, args, summary, schema)
+        ..cmd(ord, name, group, args, summary, schema)
     }
 }
 
@@ -48,6 +51,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::LsOutput>(),
         ..cmd(
+            1400,
             "library.ls",
             "library",
             "",
@@ -58,6 +62,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::StatusOutput>(),
         ..cmd(
+            1410,
             "library.status",
             "library",
             "<lib>",
@@ -68,6 +73,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::ScanOutput>(),
         ..act(
+            1420,
             "library.scan",
             "library",
             "<lib> [--full] [--dir <path>]…",
@@ -78,6 +84,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::FilesOutput>(),
         ..cmd(
+            1430,
             "library.files",
             "library",
             "<lib> [<dir>] [--state <s>] [--kind <k>] [--limit <n>] [--cursor <c>]",
@@ -88,6 +95,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::ShowOutput>(),
         ..cmd(
+            1440,
             "library.show",
             "library",
             "<lib> (<path> | --id <fileId>)",
@@ -98,6 +106,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::SearchOutput>(),
         ..cmd(
+            1450,
             "library.search",
             "library",
             "[<query>] [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--max-duration <t>] [--min-width <px>] [--min-height <px>] [--since <date>] [--state <s>] [--limit <n>] [--cursor <c>]",
@@ -108,6 +117,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::SetOutput>(),
         ..act(
+            1460,
             "library.set",
             "library",
             "<lib> [--name <n>] [--include <g>]… [--exclude <g>]… [--kinds all|<k>,…] [--poll demand|<s>] [--full daily|weekly|manual] [--pause|--resume]",
@@ -118,6 +128,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::SearchOutput>(),
         ..cmd(
+            1470,
             "search",
             "library",
             "<query> [--lib <lib>]… [--kind <k>] [--min-duration <t>] [--since <date>] [--limit <n>] [--cursor <c>]",
