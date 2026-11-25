@@ -1,7 +1,7 @@
 //! [`Store::seen_summary`] (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 4): what other
 //! authors committed on a branch's lineage in a window `(from, upTo]`, for `branch.seen`. An
-//! agent's read cursor moves only through a window whose every record of another author was
-//! delivered, so the answer lists them oldest first, at most [`SEEN_NOTICES_MAX`], and says how
+//! agent's read cursor moves only through a window whose every record of another author (and
+//! every merge or cherry-pick copy of the reader's own, #746) was delivered, so the answer lists them oldest first, at most [`SEEN_NOTICES_MAX`], and says how
 //! many more there are.
 //!
 //! The query is bounded whatever the window's size: at most [`SEEN_SCAN_MAX`] revs past `from`
@@ -11,6 +11,7 @@
 //! full (with their diff, a pending one filled first).
 
 use fin_core::CommittedTx;
+use fin_core::record::RecordKind;
 use serde::{Deserialize, Serialize};
 
 use crate::{Generation, Store, StoreError, branch, branch_not_found, db, history};
@@ -57,6 +58,8 @@ pub struct SeenSummary {
 #[derive(Deserialize)]
 struct AuthorOnly {
     intent: IntentAuthor,
+    #[serde(default)]
+    kind: Option<RecordKind>,
 }
 
 #[derive(Deserialize)]
@@ -90,14 +93,21 @@ fn scanned(n: usize) {
     let _ = n;
 }
 
-/// `intent.author` of the row's record; a record whose bytes do not hold one there is decoded
-/// in full (and upcast), so an older shape is read as the store reads it.
-fn author_of(seq: u64, bytes: &[u8]) -> Result<String, StoreError> {
-    if let Ok(a) = serde_json::from_slice::<AuthorOnly>(bytes) {
-        return Ok(a.intent.author);
-    }
-    decoded(1);
-    Ok(db::parse_record(Some(seq), bytes)?.intent.author)
+/// Whether a reader's summary lists a stored record: another author's, or a merge or
+/// cherry-pick copy of the reader's own, whose content another author wrote and which the judge
+/// compares like theirs (#746). `intent.author` and `kind` are read from the bytes alone; a
+/// record whose bytes do not hold them there is decoded in full (and upcast), so an older shape
+/// is read as the store reads it.
+fn listed_for(seq: u64, bytes: &[u8], reader: &str) -> Result<bool, StoreError> {
+    let (author, kind) = match serde_json::from_slice::<AuthorOnly>(bytes) {
+        Ok(a) => (a.intent.author, a.kind),
+        Err(_) => {
+            decoded(1);
+            let r = db::parse_record(Some(seq), bytes)?;
+            (r.intent.author, Some(r.kind))
+        }
+    };
+    Ok(author != reader || matches!(kind, Some(RecordKind::Merge | RecordKind::CherryPick)))
 }
 
 fn notice(c: CommittedTx) -> SeenNotice {
@@ -119,7 +129,8 @@ fn notice(c: CommittedTx) -> SeenNotice {
 }
 
 impl Store {
-    /// The records of authors other than `reader` on `branch` (a reference) with
+    /// The records of authors other than `reader`, and `reader`'s merge and cherry-pick copies,
+    /// on `branch` (a reference) with
     /// `from < rev <= min(up_to, head, from + SEEN_SCAN_MAX)`, oldest first, at most
     /// [`SEEN_NOTICES_MAX`] (module docs), with the head and the generation read together.
     /// `through` below `min(up_to, head)` means the rest is for the next read. The caller
@@ -145,7 +156,7 @@ impl Store {
             let rows = branch::lineage::rows_between(&self.conn, &id, at, hi)?;
             scanned(rows.len());
             for (_, (seq, _, bytes)) in rows {
-                if author_of(seq, &bytes)? == reader {
+                if !listed_for(seq, &bytes, reader)? {
                     continue;
                 }
                 if listed.len() < SEEN_NOTICES_MAX {

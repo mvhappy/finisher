@@ -954,5 +954,17 @@ fn the_cursor_does_not_advance_past_a_copy() {
             .unwrap_err();
         assert_eq!(first(&e).0, "SAME_PARAM", "pick {pick}: {e:?}");
         assert_eq!(since(&e)["author"], "ann", "pick {pick}");
+        assert!(
+            format!("{e:?}").contains("your own undo, redo or copy"),
+            "pick {pick}: {e:?}"
+        );
+        // Her re-read lists the copy, so an agent's ack past it delivers what it copied.
+        let sum = p.s.seen_summary(MAIN, 3, 4, "ann").unwrap();
+        assert_eq!(sum.through, 4, "pick {pick}");
+        assert_eq!(
+            sum.others.iter().map(|n| n.rev).collect::<Vec<_>>(),
+            [4],
+            "pick {pick}"
+        );
     }
 }
