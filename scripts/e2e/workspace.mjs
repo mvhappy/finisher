@@ -202,7 +202,7 @@ export async function run() {
       const shot = ok(look, "fin look");
       need(JSON.stringify(shot).includes("workspace/shared/look"), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
       ok(short, "the 2-minute render");
-      need(readdirSync(join(project, "workspace", "shared", "exports")).some((f) => f.endsWith(".mp4")), "the 2-minute render's file is in shared/exports");
+      need(readdirSync(join(project, "workspace", "shared", "exports")).some((f) => f.endsWith(".mp4") && f !== "long.mp4"), "the 2-minute render's file is in shared/exports");
     } else {
       need(process.env.FIN_REQUIRE_GPU !== "1", "FIN_REQUIRE_GPU=1 but the media worker opened no GPU adapter");
       log("SKIP step 8's drawing: no GPU adapter (set FIN_GPU, or FIN_REQUIRE_GPU=1 to fail); the admission and the card are asserted");
