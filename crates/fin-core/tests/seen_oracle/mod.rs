@@ -39,9 +39,11 @@ pub enum Case {
     /// Passed; the two sides differ only on bob's own new entities, copies of what ours
     /// changes.
     Copied,
-    /// Passed; ours ripples where bob's records cannot be carried through its ripples (a
-    /// linked move a shift of his meets, a place of his inside a range ours removed;
-    /// `ripple::carried`), and the sides differ.
+    /// Passed; ours ripples where bob's records cannot be carried through its ripples, and the
+    /// sides differ: a linked move of ours a shift of his meets, a linked move of his whose
+    /// members ours' ripples move unequally, a place of his strictly inside a range ours
+    /// removed (`ripple::carried`), or ours not applying below his record, or his not
+    /// re-applying after it.
     Rippled,
     /// Passed; a record of bob's, replayed after ours, moved an edge of an entity ours made (a
     /// slide moving the edge of its new neighbour), which did not exist when he wrote it: the

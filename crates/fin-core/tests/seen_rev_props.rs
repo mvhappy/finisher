@@ -161,6 +161,11 @@ const PUT_BACK_CHECKED: Share = share(228.4, 6.6);
 /// (placement).
 const EXCUSED_MAX: usize = 2;
 
+/// The most rippled cases, per mille, give or take three cases: their own cap, since
+/// [`EXCUSED_MAX`] is set by the others and would let them grow tenfold unseen. Measured at most
+/// 1.0‰ over seeds 1-200 of 4096 cases (placement; #726).
+const RIPPLED_MAX: usize = 5;
+
 /// The most, in percent, of the cases whose alice's records would hoist that the gate sends to
 /// the baseline (`seen_oracle::passes_at_seen`), give or take three cases: more means the gate,
 /// not the judge, decides the cases. Measured at most 23.2% over seeds 1-200 of 4096 cases
@@ -234,6 +239,11 @@ impl Tally {
             + self.copied
             + self.met
             + self.rippled;
+        assert!(
+            self.rippled * 1000 <= cases * RIPPLED_MAX + 3000,
+            "{} of {cases} {what} cases rippled without the exact check: {self:?}",
+            self.rippled
+        );
         assert!(
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
