@@ -52,7 +52,7 @@ interface Sub {
 }
 
 /** A fake engine: every submit is a job the test ends (`end`), in submit order. */
-function setup(opts: { backoffMs?: number } = {}) {
+function setup(opts: { backoffMs?: number; hash?: (path: string) => Promise<string> } = {}) {
   const jobs: Sub[] = [];
   const engine: CheckEngine = {
     submit: (_owner, spec) =>
@@ -68,7 +68,7 @@ function setup(opts: { backoffMs?: number } = {}) {
   };
   const ends = new Map<string, Promise<JobView>>();
   const serverData = mkdtempSync(join(work, "sd-"));
-  const checks = makeTemplateChecks({ serverData, engine: () => engine, waitMs: 0, ...(opts.backoffMs === undefined ? {} : { backoffMs: opts.backoffMs }) });
+  const checks = makeTemplateChecks({ serverData, engine: () => engine, waitMs: 0, ...(opts.backoffMs === undefined ? {} : { backoffMs: opts.backoffMs }), ...(opts.hash === undefined ? {} : { hash: opts.hash }) });
   const pass = (j: Sub) => j.end({ state: "succeeded", result: { blake3: j.params.blake3, frames: j.params.side === undefined ? 4 : 2, millis: 1, ...(j.params.side === undefined ? {} : { side: j.params.side }) } });
   const fail = (j: Sub, code: string, details: object = {}) => j.end({ state: "failed", error: { code, message: code, details } });
   const job = async (i: number) => {
@@ -233,6 +233,38 @@ describe("ensure at a class", () => {
 });
 
 describe("the backstop of a look's sized check (#569)", () => {
+  test("an export's direct checkSized joining a look's queued sized job keeps the backstop off it", async () => {
+    const t = await template();
+    let staged: (b: string) => string | undefined = () => undefined;
+    const fake = fakeCheckEngine((p) => staged(p.blake3) !== undefined);
+    const checks = makeTemplateChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => fake.engine, waitMs: 1_000, backoffMs: 300 });
+    staged = checks.staged;
+    const base = checks.ensure(t.fp, t.path);
+    await until(() => fake.jobs.length > 0, "the base job");
+    fake.pass(fake.jobs[0] as FakeJob, templatePass((fake.jobs[0] as FakeJob).params));
+    await base;
+    const look = checks.ensure(t.fp, t.path, 2048);
+    await until(() => fake.jobs.length > 1, "the look's sized job");
+    // The export's check of the same bytes at the same class joins the queued job, late enough
+    // that its own wait outlasts the look's first one, after which the look asks for the job.
+    await sleep(400);
+    const stage = checks.stagePath() as string;
+    await fileProbe(t.path, stage);
+    const exported = Effect.runPromise(checks.checkSized(t.fp, stage, 2048));
+    await until(() => fake.calls.submit > 2, "the export's submit");
+    expect(fake.jobs).toHaveLength(2);
+    // Past the back-off the look asks for the job, sees the export waiting and leaves it alone.
+    await until(() => fake.calls.get > 0, "the backstop's read");
+    expect(fake.calls.failQueued).toBe(0);
+    const job = fake.jobs[1] as FakeJob;
+    fake.pass(job, { ...templatePass(job.params), side: 2048 });
+    await exported;
+    await look;
+    expect(fake.calls.failQueued).toBe(0);
+    expect((await checks.passing(t.fp))?.side).toBe(2048);
+  }, 30_000);
+
+
   test("a queued job is failed and its class backed off; a paused one keeps its stage until it ends", async () => {
     const t = await template();
     let staged: (b: string) => string | undefined = () => undefined;
@@ -263,6 +295,20 @@ describe("the backstop of a look's sized check (#569)", () => {
     fake.pass(job, { ...templatePass(job.params), side: 4096 });
     await until(() => checks.staged(t.blake3) === undefined, "the paused job's stage let go");
   }, 30_000);
+});
+
+describe("a look's sized check of other bytes (#238 review O1)", () => {
+  test("a file that is not the listed pass's bytes starts no sized check, and is backed off", async () => {
+    const t = await template();
+    let other = false;
+    const s = setup({ hash: async (path) => (other ? "0".repeat(64) : stagedBlake3(path)) });
+    await basePass(s, t, 0);
+    other = true;
+    await s.checks.ensure(t.fp, t.path, 1024);
+    await s.checks.ensure(t.fp, t.path, 1024);
+    expect(s.jobs).toHaveLength(1);
+    expect((await s.checks.passing(t.fp))?.side).toBeUndefined();
+  });
 });
 
 describe("noteTemplateSizeSkips", () => {

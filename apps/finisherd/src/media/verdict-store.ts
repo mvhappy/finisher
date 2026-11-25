@@ -2,7 +2,8 @@
 // (`media.svgCheck`, 6D Decision 13; `media.templateCheck`, 6D Decisions 17 and 27): a verdict by
 // key, in memory (the `KEPT` most recently used) and in one file per key under `dir` (pruned to
 // `keepFiles` files, least recently used first), so a re-add is instant and survives a restart.
-// A file holds its key, so a hash collision or a file from another key is a miss. Also what a
+// A file holds its key, so a hash collision or a file from another key is a miss. A key with no
+// file is remembered as a miss until a verdict is stored under it. Also what a
 // worker's crash means for a verdict, shared by both checks (`crashOf`).
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -11,6 +12,8 @@ import { toFinError } from "../errors.ts";
 
 /** Verdicts kept in memory (the rest are read from disk when asked). */
 const KEPT = 4096;
+/** Keys remembered as having no file (a template look asks four sized keys per template, mostly misses). */
+const MISSES_KEPT = 65_536;
 /** Verdicts stored between prunes of the directory. */
 const PRUNE_EVERY = 256;
 
@@ -30,6 +33,8 @@ export interface VerdictStore<V> {
 
 export function makeVerdictStore<V>(dir: string, keepFiles: number, log: ((message: string) => void) | undefined, what: string): VerdictStore<V> {
   const kept = new Map<string, V>();
+  /** Keys with no file, until a verdict is stored under them (only this process writes `dir`: the server lock). */
+  const missing = new Set<string>();
   let stores = 0;
   let pruning: Promise<void> = Promise.resolve();
   const fileOf = (key: string) => join(dir, `${createHash("sha256").update(key).digest("hex")}.json`);
@@ -52,6 +57,7 @@ export function makeVerdictStore<V>(dir: string, keepFiles: number, log: ((messa
     async lookup(key) {
       const hit = kept.get(key);
       if (hit !== undefined) return hit;
+      if (missing.has(key)) return undefined;
       try {
         const file = fileOf(key);
         const stored = JSON.parse(await readFile(file, "utf8")) as StoredVerdict<V>;
@@ -61,11 +67,16 @@ export function makeVerdictStore<V>(dir: string, keepFiles: number, log: ((messa
         const now = new Date();
         await utimes(file, now, now).catch(() => undefined);
         return stored.verdict;
-      } catch {
+      } catch (e) {
+        if ((e as { code?: unknown }).code === "ENOENT") {
+          if (missing.size >= MISSES_KEPT) missing.clear();
+          missing.add(key);
+        }
         return undefined;
       }
     },
     async store(key, v) {
+      missing.delete(key);
       remember(key, v);
       try {
         await mkdir(dir, { recursive: true, mode: 0o700 });

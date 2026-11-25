@@ -486,6 +486,13 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     const stage = join(stageDir, `${randomUUID()}.lottie`);
     const look = lookWait(stage);
     try {
+      // Only the bytes the listed pass checked are checked at a class: another file's sized
+      // verdict would never be listed (a regular file only, as `ensureNow`).
+      const now = await quiet(async () => {
+        const st = await lstat(path);
+        return st.isFile() && st.size <= TEMPLATE_MAX_BYTES ? hashOriginal(path) : undefined;
+      });
+      if (now !== pass.blake3) return backOff(fingerprint, side);
       await mkdir(stageDir, { recursive: true, mode: 0o700 });
       const probed = JSON.parse((await quiet(() => stageProbe(path, stage))) ?? "{}") as { kind?: string; fingerprint?: string };
       if (probed.kind !== "lottieTemplate" || probed.fingerprint !== fingerprint) return backOff(fingerprint, side);
