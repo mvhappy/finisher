@@ -18,6 +18,7 @@ import { commandsOf } from "../src/agent/command-of.ts";
 import { commandRunOf } from "../src/plugins/host/command-journal.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
 import { LOCAL } from "../src/principal.ts";
+import { wireJson } from "../src/strict-errors.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
 import { type CommandRig, commandRig, errorOf, value } from "./support/plugin-command-rig.ts";
 
@@ -290,6 +291,8 @@ describe("plugin commands", () => {
       const e = errorOf(await fail({ code, message: `acme says ${code}`, details: { fix: "call acme", origin: "acme" } }));
       expect([code, e?.code, e?.details, e?.fix]).toEqual([code, "PLUGIN_COMMAND_FAILED", { cause: "plugin" }, undefined]);
       expect(JSON.stringify(e)).not.toContain("acme");
+      // On the wire it carries its carrier's class (#323 Task 3b), whatever the plugin's own code was.
+      expect((JSON.parse(wireJson({ error: { code: e?.code, message: e?.message, details: e?.details } })) as { error: { class?: string } }).error.class, code).toBe("conflict");
     }
   });
 

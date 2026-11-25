@@ -58,7 +58,7 @@ impl Builder<'_> {
         match self.behind {
             Some(expected)
                 if e.details.get("line").is_some()
-                    && matches!(exit_code(&e.code), USAGE | VALIDATION) =>
+                    && matches!(exit_code(&e.code, e.class.as_deref()), USAGE | VALIDATION) =>
             {
                 self.head_moved(globals, expected)
             }

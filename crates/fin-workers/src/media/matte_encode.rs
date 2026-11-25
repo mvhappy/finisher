@@ -259,6 +259,7 @@ impl Frames for Source<'_, '_> {
                 message: e.message,
                 details: e.details,
                 fix: None,
+                class: None,
             })
         };
         let name = |k: u32| names[k as usize].clone();

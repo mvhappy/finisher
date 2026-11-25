@@ -461,6 +461,12 @@ refused `SCHEMA_VERSION` naming both. The server is unharmed: head rev unchanged
 `project.verify` ok, no journal event of a damage kind. A current client opened afterwards on the
 same project works.
 
+**Unknown error codes (arch D51 Task 3b, #323).** Acceptance criterion: an error code the older
+client does not know is handled by its `class` (the one the newer server stamps from its
+catalogue, `{code, message, details, fix?, class?}`): one stamped `unavailable` is retried, any
+other is final, and a code the client knows keeps its own rules whatever the wire says
+(`packages/preview/src/session/snapshot.ts` `retryable`; `fin` exits by the class).
+
 ### Open design points (recommendation first)
 
 1. **A frozen client's wording.** S1 runs code that can no longer be changed.
@@ -605,7 +611,8 @@ what `scripts/check-ci-tests.mjs` checks), `docs/specs` notes.
   items) moves the pin (Task 5) and makes S1 additive; nothing else changes.
 - **`2026-11-23-arch-errors.md` (D51).** If `NEWER_FORMAT`, `SCHEMA_VERSION` and
   `PROTOCOL_MISMATCH` details move into the generated catalogue, Task 6 asserts the catalogue's
-  types.
+  types. Its Task 3b (built) adds the acceptance criterion above: a code the older client does
+  not know is handled by its wire `class`.
 - **`audio-master`, `sp6b2-w`** edit `.github/workflows/{ci,nightly}.yml`; `sp6b2-c-fix` edits
   `scripts/e2e.mjs` (not touched here). Task 7 rebases on whatever has landed.
 - **`svg-fonts`** edits `crates/fin-wasm/src/core/rasters.rs` only: no overlap.

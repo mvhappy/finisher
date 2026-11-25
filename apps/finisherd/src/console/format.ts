@@ -26,7 +26,7 @@ export function printFailure(o: Output, e: Failure): number {
   // Messages can carry what a registry wrote (an advisory, a plugin name): plain text only.
   o.err(`finisherd: ${safe(e.code)}: ${safe(e.message)}${details}`);
   if (e.fix !== undefined) o.err(`finisherd: fix: ${safe(e.fix)}`);
-  return exitCodeOf(e.code);
+  return exitCodeOf(e.code, e.class);
 }
 
 /** Parsed arguments: positional words, flags (`--name` or `--name value`) and repeated flags. */
