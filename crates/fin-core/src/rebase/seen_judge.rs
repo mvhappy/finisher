@@ -48,8 +48,9 @@ use super::footprint::{Footprint, committed_footprints, footprint};
 use super::map::{Assoc, Unmapped};
 use super::seen::{Hit, SEEN_WINDOW_MAX, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
+use super::seen_frame::{Frame, span_end};
 use super::seen_legs::{groups, legs, unshift};
-use super::seen_pos::{back, exempt, geometry, slot_changes};
+use super::seen_pos::{back, back_as, exempt, geometry, slot_changes};
 use super::seen_reads::{Plan, Reads, Role, kinds};
 
 #[cfg(feature = "test-hooks")]
@@ -82,6 +83,8 @@ pub struct Judge<'a> {
     hits: Vec<Hit>,
     /// The record the next step names is below this one.
     next: usize,
+    /// Ours' author's own frame: what her records put back (`seen_frame`).
+    frame: Frame,
 }
 
 impl<'a> Judge<'a> {
@@ -156,8 +159,9 @@ impl<'a> Judge<'a> {
                     // Inside a range our own earlier op removed: no place on the branch.
                     match mapping.map_from(n - k, &t, p, Assoc::After) {
                         Ok(at) => {
+                            let end = len.map(|l| span_end(&mapping, n - k, &t, (p, at), l));
                             plan.positions.push((t, at));
-                            plan.spans.push(len);
+                            plan.spans.push(end.transpose()?);
                         }
                         Err(Unmapped::Deleted { .. }) => {}
                         Err(Unmapped::Overflow) => return Err(super::engine::overflow()),
@@ -177,6 +181,7 @@ impl<'a> Judge<'a> {
             created.extend(fp.creates.iter().cloned());
             labels.push((fp, earlier));
         }
+        let frame = Frame::new(window.base, tx, mode, &own, &mut plans)?;
         Ok(Judge {
             tx_id: tx.tx_id.clone(),
             author: tx.author.clone(),
@@ -187,6 +192,7 @@ impl<'a> Judge<'a> {
             labels,
             base: window.base,
             hits: Vec::new(),
+            frame,
         })
     }
 
@@ -218,10 +224,15 @@ impl<'a> Judge<'a> {
             if addresses {
                 // Through its shifts only, even where it appended in form: a put-back onto a
                 // track emptied since followed to the old end would hide another author's
-                // change at our place (#714).
+                // change at our place (#714). A span's end stays before a range it re-inserted.
+                self.frame.own_record(c, before, after, &mut self.plans);
                 for plan in &mut self.plans {
-                    for (t, p) in &mut plan.positions {
+                    let ends = plan.spans.iter_mut();
+                    for ((t, p), end) in plan.positions.iter_mut().zip(ends) {
                         back(c, t, p)?;
+                        if let Some(e) = end {
+                            back_as(c, t, e, Assoc::Before)?;
+                        }
                     }
                 }
             }
@@ -257,11 +268,17 @@ impl<'a> Judge<'a> {
                 let hits = self.differences(k, rec, (&b, &a), &exempt, fs);
                 self.hits.extend(hits);
             }
+            // A span keeps its length through another author's record.
             let plan = &mut self.plans[k];
-            for ((t, p), old) in plan.positions.iter_mut().zip(&exempt) {
+            let ends = plan.spans.iter_mut();
+            for (((t, p), end), old) in plan.positions.iter_mut().zip(ends).zip(&exempt) {
+                let len = end.map(|e| e.checked_sub(*p)).transpose()?;
                 match old {
                     Some(old) => *p = *old,
                     None => back(c, t, p)?,
+                }
+                if let (Some(e), Some(l)) = (end, len) {
+                    *e = p.checked_add(l)?;
                 }
             }
         }

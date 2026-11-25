@@ -162,12 +162,16 @@ pub(super) struct Plan {
     pub entities: Vec<(String, Role)>,
     /// Positions `(track, p)`, `p` in the frame of the state read next.
     pub positions: Vec<(String, Rational)>,
-    /// Per position, the length it covers without moving what lies there ([`span`]).
+    /// Per position, the end of the span it covers without moving what lies there
+    /// (`seen_legs::span`), in the same frame: read back on its own (`seen_frame`).
     pub spans: Vec<Option<Rational>>,
     /// The list a slot is in.
     pub slot: Option<String>,
     /// Items whose neighbours it reads.
     pub neighbours: Vec<String>,
+    /// Items the neighbour read passes over: off their place in ours' author's frame
+    /// (`seen_frame`).
+    pub skip: Vec<String>,
 }
 
 /// An entity as an op reads it ([`entity`]).
@@ -221,7 +225,7 @@ impl Reads {
                 plan.positions
                     .iter()
                     .zip(&plan.spans)
-                    .map(|((t, p), len)| at(project, t, *p, *len))
+                    .map(|((t, p), end)| at(project, t, *p, *end))
                     .collect()
             } else {
                 Vec::new()
@@ -231,7 +235,11 @@ impl Reads {
                 .as_ref()
                 .filter(|_| addresses)
                 .map(|l| list(project, l)),
-            neighbours: plan.neighbours.iter().map(|i| around(project, i)).collect(),
+            neighbours: plan
+                .neighbours
+                .iter()
+                .map(|i| around(project, i, &plan.skip))
+                .collect(),
         }
     }
 }
@@ -424,9 +432,9 @@ pub(super) fn track<'a>(project: &'a Project, id: &str) -> Option<&'a Track> {
     tracks(project).find(|t| t.id == id)
 }
 
-/// What position `p` on `track` reads in `project`; `len`: the span from it an overwrite
-/// covers.
-pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rational>) -> At {
+/// What position `p` on `track` reads in `project`; `to`: the end of the span from it an
+/// overwrite covers.
+pub(super) fn at(project: &Project, track_id: &str, p: Rational, to: Option<Rational>) -> At {
     let Some(t) = track(project, track_id) else {
         return At {
             track: false,
@@ -440,7 +448,6 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rat
     };
     let ends = |i: &Item| i.end().ok();
     let end = end_of(t);
-    let to = len.and_then(|l| p.checked_add(l).ok());
     At {
         track: true,
         inside: t
@@ -489,14 +496,20 @@ pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Optio
     (kept && !new.is_empty() && new.iter().all(|x| x.start >= old)).then_some(old)
 }
 
-/// Item `id`'s neighbours ([`Around`]); `None` when it does not exist.
-pub(super) fn around(project: &Project, id: &str) -> Option<Around> {
+/// Item `id`'s neighbours ([`Around`]), passing over the items of `skip`; `None` when it does
+/// not exist.
+pub(super) fn around(project: &Project, id: &str, skip: &[String]) -> Option<Around> {
     let (at, i) = find_item(project, id)?;
     let items = &at.get(project).items;
-    let prev = i
-        .checked_sub(1)
-        .and_then(|j| items.get(j))
+    let here = |x: &&Item| !skip.contains(&x.id);
+    let prev = items[..i]
+        .iter()
+        .rev()
+        .find(here)
         .and_then(|x| Some((x.id.clone(), x.end().ok()?)));
-    let next = items.get(i + 1).map(|x| (x.id.clone(), x.start));
+    let next = items[i + 1..]
+        .iter()
+        .find(here)
+        .map(|x| (x.id.clone(), x.start));
     Some((prev, next))
 }

@@ -20,14 +20,28 @@
 //!   the oracle's (`unshifted`), now skip such a pair of one record on one track. A rule
 //!   counting only what a record changes overall was rejected as unsound (design judge,
 //!   2026-11-25).
+//! - **C, ours' author's own frame (placement 57, 198):** a record of bob's changes an item
+//!   that ours meets only in alice's frame, after her own later ripple closed the range that
+//!   lay between. A slide's neighbours were read by id in the branch's states, where they still
+//!   saw the item she removed; an overwrite's span had its start mapped back through her
+//!   shifts, not its end. Her write then meant something other than what she saw. The span's
+//!   end is now a position of its own, mapped back with `Assoc::Before` through her records and
+//!   ours' earlier ops; below a record of hers, or an earlier op of ours, the neighbour read
+//!   passes over an item that record removed or moved off its place, unless a later one of
+//!   hers put it back (`seen_frame`). A plain "skip what her later records took off the track"
+//!   was rejected: it re-opens #714.
 
 use super::*;
+use crate::common::gen4c::frames;
 use crate::common::gen4c::{G, Shape, base4c};
 use crate::common::moves::link;
 use crate::common::{r, secs};
 use crate::seen_support::{named, since};
 use fin_core::rebase::reasons;
-use fin_core::{ChangeKind, InsertMode, ItemBody, ItemInsert, ItemMove, Op, TransitionRemove};
+use fin_core::{
+    ChangeKind, DeleteMode, Edge, InsertMode, ItemBody, ItemDelete, ItemInsert, ItemMove,
+    ItemSlide, ItemTrim, Op, TransitionRemove, TrimMode,
+};
 
 fn shape(lens: Vec<Vec<i64>>, linked: bool, transitions: bool) -> Shape {
     Shape {
@@ -282,4 +296,164 @@ fn ours_read_back_through_bobs_move_and_undo_stays_put() {
         vec![put("t2", "0", "1/10", InsertMode::Ripple)],
     );
     assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+}
+
+// ---- C: bob's change behind a ripple of alice's own, after his record ----
+
+fn ripple_delete(item: &str) -> Op {
+    ItemDelete {
+        item: item.into(),
+        mode: DeleteMode::Ripple,
+    }
+    .into()
+}
+
+fn lift(item: &str) -> Op {
+    ItemDelete {
+        item: item.into(),
+        mode: DeleteMode::Lift,
+    }
+    .into()
+}
+
+fn slide(item: &str, d: i64) -> Op {
+    ItemSlide {
+        item: item.into(),
+        delta: frames(d),
+        sides: None,
+    }
+    .into()
+}
+
+fn trim(item: &str, edge: Edge, d: i64) -> Op {
+    ItemTrim {
+        item: item.into(),
+        edge,
+        delta: frames(d),
+        mode: TrimMode::Overwrite,
+        alone: false,
+    }
+    .into()
+}
+
+/// One track of `n` 12-frame items: `t2` (`which` 1) or `t4` (2).
+fn row(which: usize, n: usize) -> Project {
+    let mut lens = vec![vec![], vec![], vec![]];
+    lens[which] = vec![12; n];
+    base4c(&shape(lens, false, false))
+}
+
+/// Placement seed 57. `t2`: `c1|c2|c3`. Bob moves `c1` to `t1` (lifted: `t2` keeps the gap);
+/// then alice ripple-deletes `c2`, so in her frame `c3` follows `c1` directly. Ours (seen 0,
+/// base 2) slides `c3` 2 frames left: in her frame it trims `c1`, at the base it moves `c3`
+/// into the gap. Read past `c2`, which her record removed, `c3`'s neighbour below it is `c1`,
+/// which bob moved: refused.
+#[test]
+fn a_neighbour_bob_moved_behind_our_own_ripple_refuses_a_slide() {
+    let log = log_of(
+        row(1, 3),
+        vec![
+            ("bob", vec![mv("c1", "t1", "0", InsertMode::Overwrite)]),
+            ("alice", vec![ripple_delete("c2")]),
+        ],
+    );
+    refused_case(&log, (0, 2), vec![slide("c3", -2)]);
+    // A trim of `c3`'s start meets the same neighbour.
+    refused_case(&log, (0, 2), vec![trim("c3", Edge::Start, -2)]);
+}
+
+/// Placement seed 198. `t4`: `c1|c2|c3`. Bob moves `c3` to `t1` (lifted); then alice
+/// ripple-deletes `c2`, so in her frame `c3` follows `c1` at 2/5. Ours (seen 0, base 2)
+/// overwrites 1/2 from 0 on `t4`: in her frame it covers `c1` and `c3`'s head, at the base
+/// `c1` only. The span's end read back through her ripple is 9/10, so below it the span
+/// reaches `c3`, which bob moved: refused. An overwrite ending exactly where her ripple closed
+/// (`[0,2/5)`, its end read back before her removed range) covers `c1` only: it passes.
+#[test]
+fn an_item_bob_moved_behind_our_own_ripple_refuses_an_overwrite() {
+    let log = log_of(
+        row(2, 3),
+        vec![
+            ("bob", vec![mv("c3", "t1", "0", InsertMode::Overwrite)]),
+            ("alice", vec![ripple_delete("c2")]),
+        ],
+    );
+    refused_case(
+        &log,
+        (0, 2),
+        vec![put("t4", "0", "1/2", InsertMode::Overwrite)],
+    );
+    let got = passed(
+        &log,
+        (0, 2),
+        vec![put("t4", "0", "2/5", InsertMode::Overwrite)],
+    );
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+}
+
+/// Both in one transaction of ours: its earlier op's ripple is her frame for its later op.
+#[test]
+fn bobs_change_behind_an_earlier_op_of_ours_refuses_it() {
+    let bob = |item: &str| vec![("bob", vec![mv(item, "t1", "0", InsertMode::Overwrite)])];
+    let log = log_of(row(2, 3), bob("c3"));
+    refused_case(
+        &log,
+        (0, 1),
+        vec![
+            ripple_delete("c2"),
+            put("t4", "0", "1/2", InsertMode::Overwrite),
+        ],
+    );
+    let log = log_of(row(1, 3), bob("c1"));
+    refused_case(&log, (0, 1), vec![ripple_delete("c2"), slide("c3", -2)]);
+}
+
+/// `t2`: `c1|c2|c3|c4`. Bob lifts `c1` (to `t1`); alice ripple-moves `c2` past `c4`, so in
+/// her frame `c3` follows `c1`. Ours slides `c3` left: refused, as for her ripple delete.
+#[test]
+fn a_neighbour_bob_moved_behind_our_own_same_track_move_refuses_a_slide() {
+    let log = log_of(
+        row(1, 4),
+        vec![
+            ("bob", vec![mv("c1", "t1", "0", InsertMode::Overwrite)]),
+            ("alice", vec![mv("c2", "t2", "8/5", InsertMode::Ripple)]),
+        ],
+    );
+    refused_case(&log, (0, 2), vec![slide("c3", -2)]);
+}
+
+/// Bob trims `c2`'s end; alice lifts `c2` and undoes it, so in her frame `c2` is back where
+/// bob left it. Ours slides `c3` left, which meets `c2`'s end: refused, as without her
+/// records (the control). Her lift took `c2` off, but her undo put it back: the neighbour
+/// read does not pass over it.
+#[test]
+fn an_own_lift_and_undo_of_the_neighbour_hides_no_change() {
+    let mut log = log_of(row(1, 3), vec![("bob", vec![trim("c2", Edge::End, -3)])]);
+    refused_case(&log, (0, 1), vec![slide("c3", -2)]);
+    log.commit("alice", "a1", vec![lift("c2")]);
+    let undo = log.inverses[1].clone();
+    log.commit("alice", "u2", undo);
+    assert_eq!(log.states[3], log.states[1]);
+    refused_case(&log, (0, 3), vec![slide("c3", -2)]);
+}
+
+/// The C cases are reachable as the runner reaches them: the oracle hoists alice's record
+/// below bob's (it commutes, and passes the judge at `seen`, #702).
+#[test]
+fn cause_c_hoists_alices_record() {
+    for (which, item) in [(1, ("c1", "c2")), (2, ("c3", "c2"))] {
+        let log = log_of(
+            row(which, 3),
+            vec![
+                ("bob", vec![mv(item.0, "t1", "0", InsertMode::Overwrite)]),
+                ("alice", vec![ripple_delete(item.1)]),
+            ],
+        );
+        take_gated();
+        take_hoisted();
+        take_linked();
+        // A write the judge passes, past the end bob appended to on `t1`, drives the hoist.
+        let ours = vec![put("t1", "5", "1/10", InsertMode::Ripple)];
+        let _ = commutes_ops(&log, (0, 2), ours);
+        assert_eq!((take_gated(), take_hoisted()), (0, 1), "{item:?}");
+    }
 }
