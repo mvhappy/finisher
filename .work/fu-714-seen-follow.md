@@ -11,4 +11,6 @@ the two oracle cases with an own delete and its undo re-pinned as Refused.
 
 **Blockers/questions:** none.
 
-**Last verification:** see the branch head's commit message.
+**Last verification:** cargo test -p fin-core 1470 passed, 0 failed, 1 ignored; fin-store
+seen_rev 32 passed; test-hooks seen_rev_props passes; clippy -D warnings clean; release
+seen_rev_props seeds 1-20 x 4096 no failure; gates 55/55.
