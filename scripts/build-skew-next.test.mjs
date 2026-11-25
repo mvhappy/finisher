@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { buildSkewNext, parseClass } from "./build-skew-next.mjs";
+import { buildSkewNext, parseClass, shellArg } from "./build-skew-next.mjs";
 
 const EXE = process.platform === "win32" ? ".exe" : "";
 
@@ -82,4 +82,11 @@ test("a_failed_step_removes_the_class_dir", async () => {
     /SKEW_NEXT_FAILED/,
   );
   assert.ok(!existsSync(join(target, "skew-next", "additive")));
+});
+
+test("a shell argument with a space or a shell character is quoted, a plain one is not (#738)", () => {
+  assert.equal(shellArg("--release"), "--release");
+  assert.equal(shellArg("C:\\Users\\a b\\Cargo.toml"), '"C:\\Users\\a b\\Cargo.toml"');
+  assert.equal(shellArg("x&y"), '"x&y"');
+  assert.equal(shellArg('say "hi"'), '"say ""hi"""');
 });

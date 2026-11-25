@@ -91,8 +91,16 @@ export function steps(root, cls, out) {
   ];
 }
 
+/** A Windows shell argument: quoted when it holds a space or a shell character (#738). */
+export function shellArg(a) {
+  return /[\s&|<>^()"%]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a;
+}
+
+/** Runs one build step. Only `pnpm` goes through the shell on Windows, which finds `pnpm.cmd`,
+ * with each argument quoted (its paths may hold spaces); `cargo` never does (#738). */
 function spawnStep(cwd, env, cmd, args) {
-  const r = spawnSync(cmd, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell: process.platform === "win32" });
+  const shell = process.platform === "win32" && cmd === "pnpm";
+  const r = spawnSync(cmd, shell ? args.map(shellArg) : args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell });
   if (r.signal) throw new Interrupted(r.signal);
   if (r.status !== 0) throw new Error(`SKEW_NEXT_FAILED: ${cmd} ${args.join(" ")} failed${r.error ? ` (${r.error.message})` : ` (exit ${r.status})`}`);
 }

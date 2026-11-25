@@ -189,8 +189,11 @@ export class Interrupted extends Error {
   }
 }
 
+/** Runs one build step. Only `pnpm` goes through the shell on Windows, which finds `pnpm.cmd`;
+ * its arguments are fixed words. A node step never does: the shell joins its command line
+ * unquoted, which breaks a node under a path with spaces (`C:\Program Files\nodejs`, #738). */
 function step(cwd, env, cmd, args) {
-  const r = spawnSync(cmd, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell: process.platform === "win32" });
+  const r = spawnSync(cmd, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"], shell: process.platform === "win32" && cmd === "pnpm" });
   if (r.signal) throw new Interrupted(r.signal);
   if (r.status !== 0) throw new Error(`SKEW_BUILD_FAILED: ${cmd} ${args.join(" ")} failed${r.error ? ` (${r.error.message})` : ` (exit ${r.status})`}`);
 }
