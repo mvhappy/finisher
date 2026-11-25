@@ -1,4 +1,5 @@
-//! The edit commands' registry rows (plan 7B Decision 1): every one commits a `tx.commit`, and
+//! The edit commands' RPC-row macros (plan 7B Decision 1; the rows sit in their feature modules,
+//! `crates/fin/src/registry/<feature>.rs`): every edit commits a `tx.commit`, and
 //! the transaction's ops are all the server sees, so a command is singled out by the op names
 //! (`tx.ops.*.op`) and, for an `item.insert`, the item's `kind`. Commands that commit the same
 //! ops (`clip.trim` and `item.trim`, `clip.delete` and `item.delete`) list the same entries.
@@ -10,7 +11,7 @@
 //! Plugin commands (sp8 §3.8) are named by the server from the plugin host's own record of the
 //! calling plugin, never from the payload.
 
-use crate::registry_rpcs::{Row, RpcUse};
+use crate::registry_rpcs::RpcUse;
 
 pub(crate) const OP: &str = "tx.ops.*.op";
 pub(crate) const KIND: &str = "tx.ops.*.kind";
@@ -57,10 +58,6 @@ macro_rules! insert {
     };
 }
 pub(crate) use {insert, op, op_or_alias};
-
-pub const EDIT_ROWS: &[Row] = &[
-    // One row per line until the rows move (arch D54 Task 6).
-];
 
 /// The name pattern of a plugin command, exported as the last registry entry. `fin @<id>
 /// <command>` sends `plugin.command.run {name: "plugin:<id>/<command>"}`, named by that `name`

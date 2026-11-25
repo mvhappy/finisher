@@ -203,10 +203,6 @@ pub(crate) fn batch_line() -> Value {
     })
 }
 
-pub const COMMANDS: &[Command] = &[
-    // One row per line until the rows move (arch D54 Task 6).
-];
-
 /// Every command in registry order: by `(ord, name)`, wherever a row is declared (arch D54
 /// Task 6, #230). The order is observable: the server names the first matching command in it,
 /// and the map and `fin help` print in it.
@@ -228,38 +224,14 @@ fn in_order(rows: impl Iterator<Item = &'static Command>) -> Vec<&'static Comman
 /// The feature modules (`registry/<feature>.rs`) and their generated index (`pnpm regen`).
 mod index_gen;
 
-/// Every declared row, in no particular order (the feature modules, then the tables not yet
-/// moved into one).
+/// Every declared row, in no particular order.
 fn rows() -> impl Iterator<Item = &'static Command> {
-    index_gen::COMMANDS
-        .iter()
-        .flat_map(|(_, rows)| rows.iter())
-        .chain(legacy_rows())
+    index_gen::COMMANDS.iter().flat_map(|(_, rows)| rows.iter())
 }
 
 /// Every command's RPC row ([`crate::registry_rpcs::Row`]).
 pub fn rpc_rows() -> impl Iterator<Item = &'static crate::registry_rpcs::Row> {
-    index_gen::ROWS
-        .iter()
-        .flat_map(|rows| rows.iter())
-        .chain(crate::registry_rpcs::ROWS)
-        .chain(crate::registry_rpcs_edit::EDIT_ROWS)
-        .chain(crate::registry_inspect::INSPECT_ROWS)
-}
-
-fn legacy_rows() -> impl Iterator<Item = &'static Command> {
-    crate::registry_core::CORE_COMMANDS
-        .iter()
-        .chain(crate::registry_edit::EDIT_COMMANDS)
-        .chain(crate::registry_settings::SETTINGS_COMMANDS)
-        .chain(crate::registry_inspect::INSPECT_COMMANDS)
-        .chain(crate::registry_plugins::PLUGIN_COMMANDS)
-        .chain(crate::registry_plugins::JOB_COMMANDS)
-        .chain(crate::registry_library::LIBRARY_COMMANDS)
-        .chain(crate::registry_plugins::APPROVAL_COMMANDS)
-        .chain(crate::registry_plugins::AGENT_COMMANDS)
-        .chain(crate::registry_agent::AGENT7G_COMMANDS)
-        .chain(COMMANDS)
+    index_gen::ROWS.iter().flat_map(|rows| rows.iter())
 }
 
 /// Group names in registry order, without duplicates.
@@ -289,3 +261,7 @@ mod names_tests;
 #[cfg(test)]
 #[path = "registry_order_tests.rs"]
 mod order_tests;
+
+#[cfg(test)]
+#[path = "registry_agent_tests.rs"]
+mod agent7g_tests;

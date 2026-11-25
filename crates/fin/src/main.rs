@@ -33,17 +33,10 @@ mod pipe_client;
 mod private_windows;
 mod probed;
 mod registry;
-mod registry_agent;
 mod registry_alias;
-mod registry_core;
-mod registry_edit;
-mod registry_inspect;
-mod registry_library;
 mod registry_output;
-mod registry_plugins;
 mod registry_rpcs;
 mod registry_rpcs_edit;
-mod registry_settings;
 mod seen;
 mod values;
 

@@ -1,7 +1,9 @@
 //! The RPCs each command stands for, for `fin schema --registry` (plan 7B Decisions 1, 2): the
 //! server names an incoming RPC back to its command through these rows, so a rule on a command
-//! holds whether the call came from `fin`, a hand-written client or the built-in tool. Data
-//! only; the edit commands (all `tx.commit`) are in `registry_rpcs_edit.rs`.
+//! holds whether the call came from `fin`, a hand-written client or the built-in tool. The types
+//! and macros are here; each command's row sits beside it in its feature module's `ROWS`
+//! (`crates/fin/src/registry/<feature>.rs`, arch D54 Task 6), and the edit commands' macros (all
+//! `tx.commit`) are in `registry_rpcs_edit.rs`.
 //!
 //! A row lists the RPCs that *act as* the command. Helper RPCs several commands call for
 //! themselves (`snapshot.get` for a base, which is why `view` lists none, `tx.get`,
@@ -75,8 +77,3 @@ pub(crate) use {row, rpc, rpc_if};
 pub(crate) const P: &[&str] = &["projectId"];
 pub(crate) const PB: &[&str] = &["projectId", "branch"];
 pub(crate) const NONE: &[&str] = &[];
-
-/// Every command but the edit commands, in registry order.
-pub const ROWS: &[Row] = &[
-    // One row per line until the rows move (arch D54 Task 6).
-];
