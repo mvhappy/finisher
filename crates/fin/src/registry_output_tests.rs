@@ -66,11 +66,17 @@ struct Stamped {
 #[test]
 fn a_timestamp_is_ms_and_says_so() {
     let s = shape(output_of::<Stamped>());
-    assert_eq!((s.check)(&json!({ "createdAt": 1_764_000_000_000u64 })), Ok(()));
+    assert_eq!(
+        (s.check)(&json!({ "createdAt": 1_764_000_000_000u64 })),
+        Ok(())
+    );
     let secs = (s.check)(&json!({ "createdAt": 1_764_000_000u64 })).unwrap_err();
     assert!(secs.contains("seconds"), "{secs}");
     let schema = (s.schema)();
-    assert_eq!(schema["properties"]["createdAt"]["format"], "unix-ms", "{schema}");
+    assert_eq!(
+        schema["properties"]["createdAt"]["format"], "unix-ms",
+        "{schema}"
+    );
 }
 
 #[test]

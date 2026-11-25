@@ -330,7 +330,10 @@ fn global_branch_flag_targets_writes_and_views() {
         t.run(&["--branch", &t.id("br1"), "status"])["timelines"][0]["tracks"][0]["itemsTotal"],
         1
     );
-    assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"], 0);
+    assert_eq!(
+        t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"],
+        0
+    );
     assert_error(&t.raw(&["--branch", "nope", "view"]), 3, "BRANCH_NOT_FOUND");
     // `project acknowledge` takes the global flag now.
     let ack = t.raw(&[
@@ -529,7 +532,10 @@ fn try_without_name_then_keep() {
     );
     assert_eq!(kept["switchedTo"], "main");
     assert_eq!(t.clips(&["--branch", "main"]), t.ids(&["c1"]));
-    assert_eq!(t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"], 1);
+    assert_eq!(
+        t.run(&["status"])["timelines"][0]["tracks"][0]["itemsTotal"],
+        1
+    );
     let cfg = t.config();
     assert_eq!(t.tries(), json!({}), "{cfg}");
     assert_eq!(cfg["defaultBranch"], json!({}), "{cfg}");

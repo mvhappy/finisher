@@ -93,7 +93,9 @@ impl<'de> Deserialize<'de> for Reach {
             return if ids.len() == 1 {
                 Ok(Reach::All)
             } else {
-                Err(serde::de::Error::custom(r#"a reach is ["*"] alone or a list of ids"#))
+                Err(serde::de::Error::custom(
+                    r#"a reach is ["*"] alone or a list of ids"#,
+                ))
             };
         }
         Ok(Reach::Only(ids))

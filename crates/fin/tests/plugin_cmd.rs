@@ -315,7 +315,13 @@ fn fin_plugin_ls_shows_staleness() {
     assert_eq!(warnings[0]["code"], "REGISTRY_STALE");
     assert_eq!(warnings[0]["details"]["plugin"], "@acme/old");
     assert_eq!(warnings[0]["details"]["registry"], "team");
-    assert!(warnings[0]["message"].as_str().unwrap().contains("@acme/old"), "{ls}");
+    assert!(
+        warnings[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("@acme/old"),
+        "{ls}"
+    );
 }
 
 #[test]

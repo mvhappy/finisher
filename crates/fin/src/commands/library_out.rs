@@ -6,9 +6,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::registry_output::UnixMs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 use crate::commands::job::out::JobState;

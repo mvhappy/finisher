@@ -4,10 +4,10 @@
 //! its rights are fin-plugin-api's [`JobRights`]. Its params and result stay `Value` (each
 //! kind's own, see [`JobView`]).
 
+use crate::registry_output::UnixMs;
 use fin_plugin_api::protocol::JobRights;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 /// `fin job ls`: newest first; `next` when there is a further page.

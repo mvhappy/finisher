@@ -7,9 +7,9 @@
 //! `Value` is left only for an approval's `subject` (`Approval.subject` is `Schema.Unknown`:
 //! a command and its arguments, or a budget kind and amount).
 
+use crate::registry_output::UnixMs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 /// `fin agent spawn`: the child at once, and its root branch (the caller's own with

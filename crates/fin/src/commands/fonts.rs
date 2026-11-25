@@ -269,7 +269,11 @@ pub fn plan(b: &mut Builder<'_>, cmd: &FontEdit) -> Result<Value, CoreError> {
             echo["fallback"] = json!(a.fallback);
             // The same face pinned again (#571 item 22): the commit changes nothing; say so.
             let fallback = b.work.fonts.fallback.iter().position(|k| *k == key);
-            if b.work.fonts.pins.get(&key).is_some_and(|p| p.sha256 == pin.sha256 && p.source == pin.source)
+            if b.work
+                .fonts
+                .pins
+                .get(&key)
+                .is_some_and(|p| p.sha256 == pin.sha256 && p.source == pin.source)
                 && a.fallback.is_none_or(|f| fallback == Some(f as usize))
             {
                 echo["unchanged"] = json!(true);

@@ -164,7 +164,9 @@ pub fn create(
     let resolved = json!({ "dir": dir.display().to_string(), "name": a.name, "rate": rate });
     if globals.dry_run || backend.dry_run_only() {
         let project = new_project("$project".to_string(), a.name.clone(), rate)?;
-        return Ok(json!({ "kind": "planned", "dryRun": true, "project": project, "resolved": resolved }));
+        return Ok(
+            json!({ "kind": "planned", "dryRun": true, "project": project, "resolved": resolved }),
+        );
     }
     // With a key, a create whose answer was lost (timeout, dropped connection) is sent once
     // more: the server answers a retry with the project the first one made.

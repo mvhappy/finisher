@@ -3,10 +3,10 @@
 //! `reviews.ts`), `review comment --at` adding `resolved`. A change list is `fin-store`'s
 //! `ReviewPlan`; a merge stays `Value` (see [`MergeOutput`]).
 
+use crate::registry_output::UnixMs;
 use fin_store::wire::ReviewPlan;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use crate::registry_output::UnixMs;
 use serde_json::Value;
 
 /// `fin review request`: the review, `existing` when the pair already had an open one.

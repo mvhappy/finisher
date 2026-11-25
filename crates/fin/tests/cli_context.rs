@@ -22,7 +22,14 @@ fn keys(v: &Value) -> Vec<String> {
 
 /// The budget's kinds, in the order the list gives them (#571: a list of `{kind, …}` lines).
 fn kinds_of(budget: &Value) -> Vec<String> {
-    strings(&json!(budget.as_array().unwrap().iter().map(|l| l["kind"].clone()).collect::<Vec<_>>()))
+    strings(&json!(
+        budget
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["kind"].clone())
+            .collect::<Vec<_>>()
+    ))
 }
 
 fn kinds() -> Vec<String> {
@@ -31,7 +38,12 @@ fn kinds() -> Vec<String> {
 
 /// The budget line of `kind`.
 fn line<'a>(budget: &'a Value, kind: &str) -> &'a Value {
-    budget.as_array().unwrap().iter().find(|l| l["kind"] == kind).unwrap()
+    budget
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["kind"] == kind)
+        .unwrap()
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -91,8 +103,16 @@ fn context_for_session() {
     assert_eq!(c["childrenTotal"], 1, "{c}");
     assert_eq!(c["children"][0]["session"], kid.id.as_str(), "{c}");
     assert_eq!(c["children"][0]["role"], "fixer", "{c}");
-    assert_eq!((&c["notes"], &c["notesTotal"]), (&json!([]), &json!(0)), "{c}");
-    assert_eq!((&c["tries"], &c["triesTotal"]), (&json!([]), &json!(0)), "{c}");
+    assert_eq!(
+        (&c["notes"], &c["notesTotal"]),
+        (&json!([]), &json!(0)),
+        "{c}"
+    );
+    assert_eq!(
+        (&c["tries"], &c["triesTotal"]),
+        (&json!([]), &json!(0)),
+        "{c}"
+    );
 }
 
 #[test]
@@ -155,8 +175,16 @@ fn context_reach() {
     let c = ok(host.agent(&kid, &kws, &["context"]));
     assert_eq!(c["session"], kid.id.as_str(), "{c}");
     assert_eq!(c["parent"], parent.id.as_str(), "{c}");
-    assert_eq!((&c["approvals"], &c["approvalsTotal"]), (&json!([]), &json!(0)), "{c}");
-    assert_eq!((&c["children"], &c["childrenTotal"]), (&json!([]), &json!(0)), "{c}");
+    assert_eq!(
+        (&c["approvals"], &c["approvalsTotal"]),
+        (&json!([]), &json!(0)),
+        "{c}"
+    );
+    assert_eq!(
+        (&c["children"], &c["childrenTotal"]),
+        (&json!([]), &json!(0)),
+        "{c}"
+    );
     let p = ok(host.agent(&parent, &ws, &["context"]));
     assert_eq!(p["approvalsTotal"], 1, "{p}");
 }

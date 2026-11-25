@@ -13,14 +13,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::registry_output::UnixMs;
 use fin_plugin_api::{
     FeatureId, Incompatible, NodeExcluded, Platform, PlatformExcluded, PluginKind, SchemaSubset,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use crate::registry_output::UnixMs;
 use serde_json::Value;
-
 
 /// `fin plugin search`: the newest listing of each plugin the added registries list
 /// (`plugin.search`'s `Listing[]`, wrapped).

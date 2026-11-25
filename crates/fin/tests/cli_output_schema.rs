@@ -282,7 +282,11 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         By::Person,
         &["--branch", "r1", "review", "request", "--title", "R1"],
     ),
-    ("review.show", By::Person, &["review", "show", "@/review/id"]),
+    (
+        "review.show",
+        By::Person,
+        &["review", "show", "@/review/id"],
+    ),
     (
         "review.refresh",
         By::Person,

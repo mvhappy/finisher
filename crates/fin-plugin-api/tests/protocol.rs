@@ -300,7 +300,10 @@ fn job_rights_round_trip() {
     // #571: a reach is always a list, `["*"]` for every one; the old `"all"` and a `*` beside ids are refused.
     assert!(serde_json::from_value::<Reach>(json!("all")).is_err());
     assert!(serde_json::from_value::<Reach>(json!(["*", "p1"])).is_err());
-    assert_eq!(serde_json::from_value::<Reach>(json!(["*"])).unwrap(), Reach::All);
+    assert_eq!(
+        serde_json::from_value::<Reach>(json!(["*"])).unwrap(),
+        Reach::All
+    );
     assert_eq!(serde_json::to_value(Reach::All).unwrap(), json!(["*"]));
 }
 

@@ -37,7 +37,8 @@ fn refresh(result: Value) -> Value {
 fn a_refresh_result_is_tagged_by_kind() {
     // #571 item 31: a literal tag, not a boolean `ok`.
     let error = json!({ "code": "REGISTRY_UNREACHABLE", "message": "m" });
-    let done = json!({ "id": "local", "kind": "refreshed", "registryView": entry(), "report": report() });
+    let done =
+        json!({ "id": "local", "kind": "refreshed", "registryView": entry(), "report": report() });
     let failed = json!({ "id": "local", "kind": "failed", "error": error });
     assert_eq!(check("registry.refresh", &refresh(done.clone())), Ok(()));
     assert_eq!(check("registry.refresh", &refresh(failed.clone())), Ok(()));

@@ -713,12 +713,16 @@ fn diagnostics_consent_diagnostics_on_off_unset() {
     let off = consent("off");
     assert_eq!(off["diagnostics"], "off", "{off}");
     assert_eq!(show(sd, root)["state"], "off");
-    let counted = show(sd, root)["byKind"]["cli.command"].as_u64().unwrap_or(0);
+    let counted = show(sd, root)["byKind"]["cli.command"]
+        .as_u64()
+        .unwrap_or(0);
     // finisherd.json says off now: `fin` sends nothing, and nothing is stored.
     marker_edit(&dir, sd, "while off");
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(
-        show(sd, root)["byKind"]["cli.command"].as_u64().unwrap_or(0),
+        show(sd, root)["byKind"]["cli.command"]
+            .as_u64()
+            .unwrap_or(0),
         counted
     );
     let on = consent("on");

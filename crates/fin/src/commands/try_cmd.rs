@@ -70,7 +70,11 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &TryArgs) -> Result<Value, Cor
 
 /// `try drop`'s tag (#571): the try `archived`, or a gone one `cleared`.
 fn drop_kind(mut doc: Value) -> Value {
-    let kind = if doc.get("cleared").is_some() { "cleared" } else { "archived" };
+    let kind = if doc.get("cleared").is_some() {
+        "cleared"
+    } else {
+        "archived"
+    };
     if let Some(m) = doc.as_object_mut() {
         m.insert("kind".into(), json!(kind));
     }

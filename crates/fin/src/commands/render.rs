@@ -333,7 +333,9 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
     if a.list_templates {
         let answer = backend.server_call("media.templates", json!({ "purpose": purpose }))?;
         let lines = template_lines(&answer);
-        return Ok(json!({ "kind": "templates", "templates": answer["templates"], "lines": lines }));
+        return Ok(
+            json!({ "kind": "templates", "templates": answer["templates"], "lines": lines }),
+        );
     }
     let mut req = json!({ "branch": target_branch(backend, globals)?, "purpose": purpose });
     range(backend, globals, a, &mut req)?;
