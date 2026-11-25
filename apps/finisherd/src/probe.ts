@@ -6,6 +6,8 @@ import { pathNotAllowed } from "./chain/fixes.ts";
 import { type ChainProjects, inside, libraryReach, rootsOf } from "./chain/resolve.ts";
 import { attempt, attemptJson, finError } from "./errors.ts";
 import type { CataloguedFile } from "./library/reach.ts";
+import type { Deadline } from "./media/deadline.ts";
+import { inProcessLimit, type MediaProbeWorker } from "./media/probe-worker.ts";
 import { LIMITS } from "@finisher/contracts/limits";
 
 const TAG = "asset.probe";
@@ -25,6 +27,11 @@ const TAG = "asset.probe";
  *
  * `stage` (6D Decision 13): where a sniffed SVG's bytes are copied, for `media.svgCheck` (from the
  * probe's own handle, so the check sees exactly what was probed; fin-node parses no SVG).
+ *
+ * `worker` (MEDIAIO-2 part 2): a media file whose tables are over the in-process limit
+ * (`MEDIA_LIMIT {inProcessLimit}`) is probed by a cold `media.probe` job instead, opened as this
+ * probe opened it (`media/probe-worker.ts`), within `deadline` when the caller has one; without
+ * one the in-process refusal stands.
  */
 export function probeFor(
   principal: Principal | undefined,
@@ -33,8 +40,9 @@ export function probeFor(
   path: string,
   as?: "matte",
   stage?: string,
+  worker?: { readonly probes: MediaProbeWorker; readonly deadline?: Deadline },
 ): Effect.Effect<Probe, FinError> {
-  const probed = probeFile(principal, deps, projectId, path, as === "matte" ? undefined : stage);
+  const probed = probeFile(principal, deps, projectId, path, as === "matte" ? undefined : stage, worker);
   return as === "matte" ? Effect.flatMap(probed, (p) => attemptJson<Probe>(async () => probeAsMatte(JSON.stringify(p), path))) : probed;
 }
 
@@ -69,16 +77,29 @@ function routeOf(principal: Principal | undefined, deps: ChainProjects, projectI
 
 const beneathRefused = (path: string) => (e: FinError) => (e.code === "PATH_NOT_ALLOWED" ? pathNotAllowed(TAG, path) : e);
 
-function probeFile(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string, stage: string | undefined): Effect.Effect<Probe, FinError> {
+function probeFile(
+  principal: Principal | undefined,
+  deps: ChainProjects,
+  projectId: string | undefined,
+  path: string,
+  stage: string | undefined,
+  worker: { readonly probes: MediaProbeWorker; readonly deadline?: Deadline } | undefined,
+): Effect.Effect<Probe, FinError> {
   return Effect.flatMap(routeOf(principal, deps, projectId, path), (route) => {
-    switch (route.via) {
-      case "library":
-        return attemptJson<Probe>(() => libraryProbeFile(route.row.root, route.row.rel, route.row.expect, route.row.hydrate, path, stage));
-      case "plain":
-        return attemptJson<Probe>(() => probe(path, stage));
-      case "beneath":
-        return Effect.mapError(attemptJson<Probe>(() => probeBeneath(route.root, path, stage)), beneathRefused(path));
-    }
+    const here = ((): Effect.Effect<Probe, FinError> => {
+      switch (route.via) {
+        case "library":
+          return attemptJson<Probe>(() => libraryProbeFile(route.row.root, route.row.rel, route.row.expect, route.row.hydrate, path, stage));
+        case "plain":
+          return attemptJson<Probe>(() => probe(path, stage));
+        case "beneath":
+          return Effect.mapError(attemptJson<Probe>(() => probeBeneath(route.root, path, stage)), beneathRefused(path));
+      }
+    })();
+    if (worker === undefined) return here;
+    // MEDIAIO-2 part 2: tables over the in-process limit are read by a cold worker, granted this file alone.
+    const via = route.via === "library" ? ({ via: "library", row: route.row } as const) : ({ via: "path" } as const);
+    return Effect.catchIf(here, inProcessLimit, (e) => worker.probes.probe(via, path, e, worker.deadline));
   });
 }
 
