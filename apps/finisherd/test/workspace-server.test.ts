@@ -1,7 +1,8 @@
 // `workspace.list|gc` on a server (plan 7G Task 11, Decision 13): an agent's gc asks a person
-// through the role's `default.workspace-gc` rule with the list on the card, and an approval
-// deletes exactly that list; `agent.session.delete {gcWorkspace}` (#731, a person's) collects the
-// deleted session's folder in the same call; a `plan` session's gc is `MODE_FORBIDS`; a deletion is audited
+// through the built-in managed `builtin.workspace-gc` ask (#731; no bundled role carries a gc rule
+// any more) with the list on the card, and an approval deletes exactly that list; a session-less
+// agent credential's deletion is `APPROVAL_REQUIRED`; `agent.session.delete {gcWorkspace}` (a
+// person's) collects the deleted session's folder in the same call; a `plan` session's gc is `MODE_FORBIDS`; a deletion is audited
 // without paths; a file any commit named (an undo restores it) is never listed; the console's
 // `finisherd workspace gc` needs a terminal and a y.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -45,7 +46,7 @@ const write = (rel: string, bytes = rel) => {
 };
 const details = (e: Exit) => (e.ok ? undefined : (e.error.details as Record<string, unknown>));
 
-/** An ended session with drafts, and a running session's client (a role with `default.workspace-gc`). */
+/** An ended session with drafts, and a running session's client (a bundled role: no gc rule of its own). */
 async function sessions(mode: "draft" | "plan" = "draft") {
   const ended = (await open(server.core, local, projectId)).session;
   ok(await local.call("agent.session.end", { sessionId: ended.id }));
@@ -69,7 +70,7 @@ describe("workspace gc from an agent", () => {
     const asked = await a.call("workspace.gc", { projectId, list: listed.list });
     expect(code(asked)).toBe("APPROVAL_PENDING");
     const card = server.core.store.approval(String(details(asked)!.approval))!;
-    expect(card.subject).toMatchObject({ command: "workspace.gc", rule: "default.workspace-gc", layer: "role", args: { projectId, list: listed.list } });
+    expect(card.subject).toMatchObject({ command: "workspace.gc", rule: "builtin.workspace-gc", layer: "managed", args: { projectId, list: listed.list } });
     // Meanwhile a file is added and a listed one changes.
     write(`workspace/${ended.id}/new.png`, "new");
     write(`workspace/${ended.id}/b.png`, "b changed");
@@ -102,6 +103,20 @@ describe("workspace gc from an agent", () => {
     expect(code(long)).toBe("INVALID_REQUEST");
     expect(server.core.store.approvals(live.id)).toEqual([]);
     expect(listed.deleted.every((p) => existsSync(join(dir, p)))).toBe(true);
+  });
+
+  test("a session-less agent credential's deletion is APPROVAL_REQUIRED (#731): no card, nothing deleted; its dry run lists", async () => {
+    const { ended } = await sessions();
+    const owner = await server.console();
+    const minted = ok<{ file: CredentialFile }>(await confirmed(owner, "auth.credential.mint", { kind: "agent", label: "gc", scopes: ["project.read", "project.write"], projects: [projectId] }));
+    const { client: bare } = await server.proveAs(minted.file);
+    const listed = ok<WorkspaceGcSuccess>(await bare.call("workspace.gc", { projectId, dryRun: true }));
+    expect(listed.deleted).toEqual([`workspace/${ended.id}/a.png`, `workspace/${ended.id}/b.png`]);
+    const asked = await bare.call("workspace.gc", { projectId, list: listed.list });
+    expect(code(asked)).toBe("APPROVAL_REQUIRED");
+    expect(existsSync(join(dir, `workspace/${ended.id}/a.png`))).toBe(true);
+    // A person's deletion of the same list goes ahead.
+    expect(ok<WorkspaceGcSuccess>(await local.call("workspace.gc", { projectId, list: listed.list })).deleted).toHaveLength(2);
   });
 
   test("a reader is SCOPE_DENIED before its list is checked, and cannot refresh a kept list (re-review 5)", async () => {
