@@ -123,7 +123,8 @@ struct Kept {
 struct Memo {
     sources: Sources,
     /// The bytes read from them, by SHA-256: given again while their file stamps the same (a
-    /// stat, not a read and a hash, for every frame that draws them), read again once it does not.
+    /// no-follow reopen and fstat, not a read and a hash, for every frame that draws them), read
+    /// again once it does not.
     kept: HashMap<String, Kept>,
     /// Their bytes together, at most `cap`.
     held: usize,
