@@ -17,8 +17,16 @@
 // so a `deny`, `ask` or hook written for an old name keeps holding; a remembered allow resolves
 // its own spelling instead (`rules.ts`). Every function here is over one registry
 // (`commandNaming`); the exports are the exported registry's.
+//
+// Plugin commands (#550): a naming made with the host's record (`PluginNames`,
+// `plugins/command-names.ts`) names a plugin command by every spelling of its set too (the names
+// and aliases any installed version had, merged, never removed), right after the spelling the host
+// gives: `alias` for a live alias of the same command in the installed version, `retired` for any
+// other. `resolve` answers for a recorded plugin spelling as for a registry one: its current name,
+// a live alias of its command, or retired (a dropped name, a retired alias, any spelling of a
+// plugin not installed). Without the record a plugin command is one name, compared as written.
 import { type FinRpcTag, PLUGIN_COMMAND_NAME } from "@finisher/contracts";
-import { type CommandResolution, idOf, REGISTRY, type Registry, type RegistryMatch, resolveCommand } from "@finisher/contracts/registry";
+import { idOf, REGISTRY, type Registry, type RegistryAlias, type RegistryMatch, resolveCommand } from "@finisher/contracts/registry";
 import { globMatch } from "./glob.ts";
 
 /**
@@ -241,6 +249,27 @@ export interface RenameReport {
   readonly oldNamesOnly?: true;
 }
 
+/**
+ * What a spelling names (arch D54): `resolveCommand`'s answer narrowed to the command's name, so a
+ * plugin command (no registry row) answers too.
+ */
+export type NameResolution =
+  | { readonly kind: "current"; readonly command: { readonly name: string } }
+  | { readonly kind: "alias" | "retired"; readonly command: { readonly name: string }; readonly alias: RegistryAlias }
+  | { readonly kind: "unknown" };
+
+/** One spelling of a plugin command's set: `command` the current name it runs as in the installed version, when it runs. */
+export interface PluginSpelling {
+  readonly spelling: string;
+  readonly command?: string;
+}
+
+/** The host's record of plugin command names (#550; `plugins/command-names.ts` `pluginNames`). */
+export interface PluginNames {
+  /** The set of `plugin:<id>/<command>` `spelling`, every spelling full; none when it was never recorded. */
+  setOf(spelling: string): ReadonlyArray<PluginSpelling> | undefined;
+}
+
 export interface CommandNaming {
   /** Every name a call goes by, most specific command first, each with its aliases, then `rpc:<method>`. */
   candidatesOf(method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[];
@@ -248,13 +277,38 @@ export interface CommandNaming {
   commandsOf(method: string, payload: unknown, trusted?: TrustedContext): string[];
   /** The command id of a `fin` argv (`["item", "trim", "c1"]` → `item.trim`); words no command spells come back as given. */
   commandOfArgv(input: unknown): string | undefined;
-  resolve(name: string): CommandResolution;
+  resolve(name: string): NameResolution;
   renameOf(pattern: string): RenameReport;
 }
 
-/** Names calls through `registry` (module docs). */
-export function commandNaming(registry: Registry): CommandNaming {
+/** A recorded plugin spelling's resolution (module docs); unknown when it was never recorded. */
+function resolvePlugin(name: string, plugins: PluginNames | undefined): NameResolution {
+  const set = plugins?.setOf(name);
+  const me = set?.find((s) => s.spelling === name);
+  if (set === undefined || me === undefined) return { kind: "unknown" };
+  if (me.command === name) return { kind: "current", command: { name } };
+  if (me.command !== undefined) return { kind: "alias", command: { name: me.command }, alias: { name, state: "live" } };
+  // A retired spelling stands for a command of its set the installed version runs, if any.
+  return { kind: "retired", command: { name: set.find((s) => s.command !== undefined)?.command ?? name }, alias: { name, state: "retired" } };
+}
+
+/** Names calls through `registry`, and plugin commands through the host's record `plugins` when given (module docs). */
+export function commandNaming(registry: Registry, plugins?: PluginNames): CommandNaming {
   const BY_METHOD = byMethod(registry);
+  /** A plugin command the host names, then the other spellings of its set (module docs). */
+  const spellPlugin = (name: string): CommandCandidate[] => {
+    const set = plugins?.setOf(name);
+    if (set === undefined) return [{ spelling: name, via: "server" }];
+    const command = set.find((s) => s.spelling === name)?.command ?? name;
+    const others = set
+      .filter((s) => s.spelling !== name)
+      .map((s): CommandCandidate => ({ command, spelling: s.spelling, via: s.spelling === command ? "current" : s.command === command ? "alias" : "retired" }));
+    return [{ command, spelling: name, via: "server" }, ...others];
+  };
+  const resolve = (name: string): NameResolution => {
+    const r = resolveCommand(name, registry);
+    return r.kind === "unknown" ? resolvePlugin(name, plugins) : r;
+  };
   const spell = (name: string, via: "current" | "server"): CommandCandidate[] => {
     const r = resolveCommand(name, registry);
     if (r.kind === "unknown") return [{ command: name, spelling: name, via }];
@@ -277,7 +331,7 @@ export function commandNaming(registry: Registry): CommandNaming {
     const plain = candidates.filter((c) => c.conditions.length === 0);
     const general = specific.length === 0 || (method === "tx.commit" && severalOps(payload)) ? plain : [];
     const named = [...specific, ...general].flatMap((c) => spell(c.name, SERVER_NAMED[method]?.includes(c) === true ? "server" : "current"));
-    const out = [...(plugin === undefined ? [] : [{ spelling: plugin, via: "server" as const }]), ...named, { spelling: `rpc:${method}`, via: "rpc" as const }];
+    const out = [...(plugin === undefined ? [] : spellPlugin(plugin)), ...named, { spelling: `rpc:${method}`, via: "rpc" as const }];
     const seen = new Set<string>();
     return out.filter((c) => {
       if (seen.has(c.spelling)) return false;
@@ -298,14 +352,15 @@ export function commandNaming(registry: Registry): CommandNaming {
       }
       return words.join(".");
     },
-    resolve: (name) => resolveCommand(name, registry),
+    resolve,
     renameOf: (pattern) => {
-      const r = resolveCommand(pattern, registry);
+      const r = resolve(pattern);
       const old = registry.commands.flatMap((c) => (c.dynamic === true ? [] : (c.aliases ?? []).map((a) => a.name)));
       const current = registry.commands.filter((c) => c.dynamic !== true).map((c) => c.name);
-      const oldOnly = old.some((n) => globMatch(pattern, n)) && !current.some((n) => globMatch(pattern, n));
+      // A plugin spelling is reported when the pattern is exactly one (its sets are not listed).
+      const oldOnly = (old.some((n) => globMatch(pattern, n)) && !current.some((n) => globMatch(pattern, n))) || ((r.kind === "alias" || r.kind === "retired") && r.command.name.startsWith("plugin:"));
       return {
-        ...(r.kind === "alias" || r.kind === "retired" ? { renamed: { to: r.command.name, state: r.alias.state } } : {}),
+        ...((r.kind === "alias" || r.kind === "retired") && r.command.name !== pattern ? { renamed: { to: r.command.name, state: r.alias.state } } : {}),
         ...(oldOnly ? { oldNamesOnly: true as const } : {}),
       };
     },

@@ -1,5 +1,5 @@
 // The `plugins` chain's tables (8A Task 9a, spec §5.1): the only module that touches
-// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s). Importing it registers the chain
+// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s). Importing it registers the chain
 // (`main.ts` imports it before it opens the control store). Statements are prepared once.
 import type { StatementSync } from "node:sqlite";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
@@ -12,8 +12,9 @@ import { plugins0004 } from "../control/migrations/plugins/0004.ts";
 import { plugins0005 } from "../control/migrations/plugins/0005.ts";
 import { plugins0006 } from "../control/migrations/plugins/0006.ts";
 import { plugins0007 } from "../control/migrations/plugins/0007.ts";
+import { plugins0008 } from "../control/migrations/plugins/0008.ts";
 
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007], { formatVersion: 7, minReaderVersion: 1 });
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008], { formatVersion: 8, minReaderVersion: 1 });
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;

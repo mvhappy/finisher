@@ -1,0 +1,190 @@
+// Plugin command aliases in rules and hooks (#550, arch D54 for `plugin:` names): over the plugin
+// host's record of command names (`plugins/command-names.ts`, a real `plugins` chain), a plugin
+// command is named by every spelling of its set; a deny or ask through any of them holds for
+// ever; a remembered allow lifts only through a current name or a live alias of the installed
+// version (never a sibling's name, never a dropped or retired one); a hook's `match` on an old
+// name still fires; a listed rule reports a plugin alias.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Principal, Rule, Session } from "@finisher/contracts";
+import { REGISTRY } from "@finisher/contracts/registry";
+import { Effect } from "effect";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { type CommandNaming, commandNaming } from "../src/agent/command-of.ts";
+import { NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
+import { listed } from "../src/agent/rules-rpc.ts";
+import type { PolicyInput } from "../src/chain/policy.ts";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { chainHooks } from "../src/hooks/chain.ts";
+import type { HookAt } from "../src/hooks/engine.ts";
+import { globMatch } from "../src/agent/glob.ts";
+import { commandNamesOf, type ManifestCommand, pluginNames } from "../src/plugins/command-names.ts";
+import "../src/plugins/tables.ts";
+
+const ID = "@acme/tool";
+const P = (c: string) => `plugin:${ID}/${c}`;
+const SESSION = { id: "01S0000000000000000000000S", projectId: "01P", role: "editor", mode: "draft", provider: "openrouter", rootBranch: "br1" } as unknown as Session;
+const AGENT: Principal = { kind: "agent", id: SESSION.id, scopes: ["project.read", "project.write"], projects: ["01P"], branches: ["br1"], human: false };
+
+let dir: string;
+let control: ControlStore;
+let naming: CommandNaming;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "plugin-aliases-"));
+  control = openControlStore(dir, { serverId: "sid-1", checkpoint: false });
+  naming = commandNaming(REGISTRY, pluginNames(commandNamesOf(control)));
+});
+
+afterEach(async () => {
+  await control.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** Installs a version of `@acme/tool` with `commands` (as the lifecycle does, in a transaction). */
+const install = (commands: ManifestCommand[], id = ID) => control.tx(() => commandNamesOf(control).record(id, commands));
+const live = (name: string) => ({ name, state: "live" as const });
+const retired = (name: string) => ({ name, state: "retired" as const });
+
+const rule = (effect: Rule["effect"], command: string, id = `${effect}.${command}`): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
+/** The call running `command` of the installed version, as a person's `plugin.command.run` names it. */
+const run = (command: string) => naming.candidatesOf("plugin.command.run", { name: P(command) });
+/** `rules` decided for running `command`, with `remembered` proven remembered allows of the session's project. */
+const decide = (rules: readonly Rule[], command: string, remembered: readonly Rule[] = []) =>
+  new RuleSet([...rules, ...remembered], { remembered: new Map(remembered.map((r) => [r, { projectId: "01P" }])), projectIds: ["01P"] }, naming).decide(run(command), SESSION, NOTHING_RESOLVED);
+
+describe("naming", () => {
+  test("a plugin command is named by its set: the host's spelling, its live aliases, then retired and dropped ones", () => {
+    install([{ name: "tidy", aliases: [live("clean"), retired("neat")] }]);
+    expect(run("tidy")).toEqual([
+      { command: P("tidy"), spelling: P("tidy"), via: "server" },
+      { command: P("tidy"), spelling: P("clean"), via: "alias" },
+      { command: P("tidy"), spelling: P("neat"), via: "retired" },
+      { spelling: "rpc:plugin.command.run", via: "rpc" },
+    ]);
+    // A commit the host says the plugin made is named the same way.
+    expect(naming.commandsOf("tx.commit", { tx: { ops: [] } }, { via: { plugin: `${ID}@1.0.0`, command: "tidy" } }).slice(0, 3)).toEqual([P("tidy"), P("clean"), P("neat")]);
+    // A version without the alias: the spelling stays in the set, no longer live.
+    install([{ name: "tidy" }]);
+    expect(run("tidy").map((c) => [c.spelling, c.via])).toEqual([
+      [P("tidy"), "server"],
+      [P("clean"), "retired"],
+      [P("neat"), "retired"],
+      ["rpc:plugin.command.run", "rpc"],
+    ]);
+    // Never recorded (another plugin, or a naming without the record): one name, as written.
+    expect(run("other")[0]).toEqual({ spelling: P("other"), via: "server" });
+    expect(commandNaming(REGISTRY).candidatesOf("plugin.command.run", { name: P("tidy") })[0]).toEqual({ spelling: P("tidy"), via: "server" });
+  });
+
+  test("resolve answers for recorded plugin spellings", () => {
+    install([{ name: "tidy", aliases: [live("clean"), retired("neat")] }]);
+    expect(naming.resolve(P("tidy"))).toEqual({ kind: "current", command: { name: P("tidy") } });
+    expect(naming.resolve(P("clean"))).toEqual({ kind: "alias", command: { name: P("tidy") }, alias: { name: P("clean"), state: "live" } });
+    expect(naming.resolve(P("neat"))).toEqual({ kind: "retired", command: { name: P("tidy") }, alias: { name: P("neat"), state: "retired" } });
+    expect(naming.resolve(P("other"))).toEqual({ kind: "unknown" });
+    expect(naming.resolve("plugin:@acme/other/tidy")).toEqual({ kind: "unknown" });
+    // The registry's own names are unchanged.
+    expect(naming.resolve("render").kind).toBe("current");
+  });
+
+  test("a listed rule reports a plugin alias", () => {
+    install([{ name: "tidy", aliases: [live("clean"), retired("neat")] }]);
+    const at = (command: string) => listed(rule("deny", command), true, false, naming);
+    expect(at(P("clean"))).toMatchObject({ renamed: { to: P("tidy"), state: "live" }, oldNamesOnly: true });
+    expect(at(P("neat"))).toMatchObject({ renamed: { to: P("tidy"), state: "retired" }, oldNamesOnly: true });
+    expect(at(P("tidy"))).not.toHaveProperty("renamed");
+    expect(at(P("tidy"))).not.toHaveProperty("oldNamesOnly");
+  });
+});
+
+describe("rules", () => {
+  test("a deny or ask through a dropped alias holds for ever; the outcome names the current command", () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    install([{ name: "tidy" }]);
+    expect(decide([rule("deny", P("clean"))], "tidy")).toMatchObject({ effect: "deny", command: P("tidy"), matchedAs: P("clean") });
+    expect(decide([rule("ask", P("clean"))], "tidy")).toMatchObject({ effect: "ask", command: P("tidy"), matchedAs: P("clean") });
+    // Through a glob over old names too.
+    expect(decide([rule("deny", "plugin:@acme/tool/cl*")], "tidy").effect).toBe("deny");
+    // A renamed command: the rule on the old name holds for the new one.
+    install([{ name: "sweep", aliases: [retired("tidy")] }]);
+    expect(decide([rule("deny", P("clean"))], "sweep")).toMatchObject({ effect: "deny", command: P("sweep"), matchedAs: P("clean") });
+  });
+
+  test("a remembered allow lifts through a current name or a live alias, never a dropped one", () => {
+    install([{ name: "tidy", aliases: [live("clean"), retired("neat")] }]);
+    const ask = rule("ask", P("tidy"));
+    expect(decide([ask], "tidy").effect).toBe("ask");
+    expect(decide([ask], "tidy", [rule("allow", P("tidy"))]).effect).toBe("allow");
+    expect(decide([ask], "tidy", [rule("allow", P("clean"))]).effect).toBe("allow");
+    // A retired alias lifts nothing, and the card says so.
+    expect(decide([ask], "tidy", [rule("allow", P("neat"))])).toMatchObject({ effect: "ask", retiredRemembered: P("neat") });
+    // The next version drops `clean`: its remembered allow lifts nothing any more.
+    install([{ name: "tidy" }]);
+    expect(decide([ask], "tidy", [rule("allow", P("clean"))])).toMatchObject({ effect: "ask", retiredRemembered: P("clean") });
+    // An ask through the old name is lifted by the current name's remembered allow.
+    expect(decide([rule("ask", P("clean"))], "tidy", [rule("allow", P("tidy"))]).effect).toBe("allow");
+    // A deny is never lifted.
+    expect(decide([rule("deny", P("clean"))], "tidy", [rule("allow", P("tidy"))]).effect).toBe("deny");
+  });
+
+  test("a remembered allow of a sibling in the set lifts nothing", () => {
+    // 1.0: two commands; 2.0 folds `sort` into `tidy` as an alias; 3.0 splits them again. The set
+    // stays merged (a deny on either holds for both), but each lifts only itself.
+    install([{ name: "tidy" }, { name: "sort" }]);
+    install([{ name: "tidy", aliases: [live("sort")] }]);
+    install([{ name: "tidy" }, { name: "sort" }]);
+    expect(naming.resolve(P("sort"))).toEqual({ kind: "current", command: { name: P("sort") } });
+    const ask = rule("ask", P("tidy"));
+    expect(decide([ask], "tidy", [rule("allow", P("sort"))]).effect).toBe("ask");
+    expect(decide([ask], "tidy", [rule("allow", P("tidy"))]).effect).toBe("allow");
+    expect(decide([rule("deny", P("sort"))], "tidy")).toMatchObject({ effect: "deny", matchedAs: P("sort") });
+  });
+
+  test("a plugin's names are its own: another plugin's spelling lifts and denies nothing", () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    install([{ name: "tidy" }], "@acme/other");
+    expect(decide([rule("deny", "plugin:@acme/other/clean")], "tidy").effect).toBe("allow");
+    expect(decide([rule("ask", P("tidy"))], "tidy", [rule("allow", "plugin:@acme/other/tidy")]).effect).toBe("ask");
+  });
+
+  test("uninstalled: the names stay and nothing lifts; a deny still holds", () => {
+    install([{ name: "tidy", aliases: [live("clean")] }]);
+    commandNamesOf(control).uninstalled(ID);
+    expect(naming.resolve(P("clean")).kind).toBe("retired");
+    expect(decide([rule("deny", P("clean"))], "tidy").effect).toBe("deny");
+    expect(decide([rule("ask", P("tidy"))], "tidy", [rule("allow", P("clean"))]).effect).toBe("ask");
+  });
+
+  test("a developer plugin's own manifest names it, recorded nowhere", () => {
+    const names = commandNamesOf(control);
+    names.useDev("@dev/probe", [{ name: "tidy", aliases: [live("clean"), retired("neat")] }]);
+    const dev = (c: string) => `plugin:@dev/probe/${c}`;
+    expect(naming.candidatesOf("plugin.command.run", { name: dev("tidy") }).map((c) => c.spelling)).toEqual([dev("tidy"), dev("clean"), dev("neat"), "rpc:plugin.command.run"]);
+    expect(names.all("@dev/probe")).toEqual([]);
+    names.dropDev("@dev/probe");
+    expect(naming.resolve(dev("clean"))).toEqual({ kind: "unknown" });
+  });
+});
+
+describe("hooks", () => {
+  test("a PreCommand hook's match on an old name fires for the renamed command", async () => {
+    install([{ name: "sweep", aliases: [live("tidy")] }]);
+    const fired: HookAt[] = [];
+    const engine = {
+      fire: (_event: string, at: HookAt) => Effect.sync(() => (fired.push(at), {})),
+      observe: () => undefined,
+    };
+    const points = chainHooks({ engine: engine as never, sessions: { get: () => SESSION }, reviews: () => undefined, naming });
+    const input = { tag: "plugin.command.run", principal: AGENT, payload: { name: P("sweep") }, projectIds: ["01P"] } as unknown as PolicyInput;
+    await Effect.runPromise(points.preCommand(input));
+    const names = fired[0]!.names!;
+    expect(names).toContain(P("tidy"));
+    expect(names.some((n) => globMatch(P("tidy"), n))).toBe(true);
+    // Without the record a hook on the old name sees only the new one.
+    const bare = chainHooks({ engine: engine as never, sessions: { get: () => SESSION }, reviews: () => undefined });
+    await Effect.runPromise(bare.preCommand(input));
+    expect(fired[1]!.names).toEqual([P("sweep"), "rpc:plugin.command.run"]);
+  });
+});

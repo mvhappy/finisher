@@ -10,7 +10,10 @@
 //   the refusal and the card name the current command (`matchedAs`: the spelling matched). A
 //   remembered allow resolves its own spelling: a current name or a live alias lifts exactly
 //   that command (never another command of the same RPC), a retired alias lifts nothing (the
-//   card says so), anything else (`tool:`, `rpc:`, a plugin command) compares as written.
+//   card says so), anything else (`tool:`, `rpc:`) compares as written. A plugin command
+//   (#550) is named by every spelling the host's record has in its set; a remembered allow lifts
+//   it only through its current name or a live alias of it in the installed version, never a
+//   sibling's name or a dropped one; a plugin spelling never recorded compares as written.
 // - **Layers** (`managed` > `local` > `project` > `user` > `role`; owner decision 2026-11-08,
 //   Claude Code's model): every applicable rule of every layer is combined. **A `deny` in any
 //   layer wins, then an `ask`, then `allow`; no match is `allow`** within the scopes. Layer
