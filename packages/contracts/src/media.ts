@@ -52,13 +52,13 @@ export const MediaLookPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
   originals: Schema.optional(Schema.Boolean),
 });
-/** The generated `LookResult` (`wait`), or `{job}` (the job's id: `wait: false`, #571 item 4). */
+/** The generated `LookResult` (`wait`) with its `frames` as `stills` (#571), or `{job}` (the job's id: `wait: false`, #571 item 4). */
 export const MediaLookSuccess = Schema.Unknown;
 /** The generated `MediaCapabilities` (v2): `{codecs, audio, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
 export const MediaCapabilitiesSuccess = Schema.Unknown;
 /**
  * 6B-1 Task 13: the media cache (spec §7.2). `media.cache.status` (`server.read`) answers the
- * generated `CacheStatus` (`{bytes, entries, capBytes, pinned, byRecipe}`); `media.cache.gc`
+ * generated `CacheStatus` (`{bytes, entriesTotal, capBytes, pinnedTotal, byRecipe}`); `media.cache.gc`
  * (`settings.admin`, the owner's) evicts unpinned entries, least recently used first, down to
  * the cap (`media.cacheMaxGiB` in `settings.json`, default `min(50 GiB, 15 % of the volume)`)
  * or to `toGiB` when lower, and answers the generated `CacheGcResult` (`{evicted, freedBytes,
