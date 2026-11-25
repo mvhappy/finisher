@@ -1,8 +1,8 @@
 //! [`Store::seen_summary`] (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 4): what other
 //! authors committed on a branch's lineage in a window `(from, upTo]`, for `branch.seen`. An
 //! agent's read cursor moves only through a window whose every record of another author (and
-//! every merge or cherry-pick copy of the reader's own, #746) was delivered, so the answer lists them oldest first, at most [`SEEN_NOTICES_MAX`], and says how
-//! many more there are.
+//! every merge or cherry-pick copy of the reader's own, #746) was delivered, so the answer lists
+//! them oldest first, at most [`SEEN_NOTICES_MAX`], and says how many more there are.
 //!
 //! The query is bounded whatever the window's size: at most [`SEEN_SCAN_MAX`] revs past `from`
 //! are scanned per call (#634; a longer window is read in parts: `through` stops where the scan
@@ -29,7 +29,7 @@ const ROWS_PER_READ: u64 = 256;
 /// per read and ack.
 pub const SEEN_SCAN_MAX: u64 = fin_core::rebase::SEEN_WINDOW_MAX as u64;
 
-/// One record of another author: its rev, author and txId, and the first entity ids its diff
+/// One listed record (another author's, or a copy of the reader's own): its rev, author and txId, and the first entity ids its diff
 /// changed (in diff order, each once; `fin log <txId>` shows the rest).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,9 +41,9 @@ pub struct SeenNotice {
     pub ids_total: u64,
 }
 
-/// The other authors' records in `(from, through]` and the branch's head and generation, read
-/// together. `through` is the window's end when `more` is 0, else the rev of the last listed
-/// notice: every other author's record up to it is listed.
+/// The listed records in `(from, through]` (other authors', and the reader's own copies) and the
+/// branch's head and generation, read together. `through` is the window's end when `more` is 0,
+/// else the rev of the last listed notice: every such record up to it is listed.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeenSummary {
