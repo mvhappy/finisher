@@ -337,7 +337,8 @@ fn an_archived_ancestor_with_a_differing_seed_holds_its_descendants() {
     );
 }
 
-/// `SEED_DIFFERS`'s details are keys the journal keeps too.
+/// `SEED_DIFFERS`'s `readOnly` detail is a known key. Status warnings are not journaled, so
+/// this keeps the table honest rather than guarding the journal.
 #[test]
 fn seed_differs_details_are_known_keys() {
     let e = env();
