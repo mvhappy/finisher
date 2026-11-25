@@ -143,8 +143,7 @@ export function secretsWarnings(backend: VaultBackend): ReadonlyArray<Record<str
   return [
     {
       code: "SECRETS_FILE_STORE",
-      reason: backend.reason ?? "requested",
-      wrapped: backend.kind === "fileWrapped",
+      details: { reason: backend.reason ?? "requested", wrapped: backend.kind === "fileWrapped" },
       message:
         backend.kind === "fileWrapped"
           ? "the server keeps its secrets in encrypted files in its data folder"

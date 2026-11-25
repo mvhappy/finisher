@@ -53,9 +53,9 @@ async function purge(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<
   const what = all
     ? "This removes every entry of the server's security audit log."
     : `This removes the audit log entries from before ${new Date(before!).toISOString()}.`;
-  const { removed } = await withConnection(ctx, (c) =>
-    confirmed<{ removed: number }>(c, ctx.prompt, what, typeName("word", "audit"), "auth.audit.purge", all ? { all: true } : { before }),
+  const { removedTotal } = await withConnection(ctx, (c) =>
+    confirmed<{ removedTotal: number }>(c, ctx.prompt, what, typeName("word", "audit"), "auth.audit.purge", all ? { all: true } : { before }),
   );
-  ctx.output.out(`Removed ${removed} audit entries.`);
+  ctx.output.out(`Removed ${removedTotal} audit entries.`);
   return 0;
 }
