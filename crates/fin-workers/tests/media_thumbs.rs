@@ -473,7 +473,10 @@ fn a_failed_finish_fails_the_job_not_the_acknowledged_items() {
     // `t0.png`, kept from the first attempt, is now a link: the finish refuses to open it.
     let dir = entry(&job, &p.key);
     std::fs::remove_file(dir.join("t0.png")).unwrap();
-    link(&dir.join("t1.png"), &dir.join("t0.png"));
+    if !link(&dir.join("t1.png"), &dir.join("t0.png")) {
+        eprintln!("skipped: no symlink privilege");
+        return;
+    }
     let mut retry = p.clone();
     retry.only = Some(vec!["2".into(), "3".into()]);
     let second = go(&job, &retry);
@@ -491,14 +494,22 @@ fn a_failed_finish_fails_the_job_not_the_acknowledged_items() {
     assert!(!dir.join(META_FILE).exists());
 }
 
+/// A file link at `at`; `false` where links cannot be made (Windows without the symlink
+/// privilege or Developer Mode, #689).
 #[cfg(unix)]
-fn link(target: &Path, at: &Path) {
+fn link(target: &Path, at: &Path) -> bool {
     std::os::unix::fs::symlink(target, at).unwrap();
+    true
 }
 
 #[cfg(windows)]
-fn link(target: &Path, at: &Path) {
-    std::os::windows::fs::symlink_file(target, at).unwrap();
+fn link(target: &Path, at: &Path) -> bool {
+    match std::os::windows::fs::symlink_file(target, at) {
+        Ok(()) => true,
+        // ERROR_PRIVILEGE_NOT_HELD: no symlink privilege or Developer Mode; anything else fails.
+        Err(e) if e.raw_os_error() == Some(1314) => false,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 /// Makes the `1080` proxy of `spec` and returns its job (the entry is `out/<key>/`).
