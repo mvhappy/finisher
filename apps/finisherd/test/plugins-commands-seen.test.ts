@@ -2,7 +2,8 @@
 // `2026-11-23-arch-seen-rev.md` Task 5): the host reads an `agent` or `mcp` invoker's read cursor
 // once, beside the snapshot pin, and passes it in the trusted host options of the nested commit;
 // the chain stamps from it, never from the table again, and a client cannot set it. A person's
-// payload `seenRev` is its own, read at the pinned snapshot's generation. The store judges the
+// payload `seenRev` is its own, judged at the payload's `seenGeneration` (#690), else at the
+// pinned snapshot's generation; a recorded rewind (`recordRewindForTest`) is real. The store judges the
 // write (plan Task 3; #634): a refusal is `outcome: conflict` with the `CONFLICT`'s details, a dry
 // run too. The probe under the real plugin host, job engine, project registry and chain
 // (`plugin-command-rig.ts`), with read cursors in a real `control.db`.
@@ -176,6 +177,69 @@ describe("plugin commands carry the invoker's seenRev", () => {
     value(await r.edit({ seenRev: await r.head() }));
     expect(seenOf(r)).toMatchObject({ seenRev: 1 });
     expect(last(r).payload.tx.seenRev).toBe(1);
+  });
+
+  test("an agent's payload seenGeneration is ignored, as its seenRev is", async () => {
+    const r = await rig();
+    r.as(MCP);
+    const g = await generation(r);
+    r.cursors.seed(AUTHOR, r.projectId, r.main, { rev: 1, generation: g });
+    // A generation of no history at all would be HISTORY_REWOUND if it reached the store.
+    expect(value(await r.edit({ seenRev: await r.head(), seenGeneration: { incarnation: "other", n: 0 } }))).toMatchObject({ outcome: "accepted" });
+    expect(seenOf(r)).toMatchObject({ seenRev: 1, seenGeneration: g });
+    expect(hostCommitOf(last(r).options)).not.toHaveProperty("seenGeneration");
+  });
+
+  describe("a person's payload seenGeneration (#690)", () => {
+    /** Records a rewind of `main` from `fromRev`, as an import would: the generation moves on. */
+    const rewind = (r: Rig, fromRev: number) => Effect.runPromise(r.projects.on<number>(r.projectId, async (e) => String(e.recordRewindForTest(r.main, fromRev))));
+    const at = (r: Rig, x: number, seenRev: number, seenGeneration?: unknown) => r.run("edit", { op: "command", out: JSON.stringify({ kind: "tx", ops: [insert(x, 1, r.ids["$a"])] }) }, { seenRev, ...(seenGeneration === undefined ? {} : { seenGeneration }) });
+
+    test("a stale cursor at or above a rewind since is HISTORY_REWOUND {seenRev}", async () => {
+      const r = await rig();
+      r.as(LOCAL);
+      const read = await r.head();
+      const g0 = await generation(r);
+      await rewind(r, read);
+      expect((await generation(r)).n).toBe(g0.n + 1);
+      expect(errorOf(await at(r, 5, read, g0))).toMatchObject({ code: "HISTORY_REWOUND", details: { seenRev: read } });
+      expect(await r.head()).toBe(read);
+      // At the pin's generation (the payload carrying none) the same rev would be judged.
+      expect(value(await at(r, 5, read))).toMatchObject({ outcome: "accepted", rev: read + 1 });
+    });
+
+    test("a stale cursor below every rewind since is judged and names the other author", async () => {
+      const r = await rig();
+      r.as(LOCAL);
+      const read = await r.head();
+      const g0 = await generation(r);
+      // Another author's record after the person's read, then a rewind above the read.
+      await r.commit(tx("t-other", read, [insert(5, 2, r.ids["$a"])]));
+      await rewind(r, read + 1);
+      const out = value(await at(r, 5, read, g0));
+      expect(out).toMatchObject({ outcome: "conflict", rev: read + 1, details: { seen: { seenRev: read, head: read + 1 } } });
+      const conflicts = (out.details as { conflicts: Array<{ details: { since: { rev: number; author: string } } }> }).conflicts;
+      expect(conflicts[0]!.details.since).toMatchObject({ rev: read + 1, author: "test" });
+      expect(hostCommitOf(last(r).options)).toMatchObject({ seenGeneration: g0 });
+      expect(await r.head()).toBe(read + 1);
+    });
+
+    test("the payload's generation, not the pin's, goes to the store (a rewind between fin's snapshot and the pin)", async () => {
+      const r = await rig();
+      r.as(LOCAL);
+      const read = await r.head();
+      // `fin` read the branch at g0; the rewind lands before the host pins its snapshot.
+      const g0 = await generation(r);
+      await rewind(r, read + 1);
+      const pinned = await generation(r);
+      expect(pinned).not.toEqual(g0);
+      expect(value(await at(r, 5, read, g0))).toMatchObject({ outcome: "accepted", rev: read + 1 });
+      expect(last(r).payload.tx.seenRev).toBe(read);
+      expect(hostCommitOf(last(r).options)).toMatchObject({ seenGeneration: g0 });
+      // Without one, the pin's.
+      value(await at(r, 10, read + 1));
+      expect(hostCommitOf(last(r).options)).toMatchObject({ seenGeneration: pinned });
+    });
   });
 
   test("dry_run_reports_the_conflict", async () => {

@@ -33,19 +33,26 @@
 //! refusal is the answer, with the author, the rev and the changes that refused it
 //! (`commands::fixes::seen_conflict`).
 //!
-//! A `fin @<id>` run of a writing command sends the file cursor only when it was read at the
-//! branch's generation now ([`for_plugin`]): the payload names no generation, so a cursor of a
-//! rebuilt or rewound history runs blind from the head `fin` sees.
+//! A `fin @<id>` run of a writing command sends the file cursor at its own generation as
+//! `seenGeneration` ([`for_plugin`]; no cursor: the snapshot's rev at its generation), judged as
+//! a commit's is (#690). Against a server without [`PLUGIN_FEATURE`] the payload names no
+//! generation, so the cursor goes only when it was read at the branch's generation now; else
+//! the run is blind from the head `fin` sees.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use fin_core::{CoreError, Tx};
-use serde_json::Value;
+use fin_plugin_api::protocol::SeenGeneration;
+use serde_json::{Value, json};
 
 use crate::backend::{Backend, CommitOpts, Snapshot};
 use crate::commands::{author, author_stamped, branch, fixes, seen_flag};
 use crate::config::{self, SeenCursor};
+
+/// The `server.hello` feature of a server whose `plugin.command.run` takes `seenGeneration`
+/// (`@finisher/contracts` `PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY`, #690).
+pub const PLUGIN_FEATURE: &str = "plugin.command.seenGeneration";
 
 /// What a committed answer moves: the file cursor a write was sent with.
 #[derive(Debug, PartialEq)]
@@ -128,24 +135,57 @@ pub fn for_write(
     Ok(())
 }
 
-/// `plugin.command.run`'s `seenRev` for a run on the branch reference `branch` (Task 5: the
-/// server judges it at the generation of the snapshot it pins for the command): the file
-/// cursor when it was read at the branch's generation now, else (none, or one of a rewound
-/// history the payload cannot name) the head `fin` sees, a blind write. `None` where nothing is
-/// sent (as [`for_write`]). The run's answer has no `seenThrough`: the cursor does not move.
-pub fn for_plugin(backend: &dyn Backend, branch: &str) -> Result<Option<u64>, CoreError> {
+/// `plugin.command.run`'s `seenRev` and `seenGeneration` for a run on the branch reference
+/// `branch`, as the module says: `(None, None)` where nothing is sent (as [`for_write`]), no
+/// generation against a server without [`PLUGIN_FEATURE`] (the server judges the rev at the
+/// snapshot it pins). The run's answer has no `seenThrough`: the cursor does not move.
+pub fn for_plugin(
+    backend: &dyn Backend,
+    branch: &str,
+) -> Result<(Option<u64>, Option<SeenGeneration>), CoreError> {
     if backend.dry_run_only() || !backend.has_feature(super::FEATURE) || kept() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let snap = backend.snapshot(branch)?;
     let Some(now) = snap.generation.as_ref() else {
-        return Ok(None);
+        return Ok((None, None));
     };
-    let cursor = file_cursor(backend, branch)?.and_then(|(.., c)| c);
-    Ok(Some(match cursor {
-        Some(c) if &c.generation == now => c.rev,
-        _ => snap.rev,
-    }))
+    let (sd, cursor) = match file_cursor(backend, branch)? {
+        Some((sd, _, c)) => (Some(sd), c),
+        None => (None, None),
+    };
+    if !backend.has_feature(PLUGIN_FEATURE) {
+        let rev = match cursor {
+            Some(c) if &c.generation == now => c.rev,
+            _ => snap.rev,
+        };
+        return Ok((Some(rev), None));
+    }
+    let (rev, generation) = match cursor {
+        Some(c) => (c.rev, c.generation),
+        None => (snap.rev, now.clone()),
+    };
+    // Read as fin-store reads a `tx.commit`'s (a key it does not know is left out); one that
+    // names no generation is refused, never sent blind: a read replaces it.
+    let generation =
+        serde_json::from_value(generation).map_err(|e| {
+            let file = sd.unwrap_or_default().join(config::FILE);
+            crate::output::internal(
+            format!("cannot use the read cursor of branch {branch} in {}: {e}", file.display()),
+            json!({ "path": file.display().to_string(), "branch": branch }),
+        )
+        .with_fix(
+            "run fin view or fin status to read the branch again (it replaces the cursor), then \
+             run the command again",
+        )
+        })?;
+    Ok((Some(rev), Some(generation)))
+}
+
+/// A refusal of a `fin @<id>` run judged from its `seenRev` (`fixes::seen_conflict_then`):
+/// read the branch, then run the command again. Any other error unchanged.
+pub fn plugin_refused(e: CoreError) -> CoreError {
+    fixes::seen_conflict_then(e, "run the command again")
 }
 
 /// The server answered the commit of `tx_id` with `answer`: its `seenThrough` moves the file

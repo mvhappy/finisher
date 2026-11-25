@@ -716,6 +716,8 @@ backend. `backend.rs` is not edited: `saw` calls `Backend::project_call("branch.
   `truncated_since_stops_the_cursor_at_through`, `file_cursor_holds_its_generation`,
   `a_rewind_replaces_the_file_cursor`, `two_reads_in_parallel_leave_a_valid_cursor`.
 
+*Decided (design judge, 2026-11-25, #690):* the file cursor stays keyed by project and branch, not by `$FIN_AUTHOR`. In the open core every person-authored record is the owner's (arch D44, D53: `$FIN_AUTHOR` is only a label), and only a person's `fin` writes this file, so two labels on one server-data folder are one reader: a record under one label is not judged for the other. No third author is skipped: the own-records advance stops at the first record that is not the committing author's. A script that must be judged as its own reader uses an `mcp` credential (the server keeps its cursor per author) or `--seen-rev`. When a second subject can exist, the key follows the subject.
+
 **Steps.**
 - [ ] 7.1 *(7a done; `look_and_listen_answer_rev` is 7b, #688)* Test first, `cli_seen.rs` (the online harness of `cli_edit_online.rs`):
   `every_read_in_sees_answers_rev` (table-driven over `SEES`), `sees_matches_the_registry`
@@ -784,6 +786,8 @@ many lines; else read from the environment variable `FIN_SEEN_REV`); `commands/p
 - [x] 8.0 Added cases: `first_write_sends_its_base_and_seeds_after_success`,
   `dry_run_and_refusal_seed_nothing`, `older_server_gets_no_seen_fields` (CLI and
   `fin plugin run`), `own_author_remap_is_replanned_once`, `write_carries_seen_generation`.
+
+*Decided (design judge, 2026-11-25, #690):* `plugin.command.run` gains an optional `seenGeneration`, the generation the payload's `seenRev` was read at; the host passes it to the store in place of the pin's. A person's `fin @<id>` sends its file cursor at the cursor's own generation (no cursor: the snapshot's rev and generation), so the store checks it as a base's: a cursor below every rewind since is judged, one at or above a rewind is `HISTORY_REWOUND {seenRev}`. This replaces the blind run of a stale cursor and closes the rewind race between `fin`'s snapshot and the host's pin. Announced as `plugin.command.seenGeneration`; without it `fin` sends the cursor only at the snapshot's generation, as before. An `agent` or `mcp` invoker's value is ignored.
 
 **Steps.**
 - [x] 8.1 Test first, `cli_seen.rs`: `person_write_sends_the_file_cursor`,

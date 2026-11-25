@@ -18906,6 +18906,14 @@
         "projectId": {
           "type": "string"
         },
+        "seenGeneration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SeenGeneration"
+            }
+          ],
+          "description": "The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`\nsends its file cursor's own; without one the server takes the pinned snapshot's. Ignored\nwith an `agent` or `mcp` invoker's `seenRev`."
+        },
         "seenRev": {
           "description": "The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;\nfor an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.",
           "format": "uint64",
@@ -24183,6 +24191,24 @@
           "type": "string"
         }
       ]
+    },
+    "SeenGeneration": {
+      "description": "A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's\nincarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a\nkey it does not know is left out).",
+      "properties": {
+        "incarnation": {
+          "type": "string"
+        },
+        "n": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "incarnation",
+        "n"
+      ],
+      "type": "object"
     },
     "SelfSandbox": {
       "description": "A requested self-sandbox: a profile name and its arguments.",
