@@ -117,7 +117,8 @@ export function installedLine(p: InstalledRow): string {
  * A search hit as lines: the hit, then why this host would refuse it, indented: its host API
  * (`incompatible`, the `PLUGIN_HOST_API` details, #428), then its platform (`platformExcluded`,
  * the `PLUGIN_PLATFORM` details, #481), then its Node range (`nodeExcluded`, the
- * `PLUGIN_NODE_VERSION` details, #535). The host API range is named as a need only when nothing is
+ * `PLUGIN_NODE_VERSION` details, #535), then signed metadata this host does not understand
+ * (`needsNewerHost`, #652). The host API range is named as a need only when nothing is
  * missing: with `missing` it may admit this host.
  */
 export function listingLines(l: Listing): string[] {
@@ -136,7 +137,13 @@ export function listingLines(l: Listing): string[] {
   if (p != null) out.push(`  not installable here: runs on ${p.platforms.map(safe).join(", ")} (this host ${safe(p.platform)})`);
   const n = l.nodeExcluded;
   if (n != null) out.push(`  not installable here: needs Node ${safe(n.range)} (this host ${safe(n.node)})`);
+  if (l.needsNewerHost != null) out.push(`  not installable here: ${newerHostText(l.needsNewerHost.keys)}`);
   return out;
+}
+
+/** Why a version needs a newer Finisher (#652): the signed keys this host does not understand. */
+function newerHostText(keys: ReadonlyArray<string>): string {
+  return `needs a newer Finisher (does not understand ${keys.map(safe).join(", ")})`;
 }
 
 /** A registry as lines for `registry ls` and `registry status`. */
@@ -156,7 +163,7 @@ export function infoLines(id: string, installed: InstalledRow | undefined, regis
   out.push(installed === undefined ? "  not installed" : `  installed: ${installedLine(installed)}`);
   for (const r of registries) {
     out.push(`  registry ${safe(r.registryId)}:`);
-    for (const v of r.versions) out.push(`    ${safe(v.version)}  ${safe(v.kind)}  ${safe(v.license)}  ${bytesText(v.bytesUnpacked)}${v.yanked ? "  YANKED" : ""}`);
+    for (const v of r.versions) out.push(`    ${safe(v.version)}  ${safe(v.kind)}  ${safe(v.license)}  ${bytesText(v.bytesUnpacked)}${v.yanked ? "  YANKED" : ""}${v.needsNewerHost == null ? "" : `  ${newerHostText(v.needsNewerHost.keys)}`}`);
     for (const a of r.advisories) out.push(`    advisory ${safe(a.id)} (${safe(a.severity)}, ${safe(a.action)}): ${safe(a.summary)}`);
   }
   if (registries.length === 0) out.push("  no registry lists it");
