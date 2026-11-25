@@ -20,7 +20,8 @@ if (serverData === undefined || raw === undefined) {
 }
 const cfg = JSON.parse(raw);
 const src = (p) => pathToFileURL(join(ROOT, "apps", "finisherd", "src", p)).href;
-const { serve, start } = await import(src("main.ts"));
+const { serve } = await import(src("main.ts"));
+const { start } = await import(src("run-serve.ts")); // moved out of main.ts (#690)
 const { egressTestHooks } = await import(src("plugins/host/egress-test-hooks.ts"));
 const origin = `https://${cfg.host}`;
 const egress = egressTestHooks({
