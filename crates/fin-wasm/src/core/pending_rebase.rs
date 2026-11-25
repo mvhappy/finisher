@@ -405,7 +405,8 @@ impl Pending {
         while let Some(g) = self.find(tx_id) {
             match self.excise_at(g) {
                 Ok(()) => return,
-                Err((t, e)) => {
+                Err(conflict) => {
+                    let (t, e) = *conflict;
                     self.remove(t, Some((e, Some(tx_id.to_string()))));
                 }
             }
@@ -413,8 +414,8 @@ impl Pending {
     }
 
     /// [`Pending::excise`] of entry `g`: `Err((t, error))` names the later entry `t` that
-    /// conflicts.
-    fn excise_at(&mut self, g: usize) -> Result<(), (usize, CoreError)> {
+    /// conflicts (boxed: a `CoreError` is at clippy's large-error size).
+    fn excise_at(&mut self, g: usize) -> Result<(), Box<(usize, CoreError)>> {
         let n = self.entries.len();
         if g + 1 == n {
             self.entries.remove(g);
@@ -459,7 +460,7 @@ impl Pending {
             Err(e) => {
                 let (t, off) = self.blame(g + 1..n, &offs, op_index(&e));
                 let tx_id = self.entries[t].tx_id.clone();
-                Err((t, localize(e, &tail.tx_id, &tx_id, off)))
+                Err(Box::new((t, localize(e, &tail.tx_id, &tx_id, off))))
             }
         }
     }
