@@ -83,29 +83,30 @@ impl Env {
     }
 
     /// [`Env::advance`] for a test whose store `s` must keep its lease across the advance: past
-    /// 6 s with no beat (one is due every 5 s), it waits up to 5 s of real time for `s`'s
-    /// heartbeat thread before moving on. On a loaded host (Windows, a file's tests in parallel,
-    /// a coarse timer) the thread can otherwise sleep through the 20 s self-fence while the fake
-    /// clock runs on, and the lease is lost (#755).
+    /// 6 s with no successful beat (one is due every 5 s), it waits up to 5 s of real time for
+    /// `s`'s heartbeat thread before moving on. On a loaded host (Windows, a file's tests in
+    /// parallel, a coarse timer) the thread can otherwise sleep through the 20 s self-fence while
+    /// the fake clock runs on, and the lease is lost (#755). A wait that runs out (the thread
+    /// gone, the lease lost) is not repeated: the rest is a plain advance, so the test fails fast.
     pub fn advance_held(&self, s: &Store, secs: u64) {
         let Some(l) = s.lease() else {
             return self.advance(secs);
         };
-        let beats = || l.heartbeats() + l.failed_heartbeats();
-        let (mut seen, mut since) = (beats(), 0);
+        let (mut seen, mut since, mut waiting) = (l.heartbeats(), 0, true);
         for _ in 0..secs {
-            if since >= 6 {
+            if waiting && since >= 6 {
                 let deadline = Instant::now() + Duration::from_secs(5);
-                while beats() == seen && Instant::now() < deadline {
+                while l.heartbeats() == seen && Instant::now() < deadline {
                     std::thread::sleep(Duration::from_millis(2));
                 }
+                waiting = l.heartbeats() != seen;
             }
             self.clock.advance(Duration::from_secs(1));
             std::thread::sleep(Duration::from_millis(5));
-            if beats() == seen {
+            if l.heartbeats() == seen {
                 since += 1;
             } else {
-                (seen, since) = (beats(), 0);
+                (seen, since) = (l.heartbeats(), 0);
             }
         }
     }
