@@ -38,7 +38,7 @@ pub fn served_floor(version: u32, stored: Option<u32>) -> Option<u32> {
     }
 }
 
-/// `project` as a snapshot carries it (#637, #730): its JSON with the reader floor under
+/// `project` as a snapshot carries it (arch D39, #637, #730): its JSON with the reader floor under
 /// [`SNAPSHOT_FLOOR_KEY`] when it is below the version ([`floor_for`]), omitted otherwise. The
 /// one marking of a stored snapshot row, of the project `snapshot.get` serves and of the
 /// `project.snapshot` a plugin host (real or `fin-plugin-test`'s fake) serves, so none drift.

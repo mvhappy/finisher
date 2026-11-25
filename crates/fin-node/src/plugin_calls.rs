@@ -60,7 +60,7 @@ pub fn decode_plugin_call(method: String, params_json: String) -> Result<String>
 /// each absolute asset path is its file name (#439, `fin_core::plugin_paths`), and each path
 /// inside a text position (names, labels, caption words, text params) too, under `roots` (the
 /// host's folders) exactly and elsewhere by shape (#545, `redact_for_plugin_in`), with the
-/// reader floor `snapshot.get` serves (`fin_store::served_project`, #725). The host pins
+/// reader floor `snapshot.get` serves (`fin_core::upgrade::served_project`, #725). The host pins
 /// both: the real project for the commit, this one for `project.snapshot` and `project.view`
 /// (and for `pluginCommandOutcome`'s restore).
 #[napi(catch_unwind)]
@@ -74,14 +74,13 @@ pub fn plugin_redact_project(project_json: String, roots: Option<Vec<String>>) -
             // the same, and `pages` count these bytes. With its reader floor, as `snapshot.get`
             // serves the project, through the same helper (arch D39, #637, #725): a plugin is a
             // reader too.
-            let seen = fin_store::served_project(&redact_for_plugin_in(&project, &roots)).map_err(
-                |e| {
-                    reject(CoreError::new(
-                        "INTERNAL",
-                        format!("cannot encode result: {e}"),
-                    ))
-                },
-            )?;
+            let seen = fin_core::upgrade::served_project(&redact_for_plugin_in(&project, &roots))
+                .map_err(|e| {
+                reject(CoreError::new(
+                    "INTERNAL",
+                    format!("cannot encode result: {e}"),
+                ))
+            })?;
             encode(&seen)
         },
         || {},
