@@ -235,6 +235,10 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         const restoredCostMicros = resume && lastEnd(dir) === "clean" ? offset.costMicros : 0;
         // O2: the baseline at each `result` (an unseen end then re-charges only the unseen tail).
         let pid: number | null = null;
+        // Withheld frames need the resolved shared folder's rules too: without it, refuse (fail closed).
+        if (!frames.send && box.shared === undefined) {
+          return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "the session's shared folder is not known, so its frames cannot be withheld", { harness: "claudeCode", reason: "framesRuleUnwritable" }, "start the session again"));
+        }
         const plan = yield* attempt(() =>
           launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }) } }) }),
         );
