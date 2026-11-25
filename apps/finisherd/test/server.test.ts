@@ -19,6 +19,10 @@ let tmp: string;
 let serverData: string;
 let server: RunningServer | undefined;
 const clients: NdjsonClient[] = [];
+// Every start a test makes through `started`: the teardown waits for each (ready or failed) and
+// stops it before removing the dirs, even when the test ended before it was ready (#471).
+const starting: Promise<RunningServer>[] = [];
+const started = (p: Promise<RunningServer>): Promise<RunningServer> => (starting.push(p), p);
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "finisherd-"));
@@ -27,6 +31,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close().catch(() => undefined)));
+  const others = (await Promise.allSettled(starting.splice(0))).flatMap((r) => (r.status === "fulfilled" && r.value !== server ? [r.value] : []));
+  await Promise.all(others.map((s) => s.stop()));
   if (server) {
     const code = await server.stop();
     if (!WIN) expect(code).toBe(0);
@@ -36,7 +42,7 @@ afterEach(async () => {
 });
 
 async function start(): Promise<RunningServer> {
-  server = await startServer(serverData);
+  server = await started(startServer(serverData));
   return server;
 }
 
@@ -213,17 +219,13 @@ describe("finisherd", () => {
   });
 
   test("servers on two server-data dirs run side by side (distinct sockets/pipes)", async () => {
-    const { info } = await start();
-    const other = await startServer(join(tmp, "other-server-data"));
-    try {
-      expect(other.info.socket).not.toBe(info.socket);
-      for (const socket of [info.socket, other.info.socket]) {
-        const c = await NdjsonClient.connect(socket);
-        expect(ok<{ protocolVersion: number }>(await c.call("server.hello", {})).protocolVersion).toBe(2);
-        await c.close();
-      }
-    } finally {
-      await other.stop();
+    // Started together: neither waits for the other (a cold start is the costly part under load, #471).
+    const [{ info }, other] = await Promise.all([start(), started(startServer(join(tmp, "other-server-data")))]);
+    expect(other.info.socket).not.toBe(info.socket);
+    for (const socket of [info.socket, other.info.socket]) {
+      const c = await NdjsonClient.connect(socket);
+      expect(ok<{ protocolVersion: number }>(await c.call("server.hello", {})).protocolVersion).toBe(2);
+      await c.close();
     }
   });
 
