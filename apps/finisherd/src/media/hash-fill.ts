@@ -64,6 +64,26 @@ export function catchingUp(status: { readonly warnings?: ReadonlyArray<{ readonl
   return new Set(Array.isArray(ids) ? ids.filter((b): b is string => typeof b === "string") : []);
 }
 
+/**
+ * `PROJECT_READ_ONLY {reason: CATCHING_UP}` for `branch` while a seed rebuild holds it, in the
+ * shape of the store's own refusal of a write there (`catching_up_error`, without `seedBranch`,
+ * which status does not name per branch): retryable until the swap, unless the rebuild failed.
+ */
+export function catchingUpRefusal(status: Parameters<typeof catchingUp>[0], projectId: string, branch: string): FinError | undefined {
+  if (!catchingUp(status).has(branch)) return undefined;
+  const failed = status.warnings?.find((x) => x.code === "SEED_DIFFERS")?.details?.rebuildFailed;
+  const fix =
+    typeof failed === "string"
+      ? "the rebuild of this branch's database from the log failed: run fin project rebuild (it takes no snapshot)"
+      : "wait: the project database is being rebuilt from the log, as a folder snapshot it was seeded from differs from it; the branch is writable again once the rebuilt database is in place";
+  return finError(
+    "PROJECT_READ_ONLY",
+    `branch ${branch} is read-only (CATCHING_UP): its assets are not hashed until the project database is rebuilt`,
+    { reason: "CATCHING_UP", projectId, branch, ...(typeof failed === "string" ? { seedRebuildFailed: failed } : {}) },
+    fix,
+  );
+}
+
 /** A library root's job fields (the library registry's row). */
 export interface HashLibrary {
   readonly root: string;
@@ -198,7 +218,8 @@ export class HashFill {
   /**
    * `asset.hash`: hash asset `asset` of `branch` now. Answers its recorded hash (`unchanged`), the
    * job that will commit one, or with `wait` the hash once recorded (`HashNowOptions`).
-   * `ASSET_NOT_FOUND`; `PROJECT_READ_ONLY`; `INVALID_REQUEST {reason: "legacy"}` for a schema-8
+   * `ASSET_NOT_FOUND`; `PROJECT_READ_ONLY` (also `CATCHING_UP` for a branch a seed rebuild holds,
+   * up front: no job is started); `INVALID_REQUEST {reason: "legacy"}` for a schema-8
    * location (relink it first); `ORIGINALS_MISSING` when its file is not here; `ASSET_CHANGED`
    * when the file is not the one the record names; `SERVER_UNAVAILABLE` without a job engine;
    * waiting, `WAIT_TIMEOUT {jobs, timeoutMs}` (the job runs on), the job's error, or the error
@@ -216,6 +237,8 @@ export class HashFill {
       if (status.readOnly != null) {
         return yield* Effect.fail(finError("PROJECT_READ_ONLY", "the project is read-only: its assets are not hashed", { projectId, reason: status.readOnly.reason }, status.readOnly.fix));
       }
+      const held = catchingUpRefusal(status, projectId, branch);
+      if (held !== undefined) return yield* Effect.fail(held);
       const snap = yield* attempt(() => self.#snapshot(projectId, branch));
       const all = snap.project.assets ?? {};
       const a = Object.hasOwn(all, asset) ? all[asset] : undefined;

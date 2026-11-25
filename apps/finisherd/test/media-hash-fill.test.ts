@@ -65,7 +65,7 @@ async function setup() {
   engines.push(engine);
   const submitted: Array<{ readonly kind: string; readonly params: unknown; readonly host: MediaHashHost }> = [];
   /** The project's status, and a commit refusal to answer instead of committing. */
-  const state: { readOnly: boolean; refuse?: FinError | undefined; catchingUp?: string[] | undefined } = { readOnly: false };
+  const state: { readOnly: boolean; refuse?: FinError | undefined; catchingUp?: string[] | undefined; rebuildFailed?: string | undefined } = { readOnly: false };
   const logged: string[] = [];
   const registry = {
     snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
@@ -79,7 +79,10 @@ async function setup() {
       Effect.succeed({
         ...(state.readOnly ? { readOnly: { reason: "oldLayout", fix: "open a copy" } } : {}),
         // The store's warning while a seed rebuild is due: those branches answer CATCHING_UP (#578).
-        warnings: state.catchingUp === undefined ? [] : [{ code: "SEED_DIFFERS", message: "", details: { readOnly: state.catchingUp } }],
+        warnings:
+          state.catchingUp === undefined
+            ? []
+            : [{ code: "SEED_DIFFERS", message: "", details: { readOnly: state.catchingUp, ...(state.rebuildFailed === undefined ? {} : { rebuildFailed: state.rebuildFailed }) } }],
       }),
   } as never;
   const views = new Map<string, JobView>();
@@ -390,6 +393,24 @@ describe("a branch catching up (#762)", () => {
     await fill.used("p", "main");
     expect(submitted).toHaveLength(1);
     expect((await asset(id)).contentHash).toBe(hashOf(path));
+  }, 60_000);
+
+  test("hashNow on it is refused up front, as the store refuses a write there", async () => {
+    const { fill, submitted, addLarge, branch, state } = await setup();
+    const { id } = await addLarge("big.bin", MiB);
+    const feature = await branch("feature");
+    state.catchingUp = ["main"];
+    const e = await Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id, { wait: true })));
+    expect(e).toMatchObject({ code: "PROJECT_READ_ONLY", details: { reason: "CATCHING_UP", projectId: "p", branch: "main" } });
+    expect(e.fix).toMatch(/rebuilt/);
+    expect(submitted).toHaveLength(0);
+    // A failed rebuild: only `fin project rebuild` lifts it, and the refusal says so.
+    state.rebuildFailed = "IO_ERROR";
+    const failed = await Effect.runPromise(Effect.flip(fill.hashNow("p", "main", id)));
+    expect(failed).toMatchObject({ code: "PROJECT_READ_ONLY", details: { reason: "CATCHING_UP", seedRebuildFailed: "IO_ERROR" } });
+    expect(failed.fix).toMatch(/fin project rebuild/);
+    // Another branch is hashed.
+    expect(await Effect.runPromise(fill.hashNow("p", feature, id))).toEqual({ asset: id, job: "j1" });
   }, 60_000);
 });
 
