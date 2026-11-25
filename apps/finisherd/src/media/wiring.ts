@@ -36,7 +36,8 @@
 // (`legacy-relink.ts`), then every asset without a hash (and each whose file's stat moved) is
 // hashed in the background (`hash-fill.ts`); so is each asset a commit adds or changes and
 // leaves without a hash (an add, an `asset.update`, a relink: review N4). The store's `rebuilt`
-// event runs the open's work again: a seed rebuild's `CATCHING_UP` branches were skipped (#762).
+// event runs the open's work again: a seed rebuild's `CATCHING_UP` branches were skipped (#762);
+// one run per project at a time, so an open-time rebuild's event joins the open's run.
 import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -211,6 +212,20 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     const branches = await Effect.runPromise(Effect.orElseSucceed(projects.branches(id, false), () => ({ branches: [] })));
     for (const b of branches.branches) if (b.state !== "archived") await hashFill.used(id, b.id);
   };
+  /**
+   * One file work run per project at a time (#762): a call while one runs joins it. An open that
+   * rebuilt the database queues its own `rebuilt` (fin-store `open.rs`), so the open's run and
+   * that event's would read every file twice. A live seed rebuild's swap comes long after the
+   * open's run (it waits for a quiet engine and every record exported) and starts a run of its own.
+   */
+  const running = new Map<string, Promise<void>>();
+  const fileWorkOnce = (id: string): Promise<void> => {
+    const now = running.get(id);
+    if (now !== undefined) return now;
+    const run = fileWork(id).finally(() => running.delete(id));
+    running.set(id, run);
+    return run;
+  };
   const pcmUses = coalesced((id, branch, items) => pcm?.used(id, items, branch) ?? Promise.resolve());
   const proxyUses = coalesced((id, branch, assets) => proxies?.used(id, assets, branch) ?? Promise.resolve());
   return {
@@ -225,9 +240,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
-      void fileWork(id);
+      void fileWorkOnce(id);
     },
-    onRebuilt: (id) => void fileWork(id),
+    onRebuilt: (id) => void fileWorkOnce(id),
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
     onCommitted: (id, committed) => {
@@ -335,7 +350,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
         },
         log,
       });
-      for (const id of opened) void fileWork(id);
+      for (const id of opened) void fileWorkOnce(id);
       opened.clear();
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run; the frames service keeps
