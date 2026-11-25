@@ -5,22 +5,55 @@
 #[path = "../src/plugin_outcome.rs"]
 mod plugin_outcome;
 
-use fin_core::{Rational, SCHEMA_VERSION, new_project};
+use fin_core::plugin_paths::{Roots, redact_for_plugin_in};
+use fin_core::{Project, Rational, SCHEMA_VERSION, new_project};
 use plugin_outcome::command_outcome;
 use serde_json::{Value, json};
 
 fn outcome(out: Value) -> Value {
     let project = new_project("p1".into(), "Demo".into(), Rational::from_int(30)).unwrap();
+    outcome_on(&project, None, out)
+}
+
+fn outcome_on(project: &Project, seen: Option<&Project>, out: Value) -> Value {
     let fields = json!({
         "txId": "01jd0000000000000000000009", "author": "user:a", "branch": "main", "baseRev": 0,
         "via": { "plugin": "acme.tools", "command": "mark" },
     });
+    let seen = seen.map(|s| serde_json::to_string(s).unwrap());
     command_outcome(
-        &serde_json::to_string(&project).unwrap(),
+        &serde_json::to_string(project).unwrap(),
         &out.to_string(),
         &fields.to_string(),
+        seen.as_deref(),
     )
     .unwrap()
+}
+
+/// #545: a text the plugin writes back as it read it is the real one in the transaction, read
+/// against the pinned redacted project the host passes (redacted under the host's folders).
+#[test]
+fn a_text_written_back_as_read_commits_the_real_text() {
+    let mut project = new_project("p1".into(), "Demo".into(), Rational::from_int(30)).unwrap();
+    project.timelines[0].name = "From /Users/Jo Ann/plan.txt".into();
+    let seen = redact_for_plugin_in(
+        &project,
+        &Roots::with_case_folding(["/Users/Jo Ann"], false),
+    );
+    assert_eq!(seen.timelines[0].name, "From plan.txt");
+    let out = json!({ "kind": "tx", "ops": [
+        { "op": "timeline.set", "timeline": "tl1", "path": "name", "value": "From plan.txt" },
+    ] });
+    let checked = outcome_on(&project, Some(&seen), out.clone());
+    assert_eq!(checked["ok"], true, "{checked}");
+    assert_eq!(
+        checked["tx"]["ops"][0]["value"],
+        "From /Users/Jo Ann/plan.txt"
+    );
+    // Without the pinned project, the restore reads the project redacted with no known root,
+    // which the plugin did not read: the text is kept as written.
+    let unpinned = outcome_on(&project, None, out);
+    assert_eq!(unpinned["tx"]["ops"][0]["value"], "From plan.txt");
 }
 
 #[test]
