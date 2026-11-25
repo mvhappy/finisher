@@ -332,8 +332,10 @@ export interface ApprovalsDeps {
   readonly opened?: (s: Session, a: Approval, node: Record<string, unknown>) => void | Promise<void>;
   /** Records a person's answer (`Runtime.approve`, which also settles a provider request). */
   readonly approve?: (id: string, decision: ApprovalDecision, by: Principal) => Effect.Effect<{ approval: Approval }, FinError>;
-  /** Writes the rule a `remember` asks for (`remember.ts`). */
-  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal) => Remembered | Promise<Remembered>;
+  /** Writes the rule a `remember` asks for (`remember.ts`), synchronously; `portableNow`: `portableNow`'s answer. */
+  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: string) => Remembered;
+  /** The card's portable name at answer time, looked up off the loop before the write (`remember.ts` `portableNowOf`; #717). */
+  readonly portableNow?: (a: Approval, scope: RememberScope) => Promise<string | undefined>;
 }
 
 /** Thrown inside the ask's transaction to roll it back: no run is left to wait on the card. */
@@ -449,13 +451,18 @@ export class AgentApprovals implements Approvals {
       if (remember !== undefined && !rememberable(a)) return yield* Effect.fail(notRememberable(a));
       if (remember !== undefined && !scopesOf(a).includes(remember)) return yield* Effect.fail(scopeRefused(a, remember));
       if (d.approve === undefined) return yield* Effect.die(new Error("approvals have no runtime to answer through"));
+      const approve = d.approve;
       // An answer that cannot be recorded (answered, past its deadline) writes no rule.
-      const written = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined
-        ? yield* Effect.tryPromise({ try: async () => d.remember!(a, decision, remember, by), catch: toFinError })
-        : undefined;
-      const r = yield* Effect.tapError(d.approve(id, decision, by), () => Effect.sync(() => written?.undo()));
-      self.notify(id);
-      return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
+      const writes = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined;
+      // The answer-time lookup writes nothing, so it may be interrupted (a client gone, a timeout)...
+      const now = writes && d.portableNow !== undefined ? yield* Effect.tryPromise({ try: () => d.portableNow!(a, remember!), catch: toFinError }) : undefined;
+      // ...but the write and the recorded answer are one step: never a rule without its answer (#717 review B1).
+      return yield* Effect.uninterruptible(Effect.gen(function* () {
+        const written = writes ? yield* Effect.try({ try: () => d.remember!(a, decision, remember!, by, now), catch: toFinError }) : undefined;
+        const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.sync(() => written?.undo()));
+        self.notify(id);
+        return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
+      }));
     });
   }
 

@@ -100,15 +100,21 @@ function commandOf(d: RememberDeps, a: Approval): string | undefined {
 }
 
 /**
- * `remember`, after the answer-time lookup a portable card needs at `project` (module docs), run
- * off the event loop: what `agent.approval.answer` calls.
+ * The answer-time lookup a portable card needs at `project` (module docs), off the event loop: its
+ * portable name now, for `remember`'s `portableNow`. It writes nothing, so `agent.approval.answer`
+ * runs it interruptibly and then writes and records the answer in one uninterruptible step
+ * (`approvals.ts`; #717 review B1: an answer interrupted mid-lookup writes no rule).
  */
-export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
+export async function portableNowOf(d: RememberDeps, a: Approval, scope: RememberScope): Promise<string | undefined> {
   const command = scope === "project" ? commandOf(d, a) : undefined;
   const s = command === undefined || cardPortable(a.subject, command) === undefined ? undefined : d.sessions.get(a.sessionId);
   const dir = s === undefined ? undefined : d.dirOf(s.projectId);
-  const now = command === undefined || dir === undefined ? undefined : await portableAt(command, dir, d.platform);
-  return remember(d, a, decision, scope, by, now);
+  return command === undefined || dir === undefined ? undefined : portableAt(command, dir, d.platform);
+}
+
+/** `portableNowOf`, then `remember` (tests and callers with no answer to record). */
+export async function rememberAnswer(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal): Promise<Remembered> {
+  return remember(d, a, decision, scope, by, await portableNowOf(d, a, scope));
 }
 
 /**

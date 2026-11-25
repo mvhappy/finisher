@@ -11,15 +11,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Approval, ListedRule, Rule, Session } from "@finisher/contracts";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { subjectOf } from "../src/agent/approvals.ts";
+import { AgentApprovals, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostEnv, type PathEnv } from "../src/agent/cli-kernel.ts";
 import { PROBE_WAIT_MS, useProbeClock } from "../src/agent/path-probe.ts";
 import { providerPermissions, type ProviderRequest } from "../src/agent/permissions.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
-import { rememberAnswer, removeRemembered } from "../src/agent/remember.ts";
+import { portableNowOf, remember, rememberAnswer, removeRemembered } from "../src/agent/remember.ts";
 import { encodeRemembered } from "../src/agent/rules-file.ts";
 import type { Role } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
@@ -625,6 +625,40 @@ describe("P1 residuals (#717)", () => {
       release();
       restore();
     }
+  });
+});
+
+describe("an interrupted answer (#717 review B1)", () => {
+  test("an answer interrupted during the answer-time lookup writes no rule and records no answer", async () => {
+    trustP1();
+    const p1 = dirs.get("P1")!;
+    const { approval } = await card(read(join(p1, "docs", "a.md")));
+    const base = hostEnv();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const isDir = (p: string) => p.replace(/[\\/]+$/, "") === p1;
+    const env: PathEnv = { ...base, realpathAsync: (p: string) => (isDir(p) ? held.then(() => base.realpath(p)) : Promise.resolve(base.realpath(p))) };
+    const d = { ...deps(), platform: env };
+    let approved = 0;
+    const approvals = new AgentApprovals({
+      control,
+      store: { approval: () => approval } as never,
+      clock: manualClock(0),
+      approve: () => Effect.sync(() => (approved++, { approval })),
+      portableNow: (a, scope) => portableNowOf(d, a, scope),
+      remember: (a, decision, scope, by, now) => remember(d, a, decision, scope, by, now),
+    });
+    const fiber = Effect.runFork(approvals.answer(approval.id, "allow", PEOPLE, "project"));
+    await new Promise((r) => setTimeout(r, 20));
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(existsSync(remembered())).toBe(false);
+    expect(approved).toBe(0);
+    // Not interrupted, the same answer writes the rule and records the answer.
+    const r = await Effect.runPromise(approvals.answer(approval.id, "allow", PEOPLE, "project"));
+    expect(r.rule).toMatchObject({ command: PORTABLE_A, layer: "project" });
+    expect(approved).toBe(1);
   });
 });
 
