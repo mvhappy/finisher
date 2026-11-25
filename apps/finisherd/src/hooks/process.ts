@@ -81,7 +81,9 @@ export interface HookFailure {
    * A plugin handler that did not run because its plugin is enabled but not active: on a
    * blocking event it blocks with this state as its reason (`plugin-closed.ts`), never passes.
    */
-  readonly closed?: "crashLoop" | "revoked" | "unreadable";
+  readonly closed?: "crashLoop" | "revoked" | "unreadable" | "storeMissing";
+  /** The plugin's installed version and whether it comes with the app, for a `storeMissing` block's fix. */
+  readonly closedInstall?: { readonly version: string; readonly bundled: boolean };
 }
 
 /**

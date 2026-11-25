@@ -45,15 +45,7 @@
 //! snapshot above [`SNAPSHOT_CAP`] is `Damaged("too large")`; a foreign file above
 //! [`SEGMENT_CAP`] is listed without decoding.
 
-mod file;
-
-// Windows reads a folder file's identity through `identity::file_identity` (`folder/local.rs`), so
-// only its tests use this one there (#776).
-#[cfg_attr(
-    all(windows, not(test)),
-    expect(unused_imports, reason = "used on Windows by tests only")
-)]
-pub(crate) use file::file_identity;
+pub(crate) mod file;
 
 use std::collections::HashMap;
 use std::fs;

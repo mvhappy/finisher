@@ -83,6 +83,12 @@ test("escalations_add_the_human_only_scopes", () => {
   expect(requiredScopes("project.open", { dir: "/d", relocate: true }, { attached: true })).toEqual(["project.read", "project.confirm"]);
 });
 
+test("media_previewFrames_needs_jobs_submit_like_look_and_thumbs (#24)", () => {
+  const p = { projectId: "p", at: ["0"] };
+  expect(requiredScopes("media.previewFrames", p)).toEqual(["project.read", "jobs.submit"]);
+  expect(requiredScopes("media.previewFrames", p)).toEqual(requiredScopes("media.thumbs", p));
+});
+
 test("media_look_needs_project_write_only_to_name_a_folder (6A Tasks 11-12 review M1)", () => {
   expect(requiredScopes("media.look", { projectId: "p", at: ["0"] })).toEqual(["project.read", "jobs.submit"]);
   expect(requiredScopes("media.look", { projectId: "p", at: ["0"], out: "/d" })).toEqual(["project.read", "jobs.submit", "project.write"]);

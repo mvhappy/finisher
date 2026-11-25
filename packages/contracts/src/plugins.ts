@@ -120,8 +120,8 @@ export const PluginListSuccess = Schema.Struct({
     }),
   ),
   /**
-   * Installed rows whose package folder is missing from the store (`storeMissing`, disabled at
-   * start), and content packs whose files no longer validate (`contentInvalid`) or whose font
+   * Installed rows whose package folder is missing from the store (`storeMissing`: disabled at
+   * start, except an enabled plugin granted a blocking hook, which stays enabled and fails closed), and content packs whose files no longer validate (`contentInvalid`) or whose font
    * catalogs the server left out (`fontCatalogRejected`: an entry id taken, a file listed
    * twice; `code` says which), so their contributions are not in use.
    */

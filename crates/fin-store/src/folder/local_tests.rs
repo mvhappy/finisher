@@ -58,7 +58,8 @@ fn identity_is_asked_for_and_placeholders_are_listed() {
     f.put_once(&in_dot, b"{}").unwrap();
     for key in [dir.child("kept.fseg").unwrap(), in_dot] {
         let path = f.path(&key);
-        let want = crate::scan::file_identity(&path, &std::fs::symlink_metadata(&path).unwrap());
+        let want =
+            crate::scan::file::file_identity(&path, &std::fs::symlink_metadata(&path).unwrap());
         assert_eq!(f.identity(&key).unwrap(), want, "{key}");
         assert_eq!(want.is_some(), cfg!(any(unix, windows)), "{key}");
     }

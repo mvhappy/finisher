@@ -11,6 +11,7 @@ import { CatalogFailure } from "../protocol.ts";
 import { type DiffConn, EXCLUDED, mergeInto, prepareDiff, settleHardlinks } from "./diff.ts";
 import { drain, unlimited } from "./steps.ts";
 import { encodeProbe } from "./probe-codec.ts";
+import { FP_PARAM, fpText } from "./fp-store.ts";
 import { DirChains } from "./rel.ts";
 import { type StagePendingFile, pendingStage, stageOps } from "./stage-rows.ts";
 
@@ -50,9 +51,9 @@ function mergingOf(db: DatabaseSync): Merging {
     m = {
       diff: prepareDiff(db),
       fts: prepareFts(db),
-      before: db.prepare("SELECT fp, renameOf, firstSeen = lastChange AS untouched FROM files WHERE id = ?"),
+      before: db.prepare(`SELECT ${fpText("fp")} AS fp, renameOf, firstSeen = lastChange AS untouched FROM files WHERE id = ?`),
       moveFrom: db.prepare(
-        `SELECT id FROM files WHERE fp = ? AND state = 'missing' AND coalesce(code, '') != '${EXCLUDED}' AND id != ? ORDER BY missingSince DESC, id LIMIT 1`,
+        `SELECT id FROM files WHERE fp = ${FP_PARAM} AND state = 'missing' AND coalesce(code, '') != '${EXCLUDED}' AND id != ? ORDER BY missingSince DESC, id LIMIT 1`,
       ),
     };
     merging.set(db, m);
@@ -77,7 +78,7 @@ function applyProbed(
 ): { updated: number; stale: number; moved: Array<{ from: number; to: number }>; probed: Array<{ fileId: number; fp: string | null }> } {
   const rows = list("applyProbed", args, "results", 256);
   const st = db.prepare(
-    "UPDATE files SET fp = ?, probe = ?, probeVersion = ?, state = ?, code = ?, kind = ?, durationMs = ?, width = ?, height = ? " +
+    `UPDATE files SET fp = ${FP_PARAM}, probe = ?, probeVersion = ?, state = ?, code = ?, kind = ?, durationMs = ?, width = ?, height = ? ` +
       "WHERE id = ? AND size = ? AND mtimeNs = ? AND state NOT IN ('missing', 'cloudOnly', 'offline')",
   );
   const m = mergingOf(db);
@@ -150,7 +151,7 @@ const STAGE_STATES = new Set(["queued", "running", "done", "failed", "stale", "s
 function stagesSet(db: DatabaseSync, args: unknown): { set: number } {
   const rows = list("stagesSet", args, "rows", 2000);
   const st = db.prepare(
-    "INSERT INTO stages (fp, stage, version, state, code, jobId, attempts, at) VALUES (?, ?, ?, ?, ?, ?, coalesce(?, 0), ?) " +
+    `INSERT INTO stages (fp, stage, version, state, code, jobId, attempts, at) VALUES (${FP_PARAM}, ?, ?, ?, ?, ?, coalesce(?, 0), ?) ` +
       "ON CONFLICT (fp, stage) DO UPDATE SET version = excluded.version, state = excluded.state, code = excluded.code, " +
       "jobId = excluded.jobId, attempts = coalesce(?, attempts), at = excluded.at",
   );
@@ -219,7 +220,7 @@ function pending(db: DatabaseSync, args: unknown): { files: PendingFile[] | Stag
   const a = args as Record<string, unknown>;
   if (!isObj(args) || !isStr(a.stage) || !isInt(a.limit) || a.limit < 1 || a.limit > 1000) throw bad("pending", "args");
   let rows: Array<Record<string, unknown>>;
-  const cols = "f.id, f.dirId, f.name, f.size, CAST(f.mtimeNs AS TEXT) AS mtimeNs, f.fileId, f.fp, f.ext, f.state";
+  const cols = `f.id, f.dirId, f.name, f.size, CAST(f.mtimeNs AS TEXT) AS mtimeNs, f.fileId, ${fpText("f.fp")} AS fp, f.ext, f.state`;
   if (a.stage === "probe") {
     if (!isInt(a.probeVersion)) throw bad("pending", "probeVersion");
     const exts = a.exts;

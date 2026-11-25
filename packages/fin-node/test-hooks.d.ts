@@ -43,6 +43,8 @@ export declare const testHooks:
       commitFail(errno: number): void;
       /** Every no-replace rename and hard link fails, process-wide, as on a volume with neither (6E Task 13 review). */
       commitNoLinks(on: boolean): void;
+      /** `Engine.sweepMattes`' floor on `minAgeS`, process-wide: `seconds`, or the production floor (60) again when negative (#363). */
+      matteSweepFloor(seconds: number): void;
       buildRegistry(dir: string, keysDir: string, specJson: string): string;
       /** Publishes more packages, yanks and advisories (the same spec) to a built registry. */
       publishToRegistry(dir: string, keysDir: string, specJson: string): void;
