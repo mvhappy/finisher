@@ -5,7 +5,7 @@
 (1024/2048/4096/8192, `media.templateSizeCheck` v1); the first look checks it and waits.
 
 ## Status
-- Reviews of 50b9620cf and a78377c52 addressed; merged with sp4c-edit-breadth at 5088c04ce.
+- Reviews of 50b9620cf, a78377c52 and the ceda9d931 re-check (N1, N2) addressed; merged with sp4c-edit-breadth at 5088c04ce.
 
 ## Next step
 - Linux run of `address_space_is_by_class` (coordinator), then land; close #238 citing the merge.
