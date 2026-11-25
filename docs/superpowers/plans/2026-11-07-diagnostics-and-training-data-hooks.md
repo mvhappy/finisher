@@ -387,6 +387,8 @@
 
     Nothing in this plan may make that join impossible: `log.commit` carries txIds, links, `baseRev`, the intent and the actor, and `cli.command` carries txIds and the same actor. The e2e checks the join (Task D7).
 
+35. **`consent.changed` across a restart (was #92):** a server that opens under a consent other than `state.json`'s (an env override added or removed) journals no `consent.changed`. Decide with the uploader whether it needs one (the stamps and `rev` already show the change) and add it if so (`fin-journal`'s `consent.rs`, finisherd's `diagnostics.ts`).
+
 ## Owner decisions (2026-11-07)
 
 1. **Two tiers.**
@@ -700,11 +702,11 @@ Decisions 6–14, 20, 29, 31.
     - the uploader (with its trait, batches and cursor over the upload view) and its notice;
     - the local dataset builder, whose examples the uploader ships;
     - agent kinds, `FIN_CALL` in the env allow-list, and large agent content as blobs (7); frame and audio sources (a later sub-project);
-    - UI kinds, the UI's actor on commits, and the consent screens (9);
+    - UI kinds, the UI's actor on commits, and the consent screens (9; arch §21 sub-project 9 row, was #88);
     - review verdicts (10);
     - human-only `export` with content, `purge` (every selector, `--all` included), `project default` and consent changes (7);
     - keeping server data, and so the `ui` token, unreadable to agents (7);
-    - the onboarding consent question and the diagnostics notice (9);
+    - the onboarding consent question and the diagnostics notice (9; arch §21 sub-project 9 row, was #89);
     - GPU facts (6);
     - a legal review before the first upload.
 - [ ] **Step 3: Run** `rtk pnpm e2e`, the gates → PASS. **Commit** `test(e2e): diagnostics journal scenario; docs: privacy and diagnostics as built`.
