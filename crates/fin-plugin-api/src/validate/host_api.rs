@@ -227,3 +227,25 @@ fn legacy(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
         .with("features", features),
     );
 }
+
+/// The refusal-only pre-read (#742, plugins §5.3): when the strict parse of `text` fails, only
+/// its `hostApi` and `requires` are read, leniently, so that on an older host a manifest with a
+/// field added after it was built reads as the feature this host lacks (`PLUGIN_HOST_API`, the
+/// details of [`super::compat::incompatible`]) rather than as a schema error. A `hostApi` that is
+/// not a range, or a `requires` that is not a list, says nothing (its non-string entries are
+/// skipped); `None` leaves the schema error as it was.
+pub(super) fn pre_read(text: &str, ctx: &super::ValidateCtx) -> Option<Invalid> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let range = VersionReq::parse(v.get("hostApi")?.as_str()?).ok()?;
+    let requires: Option<Vec<FeatureId>> = v.get("requires").and_then(|r| {
+        let list = r.as_array()?;
+        Some(
+            list.iter()
+                .filter_map(|f| f.as_str().and_then(|s| FeatureId::parse(s).ok()))
+                .collect(),
+        )
+    });
+    let i = super::compat::incompatible(&range, requires.as_deref(), &ctx.host_api, &ctx.features)?;
+    let details = serde_json::to_value(&i).expect("details serialise");
+    Some(Invalid::new("PLUGIN_HOST_API", i.message(), details))
+}

@@ -301,6 +301,7 @@ fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
                 v.as_ref(),
                 &out,
                 r.clock.as_ref(),
+                &this_host(),
             )
             .expect_err("a malformed custom is refused");
         assert_eq!(e.code, "REGISTRY_INVALID", "{id} {version:?}: {e:?}");
@@ -320,7 +321,8 @@ fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
             &PluginId::parse("@acme/legacy").unwrap(),
             Some(&semver::Version::new(1, 0, 0)),
             &out,
-            r.clock.as_ref()
+            r.clock.as_ref(),
+            &this_host()
         )
         .is_ok()
     );
