@@ -504,7 +504,12 @@ fn link(target: &Path, at: &Path) -> bool {
 
 #[cfg(windows)]
 fn link(target: &Path, at: &Path) -> bool {
-    std::os::windows::fs::symlink_file(target, at).is_ok()
+    match std::os::windows::fs::symlink_file(target, at) {
+        Ok(()) => true,
+        // ERROR_PRIVILEGE_NOT_HELD: no symlink privilege or Developer Mode; anything else fails.
+        Err(e) if e.raw_os_error() == Some(1314) => false,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 /// Makes the `1080` proxy of `spec` and returns its job (the entry is `out/<key>/`).

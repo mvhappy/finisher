@@ -76,17 +76,19 @@ test("cache_verifies_hash: a fetched file lands under its SHA-256 prefix; a wron
   await assert.rejects(fetchItem(manifest(src, derivedItem("d", "src", { kind: "concat" }, SRC)), "d", { cacheDir: cache2, root }), /derived.*fixture-cache\.mjs derive d/);
 });
 
-test("cache_refuses_tracked_destination: inside the work tree only archive/ is allowed", { skip: NO_LINKS }, async () => {
+test("cache_refuses_tracked_destination: inside the work tree only archive/ is allowed", async () => {
   const root = fixtureRoot({ "evals/README.md": "x", "archive/.keep": "" });
   assert.throws(() => checkDestination(join(root, "evals", "cache"), root), /inside the work tree/);
   assert.throws(() => checkDestination(root, root), /inside the work tree/);
   assert.throws(() => checkDestination(join(root, "archived"), root), /inside the work tree/);
   checkDestination(join(root, "archive", "fixtures"), root);
   checkDestination(outside(), root);
-  // A link from outside into the tree is followed to where it really writes.
-  const link = join(fixtureRoot({}), "link");
-  symlinkSync(join(root, "evals"), link);
-  assert.throws(() => checkDestination(join(link, "cache"), root), /inside the work tree/);
+  // A link from outside into the tree is followed to where it really writes (where links can be made).
+  if (!NO_LINKS) {
+    const link = join(fixtureRoot({}), "link");
+    symlinkSync(join(root, "evals"), link);
+    assert.throws(() => checkDestination(join(link, "cache"), root), /inside the work tree/);
+  }
   // fetch and derive refuse before anything is written.
   const m = manifest(sourceItem("src", SRC));
   await assert.rejects(fetchItem(m, "src", { cacheDir: join(root, "evals", "cache"), root }), /inside the work tree/);

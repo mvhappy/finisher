@@ -234,9 +234,14 @@ describe("what gc deletes", () => {
     const ps = `$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open(${q(held)}, 'Open', 'Read', 'None'); Set-Content -LiteralPath ${q(ready)} x; Start-Sleep 30`;
     const { spawn } = await import("node:child_process");
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore", windowsHide: true });
-    const exited = new Promise((r) => child.once("exit", r));
+    let spawnError: Error | undefined;
+    const exited = new Promise((r) => {
+      child.once("exit", r);
+      child.once("error", (e) => r((spawnError = e)));
+    });
     try {
-      for (let i = 0; i < 300 && !existsSync(ready); i++) await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 300 && !existsSync(ready) && spawnError === undefined; i++) await new Promise((r) => setTimeout(r, 50));
+      expect(spawnError).toBeUndefined();
       expect(existsSync(ready)).toBe(true);
       const { done } = await listThenDelete();
       expect(done.deleted).toEqual(["workspace/S1/free.png"]);
