@@ -26,7 +26,9 @@ describe("fin tool scrub, Linux-style roots", () => {
     expect(scrub(`config /home/alice/.config/finisher/x.toml`)).toBe("config <path>");
     expect(scrub("lock /srv/finisher/data/projects.lock held")).toBe("lock <path> held");
     expect(scrub(`load "${"/opt/My Tools/fin"}" failed`)).toBe('load "<path>" failed');
-    expect(scrub(`spawn ${WIN_ABS}`)).not.toContain("Users");
+    expect(scrub(`spawn ${WIN_ABS} failed`)).toBe("spawn <path> failed");
+    // Residual (as hook notices): an unquoted POSIX path's rest after a space.
+    expect(scrub("open /srv/My Share/a.mov")).toBe("open <path> Share/a.mov");
     // Not a path: kept.
     expect(scrub("at 00:01:02 track v1, 3/4 done")).toBe("at 00:01:02 track v1, 3/4 done");
   });
@@ -149,6 +151,6 @@ else { const b = JSON.parse(fs.readFileSync(__filename + ".boom", "utf8")); proc
   test("a failed fin's text is scrubbed too", async () => {
     const fin = fakeFin({ stderr: "", stdout: `panic at ${tmp}/src/main.rs:3 reading ${project}/a.mov` });
     const r = await run(fin);
-    expect((r.output as { stdout: string }).stdout).toBe("panic at <path> reading ${project}/a.mov");
+    expect((r.output as { stdout: string }).stdout).toBe("panic at <path>:3 reading ${project}/a.mov");
   });
 });

@@ -3,7 +3,7 @@
 // failed, and its error document's words and path values. The session's folders become what the
 // model works with: the workspace (`fin`'s working directory) relative to it, the project folder
 // `${project}`; then the home goes whole (`stripRoots`), and every other absolute path, a quoted
-// one with spaces too (`stripDelimitedPaths`), is `<path>`. The error's code, class and the
+// one with spaces too (`stripDelimitedPaths`), and a Windows one's rest after a space, is `<path>`. The error's code, class and the
 // details' machine words (`reason`, `field`, `kind`, `code`) are kept as `fin` wrote them.
 // A successful answer is not touched: what `fin` reports there (a media path, a workspace file)
 // is what the model asked for.
@@ -30,7 +30,10 @@ export function finScrubber(roots: ScrubRoots, platform: NodeJS.Platform = proce
   return (t) => {
     let out = t;
     for (const [d, as] of rebases) out = rebase(out, d, as, platform);
-    return stripRoots(stripDelimitedPaths(out), roots.other);
+    // A Windows path's rest after a space (`C:\Users\Jane Doe\x`): a run with a `\` right after a
+    // `<path>` is more of it (prose has no `\`). A `/` run is left (`<path> Project/a.mov`, the
+    // residual hook notices have too).
+    return stripRoots(stripDelimitedPaths(out), roots.other).replace(/<path>(?: +[^\s"'`]*\\[^\s"'`]*)+/g, "<path>");
   };
 }
 
