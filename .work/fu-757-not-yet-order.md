@@ -9,4 +9,4 @@ Next step: coordinator review and merge into sp4c-edit-breadth; then close #757.
 
 Blockers/questions: none.
 
-Last verification: cargo test -p fin-core (all pass), clippy -D warnings fin-core, fmt.
+Last verification: cargo test -p fin-core (1650+8 pass), fin-store --test merge --test pick, fin transition tests, clippy -D warnings fin-core --all-targets, fmt --check, gates 57/57.
