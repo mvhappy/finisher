@@ -213,6 +213,8 @@ const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer)
  */
 const RULE_FIELDS = {
   ruleId: Schema.optional(Id),
+  /** A hand-written rule id's reference (#744): the first 16 hex characters of its SHA-256, never the id's text. */
+  ruleRef: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))),
   layer: Schema.optional(Schema.Literals(["managed", "local", "project", "user", "role"])),
   sessionId: Schema.optional(Id),
   from: Schema.optional(Schema.Union([Id, Schema.Literal("adopt")])),

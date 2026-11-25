@@ -59,6 +59,7 @@ import type { Audit } from "../control/audit.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 import { notRememberable, type Remembered, rememberable, scopeRefused, scopesOf } from "./approvals.ts";
+import { auditRule } from "./audit-rule.ts";
 import { decidedName } from "./builtin/workspace-names.ts";
 import type { Clock } from "./clock.ts";
 import type { PathEnv } from "./cli-kernel.ts";
@@ -166,7 +167,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
       createdBy: who,
       createdAt: now,
     }, decision === "allow" ? a.id : undefined);
-    const commit = audited({ ruleId: rule.id, layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
+    const commit = audited({ ...auditRule(rule.id), layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
     const listed: ListedRule = { ...rule, applies: true };
     return { rule: listed, undo: () => void d.ruleStore.remove(rule.id), commit };
   }
@@ -208,7 +209,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
     ...(applies ? {} : { notice: NOTICE_UNTRUSTED }),
     // An answer refused after the write takes its own rule back out (module docs).
     undo: () => undoWrite(d, { projectId: s.projectId, path, id, before, next }),
-    commit: audited({ ruleId: id, layer: "project", value: decision, projectId: s.projectId, from: a.id }),
+    commit: audited({ ...auditRule(id), layer: "project", value: decision, projectId: s.projectId, from: a.id }),
   };
 }
 

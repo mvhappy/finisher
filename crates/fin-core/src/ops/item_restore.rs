@@ -45,6 +45,9 @@ pub(crate) fn validate(
     bindings.check_new(project, &item.id, IdKind::of_item(&item.body))?;
     let ti = track_index(project, &bindings.resolve(&r.track)?)?;
     let track = ti.get(project);
+    // The lock first, as `item.insert`: a locked track is the conflict a person resolves, which
+    // a body's refusal must not mask (#706). Policy only: replay skips it.
+    check_unlocked(track, Some(&item.id), bindings)?;
     check_body(
         project,
         &project.timelines[ti.timeline].id,
@@ -58,7 +61,6 @@ pub(crate) fn validate(
     if !bindings.policy() {
         return Ok(ti);
     }
-    check_unlocked(track, Some(&item.id), bindings)?;
     let kinds = item.common.effects.iter().map(|e| e.kind.as_str());
     check_effect_domains(track, item, kinds, bindings)?;
     if item.common.mask.is_some() {
