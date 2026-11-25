@@ -22,6 +22,10 @@
 // app server runs on the user's own Codex home (Task 9R: `SpawnOptions.cliHome`), which its
 // `initialize` must name (`codexHomeSpellings`).
 //
+// Each process also reads `agents.frames` for the session's project (#365): withheld, `view_image`
+// is disabled and the developer instructions say why (`launch.ts`), and the instance's first events
+// carry `notice {framesWithheld: {harness, reason}}`.
+//
 // The adapter is always registered; planning (live: detected and `agents.codex.enabled`) decides
 // whether a session may start on it, and each open checks the setting again. Nothing runs Codex
 // at boot.
@@ -41,7 +45,8 @@ import type { Ids } from "../clock.ts";
 import { systemIds } from "../clock.ts";
 import { aliveProcesses, forgetProcess, recordProcess } from "../provider-pid.ts";
 import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sandbox.ts";
-import { codexGuardian, codexSettings } from "../settings.ts";
+import type { FramesPolicy } from "../builtin/tool-images.ts";
+import { codexGuardian, codexSettings, framesPolicy } from "../settings.ts";
 import { CODEX_CAPABILITIES, type CodexDetection, detectCodex } from "./detect.ts";
 import { detectAllowRules, execPolicyAdvisory, execPolicyRefusal } from "./exec-rules.ts";
 import { handshake } from "./handshake.ts";
@@ -87,6 +92,8 @@ export interface CodexDeps {
   readonly enabled?: () => boolean;
   /** `agents.codex.guardian`, read at each process start (default: `settings.json`, on): auto mode, else manual (AM-1). */
   readonly guardian?: () => boolean;
+  /** `agents.frames` for a project (#365), read at each process start (default: `settings.json`'s `framesPolicy`). */
+  readonly frames?: (projectId: string) => FramesPolicy;
   /**
    * The number of `tool:*` `deny`/`ask` rules applying to a session (`claude/auto.ts`
    * `toolRuleCount`): an auto-mode instance's `rulesAdvisory` notice (`wiring.ts` counts the
@@ -201,7 +208,9 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       if (aliveProcesses(dir, deps.processStart).length > 0) {
         return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "an earlier Codex process of this session is still running", { harness: "codex", reason: "previousProcessAlive" }, "try again in a moment"));
       }
-      const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { mode, binary: d.path }));
+      // `agents.frames` (#365), read per process start: withheld, `view_image` off and the note.
+      const frames = (deps.frames ?? ((p: string) => framesPolicy(deps.sandbox.serverData, p)))(spec.projectId);
+      const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { mode, binary: d.path, ...(frames.send ? {} : { framesWithheld: true }) }));
       const resume = thread === null ? undefined : yield* attempt(() => threadResumeParams(plan, thread));
       // The user's own Codex home (9R), which `initialize` must name: as written or resolved.
       const home = yield* attempt(() => resolveCliHome("codex", os, deps.sandbox.parent ?? process.env));
@@ -221,6 +230,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const child = yield* tracked(dir, instance, spawned);
       const notices: ProviderEvent[] = [
         ...codexInstanceNotices({ mode, codexSandbox: plan.codexSandbox }),
+        ...(frames.send ? [] : [{ type: "notice", name: "framesWithheld", details: { harness: "codex", reason: frames.reason } } satisfies ProviderEvent]),
         ...(toolRules > 0 ? [{ type: "notice", name: "rulesAdvisory", details: { harness: "codex", count: toolRules, message: "in auto mode, tool rules apply only to calls Codex escalates" } } satisfies ProviderEvent] : []),
         ...(advise ? [execPolicyAdvisory(allows)] : []),
         ...plan.tools.dropped.map((tool): ProviderEvent => ({ type: "notice", name: "toolDropped", details: { harness: "codex", tool } })),
