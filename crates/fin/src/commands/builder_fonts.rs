@@ -10,13 +10,15 @@ use crate::commands::Globals;
 
 impl Builder<'_> {
     /// `fin fonts repin` to the file the pin already holds (#712): `{kind: "unchanged",
-    /// unchanged, rev, resolved}`, `rev` the head's, and nothing committed (no rev, no record),
-    /// as `asset reprobe` answers `unchanged`. Only when every planned repin keeps its pin
-    /// (catalog, file and face), the command is a lone `fonts repin` (a `batch` line commits
-    /// with the others), it is no dry run (that answers its plan), and no key already committed
-    /// (a retry answers its commit) nor any step failed (the failure answers).
+    /// unchanged, rev, resolved}`, `rev` the head as read, and nothing committed (no rev, no
+    /// record, nothing under an `--idem-key`), as `asset reprobe` answers `unchanged`. Only
+    /// when every planned repin keeps its pin (catalog, file and face), the command is a lone
+    /// `fonts repin` (a `batch` or `apply` of one, whose steps answer as an array, commits as
+    /// before), it is no dry run (that answers its plan), and no key already committed (a retry
+    /// answers its commit) nor any step failed (the failure answers).
     pub(super) fn unchanged_repin(&self, globals: &Globals, resolved: &Value) -> Option<Value> {
-        let lone = matches!(self.inputs.as_slice(), [one] if one["cmd"] == "fonts.repin");
+        let lone = !resolved.is_array()
+            && matches!(self.inputs.as_slice(), [one] if one["cmd"] == "fonts.repin");
         let dry = globals.dry_run || self.backend.dry_run_only();
         let failed = self.deferred.is_some() || self.unplanned.is_some();
         if !lone || dry || failed || self.replay.is_some() || self.ops.is_empty() {

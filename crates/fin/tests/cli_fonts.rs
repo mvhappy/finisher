@@ -273,11 +273,29 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
     // Its dry run answers the plan, as before.
     let dry = ok(fin(&sd, &dir, &["fonts", "repin", key, "--dry-run"]));
     assert_eq!(dry["kind"], "planned", "{dry}");
-    // Unused now: unpin removes it, the next commit after the repin's.
+    // A `batch` line of it commits with the others, in the steps' shape (here alone: empty).
+    let line = json!({ "cmd": "fonts.repin", "args": { "key": key } }).to_string();
+    let batch = ok(piped(&sd, &dir, &["batch"], &line));
+    assert_eq!(batch["kind"], "committed", "{batch}");
+    assert_eq!(batch["steps"][0]["resolved"]["unchanged"], true, "{batch}");
+    let rev = repin["rev"].as_u64().unwrap();
+    assert_eq!(batch["rev"], rev + 1, "{batch}");
+    // Unused now: unpin removes it, the next commit after the batch's.
     let unpin = ok(fin(&sd, &dir, &["fonts", "unpin", key]));
-    assert_eq!(unpin["rev"], repin["rev"].as_u64().unwrap() + 1, "{unpin}");
+    assert_eq!(unpin["rev"], rev + 2, "{unpin}");
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned"]));
     assert_eq!(pinned["pins"], json!([]));
+}
+
+/// `fin <args>` with `stdin` piped in.
+fn piped(sd: &std::path::Path, cwd: &std::path::Path, args: &[&str], stdin: &str) -> Run {
+    use std::io::Write as _;
+    let mut cmd = fin_cmd(sd, cwd, args);
+    let mut child = cmd.stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(stdin.as_bytes()).unwrap();
+    drop(input);
+    finish(args, child.wait_with_output().unwrap())
 }
 
 #[test]

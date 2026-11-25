@@ -199,7 +199,7 @@ resolved! {
         pub key: String,
     }
 
-    /// A repin that changes nothing: `rev` the head's, nothing committed.
+    /// A repin that changes nothing: `rev` the head as read, nothing committed.
     RepinUnchanged {
         pub unchanged: bool,
         pub rev: u64,
