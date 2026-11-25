@@ -260,6 +260,8 @@ pub fn candidate_steps(
 /// candidates that conflict (each skipped; empty unless `skip_conflicting`), the source
 /// records left out as `DROPPED` or `UNDOES_TARGET_RECORDS` (not conflicts), and the origin
 /// roots of the candidates the merge's limits leave out ([`MergeLimits`], oldest first).
+/// Its copies carry no reader floor (`min_schema_version: None`): they reach a client only
+/// through the store's write, which serves the floor it stored (#637), never straight from here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergePlan {
     pub merge_id: String,
