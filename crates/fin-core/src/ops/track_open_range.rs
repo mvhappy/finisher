@@ -6,8 +6,8 @@
 //!
 //! A non-positive `duration` is `INVALID_RANGE` in every mode; a negative `at` is too (policy,
 //! as its inverse's `from`). An item strictly containing `at` is `INSERT_INSIDE_CLIP` (policy:
-//! replay's track check finds the overlap a stale one makes). A locked track is `TRACK_LOCKED` (policy). The inverse is `track.closeRange` on the
-//! range it opened, which holds nothing.
+//! replay's track check finds the overlap a stale one makes). A locked track is `TRACK_LOCKED`
+//! (policy). The inverse is `track.closeRange` on the range it opened, which holds nothing.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

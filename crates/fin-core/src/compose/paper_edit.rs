@@ -146,6 +146,17 @@ fn removals(
         if end.checked_sub(right)? < frame {
             right = end;
         }
+        // A clip off the frame grid: snapped to its edge, a removal may fall under a frame,
+        // which no close takes.
+        if left < right && right.checked_sub(left)? < frame {
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
+                format!("the cut {left} to {right} is shorter than a frame"),
+            )
+            .with_details(json!({ "reason": "cutUnderFrame", "words": [first, last],
+                                  "timeline": [left, right] }))
+            .with_fix("cut or keep more words, or move the clip onto the frame grid"));
+        }
         match out.last_mut() {
             Some(prev) if left.checked_sub(prev.1)? < frame => {
                 prev.1 = prev.1.max(right);

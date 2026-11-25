@@ -448,18 +448,267 @@ fn pieces(p: &fin_core::Project, t: usize) -> Vec<(Rational, Rational, Rational,
         .collect()
 }
 
-/// Every link group's members show the same source offset as before: `start − sourceIn` of
-/// the audio minus that of the video is `want`.
+/// The clip's and its audio's parts are in sync, whatever their links: every part of the video
+/// (`t1`) and of the audio (`t2`) that overlap on the timeline show the same source offset as
+/// before (`start − sourceIn` of the audio minus that of the video is `want`), and at least one
+/// pair overlaps. Items from source 50 s on are other clips (`audio_at`), left out.
 fn in_sync(p: &fin_core::Project, want: Rational) {
-    let (v, a) = (pieces(p, 0), pieces(p, 1));
-    for (vs, _, vsrc, vl) in &v {
-        for (as_, _, asrc, al) in &a {
-            if vl.is_some() && vl == al {
+    let ours = |t: usize| -> Vec<(Rational, Rational, Rational)> {
+        pieces(p, t)
+            .into_iter()
+            .filter(|x| x.2 < secs(50))
+            .map(|(s, d, src, _)| (s, (s + d).unwrap(), src))
+            .collect()
+    };
+    let (v, a) = (ours(0), ours(1));
+    let mut met = 0;
+    for (vs, ve, vsrc) in &v {
+        for (as_, ae, asrc) in &a {
+            if vs < ae && as_ < ve {
+                met += 1;
                 let d = ((*as_ - *asrc).unwrap() - (*vs - *vsrc).unwrap()).unwrap();
                 assert_eq!(d, want, "{v:?} / {a:?}");
             }
         }
     }
+    assert!(met > 0, "no parts overlap: {v:?} / {a:?}");
+}
+
+/// Track `t`'s items as `(id, start, duration, sourceIn)`.
+fn layout(p: &fin_core::Project, t: usize) -> Vec<(String, Rational, Rational, Rational)> {
+    rows(p, t)
+}
+
+/// The link group of item `id`.
+fn group(p: &fin_core::Project, id: &str) -> Option<String> {
+    item(p, id).common.link.clone()
+}
+
+/// Items `ids` share one link group, and no other item is in it.
+fn one_group(p: &fin_core::Project, ids: &[&str]) {
+    let g = group(p, ids[0]).unwrap_or_else(|| panic!("{} is unlinked", ids[0]));
+    let mut members: Vec<String> = p.timelines[0]
+        .tracks
+        .iter()
+        .flat_map(|t| &t.items)
+        .filter(|i| i.common.link.as_ref() == Some(&g))
+        .map(|i| i.id.clone())
+        .collect();
+    members.sort();
+    let mut want: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+    want.sort();
+    assert_eq!(members, want);
+}
+
+fn r4(id: &str, s: Rational, d: Rational, src: Rational) -> (String, Rational, Rational, Rational) {
+    (id.to_string(), s, d, src)
+}
+
+fn link_op(items: &[&str], id: &str) -> Op {
+    ItemLink {
+        items: items.iter().map(|s| s.to_string()).collect(),
+        id: id.into(),
+    }
+    .into()
+}
+
+/// An audio clip of `$a` on `track` at `[at, at + len)` from source `src`.
+fn audio_on(id: &str, track: &str, at: Rational, len: Rational, src: Rational) -> Op {
+    ItemInsert {
+        id: id.into(),
+        track: track.into(),
+        at,
+        duration: len,
+        mode: InsertMode::Overwrite,
+        body: ItemBody::Clip {
+            asset: "a1".into(),
+            source_in: src,
+            speed: secs(1),
+        },
+    }
+    .into()
+}
+
+/// Review item 1 (#724): the next clip's J-cut audio c4 [0.5, 15) lies under the clip on the
+/// member track `t2`, linked to its video c2 [10, 15). Cutting w1 splits it; its right part
+/// joins its group again, and the undo restores the groups exactly.
+#[test]
+fn paper_cut_relinks_a_split_neighbour_to_its_group() {
+    let p = project_with(vec![
+        clip_op("$c", secs(0), secs(0), secs(1), secs(10)),
+        clip_op("$v", secs(10), secs(20), secs(1), secs(5)),
+    ]);
+    let p = apply(
+        &p,
+        vec![
+            audio_on("$m", "t2", secs(0), rat(1, 2), secs(0)),
+            audio_on("$n", "t2", rat(1, 2), rat(29, 2), secs(50)),
+            link_op(&["c1", "$m"], "$l1"),
+            link_op(&["c2", "$n"], "$l2"),
+        ],
+    )
+    .project;
+    let c = paper_edit(&p, "c1", &four(), &[wr(1, 1)], PaperMode::Cut, false).unwrap();
+    let a = apply(&p, c.ops);
+    assert_eq!(
+        layout(&a.project, 0),
+        [
+            r4("c1", secs(0), rat(7, 10), secs(0)),
+            r4("c5", rat(7, 10), rat(83, 10), rat(17, 10)),
+            r4("c2", secs(9), secs(5), secs(20)),
+        ]
+    );
+    assert_eq!(
+        layout(&a.project, 1),
+        [
+            r4("c3", secs(0), rat(1, 2), secs(0)),
+            r4("c4", rat(1, 2), rat(1, 5), secs(50)),
+            r4("c6", rat(7, 10), rat(133, 10), rat(512, 10)),
+        ]
+    );
+    one_group(&a.project, &["c1", "c3"]);
+    one_group(&a.project, &["c2", "c4", "c6"]);
+    assert_eq!(group(&a.project, "c5"), None);
+    assert_eq!(undo(&a), p);
+}
+
+/// Two members on one track (`t2`): the track is closed once (closing it per member would move
+/// c3 twice), each member keeps its own parts, and the segments relink.
+#[test]
+fn paper_cut_closes_a_track_holding_two_members_once() {
+    let p = apply(
+        &one_clip(),
+        vec![
+            audio_on("$m", "t2", secs(0), secs(3), secs(0)),
+            audio_on("$n", "t2", secs(5), secs(5), secs(5)),
+            link_op(&["c1", "$m", "$n"], "$l"),
+        ],
+    )
+    .project;
+    let c = paper_edit(&p, "c1", &four(), &[wr(1, 1)], PaperMode::Cut, false).unwrap();
+    assert_eq!(c.echo["tracks"], json!(["t1", "t2"]));
+    let a = apply(&p, c.ops);
+    assert_eq!(
+        layout(&a.project, 1),
+        [
+            r4("c2", secs(0), rat(7, 10), secs(0)),
+            r4("c5", rat(7, 10), rat(13, 10), rat(17, 10)),
+            r4("c3", secs(4), secs(5), secs(5)),
+        ]
+    );
+    one_group(&a.project, &["c1", "c2"]);
+    one_group(&a.project, &["c4", "c5", "c3"]);
+    in_sync(&a.project, secs(0));
+    assert_eq!(undo(&a), p);
+}
+
+/// Members on three tracks; on `t4` the piece is a pure gap before the member, closed all the
+/// same.
+#[test]
+fn paper_cut_follows_members_on_three_tracks() {
+    let t4: Op = fin_core::TrackAdd {
+        id: "$t".into(),
+        timeline: "tl1".into(),
+        kind: fin_core::TrackKind::Audio,
+        index: None,
+        name: None,
+    }
+    .into();
+    let p = apply(
+        &one_clip(),
+        vec![
+            t4,
+            audio_on("$m", "t2", secs(0), secs(10), secs(0)),
+            audio_on("$n", "$t", secs(2), secs(8), secs(2)),
+            link_op(&["c1", "$m", "$n"], "$l"),
+        ],
+    )
+    .project;
+    let c = paper_edit(&p, "c1", &four(), &[wr(1, 1)], PaperMode::Cut, false).unwrap();
+    assert_eq!(c.echo["tracks"], json!(["t1", "t2", "t4"]));
+    let a = apply(&p, c.ops);
+    let t4 = a.project.timelines[0]
+        .tracks
+        .iter()
+        .position(|t| t.id == "t4")
+        .unwrap();
+    assert_eq!(
+        layout(&a.project, t4),
+        [r4("c3", secs(1), secs(8), secs(2))]
+    );
+    assert_eq!(
+        layout(&a.project, 1),
+        [
+            r4("c2", secs(0), rat(7, 10), secs(0)),
+            r4("c5", rat(7, 10), rat(83, 10), rat(17, 10)),
+        ]
+    );
+    one_group(&a.project, &["c1", "c2"]);
+    one_group(&a.project, &["c4", "c5", "c3"]);
+    in_sync(&a.project, secs(0));
+    assert_eq!(undo(&a), p);
+}
+
+/// Two pieces with a linked member: `$cut<g>_<j>` for g = 2 and `$link<s>` for s = 2.
+#[test]
+fn paper_cut_names_every_piece_and_segment() {
+    let p = linked(secs(0), secs(10), secs(0));
+    let c = paper_edit(
+        &p,
+        "c1",
+        &four(),
+        &[wr(1, 1), wr(3, 3)],
+        PaperMode::Cut,
+        false,
+    )
+    .unwrap();
+    for name in ["$cut2_1", "$cut1_1"] {
+        assert!(
+            c.ops
+                .iter()
+                .any(|o| matches!(o, Op::ItemSplit(s) if s.id == name && s.item == "c2")),
+            "{name}: {:?}",
+            c.ops
+        );
+    }
+    assert_eq!(
+        c.ops.last(),
+        Some(&link_op(&["$cut2", "$cut2_1"], "$link2"))
+    );
+    let a = apply(&p, c.ops);
+    let want = |a: &str, b: &str, c: &str| {
+        vec![
+            r4(a, secs(0), rat(7, 10), secs(0)),
+            r4(c, rat(7, 10), secs(1), rat(17, 10)),
+            r4(b, rat(17, 10), rat(33, 5), rat(17, 5)),
+        ]
+    };
+    assert_eq!(layout(&a.project, 0), want("c1", "c3", "c4"));
+    assert_eq!(layout(&a.project, 1), want("c2", "c5", "c6"));
+    one_group(&a.project, &["c1", "c2"]);
+    one_group(&a.project, &["c4", "c6"]);
+    one_group(&a.project, &["c3", "c5"]);
+    in_sync(&a.project, secs(0));
+    assert_eq!(undo(&a), p);
+}
+
+/// A locked member track refuses the edit (`TRACK_LOCKED`, from the unlink of its member).
+#[test]
+fn paper_cut_refuses_a_locked_follower() {
+    let p = apply(
+        &linked(secs(3), secs(7), secs(0)),
+        vec![
+            fin_core::TrackSet {
+                track: "t2".into(),
+                path: "lock".into(),
+                value: Some(fin_core::ParamValue::Bool(true)),
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let c = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    assert_eq!(try_apply(&p, c.ops).unwrap_err().code, "TRACK_LOCKED");
 }
 
 #[test]
@@ -905,4 +1154,18 @@ fn paper_keep_no_fillers_keeps_the_lead_in_before_a_filler() {
     let keep = paper_edit(&p, "c1", &t, &[wr(0, 2)], PaperMode::Keep, true).unwrap();
     let cut = paper_edit(&p, "c1", &t, &[wr(2, 2)], PaperMode::Cut, false).unwrap();
     assert_eq!(keep.ops, cut.ops);
+}
+
+/// A clip off the frame grid (at 1/100 s): cutting a word that ends a frame into it snaps the
+/// removal to the clip's start, leaving it under a frame: refused, not the close's raw
+/// `INVALID_RANGE`.
+#[test]
+fn paper_cut_refuses_a_removal_under_a_frame() {
+    let p = project_with(vec![clip_op("$c", rat(1, 100), secs(0), secs(1), secs(5))]);
+    let t = transcript(vec![word("a", 0, 20), word("b", 30, 400)]);
+    let e = paper_edit(&p, "c1", &t, &[wr(0, 0)], PaperMode::Cut, false).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_REQUEST", &json!("cutUnderFrame"))
+    );
 }

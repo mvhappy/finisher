@@ -9,7 +9,7 @@
 //!   spans (a J/L cut's neighbour, a music bed on a member's track). The followed tracks are the
 //!   clip's and its members' (each once); other tracks (captions from the same transcript, a
 //!   bed on a track no member is on) do not follow (#728). A locked one refuses the edit
-//!   (`TRACK_LOCKED`, the op's).
+//!   (`TRACK_LOCKED`, from the first op that writes there: the unlink, a split or the close).
 //! - **Split first.** An item strictly containing a piece (the clip around a removed word, a bed
 //!   under it) is split at `l` (`item.split`) just before the piece is closed, as the close
 //!   refuses to split (`OVERWRITE_SPLITS_ITEM`): the right part made for piece `g` (1-based, left
@@ -23,7 +23,9 @@
 //! - **Unlinked, then relinked.** A linked clip's group is dissolved first (`item.unlink`), so
 //!   no op reaches a member through the group. The kept pieces between two removed intervals
 //!   (one segment of the timeline) are linked again, one group per segment holding two or more
-//!   (`$link<s>`, `s` the segment).
+//!   (`$link<s>`, `s` the segment). Another item split on a followed track (a neighbour's
+//!   J/L-cut audio under the clip) keeps its group: the group is dissolved first and linked
+//!   again with the right parts (`$relink<n>`), less any member a close removes whole.
 
 use std::collections::BTreeMap;
 
@@ -37,8 +39,11 @@ use crate::time::{Rational, frame_duration};
 
 fn refuse(reason: &str, message: String, item: &str) -> CoreError {
     CoreError::new("INVALID_REQUEST", message)
-        .with_details(json!({ "reason": reason, "member": item, "item": item }))
-        .with_fix("unlink the clip's members (fin item unlink) or move them, then edit by the transcript again")
+        .with_details(json!({ "reason": reason, "item": item }))
+        .with_fix(format!(
+            "move item {item} (or unlink it from the clip's group, fin item unlink), or cut other \
+             words, then edit by the transcript again"
+        ))
 }
 
 /// One member of the clip's group: its id, track and extent.
@@ -51,6 +56,9 @@ struct Member {
 
 /// A removed piece: `[l, r)` on the timeline, with its removed words.
 type Piece = (Rational, Rational, [u32; 2]);
+
+/// A followed track's pieces, right to left, each with the item it splits there, if any.
+type Steps<'a> = Vec<(usize, Option<&'a Item>)>;
 
 /// The unlink, per followed track the splits and closes, and the relinks removing `pieces`
 /// (timeline intervals, in order, inside the clip) from `item` and its link group (module docs).
@@ -74,10 +82,6 @@ pub(crate) fn cut_ops(
         });
     }
     let linked = list.len() > 1;
-    let mut ops: Vec<Op> = Vec::new();
-    if let Some(group) = item.common.link.clone().filter(|_| linked) {
-        ops.push(ItemUnlink { group, items: None }.into());
-    }
     // Each followed track once, named after the first member on it.
     let mut tracks: Vec<(usize, String)> = Vec::new();
     for (j, m) in list.iter().enumerate() {
@@ -85,35 +89,73 @@ pub(crate) fn cut_ops(
             tracks.push((j, m.track.clone()));
         }
     }
-    // Per followed track, its splits (piece → the id of the right part) for the kept pieces.
-    let mut splits: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+    // Per followed track, right to left: each piece with the item it splits there, if any.
+    let mut plan: Vec<(usize, &str, Steps<'_>)> = Vec::new();
     for (j, id) in &tracks {
         let track = track_index(project, id)?.get(project);
-        let name = |g: usize| {
-            if *j == 0 {
-                format!("$cut{}", g + 1)
-            } else {
-                format!("$cut{}_{j}", g + 1)
-            }
-        };
-        let made = splits.entry(id.clone()).or_default();
+        let mut steps = Vec::new();
         for (g, (l, r, _)) in pieces.iter().enumerate().rev() {
-            if let Some(split) = check_piece(track, (*l, *r), frame)? {
+            steps.push((g, check_piece(track, (*l, *r), frame)?));
+        }
+        plan.push((*j, &track.id, steps));
+    }
+    // The groups of the other items it splits (a neighbour's J/L-cut audio): dissolved first and
+    // linked again with their right parts (an `item.split` leaves the right part unlinked).
+    let mut foreign: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut ops: Vec<Op> = Vec::new();
+    if let Some(group) = item.common.link.clone().filter(|_| linked) {
+        ops.push(ItemUnlink { group, items: None }.into());
+    }
+    let name = |j: usize, g: usize| {
+        if j == 0 {
+            format!("$cut{}", g + 1)
+        } else {
+            format!("$cut{}_{j}", g + 1)
+        }
+    };
+    for (j, _, steps) in &plan {
+        for (g, split) in steps {
+            let Some(it) = split else { continue };
+            let Some(group) = it.common.link.as_ref() else {
+                continue;
+            };
+            if list.iter().any(|m| m.id == it.id) {
+                continue;
+            }
+            if !foreign.contains_key(group) {
+                ops.push(
+                    ItemUnlink {
+                        group: group.clone(),
+                        items: None,
+                    }
+                    .into(),
+                );
+            }
+            foreign.entry(group.clone()).or_default().push(name(*j, *g));
+        }
+    }
+    // Per followed track, its splits (piece → the id of the right part) for the kept pieces.
+    let mut splits: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+    for (j, id, steps) in &plan {
+        let made = splits.entry(id.to_string()).or_default();
+        for (g, split) in steps {
+            let (l, r, _) = pieces[*g];
+            if let Some(split) = split {
                 ops.push(
                     ItemSplit {
                         item: split.id.clone(),
                         offset: l.checked_sub(split.start)?,
-                        id: name(g),
+                        id: name(*j, *g),
                     }
                     .into(),
                 );
-                made.push((g, name(g)));
+                made.push((*g, name(*j, *g)));
             }
             ops.push(
                 TrackCloseRange {
-                    track: id.clone(),
-                    from: *l,
-                    to: *r,
+                    track: id.to_string(),
+                    from: l,
+                    to: r,
                 }
                 .into(),
             );
@@ -122,7 +164,32 @@ pub(crate) fn cut_ops(
     if linked {
         relink(&list, pieces, &splits, &mut ops)?;
     }
-    Ok((ops, tracks.into_iter().map(|(_, t)| t).collect()))
+    let followed: Vec<String> = tracks.into_iter().map(|(_, t)| t).collect();
+    for (n, (group, parts)) in foreign.into_iter().enumerate() {
+        // Its members the closes leave (one wholly inside a piece on a followed track goes).
+        let mut items: Vec<String> = crate::ops::util::tracks(project)
+            .flat_map(|t| t.items.iter().map(move |i| (t, i)))
+            .filter(|(_, i)| i.common.link.as_deref() == Some(group.as_str()))
+            .filter(|(t, i)| {
+                let gone = |(l, r, _): &Piece| {
+                    l <= &i.start && i.start.checked_add(i.duration).is_ok_and(|e| e <= *r)
+                };
+                !(followed.contains(&t.id) && pieces.iter().any(gone))
+            })
+            .map(|(_, i)| i.id.clone())
+            .collect();
+        items.extend(parts);
+        if items.len() > 1 {
+            ops.push(
+                ItemLink {
+                    items,
+                    id: format!("$relink{}", n + 1),
+                }
+                .into(),
+            );
+        }
+    }
+    Ok((ops, followed))
 }
 
 /// The item on `track` a close of `[l, r)` splits (strictly containing it), after checking
@@ -166,8 +233,8 @@ fn check_piece(
                         it.id, track.id
                     ),
                 )
-                .with_details(json!({ "reason": "linkedKind", "member": it.id,
-                                      "item": it.id, "kind": it.body.kind_name() }))
+                .with_details(json!({ "reason": "linkedKind", "item": it.id,
+                                      "kind": it.body.kind_name() }))
                 .with_fix("unlink it (fin item unlink), then edit by the transcript again"));
             }
             split = Some(it);
