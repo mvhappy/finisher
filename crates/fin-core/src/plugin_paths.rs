@@ -31,6 +31,8 @@ use crate::error::CoreError;
 use crate::model::{AssetLocation, AssetRoot, ItemBody, Project};
 use crate::ops::Op;
 
+mod model_text;
+mod restore;
 mod text;
 pub use text::{FOLDER, Roots, redact_text};
 
@@ -125,9 +127,19 @@ fn file_name(path: &str) -> &str {
 /// `project` as a plugin reads it: each asset location path outside the project (a `legacy`
 /// root's, arch D40), caption `source.artifact`
 /// (an `ar:` ref since 8C, a free string before it) and `mask.matte` (an asset id since schema
-/// 7, a free string before it) is its file name.
+/// 7, a free string before it) is its file name; then each text position (names, labels,
+/// caption words, text params: `model_text`) has the paths inside it as their file names
+/// ([`redact_text`] with no known root: the shape scan only, #545). [`redact_for_plugin_in`]
+/// with the host's folders is what a plugin reads.
 pub fn redact_for_plugin(project: &Project) -> Project {
+    redact_for_plugin_in(project, &Roots::default())
+}
+
+/// [`redact_for_plugin`] with `roots` (the host's folders) known in its text positions (#545 Q1,
+/// owner decision 2026-11-24): exact in every spelling, a bare one reading [`FOLDER`].
+pub fn redact_for_plugin_in(project: &Project, roots: &Roots) -> Project {
     let mut seen = project.clone();
+    model_text::redact_model_text(&mut seen, roots);
     for asset in seen.assets.values_mut() {
         if asset.location.root == AssetRoot::Legacy {
             redact(&mut asset.location.path);
@@ -188,7 +200,8 @@ fn redact(path: &mut String) {
 }
 
 /// Checks (and for an unchanged `asset.update`, restores) the paths of a plugin's `ops` against
-/// `project`, the snapshot the plugin read, before they are applied.
+/// `project`, the snapshot the plugin read, before they are applied; restores the text a plugin
+/// writes back unchanged (#545, below).
 ///
 /// No op nests other ops today; the `Op` schema walk in `tests/plugin_paths.rs` fails when an
 /// op gains a file path this prepass does not check.
@@ -197,10 +210,26 @@ fn redact(path: &mut String) {
 /// the location is what the tx wrote, so a later update naming the old file name is a new
 /// location. A `project` location of the name names the project's own file, never the asset's
 /// real path.
+///
+/// The text positions are restored against [`redact_for_plugin`] of `project` (no known root);
+/// a host that pinned what the plugin read passes it to [`check_plugin_ops_seen`].
 pub fn check_plugin_ops(project: &Project, ops: &mut [Op]) -> Result<(), CoreError> {
+    check_plugin_ops_seen(project, &redact_for_plugin(project), ops)
+}
+
+/// [`check_plugin_ops`], with `seen` the project as the plugin read it (the pinned redacted
+/// form of `project`): where an op writes back exactly the redacted text the plugin read at a
+/// text position, the real text is put back (#545 Q1, `restore`).
+pub fn check_plugin_ops_seen(
+    project: &Project,
+    seen: &Project,
+    ops: &mut [Op],
+) -> Result<(), CoreError> {
+    let mut texts = restore::Restore::new(project, seen);
     // Assets whose location this tx changed: their snapshot name no longer stands for it.
     let mut moved = HashSet::new();
     for (i, op) in ops.iter_mut().enumerate() {
+        texts.op(op);
         match op {
             Op::AssetAdd(a) if outside_location(&a.location) => {
                 return Err(absolute(i, "asset.add"));
