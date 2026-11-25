@@ -53,13 +53,42 @@ mod stored_consent {
     }
 
     pub fn serialize<S: Serializer>(c: &ConsentState, s: S) -> Result<S::Ok, S::Error> {
-        let ConsentState { diagnostics, training, basis, rev, env, do_not_track } = *c;
-        Stored { diagnostics, training, basis, rev, env, do_not_track }.serialize(s)
+        let ConsentState {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        } = *c;
+        Stored {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        }
+        .serialize(s)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<ConsentState, D::Error> {
-        let Stored { diagnostics, training, basis, rev, env, do_not_track } = Stored::deserialize(d)?;
-        Ok(ConsentState { diagnostics, training, basis, rev, env, do_not_track })
+        let Stored {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        } = Stored::deserialize(d)?;
+        Ok(ConsentState {
+            diagnostics,
+            training,
+            basis,
+            rev,
+            env,
+            do_not_track,
+        })
     }
 }
 

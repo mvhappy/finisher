@@ -88,7 +88,7 @@ const ReviewSubjectWire = Schema.Union([
 type ReviewSubjectWire = typeof ReviewSubjectWire.Type;
 
 const subjectToWire = (s: StoredReviewSubject): ReviewSubjectWire => ("pluginId" in s ? { kind: "plugin", pluginId: s.pluginId } : { kind: "conflicts", conflicts: s.conflicts });
-const subjectFromWire = (w: ReviewSubjectWire): StoredReviewSubject => (w.kind === "plugin" ? { pluginId: w.pluginId } : { conflicts: w.conflicts });
+const subjectFromWire = (w: ReviewSubjectWire): StoredReviewSubject => (w.kind === "plugin" ? { pluginId: w.pluginId } : { conflicts: w.conflicts }); // kind-check: the review subject's wire tag, not a principal kind
 
 /**
  * A review item's `subject`: stored as it was written (`{conflicts}` or `{pluginId}`; stored
