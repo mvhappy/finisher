@@ -2,34 +2,9 @@
 //! settings commands in [`crate::registry::commands`]; their rows are here too.
 
 use crate::commands::{inspect, log};
-use crate::registry::{Command, Mark, schema_of};
-use crate::registry_output::{Output, output_of, read_output_of};
-use crate::registry_rpcs::{Row, RpcUse, row, rpc};
-
-const fn read(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        ord,
-        name,
-        group,
-        args,
-        summary,
-        write: false,
-        mutates: false,
-        composable: false,
-        schema,
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: Output::Untyped,
-    }
-}
+use crate::registry::{Command, Mark, read, schema_of};
+use crate::registry_output::{output_of, read_output_of};
+use crate::registry_rpcs::{Row, row, rpc};
 
 pub const INSPECT_COMMANDS: &[Command] = &[
     Command {

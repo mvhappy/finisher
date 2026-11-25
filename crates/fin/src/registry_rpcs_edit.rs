@@ -10,29 +10,38 @@
 //! Plugin commands (sp8 §3.8) are named by the server from the plugin host's own record of the
 //! calling plugin, never from the payload.
 
-use crate::registry_rpcs::{Match, Row, RpcUse, row, rpc_if};
+use crate::registry_rpcs::{Match, Row, RpcUse, row};
 
-const OP: &str = "tx.ops.*.op";
-const KIND: &str = "tx.ops.*.kind";
-const TX: &[&str] = &["projectId", "tx.branch", "tx.ops"];
+pub(crate) const OP: &str = "tx.ops.*.op";
+pub(crate) const KIND: &str = "tx.ops.*.kind";
+pub(crate) const TX: &[&str] = &["projectId", "tx.branch", "tx.ops"];
 
 /// A `tx.commit` that holds the op `$op`.
 macro_rules! op {
     ($op:literal) => {
-        rpc_if!("tx.commit", OP => Match::Eq($op))
+        $crate::registry_rpcs::rpc_if!(
+            "tx.commit",
+            $crate::registry_rpcs_edit::OP => $crate::registry_rpcs::Match::Eq($op)
+        )
     };
 }
 /// A `tx.commit` that holds the op `$op` or its `clip.*` alias `$alias`.
 macro_rules! op_or_alias {
     ($op:literal, $alias:literal) => {
         &[
-            RpcUse {
+            $crate::registry_rpcs::RpcUse {
                 method: "tx.commit",
-                matches: &[(OP, Match::Eq($op))],
+                matches: &[(
+                    $crate::registry_rpcs_edit::OP,
+                    $crate::registry_rpcs::Match::Eq($op),
+                )],
             },
-            RpcUse {
+            $crate::registry_rpcs::RpcUse {
                 method: "tx.commit",
-                matches: &[(OP, Match::Eq($alias))],
+                matches: &[(
+                    $crate::registry_rpcs_edit::OP,
+                    $crate::registry_rpcs::Match::Eq($alias),
+                )],
             },
         ]
     };
@@ -40,7 +49,11 @@ macro_rules! op_or_alias {
 /// A `tx.commit` that holds an `item.insert` of the given kind.
 macro_rules! insert {
     ($kind:literal) => {
-        rpc_if!("tx.commit", OP => Match::Eq("item.insert"), KIND => Match::Eq($kind))
+        $crate::registry_rpcs::rpc_if!(
+            "tx.commit",
+            $crate::registry_rpcs_edit::OP => $crate::registry_rpcs::Match::Eq("item.insert"),
+            $crate::registry_rpcs_edit::KIND => $crate::registry_rpcs::Match::Eq($kind)
+        )
     };
 }
 

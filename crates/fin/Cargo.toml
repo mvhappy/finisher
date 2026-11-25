@@ -73,6 +73,8 @@ libc = "0.2.191"
 
 [dev-dependencies]
 fin = { path = ".", features = ["test-hooks"] }
+# `events::names::empty_cli_mirror`: the exports never read the CLI name mirror (arch D54 Task 6).
+fin-core = { path = "../fin-core", features = ["test-hooks"] }
 # The agent listener's sandboxed case (plan 7C Task 6: the launcher's request type and data) and
 # the session credential's reader on every OS.
 fin-sandbox = { path = "../fin-sandbox" }

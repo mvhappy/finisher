@@ -2,68 +2,11 @@
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
 use crate::commands::caption::out as s;
-use crate::commands::edit::out::WriteOutput;
 use crate::commands::{
     cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
 };
-use crate::registry::{Command, Mark, one_of, schema_of};
-use crate::registry_output::{Output, lines_of, output_of, read_output_of, read_output_with_rev};
-
-const fn cmd(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    write: bool,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        ord,
-        name,
-        group,
-        args,
-        summary,
-        write,
-        mutates: write,
-        composable: write,
-        schema,
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: Output::Untyped,
-    }
-}
-
-/// A composable write answering [`WriteOutput`] with `R` its `resolved` part.
-const fn edit<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        output: output_of::<WriteOutput<R>>(),
-        ..cmd(ord, name, group, args, summary, true, schema)
-    }
-}
-
-/// A command that is no project write but changes something (`mutates`, D4).
-const fn act(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        mutates: true,
-        ..cmd(ord, name, group, args, summary, false, schema)
-    }
-}
+use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
+use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     edit::<s::ParamSet>(
@@ -206,63 +149,58 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<s::StyleLsOutput>(),
         marks: &[Mark::Sees],
-        ..cmd(
+        ..read(
             900,
             "style.ls",
             "style",
             "",
             "presets and project styles: font key, pinned, size, users",
-            false,
             || schema_of::<project::NoArgs>("style.ls"),
         )
     },
     Command {
         output: read_output_with_rev::<eval::out::EvalFrameOutput>(),
         marks: &[Mark::Sees],
-        ..cmd(
+        ..read(
             910,
             "eval.frame",
             "eval",
             "--at <time>",
             "frame plan at a time (server only; captions measured from pinned fonts)",
-            false,
             || schema_of::<eval::FrameArgs>("eval.frame"),
         )
     },
     Command {
         output: read_output_with_rev::<eval::out::EvalAudioOutput>(),
         marks: &[Mark::Sees],
-        ..cmd(
+        ..read(
             920,
             "eval.audio",
             "eval",
             "--range <a..b>",
             "audio plan over a range (server only)",
-            false,
             || schema_of::<eval::AudioArgs>("eval.audio"),
         )
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::CapsOutput>(),
-        ..cmd(
+        ..read(
             930,
             "media.caps",
             "media",
             "",
             "codecs, GPU and worker versions of this machine's media worker (server only)",
-            false,
             || schema_of::<project::NoArgs>("media.caps"),
         )
     },
     Command {
         output: output_of::<cache::out::CacheStatusOutput>(),
-        ..cmd(
+        ..read(
             940,
             "cache.status",
             "cache",
             "",
             "the server's media cache: size against its cap, entries, pins, by recipe (server only)",
-            false,
             || schema_of::<project::NoArgs>("cache.status"),
         )
     },
@@ -279,85 +217,78 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::ProbeOutput>(),
-        ..cmd(
+        ..read(
             960,
             "media.probe",
             "media",
             "<asset>",
             "decode an asset's first frame: backend, class, in-band HDR (server only; commits nothing)",
-            false,
             || schema_of::<crate::commands::media_probe::ProbeArgs>("media.probe"),
         )
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::ProxyOutput>(),
-        ..cmd(
+        ..read(
             970,
             "media.proxy",
             "media",
             "<asset> [--tier 540|1080] [--codec h264|av1] [--no-wait]",
             "make or find a video asset's proxy (server only; H.264 without a hardware encoder: CODEC_UNAVAILABLE exit 5)",
-            false,
             || schema_of::<crate::commands::media_proxy::ProxyArgs>("media.proxy"),
         )
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::StatusOutput>(),
-        ..cmd(
+        ..read(
             980,
             "media.status",
             "media",
             "<asset>",
             "each proxy tier of an asset: ready, making (its job), failed or none (server only)",
-            false,
             || schema_of::<crate::commands::media_proxy::StatusArgs>("media.status"),
         )
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::ThumbsOutput>(),
-        ..cmd(
+        ..read(
             990,
             "media.thumbs",
             "media",
             "<asset> --at <t>[,<t>…] [--max-side <px>] | --strip [--tile-height <px>] [--no-wait]",
             "thumbnails at source times, or the filmstrip, of a video asset (server only)",
-            false,
             || schema_of::<crate::commands::media_thumbs::ThumbsArgs>("media.thumbs"),
         )
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::PcmOutput>(),
-        ..cmd(
+        ..read(
             1000,
             "media.pcm",
             "media",
             "<asset> [--recipe pcm48|pcm16m] [--no-wait]",
             "make or find an asset's PCM feed: pcm48 (48 kHz, mono kept mono) or pcm16m (16 kHz mono) (server only)",
-            false,
             || schema_of::<crate::commands::media_pcm::PcmArgs>("media.pcm"),
         )
     },
     Command {
         output: output_of::<crate::commands::media_caps::out::WaveOutput>(),
-        ..cmd(
+        ..read(
             1010,
             "media.wave",
             "media",
             "<asset> [--no-wait]",
             "make or find an asset's waveform peaks (5 levels of min/max pairs) and print their cache key (server only)",
-            false,
             || schema_of::<crate::commands::media_wave::WaveArgs>("media.wave"),
         )
     },
     Command {
         output: output_of::<fonts::out::FontsLsOutput>(),
-        ..cmd(
+        ..read(
             1020,
             "fonts.ls",
             "fonts",
             "[--catalog|--cached|--pinned] [--detail]",
             "catalog entries with cached/pinned flags; --pinned: this project's pins",
-            false,
             || schema_of::<fonts::LsArgs>("fonts.ls"),
         )
     },
@@ -374,13 +305,12 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<fonts::out::FontsStatusOutput>(),
-        ..cmd(
+        ..read(
             1040,
             "fonts.status",
             "fonts",
             "",
             "every font file's state on this server",
-            false,
             || schema_of::<project::NoArgs>("fonts.status"),
         )
     },
@@ -410,25 +340,23 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     ),
     Command {
         output: output_of::<diagnostics::out::DiagnosticsShowOutput>(),
-        ..cmd(
+        ..read(
             1080,
             "diagnostics.show",
             "diagnostics",
             "",
             "the consent and its basis, files, sizes, counts per kind, project flags, drops",
-            false,
             || schema_of::<diagnostics::ShowArgs>("diagnostics.show"),
         )
     },
     Command {
         output: lines_of::<diagnostics::out::ExportLine>(),
-        ..cmd(
+        ..read(
             1090,
             "diagnostics.export",
             "diagnostics",
             "[--since <date>] [--project <id>] [--kind <k>]... [--limit <n>] [--as-upload diagnostics|training]",
             "JSONL of the recorded entries, newest last (--as-upload: what an uploader would get); an error after some lines is the last line",
-            false,
             || schema_of::<diagnostics::ExportArgs>("diagnostics.export"),
         )
     },

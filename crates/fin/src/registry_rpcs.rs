@@ -50,17 +50,19 @@ pub struct Row {
 
 /// Rows of commands sending an RPC with no condition.
 macro_rules! rpc {
-    ($($method:literal),*) => { &[$(RpcUse { method: $method, matches: &[] }),*] };
+    ($($method:literal),*) => {
+        &[$($crate::registry_rpcs::RpcUse { method: $method, matches: &[] }),*]
+    };
 }
 /// A row sending one RPC where the listed fields match.
 macro_rules! rpc_if {
     ($method:literal, $($field:expr => $m:expr),+) => {
-        &[RpcUse { method: $method, matches: &[$(($field, $m)),+] }]
+        &[$crate::registry_rpcs::RpcUse { method: $method, matches: &[$(($field, $m)),+] }]
     };
 }
 macro_rules! row {
     ($name:literal, $rpcs:expr, $id:expr) => {
-        Row {
+        $crate::registry_rpcs::Row {
             name: $name,
             rpcs: $rpcs,
             identity: $id,
@@ -69,9 +71,10 @@ macro_rules! row {
 }
 pub(crate) use {row, rpc, rpc_if};
 
-const P: &[&str] = &["projectId"];
-const PB: &[&str] = &["projectId", "branch"];
-const NONE: &[&str] = &[];
+/// The common `identity` lists.
+pub(crate) const P: &[&str] = &["projectId"];
+pub(crate) const PB: &[&str] = &["projectId", "branch"];
+pub(crate) const NONE: &[&str] = &[];
 
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[

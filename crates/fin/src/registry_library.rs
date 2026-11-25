@@ -5,53 +5,13 @@
 use crate::commands::library::{self as lib, RefArgs};
 use crate::commands::library_set::SetArgs;
 use crate::commands::{project, search};
-use crate::registry::{Command, schema_of};
-use crate::registry_output::{Output, output_of};
-
-const fn cmd(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        ord,
-        name,
-        group,
-        args,
-        summary,
-        write: false,
-        mutates: false,
-        composable: false,
-        schema,
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: Output::Untyped,
-    }
-}
-
-/// A command that is no project write but changes something (`mutates`, D4).
-const fn act(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        mutates: true,
-        ..cmd(ord, name, group, args, summary, schema)
-    }
-}
+use crate::registry::{Command, act, read, schema_of};
+use crate::registry_output::output_of;
 
 pub const LIBRARY_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<lib::out::LsOutput>(),
-        ..cmd(
+        ..read(
             1400,
             "library.ls",
             "library",
@@ -62,7 +22,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::StatusOutput>(),
-        ..cmd(
+        ..read(
             1410,
             "library.status",
             "library",
@@ -84,7 +44,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::FilesOutput>(),
-        ..cmd(
+        ..read(
             1430,
             "library.files",
             "library",
@@ -95,7 +55,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::ShowOutput>(),
-        ..cmd(
+        ..read(
             1440,
             "library.show",
             "library",
@@ -106,7 +66,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SearchOutput>(),
-        ..cmd(
+        ..read(
             1450,
             "library.search",
             "library",
@@ -128,7 +88,7 @@ pub const LIBRARY_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<lib::out::SearchOutput>(),
-        ..cmd(
+        ..read(
             1470,
             "search",
             "library",

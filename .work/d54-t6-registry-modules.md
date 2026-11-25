@@ -12,9 +12,10 @@ Task 6): `crates/fin/src/registry/<group>.rs` with `ORDER`, `COMMANDS`, `ROWS`; 
 - 6.1 `ord` on every row, `commands()` sorts by `(ord, name)`: done.
 - `fin schema --flags` + `fin-flags.json` (check-registry writes it): done.
 - PATH_ARGS, flag_guard lists, SEES are row marks (`Mark`): done.
+- Emitter `fin-commands.mjs`: index (empty) + mirror `names_cli_gen.rs` wired: done.
 
 ## Next step
-- Emitter `scripts/registries/fin-commands.mjs`; then move one group per commit.
+- Move one group per commit into `crates/fin/src/registry/<group>.rs` (pin after each).
 
 ## Blockers/questions
 - none

@@ -1,42 +1,16 @@
 //! The composable commands' registry entries: `asset.add`, `clip.*` (4B) and the 4C edits (plan
 //! 4C Task 23), listed after the `try` commands in [`crate::registry::commands`].
 
-use crate::commands::edit::out::{HashOutput, RelinkOutput, ReprobeOutput, WriteOutput};
+use crate::commands::edit::out::{HashOutput, RelinkOutput, ReprobeOutput};
 use crate::commands::item::out as i;
 use crate::commands::{asset, bin, clip, item, marker, media, timeline, track, transition};
-use crate::registry::{Command, Mark, one_of, schema_of};
+use crate::registry::{Command, Mark, edit, one_of, schema_of};
 use crate::registry_output::output_of;
-
-/// A composable write answering [`WriteOutput`] with `R` its `resolved` part.
-const fn write<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        ord,
-        name,
-        group,
-        args,
-        summary,
-        write: true,
-        mutates: true,
-        composable: true,
-        schema,
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: output_of::<WriteOutput<R>>(),
-    }
-}
 
 pub const EDIT_COMMANDS: &[Command] = &[
     Command {
         marks: &[Mark::Path("path")],
-        ..write::<i::AssetAdd>(
+        ..edit::<i::AssetAdd>(
             390,
             "asset.add",
             "asset",
@@ -45,7 +19,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
             || schema_of::<asset::AddArgs>("asset.add"),
         )
     },
-    write::<i::ClipInsert>(
+    edit::<i::ClipInsert>(
         400,
         "clip.insert",
         "clip",
@@ -53,7 +27,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "insert a clip (ripple by default) with its linked audio; binds $clip ($audio, $link)",
         || one_of(schema_of::<clip::InsertArgs>("clip.insert"), "dur", "out"),
     ),
-    write::<i::ClipTrim>(
+    edit::<i::ClipTrim>(
         410,
         "clip.trim",
         "clip",
@@ -61,7 +35,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "move one edge by a signed delta (ripple by default); echoes edgePosition",
         || one_of(schema_of::<clip::TrimArgs>("clip.trim"), "start", "end"),
     ),
-    write::<i::ClipDelete>(
+    edit::<i::ClipDelete>(
         420,
         "clip.delete",
         "clip",
@@ -69,7 +43,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "delete a clip (ripple closes the gap, lift leaves it)",
         || schema_of::<clip::DeleteArgs>("clip.delete"),
     ),
-    write::<i::ImageInsert>(
+    edit::<i::ImageInsert>(
         430,
         "image.insert",
         "image",
@@ -77,7 +51,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "place an image/SVG (overwrite by default); binds $image",
         || schema_of::<media::ImageArgs>("image.insert"),
     ),
-    write::<i::GraphicInsert>(
+    edit::<i::GraphicInsert>(
         440,
         "graphic.insert",
         "graphic",
@@ -85,7 +59,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "place a Lottie template with slot values; binds $graphic",
         || schema_of::<media::GraphicArgs>("graphic.insert"),
     ),
-    write::<i::ItemInsert>(
+    edit::<i::ItemInsert>(
         450,
         "item.insert",
         "item",
@@ -93,7 +67,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "place a nested timeline on a video track (overwrite by default); binds $nested",
         || schema_of::<item::InsertArgs>("item.insert"),
     ),
-    write::<i::ItemMove>(
+    edit::<i::ItemMove>(
         460,
         "item.move",
         "item",
@@ -101,7 +75,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "move an item and its link group (ripple for clips, else overwrite)",
         || schema_of::<item::MoveArgs>("item.move"),
     ),
-    write::<i::ItemSplit>(
+    edit::<i::ItemSplit>(
         470,
         "item.split",
         "item",
@@ -109,7 +83,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "cut an item (and linked members under the time) in two; binds $split",
         || schema_of::<item::SplitArgs>("item.split"),
     ),
-    write::<i::ItemDelete>(
+    edit::<i::ItemDelete>(
         480,
         "item.delete",
         "item",
@@ -117,7 +91,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "delete an item and its link group (ripple for clips, else lift)",
         || schema_of::<item::DeleteArgs>("item.delete"),
     ),
-    write::<i::ItemTrim>(
+    edit::<i::ItemTrim>(
         490,
         "item.trim",
         "item",
@@ -125,7 +99,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "move one edge; echoes edgePosition (ripple for clips, else overwrite)",
         || one_of(schema_of::<item::TrimArgs>("item.trim"), "start", "end"),
     ),
-    write::<i::ItemSlip>(
+    edit::<i::ItemSlip>(
         500,
         "item.slip",
         "item",
@@ -133,7 +107,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "move the source under a clip by a signed delta (source seconds)",
         || schema_of::<item::DeltaArgs>("item.slip"),
     ),
-    write::<i::ItemSlide>(
+    edit::<i::ItemSlide>(
         510,
         "item.slide",
         "item",
@@ -141,7 +115,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "move an item between its neighbours, trimming them",
         || schema_of::<item::DeltaArgs>("item.slide"),
     ),
-    write::<i::ItemLink>(
+    edit::<i::ItemLink>(
         520,
         "item.link",
         "item",
@@ -149,7 +123,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "make items one link group; binds $link",
         || schema_of::<item::LinkArgs>("item.link"),
     ),
-    write::<i::ItemUnlink>(
+    edit::<i::ItemUnlink>(
         530,
         "item.unlink",
         "item",
@@ -157,7 +131,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "dissolve a link group",
         || schema_of::<item::UnlinkArgs>("item.unlink"),
     ),
-    write::<i::TransitionSet>(
+    edit::<i::TransitionSet>(
         540,
         "transition.set",
         "transition",
@@ -165,7 +139,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "set the transition at a cut (and its link partners' cuts); binds $transition",
         || schema_of::<transition::SetArgs>("transition.set"),
     ),
-    write::<i::TransitionRemove>(
+    edit::<i::TransitionRemove>(
         550,
         "transition.remove",
         "transition",
@@ -173,7 +147,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "take a transition off",
         || schema_of::<transition::RemoveArgs>("transition.remove"),
     ),
-    write::<i::TrackAdd>(
+    edit::<i::TrackAdd>(
         560,
         "track.add",
         "track",
@@ -181,7 +155,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "add a track to --timeline; binds $track",
         || schema_of::<track::AddArgs>("track.add"),
     ),
-    write::<i::TrackRemove>(
+    edit::<i::TrackRemove>(
         570,
         "track.remove",
         "track",
@@ -189,7 +163,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "remove a track (TRACK_NOT_EMPTY without --with-items)",
         || schema_of::<track::RemoveArgs>("track.remove"),
     ),
-    write::<i::TrackMove>(
+    edit::<i::TrackMove>(
         580,
         "track.move",
         "track",
@@ -197,7 +171,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "move a track in compositing order (bottom first)",
         || schema_of::<track::MoveArgs>("track.move"),
     ),
-    write::<i::TrackSet>(
+    edit::<i::TrackSet>(
         590,
         "track.set",
         "track",
@@ -205,7 +179,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "set a track setting",
         || one_of(schema_of::<track::SetArgs>("track.set"), "value", "reset"),
     ),
-    write::<i::TimelineAdd>(
+    edit::<i::TimelineAdd>(
         600,
         "timeline.add",
         "timeline",
@@ -213,7 +187,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "add a timeline; binds $timeline",
         || schema_of::<timeline::AddArgs>("timeline.add"),
     ),
-    write::<i::TimelineSet>(
+    edit::<i::TimelineSet>(
         610,
         "timeline.set",
         "timeline",
@@ -227,7 +201,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
             )
         },
     ),
-    write::<i::TimelineRemove>(
+    edit::<i::TimelineRemove>(
         620,
         "timeline.remove",
         "timeline",
@@ -235,7 +209,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "remove a timeline with everything on it",
         || schema_of::<timeline::RemoveArgs>("timeline.remove"),
     ),
-    write::<i::MarkerAdd>(
+    edit::<i::MarkerAdd>(
         630,
         "marker.add",
         "marker",
@@ -243,7 +217,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "add a marker to --timeline (markers never ripple); binds $marker",
         || schema_of::<marker::AddArgs>("marker.add"),
     ),
-    write::<i::MarkerSet>(
+    edit::<i::MarkerSet>(
         640,
         "marker.set",
         "marker",
@@ -251,7 +225,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "set a marker field",
         || one_of(schema_of::<track::SetArgs>("marker.set"), "value", "reset"),
     ),
-    write::<i::MarkerRemove>(
+    edit::<i::MarkerRemove>(
         650,
         "marker.remove",
         "marker",
@@ -259,7 +233,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "remove a marker",
         || schema_of::<marker::RemoveArgs>("marker.remove"),
     ),
-    write::<i::BinAdd>(
+    edit::<i::BinAdd>(
         660,
         "bin.add",
         "bin",
@@ -267,7 +241,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "add a bin; binds $bin",
         || schema_of::<bin::AddArgs>("bin.add"),
     ),
-    write::<i::BinMove>(
+    edit::<i::BinMove>(
         670,
         "bin.move",
         "bin",
@@ -275,7 +249,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "move a bin (top level without --parent)",
         || schema_of::<bin::MoveArgs>("bin.move"),
     ),
-    write::<i::BinRemove>(
+    edit::<i::BinRemove>(
         680,
         "bin.remove",
         "bin",
@@ -283,7 +257,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "remove an empty bin",
         || schema_of::<bin::RemoveArgs>("bin.remove"),
     ),
-    write::<i::AssetMove>(
+    edit::<i::AssetMove>(
         690,
         "asset.move",
         "asset",
@@ -291,7 +265,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         "file an asset in a bin (top level without --bin)",
         || schema_of::<asset::MoveArgs>("asset.move"),
     ),
-    write::<i::AssetRemove>(
+    edit::<i::AssetRemove>(
         700,
         "asset.remove",
         "asset",
@@ -303,7 +277,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
     Command {
         composable: false,
         output: output_of::<ReprobeOutput>(),
-        ..write::<serde_json::Value>(
+        ..edit::<serde_json::Value>(
             710,
             "asset.reprobe",
             "asset",
@@ -319,7 +293,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         write: false,
         composable: false,
         output: output_of::<HashOutput>(),
-        ..write::<serde_json::Value>(
+        ..edit::<serde_json::Value>(
             720,
             "asset.hash",
             "asset",
@@ -335,7 +309,7 @@ pub const EDIT_COMMANDS: &[Command] = &[
         write: false,
         composable: false,
         output: output_of::<RelinkOutput>(),
-        ..write::<serde_json::Value>(
+        ..edit::<serde_json::Value>(
             730,
             "asset.relink",
             "asset",

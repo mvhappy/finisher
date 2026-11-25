@@ -116,7 +116,67 @@ pub(crate) fn one_of(mut schema: Value, a: &str, b: &str) -> Value {
     schema
 }
 
-fn none() -> Value {
+/// A row that reads (no write, changes nothing, not composable), its output not yet declared.
+pub(crate) const fn read(
+    ord: u32,
+    name: &'static str,
+    group: &'static str,
+    args: &'static str,
+    summary: &'static str,
+    schema: fn() -> Value,
+) -> Command {
+    Command {
+        ord,
+        name,
+        group,
+        args,
+        summary,
+        write: false,
+        mutates: false,
+        composable: false,
+        schema,
+        id: None,
+        aliases: &[],
+        output: Output::Untyped,
+        marks: &[],
+    }
+}
+
+/// A command that is no project write but changes something (`mutates`, D4).
+pub(crate) const fn act(
+    ord: u32,
+    name: &'static str,
+    group: &'static str,
+    args: &'static str,
+    summary: &'static str,
+    schema: fn() -> Value,
+) -> Command {
+    Command {
+        mutates: true,
+        ..read(ord, name, group, args, summary, schema)
+    }
+}
+
+/// A composable write answering [`crate::commands::edit::out::WriteOutput`] with `R` its
+/// `resolved` part.
+pub(crate) const fn edit<R: serde::de::DeserializeOwned + JsonSchema>(
+    ord: u32,
+    name: &'static str,
+    group: &'static str,
+    args: &'static str,
+    summary: &'static str,
+    schema: fn() -> Value,
+) -> Command {
+    Command {
+        write: true,
+        mutates: true,
+        composable: true,
+        output: output_of::<crate::commands::edit::out::WriteOutput<R>>(),
+        ..read(ord, name, group, args, summary, schema)
+    }
+}
+
+pub(crate) fn none() -> Value {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -239,7 +299,29 @@ fn in_order(rows: impl Iterator<Item = &'static Command>) -> Vec<&'static Comman
     list
 }
 
+/// The feature modules (`registry/<feature>.rs`) and their generated index (`pnpm regen`).
+mod index_gen;
+
+/// Every declared row, in no particular order (the feature modules, then the tables not yet
+/// moved into one).
 fn rows() -> impl Iterator<Item = &'static Command> {
+    index_gen::COMMANDS
+        .iter()
+        .flat_map(|(_, rows)| rows.iter())
+        .chain(legacy_rows())
+}
+
+/// Every command's RPC row ([`crate::registry_rpcs::Row`]).
+pub fn rpc_rows() -> impl Iterator<Item = &'static crate::registry_rpcs::Row> {
+    index_gen::ROWS
+        .iter()
+        .flat_map(|rows| rows.iter())
+        .chain(crate::registry_rpcs::ROWS)
+        .chain(crate::registry_rpcs_edit::EDIT_ROWS)
+        .chain(crate::registry_inspect::INSPECT_ROWS)
+}
+
+fn legacy_rows() -> impl Iterator<Item = &'static Command> {
     crate::registry_core::CORE_COMMANDS
         .iter()
         .chain(crate::registry_edit::EDIT_COMMANDS)

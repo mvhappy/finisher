@@ -4,53 +4,13 @@
 //! commands and `wait`, then the 7B `approval` and `agent` commands.
 
 use crate::commands::{agent, approval, job, plugin, project};
-use crate::registry::{Command, Mark, schema_of};
-use crate::registry_output::{Output, output_of};
-
-const fn cmd(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        ord,
-        name,
-        group,
-        args,
-        summary,
-        write: false,
-        mutates: false,
-        composable: false,
-        schema,
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: Output::Untyped,
-    }
-}
-
-/// A command that is no project write but changes something (`mutates`, D4).
-const fn act(
-    ord: u32,
-    name: &'static str,
-    group: &'static str,
-    args: &'static str,
-    summary: &'static str,
-    schema: fn() -> serde_json::Value,
-) -> Command {
-    Command {
-        mutates: true,
-        ..cmd(ord, name, group, args, summary, schema)
-    }
-}
+use crate::registry::{Command, Mark, act, read, schema_of};
+use crate::registry_output::output_of;
 
 pub const PLUGIN_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<plugin::out::SearchOutput>(),
-        ..cmd(
+        ..read(
             1180,
             "plugin.search",
             "plugin",
@@ -61,7 +21,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::InfoOutput>(),
-        ..cmd(
+        ..read(
             1190,
             "plugin.info",
             "plugin",
@@ -72,7 +32,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::LsOutput>(),
-        ..cmd(
+        ..read(
             1200,
             "plugin.ls",
             "plugin",
@@ -149,7 +109,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::CommandsOutput>(),
-        ..cmd(
+        ..read(
             1270,
             "plugin.commands",
             "plugin",
@@ -160,7 +120,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::RegistryLsOutput>(),
-        ..cmd(
+        ..read(
             1280,
             "registry.ls",
             "registry",
@@ -171,7 +131,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::RegistryEntry>(),
-        ..cmd(
+        ..read(
             1290,
             "registry.status",
             "registry",
@@ -230,7 +190,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
 pub const JOB_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<job::out::LsOutput>(),
-        ..cmd(
+        ..read(
             1340,
             "job.ls",
             "job",
@@ -241,7 +201,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<job::out::JobView>(),
-        ..cmd(
+        ..read(
             1350,
             "job.show",
             "job",
@@ -285,7 +245,7 @@ pub const JOB_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<job::out::WaitOutput>(),
-        ..cmd(
+        ..read(
             1390,
             "wait",
             "job",
@@ -299,7 +259,7 @@ pub const JOB_COMMANDS: &[Command] = &[
 pub const APPROVAL_COMMANDS: &[Command] = &[
     Command {
         output: output_of::<agent::out::ApprovalWaitOutput>(),
-        ..cmd(
+        ..read(
             1480,
             "approval.wait",
             "approval",
@@ -310,7 +270,7 @@ pub const APPROVAL_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::ApprovalLsOutput>(),
-        ..cmd(
+        ..read(
             1490,
             "approval.ls",
             "approval",
@@ -335,7 +295,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::WaitOutput>(),
-        ..cmd(
+        ..read(
             1510,
             "agent.wait",
             "agent",
@@ -346,7 +306,7 @@ pub const AGENT_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<agent::out::LsOutput>(),
-        ..cmd(1520, "agent.ls", "agent", "", "your children", || {
+        ..read(1520, "agent.ls", "agent", "", "your children", || {
             schema_of::<agent::LsArgs>("agent.ls")
         })
     },
