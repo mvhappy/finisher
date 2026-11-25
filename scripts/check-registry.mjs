@@ -6,6 +6,11 @@
 // export is built without `test-hooks`, so the fixture never appears); #541 replaces this check
 // with the release-tag rename gate.
 //
+// The bundled plugins carry no command aliases before the first public release either (#727,
+// owner decision (c) on #550): a command of a `resources/plugins/bundled/*/finisher-plugin.json`
+// with `aliases` fails (ALIAS_BEFORE_FIRST_RELEASE); test fixtures live elsewhere and are exempt.
+// #541 removes both alias checks together.
+//
 // The untyped outputs only shrink (arch D54, #325 Task 3): an id in
 // crates/fin/tests/data/untyped-outputs.txt that the merge base of the range did not list
 // fails (UNTYPED_OUTPUT_ADDED: a new command declares its output). The range is
@@ -23,7 +28,7 @@
 // merge-base check (the gate's own tests). `--locked` refuses a Cargo.lock that needs updating
 // (a fresh machine may still fetch the locked crates).
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { range } from "./check-commit-messages.mjs";
@@ -91,6 +96,25 @@ function drift(root) {
   return out;
 }
 
+export const BUNDLED = "resources/plugins/bundled";
+
+/** A finding for each bundled plugin command with aliases (#727; removed with the one above under #541). */
+export function bundledAliases(root) {
+  const dir = join(root, BUNDLED);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(dir, d.name, "finisher-plugin.json")))
+    .flatMap((d) => {
+      const m = JSON.parse(readFileSync(join(dir, d.name, "finisher-plugin.json"), "utf8"));
+      return (m.contributes?.commands ?? [])
+        .filter((c) => Array.isArray(c.aliases) && c.aliases.length > 0)
+        .map(
+          (c) =>
+            `ALIAS_BEFORE_FIRST_RELEASE: bundled plugin ${m.id ?? d.name} command ${c.name} has aliases (${c.aliases.map((a) => a.name).join(", ")}); before the first public release a rename is a plain rename with no alias (#541)`,
+        );
+    });
+}
+
 function history(root) {
   const r = range(root);
   if (r.error !== undefined) return [`UNTYPED_OUTPUT_BASE_UNAVAILABLE: ${r.error}`];
@@ -121,8 +145,9 @@ function kept(root) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = rootArg();
-  const findings = drift(root);
-  if (findings.length === 0) findings.push(...kept(root));
+  const drifted = drift(root);
+  const findings = [...bundledAliases(root), ...drifted];
+  if (drifted.length === 0) findings.push(...kept(root));
   if (!process.argv.includes("--no-history")) findings.push(...history(root));
   report(findings);
 }

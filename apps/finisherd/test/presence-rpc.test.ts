@@ -1,6 +1,7 @@
 // `presence.subscribe` and `presence.update` through the real chain (arch D50, #321; plan Task 7
 // review fixes and the Q18 amendment): scopes, branch policy for drags only, server-authored agent
-// presence, connections closing, and nothing of a state anywhere but the hub.
+// presence, connections closing, and nothing of a state anywhere but the hub. Reach, refused
+// drags, two windows and closing connections run over the real RPC (`presence-wire.test.ts`).
 import { readFileSync } from "node:fs";
 import type { FinError, PresenceItem, Principal, Scope } from "@finisher/contracts";
 import { Effect, Exit, Fiber, Stream } from "effect";
@@ -14,7 +15,6 @@ import { LOCAL } from "../src/principal.ts";
 import { codeOf } from "./support/chain-harness.ts";
 
 const P = "01aaaaaaaaaaaaaaaaaaaaaaaa";
-const OTHER = "01bbbbbbbbbbbbbbbbbbbbbbbb";
 const MAIN = "br-main";
 const FEAT = "br-feat";
 const at = { generation: { incarnation: "i1", n: 0 }, rev: 2 };
@@ -27,8 +27,6 @@ const PEOPLE: Record<number, Principal> = {
   3: mcp("01reader00000000000000000a", ["server.read", "project.read"]), // read-only
   4: mcp("01writer00000000000000000a", ["server.read", "project.read", "project.write"], [FEAT]), // writes feat only
   5: { kind: "agent", id: "01agent000000000000000000a", scopes: ["server.read", "project.read", "project.write"], projects: [P], branches: "*", human: false },
-  6: mcp("01other000000000000000000a", ["server.read", "project.read"], "*", [OTHER]), // another project
-  7: mcp("01editor00000000000000000a", ["server.read", "project.read", "project.write"]), // writes any unprotected branch
 };
 
 const projects: ChainProjects = {
@@ -104,15 +102,6 @@ describe("authority", () => {
     expect(await accepted(4, drag("feat"), "feat")).toEqual({ accepted: true });
   });
 
-  test("drag_on_unwritable_branch_refused", async () => {
-    // Protected `main`: refused to a credential without `branch.protected`, taken from the person.
-    expect(codeOf(await update(7, drag("main"), "main"))).toBe("BRANCH_PROTECTED");
-    expect(await accepted(7, drag("feat"), "feat")).toEqual({ accepted: true });
-    expect(await accepted(1, drag("main"), "main")).toEqual({ accepted: true });
-    // Outside a branch-limited credential's branches.
-    expect(codeOf(await update(4, drag("other"), "other"))).toBe("BRANCH_NOT_ALLOWED");
-  });
-
   test("focus_only_state_refused_not_cleared", async () => {
     expect(await accepted(1, view)).toEqual({ accepted: true });
     expect(await accepted(1, { focus: { items: ["c1"] } })).toEqual({ accepted: false, reason: "serverAuthored" });
@@ -140,19 +129,6 @@ describe("authority", () => {
     expect(s.got).toEqual([]);
     await s.stop();
   });
-
-  test("two_projects_do_not_see_each_other", async () => {
-    // A principal without reach to the project neither publishes nor subscribes there.
-    expect(codeOf(await update(6, view))).toBe("PROJECT_NOT_FOUND");
-    await accepted(1, view);
-    const s = subscribe(6, OTHER);
-    await settle();
-    expect(s.got).toEqual([]);
-    const refused = subscribe(6, P);
-    await settle();
-    expect((refused.failure as FinError | undefined)?.code).toBe("PROJECT_NOT_FOUND");
-    await s.stop();
-  });
 });
 
 describe("delivery", () => {
@@ -173,26 +149,8 @@ describe("delivery", () => {
     await s.stop();
   });
 
-  test("two_windows_one_person_are_two_senders", async () => {
-    await accepted(1, view);
-    await accepted(2, view);
-    const s = subscribe(3);
-    await settle();
-    expect(new Set(s.got.map((i) => (i as { connection: string }).connection)).size).toBe(2);
-    await s.stop();
-  });
-
-  test("socket_close_emits_left", async () => {
-    await accepted(1, view);
-    const s = subscribe(3);
-    await settle();
-    connections.close(1);
-    await settle();
-    expect(s.got.map((i) => i.type)).toEqual(["state", "left"]);
-    await s.stop();
-  });
-
-  test("revoked_credential_emits_left", async () => {
+  test("revoked_credential_publishes_nothing_more", async () => {
+    // The left through the real revoke path: `presence-wire.test.ts`. Here: what a revoked principal may still send.
     await accepted(4, view, "feat");
     const s = subscribe(1);
     await settle();

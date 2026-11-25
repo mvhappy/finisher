@@ -171,6 +171,25 @@ describe("the gate", () => {
     await Effect.runPromise(gate.exclusive(A, Effect.void, 50));
   });
 
+  test("a presence update without a drag never waits for the gate; one with a drag does (#691)", async () => {
+    const gate = new PolicyGate();
+    const held = latch();
+    const h = chainHarness({ 3: AGENT }, { projects, reviews: { item: () => undefined, protectedBranches: () => [] }, gate });
+    const policy = Effect.runPromise(gate.exclusive(A, held.wait));
+    await tick();
+    // Where the sender looks names no branch acted on: nothing for a policy write to hold up.
+    const view = { projectId: A, branch: "feature", state: { timeline: "tl1" } };
+    expect(await within(h.call(3, "presence.update", view))).toBe(true);
+    // A drag is a prospective write on its branch: it is checked under the gate, after the policy write.
+    const drag = { projectId: A, branch: "feature", state: { at: { generation: { incarnation: "i", n: 1 }, rev: 1 }, drag: { branch: "feature", ops: [{ op: "item.move" }] } } };
+    const dragged = h.call(3, "presence.update", drag);
+    expect(await within(dragged, 100)).toBe(false);
+    held.open();
+    await policy;
+    expect(codeOf(await dragged)).toBeUndefined();
+    expect(h.seen.filter((s) => s.tag === "presence.update")).toHaveLength(2);
+  });
+
   test("a failed or interrupted hold is given back", async () => {
     const gate = new PolicyGate({ waitMs: 50 });
     expect(Exit.isFailure(await Effect.runPromiseExit(gate.shared(A, Effect.fail("boom"))))).toBe(true);
