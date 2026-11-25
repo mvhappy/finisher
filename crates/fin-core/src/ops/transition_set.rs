@@ -13,8 +13,10 @@
 //! exists). Policy: the lock; from a client, a built-in kind (`INVALID_OP {reason:
 //! "notYet"}` for any other until 8H pins packs: there is no spec to check `params` against)
 //! with no parameters, and at most [`MAX_TRANSITION_PARAMS`] (`INVALID_OP {reason:
-//! "notYet"}`, path `params`), judged before the track's kind; a built-in kind fits the track
-//! (`dissolve` on video, `crossfade` on audio; `TRACK_KIND_MISMATCH`), while a pack's kind is
+//! "notYet"}`, path `params`), judged after the built-in track fit, the duration fit and the
+//! handles (#757: `notYet` comes after every check that needs no spec); a built-in kind fits
+//! the track (`dissolve` on video, `crossfade` on audio; `TRACK_KIND_MISMATCH`), while a pack's
+//! kind is
 //! the client's rule alone (internal applies and replay take one on any track); internal
 //! applies and replay take parameters on a built-in, which draws as the built-in and ignores
 //! them; the duration is at least one frame

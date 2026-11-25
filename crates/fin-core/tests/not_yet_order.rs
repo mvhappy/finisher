@@ -206,6 +206,28 @@ fn a_generator_move_is_judged_on_its_members_before_not_yet() {
     assert_eq!(code(&e), ("TRACK_KIND_MISMATCH", &json!("notYet")), "{e:?}");
 }
 
+/// The moves' own position checks come before `notYet` too: a ripple move of the generator
+/// onto the audio track `t2`, landing inside a clip there, is `INSERT_INSIDE_CLIP` (raised by
+/// the move itself, after the members' plan).
+#[test]
+fn a_generator_ripple_move_inside_a_clip_is_judged_before_not_yet() {
+    let (p, g_id, _) = linked_generator();
+    let p = apply(
+        &p,
+        vec![insert("$y", "t2", secs(0), "a1", secs(0), secs(10))],
+    )
+    .project;
+    let ripple = ItemMove {
+        item: g_id.clone(),
+        track: "t2".into(),
+        at: secs(2),
+        mode: InsertMode::Ripple,
+    }
+    .into();
+    let e = client(&p, &ripple).unwrap_err();
+    assert_eq!(e.code, "INSERT_INSIDE_CLIP", "{e:?}");
+}
+
 /// A newer move of a generator onto an audio track, whose linked member's track the target
 /// locked.
 #[test]
