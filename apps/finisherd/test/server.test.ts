@@ -232,7 +232,7 @@ describe("finisherd", () => {
   test("two servers racing over a stale socket: exactly one wins", async () => {
     mkdirSync(join(serverData, "run"), { recursive: true, mode: 0o700 });
     writeFileSync(join(serverData, "run", "fin.sock"), ""); // stale leftover, nothing listening
-    const results = await Promise.allSettled([startServer(serverData, 10_000), startServer(serverData, 10_000)]);
+    const results = await Promise.allSettled([started(startServer(serverData, 10_000)), started(startServer(serverData, 10_000))]);
     const winners = results.filter((r): r is PromiseFulfilledResult<RunningServer> => r.status === "fulfilled");
     const losers = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
     expect(winners).toHaveLength(1);
