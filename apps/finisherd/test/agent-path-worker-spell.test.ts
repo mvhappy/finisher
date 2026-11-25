@@ -72,9 +72,13 @@ function release(): void {
     // No reader waits.
   }
 }
-/** A worker whose `dead` places never answer (none: the real entry). */
-function worker(dead?: readonly string[]): PathWorker {
-  const c = dead === undefined ? new PathWorker({ startMs: 20_000 }) : new PathWorker({ entry: DEAD_ENTRY, workerData: { dead, fifo }, deadlineMs: DEADLINE_MS, startMs: 20_000 });
+/**
+ * A worker whose `dead` places never answer (none: the real entry); `mounts`: the mount table a
+ * stuck place is taken under (default: each dead place is a mount, whatever the host's table).
+ */
+function worker(dead?: readonly string[], o: { mounts?: readonly string[]; deadlineMs?: number } = {}): PathWorker {
+  const mounts = () => o.mounts ?? dead ?? [];
+  const c = dead === undefined ? new PathWorker({ startMs: 20_000 }) : new PathWorker({ entry: DEAD_ENTRY, workerData: { dead, fifo }, deadlineMs: o.deadlineMs ?? DEADLINE_MS, startMs: 20_000, mounts });
   clients.push(c);
   return c;
 }
@@ -132,20 +136,39 @@ describe.skipIf(HOST === "win32")("a request's paths in the path worker (#530)",
     expect(paths.stuck).toBe(1);
   });
 
-  test("a job stuck on a dead mount does not hold the jobs behind it (no head-of-line blocking)", async () => {
-    const dead = join(tmp, "dead");
-    const paths = worker([dead]);
+  test("a stuck place is taken as its mount: another file on that mount is denied at once, one thread lost (#530 review)", async () => {
+    const m = join(tmp, "m");
+    mkdirSync(join(m, "sub"), { recursive: true });
+    writeFileSync(join(m, "other.txt"), "x");
+    // The call blocks deep in the mount (`m/sub`), the table names `m` its mount point.
+    const paths = worker([join(m, "sub")], { mounts: ["/", m] });
     expect(await paths.prewarm()).toBe(true);
     const decide = decider([deny(`${outside}/*`)], paths);
-    const t0 = performance.now();
-    const stuck = decide({ tool: "Read", input: { file_path: join(dead, "f.txt") } });
+    expect(await decide({ tool: "Read", input: { file_path: join(m, "sub", "f.txt") } })).toMatchObject(lateDeny);
+    expect(paths.places).toEqual([m]);
+    // A sibling on the same mount, never blocking in the seam: denied at once, no second thread.
+    const again = await ticking(() => decide({ tool: "Read", input: { file_path: join(m, "other.txt") } }));
+    expect(again.value).toMatchObject(lateDeny);
+    expect(again.ms).toBeLessThan(DEADLINE_MS);
+    expect(paths.stuck).toBe(1);
+    expect(await decide({ tool: "Read", input: { file_path: join(tmp, "live", "a.txt") } })).toMatchObject({ decision: "allow" });
+  });
+
+  test("a job stuck on a dead mount does not hold the jobs behind it (no head-of-line blocking)", async () => {
+    const dead = join(tmp, "dead");
+    // A wide run bound: the order is what is tested, never the time a second thread takes to load.
+    const paths = worker([dead], { deadlineMs: 3_000 });
+    expect(await paths.prewarm()).toBe(true);
+    const decide = decider([deny(`${outside}/*`)], paths);
+    let settled = false;
+    const stuck = decide({ tool: "Read", input: { file_path: join(dead, "f.txt") } }).finally(() => (settled = true));
     // Only once the first job is inside the dead mount's call.
     const end = Date.now() + 10_000;
     while (!existsSync(`${fifo}.entered`) && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
     const live = await decide({ tool: "Read", input: { file_path: join(tmp, "live", "a.txt") } });
-    const liveMs = performance.now() - t0;
     expect(live).toMatchObject({ decision: "allow" });
-    expect(liveMs).toBeLessThan(DEADLINE_MS);
+    // Decided while the stuck job still waits on the dead mount.
+    expect(settled).toBe(false);
     expect(await stuck).toMatchObject(lateDeny);
   });
 

@@ -27,8 +27,10 @@
 //   exits denies its job; one that has not loaded within `START_MS` counts as stuck too, denies
 //   what waits for it when no other thread is ready, and is terminated.
 // - **Stuck places** (#530, #289 F3): a stuck thread is stuck on a place, the path of the call it
-//   is in (`path-worker-serve.ts`: each thread publishes it in a shared buffer). Every job sent
-//   while it is stuck avoids that place: a call at or under it fails at once and the job is
+//   is in (`path-worker-serve.ts`: each thread publishes it in a shared buffer), taken as its
+//   mount (`mountOf`: on Windows its drive or UNC share; elsewhere its mount point from the
+//   host's table, except the root file system, where the path itself). Every job sent while it is
+//   stuck avoids that place: a call at or under it fails at once and the job is
 //   answered `LATE`, so a dead mount costs the threads that reached it first and every later
 //   request on it is denied at once, while requests on other mounts are decided as before; a
 //   request's spelling whose workspace or paths, as written, lie under one is answered so before
@@ -55,7 +57,8 @@ import { Worker } from "node:worker_threads";
 import type { PathEnv } from "./cli-kernel.ts";
 import { stuckSource } from "./exit-guard.ts";
 import { DENIED, LATE, type PathAnswer, type PathJob, runPathJob, touchedBy } from "./path-job.ts";
-import { type JobMessage, placeOf, type Reply, TRACE_BYTES, under } from "./path-worker-serve.ts";
+import { type JobMessage, mountOf, placeOf, type Reply, TRACE_BYTES, under } from "./path-worker-serve.ts";
+import { hostEnv } from "./cli-kernel.ts";
 import { pathForPlatform } from "./platform-path.ts";
 
 /**
@@ -103,6 +106,8 @@ export interface PathWorkerOptions {
   readonly poolMax?: number;
   /** The monotonic clock deadlines are read on (ms; tests); default `performance.now`. */
   readonly now?: () => number;
+  /** The mount points a stuck place is taken under (tests); default this host's table (`mountsOf`). */
+  readonly mounts?: (platform: NodeJS.Platform) => readonly string[] | undefined;
 }
 
 interface Asked {
@@ -137,6 +142,22 @@ interface Thread {
   idleTimer?: ReturnType<typeof setTimeout>;
 }
 
+/** A stuck thread (module docs, "Stuck places"): the job's platform, its trace, and the mount it is stuck on once known. */
+interface Stuck {
+  readonly platform: NodeJS.Platform;
+  readonly trace?: SharedArrayBuffer;
+  mount?: string;
+}
+
+/** This host's mount points as `platform` sees them (`cli-kernel.ts` `PathEnv.mounts`); undefined where there is no table. */
+function mountsOf(platform: NodeJS.Platform): readonly string[] | undefined {
+  try {
+    return hostEnv(platform).mounts?.();
+  } catch {
+    return undefined;
+  }
+}
+
 /** The client of the path worker's threads (module docs). */
 export class PathWorker {
   readonly #entry: URL;
@@ -148,11 +169,12 @@ export class PathWorker {
   readonly #stuckMax: number;
   readonly #poolMax: number;
   readonly #now: () => number;
+  readonly #mounts: (platform: NodeJS.Platform) => readonly string[] | undefined;
   /** The live threads (loading or ready), oldest first. */
   readonly #threads: Thread[] = [];
   readonly #queue: Asked[] = [];
-  /** The stuck threads and the place each is stuck on (module docs). */
-  readonly #stuck = new Map<Worker, string | undefined>();
+  /** The stuck threads and the mount each is stuck on, once known (module docs). */
+  readonly #stuck = new Map<Worker, Stuck>();
   #next = 1;
   #reported = false;
   /** A thread has been ready: no later load extends a queued job's bound (module docs). */
@@ -170,6 +192,7 @@ export class PathWorker {
     this.#stuckMax = o.stuckMax ?? STUCK_MAX;
     this.#poolMax = Math.max(1, o.poolMax ?? POOL_MAX);
     this.#now = o.now ?? (() => performance.now());
+    this.#mounts = o.mounts ?? mountsOf;
   }
 
   /** The threads past their deadline that have not exited yet. */
@@ -179,7 +202,16 @@ export class PathWorker {
 
   /** The places stuck threads are stuck on (module docs). */
   get places(): readonly string[] {
-    return [...new Set([...this.#stuck.values()].filter((p) => p !== undefined))];
+    const out = new Set<string>();
+    for (const s of this.#stuck.values()) {
+      // Read live until known: a thread caught between two calls may be blocked in the next.
+      if (s.mount === undefined && s.trace !== undefined) {
+        const place = placeOf(s.trace);
+        if (place !== undefined) s.mount = mountOf(place, s.platform, this.#mounts(s.platform));
+      }
+      if (s.mount !== undefined) out.add(s.mount);
+    }
+    return [...out];
   }
 
   /**
@@ -192,7 +224,7 @@ export class PathWorker {
     this.#closed = true;
     this.#denyQueue(DENIED);
     for (const t of this.#threads.splice(0)) {
-      this.#stuck.set(t.w, undefined);
+      this.#stuck.set(t.w, { platform: process.platform });
       this.#release(t);
       const c = t.current;
       t.current = undefined;
@@ -379,8 +411,9 @@ export class PathWorker {
   /** `t` is stuck (a job past its deadline, or a load that did not finish in time): denied, terminated, replaced (module docs). */
   #abandon(t: Thread, running: boolean): void {
     if (!this.#threads.includes(t)) return;
-    // Read before it is told to stop: the call it is in, if any (module docs, "Stuck places").
-    this.#stuck.set(t.w, running ? placeOf(t.trace) : undefined);
+    // The call it is in, read now and (until known) at each later look (module docs, "Stuck places").
+    this.#stuck.set(t.w, running ? { platform: t.current?.job.platform ?? process.platform, trace: t.trace } : { platform: process.platform });
+    void this.places;
     this.#release(t);
     const c = t.current;
     t.current = undefined;

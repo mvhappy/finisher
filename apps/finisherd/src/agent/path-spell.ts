@@ -13,7 +13,7 @@
 // - **Paths only, never content:** the input crosses projected onto the fields spelled here
 //   (`spellInput`: a read tool's path field and Glob's `pattern`, a write tool's path fields, a
 //   patch's `path` and `move_path`), each a scalar or `{}` (`path-job.ts` module docs).
-import type { PathEnv } from "./cli-kernel.ts";
+import { oneCheck, type PathEnv } from "./cli-kernel.ts";
 import { globRoot, patchPaths, type Spelled, spell } from "./cli-paths.ts";
 import { type Decided, decidedOf } from "./path-identity.ts";
 import { workspaceCwd, type WorkspaceOf } from "./session-workspace.ts";
@@ -136,8 +136,9 @@ export function spellJob(tool: string, input: unknown, requestHome: string | und
   return { tool, input: spellInput(tool, input), ...(requestHome === undefined ? {} : { requestHome }), bind };
 }
 
-/** Resolves a request's paths on `env` (module docs): run by the path worker. */
-export function resolveRequest(workspace: WorkspaceOf, job: SpellJob, env: PathEnv): Resolved {
+/** Resolves a request's paths on `fs` (module docs): run by the path worker, as one reading of the file system (`oneCheck`). */
+export function resolveRequest(workspace: WorkspaceOf, job: SpellJob, fs: PathEnv): Resolved {
+  const env = oneCheck(fs);
   const { cwd, resolved } = workspaceCwd(workspace, env);
   const spelled = spellingOf(job.tool, job.input, job.requestHome, env, cwd);
   // Right as spelled, so the tool is held to what the rules then saw (`path-identity.ts`).
