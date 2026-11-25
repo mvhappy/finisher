@@ -19,7 +19,8 @@ fn the_font_cache_opens_regular_files_only() {
     let sha = sha256_hex(&font);
     // A regular file whose bytes hash to its name is read.
     std::fs::write(cache.join(&sha), &font).unwrap();
-    assert_eq!(from_cache(&cache, &sha).unwrap().0.as_ref(), &font[..]);
+    let dir = DirInput::at(cache.clone());
+    assert_eq!(from_cache(&dir, &sha).unwrap().0.as_ref(), &font[..]);
     // A link there is not followed, even to the right bytes.
     std::fs::remove_file(cache.join(&sha)).unwrap();
     let elsewhere = d.path().join("elsewhere.ttf");
@@ -27,14 +28,14 @@ fn the_font_cache_opens_regular_files_only() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&elsewhere, cache.join(&sha)).unwrap();
-        assert!(from_cache(&cache, &sha).is_none());
+        assert!(from_cache(&dir, &sha).is_none());
         std::fs::remove_file(cache.join(&sha)).unwrap();
     }
     // Other bytes, a bad name or a missing file: nothing.
     std::fs::write(cache.join(&sha), b"other bytes").unwrap();
-    assert!(from_cache(&cache, &sha).is_none());
-    assert!(from_cache(&cache, "../elsewhere.ttf").is_none());
-    assert!(from_cache(&cache, &sha256_hex(b"absent")).is_none());
+    assert!(from_cache(&dir, &sha).is_none());
+    assert!(from_cache(&dir, "../elsewhere.ttf").is_none());
+    assert!(from_cache(&dir, &sha256_hex(b"absent")).is_none());
 }
 
 /// A face's bytes are read once and given again while their file stamps the same; a file
@@ -282,4 +283,34 @@ fn bytes_read_from_replaced_sources_are_not_kept() {
     // Of the current sources, kept.
     assert_eq!(fonts.bytes().get(&sha).as_deref(), Some(&font[..]));
     assert_eq!(lock(&p.memo).kept.len(), 1);
+}
+
+/// A replayed font cache changed after the bind (#675): the directory, or one above it, swapped
+/// for a link to the same bytes is refused, never followed, though the bind saw no link.
+#[cfg(unix)]
+#[test]
+fn a_replayed_font_cache_swapped_for_a_link_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    let font = b"a font's bytes".to_vec();
+    let sha = sha256_hex(&font);
+    for swapped in ["inputs/fonts", "inputs"] {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        std::fs::create_dir_all(root.join("inputs/fonts")).unwrap();
+        std::fs::write(root.join("inputs/fonts").join(&sha), &font).unwrap();
+        let inputs = Inputs::replayed(&[InputName::fonts()], &root);
+        let m = ManifestFonts {
+            cache_input: Some(InputName::fonts()),
+            ..ManifestFonts::default()
+        };
+        let fonts = Fonts::new();
+        fonts.set(&m, &inputs);
+        assert_eq!(fonts.bytes().get(&sha).as_deref(), Some(&font[..]));
+        // The same tree moved away and linked back in its place.
+        let moved = root.join("moved");
+        std::fs::rename(root.join(swapped), &moved).unwrap();
+        symlink(&moved, root.join(swapped)).unwrap();
+        fonts.set(&m, &inputs);
+        assert_eq!(fonts.bytes().get(&sha), None, "{swapped}");
+    }
 }
