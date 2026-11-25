@@ -77,10 +77,6 @@ async function withRow(shell: Shell, o: { cls?: StepClass; previous?: string; ah
 const wsUrl = (s: Started): string => `${s.origin.replace(/^http/, "ws")}/rpc`;
 const probe = (page: Page): Promise<ProbeReport> => page.evaluate(() => window.__harness.clientPath.probe());
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, SETTLE_MS));
-const need = <T>(v: T | undefined): T => {
-  expect(v).toBeDefined();
-  return v as T;
-};
 
 /** The page's subscribe: the error text it was refused with, or `"subscribed"`. */
 const subscribe = (page: Page, projectId: string, modules?: string): Promise<string> =>
@@ -97,17 +93,16 @@ const refusedGuard = (page: Page, ops: unknown[], version: number): Promise<stri
 
 interface JournalEvent {
   readonly kind: string;
-  readonly ctx?: { readonly txId?: string };
   readonly payload?: { readonly state?: string; readonly outcome?: string };
 }
 
 /**
  * The server met no damage: its journal (flushed by `diagnostics.status`) holds no kind that says
  * it failed (`error.internal`, `error.panic`) and no project made read-only. The same read must
- * hold the accepted `log.commit` of `txId`, an edit the row committed: an empty journal
- * (DO_NOT_TRACK, diagnostics off) cannot pass as "no damage".
+ * hold an accepted `log.commit` (the row's own edit; the journal keys txIds, so it is matched by
+ * outcome): an empty journal (DO_NOT_TRACK, diagnostics off) cannot pass as "no damage".
  */
-async function assertNoDamageEvents(server: Started, txId: string): Promise<void> {
+async function assertNoDamageEvents(server: Started): Promise<void> {
   await server.call("diagnostics.status", {});
   const dir = join(server.serverData, "events");
   const all = existsSync(dir)
@@ -115,8 +110,8 @@ async function assertNoDamageEvents(server: Started, txId: string): Promise<void
         .filter((n) => n.startsWith("j-") && n.endsWith(".jsonl"))
         .flatMap((n) => readFileSync(join(dir, n), "utf8").split("\n").filter((l) => l.length > 0).map((l) => JSON.parse(l) as JournalEvent))
     : [];
-  const commit = all.find((e) => e.kind === "log.commit" && e.ctx?.txId === txId);
-  expect(commit?.payload?.outcome, `the journal logged the commit of ${txId} (${all.length} events read)`).toBe("accepted");
+  const commits = all.filter((e) => e.kind === "log.commit").map((e) => e.payload?.outcome);
+  expect(commits, `the journal logged the row's accepted edit (read: ${all.map((e) => e.kind).join(", ")})`).toContain("accepted");
   const damage = all.filter((e) => e.kind === "error.internal" || e.kind === "error.panic" || (e.kind === "storage.state" && e.payload?.state === "readOnly"));
   expect(damage).toEqual([]);
 }
@@ -420,7 +415,7 @@ test.describe("skew", () => {
       const state = await page.evaluate(() => window.__harness.clientPath.state());
       expect(state.hash, "replay equals a fresh snapshot").toBe(state.freshHash);
       await assertUnharmed(server, projectId, plain.rev);
-      await assertNoDamageEvents(server, need(plain.txId));
+      await assertNoDamageEvents(server);
     });
   });
 

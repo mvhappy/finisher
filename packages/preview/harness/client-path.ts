@@ -78,8 +78,6 @@ export interface Seen {
 
 export interface CommitReport extends Seen {
   readonly rev: number;
-  /** The record's txId (the guarded commit reports it). */
-  readonly txId?: string;
   readonly bindings: Readonly<Record<string, string>>;
   /** The schema version the server stored the record's tx at (the guarded commit reports it). */
   readonly schemaVersion?: number;
@@ -392,7 +390,7 @@ async function guardedStep(ops: readonly unknown[], schemaVersion: number): Prom
   const record: CommittedTx = await commitGuarded(session, r.client, { projectId: need(r.projectId, "project"), tx: tx as never });
   const s = (await seen(record.rev, false)) as Seen;
   const floor = (record as { minSchemaVersion?: number }).minSchemaVersion;
-  return { rev: record.rev, txId: record.tx.txId, bindings: { ...record.bindings }, schemaVersion: record.tx.schemaVersion, minSchemaVersion: floor, ...s };
+  return { rev: record.rev, bindings: { ...record.bindings }, schemaVersion: record.tx.schemaVersion, minSchemaVersion: floor, ...s };
 }
 
 const failureOf = (e: unknown): Failure => {
