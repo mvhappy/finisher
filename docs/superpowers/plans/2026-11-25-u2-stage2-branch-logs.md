@@ -200,14 +200,14 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
   - the `u2s1` fixture (Task 0: project file 2, made by today's code) opens `OLD_LAYOUT` with its state intact (Task 0's test turned into the `OLD_LAYOUT` test);
   - each old fixture (SP2, 4A, 4B, 4C) keeps its one `OLD_LAYOUT` test with the identical state (`old_fixtures_open_old_layout_with_their_v9_goldens`): unchanged, since those folders already open `OLD_LAYOUT`;
   - `DB_VERSION` 13, `MIN_READER_VERSION` 13 (`migrations/mod.rs:425-452`); `m0013` is a frozen version-only step modelled on `m0003_version.rs`, registered `breaking(12, None, m0013_branch_logs::run)`; a 13 database refuses an older reader with `DB_TOO_NEW`.
-- [ ] **Implement**, then re-bless the RPC fixtures whose values change (`branch-create.response.ndjson`: `tx.branch` becomes the child, `record.rev` and the branch head `forkSeq + 1`; `main`'s rev in `history-*` and `project-status` after a `branch new`), each with its reason in the commit.
+- [ ] **Implement**, then re-bless what the versions change (`project-status.*` and any fixture or golden that prints the project file's or database's version); the placement re-blesses were Task 2's.
 
 ## Task 11: properties, e2e, spec as built, the full set
 
 **Files:** `tests/props_replay.rs`, `tests/props_devices.rs`, seen-rev tests that count `main`'s records after a `branch new`; `scripts/e2e/history.mjs`, `history-extra.mjs`, `auth.mjs`, `diagnostics.mjs` (revs read after `branch new`); sub-project 4 spec §3.4, §3.6, §3.6.2, §3.7, §3.8, §4.1, §4.5, §4.6, §4.9.2 and §4.9.6 ("as built" marks); arch spec rows that cite branch records on the parent (search `branch record`).
 
 - [ ] `props_replay` with branches on their own logs (§4.6), asserting §4.9.6's "Done": no `branch` or `branchSet` record on any log but its own branch's, over every generated history; `props_devices` extended to per-branch logs (§4.6 item 7).
-- [ ] e2e history scenarios re-run; any rev that moved because `main` no longer holds `branch` records is re-blessed with the reason.
+- [ ] e2e history scenarios re-run on the finished stage (their rev re-blesses were Task 2's); anything still moving is re-blessed with its reason.
 - [ ] The §4.8 `history` row re-run on one NAS host pair (needs the NAS; recorded in §4.8, raw runs in `archive/`).
 - [ ] Spec: each section in §4.9.6 stage 2's list marked as built; §4.9's state line updated.
 - [ ] **The full set** on Linux, macOS and Windows: `cargo test --workspace`, `pnpm test`, `pnpm gates`, `pnpm e2e` (§4.9.6). Then a fresh review, then merge `merge: u2-stage2 (#215) into sp4c-edit-breadth`; arch D55 Tasks 6–7 start from that merge.
