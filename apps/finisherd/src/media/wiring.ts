@@ -36,6 +36,8 @@
 // (`legacy-relink.ts`), then every asset without a hash (and each whose file's stat moved) is
 // hashed in the background (`hash-fill.ts`); so is each asset a commit adds or changes and
 // leaves without a hash (an add, an `asset.update`, a relink: review N4).
+// #363: after each engine load of a project, the orphan matte sweep (`matte-sweep.ts`; a project
+// opened before `start` is swept once it runs).
 import type { DatabaseSync } from "node:sqlite";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
@@ -77,6 +79,7 @@ import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
 import { RenderHooks } from "./render-hooks.ts";
 import { type MatteStagings, matteStagings } from "./matte-staging.ts";
+import { type MatteSweep, makeMatteSweep } from "./matte-sweep.ts";
 import { VettedOriginals } from "./vetted.ts";
 import { libraryCanonicalRoot } from "@finisher/fin-node";
 import type { VolumeIdentity } from "@finisher/core-types";
@@ -123,7 +126,7 @@ export interface MediaWiring {
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches">,
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked">,
   ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs };
 }
 
@@ -197,6 +200,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   const early = new Set<string>();
   /** Projects opened before `start`: their files are looked at once it runs. */
   const opened = new Set<string>();
+  // #363: the orphan matte sweep (bound by `start`); projects opened before it, swept once it runs.
+  let matteSweep: MatteSweep | undefined;
+  const unswept = new Set<string>();
   /** At open: `legacy` assets converted first (they are not hashed), then the hash fill of every live branch. */
   const fileWork = async (id: string): Promise<void> => {
     if (hashFill === undefined || legacyRelink === undefined || registry === undefined) {
@@ -223,6 +229,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
       void fileWork(id);
+      if (matteSweep === undefined) unswept.add(id);
+      else void matteSweep.atOpen(id);
     },
     // NODE-4: on the branch the record was written on (a merge's or pick's too, through the
     // registry's `history`), coalesced per branch so a burst of commits reads one snapshot.
@@ -333,6 +341,9 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       });
       for (const id of opened) void fileWork(id);
       opened.clear();
+      matteSweep = makeMatteSweep({ projects, log });
+      for (const id of unswept) void matteSweep.atOpen(id);
+      unswept.clear();
       // 6B-2 Task 16: frame feeds; a cached answer without a driver identity is probed again by a
       // capability job of its own (the cache keeps its answer for the run; the frames service keeps
       // the probe's).

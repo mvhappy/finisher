@@ -31,6 +31,7 @@ export const testHooks = native.writeFixtureMp4ForTest
       commitThrottle: (bytesPerSecond) => native.commitThrottleForTest(bytesPerSecond),
       commitFail: (errno) => native.commitFailForTest(errno),
       commitNoLinks: (on) => native.commitNoLinksForTest(on),
+      matteSweepFloor: (seconds) => native.matteSweepFloorForTest(seconds),
       publishToRegistry: typedHook((dir, keysDir, specJson) => {
         native.publishToRegistryForTest(dir, keysDir, specJson);
       }),

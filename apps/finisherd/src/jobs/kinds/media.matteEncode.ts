@@ -16,7 +16,8 @@
 //   removed once copied. `producer` must be a plain job id (`JOB_PARAMS_INVALID` otherwise), so
 //   the folder read and removed is always below `<server-data>/media/mattes/`. The staging is
 //   also removed when the job ends however it ends (`media/matte-staging.ts`).
-// - `onSucceeded`, one at a time per project (lookup, placement and commit together):
+// - `onSucceeded`, one at a time per project (lookup, placement and commit together, in the
+//   project's matte turn, `media/matte-turn.ts`, which the orphan sweep at open shares):
 //   the record already under `txId` is answered; otherwise `out/matte.mp4` goes into
 //   `assets/matte-<BLAKE3 of its bytes>.mp4` (content-addressed, as the architecture's assets
 //   are: the same bytes are one file and other bytes another name, so nothing is ever replaced)
@@ -54,6 +55,7 @@ import { attemptJson, finError, toFinError } from "../../errors.ts";
 import { anotherArgs, anotherAuthors, anotherBranch, anotherKind } from "../../media/idem-author.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { asLocation } from "../../media/roots.ts";
+import { matteTurn } from "../../media/matte-turn.ts";
 import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec, PrepareCtx } from "../kinds.ts";
@@ -61,6 +63,8 @@ import { mediaJournal } from "./media.journal.ts";
 
 export const MEDIA_MATTE_ENCODE = "media.matteEncode";
 export const MEDIA_TEST_MATTE_PRODUCER = "media.testMatteProducer";
+/** The matte hooks' time budget (`hookTimeoutS`); the orphan sweep's least age is twice it (#363). */
+export const MATTE_HOOK_TIMEOUT_S = 60;
 /** fin-media's chunk layout (`jobs/matte.rs`): the header, the frames a chunk holds at most and its largest file. */
 const HEADER_BYTES = 32;
 const CHUNK_FRAMES = 64;
@@ -196,27 +200,6 @@ function liveCaller(deps: MatteKindDeps, meta: CallMeta): Effect.Effect<void, Fi
   return live ? Effect.void : Effect.fail(finError("CREDENTIAL_REVOKED", "the matte's caller is no longer signed in", { credential: c }, "make the matte again from a live session"));
 }
 
-/** One project's matte commits run one at a time (review B1): a promise chain per project. */
-const turns = new Map<string, Promise<void>>();
-function oneAtATime<A, E>(key: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> {
-  return Effect.suspend(() => {
-    const before = turns.get(key) ?? Promise.resolve();
-    let release = (): void => undefined;
-    const mine = new Promise<void>((r) => (release = r));
-    const tail = before.then(() => mine);
-    turns.set(key, tail);
-    return Effect.promise(() => before).pipe(
-      Effect.andThen(effect),
-      Effect.ensuring(
-        Effect.sync(() => {
-          release();
-          if (turns.get(key) === tail) turns.delete(key);
-        }),
-      ),
-    );
-  });
-}
-
 /** `out/matte.mp4` into `<dir>/assets/` under its content's name: the path and whether this call created the file. */
 async function placeMatte(ctx: PrepareCtx<unknown>, dir: string, tmpName: string, cap: number): Promise<{ path: string; created: boolean }> {
   const assets = join(dir, "assets");
@@ -287,6 +270,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
     qos: "normal",
     timeoutS: 3600,
     stallS: 300,
+    hookTimeoutS: MATTE_HOOK_TIMEOUT_S,
     maxAttempts: 2,
     memory: { fixedMiB: 2048 },
     // The key's whole scope (D3, #351): only a request of the same branch, author and source shares a
@@ -317,7 +301,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         return { extra: { rev: done.rev } };
       }),
     onSucceeded: (ctx) =>
-      oneAtATime(
+      matteTurn(
         ctx.job.params.projectId,
         Effect.gen(function* () {
           const p = ctx.job.params;
