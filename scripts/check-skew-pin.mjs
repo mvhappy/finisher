@@ -8,6 +8,8 @@
 // exactly one above `schemaVersion`, or equal to it with a null `commit` at `firstClientSchema`
 // (no client existed below it); when `commit` is not an ancestor of HEAD; when the schema file
 // at `commit` does not say `schemaVersion`. So a model bump cannot merge without moving the pin.
+// A pin at schema 10 or later must also list `Session.writable` (the tolerant client read) in
+// its wasm seam.
 // With `--mainline` (or FIN_SKEW_PIN_MAINLINE=1: CI on the integration branch itself), `commit`
 // must also be the last commit at `schemaVersion` on HEAD's first-parent chain, the one directly
 // below the first commit at the next schema. Only there is the chain the integration branch: on
@@ -27,6 +29,12 @@ export const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
 /** The first model schema a client existed at (6F, `7b9cdfade`). A constant here, not trusted from
  * the pin: raising the pin's own `firstClientSchema` must not turn a null commit into a waiver. */
 export const FIRST_CLIENT_SCHEMA = 8;
+/** The first model schema whose clients have the tolerant read (`Session.writable` in the wasm
+ * bindings, #317): a pin at or above it must name it in the seam, so that build-skew-client.mjs
+ * refuses a build without it and S1 cannot fall back to the strict reader's expectations. */
+export const TOLERANT_READ_SCHEMA = 10;
+export const WASM_SEAM = "packages/preview/dist/wasm/fin_wasm.js";
+export const TOLERANT_READ_EXPORT = "Session.writable";
 
 /** `env` without GIT_* (GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, … set by a git hook), so a git
  * call works on the repository its cwd names and nothing else. */
@@ -73,6 +81,11 @@ export function pinProblems(pin) {
       if (!Array.isArray(names) || names.length === 0 || !names.every((n) => typeof n === "string" && /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)?$/.test(n)))
         out.push(`seam ${JSON.stringify(path)} must list export names (Name or Class.member)`);
     }
+  if (Number.isInteger(pin.schemaVersion) && pin.schemaVersion >= TOLERANT_READ_SCHEMA && !(Array.isArray(seam?.[WASM_SEAM]) && seam[WASM_SEAM].includes(TOLERANT_READ_EXPORT)))
+    out.push(
+      `a pin at schema ${pin.schemaVersion} (>= ${TOLERANT_READ_SCHEMA}) must list ${TOLERANT_READ_EXPORT} under seam ${JSON.stringify(WASM_SEAM)}: ` +
+        "every client from there on has the tolerant read",
+    );
   return out;
 }
 
