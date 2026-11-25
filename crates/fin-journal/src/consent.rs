@@ -167,8 +167,9 @@ pub struct ConsentState {
     /// The consent revision: monotonic, persisted in `events/state.json`.
     pub rev: u64,
     // The purposes an environment override decides (both under `DO_NOT_TRACK`); `envPurposes`
-    // (#571: `env` is an environment id elsewhere).
-    #[serde(rename = "envPurposes", alias = "env")]
+    // in the answers (#571: `env` is an environment id elsewhere). `events/state.json` keeps
+    // its stored key `env` (`state.rs` `stored_consent`: stored shapes never change).
+    #[serde(rename = "envPurposes")]
     pub env: Purposes,
     pub do_not_track: bool,
 }
