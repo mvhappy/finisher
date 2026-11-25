@@ -2,28 +2,12 @@
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
 use crate::commands::caption::out as s;
-use crate::commands::{cache, caption, diagnostics, eval, fonts, mask, project, style, track};
+use crate::commands::{cache, caption, diagnostics, eval, fonts, project, style, track};
 use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
 use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    edit::<s::MaskSet>(
-        800,
-        "mask.set",
-        "mask",
-        "<i> --matte <aN> [--feather <px>] [--choke <px>] [--invert]",
-        "set or replace an item's mask (a matte asset's luma; keyframes on its params stay)",
-        || schema_of::<mask::SetArgs>("mask.set"),
-    ),
-    edit::<s::MaskRemove>(
-        810,
-        "mask.remove",
-        "mask",
-        "<i>",
-        "remove an item's mask, with the keyframes of its params",
-        || schema_of::<mask::RemoveArgs>("mask.remove"),
-    ),
     Command {
         marks: &[Mark::Path("words"), Mark::Path("srt")],
         ..edit::<s::CaptionImport>(

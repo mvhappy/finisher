@@ -26,6 +26,8 @@ pub mod item;
 pub mod keyframe;
 #[path = "marker.rs"]
 pub mod marker;
+#[path = "mask.rs"]
+pub mod mask;
 #[path = "param.rs"]
 pub mod param;
 #[path = "project.rs"]
@@ -66,6 +68,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (param::ORDER, param::COMMANDS),
     (keyframe::ORDER, keyframe::COMMANDS),
     (effect::ORDER, effect::COMMANDS),
+    (mask::ORDER, mask::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -90,4 +93,5 @@ pub const ROWS: &[&[Row]] = &[
     param::ROWS,
     keyframe::ROWS,
     effect::ROWS,
+    mask::ROWS,
 ];
