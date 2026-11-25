@@ -403,7 +403,12 @@ pub(super) fn entity(project: &Project, id: &str, role: Role) -> Option<Entity> 
                     .iter()
                     .filter(|x| x.between.contains(&i.id))
                     .collect();
-                let ids = cuts.iter().map(|x| x.id.clone()).collect();
+                // Only a read value holds them: a use reads existence alone.
+                let ids = if value {
+                    cuts.iter().map(|x| x.id.clone()).collect()
+                } else {
+                    Vec::new()
+                };
                 let e = under(chain(), json!([i, cuts]), ancestors());
                 return Some(Entity { cuts: ids, ..e });
             }

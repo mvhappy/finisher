@@ -15,7 +15,7 @@ use super::*;
 use crate::common::gen4c::base4c;
 use crate::seen_support::{named, since};
 use fin_core::rebase::reasons;
-use fin_core::{ChangeKind, DeleteMode, InsertMode, ItemDelete, Op};
+use fin_core::{ChangeKind, DeleteMode, InsertMode, ItemDelete, Op, ParamSet, ParamValue};
 
 fn delete(item: &str) -> Op {
     ItemDelete {
@@ -160,4 +160,35 @@ fn a_later_positions_item_change_is_named() {
         ]
     );
     assert_eq!(shifts, ["t1"]);
+}
+
+/// Review of #726: an op that only uses an item (an effect's param set) reads its existence,
+/// not the transitions at its cuts. Bob removes `tr1` at `c1`'s cut; ours sets a param of
+/// `c1`'s effect: passes, as before #726.
+#[test]
+fn a_use_of_an_item_does_not_read_its_cut_transitions() {
+    let mut s = shape(vec![vec![12, 12], vec![], vec![]], false, true);
+    s.effects = true;
+    let log = log_of(base4c(&s), vec![("bob", vec![tr_remove("tr1")])]);
+    let ours: Vec<Op> = vec![
+        ParamSet {
+            item: "c1".into(),
+            path: "effects.fx2.exposure".into(),
+            value: Some(ParamValue::Number(0.5)),
+        }
+        .into(),
+    ];
+    passed(&log, (0, 1), ours).expect("commutes");
+}
+
+/// #726's issue: a ripple move to the cut whose transition bob removed. His removal after the
+/// base, which ours' footprint names at the base, is `REMOVED`; before it, `MOVED_SINCE_SEEN`.
+#[test]
+fn a_ripple_move_to_a_cut_whose_transition_was_removed() {
+    let log = log_of(three(), vec![("bob", vec![tr_remove("tr1")])]);
+    let ours = vec![mv("c3", "t2", "2/5", InsertMode::Ripple)];
+    let after = log.judge(0, 0, ours.clone()).expect("a conflict");
+    assert_eq!(after[0].reason, reasons::REMOVED, "{after:?}");
+    let before = log.judge(0, 1, ours).expect("a conflict");
+    assert_eq!(before[0].reason, reasons::MOVED_SINCE_SEEN, "{before:?}");
 }
