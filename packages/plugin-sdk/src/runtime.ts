@@ -23,6 +23,8 @@ import { EXIT_HOST_GONE, Envelope, type EnvelopeIo, type Incoming, LineTooLong }
 import { cancelledError, codes, fromJobError, type PluginError, protocolError, toPluginError } from "./errors.ts";
 import { Host } from "./host.ts";
 import { JobFiles, PLUGIN_PROTOCOL, PLUGIN_WIRE_MINOR, PLUGIN_WIRE_V, readRoots } from "./roots.ts";
+// Types only: the bundle carries no core-types (`MODEL_SCHEMA` below).
+import type { SCHEMA_VERSION } from "@finisher/core-types";
 
 /** The job kind of a command run and its version (`fin_plugin_api::protocol::COMMAND_KIND`). */
 export const COMMAND_KIND = "plugin.command";
@@ -61,7 +63,7 @@ export interface PluginDefinition {
  * when it was built (a test pins them equal; the SDK bundles without core-types at run time).
  * Stamped on every transaction a command returns (audit PLUG-1).
  */
-export const MODEL_SCHEMA = 8;
+export const MODEL_SCHEMA = 10;
 
 /** The `CommandOut` a handler's return value is sent as. */
 export function toCommandOut(r: CommandResult): CommandOut {
@@ -72,6 +74,10 @@ export function toCommandOut(r: CommandResult): CommandOut {
   if (typeof r === "object" && "data" in r) return { kind: "data", value: r.data ?? null };
   throw protocolError("a command returned neither {tx} nor {data}", { reason: "badResult" });
 }
+
+// `MODEL_SCHEMA` is core-types' `SCHEMA_VERSION`, both literal types: a model bump that leaves it
+// behind fails the typecheck (#683; at 8 the host refused this SDK's schema-10 `asset.add`).
+MODEL_SCHEMA satisfies typeof SCHEMA_VERSION;
 
 const badReply = (): PluginError => protocolError("a hook answered neither allow, block nor context (a reply is {reply: allow | block | context} with no other field)", { reason: "badReply" });
 

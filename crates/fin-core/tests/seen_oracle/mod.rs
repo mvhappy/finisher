@@ -8,6 +8,7 @@ mod cases_723;
 mod cases_726;
 mod cases_746;
 mod cases_753;
+mod cases_767;
 mod history;
 mod reads;
 mod ripple;
@@ -405,7 +406,7 @@ pub fn item_in(p: &Project, id: &str) -> Option<fin_core::Item> {
 }
 
 /// Item `id` in `p`, with the track it is on.
-fn item_on(p: &Project, id: &str) -> Option<(String, fin_core::Item)> {
+pub fn item_on(p: &Project, id: &str) -> Option<(String, fin_core::Item)> {
     p.timelines
         .iter()
         .flat_map(|tl| &tl.tracks)
