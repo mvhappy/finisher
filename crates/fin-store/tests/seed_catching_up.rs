@@ -8,9 +8,11 @@
 mod integration_support;
 mod seed_support;
 
+use fin_core::events::names::DETAIL_KEYS;
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::{
-    BranchCreate, BranchSet, CherryPickReq, DropReq, HistoryReq, MAIN, MergeReq, Store,
+    BranchCreate, BranchSet, CheckpointReq, CherryPickReq, DropManyReq, DropReq, HistoryReq, MAIN,
+    MergeReq, RevertReq, Store,
 };
 use integration_support::*;
 use seed_support::set_meta;
@@ -95,7 +97,29 @@ fn catching_up(
     assert_eq!(e.details["reason"], "CATCHING_UP", "{e:?}");
     assert_eq!(e.details["branch"], branch, "{e:?}");
     assert_eq!(e.details["seedBranch"], seed, "{e:?}");
+    known_keys(&e.details);
     e.fix.expect("a fix")
+}
+
+/// Every key of `details` is one the journal keeps (`DETAIL_KEYS`; any other is scrubbed to
+/// `other`).
+fn known_keys(details: &serde_json::Value) {
+    for k in details.as_object().expect("an object").keys() {
+        assert!(DETAIL_KEYS.get(k).is_some(), "{k} is not in DETAIL_KEYS");
+    }
+}
+
+fn history(id: &str, branch: &str) -> HistoryReq {
+    HistoryReq {
+        tx_id: id.into(),
+        author: "test".into(),
+        stack: None,
+        branch: branch.into(),
+        dry_run: false,
+        args_hash: None,
+        to: None,
+        after_seq: None,
+    }
 }
 
 #[test]
@@ -230,4 +254,106 @@ fn a_failed_seed_rebuild_keeps_the_branch_read_only_until_a_manual_rebuild() {
     assert!(fix.contains("fin project rebuild"), "{fix}");
     let e2: CoreError = commit_on(&mut s, b1, "c2", vec![asset("/m/c2.mov")]).unwrap_err();
     assert_eq!(e2.details["seedRebuildFailed"], "IO_ERROR", "{e2:?}");
+}
+
+/// The other writers and sources: `dropMany` from the branch, a checkpoint, a redo and a
+/// revert on it; each is refused before anything it would look up.
+#[test]
+fn every_other_history_writer_is_refused_too() {
+    let e = env();
+    let Setup {
+        mut s,
+        own,
+        br1,
+        br2,
+    } = setup(&e);
+    let (b1, b2) = (br1.as_str(), br2.as_str());
+    catching_up(
+        s.drop_many(DropManyReq {
+            tx_id: "dm1".into(),
+            author: "test".into(),
+            from: b1.into(),
+            into: MAIN.into(),
+            drops: vec![own.tx.tx_id.clone()],
+            undrops: vec![],
+            dry_run: false,
+            args_hash: format!("blake3:{}", "0".repeat(64)),
+            source_generation: None,
+        }),
+        b1,
+        b1,
+    );
+    catching_up(
+        s.checkpoint(CheckpointReq {
+            tx_id: "k1".into(),
+            author: "test".into(),
+            branch: b2.into(),
+            name: "cp".into(),
+            dry_run: false,
+            args_hash: None,
+        }),
+        b2,
+        b1,
+    );
+    catching_up(s.redo(history("r1", b1)), b1, b1);
+    catching_up(
+        s.revert(RevertReq {
+            tx_id: "v1".into(),
+            author: "test".into(),
+            merge_id: "no-such-merge".into(),
+            branch: b2.into(),
+            dry_run: false,
+            args_hash: None,
+        }),
+        b2,
+        b1,
+    );
+}
+
+/// An archived branch in the lineage still carries its seed's read-only state down.
+#[test]
+fn an_archived_ancestor_with_a_differing_seed_holds_its_descendants() {
+    let e = env();
+    let Setup {
+        mut s, br1, br2, ..
+    } = setup(&e);
+    set_meta(&s, &format!("seedDiffers.{br1}"), None);
+    s.set_branch(BranchSet {
+        tx_id: "arch".into(),
+        author: "test".into(),
+        branch: br1.clone(),
+        name: None,
+        archived: Some(true),
+        dry_run: false,
+        args_hash: None,
+        expect_head: None,
+    })
+    .unwrap();
+    set_meta(&s, &format!("seedDiffers.{br1}"), Some("3"));
+    catching_up(
+        commit_on(&mut s, &br2, "c1", vec![asset("/m/c1.mov")]),
+        &br2,
+        &br1,
+    );
+}
+
+/// `SEED_DIFFERS`'s details are keys the journal keeps too.
+#[test]
+fn seed_differs_details_are_known_keys() {
+    let e = env();
+    let Setup { s, .. } = setup(&e);
+    let w = s
+        .status()
+        .warnings
+        .into_iter()
+        .find(|w| w.code == "SEED_DIFFERS")
+        .expect("warned");
+    let d = w.details.unwrap();
+    for k in ["readOnly", "seqs"] {
+        assert!(d.get(k).is_some(), "{d}");
+    }
+    assert!(
+        DETAIL_KEYS.get("readOnly").is_some(),
+        "readOnly is not in DETAIL_KEYS"
+    );
 }
