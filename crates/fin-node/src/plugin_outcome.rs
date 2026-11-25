@@ -27,16 +27,24 @@ struct CommandTxFields {
 /// `SCHEMA_VERSION` for a plugin's ops of model schema `at` when this host does not read them:
 /// it reads its own schema and an older one the client-op upcasters bring up
 /// (`fin_core::upgrade::client_ops`, arch D45); a newer one, or an older one below a breaking
-/// step, it cannot (audit PLUG-1).
+/// step, it cannot (audit PLUG-1). A newer one's fix is the host's update (#720: the plugin is
+/// ahead of it); an older one's, the plugin's rebuild.
 fn unread_schema(at: u64) -> Option<CoreError> {
     let read = u32::try_from(at).is_ok_and(client_ops_readable);
     (!read).then(|| {
+        let fix = if at > u64::from(SCHEMA_VERSION) {
+            format!(
+                "update Finisher to model schema {at}, or use a version of the plugin built for model schema {SCHEMA_VERSION}"
+            )
+        } else {
+            "rebuild the plugin against this host's SDK".to_owned()
+        };
         CoreError::new(
             "SCHEMA_VERSION",
             format!("the plugin's ops are of model schema {at}; this host reads {SCHEMA_VERSION}"),
         )
         .with_details(json!({ "expected": SCHEMA_VERSION, "actual": at }))
-        .with_fix("rebuild the plugin against this host's SDK")
+        .with_fix(fix)
     })
 }
 
