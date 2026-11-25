@@ -12,6 +12,7 @@ pub(super) static MEDIA: &[KindParams] = &[
     media(&k::look::KIND),
     media(&k::capabilities::KIND),
     media(&k::probe_deep::KIND),
+    media(&k::probe::KIND),
     media(&k::proxy::KIND),
     media(&k::thumbs::KIND),
     media(&k::frames::KIND),

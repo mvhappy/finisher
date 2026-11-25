@@ -77,6 +77,7 @@ import { proxy540Stage } from "./stages.ts";
 import { ShaderCache } from "./shader-cache.ts";
 import { makeLookCheckQueue } from "./look-check-queue.ts";
 import { makeSvgChecks, type SvgChecks } from "./svg-check.ts";
+import { type MediaProbeWorker, mediaProbeWorker } from "./probe-worker.ts";
 import { makeTemplateChecks, type TemplateChecks } from "./template-check.ts";
 import { type CommitCheck, type CommitGate, templateGate } from "./template-gate.ts";
 import { exportRecordSettler, sweepExportTemporaries } from "./destination.ts";
@@ -130,6 +131,8 @@ export interface MediaWiring {
   readonly onPendingFolders: (changed: () => void) => () => void;
   /** For the `media.hash` kind: its hook commits through the hash fill (bound by `start`). */
   readonly hashKindDeps: MediaHashKindDeps;
+  /** `media.probe` of a file over the in-process sample limit (MEDIAIO-2 part 2; its engine bound by `start`). */
+  readonly mediaProbes: MediaProbeWorker;
   /** Makes the cache and the service once the engine and the library service run. */
   readonly start: (
     engine: JobEngine,
@@ -187,6 +190,8 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   // nothing is staged or kept, and every SVG is `SVG_UNCHECKED`.
   // One looks' queue for both kinds: a look's checks run one at a time per server (#568).
   const looks = makeLookCheckQueue();
+  let jobEngine: JobEngine | undefined;
+  const mediaProbes = mediaProbeWorker({ engine: () => jobEngine });
   const svgChecks = makeSvgChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
   const templateChecks = makeTemplateChecks({ ...(serverData === undefined ? {} : { serverData }), log, looks });
   const previewRetry = serverData === undefined ? undefined : makePreviewRetry(serverData, templateChecks, log);
@@ -293,6 +298,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     exportsSwept,
     rootDirs,
     onPendingFolders: (changed) => vetted?.ledger.onPendingChange(changed) ?? (() => undefined),
+    mediaProbes,
     hashKindDeps: { settle: (host, hash, job) => (hashFill === undefined ? Effect.succeed({}) : hashFill.settle(host, hash, job)) },
     start(engine, library, projects) {
       libraryDirs = () => library.registry.list();
@@ -300,6 +306,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       library.registry.onRootsChanged(() => projects.rootsChanged?.());
       // A project opened before the library service ran knows its folder alone so far.
       projects.rootsChanged?.();
+      jobEngine = engine;
       svgChecks.bind(engine);
       templateChecks.bind(engine);
       if (serverData !== undefined) void exportRecordSettler(serverData, engine, MEDIA_RENDER).catch((e: unknown) => log(`finisherd: the export record could not be settled: ${e instanceof Error ? e.message : String(e)}`));

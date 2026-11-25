@@ -47,6 +47,9 @@
 //! - `media.svgCheck` v2 (6D Decisions 13 and 29, cold and single-use): an SVG converted and drawn once
 //!   at its largest raster under the host's time and memory limits, so a look may draw it
 //!   (`svg_check.rs`; the conversion is `svgs::draw`, the look's own).
+//! - `media.probe` v1 (readiness audit MEDIAIO-2 part 2, cold and single-use): the shallow probe
+//!   of a file whose tables are over `finisherd`'s in-process limit, under an address-space
+//!   limit and the worker's sample limit (`media_probe.rs`).
 //! - `media.templateCheck` v2 (6D Decisions 17, 27 and 29, cold and single-use): a Lottie template
 //!   loaded by thorvg and four frames drawn at 256 px under the same limits, before `asset.probe`
 //!   or a client's commit accepts it (`template_check.rs`); `media.templateSizeCheck` v1 (#238)
@@ -96,6 +99,7 @@ mod lotties;
 mod luts;
 mod matte_encode;
 mod mattes;
+mod media_probe;
 mod mix_sources;
 mod mux_audio;
 mod open_cache;
@@ -135,13 +139,14 @@ mod wave;
 
 /// The kinds `hello` lists, by their descriptors (`fin_media::jobs::kinds`);
 /// `scripts/registries/media-kinds.mjs` checks that every descriptor is listed here and
-/// dispatched below. The `test-hooks` probes (the escape suite's `media.testEscape`, `escape.rs`, and the
-/// export frames' `media.testRenderVideo`, `render_probe.rs`) are not among them: they are no
-/// fin-core kinds and no host ever submits them.
+/// dispatched below. The `test-hooks` probes (the escape suite's `media.testEscape`,
+/// `escape.rs`, and the export frames' `media.testRenderVideo`, `render_probe.rs`) are not
+/// among them: they are no fin-core kinds and no host ever submits them.
 static KINDS: &[KindVersion] = &[
     KindVersion::new(k::look::NAME, k::look::VERSION),
     KindVersion::new(k::capabilities::NAME, k::capabilities::VERSION),
     KindVersion::new(k::probe_deep::NAME, k::probe_deep::VERSION),
+    KindVersion::new(k::probe::NAME, k::probe::VERSION),
     KindVersion::new(k::proxy::NAME, k::proxy::VERSION),
     KindVersion::new(k::thumbs::NAME, k::thumbs::VERSION),
     KindVersion::new(k::frames::NAME, k::frames::VERSION),
@@ -332,6 +337,9 @@ impl Family for MediaFamily {
             }
             (k::probe_deep::NAME, k::probe_deep::VERSION) => {
                 probe_deep::run(job, ctx, &mut self.state)
+            }
+            (k::probe::NAME, k::probe::VERSION) => {
+                media_probe::run(job, ctx, &self.state, self.warm)
             }
             (k::proxy::NAME, k::proxy::VERSION) => proxy::run(job, ctx, &mut self.state),
             (k::thumbs::NAME, k::thumbs::VERSION) => thumbs::run(job, ctx, &mut self.state),

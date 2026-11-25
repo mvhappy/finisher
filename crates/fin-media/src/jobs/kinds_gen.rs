@@ -20,6 +20,8 @@ pub mod matte_encode;
 pub mod pcm;
 #[path = "kinds/preview_frames.rs"]
 pub mod preview_frames;
+#[path = "kinds/probe.rs"]
+pub mod probe;
 #[path = "kinds/probe_deep.rs"]
 pub mod probe_deep;
 #[path = "kinds/proxy.rs"]
@@ -48,6 +50,7 @@ pub const KIND_VERSIONS: &[(&str, u32)] = &[
     (look::NAME, look::VERSION),
     (capabilities::NAME, capabilities::VERSION),
     (probe_deep::NAME, probe_deep::VERSION),
+    (probe::NAME, probe::VERSION),
     (proxy::NAME, proxy::VERSION),
     (thumbs::NAME, thumbs::VERSION),
     (frames::NAME, frames::VERSION),
@@ -75,6 +78,7 @@ pub fn schema_roots(g: &mut SchemaGenerator) {
     matte_encode::register_schemas(g);
     pcm::register_schemas(g);
     preview_frames::register_schemas(g);
+    probe::register_schemas(g);
     probe_deep::register_schemas(g);
     proxy::register_schemas(g);
     render::register_schemas(g);

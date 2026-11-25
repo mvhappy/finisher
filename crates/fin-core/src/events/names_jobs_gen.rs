@@ -12,6 +12,7 @@ pub(super) const MEDIA_JOB_KINDS: &[&str] = &[
     "media.matteEncode",
     "media.pcm",
     "media.previewFrames",
+    "media.probe",
     "media.probeDeep",
     "media.proxy",
     "media.render",
