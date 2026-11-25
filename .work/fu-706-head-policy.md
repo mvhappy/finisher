@@ -4,7 +4,8 @@ Goal: #706 — client policy judged only at the target head (owner ruling 2026-1
 
 Status: implemented; awaiting coordinator review and landing into sp4c-edit-breadth.
 
-Open (spec "Still open", need an owner call before work; not part of #706's list):
+Open (spec "Still open"; ordinary work under the ruled invariant, not on #706's list;
+fix item.insert first):
 - item.insert: a client generator's notYet precedes its position and body checks.
 - item.move: a generator's track-kind notYet precedes the members' locks and positions.
 - transition.set: a pack kind's notYet precedes the duration fit.

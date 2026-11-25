@@ -303,8 +303,10 @@ impl<'a, I: IntoIterator<Item = &'a Tx> + Clone> Authors<'a, I> {
 /// The read runs the record in replay mode, whatever mode the copy re-runs it in: it only
 /// reads where the ops sat, and client policy is judged at the target head alone (#706, §5.1),
 /// so a refusal for want of a spec (`notYet`) is raised there, after the track lock and every
-/// other check that needs no spec. Replay reads the places and anchors the copy's mode reads
-/// wherever that mode accepts the ops (`tests/source_frame_modes.rs`).
+/// other check that needs no spec. Replay is the faithful read: the log built this record's
+/// result by replaying it in this very frame, and a record it reads only in part is refused
+/// before the frame is read (`copied_intent`). `tests/source_frame_modes.rs` checks that
+/// replay reads the places and anchors the copy's mode reads wherever that mode accepts them.
 pub(crate) fn source_frame(
     log: &dyn LogView,
     rec: &LogRec,
