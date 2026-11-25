@@ -493,10 +493,11 @@ describe("after the undos land", () => {
       throw new Error("injected mark failure");
     };
     try {
-      const r = ok<Rolled & { warning?: string }>(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 }));
+      const r = ok<Rolled & { warnings?: Array<{ code: string; message: string; details: { session: string } }> }>(await local.call("agent.session.rollback", { sessionId: s.session.id, toRun: 1 }));
       expect(r.undone).toHaveLength(4);
       expect(calls).toBe(2);
-      expect(r.warning).toContain("injected mark failure");
+      expect(r.warnings?.[0]).toMatchObject({ code: "ROLLBACK_INCOMPLETE", details: { session: expect.any(String) } });
+      expect(r.warnings?.[0]?.message).toContain("injected mark failure");
     } finally {
       marks.mark = mark;
     }

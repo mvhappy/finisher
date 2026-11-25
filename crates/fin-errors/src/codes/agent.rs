@@ -102,7 +102,25 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "SECRET_STORE_BUSY", Unavailable),
     Entry::open(F, "SECRET_STORE_UNAVAILABLE", Unavailable),
     Entry::typed::<SandboxEnv>(F, Internal),
+    // A rollback's transactions are undone but a write after them failed twice (the
+    // conversation's, the notice's): a warning in the answer, never the error it exits with.
+    Entry::typed::<RollbackIncomplete>(F, Unavailable),
 ];
+
+/// `ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but
+/// what follows them failed after a retry; a warning in the rollback's answer.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackIncomplete {
+    /// The session rolled back.
+    pub session: String,
+    /// Each write that failed, with its error.
+    pub failed: Vec<String>,
+}
+
+impl Details for RollbackIncomplete {
+    const CODE: &'static str = "ROLLBACK_INCOMPLETE";
+}
 
 /// `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
 /// (a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused

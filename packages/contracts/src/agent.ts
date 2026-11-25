@@ -452,7 +452,8 @@ export type AgentSessionRollbackPayload = typeof AgentSessionRollbackPayload.Typ
  * `conversation`: `rolledBack` (the provider, or the built-in loop's next request) or `kept` (a
  * provider without the capability: its history stays, a `notice` says so). `restored`: the
  * session's later undo records redone (what they took back is back); `archived`: branches with
- * later-run transactions left as they were; `warning`: what failed after the undos landed.
+ * later-run transactions left as they were; `warnings`: what failed after the undos landed
+ * (`ROLLBACK_INCOMPLETE {session, failed}`, the one warning shape, #571).
  */
 export const AgentSessionRollbackSuccess = Schema.Struct({
   session: Session,
@@ -461,7 +462,7 @@ export const AgentSessionRollbackSuccess = Schema.Struct({
   conversation: Schema.Literals(["rolledBack", "kept"]),
   restored: Schema.optionalKey(Schema.Array(Id)),
   archived: Schema.optionalKey(Schema.Array(Id)),
-  warning: Schema.optionalKey(Schema.String),
+  warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
 });
 
 /** What an adapter can do (spec §4.1). */

@@ -124,9 +124,9 @@ pub struct RollbackOutput {
     /// Branches with later-run transactions left as they were.
     #[serde(default)]
     pub archived: Option<Vec<String>>,
-    /// What failed after the undos landed.
+    /// What failed after the undos landed (`ROLLBACK_INCOMPLETE`).
     #[serde(default)]
-    pub warning: Option<String>,
+    pub warnings: Option<Vec<crate::registry_output::Warning>>,
 }
 
 /// What a rollback did to the conversation: `rolledBack`, or `kept` by a provider without the
