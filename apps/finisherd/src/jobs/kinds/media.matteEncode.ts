@@ -50,6 +50,7 @@ import type { FinError } from "@finisher/contracts";
 import type { CommittedTx, MatteEncodeParams, MatteEncodeResult, TestMatteProducerParams, TestMatteProducerResult } from "@finisher/core-types";
 import { blake3Hex, placeContentOnce, probe, probeAsMatte } from "@finisher/fin-node";
 import { type MediaProbeWorker, workerBackedProbe } from "../../media/probe-worker.ts";
+import { deadlineIn } from "../../media/deadline.ts";
 import { Effect } from "effect";
 import type { CallMeta } from "../../diagnostics.ts";
 import { attemptJson, finError, toFinError } from "../../errors.ts";
@@ -66,6 +67,8 @@ export const MEDIA_MATTE_ENCODE = "media.matteEncode";
 export const MEDIA_TEST_MATTE_PRODUCER = "media.testMatteProducer";
 /** The matte hooks' time budget (`hookTimeoutS`); the orphan sweep's least age is twice it (#363). */
 export const MATTE_HOOK_TIMEOUT_S = 60;
+/** What a matte's worker probe leaves of the hook's budget for the commit after it. */
+const MATTE_COMMIT_ROOM_MS = 10_000;
 /** fin-media's chunk layout (`jobs/matte.rs`): the header, the frames a chunk holds at most and its largest file. */
 const HEADER_BYTES = 32;
 const CHUNK_FRAMES = 64;
@@ -309,6 +312,9 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
       matteTurn(
         ctx.job.params.projectId,
         Effect.gen(function* () {
+          // The hook's budget, less room to commit after the matte's probe: a worker probe
+          // (a matte over the in-process sample limit) waits at most this long.
+          const budget = deadlineIn(MATTE_HOOK_TIMEOUT_S * 1000 - MATTE_COMMIT_ROOM_MS);
           const p = ctx.job.params;
           const txId = p.txId ?? "";
           const branch = p.branch ?? "main";
@@ -335,7 +341,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
           return yield* Effect.gen(function* () {
             yield* liveCaller(deps, meta);
             const final = join(dir, path);
-            const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probeMatte(final, p.projectId), final));
+            const probed = yield* attemptJson<{ fingerprint: string; duration?: unknown; video?: unknown }>(async () => probeAsMatte(await probeMatte(final, p.projectId, budget), final));
             const snap = yield* deps.projects.snapshot(p.projectId, branch);
             const schemaVersion = (snap.project as { schemaVersion?: unknown } | null)?.schemaVersion;
             if (typeof schemaVersion !== "number") return yield* Effect.fail(finError("INTERNAL", "the branch head has no schemaVersion", { projectId: p.projectId, branch }));

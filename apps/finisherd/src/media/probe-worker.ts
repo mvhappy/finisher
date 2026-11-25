@@ -26,6 +26,7 @@ import { MEDIA_PROBE, type MediaProbeHost } from "../jobs/kinds/media.probe.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { exec } from "../library/states.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
+import { crashOf } from "./verdict-store.ts";
 
 /** How long a probe waits for its job when its caller has no deadline (`asset.probe` is held for it: `fin`'s `held`). */
 export const MEDIA_PROBE_WAIT_MS = BUDGETS.serverWaitMs.svgCheck;
@@ -74,10 +75,18 @@ function at(e: FinError, path: string): FinError {
   return d !== null && typeof d === "object" && "path" in d ? finErrorRaw(e.code, e.message, { ...d, path }, e.fix) : e;
 }
 
+/** The fix of a file whose probe needs more memory than the worker has. */
+const MEMORY_FIX = "this file's sample tables are too large to read here: re-wrap it (fewer, larger samples, or a non-fragmented MP4) and add it again";
+
 function resultOf(job: JobView, path: string, fingerprint: string): Effect.Effect<Probe, FinError> {
   if (job.state !== "succeeded") {
     const e = job.error;
     if (e === undefined) return Effect.fail(finError("JOB_FAILED", `the media probe ended ${job.state}`, { job: job.id, state: job.state, path }));
+    // Its memory limit ended the worker (the host's, or an allocation past its address space):
+    // the file is too large to probe here, not a crash to retry (review of 53ea6edd1, item 2).
+    if (e.code === "WORKER_OOM" || (e.code === "WORKER_CRASHED" && crashOf(e.details) === "memory")) {
+      return Effect.fail(finError("MEDIA_LIMIT", "the file's sample tables need more memory than a media probe is given", { limit: "memory", reason: "memory", path, job: job.id, cause: e.code }, MEMORY_FIX));
+    }
     return Effect.fail(at(finErrorRaw(e.code, e.message, e.details, e.fix), path));
   }
   const probed = job.result as Probe | null;
@@ -115,6 +124,7 @@ export function mediaProbeWorker(deps: MediaProbeWorkerDeps): MediaProbeWorker {
               }
             : { fingerprint, source, hash: true };
         const host: MediaProbeHost | undefined = via.via === "path" ? { path } : undefined;
+        // A job joined by `dedupe` keeps its first caller's project (and its owner's view of it).
         const job = yield* engine.submit(owner, {
           kind: MEDIA_PROBE,
           params,
@@ -130,19 +140,41 @@ export function mediaProbeWorker(deps: MediaProbeWorkerDeps): MediaProbeWorker {
   };
 }
 
+/** The worker probes [`workerBackedProbe`] keeps, least recently used dropped first. */
+export const WORKER_PROBES_KEPT = 256;
+
 /**
  * fin-node's in-process `probe(path)` (`Probe` JSON) with a file over the in-process sample limit
  * probed by `worker` for `projectId` (review B1): the proxy, PCM, frame-feed and matte planning
- * read a probe of files `asset.probe` accepted through the worker.
+ * read a probe of files `asset.probe` accepted through the worker. A worker's answer is kept by
+ * the in-process fingerprint and the file (`probeSource`), at most [`WORKER_PROBES_KEPT`]: a
+ * request asked again (a frame feed's, per request) reads it instead of starting a worker, and a
+ * changed file, whose fingerprint the in-process probe reads each time, is probed again. `deadline`
+ * bounds the worker's wait (a hook's budget).
  */
-export function workerBackedProbe(worker: MediaProbeWorker, base: (path: string) => Promise<string> = nativeProbe): (path: string, projectId?: string) => Promise<string> {
-  return async (path, projectId) => {
+export function workerBackedProbe(
+  worker: MediaProbeWorker,
+  base: (path: string) => Promise<string> = nativeProbe,
+): (path: string, projectId?: string, deadline?: Deadline) => Promise<string> {
+  const kept = new Map<string, string>();
+  return async (path, projectId, deadline) => {
     try {
       return await base(path);
     } catch (e) {
       const refused = toFinError(e);
       if (!inProcessLimit(refused)) throw refused;
-      return JSON.stringify(await exec(worker.probe({ via: "path" }, path, refused, projectId === undefined ? {} : { projectId })));
+      const key = `${refused.details.fingerprint}\0${probeSource({ via: "path" }, path)}`;
+      const hit = kept.get(key);
+      if (hit !== undefined) {
+        kept.delete(key);
+        kept.set(key, hit);
+        return hit;
+      }
+      const opts = { ...(projectId === undefined ? {} : { projectId }), ...(deadline === undefined ? {} : { deadline }) };
+      const answer = JSON.stringify(await exec(worker.probe({ via: "path" }, path, refused, opts)));
+      kept.set(key, answer);
+      if (kept.size > WORKER_PROBES_KEPT) kept.delete(kept.keys().next().value!);
+      return answer;
     }
   };
 }

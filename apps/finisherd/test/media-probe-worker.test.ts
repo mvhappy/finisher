@@ -8,7 +8,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FinError, Principal, Probe } from "@finisher/contracts";
+import type { FinError, JobView, Principal, Probe } from "@finisher/contracts";
 import type { MediaProbeParams } from "@finisher/core-types";
 import { probe as nativeProbe, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -206,3 +206,40 @@ describe("planning an asset over the in-process limit (review B1)", () => {
   });
 });
 
+
+describe("review of 53ea6edd1", () => {
+  test("a probe asked again reads the kept answer; a changed file is probed again (item 1)", async () => {
+    const s = await setup();
+    const path = join(work, "again.mp4");
+    writeSampleTableMp4(path, IN_PROCESS + 1);
+    // The frame-feed service's probe: one per request.
+    const feedProbe = workerBackedProbe(s.deps.mediaProbes);
+    const first = await feedProbe(path, "p1");
+    expect(await feedProbe(path, "p1")).toBe(first);
+    expect(s.submitted()).toBe(1);
+    writeSampleTableMp4(path, IN_PROCESS + 2);
+    expect(JSON.parse(await feedProbe(path, "p1")).fingerprint).toBe(fastFingerprint(path));
+    expect(s.submitted()).toBe(2);
+  }, 120_000);
+
+  test("a worker ended by its memory limit is MEDIA_LIMIT {reason: memory} with a fix (item 2)", async () => {
+    const ended = (error: { code: string; message: string; details: unknown }) => ({
+      submit: () => Effect.succeed({ id: "j1" } as JobView),
+      wait: () => Effect.succeed([{ id: "j1", state: "failed", error } as unknown as JobView]),
+    });
+    const refused = { code: "MEDIA_LIMIT", message: "over", details: { limit: "maxSamples", inProcessLimit: true, fingerprint: "fp2:x" } } as unknown as FinError;
+    const run = (engine: ReturnType<typeof ended>) => Effect.runPromise(Effect.flip(mediaProbeWorker({ engine: () => engine as never }).probe({ via: "path" }, "/m/a.mp4", refused)));
+    for (const error of [
+      { code: "WORKER_OOM", message: "killed", details: {} },
+      { code: "WORKER_CRASHED", message: "the worker exited without an answer", details: { signal: "abrt", stderrTail: "memory allocation of 4294967296 bytes failed" } },
+    ]) {
+      const e = await run(ended(error));
+      expect(e.code).toBe("MEDIA_LIMIT");
+      expect(e.details).toMatchObject({ reason: "memory", path: "/m/a.mp4", job: "j1", cause: error.code });
+      expect(e.fix).toBeTruthy();
+    }
+    // Any other crash is passed on as it is.
+    const other = await run(ended({ code: "WORKER_CRASHED", message: "killed", details: { killed: "SIGKILL" } }));
+    expect(other.code).toBe("WORKER_CRASHED");
+  });
+});
