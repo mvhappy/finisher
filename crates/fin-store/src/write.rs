@@ -195,6 +195,13 @@ impl WriteCtx<'_> {
         if let Some(mark) = &head.partial {
             return Err(mark.refusal(&d.branch));
         }
+        // A stored `seenRev` asserts the store judged the record (#746): only an edit carries it;
+        // a planner that re-runs or rebases a record drops it.
+        debug_assert!(
+            d.intent.seen_rev.is_none() || matches!(d.link, Link::Edit),
+            "record {} carries seenRev but is no edit",
+            d.intent.tx_id
+        );
         debug_assert_eq!(
             d.intent.base_rev, head.rev,
             "a draft's intent is applied at the head"
