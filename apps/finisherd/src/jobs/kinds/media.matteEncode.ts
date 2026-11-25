@@ -308,13 +308,14 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
         yield* Effect.tryPromise({ try: () => rm(staged, { recursive: true, force: true }), catch: toFinError });
         return { extra: { rev: done.rev } };
       }),
-    onSucceeded: (ctx) =>
-      matteTurn(
+    onSucceeded: (ctx) => {
+      // The hook's budget from its start (the wait for the project's matte turn included), less
+      // room to commit after the matte's probe: a worker probe (a matte over the in-process sample
+      // limit) waits at most this long.
+      const budget = deadlineIn(MATTE_HOOK_TIMEOUT_S * 1000 - MATTE_COMMIT_ROOM_MS);
+      return matteTurn(
         ctx.job.params.projectId,
         Effect.gen(function* () {
-          // The hook's budget, less room to commit after the matte's probe: a worker probe
-          // (a matte over the in-process sample limit) waits at most this long.
-          const budget = deadlineIn(MATTE_HOOK_TIMEOUT_S * 1000 - MATTE_COMMIT_ROOM_MS);
           const p = ctx.job.params;
           const txId = p.txId ?? "";
           const branch = p.branch ?? "main";
@@ -360,6 +361,7 @@ export function mediaMatteEncodeKind(deps: MatteKindDeps): KindSpec<MatteEncodeP
             return { ...result, asset: answer.asset, path: answer.path, rev: answer.rev, txId } satisfies MatteCommitted;
           });
         }),
-      ),
+      );
+    },
   };
 }
