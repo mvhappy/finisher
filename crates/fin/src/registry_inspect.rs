@@ -6,32 +6,18 @@ use crate::registry::{Command, Mark, read, schema_of};
 use crate::registry_output::read_output_of;
 use crate::registry_rpcs::{Row, row, rpc};
 
-pub const INSPECT_COMMANDS: &[Command] = &[
-    Command {
-        output: read_output_of::<inspect::out::BinLsOutput>(),
-        marks: &[Mark::Sees],
-        ..read(
-            1150,
-            "bin.ls",
-            "bin",
-            "[--offset <n>] [--limit <n>]",
-            "bins as a tree: id, name, parent, path, bins and assets held",
-            || schema_of::<inspect::BinLsArgs>("bin.ls"),
-        )
-    },
-    Command {
-        output: read_output_of::<inspect::out::EffectLsOutput>(),
-        marks: &[Mark::Sees],
-        ..read(
-            1160,
-            "effect.ls",
-            "effect",
-            "[<i>] [--offset <n>] [--limit <n>]",
-            "stored effects, disabled too: item, id, kind, enabled, index, params",
-            || schema_of::<inspect::EffectLsArgs>("effect.ls"),
-        )
-    },
-];
+pub const INSPECT_COMMANDS: &[Command] = &[Command {
+    output: read_output_of::<inspect::out::EffectLsOutput>(),
+    marks: &[Mark::Sees],
+    ..read(
+        1160,
+        "effect.ls",
+        "effect",
+        "[<i>] [--offset <n>] [--limit <n>]",
+        "stored effects, disabled too: item, id, kind, enabled, index, params",
+        || schema_of::<inspect::EffectLsArgs>("effect.ls"),
+    )
+}];
 
 const PB: &[&str] = &["projectId", "branch"];
 
@@ -39,6 +25,5 @@ const PB: &[&str] = &["projectId", "branch"];
 /// `history.log` (`tx.get` for one record, a helper).
 pub const INSPECT_ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("bin.ls", rpc!(), PB),
     row!("effect.ls", rpc!(), PB),
 ];
