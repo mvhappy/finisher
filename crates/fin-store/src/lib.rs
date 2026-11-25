@@ -117,13 +117,13 @@ pub use migrations::{APPLICATION_ID, DB_VERSION};
 pub use open::OpenOptions;
 pub use paths::{PROJECT_FILE, db_path, project_file, server_data_dir};
 pub use project_file::{Genesis, ProjectFile, read_project_file};
-#[cfg(any(test, feature = "test-hooks"))]
-#[doc(hidden)]
-pub use rebuild::fail_next_rebuild_swap_for_test;
 pub use rebuild::{
     Built as SeedRebuildBuilt, RebuildCancel, RebuildReport, SeedRebuild, SeedRebuildOutcome,
     rebuild_project,
 };
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub use rebuild::{fail_next_rebuild_reconnect_for_test, fail_next_rebuild_swap_for_test};
 pub use recover::{RecoverReq, RecoverSel};
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]

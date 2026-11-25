@@ -238,6 +238,26 @@ export class Engine {
     return this.#hook("autoSeedRebuildRunningForTest")();
   }
 
+  /** @internal Test builds only: the next in-session seed rebuild's reconnect after its swap fails (#762). */
+  failNextSeedRebuildReconnectForTest() {
+    this.#hook("failNextSeedRebuildReconnectForTest")();
+  }
+
+  /** @internal Test builds only: the next reap of a running automatic backup waits, holding its slot, until a long call has the store and the backup has finished. */
+  holdNextBackupReapForTest() {
+    this.#hook("holdNextBackupReapForTest")();
+  }
+
+  /** @internal Test builds only: the automatic backups started, and the outcomes told to the store. */
+  autoBackupCountsForTest() {
+    return this.#hook("autoBackupCountsForTest")();
+  }
+
+  /** @internal Test builds only: where a reap armed by `holdNextBackupReapForTest` is. */
+  backupReapHoldForTest() {
+    return this.#hook("backupReapHoldForTest")();
+  }
+
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch, fromRev) {
     this.#hook("emitRewoundForTest")(branch, fromRev);

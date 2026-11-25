@@ -5,7 +5,8 @@
 //! lists the passing checks of the manifest's template assets in `in/template-checks.json`,
 //! `fin_media::jobs::TemplateChecks`; an asset whose fingerprint is not listed, or whose bytes'
 //! BLAKE3 is not the listed one, is skipped `TEMPLATE_UNCHECKED {reason: noVerdict|otherBytes}`
-//! and never reaches thorvg); then those bytes are read by `fin-probe`'s bounded
+//! and never reaches thorvg; nor is a raster above the size classes its kept verdicts cover,
+//! `lottie_sizes.rs`, #238); then those bytes are read by `fin-probe`'s bounded
 //! reader ([`fin_probe::lottie::read_animation`]: members bounded by their own limits and by their
 //! compressed size); `fin_graphics::lottie::prepare` reads what it declares and takes its text
 //! slots out of thorvg's hands; [`State`] keeps [`TEMPLATES_KEPT`] loaded templates by the checked
@@ -63,6 +64,7 @@ use fin_media::jobs::{ManifestAsset, RenderManifest, TemplateChecked};
 use serde::Serialize;
 use serde_json::json;
 
+use super::lottie_sizes;
 use super::open_cache::missing;
 use super::pictures::Ctx;
 
@@ -486,6 +488,9 @@ pub(super) fn picture<'a>(
         effective_scale(intrinsic, l, ctx),
         MAX_RASTER_SIDE,
     );
+    if let Some(check) = ctx.template_checks.of(&asset.fingerprint) {
+        lottie_sizes::size_gate(asset, check, size, ctx.template_sizes)?;
+    }
     let raster_scale = f64::from(size.width) / f64::from(intrinsic.width);
     let mut b = Budget::new(PLAN_LIMIT);
     b.reserve(budget::canvas_cost(size), "raster")

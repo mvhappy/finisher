@@ -24,7 +24,7 @@ let now = 1_000_000;
 const by = { kind: "local", id: "console" };
 
 beforeEach(() => {
-  base = realpathSync(mkdtempSync(join(tmpdir(), "fin-roots-")));
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-roots-")));
   mkdirSync(join(base, "data"));
   now = 1_000_000;
   store = openControlStore(join(base, "data"), { serverId: "sid", checkpoint: false });

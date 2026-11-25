@@ -5,9 +5,10 @@ use fin_jobs::KindParams;
 use fin_jobs::kinds::{find, schema_as, validate_as};
 use fin_media::jobs::{
     CapabilitiesParams, EncoderQualityParams, FramesParams, ListenParams, LookParams,
-    MatteEncodeParams, PcmParams, PreviewFramesParams, ProbeDeepParams, ProxyLibraryFile,
-    ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams, TemplateCheckParams,
-    TestMatteProducerParams, ThumbsParams, WaveParams,
+    MatteEncodeParams, MediaProbeParams, PcmParams, PreviewFramesParams, ProbeDeepParams,
+    ProxyLibraryFile, ProxyParams, RenderParams, ShaderCacheParams, SvgCheckParams,
+    TemplateCheckParams, TemplateSizeCheckParams, TestMatteProducerParams, ThumbsParams,
+    WaveParams,
 };
 use napi_derive::napi;
 use serde_json::{Value, json};
@@ -62,6 +63,12 @@ static MEDIA: &[KindParams] = &[
         schema: schema_as::<ProbeDeepParams>,
     },
     KindParams {
+        kind: "media.probe",
+        version: 1,
+        validate: validate_media_probe,
+        schema: schema_as::<MediaProbeParams>,
+    },
+    KindParams {
         kind: "media.proxy",
         version: 1,
         validate: validate_proxy,
@@ -114,6 +121,12 @@ static MEDIA: &[KindParams] = &[
         version: 2,
         validate: validate_as::<TemplateCheckParams>,
         schema: schema_as::<TemplateCheckParams>,
+    },
+    KindParams {
+        kind: "media.templateSizeCheck",
+        version: 1,
+        validate: validate_template_size_check,
+        schema: schema_as::<TemplateSizeCheckParams>,
     },
     KindParams {
         kind: "media.encoderQuality",
@@ -191,6 +204,15 @@ fn validate_listen(params: &Value) -> Result<Value, Vec<String>> {
     Ok(filled)
 }
 
+/// `TemplateSizeCheckParams`, then a `side` that is one of the size classes (#238).
+fn validate_template_size_check(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<TemplateSizeCheckParams>(params)?;
+    let p: TemplateSizeCheckParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e])?;
+    Ok(filled)
+}
+
 /// `PcmParams`, then one source, a well-formed key and a layout its recipe has (6C Task 18).
 fn validate_pcm(params: &Value) -> Result<Value, Vec<String>> {
     let filled = validate_as::<PcmParams>(params)?;
@@ -204,6 +226,16 @@ fn validate_pcm(params: &Value) -> Result<Value, Vec<String>> {
 fn validate_proxy(params: &Value) -> Result<Value, Vec<String>> {
     let filled = validate_as::<ProxyParams>(params)?;
     let p: ProxyParams = serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
+    p.check().map_err(|e| vec![e.message])?;
+    submitted_file(p.file.as_ref())?;
+    Ok(filled)
+}
+
+/// `MediaProbeParams`, then a fingerprint and a library file as submitted (MEDIAIO-2 part 2).
+fn validate_media_probe(params: &Value) -> Result<Value, Vec<String>> {
+    let filled = validate_as::<MediaProbeParams>(params)?;
+    let p: MediaProbeParams =
+        serde_json::from_value(filled.clone()).map_err(|e| vec![e.to_string()])?;
     p.check().map_err(|e| vec![e.message])?;
     submitted_file(p.file.as_ref())?;
     Ok(filled)

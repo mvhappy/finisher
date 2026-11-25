@@ -21,7 +21,7 @@ use fin_media::cache::{CacheGcResult, CacheKey, CacheStatus, EntryMeta};
 use serde_json::json;
 
 use super::adopt::{Adopted, adopt};
-use super::evict::{default_cap, entry_dir, evict_to, volume_space};
+use super::evict::{default_cap, entry_dir, evict_to, remove_entry, volume_space};
 use super::index::{Index, cache_io};
 
 /// The clock (unix ms); tests pass their own.
@@ -213,6 +213,29 @@ impl Cache {
         let open = self.open_projects();
         self.index.add_projects(key.as_str(), &projects, &open)?;
         Ok(true)
+    }
+
+    /// Removes the entry `key` now, unless a job or a response being served pins it (a preview
+    /// frame drawn with a retryable skip, asked for again: finisherd's `preview-retry.ts`):
+    /// `removed`, `absent` (no such entry, or a malformed key) or `held`. A project's pin does
+    /// not hold it.
+    pub fn discard(&mut self, key: &str) -> Result<&'static str, CoreError> {
+        let Ok(key) = CacheKey::parse(key) else {
+            return Ok("absent");
+        };
+        if !self.index.contains(key.as_str())? {
+            return Ok("absent");
+        }
+        let pins = self.index.pinned(key.as_str())?;
+        if pins
+            .iter()
+            .any(|h| h.starts_with("job:") || h.starts_with("http:"))
+        {
+            return Ok("held");
+        }
+        self.seq += 1;
+        remove_entry(&self.root, &self.index, &key, self.seq)?;
+        Ok("removed")
     }
 
     /// Removes `holder`'s pin of `key`; whether there was one.

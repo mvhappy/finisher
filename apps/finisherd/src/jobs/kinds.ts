@@ -8,7 +8,7 @@ import type { Effect } from "effect";
 import type { JobError as JobErrorMsg } from "@finisher/core-types";
 import type { JobInputMaterialiser, Materialised, MaterialiseRequest } from "./materialiser.ts";
 
-export type PoolName = "cpu" | "gpu" | "hwenc" | "net" | `io:${string}`;
+export type PoolName = "cpu" | "gpu" | "hwenc" | "net" | "probe" | `io:${string}`;
 
 /** A memory limit, resolved at dispatch: `fixedMiB`, else `min(capMiB, ramFraction × RAM)` (Decision 20). */
 export interface MemoryRule {
@@ -207,6 +207,8 @@ export interface CallCtx {
   readonly rights?: JobRights;
   /** The warm worker's key (`FamilySpec.warmKey`, `<project>/`-prefixed when confined); absent for a cold process. */
   readonly workerKey?: string;
+  /** The job's directory for this attempt (a warm job's visits its worker's: `warm-run.ts`); absent for a helper. */
+  readonly jobDir?: string;
 }
 
 /**

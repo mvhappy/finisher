@@ -385,8 +385,13 @@ impl Store {
             .any(|b| a.foreign(&self.conn, b).ok().flatten().is_some())
     }
 
-    /// The project's own reasons: the folder's content (import) and the project file.
+    /// The project's own reasons: a lost database (#762), the folder's content (import) and
+    /// the project file.
     pub(crate) fn project_read_only(&self) -> Option<ReadOnlyReason> {
+        // No database to read the rest from (#762): outranks every other reason.
+        if self.phase.disconnected.is_some() {
+            return Some(ReadOnlyReason::Disconnected);
+        }
         if let Some(r) = self.import.read_only() {
             // `ConflictCopy` outranks the project file's reasons, and a newer segment or
             // record (`NewerFormat`) an old project file.

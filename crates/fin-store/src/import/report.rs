@@ -99,16 +99,20 @@ pub struct ForeignFile {
 ///   resolved every branch with nothing waiting (after waiting out the directory-cache
 ///   window when another server wrote before). Until then a commit or an export could extend
 ///   a line the folder has already moved past (plan Task 11, ordering rule).
+/// - `Disconnected`: the database was not reopened after a rebuild's swap (#762,
+///   `Store::reconnect`): nothing is read or written until the project is opened again.
 ///
-/// Precedence, highest first: `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`,
-/// `ImportError` (the folder's content: a person or an update must act, whoever holds the
-/// lease; neither `NewerFormat` nor `OldLayout` ever takes the lease), then
+/// Precedence, highest first: `Disconnected` (there is no database to read the rest from),
+/// `ChainFork`, `ConflictCopy`, `NewerFormat`, `OldLayout`, `ImportError` (the folder's
+/// content: a person or an update must act, whoever holds the lease; neither `NewerFormat`
+/// nor `OldLayout` ever takes the lease), then
 /// `LeaseLost`, `LeaseHeld`, `CatchingUp` (the lease: resolved by waiting or a takeover).
 ///
 /// Scopes (U2 stage 2, spec 4 §4.9.3): `ChainFork`, and `ConflictCopy` of a branch's own
 /// file, make only that branch's subtree read-only (`BranchStatus::read_only`); any other
-/// conflict copy, `NewerFormat`, `OldLayout` and `ImportError` are the project's. A write's
-/// reason is the project's, else its subtree's, else the lease's (`Store::read_only_for`).
+/// conflict copy, `Disconnected`, `NewerFormat`, `OldLayout` and `ImportError` are the
+/// project's. A write's reason is the project's, else its subtree's, else the lease's
+/// (`Store::read_only_for`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReadOnlyReason {
@@ -124,6 +128,7 @@ pub enum ReadOnlyReason {
     /// §4.9.4 "Branch authority"): per branch, after the subtree reasons and before the
     /// lease's.
     RemoteOwner,
+    Disconnected,
 }
 
 impl ReadOnlyReason {
@@ -138,6 +143,7 @@ impl ReadOnlyReason {
             ReadOnlyReason::ImportError => "IMPORT_ERROR",
             ReadOnlyReason::CatchingUp => "CATCHING_UP",
             ReadOnlyReason::RemoteOwner => "REMOTE_OWNER",
+            ReadOnlyReason::Disconnected => "DISCONNECTED",
         }
     }
 
@@ -153,6 +159,9 @@ impl ReadOnlyReason {
             }
             ReadOnlyReason::CatchingUp => {
                 "the lease was just taken: the project is writable once the folder has been read (about 10 s, or once missing segments arrive)"
+            }
+            ReadOnlyReason::Disconnected => {
+                "the project database could not be reopened after a rebuild: close the project and open it again"
             }
             ReadOnlyReason::NewerFormat => "update Finisher to edit this project",
             ReadOnlyReason::OldLayout => {

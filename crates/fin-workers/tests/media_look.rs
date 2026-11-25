@@ -83,6 +83,7 @@ fn hello_lists_the_media_kinds() {
             "media.shaderCache",
             "media.svgCheck",
             "media.templateCheck",
+            "media.templateSizeCheck",
             "media.matteEncode",
             // Test-hooks builds only (these tests' self dev-dependency enables the feature).
             "media.testMatteProducer",
