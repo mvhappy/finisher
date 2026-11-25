@@ -348,7 +348,7 @@ pub(crate) fn valid_branch(b: &str) -> bool {
 /// One listed entry the scan classifies.
 pub(super) struct Item {
     /// Where it is ([`SegmentStore::describe`]; for a name that is not a key, the
-    /// directory's path joined with the name as listed).
+    /// directory's path joined with the name as the OS spells it, [`crate::folder::Listed::os_name`]).
     pub(super) path: PathBuf,
     pub(super) key: Option<FolderKey>,
     pub(super) meta: Meta,
@@ -379,7 +379,7 @@ fn list(folder: &dyn SegmentStore, dir: &FolderKey) -> io::Result<Vec<Item>> {
         let path = l
             .key
             .as_ref()
-            .map_or_else(|| base.join(&l.name), |k| folder.describe(k));
+            .map_or_else(|| base.join(&l.os_name), |k| folder.describe(k));
         #[cfg(any(test, feature = "test-hooks"))]
         if is_hidden(&path) {
             continue;

@@ -188,6 +188,7 @@ impl SegmentStore for MemFolder {
                 .into_iter()
                 .map(|(k, n)| Listed {
                     name: k.name().unwrap_or_default().to_owned(),
+                    os_name: k.name().unwrap_or_default().into(),
                     key: Some(k),
                     meta: Ok(Self::meta(&n)),
                 })

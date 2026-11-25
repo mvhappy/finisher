@@ -5,6 +5,7 @@
 
 #[cfg(unix)]
 use std::io::{Seek, Write};
+use std::path::Path;
 
 use fin_media::jobs::{Bound, BoundFile, FontFileRef, InputBinding, InputName};
 
@@ -311,6 +312,37 @@ fn a_replayed_font_cache_swapped_for_a_link_is_not_followed() {
         std::fs::rename(root.join(swapped), &moved).unwrap();
         symlink(&moved, root.join(swapped)).unwrap();
         fonts.set(&m, &inputs);
+        assert_eq!(fonts.bytes().get(&sha), None, "{swapped}");
+    }
+}
+
+/// Kept bytes of a replayed font cache (#722): once the directory, or one above it, is swapped
+/// for a link to the same tree, the next get re-stamps through the no-follow open, finds no
+/// file and gives nothing, though the bytes were kept and the job's sources were not replaced.
+#[cfg(unix)]
+#[test]
+fn kept_bytes_of_a_replayed_cache_swapped_for_a_link_are_not_given_again() {
+    use std::os::unix::fs::symlink;
+    let font = b"a font's bytes".to_vec();
+    let sha = sha256_hex(&font);
+    for swapped in ["inputs/fonts", "inputs"] {
+        let d = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(d.path()).unwrap();
+        std::fs::create_dir_all(root.join("inputs/fonts")).unwrap();
+        std::fs::write(root.join("inputs/fonts").join(&sha), &font).unwrap();
+        let inputs = Inputs::replayed(&[InputName::fonts()], &root);
+        let m = ManifestFonts {
+            cache_input: Some(InputName::fonts()),
+            ..ManifestFonts::default()
+        };
+        let fonts = Fonts::new();
+        fonts.set(&m, &inputs);
+        assert_eq!(fonts.bytes().get(&sha).as_deref(), Some(&font[..]));
+        assert_eq!(fonts.bytes().get(&sha).as_deref(), Some(&font[..]));
+        assert_eq!(fonts.files_read(), 1, "kept while unchanged");
+        let moved = root.join("moved");
+        std::fs::rename(root.join(swapped), &moved).unwrap();
+        symlink(&moved, root.join(swapped)).unwrap();
         assert_eq!(fonts.bytes().get(&sha), None, "{swapped}");
     }
 }
