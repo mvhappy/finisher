@@ -40,6 +40,17 @@ function roundTrips(tag: string, raw: string): unknown {
   return value;
 }
 
+/**
+ * `raw` (an in-memory value, JSON) to the wire through `tag`'s success schema and back:
+ * unchanged. For what the engine hands finisherd before the wire renames its keys (#571).
+ */
+function roundTripsToWire(tag: string, raw: string): unknown {
+  const value: unknown = JSON.parse(raw);
+  const wire: unknown = JSON.parse(JSON.stringify(Schema.encodeUnknownSync(success(tag))(value)));
+  expect(Schema.decodeUnknownSync(success(tag))(wire), tag).toStrictEqual(value);
+  return wire;
+}
+
 const req = (o: object) => JSON.stringify({ author: "test", ...o });
 const tx = (txId: string, branch: string, baseRev: number, ops: unknown[]) =>
   JSON.stringify({ txId, author: "test", branch, baseRev, schemaVersion: SCHEMA_VERSION, ops });
@@ -71,9 +82,12 @@ test("status, takeover, verify, rebuild, compact and the status event keep every
   roundTrips("project.rebuild", await e.rebuild());
   roundTrips("project.compact", await e.compact());
 
-  // A status `project.events` item as the engine emits it (finisherd passes it on).
+  // A status `project.events` item as the engine emits it (finisherd passes it on; its
+  // `status` is `projectStatus` on the wire, #571).
   await expect.poll(() => events.some((j) => JSON.parse(j).type === "status")).toBe(true);
-  for (const j of events.filter((j) => JSON.parse(j).type === "status")) roundTrips("project.events", j);
+  for (const j of events.filter((j) => JSON.parse(j).type === "status")) {
+    expect(roundTripsToWire("project.events", j)).toHaveProperty("projectStatus");
+  }
 });
 
 test("branch create, undo, redo, merge, cherry-pick, revert and recover keep every field", async () => {

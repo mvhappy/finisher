@@ -225,7 +225,7 @@ describe("settings and the journal", () => {
     const c = await client("console");
     const consent = ok<ConsentState>(await confirmed(c, "diagnostics.consent", { purpose: "diagnostics", value: "off" }));
     // The setting is written, but the environment still decides.
-    expect(consent).toMatchObject({ diagnostics: "on", basis: "env", env: ["diagnostics"] });
+    expect(consent).toMatchObject({ diagnostics: "on", basis: "env", envPurposes: ["diagnostics"] });
     expect(JSON.parse(readFileSync(settingsPath(serverData), "utf8")).privacy).toEqual({ diagnostics: "off" });
   });
 

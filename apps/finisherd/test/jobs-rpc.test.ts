@@ -194,7 +194,7 @@ describe("server.status", () => {
     // Windows without the no-network filter adds its warning after the hooks' (#441).
     const network = (st: typeof status) => ((w) => (w === undefined ? [] : [w]))(networkWarning(st));
     expect(s.warnings).toEqual([sandboxWarning(caps as never, status), ...sandboxWarnings(status, ["plugin", "hook"]), ...network(status), ...agentWarnings(status)]);
-    expect(s.warnings[0]).toMatchObject({ code: "SANDBOX_DISABLED", sandbox: "none", details: { profile: "worker" } });
+    expect(s.warnings[0]).toMatchObject({ code: "SANDBOX_DISABLED", details: { profile: "worker", sandbox: "none" } });
     // A spawner that confines and an enforced worker profile: no worker warning.
     const enforced = { kind: "enforced", detail: "test" } as const;
     const boxed = await Effect.runPromise(

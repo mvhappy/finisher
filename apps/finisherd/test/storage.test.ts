@@ -72,9 +72,10 @@ describe("storage RPCs", () => {
     expect(unknown.ok ? undefined : unknown.error.code).toBe("BRANCH_NOT_FOUND");
     expect(ok(await c.call("project.acknowledgeSalvage", { projectId, copy: "nope" }))).toEqual({ acknowledged: false });
 
-    const got = ok<{ rev: number; tx: { txId: string } }>(await c.call("tx.get", { projectId, txId: "tx-1" }));
-    expect([got.rev, got.tx.txId]).toEqual([1, "tx-1"]);
-    expect(ok(await c.call("tx.get", { projectId, txId: "tx-unknown" }))).toBeNull();
+    // On the wire `tx.get` is tagged (#571): `{kind: "committed", record}` or `{kind: "unseen"}`.
+    const got = ok<{ kind: string; record: { rev: number; tx: { txId: string } } }>(await c.call("tx.get", { projectId, txId: "tx-1" }));
+    expect([got.kind, got.record.rev, got.record.tx.txId]).toEqual(["committed", 1, "tx-1"]);
+    expect(ok(await c.call("tx.get", { projectId, txId: "tx-unknown" }))).toEqual({ kind: "unseen" });
 
     expect(ok(await c.call("project.close", { projectId }))).toEqual({ closed: true });
     expect(ok(await c.call("project.close", { projectId }))).toEqual({ closed: false });
@@ -127,22 +128,23 @@ describe("storage RPCs", () => {
     const c = await server();
     const dir = join(tmp, "p");
     const { projectId } = ok<{ projectId: string }>(await c.call("project.create", { dir, name: "Demo", rate: "30" }));
-    const events: Array<{ type: string; status?: Status }> = [];
+    // A status item's status is `projectStatus` on the wire (#571).
+    const events: Array<{ type: string; projectStatus?: Status }> = [];
     const sub = c.stream("project.events", { projectId }, (v) => events.push(v as (typeof events)[number]));
     const first = await until(() => events[0], 5_000, "the first status");
     expect(first.type).toBe("status");
-    expect(first.status!.lease.state).toBe("held");
+    expect(first.projectStatus!.lease.state).toBe("held");
     // The lease record disappears: the next heartbeat (≤ 5 s) loses the lease.
     rmSync(join(dir, ".finisher", "lease.json"));
     const lost = await until(
-      () => events.find((e) => e.type === "status" && e.status!.lease.state !== "held"),
+      () => events.find((e) => e.type === "status" && e.projectStatus!.lease.state !== "held"),
       15_000,
       "a status without the lease",
     );
     // Read-only now: this server knows it holds nothing (its own claim is all that is left;
     // other servers see that as held).
-    expect(lost.status!.lease.state).toBe("lost");
-    expect(lost.status!.readOnly?.reason).toBe("LEASE_LOST");
+    expect(lost.projectStatus!.lease.state).toBe("lost");
+    expect(lost.projectStatus!.readOnly?.reason).toBe("LEASE_LOST");
     c.interrupt(sub.id);
     await sub.done;
   }, 30_000);
@@ -163,8 +165,8 @@ describe("storage RPCs", () => {
     ok(await commit(writer, projectId, tx("tx-2", 1, [addAsset("$b")])));
     await until(() => (revs.length >= 2 ? revs : undefined), 15_000, "imported revs");
     expect(revs).toEqual([1, 2]);
-    const got = ok<{ rev: number }>(await follower.call("tx.get", { projectId, txId: "tx-2" }));
-    expect(got.rev).toBe(2);
+    const got = ok<{ kind: string; record: { rev: number } }>(await follower.call("tx.get", { projectId, txId: "tx-2" }));
+    expect([got.kind, got.record.rev]).toEqual(["committed", 2]);
     // The follower takes no edits.
     const refused = await commit(follower, projectId, tx("tx-f", 2, [addAsset("$c")]));
     expect(refused.ok ? undefined : refused.error.code).toBe("PROJECT_READ_ONLY");

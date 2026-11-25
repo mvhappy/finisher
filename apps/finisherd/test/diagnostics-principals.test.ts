@@ -290,7 +290,7 @@ describe("human-only diagnostics", () => {
     // Exporting is not a change: the console needs no code for content.
     expect((await exported(person, {}, { content: true })).redacted).toBeUndefined();
     expect(errorCode(await person.call("diagnostics.purge", { selector: "all" }))).toBe("CONFIRMATION_REQUIRED");
-    expect(ok<{ removed: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" })).removed).toBeGreaterThan(0);
+    expect(ok<{ removedTotal: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" })).removedTotal).toBeGreaterThan(0);
   });
 
   test("non_human_export_is_redacted", async () => {
