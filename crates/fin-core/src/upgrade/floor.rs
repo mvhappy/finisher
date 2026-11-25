@@ -26,6 +26,18 @@ pub fn floor_for(version: u32) -> Option<u32> {
     (version == SCHEMA_VERSION && MIN_READER_SCHEMA < version).then_some(MIN_READER_SCHEMA)
 }
 
+/// The floor served beside a record stored at `version` with floor `stored` (#637): a record
+/// above this code is served as stored, so with its stored floor (omitted: the version); one
+/// at or below it is served decoded, upcast to this version (`intent.schemaVersion` too), so
+/// with the floor this code writes beside a value of this version ([`floor_for`]).
+pub fn served_floor(version: u32, stored: Option<u32>) -> Option<u32> {
+    if version > SCHEMA_VERSION {
+        stored
+    } else {
+        floor_for(SCHEMA_VERSION)
+    }
+}
+
 /// The floor `v` (a record or snapshot at `version`) names under `key`; the version itself
 /// when it names none.
 pub(crate) fn read_floor(v: &Value, key: &str, version: u32) -> u32 {

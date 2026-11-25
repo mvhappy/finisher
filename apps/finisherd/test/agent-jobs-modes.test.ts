@@ -6,7 +6,7 @@
 // the chain answers it ahead of the scopes for `media.render` and `jobs.submit`, so a plan
 // session's render is `MODE_FORBIDS {mode: plan, command: render}` with or without `out`. There
 // is no render budget: a render reserves nothing and writes no ledger row.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobOwner, JobView, Mode, Session } from "@finisher/contracts";
@@ -55,8 +55,8 @@ function writeWav(path: string, frames: number): void {
 }
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
-  work = mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-"));
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
+  work = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-")));
   tone = join(work, "tone.wav");
   writeWav(tone, 4 * 48_000);
 });
@@ -143,7 +143,7 @@ let server: AgentServer;
 let registry: KindRegistry | undefined;
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-"));
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-")));
   mkdirSync(join(tmp, "sd"), { recursive: true, mode: 0o700 });
   server = new AgentServer(join(tmp, "sd"));
   server.jobOptions = { register: (r) => void (registry = r) };

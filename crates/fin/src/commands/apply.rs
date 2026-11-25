@@ -41,7 +41,13 @@ pub struct ApplyArgs {
 /// `fin apply`.
 pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Value, CoreError> {
     let text = apply_spec::read(&a.spec)?;
-    let spec = apply_spec::parse(&text)?.map_err(|(index, e)| at_edit(index, e))?;
+    // Read once: a refusal only the caller's own records caused is planned again (arch D41).
+    crate::seen::write::replanned(backend, || planned(backend, globals, &text))
+}
+
+/// The spec `text` planned from a fresh snapshot and sent as one transaction.
+fn planned(backend: &dyn Backend, globals: &Globals, text: &str) -> Result<Value, CoreError> {
+    let spec = apply_spec::parse(text)?.map_err(|(index, e)| at_edit(index, e))?;
     let project = globals.project.as_deref();
     let mut parsed = Vec::with_capacity(spec.edits.len());
     for (index, edit) in spec.edits.iter().enumerate() {
@@ -77,6 +83,7 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &ApplyArgs) -> Result<Va
     }
     let opts = CommitOpts {
         expect_rev: spec.expect_rev,
+        ..CommitOpts::default()
     };
     b.finish_with(globals, Value::Array(resolved), opts)
         .map_err(by_edit)

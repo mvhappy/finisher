@@ -28,7 +28,7 @@ import { chainOf } from "../chain/chain.ts";
 import { readFileSync } from "node:fs";
 import { ServerStartError, settingsPath } from "../config.ts";
 import type { Audit } from "../control/audit.ts";
-import { finError, toFinError } from "../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import { patchSection } from "../settings-write.ts";
 import { filesPair, RemoteListener } from "./remote.ts";
 import { checkSetting, readServerSettings, type RemoteSettings, remoteConfigOf } from "./server-settings.ts";
@@ -53,7 +53,7 @@ function readSection(serverData: string, key: string): unknown {
 }
 
 const asFinError = (e: unknown): FinError =>
-  e instanceof ServerStartError ? finError(e.code, e.message, e.details, e.fix) : toFinError(e);
+  e instanceof ServerStartError ? finErrorRaw(e.code, e.message, e.details, e.fix) : toFinError(e);
 
 /** Writes `path` (checked) into `settings.json` and audits it; the stored value. */
 export function patchSettings(serverData: string, path: SettingsPath, value: unknown): unknown {

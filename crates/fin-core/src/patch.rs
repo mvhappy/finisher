@@ -87,6 +87,10 @@ pub struct PatchProject {
     pub timelines: Vec<String>,
     #[serde(default, skip_serializing_if = "Fonts::is_empty")]
     pub fonts: Fonts,
+    /// The synthetic member of the test-only skew step (#317).
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skew_probe: Option<crate::model::SkewProbe>,
 }
 
 /// One entity's whole value after a change, tagged by `kind`. An item names its track, a track
@@ -289,6 +293,8 @@ pub fn flatten(project: &Project) -> Flat {
         assets,
         styles,
         fonts,
+        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+        skew_probe,
     } = project;
     let mut entities = BTreeMap::new();
     let mut put = |u: Upsert| {
@@ -344,6 +350,8 @@ pub fn flatten(project: &Project) -> Flat {
             rate: *rate,
             timelines: timelines.iter().map(|t| t.id.clone()).collect(),
             fonts: fonts.clone(),
+            #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+            skew_probe: *skew_probe,
         },
         entities,
     }
@@ -459,6 +467,8 @@ pub fn unflatten(flat: &Flat) -> Result<Project, CoreError> {
         rate,
         timelines: _,
         fonts,
+        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+        skew_probe,
     } = &flat.project;
     Ok(Project {
         id: id.clone(),
@@ -470,6 +480,8 @@ pub fn unflatten(flat: &Flat) -> Result<Project, CoreError> {
         assets,
         styles,
         fonts: fonts.clone(),
+        #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+        skew_probe: *skew_probe,
     })
 }
 

@@ -9,7 +9,10 @@ mod common;
 
 use common::memlog::MemLog;
 use common::*;
-use fin_core::{CoreError, EffectAdd, InsertMode, Link, Op, ParamSet, ParamValue, Project};
+use fin_core::{
+    ApplyMode, CoreError, EffectAdd, InsertMode, Interp, KeyframeRemove, KeyframeSet, Link, MemIds,
+    Op, ParamSet, ParamValue, Project, TrackSet, apply_tx_mode,
+};
 use serde_json::json;
 
 fn pack_effect() -> Op {
@@ -193,4 +196,150 @@ fn a_newer_record_switching_a_pack_effect_off_copies() {
     let mut log = log_with(&added.project, off, newer);
     log.pick("tx-e", "main", "bob", "p1")
         .unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+fn lock(track: &str) -> Op {
+    TrackSet {
+        track: track.into(),
+        path: "lock".into(),
+        value: Some(ParamValue::Bool(true)),
+    }
+    .into()
+}
+
+fn generator_at(track: &str) -> Op {
+    generator_insert("$g", track, secs(4), secs(4), InsertMode::Ripple)
+}
+
+/// Generator inserts, which this policy refuses for want of a spec, on a video and on an audio
+/// track of [`with_clips`].
+fn generator_inserts() -> Vec<(Project, Op, &'static str)> {
+    ["t1", "t2"]
+        .map(|t| (with_clips(&[4]), generator_at(t), t))
+        .into()
+}
+
+/// Newer records this policy refuses for want of a spec that read no source frame, each with
+/// the track it changes: an effect of a pack's kind, a set, key and unkey of its param, and a
+/// generator param edit.
+fn not_yet_edits() -> Vec<(Project, Op, &'static str)> {
+    let added = apply_inside(&with_clips(&[4]), vec![pack_effect()]);
+    let fx = added.bindings["$fx"].clone();
+    let radius = format!("effects.{fx}.radius");
+    let set: Op = ParamSet {
+        item: "c1".into(),
+        path: radius.clone(),
+        value: Some(ParamValue::Number(3.0)),
+    }
+    .into();
+    // The time form: an imported record re-applies its resolved ops, where a key form's new
+    // key would name a key the target lacks.
+    let key: Op = KeyframeSet::timed(
+        "c1",
+        &radius,
+        secs(1),
+        ParamValue::Number(3.0),
+        Interp::Hold,
+    )
+    .into();
+    let keyed = apply_inside(&added.project, vec![key.clone()]);
+    let kf = keyed.project.timelines[0].tracks[0].items[0]
+        .common
+        .keyframes[&radius][0]
+        .id
+        .clone();
+    let unkey: Op = KeyframeRemove {
+        item: "c1".into(),
+        path: radius,
+        key: Some(kf),
+        at: None,
+    }
+    .into();
+    vec![
+        (with_clips(&[4]), pack_effect(), "t1"),
+        (added.project.clone(), set, "t1"),
+        (added.project, key, "t1"),
+        (keyed.project, unkey, "t1"),
+        (with_generator(), generator_edit(), "t1"),
+    ]
+}
+
+/// The track lock is judged before the spec a kind lacks (`ops::util::kind_params::kind_gate`),
+/// as `effect.add` does: a newer record editing a pack effect's or a generator's param on a
+/// track the target locked is the `TRACK_LOCKED` conflict the person can resolve, and a merge
+/// skipping conflicts skips it, not an update to wait for (#607).
+#[test]
+fn a_newer_record_on_a_locked_track_is_a_lock_conflict() {
+    for (genesis, op, track) in not_yet_edits() {
+        let mut log = log_with(&genesis, op, fin_core::SCHEMA_VERSION + 1);
+        log.commit("main", "tx-l", "ann", vec![lock(track)]);
+        let head = log.state("main");
+        for e in [
+            log.merge("br", "main", "bob", "m1", false).unwrap_err(),
+            log.pick("tx-e", "main", "bob", "p1").unwrap_err(),
+        ] {
+            assert_eq!(e.code, "CONFLICT", "{e:?}");
+            assert_eq!(
+                e.details["conflicts"][0]["reason"],
+                json!("TRACK_LOCKED"),
+                "{e:?}"
+            );
+        }
+        assert_eq!(log.state("main"), head, "nothing copied");
+        let plan = log
+            .merge("br", "main", "bob", "m2", true)
+            .unwrap_or_else(|e| panic!("{track}: {e:?}"));
+        assert_eq!(plan.conflicts.len(), 1, "{:?}", plan.conflicts);
+        assert_eq!(log.state("main"), head, "the record is skipped");
+    }
+}
+
+/// The control: the same records, and generator inserts, on an unlocked track still wait for
+/// an update.
+#[test]
+fn the_same_newer_records_unlocked_stay_newer_format() {
+    for (genesis, op, _) in not_yet_edits().into_iter().chain(generator_inserts()) {
+        let mut log = log_with(&genesis, op, fin_core::SCHEMA_VERSION + 1);
+        newer_additive(&log.merge("br", "main", "bob", "m1", false).unwrap_err());
+        newer_additive(&log.merge("br", "main", "bob", "m2", true).unwrap_err());
+        newer_additive(&log.pick("tx-e", "main", "bob", "p1").unwrap_err());
+        assert_eq!(log.state("main"), genesis, "nothing copied");
+    }
+}
+
+/// A client's generator insert on a locked track is `TRACK_LOCKED` before its `notYet`, as the
+/// param edits are (#706). Replay runs neither check: it applies the insert as written.
+#[test]
+fn a_generator_insert_on_a_locked_track_is_locked_before_not_yet() {
+    for (genesis, op, track) in generator_inserts() {
+        let locked = apply(&genesis, vec![lock(track)]).project;
+        let run = |p: &Project, mode| {
+            apply_tx_mode(p, &tx(vec![op.clone()]), &mut MemIds::after(p), mode)
+        };
+        let e = run(&locked, ApplyMode::Client).unwrap_err();
+        assert_eq!(e.code, "TRACK_LOCKED", "{track}: {e:?}");
+        let e = run(&genesis, ApplyMode::Client).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"]),
+            ("INVALID_OP", &json!("notYet"))
+        );
+        run(&locked, ApplyMode::Replay).unwrap_or_else(|e| panic!("{track}: {e:?}"));
+    }
+}
+
+/// Residual of #706: a copy of a newer generator insert reads its source frame first
+/// (`history::source_frame`, for the insert's anchors), re-running the record there as a
+/// client's; the track is unlocked there, so its `notYet` is `NEWER_FORMAT` before the head,
+/// where the lock would be judged first. Flip to the lock conflict once that read defers a
+/// `notYet` to the head re-run.
+#[test]
+fn a_newer_generator_insert_on_a_locked_track_still_reads_newer_format() {
+    for (genesis, op, track) in generator_inserts() {
+        let mut log = log_with(&genesis, op, fin_core::SCHEMA_VERSION + 1);
+        log.commit("main", "tx-l", "ann", vec![lock(track)]);
+        let head = log.state("main");
+        newer_additive(&log.merge("br", "main", "bob", "m1", true).unwrap_err());
+        newer_additive(&log.pick("tx-e", "main", "bob", "p1").unwrap_err());
+        assert_eq!(log.state("main"), head, "nothing copied");
+    }
 }

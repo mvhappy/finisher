@@ -61,7 +61,12 @@ export const GenerationSchema = Schema.Struct({
  * protocol 2 (spec §3.6). `dryRun` (`isDryRunCommit`, `tx-commit.ts`): see `tx.commit`.
  */
 const ExpectRev = Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))); // 7G: the head the tx was written against; another is CONFLICT {reason: headMoved}
-export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean) });
+/**
+ * `seenGeneration` (arch D41, #303 Task 8): the generation the tx's own `seenRev` was read at, sent
+ * by a client that keeps its own cursor (a person's `fin`); the store refuses a `seenRev` without
+ * one. An `agent` or `mcp` principal's is the chain's stamp, whatever it sends.
+ */
+export const TxCommitPayload = Schema.Struct({ projectId: Schema.String, tx: Schema.Unknown, generation: GenerationSchema, expectRev: ExpectRev, dryRun: Schema.optional(Schema.Boolean), seenGeneration: Schema.optional(GenerationSchema) });
 /** A committed record, passed through (fin-core validated it), typed as the generated `CommittedTx`. */
 export { CommittedTxSchema };
 /**

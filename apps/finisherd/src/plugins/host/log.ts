@@ -4,7 +4,8 @@
 // the server log carries no third-party id in the clear. `log`: at most 4 KiB a message and
 // 20 messages a second per process, the rest counted and reported once the window allows
 // again; stderr: at most 64 KiB a minute per process, likewise counted. The host's folders
-// (the home, the temp folder, server data: `addLogRoots`) go whole, spaces and all (#531).
+// (the home, the temp folder, server data: `addLogRoots`) go whole, spaces and all (#531). The
+// same folders are the known roots of a hook payload's text (#545, `hostRoots`).
 import { createHmac, randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -34,10 +35,19 @@ const bothForms = (dir: string): string[] => {
 const baseRoots = [...bothForms(homedir()), ...bothForms(tmpdir())];
 /** Added roots, counted: a host that closes takes out only what no other host still adds. */
 const added = new Map<string, number>();
-let stripLogRoots = rootStripper(baseRoots);
+let roots: readonly string[] = baseRoots;
+let stripLogRoots = rootStripper(roots);
 const recompile = (): void => {
-  stripLogRoots = rootStripper([...baseRoots, ...added.keys()]);
+  roots = [...baseRoots, ...added.keys()];
+  stripLogRoots = rootStripper(roots);
 };
+
+/**
+ * The host's folders (the home, the temp folder, each as given and resolved, and those added by
+ * `addLogRoots`), the known roots a plugin-bound hook payload's text loses (#545). The same
+ * array until they change, so a cache may compare it by identity.
+ */
+export const hostRoots = (): readonly string[] => roots;
 
 /**
  * Adds folders no log line names (the server's data folder), beside the home and the temp

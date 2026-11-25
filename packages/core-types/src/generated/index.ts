@@ -1951,7 +1951,7 @@ export type EventPayload =
     }
   | {
       kind: "log.commit";
-      kv: 2;
+      kv: 3;
       payload: LogCommit;
     }
   | {
@@ -4206,6 +4206,16 @@ export interface IntentTx {
    */
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
+   * is. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes
+   * as that author does; the owner's stack hashes as its name, `owner`.
+   */
+  stack?: Hashed;
   txId: IdRef;
 }
 /**
@@ -6710,6 +6720,13 @@ export interface CommittedTx {
    * link would double the size of every `CommittedTx`.
    */
   link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
   rev: number;
   tx: Tx;
 }
@@ -7350,6 +7367,13 @@ export interface CommitAnswer {
    * link would double the size of every `CommittedTx`.
    */
   link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
   rev: number;
   /**
    * A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
@@ -12379,7 +12403,8 @@ export interface RangeRefs {
   /**
    * The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
    * 8H) whose window meets the range on a drawn or a sounding track, through nested
-   * timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a range without one keeps its bytes.
+   * timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a
+   * range without one keeps its bytes.
    */
   transitions?: RangeTransition[];
   /**

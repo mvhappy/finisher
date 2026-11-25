@@ -20,10 +20,11 @@
 //! Before the base an append after an append passes (plan Task 2 point 3).
 //!
 //! A record of our own author is never compared: our positions are mapped back through its
-//! shifts. An entity it put back is still compared below it, where it existed (an undo of a
-//! removal hides no earlier change); where it did not, it reads absent both before and after.
-//! A record that only appended to a track ([`super::seen_pos::exempt`]) leaves a position at
-//! or past the new end unhit, and the position follows to the old end.
+//! shifts only, even one that appended in form (#714). An entity it put back is still compared
+//! below it, where it existed (an undo of a removal hides no earlier change); where it did
+//! not, it reads absent both before and after. A record of another author that only appended
+//! to a track ([`super::seen_pos::exempt`]) leaves a position at or past the new end unhit,
+//! and the position follows to the old end.
 //!
 //! The judge checks its window: the state after the last record before the base must be
 //! `window.base` (the caller takes the base from its rewind), and [`Judge::finish`] refuses a
@@ -47,7 +48,7 @@ use super::map::{Assoc, Unmapped};
 use super::seen::{Hit, SEEN_WINDOW_MAX, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
 use super::seen_legs::{groups, legs, unshift};
-use super::seen_pos::{back, exempt, follow, geometry, slot_changes};
+use super::seen_pos::{back, exempt, geometry, slot_changes};
 use super::seen_reads::{Plan, Reads, Role, kinds};
 
 #[cfg(feature = "test-hooks")]
@@ -214,9 +215,12 @@ impl<'a> Judge<'a> {
         let addresses = rec < self.before;
         if c.tx.author == self.author {
             if addresses {
+                // Through its shifts only, even where it appended in form: a put-back onto a
+                // track emptied since followed to the old end would hide another author's
+                // change at our place (#714).
                 for plan in &mut self.plans {
                     for (t, p) in &mut plan.positions {
-                        follow(c, t, p, before, after)?;
+                        back(c, t, p)?;
                     }
                 }
             }

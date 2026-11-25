@@ -19,7 +19,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { EntryMeta, ThumbsParams, ThumbsPlan, VideoCodec } from "@finisher/core-types";
 import { type MediaCache, mediaThumbsCheck, mediaThumbsPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
@@ -86,7 +86,7 @@ const bad = (field: string, why: string): FinError => finError("INVALID_REQUEST"
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the thumbnails job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the thumbnails job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {

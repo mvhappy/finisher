@@ -32,6 +32,8 @@ use super::{
     snapshot_v8,
 };
 use crate::error::CoreError;
+#[cfg(any(test, feature = "test-skew-additive", feature = "test-skew-breaking"))]
+use crate::model::REAL_SCHEMA_VERSION;
 #[cfg(test)]
 use crate::model::SCHEMA_VERSION;
 
@@ -80,6 +82,16 @@ const fn breaking(from: u32, run: fn(Value) -> Result<Value, CoreError>) -> Step
     }
 }
 
+/// The synthetic step of the test-only skew builds (#317, arch D49), from the real schema
+/// ([`crate::model::REAL_SCHEMA_VERSION`]) to one past it: values at the real schema are values
+/// at the synthetic one (`skewProbe` is new and optional), so both classes run the identity;
+/// the additive one keeps the floor, the breaking one raises it to the synthetic schema. One
+/// row of each table.
+#[cfg(feature = "test-skew-additive")]
+const SKEW: Step = additive(REAL_SCHEMA_VERSION);
+#[cfg(feature = "test-skew-breaking")]
+const SKEW: Step = breaking(REAL_SCHEMA_VERSION, identity);
+
 pub(crate) const RECORD_STEPS: &[Step] = &[
     breaking(1, record_v1::run),
     breaking(2, record_v2::run),
@@ -90,6 +102,8 @@ pub(crate) const RECORD_STEPS: &[Step] = &[
     breaking(7, record_v7::run),
     breaking(8, record_v8::run),
     additive(9),
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    SKEW,
 ];
 
 pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
@@ -102,6 +116,8 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
     breaking(7, snapshot_v7::run),
     breaking(8, snapshot_v8::run),
     additive(9),
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    SKEW,
 ];
 
 /// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
@@ -112,8 +128,20 @@ pub(crate) const SNAPSHOT_STEPS: &[Step] = &[
 /// schema-8 `asset.add` no longer decodes, and the client-op step from 8
 /// ([`super::client_ops`]) refuses it. 9 → 10 is (additive). A bump adds its `from` here, or leaves it out when the
 /// step changes what a client tx means (then such a tx is `SCHEMA_VERSION` unless a client-op
-/// step reads it, as is any version above the current one).
-pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7, 9];
+/// step reads it, as is any version above the current one). The test-only additive skew step
+/// from [`crate::model::REAL_SCHEMA_VERSION`] (#317) is one; the breaking one has a client-op
+/// step instead.
+pub(crate) const CLIENT_TX_IDENTITY_FROM: &[u32] = &[
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    9,
+    #[cfg(feature = "test-skew-additive")]
+    REAL_SCHEMA_VERSION,
+];
 
 /// The oldest model schema that reads every value this code writes: one above the last
 /// breaking step (1 when there is none). A writer stamps it as the floor beside the version.
@@ -173,14 +201,17 @@ mod tests {
     }
 
     /// 1 → 2 through 7 → 8 shipped breaking, and 8 → 9 is breaking too, so a reader needs
-    /// schema 9; 9 → 10 is additive and keeps that floor.
+    /// schema 9; 9 → 10 is additive and keeps that floor. (The test-only skew row, past the
+    /// real ones, is decided by its own tests below.)
     #[test]
     fn min_reader_schema_is_one_above_the_last_breaking_step() {
         assert!(
             RECORD_STEPS
                 .iter()
+                .filter(|s| s.from < REAL_SCHEMA_VERSION)
                 .all(|s| (s.class == StepClass::Breaking) == (s.from < 9))
         );
+        #[cfg(not(feature = "test-skew-breaking"))]
         assert_eq!(MIN_READER_SCHEMA, 9);
         assert_eq!(min_reader(&[]), 1);
         let synthetic = [
@@ -196,5 +227,69 @@ mod tests {
             },
         ];
         assert_eq!(min_reader(&synthetic), 2);
+    }
+
+    /// `test-skew-additive` (#317, arch D49): the build is one synthetic step newer, from the
+    /// real schema (10 → 11 today), additive in both tables and for client txs, so the floor
+    /// stays what the real steps make it (9).
+    #[cfg(feature = "test-skew-additive")]
+    #[test]
+    fn skew_row_is_additive_and_floor_stays() {
+        let real = REAL_SCHEMA_VERSION;
+        assert_eq!(SCHEMA_VERSION, real + 1);
+        for steps in [RECORD_STEPS, SNAPSHOT_STEPS] {
+            let (last, real_rows) = steps.split_last().expect("a row");
+            assert_eq!((last.from, last.class), (real, StepClass::Additive));
+            assert!(std::ptr::fn_addr_eq(last.run, identity as fn(Value) -> _));
+            assert_eq!(MIN_READER_SCHEMA, min_reader(real_rows));
+        }
+        assert_eq!(step_class(real), Some(StepClass::Additive));
+        assert!(CLIENT_TX_IDENTITY_FROM.contains(&real));
+        assert_eq!(MIN_READER_SCHEMA, 9);
+    }
+
+    /// The synthetic op writes the new optional member and nothing else: a project without it
+    /// serializes as before (no `skewProbe` key), and after a `skew.probe` the JSON differs by
+    /// that key alone.
+    #[cfg(feature = "test-skew-additive")]
+    #[test]
+    fn skew_probe_writes_only_its_member() {
+        use serde_json::json;
+
+        use crate::ids::MemIds;
+        use crate::model::{SkewProbe, new_project};
+        use crate::time::Rational;
+
+        let p = new_project("p".into(), "P".into(), Rational::from_int(30)).unwrap();
+        let before = serde_json::to_value(&p).unwrap();
+        assert!(before.get("skewProbe").is_none(), "absent at its default");
+        let tx: crate::tx::Tx = serde_json::from_value(json!({
+            "txId": "t", "author": "a", "branch": "main", "baseRev": 0,
+            "schemaVersion": SCHEMA_VERSION, "ops": [{ "op": "skew.probe", "value": "seen" }],
+        }))
+        .unwrap();
+        let applied = crate::apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap();
+        assert_eq!(applied.project.skew_probe, Some(SkewProbe::Seen));
+        let mut after = serde_json::to_value(&applied.project).unwrap();
+        assert_eq!(after["skewProbe"], json!("seen"));
+        after.as_object_mut().unwrap().remove("skewProbe");
+        assert_eq!(after, before);
+    }
+
+    /// `test-skew-breaking`: the same synthetic step from the real schema, breaking, so the
+    /// floor is the synthetic schema and a client tx at the real one is no identity (the
+    /// client-op step refuses it).
+    #[cfg(feature = "test-skew-breaking")]
+    #[test]
+    fn skew_row_raises_floor() {
+        let real = REAL_SCHEMA_VERSION;
+        assert_eq!(SCHEMA_VERSION, real + 1);
+        for steps in [RECORD_STEPS, SNAPSHOT_STEPS] {
+            let last = steps.last().expect("a row");
+            assert_eq!((last.from, last.class), (real, StepClass::Breaking));
+        }
+        assert_eq!(step_class(real), Some(StepClass::Breaking));
+        assert!(!CLIENT_TX_IDENTITY_FROM.contains(&real));
+        assert_eq!(MIN_READER_SCHEMA, SCHEMA_VERSION);
     }
 }

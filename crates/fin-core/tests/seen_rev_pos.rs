@@ -5,7 +5,7 @@
 mod common;
 mod seen_support;
 
-use common::moves::{slide, with_v2};
+use common::moves::{move_to, slide, with_v2};
 use common::*;
 use fin_core::rebase::{Conflict, reasons, remap_conflict};
 use fin_core::{
@@ -187,6 +187,26 @@ fn shiftless_removal_of_the_last_item_moves_the_end() {
     let mut log = Log::new(with_clips(&[10, 10]));
     log.commit("alice", "a1", vec![lift("c2")]);
     assert_eq!(log.judge(0, 1, vec![ins("$x", 10, 5)]), None);
+}
+
+/// c1 [0,12) c2 [12,41); bob lifts c2. Ours, from before his lift, moves c1 to 13, overwriting:
+/// where alice read it, inside c2. Alice's own lift of c1 and its undo since (the put-back onto
+/// the track bob's and her lifts emptied, an append in form) hide nothing: her records map ours'
+/// place back through their shifts only, so bob's lift is compared at 13 (#714).
+#[test]
+fn an_own_delete_and_its_undo_hide_no_change_at_our_place() {
+    let ours = || vec![move_to("c1", "t1", secs(13), InsertMode::Overwrite)];
+    // The control: the same write without alice's records.
+    let mut log = Log::new(with_clips(&[12, 29]));
+    log.commit("bob", "b1", vec![lift("c2")]);
+    let got = end_moved(log.judge(0, 1, ours()), "b1");
+    assert!(got.contains(&("c2".into(), ChangeKind::Removed)), "{got:?}");
+    log.commit("alice", "a1", vec![lift("c1")]);
+    let undo = log.inverses[1].clone();
+    log.commit("alice", "a2", undo);
+    assert_eq!(log.states[3].timelines[0].tracks[0].items[0].start, secs(0));
+    let got = end_moved(log.judge(0, 3, ours()), "b1");
+    assert!(got.contains(&("c2".into(), ChangeKind::Removed)), "{got:?}");
 }
 
 /// The last item lifted leaves the track empty: the position has an `empty` anchor.
@@ -560,5 +580,27 @@ fn linked_overwrite_move_reads_every_member() {
     assert_eq!(
         (op, reason.as_str(), rec.as_deref()),
         (0, reasons::MOVED_SINCE_SEEN, Some("b1"))
+    );
+}
+
+/// Alice ripple-moves c1 [0,10) off `t1` to `t3`: her removal closes `t1` up from where c1
+/// ended, the start of her own shift there, which is read in her frame. Bob, unseen, rippled
+/// `x` in at 10, between c1 and c2: what she closes up over is no longer c2's start. Her
+/// place on `t3` and c1 itself are as she read them (#635: the own-shift starts' read, which
+/// the commutation oracle cannot see, since ours ripples).
+#[test]
+fn ripple_move_reads_where_its_removal_closes_up() {
+    let mut log = Log::new(with_v2(with_clips(&[10, 10])));
+    log.commit("bob", "b1", vec![ins("$x", 10, 5)]);
+    let mv: Op = ItemMove {
+        item: "c1".into(),
+        track: "t3".into(),
+        at: secs(0),
+        mode: InsertMode::Ripple,
+    }
+    .into();
+    assert_eq!(
+        one(log.judge(0, 1, vec![mv])),
+        (0, reasons::MOVED_SINCE_SEEN.into(), Some("b1".into()))
     );
 }

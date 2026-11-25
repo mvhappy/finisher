@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use super::Purposes;
 use super::class::{BlobRef, CONTENT, ContentKind};
-use super::kinds::{KindSpec, kinds};
+use super::kinds::{KindSpec, LEGACY_KINDS, kinds};
 
 /// One step of a path into a payload.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -153,8 +153,11 @@ fn paths_of(schema: &Value) -> Paths {
 fn cache() -> &'static BTreeMap<(&'static str, u16), Paths> {
     static CACHE: OnceLock<BTreeMap<(&'static str, u16), Paths>> = OnceLock::new();
     CACHE.get_or_init(|| {
+        // The read-only versions too: every stored line of one is redacted on export and
+        // restamp (#645), so rebuilding its schema per call costs milliseconds a line.
         kinds()
             .iter()
+            .chain(LEGACY_KINDS)
             .map(|k| ((k.name, k.version), paths_of(&(k.schema)())))
             .collect()
     })
@@ -165,6 +168,13 @@ fn with_paths<R>(kind: &KindSpec, f: impl FnOnce(&Paths) -> R) -> R {
         Some(p) => f(p),
         None => f(&paths_of(&(kind.schema)())),
     }
+}
+
+/// Whether `kind`'s content paths are computed once and kept (every kind of [`kinds()`] and
+/// of [`LEGACY_KINDS`]), rather than rebuilt from its schema on each call.
+#[doc(hidden)]
+pub fn paths_cached(kind: &KindSpec) -> bool {
+    cache().contains_key(&(kind.name, kind.version))
 }
 
 /// The content fields of `kind`'s payload, from its schema (computed once per kind).

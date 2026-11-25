@@ -2,7 +2,7 @@
 // prompt|end|watch|approve|delete|providers`), the OpenRouter key read without echo and never
 // from the command line, the local endpoint, and the counsel gate. Commands run in-process
 // against a real server through an injected `Prompt`; sessions run on the `fake` harness.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -380,6 +380,61 @@ describe("agent sessions from the console", () => {
     const rule = /Rule (\S+) added \(local layer\)/.exec(r.out)?.[1];
     expect(rule, r.out).toBeDefined();
     expect(server.agents.ruleStore.get(rule!)).toMatchObject({ effect: "deny", command: "checkpoint", sessionId: session.id, source: `approval:${approval.id}` });
+  });
+
+  test("--remember project on a portable card names the portable form it writes, never the host path (#687 P1)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    mkdirSync(join(p.dir, "docs"), { recursive: true });
+    writeFileSync(join(p.dir, "docs", "a.md"), "a");
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    const command = `tool:Read(${join(p.dir, "docs", "a.md")})`;
+    const subject = { command, rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: command, portable: "tool:Read(${project}/docs/a.md)" };
+    const { approval } = server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:00", expiresAt: server.time.now() + 60_000 });
+    const owner = person();
+    const r = await run(["agent", "approve", approval.id, "allow", "--remember", "project"], owner);
+    expect(r.code, r.err).toBe(0);
+    expect(owner.shown[0]).toContain("It also adds a rule: allow tool:Read(${project}/docs/a.md) in the project's shared finisher.remembered.json.");
+    expect(owner.shown[0]).not.toContain(join(p.dir, "docs"));
+  });
+
+  test("--remember at a scope the card does not offer is refused before the question, with the server's reason (#672)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    const subject = { command: "tool:Read(/data/notes.md)", rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: "tool:Read(/data/notes.md) {}" };
+    const { approval } = server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:00", expiresAt: server.time.now() + 60_000 });
+    const owner = person();
+    const r = await run(["agent", "approve", approval.id, "allow", "--remember", "project"], owner);
+    expect(r.code).not.toBe(0);
+    expect(owner.asked).toEqual([]);
+    expect(r.err).toContain("INVALID_REQUEST");
+    expect(r.err).toContain("hostPath");
+    expect(r.err).toContain("session or projectLocal");
+    expect(server.core.store.approval(approval.id)!.status).toBe("open");
+  });
+
+  test("--remember on a card that offers no scope is refused notRememberable before the question (#672 re-check O2)", async () => {
+    const local = await server.local();
+    const p = await project(local);
+    const started = await run(["agent", "start", "--project", p.id, "--harness", "fake", "--prompt", "one", "--json"]);
+    const { session } = JSON.parse(started.out) as { session: Session };
+    await until(local, session.id, "idle");
+    server.core.store.startRun(session.id, { trigger: "prompt" });
+    const subject = { command: "tool:Glob(src)", rpc: "provider.request", args: {}, branches: [], rule: "harness.ask", layer: "local", text: "tool:Glob(src) {}", remember: false };
+    const { approval } = server.core.store.openApproval({ sessionId: session.id, kind: "provider", subject, argsHash: "hmac-sha256:01", expiresAt: server.time.now() + 60_000 });
+    const owner = person();
+    const r = await run(["agent", "approve", approval.id, "allow", "--remember", "session"], owner);
+    expect(r.code).not.toBe(0);
+    expect(owner.asked).toEqual([]);
+    expect(r.err).toContain("notRememberable");
+    expect(server.core.store.approval(approval.id)!.status).toBe("open");
   });
 
   test("agent rollback takes --to-run <seq> as its usage says (found by the e2e subagents scenario)", async () => {

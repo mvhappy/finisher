@@ -14,7 +14,7 @@ import type { Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus }
 import { Context, Effect, Layer } from "effect";
 import { type Audit, AuditTag } from "../control/audit.ts";
 import { ControlStoreTag } from "../control/db.ts";
-import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
+import { attempt, attemptJson, finError, finErrorRaw, toFinError } from "../errors.ts";
 import { Fonts } from "../fonts.ts";
 import { type Installed, type Lifecycle, makeLifecycle } from "./lifecycle.ts";
 import { type Bundled, type BundledStatus, defaultBundledRoot, makeBundled } from "./bundled.ts";
@@ -137,7 +137,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
 
   let problems: ReadonlyArray<StoreProblem> = [];
   const content = makeContent({ native, tables, fonts: options.fonts });
-  const failed = (r: RefreshResult) => (r.ok ? undefined : finError(r.error.code, r.error.message, r.error.details, r.error.fix));
+  const failed = (r: RefreshResult) => (r.ok ? undefined : finErrorRaw(r.error.code, r.error.message, r.error.details, r.error.fix));
   const lifecycle = makeLifecycle({
     native,
     tables,

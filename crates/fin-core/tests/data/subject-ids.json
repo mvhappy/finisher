@@ -1,0 +1,23 @@
+{
+  "ok": [
+    "owner",
+    "u_1",
+    "0",
+    "a-b",
+    "9_x-y",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "bad": [
+    "",
+    "A",
+    "a/b",
+    "_a",
+    "-a",
+    "a.b",
+    "a b",
+    "é",
+    "owner.",
+    "owner\n",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+}

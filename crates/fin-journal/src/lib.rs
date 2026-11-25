@@ -24,8 +24,8 @@ use std::time::Duration;
 use fin_core::CoreError;
 use fin_core::events::Ulid as EventUlid;
 use fin_core::events::{
-    AnyPayload, Code, Ctx, Name, Purposes, Source, WIRE_KINDS, decode_payload, require_kind,
-    validate_payload,
+    AnyPayload, Code, Ctx, Name, Purposes, Source, WIRE_KINDS, decode_payload, require_current,
+    require_kind, validate_payload,
 };
 use serde_json::{Value, json};
 use ulid::Ulid;
@@ -282,6 +282,9 @@ impl Journal {
             return Ok(None);
         }
         let spec = require_kind(kind, kv)?;
+        // A read-only version (`log.commit` v2) is read from stored lines, never recorded:
+        // decoded as stored it would be upcast and kept under the current version.
+        require_current(spec)?;
         let invalid = |m: String| {
             CoreError::new("EVENT_INVALID", m).with_details(json!({ "kind": kind, "kv": kv }))
         };

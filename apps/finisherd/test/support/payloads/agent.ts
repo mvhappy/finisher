@@ -26,6 +26,7 @@ export const AGENT_PAYLOADS: { readonly [T in Extract<FinRpcTag, `agent.${string
   "agent.rules.list": {},
   "agent.rules.add": { effect: "deny", command: "render" },
   "agent.rules.remove": { id: "01eeeeeeeeeeeeeeeeeeeeeeee" },
+  "agent.rules.localize": { projectId: P, dryRun: true },
   "agent.project.trust": { projectId: P, expectedHash: "none" },
   "agent.hooks.list": {},
   "agent.savedPrompt.list": {},

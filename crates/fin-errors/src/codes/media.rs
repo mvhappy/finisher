@@ -85,7 +85,28 @@ pub const CODES: &[Entry] = &[
     // No matte producer runs on this server (6D Task 17, `media.matte.encode`): sub-project 8's
     // plugins bring them; a test-hooks build has its own.
     Entry::open(F, "MATTE_PRODUCER_UNAVAILABLE", Unavailable),
+    // Text that needs a font no pin of the project provides (Decision 35): an error for an
+    // SVG asset, a warning elsewhere. Raised before the catalogue knew it; admitted untyped (#323).
+    Entry::open(F, "FONT_UNPINNED", Internal),
+    Entry::typed::<FontMissing>(F, Internal),
 ];
+
+/// `FONT_MISSING`: a pinned font file that is not on this server, so captions using it are
+/// unmeasured (`fin-node` `fonts::status`'s warning, and the server's font URLs' error).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FontMissing {
+    /// The face key.
+    pub key: String,
+    /// The pinned file's SHA-256.
+    pub sha256: String,
+    /// Why it is missing.
+    pub reason: String,
+}
+
+impl Details for FontMissing {
+    const CODE: &'static str = "FONT_MISSING";
+}
 
 /// `ASSET_ROOT_UNMAPPED` (arch D40): an asset location whose root (a library or linked folder,
 /// by id) has no folder on this server: offline here until it is mapped or relinked.

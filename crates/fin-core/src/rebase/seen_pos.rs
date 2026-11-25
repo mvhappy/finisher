@@ -41,24 +41,6 @@ pub(super) fn back(c: &CommittedTx, track: &str, p: &mut Rational) -> Result<(),
     Ok(())
 }
 
-/// Position `p` read back through record `c` of our own author: to the old end when `c` only
-/// appended there ([`exempt`]), else through its shifts.
-pub(super) fn follow(
-    c: &CommittedTx,
-    track: &str,
-    p: &mut Rational,
-    before: &Project,
-    after: &Project,
-) -> Result<(), CoreError> {
-    match exempt(before, after, track, *p) {
-        Some(old) => {
-            *p = old;
-            Ok(())
-        }
-        None => back(c, track, p),
-    }
-}
-
 /// What of record `c` moved a position on `track`: its item changes there and its shifts
 /// there.
 pub(super) fn geometry(c: &CommittedTx, track: &str) -> (Vec<Change>, Vec<Shift>) {

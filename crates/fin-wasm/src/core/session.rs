@@ -138,8 +138,9 @@ impl Session {
         let before = std::mem::replace(&mut self.project, applied.project);
         self.rev = c.rev;
         let m = self.measurer.as_deref();
+        let inverse = &applied.inverse;
         self.pending
-            .committed(&c, &before, &self.project, self.rev, m);
+            .committed(&c, inverse, &before, &self.project, self.rev, m);
         Ok(self.rev)
     }
 
@@ -169,6 +170,33 @@ impl Session {
     pub fn withdraw(&mut self, tx_id: &str) -> Result<(), CoreError> {
         let m = self.measurer.as_deref();
         self.pending.withdraw(tx_id, &self.project, self.rev, m)
+    }
+
+    /// The author the server stamps on this session's writes (the embedder's, from
+    /// `auth.whoami`); `None` or empty: unstamped, the default. A stamped session sends each
+    /// tx's proposing rev as `seenRev` with the snapshot's generation, and drops a pending tx
+    /// the server would refuse for what another author changed since (arch D41, #599;
+    /// [`crate::core::pending`]). `INVALID_REQUEST` without a generation: the server takes no
+    /// `seenRev` without one.
+    pub fn set_author(&mut self, author: Option<&str>) -> Result<(), CoreError> {
+        let author = author.filter(|a| !a.is_empty());
+        if author.is_some() && self.generation.is_none() {
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
+                "a stamped session needs the snapshot's generation to send seenRev",
+            )
+            .with_details(json!({ "field": "generation" }))
+            .with_fix("read the branch with snapshot.get and pass its generation"));
+        }
+        self.pending.set_stamp(author.map(str::to_owned), self.rev);
+        Ok(())
+    }
+
+    /// Whether a stamped session judges its pending txs (it does unless turned off: then it
+    /// still sends `seenRev` and the server decides); for tests.
+    #[doc(hidden)]
+    pub fn set_seen_judgment(&mut self, on: bool) {
+        self.pending.set_judging(on);
     }
 
     /// The pending txs in queue order.

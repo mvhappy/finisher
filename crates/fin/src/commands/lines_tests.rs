@@ -263,8 +263,11 @@ fn unknown_arg_refused() {
 
 #[test]
 fn global_flag_in_line_refused() {
-    assert_eq!(GLOBAL_KEYS, ["project", "branch", "idemKey", "dryRun"]);
-    for key in ["branch", "idemKey", "dryRun", "project"] {
+    assert_eq!(
+        GLOBAL_KEYS,
+        ["project", "branch", "idemKey", "dryRun", "seenRev"]
+    );
+    for key in ["branch", "idemKey", "dryRun", "project", "seenRev"] {
         let mut args = json!({ "clip": "c1" });
         args[key] = json!(if key == "dryRun" {
             json!(true)

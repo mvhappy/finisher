@@ -29,7 +29,7 @@ import { assetPlace, assetStage } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { inside, opFilePath, opFiles, projectIdIn } from "../../chain/resolve.ts";
 import { projectRoots } from "../../media/roots.ts";
-import { attempt, finError } from "../../errors.ts";
+import { attempt, finError, finErrorRaw } from "../../errors.ts";
 import { mkdirSafe } from "../../jobs/fsafe.ts";
 import { placedExt } from "./ext.ts";
 import type { WorkspaceLock } from "./lock.ts";
@@ -109,7 +109,7 @@ export function stemOf(path: string): string {
 function renamed(e: FinError, staged: string, path: string): FinError {
   const d = e.details as Record<string, unknown> | null;
   if (d === null || typeof d !== "object" || d.path !== staged) return e;
-  return finError(e.code, e.message.replaceAll(staged, path), { ...d, path }, e.fix);
+  return finErrorRaw(e.code, e.message.replaceAll(staged, path), { ...d, path }, e.fix);
 }
 
 /** `<dir>/assets`, made when missing; a link or file there is refused, never followed. */

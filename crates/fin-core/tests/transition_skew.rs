@@ -248,10 +248,14 @@ fn this_reader_keeps_a_track_restore_holding_an_unknown_pack_kind() {
     let t = &a.project.timelines[0].tracks.last().unwrap().transitions[0];
     assert_eq!(t.kind.as_str(), "@future/pack:ripple");
     assert_eq!(t.params.len(), 1);
-    // The record carries no floor below 9: a schema-8 reader refuses it whole.
+    // The record carries no floor below 9: a schema-8 reader refuses it whole. (Under the
+    // test-only breaking skew step, #317, the floor is the version, so it is omitted.)
     let v = stored(&undone);
     assert_eq!(v["schemaVersion"], SCHEMA_VERSION);
+    #[cfg(not(feature = "test-skew-breaking"))]
     assert_eq!(v[RECORD_FLOOR_KEY], 9, "the floor is 9");
+    #[cfg(feature = "test-skew-breaking")]
+    assert_eq!(v[RECORD_FLOOR_KEY], json!(null), "the floor is the version");
 }
 
 /// What a schema-8 value with a transition new in 9 is: damage (`INVALID_FORMAT`), not a shape to

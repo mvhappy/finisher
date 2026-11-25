@@ -56,7 +56,7 @@ mod tolerant;
 
 use serde_json::{Value, json};
 
-pub use floor::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format};
+pub use floor::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format, served_floor};
 pub(crate) use steps::{CLIENT_TX_IDENTITY_FROM, RECORD_STEPS, SNAPSHOT_STEPS, Step};
 pub use steps::{MIN_READER_SCHEMA, StepClass, step_class};
 pub use tolerant::{Partial, decoded_diff, read_diff, read_record, read_snapshot, stored_diff_of};
@@ -202,18 +202,21 @@ mod tests {
     /// A schema bump decides whether its step is an identity for client txs: the table names
     /// every step from 2 up to 7, 8 → 9 is left out on purpose (a client-op step reads it,
     /// plan arch-schema9 Task 8 point 6), and 9 → 10 (additive, #316) is in; a new step fails
-    /// here until it is decided.
+    /// here until it is decided. The test-only skew step past the real ones (#317) is decided
+    /// by its own tests in [`super::steps`] and [`super::client_ops`].
     #[test]
     fn client_identity_table_decides_every_step() {
-        assert_eq!(CLIENT_TX_IDENTITY_FROM, &[2, 3, 4, 5, 6, 7, 9]);
-        assert_eq!(
-            SCHEMA_VERSION,
-            10,
-            "decide the step from {}",
-            SCHEMA_VERSION - 1
-        );
+        let real = crate::model::REAL_SCHEMA_VERSION;
+        let real_rows: Vec<u32> = CLIENT_TX_IDENTITY_FROM
+            .iter()
+            .copied()
+            .filter(|&v| v < real)
+            .collect();
+        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9]);
+        assert_eq!(real, 10, "decide the step from {}", real - 1);
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
         // A tx at 9 is one at 10; every older schema crosses the non-identity step from 8.
+        #[cfg(not(feature = "test-skew-breaking"))]
         assert!(client_tx_upgrades(9));
         assert!((1..9).all(|v| !client_tx_upgrades(v)));
         assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
