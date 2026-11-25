@@ -38,6 +38,8 @@ pub mod project;
 pub mod read;
 #[path = "review.rs"]
 pub mod review;
+#[path = "style.rs"]
+pub mod style;
 #[path = "timeline.rs"]
 pub mod timeline;
 #[path = "track.rs"]
@@ -72,6 +74,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (effect::ORDER, effect::COMMANDS),
     (mask::ORDER, mask::COMMANDS),
     (caption::ORDER, caption::COMMANDS),
+    (style::ORDER, style::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -98,4 +101,5 @@ pub const ROWS: &[&[Row]] = &[
     effect::ROWS,
     mask::ROWS,
     caption::ROWS,
+    style::ROWS,
 ];

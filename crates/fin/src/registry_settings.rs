@@ -1,49 +1,12 @@
 //! The 4C settings, caption, style, eval and fonts commands' registry entries (plan 4C Task
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
-use crate::commands::caption::out as s;
-use crate::commands::{cache, diagnostics, eval, fonts, project, style, track};
-use crate::registry::{Command, Mark, act, edit, one_of, read, schema_of};
-use crate::registry_output::{lines_of, output_of, read_output_of, read_output_with_rev};
+use crate::commands::{cache, diagnostics, eval, fonts, project};
+use crate::registry::{Command, Mark, act, edit, read, schema_of};
+use crate::registry_output::{lines_of, output_of, read_output_with_rev};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    edit::<s::StyleAdd>(
-        870,
-        "style.add",
-        "style",
-        "--name <s> [--from <preset:x|stN|@pub/pack:name>] [--set p=v]...",
-        "add a caption style (a copy of a pack's with --from @pub/pack:name); binds $style",
-        || schema_of::<style::AddArgs>("style.add"),
-    ),
-    edit::<s::StyleSet>(
-        880,
-        "style.set",
-        "style",
-        "<stN> <path> (<value>|--reset)",
-        "set a style path (fin schema param --scope style)",
-        || one_of(schema_of::<track::SetArgs>("style.set"), "value", "reset"),
-    ),
-    edit::<s::StyleRemove>(
-        890,
-        "style.remove",
-        "style",
-        "<stN>",
-        "remove an unused style",
-        || schema_of::<style::RemoveArgs>("style.remove"),
-    ),
-    Command {
-        output: read_output_of::<s::StyleLsOutput>(),
-        marks: &[Mark::Sees],
-        ..read(
-            900,
-            "style.ls",
-            "style",
-            "",
-            "presets and project styles: font key, pinned, size, users",
-            || schema_of::<project::NoArgs>("style.ls"),
-        )
-    },
     Command {
         output: read_output_with_rev::<eval::out::EvalFrameOutput>(),
         marks: &[Mark::Sees],

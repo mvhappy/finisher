@@ -10,7 +10,7 @@
 //! Plugin commands (sp8 §3.8) are named by the server from the plugin host's own record of the
 //! calling plugin, never from the payload.
 
-use crate::registry_rpcs::{Match, Row, RpcUse, row};
+use crate::registry_rpcs::{Row, RpcUse, row};
 
 pub(crate) const OP: &str = "tx.ops.*.op";
 pub(crate) const KIND: &str = "tx.ops.*.kind";
@@ -60,22 +60,6 @@ pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("style.add", op!("style.add"), TX),
-    row!(
-        "style.set",
-        &[
-            RpcUse {
-                method: "tx.commit",
-                matches: &[(OP, Match::Eq("style.set"))]
-            },
-            RpcUse {
-                method: "tx.commit",
-                matches: &[(OP, Match::Eq("style.setSafeArea"))]
-            },
-        ],
-        TX
-    ),
-    row!("style.remove", op!("style.remove"), TX),
     row!("fonts.pin", op!("font.pin"), TX),
     row!("fonts.repin", op!("font.repin"), TX),
     row!("fonts.unpin", op!("font.unpin"), TX),
