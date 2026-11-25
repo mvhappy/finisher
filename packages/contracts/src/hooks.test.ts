@@ -179,8 +179,8 @@ describe("event classes and the listing (7F plan Task 2)", () => {
       fin: true,
       timeoutS: 30,
       onTimeout: "block",
-    };
-    const answer = { hooks: [listed], projectHooks: "changed", hooksHash: "none", projectHooksReason: "deleted", projectHooksFiles: ["hooks/x.mjs"] };
+    } as const;
+    const answer = { hooks: [listed], projectHooks: "changed", hooksHash: "none", projectHooksReason: "deleted", projectHooksFiles: ["hooks/x.mjs"] } as const;
     // On the wire (#571) the hook's `run`, `file` and `fin` are `argv`, `path` and `finCredential`.
     const { run, file, fin, ...rest } = listed;
     const wire = { ...answer, hooks: [{ ...rest, argv: run, path: file, finCredential: fin }] };
