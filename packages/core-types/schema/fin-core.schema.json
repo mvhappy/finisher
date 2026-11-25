@@ -4588,6 +4588,10 @@
     "CoreError": {
       "description": "A structured, machine-readable error. `code` is a stable `SCREAMING_SNAKE` string.",
       "properties": {
+        "class": {
+          "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+          "type": "string"
+        },
         "code": {
           "type": "string"
         },
@@ -8156,6 +8160,10 @@
         "damaged": {
           "description": "The font cache or the catalog could not be used (`FONTS_DAMAGED`): nothing is\nfetched, and only font assets measure.",
           "properties": {
+            "class": {
+              "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+              "type": "string"
+            },
             "code": {
               "type": "string"
             },

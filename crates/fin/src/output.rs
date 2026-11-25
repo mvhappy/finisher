@@ -1,10 +1,10 @@
 //! The output contract: exactly one JSON document on stdout, stable exit codes, nothing on
-//! stderr on success. Errors are `{ "error": { code, message, details, fix? } }` (spec §19).
+//! stderr on success. Errors are `{ "error": { code, message, details, fix?, class? } }` (spec §19).
 
 use std::io::Write;
 
 use fin_core::CoreError;
-use fin_errors::{Class, class_of};
+use fin_errors::Class;
 use serde_json::{Value, json};
 
 use crate::registry_output::Output;
@@ -14,9 +14,16 @@ pub const USAGE: i32 = Class::Usage.exit();
 pub const VALIDATION: i32 = Class::Validation.exit();
 
 /// The one place error codes become exit codes: the code's class in the error catalogue
-/// (`fin-errors`, arch D51); a code it does not list is internal.
-pub fn exit_code(code: &str) -> i32 {
-    class_of(code).exit()
+/// (`fin-errors`, arch D51). A code it does not list takes `class`, the class the server stamped
+/// on the wire (#323 Task 3b); an unknown class name, or none, is internal.
+pub fn exit_code(code: &str, class: Option<&str>) -> i32 {
+    match fin_errors::find(code) {
+        Some(row) => row.class.exit(),
+        None => class
+            .and_then(|c| c.parse::<Class>().ok())
+            .unwrap_or(Class::Internal)
+            .exit(),
+    }
 }
 
 pub fn usage(message: impl Into<String>, details: Value, fix: impl Into<String>) -> CoreError {
@@ -176,7 +183,7 @@ pub fn ok(doc: &Value) -> i32 {
 /// Prints the error document and returns its exit code.
 pub fn error(e: &CoreError) -> i32 {
     let _ = print(&json!({ "error": e }));
-    exit_code(&e.code)
+    exit_code(&e.code, e.class.as_deref())
 }
 
 #[cfg(test)]

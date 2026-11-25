@@ -151,7 +151,7 @@ fn a_retired_alias_is_command_retired_with_the_new_words() {
         "{e:?}"
     );
     assert_eq!(
-        crate::output::exit_code("COMMAND_RETIRED"),
+        crate::output::exit_code("COMMAND_RETIRED", None),
         crate::output::USAGE
     );
 }

@@ -45,6 +45,7 @@ fn core(e: RegistryError) -> CoreError {
         message: e.message,
         details: serde_json::Value::Object(e.details),
         fix: e.fix,
+        class: None,
     }
 }
 

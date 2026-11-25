@@ -102,7 +102,10 @@ fn a_conflict_is_fins_conflict() {
     )
     .unwrap_err();
     assert_eq!(
-        (e.code.as_str(), crate::output::exit_code(&e.code)),
+        (
+            e.code.as_str(),
+            crate::output::exit_code(&e.code, e.class.as_deref())
+        ),
         ("CONFLICT", 4)
     );
     assert_eq!(e.details["rev"], 4);

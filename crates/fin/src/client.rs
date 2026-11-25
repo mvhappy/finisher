@@ -104,6 +104,7 @@ fn fin_error(e: &Value) -> CoreError {
             .filter(|d| !d.is_null())
             .unwrap_or_else(|| json!({})),
         fix: e.get("fix").and_then(Value::as_str).map(str::to_string),
+        class: e.get("class").and_then(Value::as_str).map(str::to_string),
     }
 }
 

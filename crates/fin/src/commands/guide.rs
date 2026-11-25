@@ -56,6 +56,6 @@ mod tests {
 
     #[test]
     fn an_unknown_topic_is_a_validation_refusal() {
-        assert_eq!(crate::output::exit_code("GUIDE_TOPIC_UNKNOWN"), 3);
+        assert_eq!(crate::output::exit_code("GUIDE_TOPIC_UNKNOWN", None), 3);
     }
 }

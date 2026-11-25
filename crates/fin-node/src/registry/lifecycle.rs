@@ -82,6 +82,7 @@ impl Registry {
                     message: e.message,
                     details: serde_json::Value::Object(e.details),
                     fix: None,
+                    class: None,
                 })
             })?;
             let pairs: Vec<(String, String)> =

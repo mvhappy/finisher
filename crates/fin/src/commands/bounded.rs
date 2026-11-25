@@ -233,6 +233,6 @@ mod tests {
                 .unwrap()
                 .contains("fin media wave a1 --no-wait answers")
         );
-        assert_eq!(crate::output::exit_code(&e.code), 5);
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
     }
 }

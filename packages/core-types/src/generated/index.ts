@@ -7640,6 +7640,12 @@ export interface HookContribution {
  * via the `definition` "CoreError".
  */
 export interface CoreError {
+  /**
+   * The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
+   * so `fin` can exit by it for a code it does not know; its own row wins for a known one.
+   * An open string: a class name this reader does not know reads as `internal`.
+   */
+  class?: string;
   code: string;
   /**
    * An object (arch §19; the output conventions type it so, #571).
@@ -8973,6 +8979,12 @@ export interface FontsStatus {
    * fetched, and only font assets measure.
    */
   damaged: {
+    /**
+     * The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
+     * so `fin` can exit by it for a code it does not know; its own row wins for a known one.
+     * An open string: a class name this reader does not know reads as `internal`.
+     */
+    class?: string;
     code: string;
     /**
      * An object (arch §19; the output conventions type it so, #571).

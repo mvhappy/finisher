@@ -1,4 +1,4 @@
-//! The one error shape used everywhere: `{ code, message, details, fix? }` (spec §19).
+//! The one error shape used everywhere: `{ code, message, details, fix?, class? }` (spec §19).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,11 @@ pub struct CoreError {
     pub details: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
+    /// The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
+    /// so `fin` can exit by it for a code it does not know; its own row wins for a known one.
+    /// An open string: a class name this reader does not know reads as `internal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 impl CoreError {
@@ -32,6 +37,7 @@ impl CoreError {
             message: message.into(),
             details: json!({}),
             fix: None,
+            class: None,
         }
     }
 
@@ -98,5 +104,22 @@ mod tests {
         assert_eq!(e.code, "BASE_REV_AHEAD");
         assert_eq!(e.details, json!({"seenRev": 7}));
         assert_eq!(e.fix, None);
+    }
+
+    /// Task 3b (#323): `class` round-trips when present and is absent from the JSON when not,
+    /// and a document without one decodes to `None`.
+    #[test]
+    fn class_round_trips_and_is_skipped_when_absent() {
+        let plain = CoreError::new("CONFLICT", "m");
+        let v = serde_json::to_value(&plain).unwrap();
+        assert!(v.get("class").is_none(), "{v}");
+        assert_eq!(serde_json::from_value::<CoreError>(v).unwrap(), plain);
+        let stamped = CoreError {
+            class: Some("unavailable".into()),
+            ..CoreError::new("NEWER_CODE", "m")
+        };
+        let v = serde_json::to_value(&stamped).unwrap();
+        assert_eq!(v["class"], "unavailable");
+        assert_eq!(serde_json::from_value::<CoreError>(v).unwrap(), stamped);
     }
 }

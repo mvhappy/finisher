@@ -436,6 +436,7 @@ fn checked(mut answer: Value) -> Result<Value, CoreError> {
             message,
             details,
             fix: Some(fix.to_string()),
+            class: None,
         });
     }
     lines.extend(refusal_lines(&pf["warnings"]));

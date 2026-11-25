@@ -130,6 +130,7 @@ fn ended(view: &Value) -> Result<Followed, CoreError> {
         message,
         details: Value::Object(details),
         fix: Some(fix),
+        class: None,
     })
 }
 
@@ -156,6 +157,7 @@ fn cancelled(id: &str) -> CoreError {
                 ),
                 details: Value::Object(details),
                 fix: Some(format!("cancel it with fin job cancel {id}")),
+                class: e.class,
             }
         }
     }

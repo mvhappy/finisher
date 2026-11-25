@@ -14,7 +14,7 @@ fn a_pack_reference_must_be_whole() {
     ] {
         let e = check_template(bad).unwrap_err();
         assert_eq!(e.code, "USAGE", "{bad}");
-        assert_eq!(crate::output::exit_code(&e.code), 2);
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 2);
         assert_eq!(e.details["template"], bad);
         assert!(e.details["reason"].is_string(), "{bad}: {}", e.details);
     }
