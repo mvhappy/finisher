@@ -72,15 +72,15 @@ pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
         } else {
             "bob"
         };
-        let state = h.log.head().clone();
-        let own = h.log.records.iter().rposition(|c| c.tx.author == author);
+        let state = h.log().head().clone();
+        let own = h.log().records.iter().rposition(|c| c.tx.author == author);
         if let (true, Some(r)) = (undo[i % undo.len()], own) {
             match h.undo(author, &format!("u{i}")) {
                 Ok(()) => {
-                    count_undo(&h.log, &state, r);
+                    count_undo(h.log(), &state, r);
                     continue;
                 }
-                Err(e) if r + 1 == h.log.records.len() => {
+                Err(e) if r + 1 == h.log().records.len() => {
                     panic!("u{i}: the planner refuses the undo of the head record r{r}: {e:?}")
                 }
                 Err(_) => bump(&UNDO_REFUSED),
@@ -94,7 +94,7 @@ pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
             h.commit(author, &format!("r{i}"), vec![op]);
         }
     }
-    h.log
+    h.into_log()
 }
 
 /// How [`mixed`]'s undos came out on this thread since the last [`take_undos`].

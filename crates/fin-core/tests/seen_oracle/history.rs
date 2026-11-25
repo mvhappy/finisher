@@ -18,7 +18,7 @@ const BRANCH: &str = "main";
 
 /// A [`Log`] and its shadow [`MemLog`] (module docs).
 pub struct History {
-    pub log: Log,
+    log: Log,
     mem: MemLog,
 }
 
@@ -33,6 +33,16 @@ impl History {
             log: Log::new(base.clone()),
             mem: MemLog::new(base.clone()),
         }
+    }
+
+    /// The history so far. Read only: a write past [`History::commit`] or [`History::undo`]
+    /// would leave the shadow behind.
+    pub fn log(&self) -> &Log {
+        &self.log
+    }
+
+    pub fn into_log(self) -> Log {
+        self.log
     }
 
     /// `author`'s edit `ops`, committed as [`Log::commit`] does.
@@ -66,6 +76,11 @@ impl History {
         let redo = matches!(
             own.expect("a record to undo").link.as_deref(),
             Some(Link::Undo { .. })
+        );
+        assert_eq!(
+            self.mem.head_seq(BRANCH) as usize,
+            self.log.records.len(),
+            "{tx_id}: the shadow log holds the history's records"
         );
         let plan = if redo { plan_redo } else { plan_undo };
         let (who, mut ids) = (stack(author), self.log.ids.clone());

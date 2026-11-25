@@ -175,7 +175,7 @@ const RIPPLED_MAX: usize = 5;
 /// (`run_linked`; placement 13.7%, mixed 8.1%; #746).
 const GATED_SHARE_MAX: usize = 40;
 
-/// The most undos the planner refuses in a run's histories, in percent of its cases
+/// The most undos the planner refuses in a run's histories, per mille of its cases
 /// (`seen_oracle::Undos::refused`): `mixed` plans each undo as the store does
 /// (`history::plan_undo`, #745), and one it cannot carry over the other author's records since
 /// (`CONFLICT`: he removed what it puts back, set what it sets, …) is not committed; the author
@@ -185,7 +185,9 @@ const GATED_SHARE_MAX: usize = 40;
 /// and dropped it only when it did not apply (at most 0.93%, placement); the planner commits
 /// ops other than the raw inverse in 0.03-0.1% of cases (`Undos::rebased`) and plans undos over
 /// the other author's records in 9.2% of mixed cases, 2.7% of placements, 0.7% of linked moves.
-const REFUSED_MAX: usize = 3;
+/// The cap is per mille, give or take three cases, at about 1.5× the most measured, so a
+/// planner regression shows.
+const REFUSED_MAX: usize = 15;
 
 /// A floor on a count measured at `share` of a run of `cases`: its mean less four standard
 /// deviations at that many cases (the measured one, which falls as 1/√cases). Four, not three:
@@ -252,7 +254,7 @@ impl Tally {
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
         );
         assert!(
-            self.undos.refused * 100 <= cases * REFUSED_MAX,
+            self.undos.refused * 1000 <= cases * REFUSED_MAX + 3000,
             "{} undos the planner refused in {cases} {what} cases: {self:?}",
             self.undos.refused
         );
