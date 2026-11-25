@@ -299,9 +299,7 @@ fn toolbox_gapless_lengths() {
         assert_eq!(pcm.len(), n * 2, "{n}: exactly the samples sent");
         let from = priming as usize * 2;
         assert!(
-            pcm.iter()
-                .zip(&all[from..])
-                .all(|(x, y)| x.to_bits() == y.to_bits()),
+            close(&pcm, &all[from..from + n * 2]),
             "{n}: the reader trims exactly the priming"
         );
     }
@@ -554,8 +552,9 @@ fn table(enc: &Encoded) -> PacketTable {
 }
 
 /// Equal within 1e-6 (−120 dBFS): two AudioToolbox decoders of the same packets can differ in
-/// the last bit of a float, with the binary's heap layout (seen on macOS 27); a frame's shift
-/// is orders of magnitude more.
+/// the last bit of a float, by the stack alignment (mod 64) of the code that calls the converter
+/// (one phase of four differs on macOS 27, also from C), so by call depth and the build; a
+/// frame's shift is orders of magnitude more.
 fn close(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-6)
 }

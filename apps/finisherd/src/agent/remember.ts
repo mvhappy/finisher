@@ -62,7 +62,7 @@ import type { PathEnv } from "./cli-kernel.ts";
 import { cardPortable, portableAt } from "./portable-names.ts";
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
-import { encodeRules as encode, fileFull, isObject, NEW_MODE, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, withoutEntry, withRemembered } from "./rules-file.ts";
+import { encodeRemembered as encode, fileFull, isObject, NEW_MODE, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, withoutEntry, withRemembered } from "./rules-file.ts";
 import { RULES_FILE_MAX } from "./trust.ts";
 
 export { exactlyRememberable };

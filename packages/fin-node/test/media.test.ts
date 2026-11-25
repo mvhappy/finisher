@@ -172,9 +172,13 @@ describe("prepareMediaJob", () => {
     const { e, inDir } = await project();
     const { rev } = prepared(await e.prepareMediaJob("main", "tl1", ["1"], inDir));
     const snap = read<{ branch: string; rev: number; project: unknown }>(inDir, "snapshot.json");
-    const engineState = JSON.parse(await e.snapshot("main")) as { rev: number; project: unknown };
-    // The worker's snapshot: the engine's, its `legacy` paths blanked (none here, #327).
-    expect(snap).toEqual({ branch: "main", rev, project: engineState.project });
+    const engineState = JSON.parse(await e.snapshot("main")) as { rev: number; project: Record<string, unknown> };
+    // The worker's snapshot: the engine's, its `legacy` paths blanked (none here, #327). The
+    // reader floor `snapshot.get` adds for clients and plugins (arch D39, #637) is not part of
+    // it: the worker is this build, reads the typed `Project` and checks no floor (#734).
+    const { minModelSchemaVersion: _floor, ...state } = engineState.project;
+    expect(snap).toEqual({ branch: "main", rev, project: state });
+    expect(snap.project).not.toHaveProperty("minModelSchemaVersion");
     expect(rev).toBe(engineState.rev);
   });
 
