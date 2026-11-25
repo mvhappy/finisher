@@ -6,24 +6,23 @@ shapes (items 1, 3, 4, 5, 7, 18–31) with the output conventions as a check ove
 output, RPC result and stream element as one key-type map (coordinator, 2026-11-25).
 
 ## Status
-- Review blockers B1–B3 fixed; the combined check has no findings; allow-list empty.
-- Inputs take the answers' forms (library kinds ["*"], tagged poll, fullScan; export store
-  "journal"); old forms stay accepted.
-- Docs: arch D39 note and agent spec §11.2 state the scope, renames and the check's boundary.
-- Not merged into sp4c-edit-breadth (coordinator merges).
+- Verification complete; sp4c-edit-breadth merged in twice (latest 2026-11-25), no findings,
+  allow-list empty. Not merged into sp4c-edit-breadth (coordinator merges).
 
 ## Next step
-- Disk fell to 22 GB free (stopped by rule): free space, then finish verification:
-  fin-core/fin-jobs/fin-journal tests (without the fin-store feature), clippy, finisherd and
-  preview vitest (jobs-rpc: the worker warning's spawner moved to details.sandbox),
-  check-registry.mjs, pnpm regen no-diff, gates. Then review; merge; close #571.
+- Review; merge into sp4c-edit-breadth; close #571.
 
 ## Blockers/questions
-- Base failures to confirm on sp4c-edit-breadth and file/cite: agent-console "--kind raises
-  another kind" (2 tests, #560); library/stages pumping ASSET_UNREADABLE (5 tests, #644).
+- None. Remaining test failures are base ones: #560 (agent-console --kind, 2), #713
+  (hooks-session size cap, strip-types), #700 (fin-node history, 2), #701 (render-prepare),
+  #644 (library/stages), #737 (agent-sandbox-seams, media-look on Landlock, agent-carve race),
+  fin-store scan non_utf8_names_are_foreign on /dev/shm (environment).
 
 ## Last verification
-- node --test output-conventions/check-registry: pass; tsc contracts, finisherd, preview: clean.
-- combined check (rpc/stream/fin outputs): no findings; contracts vitest 175/175.
-- cargo test -p fin, every test binary and --bin fin (FIN_REQUIRE_SERVER=1): pass.
-- fin-store: scan non_utf8_names_are_foreign fails on /dev/shm (environment, as before).
+- clippy -D warnings: fin, fin-store, plugin-api, core, registry, fonts, errors, jobs, journal,
+  media, workers (fin-store/test-hooks); fin-node (test-hooks): clean.
+- cargo test: fin 816/816 (FIN_REQUIRE_SERVER=1); fin-core, fin-store (1 env), plugin-api,
+  registry, fonts, jobs, journal, errors, media, workers, fin-node: pass.
+- finisherd, preview and fin-node vitest, all 430 files in batches: only the base failures above.
+- tsc contracts, finisherd, preview, fin-node: clean; contracts vitest 188/188.
+- check-registry, output-conventions tests, regen no diff, gates 56/56.
