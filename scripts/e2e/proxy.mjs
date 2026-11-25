@@ -140,7 +140,7 @@ export async function run() {
     const proxied = f(["look", "--size", TIMELINE_SIZE, "--at", AT.join(",")]);
     assertEqual(originals.stills.map((fr) => fr.source), AT.map(() => "original"), "--originals reads the originals");
     assertEqual(proxied.stills.map((fr) => fr.source), AT.map(() => "proxy"), "the look reads the proxies");
-    assertEqual(proxied.stills.map((fr) => fr.plan), originals.stills.map((fr) => fr.plan), "the same plans");
+    assertEqual(proxied.stills.map((fr) => fr.planDigest), originals.stills.map((fr) => fr.planDigest), "the same plans");
     const cfr = Array.from({ length: 90 }, (_, i) => i);
     const vfr = vfrPts(60);
     const want = [
@@ -151,7 +151,7 @@ export async function run() {
     ];
     assertEqual(want.map((w) => w.i), AT.map((_, i) => i), "every look time has its frame id checked");
     for (const { i, place, scale, want: id } of want) {
-      const [o, p] = [originals, proxied].map((look) => readFrameId(readPng(look.stills[i].file), place, scale));
+      const [o, p] = [originals, proxied].map((look) => readFrameId(readPng(look.stills[i].path), place, scale));
       assertEqual([o, p], [id, id], `frame id at ${AT[i]} (original, proxy)`);
     }
 

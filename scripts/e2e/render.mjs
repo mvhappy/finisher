@@ -368,12 +368,12 @@ export async function run() {
       need(notices.some((n) => n.asset === a2 && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.stills[0])}`);
       // The notice is said before the proxy is decoded: the layer must also be drawn, and be the clip.
       assertEqual([look.stills[0].source, look.skipped], ["proxy", []], "the offline look: from the proxy, nothing skipped");
-      const psnr = psnrRgb(readPng(look.stills[0].file), readPng(online.stills[0].file));
+      const psnr = psnrRgb(readPng(look.stills[0].path), readPng(online.stills[0].path));
       need(psnr >= 30, `the offline look is not the clip: ${psnr.toFixed(2)} dB against the original's look (≥ 30)`);
       log(`the offline look against the original's: ${psnr.toFixed(2)} dB`);
       // A default look is fitted to 2000 px and about 1.3 MP (#362): this 640x360 timeline is in
       // both, so either source draws it at its own size.
-      const sizes = [online, look].map((l) => readPng(l.stills[0].file)).map((p) => [p.width, p.height]);
+      const sizes = [online, look].map((l) => readPng(l.stills[0].path)).map((p) => [p.width, p.height]);
       assertEqual(sizes, [[640, 360], [640, 360]], "the default look's size from the original and from the proxy");
     });
 
