@@ -184,6 +184,12 @@ pub(crate) fn open_for_delete(dir: &File, name: &OsStr) -> io::Result<File> {
     sys::open_for_delete(dir, name)
 }
 
+/// `name` in the folder `dir`, opened as itself relative to its handle, for `tree`'s scan (#668).
+#[cfg(windows)]
+pub(crate) fn entry_in(dir: &File, name: &OsStr, access: u32, options: u32) -> io::Result<File> {
+    sys::nt_create(dir, name, access, sys::FILE_OPEN, options)
+}
+
 /// The no-`openat2` walk, for the create side's tests.
 #[cfg(all(test, unix))]
 pub(crate) fn walk_for_test(dir: &File, rel: &Path) -> Result<File, Refused> {
@@ -393,10 +399,10 @@ mod sys {
     use std::ptr;
 
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    pub(super) use windows_sys::Wdk::Storage::FileSystem::FILE_OPEN;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-        FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT,
-        FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
+        FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
     pub(super) use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
     use windows_sys::Win32::Foundation::{
@@ -465,7 +471,7 @@ mod sys {
     /// `NtCreateFile` of the one name `name` relative to `dir`'s handle (`RootDirectory`): the
     /// name is looked up in the folder the handle holds, whatever its path now leads to, and a
     /// reparse point at the name is opened as itself (`FILE_OPEN_REPARSE_POINT`), never entered.
-    fn nt_create(
+    pub(super) fn nt_create(
         dir: &File,
         name: &OsStr,
         access: u32,

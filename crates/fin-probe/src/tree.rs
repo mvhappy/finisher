@@ -3,9 +3,12 @@
 //!
 //! - [`scan_beneath`] lists the regular files under a folder beneath the root, each with its
 //!   identity (device, file id, size, modification time in nanoseconds) and, for the sizes asked
-//!   for, its BLAKE3 (read through [`crate::open`]'s confined open, no link followed). A link,
-//!   junction or other reparse point is neither listed nor entered. The listing is advisory:
-//!   what is deleted is checked again by [`remove_beneath`].
+//!   for, its BLAKE3. It reads **relative to folder handles** too (#668, module `scan`): the root
+//!   opened once (its identity compared), each folder reached from its parent's handle without
+//!   following a link, its names read from that handle and each name examined (and hashed)
+//!   relative to it, so a folder swapped for a link mid-scan never shows what the link leads to.
+//!   A link, junction or other reparse point is neither listed nor entered. The listing is
+//!   advisory: what is deleted is checked again by [`remove_beneath`].
 //! - [`remove_beneath`] removes files **relative to an open folder handle**: the root is opened
 //!   once (its identity compared, #620), each parent folder is reached from it one folder handle
 //!   at a time without following a link (`openat(O_DIRECTORY | O_NOFOLLOW)`; Windows
@@ -19,7 +22,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
-use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use fin_core::CoreError;
@@ -27,6 +29,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::create::{FolderId, refusal, root_handle};
 use crate::open::{self, Refused};
+
+#[path = "tree_scan.rs"]
+mod scan;
+pub use scan::{scan_beneath, scan_beneath_with};
 
 /// A file's identity: what must still hold for it to be removed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,165 +112,6 @@ fn plain(rel: &Path) -> bool {
 fn slashed(rel: &Path) -> Option<String> {
     let parts: Option<Vec<&str>> = rel.iter().map(|c| c.to_str()).collect();
     parts.map(|p| p.join("/"))
-}
-
-fn mtime_ns(m: &std::fs::Metadata) -> io::Result<i128> {
-    let t = m.modified()?;
-    Ok(match t.duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_nanos() as i128,
-        Err(e) => -(e.duration().as_nanos() as i128),
-    })
-}
-
-/// A file's device and file id as Node's bigint `lstat` reports them, and its change time (ns).
-fn ids(m: &std::fs::Metadata, path: &Path) -> io::Result<(u64, u64, i128)> {
-    #[cfg(unix)]
-    {
-        let _ = path;
-        use std::os::unix::fs::MetadataExt;
-        Ok((
-            m.dev(),
-            m.ino(),
-            i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec()),
-        ))
-    }
-    #[cfg(windows)]
-    {
-        let _ = m;
-        // `std` keeps the volume serial and file index unstable on Windows: read them from a
-        // handle opened as the name itself (never through a reparse point).
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        };
-        let f = std::fs::OpenOptions::new()
-            .access_mode(0)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)?;
-        let id = crate::create::folder_id(&f)?;
-        Ok((id.dev, id.ino, sys::change_time(&f)?))
-    }
-}
-
-#[cfg(windows)]
-fn is_reparse(m: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    m.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-#[cfg(not(windows))]
-fn is_reparse(_: &std::fs::Metadata) -> bool {
-    false
-}
-
-/// The BLAKE3 of the regular file `path` beneath `root`, opened without following a link.
-fn hash_beneath(root: &Path, path: &Path) -> Result<String, Refused> {
-    let (file, _) = open::open_beneath(root, path)?;
-    let mut h = blake3::Hasher::new();
-    h.update_reader(file)?;
-    Ok(h.finalize().to_hex().to_string())
-}
-
-/// Lists the regular files under `dir` (relative to the canonical `root`, plain components;
-/// empty: the root) as the module docs say; `dir` missing is an empty listing. `hash_sizes`:
-/// the sizes whose files are hashed. With `expect`, `root` must still be that folder.
-pub fn scan_beneath(
-    root: &Path,
-    expect: Option<FolderId>,
-    dir: &Path,
-    hash_sizes: &BTreeSet<u64>,
-    max: usize,
-) -> Result<Scan, CoreError> {
-    scan_beneath_with(
-        root,
-        expect,
-        dir,
-        &Hash::Sizes(hash_sizes.clone()),
-        max,
-        MAX_DEPTH,
-    )
-}
-
-/// [`scan_beneath`], hashing what `hash` says and entering at most `depth` levels of folders
-/// (`1`: `dir`'s own files only; at most [`MAX_DEPTH`]).
-pub fn scan_beneath_with(
-    root: &Path,
-    expect: Option<FolderId>,
-    dir: &Path,
-    hash: &Hash,
-    max: usize,
-    depth: usize,
-) -> Result<Scan, CoreError> {
-    let max_depth = depth.clamp(1, MAX_DEPTH);
-    let refuse = |r: Refused| refusal(r, root, &root.join(dir));
-    if !plain(dir) {
-        return Err(refuse(Refused::Outside("outsideRoot")));
-    }
-    // The root as recorded, and the folder reached through plain folders only.
-    let handle = root_handle(root, expect).map_err(refuse)?;
-    match open::folder_beneath(handle, dir) {
-        Ok(_) => {}
-        Err(Refused::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(Scan::default()),
-        Err(r) => return Err(refuse(r)),
-    }
-    let mut out = Scan::default();
-    let mut stack: Vec<(PathBuf, usize)> = vec![(dir.to_path_buf(), 0)];
-    while let Some((rel, depth)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(root.join(&rel)) else {
-            continue;
-        };
-        let mut names: Vec<_> = rd.filter_map(Result::ok).map(|e| e.file_name()).collect();
-        names.sort();
-        // Files in name order, then each folder's (depth first, in name order).
-        let mut folders = Vec::new();
-        for name in names {
-            let child = rel.join(&name);
-            let abs = root.join(&child);
-            let Ok(m) = std::fs::symlink_metadata(&abs) else {
-                continue;
-            };
-            if m.file_type().is_symlink() || is_reparse(&m) {
-                continue;
-            }
-            if m.is_dir() {
-                if depth + 1 < max_depth {
-                    folders.push((child, depth + 1));
-                }
-                continue;
-            }
-            if !m.is_file() {
-                continue;
-            }
-            let Some(path) = slashed(&child) else {
-                continue;
-            };
-            if out.files.len() >= max {
-                out.truncated = true;
-                return Ok(out);
-            }
-            let Ok((dev, ino, ctime)) = ids(&m, &abs) else {
-                continue;
-            };
-            let Ok(mtime) = mtime_ns(&m) else { continue };
-            let blake3 = if hash.wants(&path, m.len()) {
-                hash_beneath(root, &abs).ok()
-            } else {
-                None
-            };
-            out.files.push(Listed {
-                id: Identity {
-                    path,
-                    dev: dev.to_string(),
-                    ino: ino.to_string(),
-                    size: m.len(),
-                    mtime_ns: mtime.to_string(),
-                    ctime_ns: ctime.to_string(),
-                },
-                blake3,
-            });
-        }
-        stack.extend(folders.into_iter().rev());
-    }
-    Ok(out)
 }
 
 /// What a listed identity says, parsed; `None` when it does not parse (never removed).
