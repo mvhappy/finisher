@@ -22,4 +22,4 @@ Coordinator: answer the two questions below, review, land into sp4c-edit-breadth
 ## Last verification
 cargo test fin-probe (release: probe_worker, probe_memory), fin-container header, fin-workers
 media_probe, fin-node render_facts: pass. vitest media-probe-worker, asset-probe, asset-reprobe:
-22 passed. finisherd typecheck clean. Full crate tests + clippy: see report.
+22 passed. typecheck clean. clippy -D warnings clean; fin-container, fin-probe, fin-library, fin-media, fin budget tests pass.
