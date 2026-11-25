@@ -146,6 +146,28 @@ describe("plugin commands carry the invoker's seenRev", () => {
     expect(value(await r.run("edit", { op: "command", out: JSON.stringify({ kind: "tx", ops: [insert(10, 1, r.ids["$a"])] }) }, { seenRev: head + 1 }))).toMatchObject({ outcome: "conflict" });
   });
 
+  test("a person's blind seenRev (the head fin saw) is judged at the host's pin", async () => {
+    // #690: a `fin @<id>` run whose file cursor is of another generation sends the head it sees
+    // (`seen_write::for_plugin`), with no generation; the host judges it at its pin's.
+    const r = await rig();
+    r.as(LOCAL);
+    // Another author's record before the run: the head fin sees takes it in, so it is no conflict.
+    const read = await r.head();
+    await r.commit(tx("t-before", read, [insert(5, 2, r.ids["$a"])]));
+    const blind = await r.head();
+    const g = await generation(r);
+    expect(value(await r.edit({ seenRev: blind }))).toMatchObject({ outcome: "accepted", rev: blind + 1 });
+    expect(last(r).payload.tx.seenRev).toBe(blind);
+    expect(seenOf(r)).toBeUndefined();
+    expect(hostCommitOf(last(r).options)).toMatchObject({ seenGeneration: g });
+    // A record after it is judged: the same blind rev is a conflict naming that record.
+    await r.commit(tx("t-after", blind + 1, [insert(20, 2, r.ids["$a"])]));
+    const after = value(await r.run("edit", { op: "command", out: JSON.stringify({ kind: "tx", ops: [insert(20, 1, r.ids["$a"])] }) }, { seenRev: blind + 1 }));
+    expect(after).toMatchObject({ outcome: "conflict", rev: blind + 2, details: { seen: { seenRev: blind + 1, head: blind + 2 } } });
+    expect(hostCommitOf(last(r).options)).toMatchObject({ seenGeneration: g });
+    expect(await r.head()).toBe(blind + 2);
+  });
+
   test("agent_payload_seen_rev_is_ignored", async () => {
     const r = await rig();
     r.as(MCP);
