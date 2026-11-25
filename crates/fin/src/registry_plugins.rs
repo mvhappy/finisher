@@ -4,7 +4,7 @@
 //! commands and `wait`, then the 7B `approval` and `agent` commands.
 
 use crate::commands::{agent, approval, job, plugin, project};
-use crate::registry::{Command, schema_of};
+use crate::registry::{Command, Mark, schema_of};
 use crate::registry_output::{Output, output_of};
 
 const fn cmd(
@@ -27,6 +27,7 @@ const fn cmd(
         schema,
         id: None,
         aliases: &[],
+        marks: &[],
         output: Output::Untyped,
     }
 }
@@ -192,6 +193,7 @@ pub const PLUGIN_COMMANDS: &[Command] = &[
     },
     Command {
         output: output_of::<plugin::out::RegistryEntry>(),
+        marks: &[Mark::Path("dir"), Mark::Path("root")],
         ..act(
             1310,
             "registry.add",

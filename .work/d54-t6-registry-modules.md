@@ -10,10 +10,10 @@ Task 6): `crates/fin/src/registry/<group>.rs` with `ORDER`, `COMMANDS`, `ROWS`; 
 
 ## Status
 - 6.1 `ord` on every row, `commands()` sorts by `(ord, name)`: done.
+- `fin schema --flags` + `fin-flags.json` (check-registry writes it): done.
+- PATH_ARGS, flag_guard lists, SEES are row marks (`Mark`): done.
 
 ## Next step
-- `fin schema --flags` and `packages/contracts/fin-flags.json` (check-registry writes it).
-- Fold PATH_ARGS, flag_guard lists and SEES into the rows (in place).
 - Emitter `scripts/registries/fin-commands.mjs`; then move one group per commit.
 
 ## Blockers/questions

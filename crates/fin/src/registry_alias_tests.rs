@@ -20,6 +20,7 @@ const fn row(name: &'static str, group: &'static str, aliases: &'static [Alias])
         id: None,
         aliases,
         output: crate::registry_output::Output::Untyped,
+        marks: &[],
     }
 }
 

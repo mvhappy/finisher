@@ -130,7 +130,7 @@ fn every_command_refuses_the_global_flags_it_cannot_honour() {
                 format!("--dry-run {sample}"),
                 !command.write
                     && command.mutates
-                    && !flag_guard::PLANS_DRY_RUN.contains(&command.name),
+                    && !command.has(crate::registry::Mark::PlansDryRun),
             ),
             (
                 "idem-key",

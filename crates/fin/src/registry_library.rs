@@ -28,6 +28,7 @@ const fn cmd(
         schema,
         id: None,
         aliases: &[],
+        marks: &[],
         output: Output::Untyped,
     }
 }

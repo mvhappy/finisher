@@ -19,7 +19,7 @@ pub struct Command {
     pub args: &'static str,
     pub summary: &'static str,
     /// Changes the project through a transaction or history record, so supports `--dry-run`,
-    /// and `--idem-key` unless its RPC takes no key (D3, [`crate::flag_guard::NO_IDEM_KEY`]).
+    /// and `--idem-key` unless its RPC takes no key (D3, [`Mark::NoIdemKey`]).
     pub write: bool,
     /// Changes anything at all: the project (every `write`), the server's state, its jobs, a
     /// session, settings or files (D4, readiness audit CLI-4). The agent runtime runs a
@@ -42,9 +42,45 @@ pub struct Command {
     /// it prints in every CLI test; `Untyped` only while listed in
     /// `tests/data/untyped-outputs.txt`.
     pub output: crate::registry_output::Output,
+    /// What else the command is (arch D54 Task 6): its path arguments, its exceptions to the
+    /// global flags and whether it reports what it shows, so a command is one row.
+    pub marks: &'static [Mark],
+}
+
+/// A row's marks ([`Command::marks`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    /// The argument (its clap id) names a client-side file (`argKinds: path`,
+    /// [`crate::agent_paths`]), resolved against `fin`'s working directory.
+    Path(&'static str),
+    /// A path argument sent as given, which the server resolves against the project folder
+    /// ([`crate::agent_paths`]: checked from there).
+    ProjectPath(&'static str),
+    /// A path argument for which `-` is stdin, not a file.
+    StdinPath(&'static str),
+    /// A non-write that honours `--dry-run` itself ([`crate::flag_guard`]).
+    PlansDryRun,
+    /// A project write whose server RPC takes no idempotency key, so it refuses `--idem-key`
+    /// ([`crate::flag_guard`]).
+    NoIdemKey,
+    /// A read that reports what it shows to `branch.seen` (arch D41, [`crate::seen`]); its
+    /// declared output takes `since`.
+    Sees,
 }
 
 impl Command {
+    pub fn has(&self, mark: Mark) -> bool {
+        self.marks.contains(&mark)
+    }
+
+    /// The arguments that name a client-side file, in declaration order.
+    pub fn path_args(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.marks.iter().filter_map(|m| match m {
+            Mark::Path(a) | Mark::ProjectPath(a) | Mark::StdinPath(a) => Some(*a),
+            _ => None,
+        })
+    }
+
     pub fn id(&self) -> &'static str {
         self.id.unwrap_or(self.name)
     }
@@ -120,6 +156,7 @@ pub const COMMANDS: &[Command] = &[
         schema: batch_line,
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<crate::commands::edit::out::BatchOutput>(),
     },
     Command {
@@ -134,6 +171,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<crate::commands::schema::out::HelpOutput>(),
     },
     Command {
@@ -148,6 +186,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<crate::commands::schema::out::WhoamiOutput>(),
     },
     Command {
@@ -162,6 +201,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        marks: &[],
         output: Output::Dynamic,
     },
     Command {
@@ -176,6 +216,7 @@ pub const COMMANDS: &[Command] = &[
         schema: none,
         id: None,
         aliases: &[],
+        marks: &[],
         output: Output::Untyped,
     },
 ];

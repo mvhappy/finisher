@@ -6,7 +6,7 @@ use crate::commands::edit::out::WriteOutput;
 use crate::commands::{
     cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
 };
-use crate::registry::{Command, one_of, schema_of};
+use crate::registry::{Command, Mark, one_of, schema_of};
 use crate::registry_output::{Output, lines_of, output_of, read_output_of, read_output_with_rev};
 
 const fn cmd(
@@ -30,6 +30,7 @@ const fn cmd(
         schema,
         id: None,
         aliases: &[],
+        marks: &[],
         output: Output::Untyped,
     }
 }
@@ -129,20 +130,23 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
         "remove an item's mask, with the keyframes of its params",
         || schema_of::<mask::RemoveArgs>("mask.remove"),
     ),
-    edit::<s::CaptionImport>(
-        820,
-        "caption.import",
-        "caption",
-        "--track <t> (--words <file.json>|--srt <file>) --style <s> [--at <time>]",
-        "import timed words or SRT as caption blocks in one tx; binds $cap1..; echoes SRT warnings",
-        || {
-            one_of(
-                schema_of::<caption::ImportArgs>("caption.import"),
-                "words",
-                "srt",
-            )
-        },
-    ),
+    Command {
+        marks: &[Mark::Path("words"), Mark::Path("srt")],
+        ..edit::<s::CaptionImport>(
+            820,
+            "caption.import",
+            "caption",
+            "--track <t> (--words <file.json>|--srt <file>) --style <s> [--at <time>]",
+            "import timed words or SRT as caption blocks in one tx; binds $cap1..; echoes SRT warnings",
+            || {
+                one_of(
+                    schema_of::<caption::ImportArgs>("caption.import"),
+                    "words",
+                    "srt",
+                )
+            },
+        )
+    },
     edit::<s::CaptionSetText>(
         830,
         "caption.set-text",
@@ -201,6 +205,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     ),
     Command {
         output: read_output_of::<s::StyleLsOutput>(),
+        marks: &[Mark::Sees],
         ..cmd(
             900,
             "style.ls",
@@ -213,6 +218,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     },
     Command {
         output: read_output_with_rev::<eval::out::EvalFrameOutput>(),
+        marks: &[Mark::Sees],
         ..cmd(
             910,
             "eval.frame",
@@ -225,6 +231,7 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
     },
     Command {
         output: read_output_with_rev::<eval::out::EvalAudioOutput>(),
+        marks: &[Mark::Sees],
         ..cmd(
             920,
             "eval.audio",

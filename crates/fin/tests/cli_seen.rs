@@ -10,7 +10,6 @@
 
 mod support;
 
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +20,8 @@ const FEATURE: &str = "tx.seenRev";
 const PROJECT: &str = "01fakeproject0000000000000";
 const HEAD: u64 = 7;
 
-/// Every command of `seen::SEES`, as it is run here.
+/// Every registry row marked `Mark::Sees`, as it is run here (`src/seen_tests.rs` holds the
+/// two lists equal).
 const READS: &[(&str, &[&str])] = &[
     ("view", &["view"]),
     ("status", &["status"]),
@@ -137,31 +137,6 @@ impl Fake {
         assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
         run.json
     }
-}
-
-/// The names `crates/fin/src/seen.rs` lists in `SEES`.
-fn sees() -> BTreeSet<String> {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/seen.rs"),
-    )
-    .unwrap();
-    let start = src.find("pub const SEES").expect("SEES in seen.rs");
-    let body = &src[start..start + src[start..].find("];").unwrap()];
-    body.split('"')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_string)
-        .collect()
-}
-
-#[test]
-fn reads_cover_sees() {
-    let table: BTreeSet<String> = READS.iter().map(|(n, _)| n.to_string()).collect();
-    assert_eq!(
-        table,
-        sees(),
-        "READS here and seen::SEES list the same commands"
-    );
 }
 
 #[test]

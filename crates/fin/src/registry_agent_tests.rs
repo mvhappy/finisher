@@ -12,7 +12,7 @@ struct Row {
     write: bool,
     /// Changes anything at all.
     mutates: bool,
-    /// Listed in `flag_guard::PLANS_DRY_RUN` (a non-write that plans its own dry run).
+    /// Marked `Mark::PlansDryRun` (a non-write that plans its own dry run).
     plans_dry_run: bool,
     /// `flag_guard::honours_idem_key`: `--idem-key`/`FIN_CALL` is sent on.
     honours_idem_key: bool,
@@ -53,9 +53,9 @@ fn check(c: &Command, r: &Row) {
     assert_eq!(c.write, r.write, "{}: write", c.name);
     assert_eq!(c.mutates, r.mutates, "{}: mutates", c.name);
     assert_eq!(
-        flag_guard::PLANS_DRY_RUN.contains(&c.name),
+        c.has(crate::registry::Mark::PlansDryRun),
         r.plans_dry_run,
-        "{}: PLANS_DRY_RUN",
+        "{}: Mark::PlansDryRun",
         c.name
     );
     assert_eq!(

@@ -4,7 +4,7 @@
 use crate::commands::edit::out::{HashOutput, RelinkOutput, ReprobeOutput, WriteOutput};
 use crate::commands::item::out as i;
 use crate::commands::{asset, bin, clip, item, marker, media, timeline, track, transition};
-use crate::registry::{Command, one_of, schema_of};
+use crate::registry::{Command, Mark, one_of, schema_of};
 use crate::registry_output::output_of;
 
 /// A composable write answering [`WriteOutput`] with `R` its `resolved` part.
@@ -28,19 +28,23 @@ const fn write<R: serde::de::DeserializeOwned + schemars::JsonSchema>(
         schema,
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<WriteOutput<R>>(),
     }
 }
 
 pub const EDIT_COMMANDS: &[Command] = &[
-    write::<i::AssetAdd>(
-        390,
-        "asset.add",
-        "asset",
-        "<path> [--matte]",
-        "probe a file (media, image, SVG, dotLottie, font, LUT; a video as a matte) and add it; binds $asset",
-        || schema_of::<asset::AddArgs>("asset.add"),
-    ),
+    Command {
+        marks: &[Mark::Path("path")],
+        ..write::<i::AssetAdd>(
+            390,
+            "asset.add",
+            "asset",
+            "<path> [--matte]",
+            "probe a file (media, image, SVG, dotLottie, font, LUT; a video as a matte) and add it; binds $asset",
+            || schema_of::<asset::AddArgs>("asset.add"),
+        )
+    },
     write::<i::ClipInsert>(
         400,
         "clip.insert",

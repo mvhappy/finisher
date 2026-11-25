@@ -2,7 +2,7 @@
 //! settings commands in [`crate::registry::commands`]; their rows are here too.
 
 use crate::commands::{inspect, log};
-use crate::registry::{Command, schema_of};
+use crate::registry::{Command, Mark, schema_of};
 use crate::registry_output::{Output, output_of, read_output_of};
 use crate::registry_rpcs::{Row, RpcUse, row, rpc};
 
@@ -26,6 +26,7 @@ const fn read(
         schema,
         id: None,
         aliases: &[],
+        marks: &[],
         output: Output::Untyped,
     }
 }
@@ -33,6 +34,7 @@ const fn read(
 pub const INSPECT_COMMANDS: &[Command] = &[
     Command {
         output: read_output_of::<inspect::out::TrackLsOutput>(),
+        marks: &[Mark::Sees],
         ..read(
             1130,
             "track.ls",
@@ -44,6 +46,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     },
     Command {
         output: read_output_of::<inspect::out::AssetLsOutput>(),
+        marks: &[Mark::Sees],
         ..read(
             1140,
             "asset.ls",
@@ -55,6 +58,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     },
     Command {
         output: read_output_of::<inspect::out::BinLsOutput>(),
+        marks: &[Mark::Sees],
         ..read(
             1150,
             "bin.ls",
@@ -66,6 +70,7 @@ pub const INSPECT_COMMANDS: &[Command] = &[
     },
     Command {
         output: read_output_of::<inspect::out::EffectLsOutput>(),
+        marks: &[Mark::Sees],
         ..read(
             1160,
             "effect.ls",

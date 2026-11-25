@@ -7,7 +7,7 @@
 use crate::commands::asset_update::UpdateArgs;
 use crate::commands::guide::GuideArgs;
 use crate::commands::{context, note, workspace};
-use crate::registry::{Command, schema_of};
+use crate::registry::{Command, Mark, schema_of};
 use crate::registry_output::output_of;
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
@@ -24,6 +24,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: crate::commands::apply::spec_schema,
         id: None,
         aliases: &[],
+        marks: &[Mark::StdinPath("spec")],
         output: output_of::<crate::commands::edit::out::ApplyOutput>(),
     },
     // Task 10: a project write a batch or apply line may hold (Decision 11, OD3).
@@ -39,6 +40,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<UpdateArgs>("asset.update"),
         id: None,
         aliases: &[],
+        marks: &[Mark::Path("path")],
         output: output_of::<
             crate::commands::edit::out::WriteOutput<crate::commands::item::out::AssetUpdate>,
         >(),
@@ -57,6 +59,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<workspace::LsArgs>("workspace.ls"),
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<workspace::out::LsOutput>(),
     },
     Command {
@@ -71,6 +74,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<workspace::GcArgs>("workspace.gc"),
         id: None,
         aliases: &[],
+        marks: &[Mark::PlansDryRun],
         output: output_of::<workspace::out::GcOutput>(),
     },
     // Task 6: reads of the server's `agent.context` view.
@@ -86,6 +90,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<context::NoArgs>("context"),
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<context::ContextOutput>(),
     },
     Command {
@@ -100,6 +105,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<context::NoArgs>("budget"),
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<context::BudgetOutput>(),
     },
     // Task 7: a note changes the session's own record, no project write: not keyed, no dry run.
@@ -115,6 +121,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<note::NoteArgs>("note"),
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<crate::commands::agent::out::NoteOutput>(),
     },
     // Task 8: a read of the server's bundled topics (`agent.guide`).
@@ -130,6 +137,7 @@ pub const AGENT7G_COMMANDS: &[Command] = &[
         schema: || schema_of::<GuideArgs>("guide"),
         id: None,
         aliases: &[],
+        marks: &[],
         output: output_of::<crate::commands::agent::out::GuideOutput>(),
     },
 ];
