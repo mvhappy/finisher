@@ -293,8 +293,9 @@ fn a_neighbour_she_moved_along_ours_track_carries_its_length() {
 
 /// Rule 2, pinned (#753 review): she ripple-moves the next-side neighbour of ours' item off
 /// ours' track, so her move's removal shifts ours' item by the length bob changed. `t2`:
-/// `c1|c2|c3`. Bob trims `c1`'s end (`r0`); alice ripple-moves `c1` to 6/5, after `c3`. Alice
-/// saw `c3` at 12-24; it is at 15-27. Ours trims `c3`: refused, naming his record. Without rule
+/// `c1|c2|c3`. Bob trims `c1`'s end (`r0`); alice ripple-moves `c1` to 6/5, after `c3`. Her move
+/// shifts `c3` back by `c1`'s length: in her frame (without his trim) to frames 12-24, in fact
+/// to 15-27. Ours trims `c3`: refused, naming his record. Without rule
 /// 2 the judge passed these (her move does not commute with his trim: the oracle skips them).
 #[test]
 fn a_neighbour_she_moved_shifts_ours_by_its_length() {
