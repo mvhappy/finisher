@@ -79,8 +79,4 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("help", rpc!(), NONE),
-    row!("whoami", rpc!(), NONE),
-    row!("schema", rpc!(), NONE),
-    row!("schema.param", rpc!(), NONE),
 ];

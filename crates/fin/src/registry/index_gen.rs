@@ -50,6 +50,8 @@ pub mod marker;
 pub mod mask;
 #[path = "media.rs"]
 pub mod media;
+#[path = "meta.rs"]
+pub mod meta;
 #[path = "param.rs"]
 pub mod param;
 #[path = "plugin.rs"]
@@ -117,6 +119,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (batch::ORDER, batch::COMMANDS),
     (workspace::ORDER, workspace::COMMANDS),
     (session::ORDER, session::COMMANDS),
+    (meta::ORDER, meta::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -158,4 +161,5 @@ pub const ROWS: &[&[Row]] = &[
     batch::ROWS,
     workspace::ROWS,
     session::ROWS,
+    meta::ROWS,
 ];
