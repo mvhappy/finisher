@@ -18,4 +18,6 @@ Arch-registries plan Task 7 (#230): one descriptor per media job kind, generated
 - fu-84 merge: add "test.qos" to OTHER_JOB_KINDS in names_jobs.rs (list re-indented here).
 
 ## Last verification
-- See the PR/report: cargo tests, vitest jobhost, pnpm gates.
+- cargo test -p fin-media -p fin-core: pass. cargo test -p fin-workers --features test-hooks --test media_look: 32 pass.
+- cargo test -p fin-node --features test-hooks: pass except media_matte_sweep (pre-existing, case-insensitive FS).
+- vitest jobhost.test.ts: 24 pass, 1 skip. pnpm gates: 57 pass. pnpm regen: core-types byte-identical.
