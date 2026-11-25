@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, four fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds, five fields, nine methods and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -182,6 +182,7 @@ fn the_host_announces_the_built_rows() {
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
             "field:analyzers[].artifactSchema",
+            "field:commands[].aliases",
             "call:project.snapshot",
             "call:project.view",
             "call:net.fetch",
@@ -250,6 +251,7 @@ fn host_features_equal_the_legacy_baseline() {
     let post_freeze = ids(&[
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
+        "field:commands[].aliases",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()

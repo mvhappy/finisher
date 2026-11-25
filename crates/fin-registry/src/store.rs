@@ -219,6 +219,7 @@ impl Store {
             tree_hash: plan.tree_hash.clone(),
             target_sha256: plan.target_sha256.clone(),
             dir: format!("store/@{}/{}/{name}", id.publisher(), id.name()),
+            commands: Vec::new(),
         })
     }
 

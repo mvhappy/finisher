@@ -10,6 +10,7 @@
 // - the row (`source: dev`, `dir` = the folder's real path, enabled) and its grants are written
 //   at start and deleted when the server stops; a start deletes any a crash left, so a
 //   developer plugin never outlives its run;
+// - its command names are its manifest's own, never recorded (`command-names.ts`, #550);
 // - it is never re-hashed (it is meant to change; Decision 16), never listed to nor run by an
 //   `agent` or `mcp` principal (`commands.ts`), and its Node process reads only its folder
 //   (`program.ts`, `node-runtime.ts`);
@@ -25,6 +26,7 @@ import { safe } from "../../console/safe.ts";
 import { finError, finErrorRaw } from "../../errors.ts";
 import { currentSandboxStatus, profileWarning, type SandboxStatus, type SandboxWarning } from "../../sandbox/status.ts";
 import { canonical } from "../plans.ts";
+import { commandNamesOf } from "../command-names.ts";
 import type { PluginTables } from "../tables.ts";
 import { LEGACY_DATA, PLUGIN_DATA } from "./plugin-data.ts";
 
@@ -157,6 +159,7 @@ export function clearDevPlugins(tables: PluginTables): string[] {
     .filter((r) => r.source === "dev")
     .map((r) => r.id);
   if (ids.length > 0) tables.store.tx(() => ids.forEach((id) => tables.deletePlugin(id)));
+  for (const id of ids) commandNamesOf(tables.store).dropDev(id);
   return ids;
 }
 
@@ -169,6 +172,8 @@ export function installDevPlugin(tables: PluginTables, dev: DevPlugin, at: numbe
     tables.addPlugin({ id, version: manifest.version, source: "dev", treeHash: DEV_TREE_HASH, dir: dev.dir, kind: "code", enabled: true, state: "active", installedBy: DEV_GRANTED_BY, installedAt: at });
     tables.setGrants(id, manifest.version, (manifest.permissions ?? []).map(canonical), DEV_GRANTED_BY, at);
   });
+  // Its command names are its manifest's own, never recorded (#550).
+  commandNamesOf(tables.store).useDev(id, manifest.contributes?.commands ?? []);
 }
 
 /**

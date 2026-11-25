@@ -1,5 +1,6 @@
 //! Install plans (8A plan Task 8): staging, verification, validation, metadata, warnings and
-//! the action against the installed version.
+//! the action against the installed version, and the command spellings an update or downgrade
+//! removes (#550).
 
 mod support;
 
@@ -419,6 +420,7 @@ fn update_and_downgrade_against_the_installed_version() {
         tree_hash: "0".repeat(64),
         target_sha256: None,
         dir: "store/@acme/tool/x".into(),
+        commands: Vec::new(),
     };
     let perms = json!([{ "perm": "project:read" }, { "perm": "net", "origins": ["https://a.example.org"] }]);
     let t = fx.target(&code("@acme/tool", "1.1.0", perms), &default_files());
@@ -529,4 +531,125 @@ fn registry_changed_is_a_warning_in_the_digest() {
     assert!(plain.warnings.iter().all(|w| w.code != "registryChanged"));
     assert!(changed.warnings.iter().any(|w| w.code == "registryChanged"));
     assert_ne!(plain.digest, changed.digest);
+}
+
+/// `@acme/tool` `version` with `commands` (`[name, [aliases as (name, state)]]`).
+fn with_commands(version: &str, commands: &[(&str, &[(&str, &str)])]) -> serde_json::Value {
+    let mut m = code("@acme/tool", version, json!([]));
+    let list: Vec<serde_json::Value> = commands
+        .iter()
+        .map(|(name, aliases)| {
+            let mut c = json!({ "name": name, "title": "cmd.title", "args": { "type": "object", "additionalProperties": false } });
+            if !aliases.is_empty() {
+                c["aliases"] = aliases.iter().map(|(n, s)| json!({ "name": n, "state": s })).collect();
+            }
+            c
+        })
+        .collect();
+    m["contributes"] = json!({ "commands": list });
+    m["hostApi"] = json!("^1.6");
+    m["requires"] = json!(["kind:commands", "field:commands[].aliases"]);
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    m
+}
+
+#[test]
+fn a_plan_warns_of_command_spellings_it_removes() {
+    let fx = Fx::new();
+    let mut files = default_files();
+    files.push(("i18n/en.json", br#"{"cmd.title": "A command"}"#.to_vec()));
+    let installed = |version: &str, commands: &[&str]| InstalledPlugin {
+        id: "@acme/tool".into(),
+        version: version.into(),
+        kind: fin_plugin_api::PluginKind::Code,
+        source: SourceKind::Registry,
+        registry_id: Some("team".into()),
+        permissions: Vec::new(),
+        tree_hash: "0".repeat(64),
+        target_sha256: None,
+        dir: "store/@acme/tool/x".into(),
+        commands: commands.iter().map(|c| c.to_string()).collect(),
+    };
+    let plan_against = |manifest: serde_json::Value, from: InstalledPlugin, downgrade: bool| {
+        let version = semver::Version::parse(manifest["version"].as_str().unwrap()).unwrap();
+        let t = fx.target(&manifest, &files);
+        let req = PlanRequest {
+            id: "@acme/tool".into(),
+            update: true,
+            installed: Some(from),
+            allow_downgrade: downgrade,
+            version: downgrade.then_some(version),
+            ..Default::default()
+        };
+        fx.plan(PlanInput::Registry(Box::new(t)), &req).unwrap()
+    };
+    let warned = |plan: &fin_registry::plan::InstallPlan, code: &str| {
+        plan.warnings
+            .iter()
+            .find(|w| w.code == code)
+            .map(|w| w.details["names"].clone())
+    };
+    let removed = |plan: &fin_registry::plan::InstallPlan| warned(plan, "commandsRemoved");
+    let retired = |plan: &fin_registry::plan::InstallPlan| warned(plan, "commandsRetired");
+
+    // A rename keeping the old name as a live alias warns nothing.
+    let plan = plan_against(
+        with_commands("1.1.0", &[("tidy", &[("clean", "live")]), ("sort", &[])]),
+        installed("1.0.0", &["clean", "sort"]),
+        false,
+    );
+    assert_eq!(
+        (removed(&plan), retired(&plan)),
+        (None, None),
+        "{:?}",
+        codes(&plan)
+    );
+    // As a retired alias: not removed, but it stops running (`commandsRetired`).
+    let plan = plan_against(
+        with_commands("1.1.0", &[("tidy", &[("clean", "retired")]), ("sort", &[])]),
+        installed("1.0.0", &["clean", "sort"]),
+        false,
+    );
+    assert_eq!(removed(&plan), None);
+    assert_eq!(retired(&plan), Some(json!(["clean"])));
+    // A live alias turning retired in the next version.
+    let plan = plan_against(
+        with_commands(
+            "1.1.1",
+            &[("tidy", &[("clean", "retired"), ("neat", "live")])],
+        ),
+        installed("1.1.0", &["tidy", "clean", "neat"]),
+        false,
+    );
+    assert_eq!(
+        (removed(&plan), retired(&plan)),
+        (None, Some(json!(["clean"])))
+    );
+    // A rename without an alias, and a dropped command: both named, sorted.
+    let plan = plan_against(
+        with_commands("1.1.0", &[("tidy", &[])]),
+        installed("1.0.0", &["sort", "clean", "tidy-up"]),
+        false,
+    );
+    assert_eq!(plan.action, PlanAction::Update);
+    assert_eq!(removed(&plan), Some(json!(["clean", "sort", "tidy-up"])));
+    // A dropped live alias counts too.
+    let plan = plan_against(
+        with_commands("1.2.0", &[("tidy", &[])]),
+        installed("1.1.0", &["tidy", "clean"]),
+        false,
+    );
+    assert_eq!(removed(&plan), Some(json!(["clean"])));
+    // A downgrade to a version before a command existed.
+    let plan = plan_against(
+        with_commands("0.9.0", &[("tidy", &[])]),
+        installed("1.0.0", &["tidy", "sort"]),
+        true,
+    );
+    assert_eq!(plan.action, PlanAction::Downgrade);
+    assert_eq!(removed(&plan), Some(json!(["sort"])));
+    // No installed commands: nothing to remove.
+    let plan = plan_against(with_commands("1.3.0", &[]), installed("1.0.0", &[]), false);
+    assert_eq!(removed(&plan), None);
 }

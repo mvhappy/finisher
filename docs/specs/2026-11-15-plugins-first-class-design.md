@@ -180,6 +180,7 @@ Each row is something a bundled feature can do and no third-party plugin can. No
 | `formatTemplates[].video.encoder` (6E Task 32) | `field:formatTemplates[].video.encoder` | 1.6 |
 | `analyzers[].artifact` naming a pack kind `@pub/name:<kind>` (#313) | `field:analyzers[].artifact.qualified` | — (after the freeze: required in `requires`) |
 | `analyzers[].artifactSchema`, a pack kind's format (#451) | `field:analyzers[].artifactSchema` | — (after the freeze: required in `requires`) |
+| `commands[].aliases`, a command's old names (#550, pl §3.8 item 6) | `field:commands[].aliases` | — (after the freeze: required in `requires`) |
 | host methods `project.snapshot`, `project.view`, `net.fetch`, `net.read`, `log` (pl §3.6) | `call:<method>` | 1.1 |
 | host methods `media.pcm`, `analysis.get`, `analysis.find`, `job.submit` (typed; `features::PENDING_FEATURES` until 8C Task 16 serves them: neither announced nor accepted in `requires`) | `call:<method>` once served | 1.4 |
 | reserved `media.frames`, `media.file`, `secret.grant` | `—` (`call:<method>` when served) | — |

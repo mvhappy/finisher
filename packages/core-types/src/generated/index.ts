@@ -1564,6 +1564,15 @@ export type Range = "full" | "limited";
  */
 export type Transfer = ("srgb" | "linear" | "unknown") | "bt709" | "pq" | "hlg";
 /**
+ * Whether a command's old name still runs (arch D54 for `plugin:` names, #550), as `fin`'s
+ * own registry aliases: `live` stands for the command, `retired` names it for rules that only
+ * tighten and lifts nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAliasState".
+ */
+export type CommandAliasState = "live" | "retired";
+/**
  * What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host
  * under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
  * fin-core decides (spec §2.5).
@@ -7299,6 +7308,20 @@ export interface ColourTags {
   transfer: Transfer;
 }
 /**
+ * A command's old name (#550): the registry's alias shape, no dates. A deny or ask written for
+ * it holds whatever its state; a remembered allow of it lifts only while it is `live`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAlias".
+ */
+export interface CommandAlias {
+  /**
+   * The command grammar, owned by no other name or alias of the plugin.
+   */
+  name: string;
+  state: CommandAliasState;
+}
+/**
  * A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a
  * `plugin.command` job.
  *
@@ -7306,6 +7329,10 @@ export interface ColourTags {
  * via the `definition` "CommandContribution".
  */
 export interface CommandContribution {
+  /**
+   * Old names of the command (#550), at most 16; host feature `field:commands[].aliases`.
+   */
+  aliases?: CommandAlias[];
   args: SchemaSubset;
   /**
    * `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
@@ -10014,7 +10041,9 @@ export interface PlanSource {
  * A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
  * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
  * `modelLicence {model, license}` (a model off pl §18.2's list),
- * `registryStale {days}`.
+ * `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
+ * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
+ * {names}` (one the planned version lists as a retired alias: it stops running).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -10033,6 +10062,13 @@ export interface PlanWarning {
  * via the `definition` "InstalledPlugin".
  */
 export interface InstalledPlugin {
+  /**
+   * The installed version's command spellings that run today, its current names and live
+   * aliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names
+   * those the planned version lacks and `commandsRetired` those it retires. Empty in what a commit
+   * returns.
+   */
+  commands?: string[];
   /**
    * The package directory, relative to `<server-data>/plugins` (`/`-separated).
    */

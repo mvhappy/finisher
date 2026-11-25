@@ -46,6 +46,8 @@ export interface RulesRpcDeps {
   /** The folder of a project (open, else indexed). */
   readonly dirOf: (projectId: string) => string | undefined;
   readonly principalOf: (options: object) => Principal;
+  /** How a rule's command is reported among old names (default the exported registry's; the server's knows plugin commands, #550). */
+  readonly naming?: CommandNaming;
 }
 
 const inReach = (p: Principal, projectId: string) => p.projects === "*" || p.projects.includes(projectId);
@@ -76,6 +78,8 @@ export function listed(r: Rule | LocalRule, applies: boolean, remembered = false
 }
 
 export function rulesHandlers(deps: RulesRpcDeps) {
+  /** `listed` through the server's naming (plugin commands' old names too, #550). */
+  const listedAs = (r: Rule | LocalRule, applies: boolean, remembered = false) => listed(r, applies, remembered, deps.naming ?? NAMING);
   const { guard, store, rules, ruleStore } = deps;
   const by = deps.principalOf;
   /** A local rule is in reach when its project (or its session's) is. */
@@ -104,7 +108,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           // The server's layers and every local rule the caller reaches.
           const serverData = rules.serverData;
           return {
-            rules: [...managedRules(serverData), ...ruleStore.all().filter((r) => ruleInReach(p, r)), ...userRules(serverData)].map((r) => listed(r, true, r.layer === "local" && ruleStore.proves(r, undefined))),
+            rules: [...managedRules(serverData), ...ruleStore.all().filter((r) => ruleInReach(p, r)), ...userRules(serverData)].map((r) => listedAs(r, true, r.layer === "local" && ruleStore.proves(r, undefined))),
           };
         }
         const layered = yield* sync(() => rules.layers({ ...(session === undefined ? {} : { session }), ...(project === undefined ? {} : { projectIds: [project] }) }));
@@ -117,8 +121,8 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         return {
           rules: [
             // A remembered portable deny as its file holds it, not as expanded here (#687 P1).
-            ...layered.rules.map((r) => flagged(originOf(r), listed(originOf(r), true, layered.lifts?.remembered.has(r) === true))),
-            ...[...(file?.ignored ?? []), ...(file?.remembered.applies === false ? file.remembered.rules : [])].map((r) => flagged(r, listed(r, false))),
+            ...layered.rules.map((r) => flagged(originOf(r), listedAs(originOf(r), true, layered.lifts?.remembered.has(r) === true))),
+            ...[...(file?.ignored ?? []), ...(file?.remembered.applies === false ? file.remembered.rules : [])].map((r) => flagged(r, listedAs(r, false))),
           ],
           ...(file === undefined ? {} : { projectRules: file.status }),
           ...(file?.rulesHash === undefined ? {} : { rulesHash: file.rulesHash }),
@@ -152,7 +156,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           }),
         );
         audited("agent.rule.add", p, ruleDetails("agent.rules.add", rule));
-        return { rule: listed(rule, true) };
+        return { rule: listedAs(rule, true) };
       })),
     "agent.rules.remove": ({ id, projectId }: { id: string; projectId?: string }, options: object) =>
       guard("agent.rules.remove", sync(() => {
@@ -203,4 +207,4 @@ export function rulesHandlers(deps: RulesRpcDeps) {
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) =>
-  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roles: ctx.agentRuntime.roles, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf });
+  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roles: ctx.agentRuntime.roles, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming });

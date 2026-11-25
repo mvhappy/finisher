@@ -140,6 +140,8 @@ export interface HookConfigDeps {
   /** The folder of a project (open, else indexed). */
   readonly dirOf: (projectId: string) => string | undefined;
   readonly plugins?: () => readonly PluginHookRow[];
+  /** How a hook's `match` is reported among old names (default the exported registry's; the server's knows plugin commands, #550). */
+  readonly naming?: CommandNaming;
 }
 
 const BLOCKING: readonly HookEvent[] = (Object.keys(HOOK_CLASSES) as HookEvent[]).filter((e) => HOOK_CLASSES[e] === "blockingBefore");
@@ -472,11 +474,12 @@ export class HookConfig {
 
   /** `agent.hooks.list`'s answer: every layer's hooks, a project file's with whether it applies. */
   list(projectId: string | undefined): AgentHooksListSuccess {
-    if (projectId === undefined) return { hooks: [...this.#server(), ...this.#plugins()].map((h) => listedHook(h, true)) };
+    const naming = this.#d.naming ?? NAMING;
+    if (projectId === undefined) return { hooks: [...this.#server(), ...this.#plugins()].map((h) => listedHook(h, true, naming)) };
     const p = this.project(projectId);
-    const file = [...p.hooks.map((h) => listedHook(h, true)), ...p.ignored.map((h) => listedHook(h, false))];
-    const server = this.#server().map((h) => listedHook(h, true));
-    const rest = [...this.#local(projectId), ...this.#plugins()].map((h) => listedHook(h, true));
+    const file = [...p.hooks.map((h) => listedHook(h, true, naming)), ...p.ignored.map((h) => listedHook(h, false, naming))];
+    const server = this.#server().map((h) => listedHook(h, true, naming));
+    const rest = [...this.#local(projectId), ...this.#plugins()].map((h) => listedHook(h, true, naming));
     return {
       hooks: [...server, ...file, ...rest],
       projectHooks: p.status,
