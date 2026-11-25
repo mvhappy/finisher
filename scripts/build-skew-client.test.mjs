@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { seamMissing } from "./build-skew-client.mjs";
@@ -94,6 +94,10 @@ function repo({ wasmJs = WASM_FULL, nullPin = false } = {}) {
   return { root, old };
 }
 
+const WIN = process.platform === "win32";
+/** The environment's own spelling of PATH (`Path` on Windows), so the stub's dir is not a second key. */
+const PATH_KEY = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+
 /** A fresh target dir and a PATH whose `pnpm` only logs its arguments. */
 function env(extra = {}) {
   const dir = fixtureRoot({});
@@ -101,15 +105,18 @@ function env(extra = {}) {
   const log = join(dir, "log.txt");
   writeFileSync(log, "");
   mkdirSync(bin);
-  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "${log}"\n`);
-  chmodSync(join(bin, "pnpm"), 0o755);
+  // The script runs `pnpm` through the shell on Windows, which finds `pnpm.cmd` (#719).
+  if (WIN) writeFileSync(join(bin, "pnpm.cmd"), `@>>"${log}" echo pnpm %*\r\n`); // redirect first: a final digit argument is not a handle
+  else writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "${log}"\n`);
+  if (!WIN) chmodSync(join(bin, "pnpm"), 0o755);
   const target = join(dir, "target");
   return {
     target,
     log,
+    bin,
     vars: {
       ...process.env,
-      PATH: `${bin}:${process.env.PATH}`,
+      [PATH_KEY]: `${bin}${delimiter}${process.env[PATH_KEY]}`,
       CARGO_TARGET_DIR: target,
       FIN_WASM_DIR: join(dir, "elsewhere"),
       FIN_SKEW_MIN_FREE_GB: "0",
@@ -125,7 +132,7 @@ function run(root, e, ...args) {
 }
 
 const worktrees = (root) => git(root, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree "));
-const logLines = (e) => readFileSync(e.log, "utf8").split("\n").filter(Boolean);
+const logLines = (e) => readFileSync(e.log, "utf8").split(/\r?\n/).filter(Boolean); // `pnpm.cmd` echoes CRLF
 
 test("null_pin_builds_nothing", () => {
   const { root } = repo({ nullPin: true });
@@ -250,10 +257,11 @@ test("failed_build_leaves_no_worktree", () => {
   assert.equal(again.code, 0, again.out);
 });
 
-test("a build step killed by a signal drops the worktree and exits 128 + the signal", () => {
+// POSIX signals only: Windows has no SIGTERM to kill a step with.
+test("a build step killed by a signal drops the worktree and exits 128 + the signal", { skip: WIN }, () => {
   const { root, old } = repo();
   const e = env();
-  writeFileSync(join(e.vars.PATH.split(":")[0], "pnpm"), "#!/bin/sh\nkill -TERM $$\n");
+  writeFileSync(join(e.bin, "pnpm"), "#!/bin/sh\nkill -TERM $$\n");
   const r = run(root, e);
   assert.equal(r.code, 143, r.out);
   assert.match(r.out, /SKEW_BUILD_INTERRUPTED: .*SIGTERM/);

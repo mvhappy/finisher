@@ -1043,7 +1043,13 @@ describe("the instance gate, mid-instance", () => {
       await withBox(sandboxDeps(), async (box) => {
         const l = probeLaunch(box, OS, "auto", binary, { codexSandbox });
         expect(l.codexSandbox).toBe(codexSandbox);
-        expect(checkThread({ ...dfa, cwd: l.startParams.cwd! }, l), codexSandbox).toBeNull();
+        if (OS === "win32") {
+          // Never on Windows (Q-W, `threadPolicy`): the mode's own policy, so the fallback's thread is refused (#710).
+          expect(l.startParams.sandbox, codexSandbox).not.toBe("danger-full-access");
+          expect(verdictOf(checkThread({ ...dfa, cwd: l.startParams.cwd! }, l)), codexSandbox).toMatchObject({ code: "PROVIDER_VERSION", missing: "approvalPolicy" });
+        } else {
+          expect(checkThread({ ...dfa, cwd: l.startParams.cwd! }, l), codexSandbox).toBeNull();
+        }
       });
     }
     // Nothing else is admitted: on-request with full access lets every patch through unasked;

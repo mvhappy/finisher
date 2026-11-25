@@ -6,7 +6,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { blake3Hex } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -93,7 +93,8 @@ async function setup(readOnly = false) {
     branches: () => Effect.succeed({ branches: [{ id: "main", state: "active" }] }),
   } as never;
   const locate = async (_p: string, path: string) =>
-    path.startsWith(`${dir}/`) ? { root: { kind: "project" as const }, path: relative(dir, path) } : { root: { kind: "folder" as const, id: FOLDER }, path: relative(outside, path) };
+    // The host's separator: on Windows the paths carry `\` (#707).
+    path.startsWith(`${dir}${sep}`) ? { root: { kind: "project" as const }, path: relative(dir, path).replaceAll(sep, "/") } : { root: { kind: "folder" as const, id: FOLDER }, path: relative(outside, path).replaceAll(sep, "/") };
   const relink = new LegacyRelink({ registry, locate });
   return { relink, assets, commits, inProject, elsewhere, dir, hooks, apply };
 }
