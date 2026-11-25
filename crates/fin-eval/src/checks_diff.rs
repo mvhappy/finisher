@@ -142,6 +142,21 @@ fn continues(a: &Item, b: &Item) -> Result<bool, String> {
                 source_in: sy,
             },
         ) => x == y && after(*sx, one)? == *sy,
+        // A split generator: same kind, params and seed, generator time continuing.
+        (
+            ItemBody::Generator {
+                generator: x,
+                params: px,
+                source_in: sx,
+                seed: dx,
+            },
+            ItemBody::Generator {
+                generator: y,
+                params: py,
+                source_in: sy,
+                seed: dy,
+            },
+        ) => x == y && px == py && dx == dy && after(*sx, one)? == *sy,
         (ItemBody::Image { asset: x }, ItemBody::Image { asset: y }) => x == y,
         (ItemBody::Adjustment {}, ItemBody::Adjustment {}) => true,
         _ => false,
@@ -199,7 +214,7 @@ fn unmatched(
         .collect()
 }
 
-/// A track's transitions as (cut, kind, duration, curve) keys, sorted.
+/// A track's transitions as (cut, kind, duration, curve, params) keys, sorted.
 fn transitions(track: &Track) -> Vec<String> {
     let mut out: Vec<String> = track
         .transitions
@@ -211,7 +226,13 @@ fn transitions(track: &Track) -> Vec<String> {
                 .find(|i| i.id == t.between[0])
                 .and_then(|i| i.end().ok())
                 .map_or_else(|| "?".to_string(), |e| e.to_string());
-            format!("{cut} {:?} {} {:?}", t.kind, t.duration, t.curve)
+            let params = serde_json::to_string(&t.params).unwrap_or_default();
+            format!(
+                "{cut} {} {} {:?} {params}",
+                t.kind.as_str(),
+                t.duration,
+                t.curve
+            )
         })
         .collect();
     out.sort();
@@ -485,5 +506,40 @@ impl Cx<'_> {
             "{total} change(s) from the setup replayed without {label:?}: {}",
             shown.join("; ")
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn generator(id: &str, start: &str, source_in: &str, seed: u32, scale: f64) -> Item {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "start": start, "duration": "2", "kind": "generator",
+            "generator": "@acme/fx:noise", "params": { "scale": scale },
+            "sourceIn": source_in, "seed": seed
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_split_generator_continues_and_a_changed_one_does_not() {
+        let a = generator("gen1", "0", "1", 7, 2.5);
+        assert_eq!(
+            continues(&a, &generator("gen2", "2", "3", 7, 2.5)),
+            Ok(true)
+        );
+        for (b, why) in [
+            (generator("gen2", "2", "4", 7, 2.5), "generator time jumps"),
+            (generator("gen2", "2", "3", 8, 2.5), "another seed"),
+            (generator("gen2", "2", "3", 7, 3.0), "other params"),
+        ] {
+            assert_eq!(continues(&a, &b), Ok(false), "{why}");
+        }
+        let mut other: Item = generator("gen2", "2", "3", 7, 2.5);
+        if let ItemBody::Generator { generator, .. } = &mut other.body {
+            *generator = fin_core::KindName::parse("@acme/fx:glow").unwrap();
+        }
+        assert_eq!(continues(&a, &other), Ok(false), "another generator");
     }
 }

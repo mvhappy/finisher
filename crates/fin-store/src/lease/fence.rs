@@ -16,6 +16,8 @@
 //! A persistently damaged record therefore fences its holder at the deadline, not at once,
 //! and is then held for everyone until a confirmed takeover replaces it (spec §3.5).
 
+use std::path::Path;
+
 use super::claim;
 use super::clock::lock;
 use super::record::{self, Seen};
@@ -46,8 +48,17 @@ impl Inner {
     /// `server_now`: our server time ([`super::ServerClock::now_server_ms`]). A listing that
     /// fails (after retrying transient errors) is [`Fence::Unsure`].
     pub(super) fn no_newer_claim(&self, server_now: Option<i64>) -> Result<(), Fence> {
-        let claims = claim::list(&self.dir)
-            .map_err(|e| Fence::Unsure(format!("cannot list {}: {e}", self.dir.display())))?;
+        self.no_newer_claim_in(&self.dir, server_now)
+    }
+
+    /// [`Inner::no_newer_claim`] in `dir` (the release's folder, `super::folder`).
+    pub(super) fn no_newer_claim_in(
+        &self,
+        dir: &Path,
+        server_now: Option<i64>,
+    ) -> Result<(), Fence> {
+        let claims = claim::list(dir)
+            .map_err(|e| Fence::Unsure(format!("cannot list {}: {e}", dir.display())))?;
         let stale_ms = i64::try_from(self.params.stale_after.as_millis()).unwrap_or(i64::MAX);
         let young = |c: &claim::ClaimFile| match (server_now, c.server_ms) {
             (Some(now), Some(m)) => now - m <= stale_ms,
@@ -74,7 +85,12 @@ impl Inner {
     /// Missing, or valid and naming anyone else → [`Fence::Lost`]. Unreadable, or not one
     /// valid record after re-reading → [`Fence::Unsure`] (module docs).
     pub(super) fn verify(&self, io: &mut Io) -> Result<(), Fence> {
-        match record::read_settled(&self.path()) {
+        self.verify_at(io, &self.path())
+    }
+
+    /// [`Inner::verify`] of the record at `path`.
+    pub(super) fn verify_at(&self, io: &mut Io, path: &Path) -> Result<(), Fence> {
+        match record::read_settled(path) {
             Err(e) => Err(Fence::Unsure(format!("lease.json is unreadable: {e}"))),
             Ok(Seen::Missing) => Err(Fence::Lost("lease.json is missing".to_string())),
             Ok(Seen::Corrupt(_)) => Err(Fence::Unsure(
@@ -93,6 +109,16 @@ impl Inner {
                 r.server_id, r.epoch, r.heartbeat, self.epoch
             ))),
         }
+    }
+
+    /// Loses the lease to evidence a fence (a check or a beat) found. If `dir` no longer
+    /// reaches the folder acquired, that evidence is about another folder (or none):
+    /// [`super::Status::moved`], so a release may still mark our record there.
+    pub(super) fn fence_lost(&self, reason: String) -> super::LeaseLost {
+        // Sampled after the fence's read: a real loss followed by a move is marked moved too,
+        // which is harmless, since the release verifies the record in the folder acquired.
+        let moved = self.acquired.as_ref().is_some_and(|a| !a.is_at(&self.dir));
+        self.set_lost_as(reason, moved)
     }
 
     /// A look could not tell: the next commit must not trust an earlier full check

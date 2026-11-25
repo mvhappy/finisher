@@ -24,10 +24,11 @@ fn names_by_group() -> Vec<String> {
 
 pub fn map() -> Value {
     json!({
+        "kind": "map",
         "fin": "agent-only Finisher CLI; stdout is one JSON document, stderr is logs",
         "groups": groups(),
         "commands": names_by_group(),
-        "usage": "fin <command> ... (each listed as typed after fin); fin help <group> gives each command's usage, flags and input schema",
+        "synopsis": "fin <command> ... (each listed as typed after fin); fin help <group> gives each command's usage, flags and input schema",
         "globals": [
             "--project <dir>  # default: nearest ancestor with finisher.project.json",
             "--branch <b>  # branch to read/write (default: `fin try` switch, else main)",
@@ -37,11 +38,11 @@ pub fn map() -> Value {
         ],
         "time": "12.4s | 00:12.4 | 01:00:12.4 | f300 (frames) | 62/5; deltas are signed: +0.5s, -1s",
         "modes": "ripple (default for clips) | overwrite (default for other kinds; lift for deletes) | roll (trims); echoed as resolved.mode",
-        "write": "{rev, txId, bindings, diff, resolved}; --dry-run: {dryRun:true, txId, bindings, diff, resolved}",
-        "error": "{error:{code, message, details, fix}}",
+        "writeHelp": "{rev, txId, bindings, diff, resolved}; --dry-run: {dryRun:true, txId, bindings, diff, resolved}; batch, apply: steps (each {cmd, resolved}) in place of resolved",
+        "errorHelp": "{error:{code, message, details, fix}}",
         "exit": "0 ok, 2 USAGE, 3 validation, 4 CONFLICT, 5 SERVER_UNAVAILABLE, 6 internal, 7 denied (needs a person; do not retry), 8 APPROVAL_PENDING (a person was asked: wait, then repeat)",
-        "plugins": "fin @<pub>/<name> <command> --<arg> <v>; fin help @<pub>/<name> lists its commands",
-        "more": "fin help <group>; fin schema <cmd>",
+        "pluginsHelp": "fin @<pub>/<name> <command> --<arg> <v>; fin help @<pub>/<name> lists its commands",
+        "moreHelp": "fin help <group>; fin schema <cmd>",
     })
 }
 
@@ -98,7 +99,7 @@ mod tests {
             (7, "APPROVAL_DENIED"),
             (8, "APPROVAL_PENDING"),
         ] {
-            assert_eq!(exit_code(name), code, "{name}");
+            assert_eq!(exit_code(name, None), code, "{name}");
             assert!(
                 line.contains(&format!("{code} ")),
                 "exit {code} is not in the map: {line}"

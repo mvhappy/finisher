@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use fin_core::CoreError;
 use fin_media::RENDER_VERSION;
-use fin_media::cache::{CacheKey, EntryMeta};
-use fin_media::jobs::{ManifestProxy, ProxyCodec, ProxyTier};
+use fin_media::cache::EntryMeta;
+use fin_media::jobs::{InputName, ManifestProxy, ProxyCodec, ProxyTier};
 
 use super::state::{Cache, check_holder, check_projects};
 
@@ -97,14 +97,14 @@ impl Cache {
                     {
                         continue;
                     }
-                    let (Ok(key), Some(codec)) = (CacheKey::parse(&meta.key), codec_of(&meta))
+                    let (Ok(input), Some(codec)) = (InputName::cache(&meta.key), codec_of(&meta))
                     else {
                         continue;
                     };
                     listed.push(ManifestProxy {
                         tier,
                         key: meta.key.clone(),
-                        dir: self.entry_dir(&key).to_string_lossy().into_owned(),
+                        input,
                         codec,
                     });
                     break;

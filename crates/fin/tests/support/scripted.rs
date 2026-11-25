@@ -58,14 +58,14 @@ pub fn empty_snapshot() -> Value {
 }
 
 /// The answers every project command needs first: `project.open` (the fake project's id),
-/// `snapshot.get` ([`empty_snapshot`]) and `tx.get` (nothing under the key). `None` otherwise.
+/// `snapshot.get` ([`empty_snapshot`]) and `tx.get` (nothing under the key: `{kind: unseen}`, #571). `None` otherwise.
 pub fn basics(tag: &str) -> Option<Reply> {
     match tag {
         "project.open" => Some(Reply::Ok(
             json!({ "projectId": "01fakeproject0000000000000" }),
         )),
         "snapshot.get" => Some(Reply::Ok(empty_snapshot())),
-        "tx.get" => Some(Reply::Ok(Value::Null)),
+        "tx.get" => Some(Reply::Ok(json!({ "kind": "unseen" }))),
         _ => None,
     }
 }
@@ -91,6 +91,16 @@ fn exit(id: &Value, reply: &Reply) -> Option<Value> {
 
 impl Scripted {
     pub fn start(script: impl Fn(&str, &Value) -> Reply + Send + Sync + 'static) -> Scripted {
+        Scripted::start_with(&[], script)
+    }
+
+    /// [`Scripted::start`] whose `server.hello` announces `capabilities` (`tx.seenRev`, …).
+    pub fn start_with(
+        capabilities: &[&str],
+        script: impl Fn(&str, &Value) -> Reply + Send + Sync + 'static,
+    ) -> Scripted {
+        let capabilities: Arc<Vec<String>> =
+            Arc::new(capabilities.iter().map(|c| c.to_string()).collect());
         use interprocess::local_socket::prelude::*;
         use interprocess::local_socket::{GenericFilePath, ListenerOptions};
         let dir = tempfile::tempdir().unwrap();
@@ -109,6 +119,7 @@ impl Scripted {
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
                 let (key, seen, script) = (key.clone(), seen.clone(), script.clone());
+                let capabilities = capabilities.clone();
                 std::thread::spawn(move || {
                     let mut io = BufReader::new(conn);
                     let mut line = String::new();
@@ -119,7 +130,9 @@ impl Scripted {
                         if frame["_tag"] != "Request" {
                             continue;
                         }
-                        let answer = super::auth::handshake_answer(&frame, &key).or_else(|| {
+                        let caps: Vec<&str> = capabilities.iter().map(String::as_str).collect();
+                        let hello = super::auth::handshake_answer_with(&frame, &key, &caps);
+                        let answer = hello.or_else(|| {
                             let tag = frame["tag"].as_str().unwrap_or("");
                             seen.lock().unwrap().push(frame.clone());
                             let reply = if OWN.contains(&tag) {

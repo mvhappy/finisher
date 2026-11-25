@@ -128,44 +128,53 @@ fn fake_api_error_turn_matches_the_cli() {
     // Shaped as 2.1.321's 529 capture (`apps/finisherd/test/fixtures/claude/2.1.321/api-retry.jsonl`):
     // a synthetic `assistant` with the API error, then a `success` result with `is_error: true`,
     // `terminal_reason: "api_error"` and the status in `api_error_status`.
-    for (status, error) in [(429, "rate_limit"), (529, "server_error")] {
-        let dir = Dir::new("api-error");
-        let script = json!({"steps": [{"expect": "user", "apiErrorStatus": status}]});
-        let mut f = Fake::start(&dir, Some(script), &["--session-id", UUID], &[]);
-        f.user("hi");
-        // The init and status lines come first.
-        let a = loop {
-            let l = f.read_any();
-            if l["type"] == "assistant" {
-                break l;
-            }
-        };
-        assert_eq!(a["type"], "assistant");
-        assert_eq!(a["message"]["model"], "<synthetic>");
-        assert_eq!(a["error"], error);
-        assert_eq!(a["is_api_error_message"], true);
-        assert_eq!(a["api_error_status"], status);
-        let text = a["message"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert!(text.starts_with(&format!("API Error: {status}")), "{text}");
-        let r = f.read_any();
-        assert_eq!(r["type"], "result");
-        assert_eq!(r["subtype"], "success");
-        assert_eq!(r["is_error"], true);
-        assert_eq!(r["api_error_status"], status);
-        assert_eq!(r["terminal_reason"], "api_error");
-        assert_eq!(r["stop_reason"], "stop_sequence");
-        assert_eq!(r["result"], text);
-        assert_eq!(r["modelUsage"], json!({}));
-        assert_eq!(r["total_cost_usd"], 0.0);
-        assert_eq!(
-            f.finish().code(),
-            Some(1),
-            "EOF after an is_error turn exits 1"
-        );
-    }
+    api_error_turn(529, "server_error");
+}
+
+#[test]
+fn fake_api_error_429_is_modelled_on_the_529_capture() {
+    // No 429 is captured: its shape is the 529's with the status, `error: "rate_limit"` and the
+    // CLI's rate-limit text, a model of the CLI, not a match to a capture.
+    api_error_turn(429, "rate_limit");
+}
+
+fn api_error_turn(status: u16, error: &str) {
+    let dir = Dir::new("api-error");
+    let script = json!({"steps": [{"expect": "user", "apiErrorStatus": status}]});
+    let mut f = Fake::start(&dir, Some(script), &["--session-id", UUID], &[]);
+    f.user("hi");
+    // The init and status lines come first.
+    let a = loop {
+        let l = f.read_any();
+        if l["type"] == "assistant" {
+            break l;
+        }
+    };
+    assert_eq!(a["type"], "assistant");
+    assert_eq!(a["message"]["model"], "<synthetic>");
+    assert_eq!(a["error"], error);
+    assert_eq!(a["is_api_error_message"], true);
+    assert_eq!(a["api_error_status"], status);
+    let text = a["message"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.starts_with(&format!("API Error: {status}")), "{text}");
+    let r = f.read_any();
+    assert_eq!(r["type"], "result");
+    assert_eq!(r["subtype"], "success");
+    assert_eq!(r["is_error"], true);
+    assert_eq!(r["api_error_status"], status);
+    assert_eq!(r["terminal_reason"], "api_error");
+    assert_eq!(r["stop_reason"], "stop_sequence");
+    assert_eq!(r["result"], text);
+    assert_eq!(r["modelUsage"], json!({}));
+    assert_eq!(r["total_cost_usd"], 0.0);
+    assert_eq!(
+        f.finish().code(),
+        Some(1),
+        "EOF after an is_error turn exits 1"
+    );
 }
 
 #[test]

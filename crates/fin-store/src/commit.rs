@@ -10,6 +10,7 @@ use fin_core::{
 use serde_json::{Value, json};
 
 use crate::branch::lineage;
+use crate::branch::seen_window::{self, SeenRead};
 use crate::db::{self, Counters};
 use crate::write::{Draft, WriteCtx};
 use crate::{Generation, Store, StoreError};
@@ -42,7 +43,23 @@ impl Store {
     ///   the re-run at the head failed) and `details.conflicts`. A tx that does not apply at
     ///   its own base fails with that error, unless the op that failed there (or one before
     ///   it) conflicts with what was committed since.
+    ///   Each conflict naming a record carries `details.since {rev, author}` (arch D41).
     /// - `baseRev` ahead of the head is `BASE_REV_AHEAD`.
+    /// - `seenRev` (arch D41, #303; `branch::seen_window`): the rev the author last read. It
+    ///   needs [`CommitOpts::seen_generation`] (else `INVALID_OP {field: seenGeneration}`),
+    ///   checked under the lock after the base's generation: a cursor from a rewound line is
+    ///   `HISTORY_REWOUND` with `details.seenRev`, even when its rev exists again. Above the head
+    ///   it is `BASE_REV_AHEAD {field: "seenRev"}`. After `expectRev` and those checks, the
+    ///   write is judged over `(min(seenRev, baseRev), head]` against other authors' records
+    ///   (`fin_core::rebase::judge_rewinding`, on the apply's own diff at the base); a stale one
+    ///   must then rebase to the ops sent, canonical at the base, else `CONFLICT {reason:
+    ///   MOVED_SINCE_SEEN}` naming the first record after its base, whoever wrote it. A window
+    ///   over `SEEN_WINDOW_MAX` revs is `CONFLICT {reason: SEEN_TOO_OLD}`, before any record is
+    ///   read. A write that does not apply is the `CONFLICT` of the record that removed or
+    ///   changed what the failed op names, when another author's did, else its own error. Every
+    ///   such `CONFLICT` carries `details.seen {seenRev, baseRev, head, branch}`; the stored
+    ///   `seenRev` is the one sent. A dry run judges too; a committed txId's retry is answered
+    ///   from the log whatever its `seenRev`.
     /// - While the project is read-only ([`Store::read_only`]: a fork, a conflict copy, a
     ///   newer format, an import error, the lease held elsewhere or lost, or not yet caught up
     ///   after acquiring it): `PROJECT_READ_ONLY` with `details.reason` and `fix`.
@@ -139,6 +156,9 @@ impl Store {
         opts: &CommitOpts,
         dry_run: bool,
     ) -> Result<CommittedTx, StoreError> {
+        // Every answer starts with none (#634): a refusal of its shape, and a retry answered
+        // before any write.
+        self.seen_through = None;
         check_shape(&tx)?;
         // The stored intent never holds a `clip.*` alias, nor a schema-1 shape (plan 4C
         // Decision 6).
@@ -195,6 +215,7 @@ fn plan(
     if let Some(g) = generation {
         crate::history::check(txn, &tx.branch, g, tx.base_rev)?;
     }
+    seen_window::check_cursor(txn, tx, opts.seen_generation.as_ref())?;
     if let Some(expected) = opts.expect_rev
         && expected != head.rev
     {
@@ -206,27 +227,74 @@ fn plan(
             .with_fix("read the project head and send its rev as baseRev")
             .into());
     }
+    seen_window::check_ahead(tx, head.rev)?;
+    // A tx with `seenRev`: its window, refused before any record is read when too long.
+    let seen = match tx.seen_rev {
+        Some(s) => Some(SeenRead::read(txn, tx, s, head.rev)?),
+        None => None,
+    };
     let mut ids = Counters::load(txn)?;
     // A stale tx is rebased by the engine in the frame of its base: the tx applied there
     // gives the maps of its own ops, and the re-run at the head is the apply. Below a
-    // branch's fork, the frame and the records since come from its ancestors.
+    // branch's fork, the frame and the records since come from its ancestors. With `seenRev`
+    // the window is judged on the engine's own diff at the base, then the rebased ops must be
+    // the ones sent.
     let (tx, applied) = if tx.base_rev < head.rev {
         // `records_since` fills pending diffs first (a seeded rebuild), and the snapshots
         // that writes then serve `state_near_head`.
-        let since = lineage::records_since(txn, &tx.branch, tx.base_rev)?;
+        let read;
+        let since = match &seen {
+            Some(w) => w.after(),
+            None => {
+                read = lineage::records_since(txn, &tx.branch, tx.base_rev)?;
+                &read[..]
+            }
+        };
         let base = lineage::state_near_head(txn, &tx.branch, tx.base_rev, head.rev, &head.project)?;
-        let rebased = rebase_tx_env(&base, &head.project, tx, &since, &mut ids, env)
-            .map_err(|e| with_tx_id(e, &tx.tx_id))?;
+        let rebased =
+            rebase_tx_env(&base, &head.project, tx, since, &mut ids, env).map_err(|e| {
+                let e = with_tx_id(e, &tx.tx_id);
+                match &seen {
+                    Some(w) => w.failed(tx, &base, e),
+                    None => seen_window::with_since(e, since),
+                }
+            })?;
+        if let Some(w) = &seen {
+            w.judge(
+                tx,
+                &rebased.own,
+                &base,
+                &head.project,
+                Some(&rebased.tx.ops),
+            )?;
+        }
         (rebased.tx, rebased.applied)
     } else {
         // The intent names the keys its keyframe ops met (spec §5.12). A tx that cannot be
         // canonicalised fails the apply below with the same error.
+        let sent = tx;
         let tx = fin_core::canonicalize(&head.project, tx).unwrap_or_else(|_| tx.clone());
-        let applied = apply_tx_env(&head.project, &tx, &mut ids, ApplyMode::Client, env)?;
+        let applied =
+            apply_tx_env(&head.project, &tx, &mut ids, ApplyMode::Client, env).map_err(|e| {
+                match &seen {
+                    Some(w) => w.failed(sent, &head.project, e),
+                    None => e,
+                }
+            })?;
+        if let Some(w) = &seen {
+            w.judge(sent, &applied.diff, &head.project, &head.project, None)?;
+        }
         (tx, applied)
     };
     ids.save(txn)?;
-    ctx.append(Draft {
+    // A rewind since the cursor's generation, above its rev (`check_cursor` passed): the
+    // own-records advance stops below it, where that generation still holds (#634 re-check).
+    let rewound = match (&seen, opts.seen_generation.as_ref()) {
+        (Some(_), Some(g)) => crate::history::rewound_from(txn, &tx.branch, g)?,
+        _ => None,
+    };
+    let author = tx.author.clone();
+    let committed = ctx.append(Draft {
         branch: tx.branch.clone(),
         link: Link::Edit,
         intent: tx,
@@ -234,7 +302,13 @@ fn plan(
         bindings: applied.bindings,
         diff: applied.diff,
         project: applied.project,
-    })
+    })?;
+    // The own-records rule (#634): what the author's cursor may move to once this commits.
+    ctx.seen_through = seen.as_ref().map(|w| {
+        let t = w.through(&author, committed.rev);
+        rewound.map_or(t, |from| t.min(from.saturating_sub(1)))
+    });
+    Ok(committed)
 }
 
 /// How a commit is made, beyond the tx itself.
@@ -243,6 +317,10 @@ pub struct CommitOpts {
     /// The branch head the tx was written against (`tx.commit`'s `expectRev`): another head
     /// refuses the commit rather than rebasing it.
     pub expect_rev: Option<u64>,
+    /// The generation the write's `seenRev` was read at (arch D41, #303): checked under the
+    /// write lock as a base's generation is, against `seenRev`. Required with `seenRev`;
+    /// ignored without one (`branch::seen_window::check_cursor` says why).
+    pub seen_generation: Option<Generation>,
 }
 
 /// `CONFLICT {reason: headMoved, expected, head, txId, branch}` (exit 4): the store's refusal

@@ -1,7 +1,7 @@
 // The ProviderEvent schema and the runtime enums (plan 7A Task 6a).
 import { Schema } from "effect";
 import { describe, expect, it, test } from "vitest";
-import { BudgetSpec, Harness, Mode, NodeKind, PROVIDER_EVENT_TYPES, ProviderEvent, SessionStatus } from "./agent-events.ts";
+import { BudgetSpec, Harness, KnownNodeKind, Mode, PROVIDER_EVENT_TYPES, ProviderEvent, SessionStatus } from "./agent-events.ts";
 
 const samples: ProviderEvent[] = [
   { type: "turnStarted" },
@@ -89,8 +89,8 @@ describe("runtime enums", () => {
     expect(Harness.literals).toEqual(["builtin", "claudeCode", "codex", "fake", "plugin"]);
     expect(Mode.literals).toEqual(["plan", "draft", "auto"]);
     expect(SessionStatus.literals).toEqual(["starting", "idle", "running", "waitingApproval", "interrupted", "ended"]);
-    expect(NodeKind.literals).toContain("toolCall");
-    expect(NodeKind.literals).toHaveLength(13);
+    expect(KnownNodeKind.literals).toContain("toolCall");
+    expect(KnownNodeKind.literals).toHaveLength(13);
     expect(Schema.decodeUnknownSync(BudgetSpec)({ tokens: 5, moneyMicros: 0 })).toEqual({ tokens: 5, moneyMicros: 0 });
     expect(() => Schema.decodeUnknownSync(BudgetSpec)({ tokens: -5 })).toThrow();
   });

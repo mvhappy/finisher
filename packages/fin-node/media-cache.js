@@ -41,6 +41,10 @@ export class MediaCache {
     return this.#native.entryDir(key) ?? null;
   }
 
+  get root() {
+    return this.#native.root;
+  }
+
   lookup(key) {
     return json(this.#native.lookup(key));
   }

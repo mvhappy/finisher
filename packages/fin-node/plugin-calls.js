@@ -21,14 +21,14 @@ export function pluginProjectView(projectJson, range, budget) {
   return JSON.parse(sync(() => native.pluginProjectView(projectJson, range ?? null, budget ?? null)));
 }
 
-/** `projectJson` as a plugin reads it (#439): each absolute asset path is its file name; JSON. */
-export function pluginRedactProject(projectJson) {
-  return sync(() => native.pluginRedactProject(projectJson));
+/** `projectJson` as a plugin reads it (#439, #545): each absolute asset path, and each path inside a text position, is its file name; JSON. */
+export function pluginRedactProject(projectJson, roots) {
+  return sync(() => native.pluginRedactProject(projectJson, roots === undefined ? null : [...roots]));
 }
 
-/** `json` (a hook payload) as a plugin reads it (#511): each string outside the project is its file name; JSON. */
-export function pluginRedactPaths(json) {
-  return sync(() => native.pluginRedactPaths(json));
+/** `json` (a hook payload) as a plugin reads it (#511, #545): each path, whole or inside text, is its file name; JSON. */
+export function pluginRedactPaths(json, roots) {
+  return sync(() => native.pluginRedactPaths(json, roots === undefined ? null : [...roots]));
 }
 
 /** A command's argument schema compiled once (sp8b Task 9): `validate(args)`. */
@@ -43,6 +43,6 @@ export class PluginCommandArgs {
 }
 
 /** A `plugin.command` job's result decoded and, for a transaction, checked against the project the plugin saw. */
-export function pluginCommandOutcome(projectJson, out, txFields) {
-  return JSON.parse(sync(() => native.pluginCommandOutcome(projectJson, JSON.stringify(out === undefined ? null : out), JSON.stringify(txFields))));
+export function pluginCommandOutcome(projectJson, out, txFields, seenJson) {
+  return JSON.parse(sync(() => native.pluginCommandOutcome(projectJson, JSON.stringify(out === undefined ? null : out), JSON.stringify(txFields), seenJson ?? null)));
 }

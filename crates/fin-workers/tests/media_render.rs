@@ -22,21 +22,21 @@ use fin_container::{Demuxer, Limits};
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::{
     AssetAdd, AudioInfo, Curve, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational,
-    Resolution, SCHEMA_VERSION, TransitionKind, TransitionSet, Tx, VideoInfo, apply_tx,
+    Resolution, SCHEMA_VERSION, TransitionKind, TransitionSet, Tx, VideoInfo, apply_internal,
     new_project,
 };
 use fin_jobs::HostMsg;
 use fin_media::export::template::find;
 use fin_media::jobs::render::ExportReport;
 use fin_media::jobs::{
-    JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PlanSample,
+    InputName, JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, PlanSample,
     RenderManifest, RenderParams, RenderPurpose, RenderRange, RenderResult, audio_plan_hash,
 };
 use fin_media::testing::read_id_y;
 use fin_media::{Matrix, Primaries, Range, Size, Transfer, VideoCodec, frame_at};
 use media_support::{gpu_or_skip, plan_hash, worker_env};
 use serde_json::{Value, json};
-use support::{Job, Run, expect_of, no_calls, spawn_with};
+use support::{Job, Run, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 const KIND: &str = "media.render";
 const FILES: [&str; 3] = ["in/snapshot.json", "in/manifest.json", "out/"];
@@ -67,6 +67,9 @@ fn tx(ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -107,7 +110,7 @@ fn fixture() -> Fixture {
     let ops = vec![
         AssetAdd::media(
             "$v",
-            av1.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(av1.to_str().unwrap()),
             Rational::new(i64::from(CLIP_FRAMES), 30).unwrap(),
             Some(VideoInfo {
                 width: SIZE.width,
@@ -123,7 +126,7 @@ fn fixture() -> Fixture {
         .into(),
         AssetAdd::media(
             "$a",
-            wav_path.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(wav_path.to_str().unwrap()),
             s(6),
             None,
             Some(AudioInfo {
@@ -139,9 +142,10 @@ fn fixture() -> Fixture {
             id: "$x".into(),
             track: "t1".into(),
             between: ["$c1".into(), "$c2".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: s(1),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into(),
         clip("$s", "t2", 0, "$a", 6, 0),
@@ -151,14 +155,14 @@ fn fixture() -> Fixture {
         width: SIZE.width,
         height: SIZE.height,
     };
-    let project = apply_tx(&p, &tx(ops), &mut MemIds::after(&p))
+    let project = apply_internal(&p, &tx(ops), &mut MemIds::after(&p))
         .unwrap()
         .project;
     let id_of = |path: &Path| {
         let a = project
             .assets
             .values()
-            .find(|a| a.path == path.to_str().unwrap());
+            .find(|a| a.location.path == path.to_str().unwrap());
         a.unwrap().id.clone()
     };
     Fixture {
@@ -170,35 +174,35 @@ fn fixture() -> Fixture {
     }
 }
 
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
-
 impl Fixture {
     fn manifest(&self) -> RenderManifest {
-        let asset = |id: &str, fp: &str, p: &Path| ManifestAsset {
+        let asset = |id: &str, fp: &str| ManifestAsset {
             asset: id.into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: Some(original(p)),
+            input: InputName::asset(id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         };
         RenderManifest {
             version: MANIFEST_VERSION,
-            assets: vec![
-                asset(&self.ids[0], "fp-av1", &self.av1),
-                asset(&self.ids[1], "fp-wav", &self.wav),
-            ],
+            assets: vec![asset(&self.ids[0], "fp-av1"), asset(&self.ids[1], "fp-wav")],
             fonts: ManifestFonts::default(),
             pcm: Default::default(),
         }
+    }
+
+    /// Both originals, bound present.
+    fn binding(&self) -> fin_media::jobs::InputBinding {
+        binding([
+            (
+                InputName::asset(&self.ids[0]).unwrap(),
+                bound_file(&self.av1),
+            ),
+            (
+                InputName::asset(&self.ids[1]).unwrap(),
+                bound_file(&self.wav),
+            ),
+        ])
     }
 
     /// `[from, to)` with `av1-web`, the plan samples and the audio plan the host's `prepare`
@@ -253,11 +257,7 @@ impl Fixture {
             serde_json::to_vec(&snapshot).unwrap(),
         )
         .unwrap();
-        std::fs::write(
-            job.path("in/manifest.json"),
-            serde_json::to_vec(&self.manifest()).unwrap(),
-        )
-        .unwrap();
+        write_manifest(&job, &self.manifest(), &self.binding());
         job
     }
 
@@ -531,17 +531,19 @@ fn render_refuses_a_proxy_and_a_bad_audio_plan() {
     // A render manifest that lists a proxy, refused before anything is read (owner answer 4).
     let job = fx.job();
     let mut m = fx.manifest();
+    let key = "ab".repeat(32);
     m.assets[0].proxies = vec![fin_media::jobs::ManifestProxy {
         tier: fin_media::jobs::ProxyTier::Preview,
-        key: "ab".repeat(32),
-        dir: job.path("in").to_str().unwrap().into(),
+        input: InputName::cache(&key).unwrap(),
+        key,
         codec: fin_media::jobs::ProxyCodec::Av1,
     }];
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    let mut b = fx.binding();
+    b.inputs.insert(
+        m.assets[0].proxies[0].input.clone(),
+        support::bound_dir(&job.path("in")),
+    );
+    write_manifest(&job, &m, &b);
     let e = render(&job, &fx.params(s(0), s(1), RenderPurpose::Export), None)
         .error()
         .clone();

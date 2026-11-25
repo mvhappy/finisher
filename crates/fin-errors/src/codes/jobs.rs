@@ -1,8 +1,11 @@
 //! The jobs feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "jobs";
 
@@ -17,6 +20,8 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "JOBHOST_STATE", Validation),
     Entry::open(F, "JOB_FAILED", Conflict),
     Entry::open(F, "JOB_CANCELLED", Conflict),
+    // `jobs.cancel` of a job whose run had already ended (#571 item 23): nothing was cancelled.
+    Entry::typed::<JobEnded>(F, Conflict),
     Entry::open(F, "JOB_INTERRUPTED", Conflict),
     Entry::open(F, "WORKER_CRASHED", Conflict),
     Entry::open(F, "WORKER_HUNG", Conflict),
@@ -24,7 +29,6 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "JOB_TIMEOUT", Conflict),
     Entry::open(F, "POISON_ITEM", Conflict),
     Entry::open(F, "HELPER_FAILED", Conflict),
-    // The media engine's (sub-project 6) are `MEDIA_UNAVAILABLE_CODES`, `output_codes_media.rs`.
     // Jobs (5C-1 Decision 41): 50,000 unfinished jobs; no worker could be started
     // (`details.reason`); a worker built for another envelope (`details.expected`, `got`); a
     // wait that timed out; an `io:` pool two abandoned processes hold (`details.pool`); a job's
@@ -36,4 +40,20 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "WORKER_PROTOCOL_MISMATCH", Unavailable),
     Entry::open(F, "RESOURCE_STUCK", Unavailable),
     Entry::open(F, "WORKER_OOM", Unavailable),
+    // A job's staged input is missing, not a regular file, too large or badly named. Raised
+    // before the catalogue knew it; admitted untyped (#323).
+    Entry::open(F, "JOB_INPUT_INVALID", Internal),
 ];
+
+/// `JOB_ENDED` (#571 item 23): a cancel came after the job's run ended; `state` is how it ended
+/// (or `running` past its last cancellable phase, the hooks).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobEnded {
+    pub job: String,
+    pub state: String,
+}
+
+impl Details for JobEnded {
+    const CODE: &'static str = "JOB_ENDED";
+}

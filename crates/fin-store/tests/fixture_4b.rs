@@ -51,7 +51,9 @@ fn fixture_4b_opens_with_relocate() {
             current(&want["project"]),
             "{branch} project"
         );
-        let stacks = store.undo_stacks(branch, "fixture").unwrap();
+        let stacks = store
+            .undo_stacks(branch, &fin_core::history::stack_key("fixture"))
+            .unwrap();
         assert_eq!(
             serde_json::to_value(&stacks).unwrap(),
             expected["stacks"][branch],
@@ -337,6 +339,7 @@ fn undo_of_4b_record_after_upgrade() {
     let req = |id: &str, dry_run: bool, after_seq: Option<u64>| HistoryReq {
         tx_id: id.into(),
         author: "fixture".into(),
+        stack: None,
         branch: MAIN.into(),
         dry_run,
         args_hash: None,

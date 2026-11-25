@@ -82,7 +82,7 @@ export async function run() {
       assertEqual(wave.state, "ready", `the waveform of ${asset}`);
     }
     const made = recipes();
-    assertEqual([made.pcm48?.entries, made.wave?.entries], [2, 2], "cache entries: a pcm48 feed and a waveform per asset");
+    assertEqual([made.pcm48?.entriesTotal, made.wave?.entriesTotal], [2, 2], "cache entries: a pcm48 feed and a waveform per asset");
     assertEqual(f(["media", "pcm", id("a1")]).cached, true, "the second ask is a cache hit");
 
     step(4, "fin listen --json against the golden");

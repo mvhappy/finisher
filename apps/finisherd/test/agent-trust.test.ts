@@ -1,8 +1,10 @@
 // Project trust for command rules (sub-project 7B Task 2, Decision 6; spec §9.4): a project's
 // `finisher.rules.json` applies only once a person trusts it, and stops again when the file
-// changes; local rules apply with no trust; trusting is human-only with the typed code. Also
-// the console's `agent rules` and `project trust`, and agent migration 0004.
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+// changes; local rules apply with no trust; trusting is human-only with the typed code. Its
+// remembered rules (`finisher.remembered.json`, #678) apply with any trust row. Also the console's
+// `agent rules` and `project trust`, and agent migration 0004.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +15,7 @@ import { agent0002 } from "../src/control/migrations/agent/0002.ts";
 import { agent0003 } from "../src/control/migrations/agent/0003.ts";
 import { agent0004 } from "../src/control/migrations/agent/0004.ts";
 import "../src/agent/store.ts";
+import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { RULES_FILE } from "../src/agent/trust.ts";
 import { CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -74,8 +77,8 @@ describe("project trust", () => {
     expect(listed.rules.find((r) => r.id === "p1")).toMatchObject({ layer: "project", applies: false });
     // Trusted by a person with the typed code: the deny applies.
     expect(code(await owner.call("agent.project.trust", { projectId, expectedHash: listed.rulesHash }))).toBe("CONFIRMATION_REQUIRED");
-    const trusted = ok<{ rulesHash: string; rules: number }>(await trust(owner, projectId));
-    expect(trusted).toMatchObject({ rules: 1, rulesHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) });
+    const trusted = ok<{ rulesHash: string; rulesTotal: number }>(await trust(owner, projectId));
+    expect(trusted).toMatchObject({ rulesTotal: 1, rulesHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) });
     expect(await projectRulesOf(local, session.id)).toBe("trusted");
     const e = await checkpoint(a, projectId, root);
     expect(e.ok ? undefined : [e.error.code, (e.error.details as { rule: string; layer: string }).rule, (e.error.details as { layer: string }).layer]).toEqual(["RULE_DENIED", "p1", "project"]);
@@ -146,7 +149,7 @@ describe("project trust", () => {
     const of = (kind: string) => entries.find((x) => x.kind === kind)?.details;
     expect(of("agent.rule.add")).toEqual({ rpc: "agent.rules.add", ruleId: rule.id, layer: "local", value: "deny", projectId, sessionId: session.id });
     expect(of("agent.rule.remove")).toEqual({ rpc: "agent.rules.remove", ruleId: rule.id, layer: "local", value: "deny", projectId, sessionId: session.id });
-    expect(of("agent.project.trust")).toEqual({ rpc: "agent.project.trust", projectId, rulesHash });
+    expect(of("agent.project.trust")).toEqual({ rpc: "agent.project.trust", projectId, rulesHash, rememberedHash: "none", adopted: 0 });
   });
 
   test("a session's own local rules go with the session", async () => {
@@ -179,6 +182,108 @@ describe("project trust", () => {
       const e = await c.call("agent.project.trust", { projectId, expectedHash: "none" });
       expect(e.ok ? undefined : [e.error.code, (e.error.details as { reason?: string }).reason]).toEqual(["SCOPE_DENIED", "principalKind"]);
     }
+  });
+});
+
+// A project's remembered rules (owner decision 2026-11-24, #678): `finisher.remembered.json`, not
+// part of the trusted hash, applies whenever the project has a trust row on this server; only exact
+// allow/deny entries are taken, the rest skipped and listed, never a deny of everything.
+describe("the remembered file (#678)", () => {
+  const writeRemembered = (dir: string, body: unknown) => writeFileSync(join(dir, REMEMBERED_FILE), typeof body === "string" ? body : JSON.stringify(body));
+  type Listing = { rules: Array<Rule & { applies: boolean }>; projectRules?: string; rulesHash?: string; rememberedSkipped?: Array<{ id?: string; reason: string }> };
+  const listing = async (c: NdjsonClient, projectId: string) => ok<Listing>(await c.call("agent.rules.list", { projectId }));
+
+  test("it applies with a trust row whatever the rules file's state, and not at all without one; it is no part of rulesHash", async () => {
+    const { owner, projectId, dir, session, a } = await setUp();
+    const root = session.rootBranch!;
+    writeRemembered(dir, { version: 1, rules: [{ id: "m-deny", effect: "deny", command: "checkpoint" }] });
+    // No trust row: listed, not applying; the hash is the rules file's alone (none).
+    expect(code(await checkpoint(a, projectId, root))).toBeUndefined();
+    const before = await listing(owner, projectId);
+    expect(before).toMatchObject({ projectRules: "none", rulesHash: "none" });
+    expect(before.rules.find((r) => r.id === "m-deny")).toMatchObject({ layer: "project", source: REMEMBERED_FILE, applies: false });
+    ok(await trust(owner, projectId));
+    expect(code(await checkpoint(a, projectId, root))).toBe("RULE_DENIED");
+    expect((await listing(owner, projectId)).rules.find((r) => r.id === "m-deny")).toMatchObject({ applies: true });
+    // The rules file appears (changed since trusted): its rules stop, the remembered deny stands.
+    writeRules(dir, [{ id: "p1", effect: "deny", command: "render" }]);
+    const changed = await listing(owner, projectId);
+    expect(changed.projectRules).toBe("changed");
+    expect(changed.rules.filter((r) => r.layer === "project").map((r) => [r.id, r.applies])).toEqual([["m-deny", true], ["p1", false]]);
+    const e = await checkpoint(a, projectId, root);
+    expect(e.ok ? undefined : e.error.details).toMatchObject({ rule: "m-deny", layer: "project", source: REMEMBERED_FILE });
+    // Editing the remembered file never changes the rules file's hash.
+    writeRemembered(dir, { version: 1, rules: [] });
+    expect((await listing(owner, projectId)).rulesHash).toBe(changed.rulesHash);
+    expect(code(await checkpoint(a, projectId, root))).toBeUndefined();
+  });
+
+  test("only exact allow/deny entries apply: glob, where, ask, bare-tool and invalid entries are skipped and listed", async () => {
+    const { owner, projectId, dir, session, a } = await setUp();
+    const bad = [
+      { id: "glob", effect: "deny", command: "**" },
+      { id: "glob2", effect: "deny", command: "history.*" },
+      { id: "where", effect: "deny", command: "checkpoint", where: { mode: "draft" } },
+      { id: "ask", effect: "ask", command: "checkpoint" },
+      { id: "bare", effect: "deny", command: "tool:Read" },
+      { id: "nocmd", effect: "deny" },
+      "not a rule",
+    ];
+    writeRemembered(dir, { version: 1, rules: bad });
+    ok(await trust(owner, projectId));
+    // None of them applies: no deny of everything, no glob.
+    expect(code(await checkpoint(a, projectId, session.rootBranch!))).toBeUndefined();
+    writeRemembered(dir, { version: 1, rules: [...bad, { id: "ok", effect: "deny", command: "checkpoint" }, { id: "ok", effect: "deny", command: "export" }] });
+    const l = await listing(owner, projectId);
+    expect(l.rules.filter((r) => r.source === REMEMBERED_FILE).map((r) => r.id)).toEqual(["ok"]);
+    expect(l.rememberedSkipped).toEqual([
+      { id: "glob", reason: "notExact" },
+      { id: "glob2", reason: "notExact" },
+      { id: "where", reason: "notExact" },
+      { id: "ask", reason: "notExact" },
+      { id: "bare", reason: "notExact" },
+      { id: "nocmd", reason: "invalid" },
+      { id: "#6", reason: "invalid" },
+      { id: "ok", reason: "invalid" },
+    ]);
+    expect(code(await checkpoint(a, projectId, session.rootBranch!))).toBe("RULE_DENIED");
+    const ls = await run(["agent", "rules", "ls", "--project", projectId]);
+    expect(ls.out).toContain("skipped in finisher.remembered.json: glob (notExact)");
+  });
+
+  test("a file of another version, one that is not rules, a link or a FIFO is skipped whole: listed, never a deny of everything", async () => {
+    const CONFLICTED = '{"version":1,"rules":[\n<<<<<<< ours\n{"id":"d","effect":"deny","command":"checkpoint"}\n=======\n>>>>>>> theirs\n],"portable":[\n]\n}\n';
+    const { owner, projectId, dir, session, a } = await setUp();
+    ok(await trust(owner, projectId));
+    const skipped = async () => (await listing(owner, projectId)).rememberedSkipped;
+    const cases: Array<[() => void, string]> = [
+      [() => writeRemembered(dir, { version: 2, rules: [{ id: "d", effect: "deny", command: "checkpoint" }] }), "unknownVersion"],
+      [() => writeRemembered(dir, { rules: [{ id: "d", effect: "deny", command: "checkpoint" }] }), "unknownVersion"],
+      [() => writeRemembered(dir, "{ not json"), "notRules"],
+      [() => writeRemembered(dir, { version: 1, rules: {} }), "notRules"],
+      // Git conflict markers (#687 Q9): never parsed, never resolved.
+      [() => writeRemembered(dir, CONFLICTED), "conflicted"],
+    ];
+    const target = join(tmp, "elsewhere.json");
+    writeFileSync(target, JSON.stringify({ version: 1, rules: [{ id: "d", effect: "deny", command: "checkpoint" }] }));
+    if (process.platform !== "win32") {
+      cases.push([() => symlinkSync(target, join(dir, REMEMBERED_FILE)), "unreadable"]);
+      cases.push([() => execFileSync("mkfifo", [join(dir, REMEMBERED_FILE)]), "unreadable"]);
+    }
+    for (const [make, reason] of cases) {
+      rmSync(join(dir, REMEMBERED_FILE), { force: true });
+      make();
+      expect(await skipped(), reason).toEqual([{ reason }]);
+      expect(code(await checkpoint(a, projectId, session.rootBranch!)), reason).toBeUndefined();
+    }
+    // The console says how to fix a conflicted file.
+    rmSync(join(dir, REMEMBERED_FILE), { force: true });
+    writeRemembered(dir, CONFLICTED);
+    expect((await run(["agent", "rules", "ls", "--project", projectId])).out).toContain(
+      "skipped in finisher.remembered.json: the whole file (conflicted: resolve the merge keeping both sides' lines)",
+    );
+    rmSync(join(dir, REMEMBERED_FILE), { force: true });
+    expect(await skipped()).toBeUndefined();
   });
 });
 
@@ -219,7 +324,7 @@ describe("the console", () => {
 
 describe("agent migration 0004", () => {
   test("a server before 0004 refuses the database (it would enforce no rules)", () => {
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 14, minReaderVersion: 8 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 20, minReaderVersion: 15 });
   });
 
   test("rootSession and depth: rows before it are their own root at depth 0; new rows too", () => {

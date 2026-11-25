@@ -1,6 +1,6 @@
 // A chain over recording handlers with several bound clients (5E Task 6): client ids map to
 // principals, every write RPC records what reached it, and `real` replaces handlers.
-import { type FinError, type Principal, WRITE_RPCS } from "@finisher/contracts";
+import { type FinError, type Principal, TARGET_RPCS, WRITE_RPCS } from "@finisher/contracts";
 import { Effect, Exit, type Fiber } from "effect";
 import { issueChallenge } from "../../src/auth/challenges.ts";
 import { type ChainDeps, withChain } from "../../src/chain/chain.ts";
@@ -39,7 +39,7 @@ export function chainHarness(
   }
   const audit = { append: (e: AuditInput) => audited.push(e) } as unknown as Audit;
   const handlers: Record<string, unknown> = {};
-  for (const t of [...WRITE_RPCS, "project.acknowledgeRewind", "review.policy", "review.policy.get"]) {
+  for (const t of [...WRITE_RPCS, ...TARGET_RPCS, "review.policy", "review.policy.get"]) {
     handlers[t] = (payload: unknown, options: Record<string, unknown>) =>
       Effect.sync(() => {
         seen.push({ tag: t, payload, options });

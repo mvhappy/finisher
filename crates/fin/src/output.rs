@@ -1,68 +1,36 @@
 //! The output contract: exactly one JSON document on stdout, stable exit codes, nothing on
-//! stderr on success. Errors are `{ "error": { code, message, details, fix? } }` (spec §19).
+//! stderr on success. Errors are `{ "error": { code, message, details, fix?, class? } }` (spec §19).
 
 use std::io::Write;
 
 use fin_core::CoreError;
+use fin_errors::Class;
 use serde_json::{Value, json};
 
 use crate::registry_output::Output;
 
 pub const OK: i32 = 0;
-pub const USAGE: i32 = 2;
-pub const VALIDATION: i32 = 3;
-pub const CONFLICT: i32 = 4;
-pub const UNAVAILABLE: i32 = 5;
-pub const INTERNAL: i32 = 6;
-/// "This needs a different principal, usually a person" (spec §3.5): an agent must not retry.
-pub const DENIED: i32 = 7;
-/// "A person has been asked; wait, then repeat" (sub-project 7 §7.3, §15): never a denial.
-pub const PENDING: i32 = 8;
+pub const USAGE: i32 = Class::Usage.exit();
+pub const VALIDATION: i32 = Class::Validation.exit();
 
-// The code tables, one per exit (split out when 6B-1 merged integration, to keep this file
-// under the size limit; `exit_code` below reads them).
-#[path = "output_codes.rs"]
-mod codes;
-#[path = "output_codes_agent.rs"]
-mod codes_agent;
-#[path = "output_codes_analysis.rs"]
-mod codes_analysis;
-#[path = "output_codes_media.rs"]
-mod codes_media;
-pub use codes::DENIED_CODES;
-use codes::*;
-use codes_agent::*;
-use codes_analysis::*;
-use codes_media::*;
-
-/// The one place error codes become exit codes.
-pub fn exit_code(code: &str) -> i32 {
-    match code {
-        c if DENIED_CODES.contains(&c) || AGENT_DENIED_CODES.contains(&c) => DENIED,
-        c if PENDING_CODES.contains(&c) => PENDING,
-        c if USAGE_CODES.contains(&c) || AGENT_USAGE_CODES.contains(&c) => USAGE,
-        c if CONFLICT_CODES.contains(&c)
-            || AGENT_CONFLICT_CODES.contains(&c)
-            || JOB_RESULT_CODES.contains(&c)
-            || ANALYSIS_CONFLICT_CODES.contains(&c) =>
-        {
-            CONFLICT
-        }
-        c if UNAVAILABLE_CODES.contains(&c)
-            || AGENT_UNAVAILABLE_CODES.contains(&c)
-            || MEDIA_UNAVAILABLE_CODES.contains(&c)
-            || ANALYSIS_UNAVAILABLE_CODES.contains(&c) =>
-        {
-            UNAVAILABLE
-        }
-        c if VALIDATION_CODES.contains(&c)
-            || AGENT_VALIDATION_CODES.contains(&c)
-            || MEDIA_VALIDATION_CODES.contains(&c) =>
-        {
-            VALIDATION
-        }
-        _ => INTERNAL,
+/// The one place error codes become exit codes: the code's class in the error catalogue
+/// (`fin-errors`, arch D51). A code it does not list takes `class`, the class the server stamped
+/// on the wire (#323 Task 3b); an unknown class name, or none, is internal.
+pub fn exit_code(code: &str, class: Option<&str>) -> i32 {
+    match fin_errors::find(code) {
+        Some(row) => row.class.exit(),
+        None => class
+            .and_then(|c| c.parse::<Class>().ok())
+            .unwrap_or(Class::Internal)
+            .exit(),
     }
+}
+
+/// The class the server stamped on an error nested in an answer (a job's `error`, a preflight's
+/// refusal; #323 Task 3b), for a command that exits by that error: `exit_code` uses it only for
+/// a code `fin` does not know.
+pub fn wire_class(error: &Value) -> Option<Box<str>> {
+    error.get("class").and_then(Value::as_str).map(Box::from)
 }
 
 pub fn usage(message: impl Into<String>, details: Value, fix: impl Into<String>) -> CoreError {
@@ -81,11 +49,11 @@ pub fn unavailable(details: Value) -> CoreError {
         .with_fix("start finisherd")
 }
 
-fn print(doc: &Value) {
+/// Whether the document was written out. A closed stdout (e.g. `| head`) is not worth a
+/// second error; the exit code still tells.
+fn print(doc: &Value) -> bool {
     let mut out = std::io::stdout().lock();
-    // A closed stdout (e.g. `| head`) is not worth a second error; the exit code still tells.
-    let _ = writeln!(out, "{doc}");
-    let _ = out.flush();
+    writeln!(out, "{doc}").and_then(|()| out.flush()).is_ok()
 }
 
 static STREAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -109,7 +77,7 @@ pub fn stream_line(line: &Value) {
         *failed = Some(e);
         return;
     }
-    print(line);
+    let _ = print(line);
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -212,14 +180,17 @@ pub fn ok(doc: &Value) -> i32 {
     if let Some(e) = mismatch(&doc, false, "document") {
         return error(&e);
     }
-    print(&doc);
+    // A read is acknowledged only once its answer was written out (arch D41).
+    if print(&doc) {
+        crate::seen::delivered();
+    }
     OK
 }
 
 /// Prints the error document and returns its exit code.
 pub fn error(e: &CoreError) -> i32 {
-    print(&json!({ "error": e }));
-    exit_code(&e.code)
+    let _ = print(&json!({ "error": e }));
+    exit_code(&e.code, e.class.as_deref())
 }
 
 #[cfg(test)]

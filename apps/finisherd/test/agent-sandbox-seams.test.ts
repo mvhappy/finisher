@@ -660,7 +660,8 @@ describe("the host sandbox (detection and the probe)", () => {
     const at = main.indexOf("sweepHostSandboxes(serverData");
     expect(at).toBeGreaterThan(main.indexOf("sweepAtStart(acl)"));
     expect(at).toBeLessThan(main.indexOf("new RemoteListener("));
-    expect(at).toBeLessThan(main.indexOf("makeAgentListener(() =>"));
+    expect(main.indexOf("serveAgentListener(")).toBeGreaterThan(0);
+    expect(at).toBeLessThan(main.indexOf("serveAgentListener("));
   });
 
   test("host_dirs_partial_creation_removed", async () => {

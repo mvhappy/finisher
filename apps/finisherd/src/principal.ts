@@ -37,10 +37,6 @@ export const CONSOLE: Principal = Object.freeze({
   subject: OWNER_SUBJECT,
 });
 
-export function isProved(p: Principal): boolean {
-  return p.kind !== "anonymous";
-}
-
 /**
  * Whether a person is present (arch D53, #242): a person's principal whose connection's peer
  * process is neither an agent session's CLI's descendant nor a peer that cannot be cleared
@@ -48,5 +44,6 @@ export function isProved(p: Principal): boolean {
  * The chain's human-only rule and every person check outside it ask this, never `human` alone.
  */
 export function personPresent(p: { readonly human: boolean }, origin: (() => AgentOrigin | undefined) | undefined): boolean {
+  // person-check: the presence predicate itself
   return p.human && origin?.() === undefined;
 }

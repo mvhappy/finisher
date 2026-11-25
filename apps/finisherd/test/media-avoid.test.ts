@@ -40,7 +40,15 @@ describe("the avoid set", () => {
 
 type Prepared = { extra: Record<string, unknown> };
 const run = (k: { prepare?: unknown }, params: unknown): Promise<Prepared> =>
-  Effect.runPromise((k.prepare as (ctx: unknown) => Effect.Effect<Prepared, FinError>)({ job: { id: "j1", params }, attempt: 1, open: () => Effect.die(0) }));
+  Effect.runPromise(
+    (k.prepare as (ctx: unknown) => Effect.Effect<Prepared, FinError>)({
+      job: { id: "j1", params },
+      attempt: 1,
+      open: () => Effect.die(0),
+      // The engine's materialiser (#327): its grants never reach the kind's extra.
+      materialise: () => Effect.succeed({ reads: ["/granted"], absent: [] }),
+    }),
+  );
 
 function serverData(): { sd: string; jobsRoot: string } {
   const sd = realpathSync(mkdtempSync(join(tmpdir(), "fin-avoid-")));
@@ -50,7 +58,7 @@ function serverData(): { sd: string; jobsRoot: string } {
   return { sd, jobsRoot };
 }
 
-const onBranch = () => Effect.succeed({ rev: 1, fingerprint: "fp", sources: [] }) as never;
+const onBranch = () => Effect.succeed({ rev: 1, fingerprint: "fp", legacy: {} }) as never;
 
 describe("each kind's prepare hands it to the worker", () => {
   for (const [name, r, want] of [
@@ -62,7 +70,7 @@ describe("each kind's prepare hands it to the worker", () => {
       const k = mediaLookKind({
         serverData: sd,
         jobsRoot,
-        projects: { prepareMediaJob: () => Effect.succeed({ rev: 3, planSamples: [], sources: [] }), dirOf: () => undefined },
+        projects: { prepareMediaJob: () => Effect.succeed({ rev: 3, planSamples: [], legacy: {} }), dirOf: () => undefined },
         proxy: { cache: () => undefined, report: () => r },
       });
       const out = await run(k, { timeline: "tl1", at: ["0"], outName: "look", projectId: "p", branch: "main" });
@@ -73,23 +81,23 @@ describe("each kind's prepare hands it to the worker", () => {
       const { sd, jobsRoot } = serverData();
       const k = mediaProbeDeepKind({ serverData: sd, jobsRoot, projects: { onBranch }, report: () => r });
       const out = await run(k, { asset: "a1", fingerprint: "fp", projectId: "p" });
-      expect(out.extra).toEqual({ rev: 1, reads: [], ...want });
+      expect(out.extra).toEqual({ rev: 1, ...want });
     });
 
     test(`media.thumbs, ${name}`, async () => {
       const { sd, jobsRoot } = serverData();
       const k = mediaThumbsKind({ serverData: sd, jobsRoot, projects: { onBranch }, cache: () => undefined, report: () => r });
       const out = await run(k, { asset: "a1", fingerprint: "fp", projectId: "p", key: "k", decoderClass: "software", mode: { thumbs: { times: ["0"], maxSide: 64 } } });
-      expect(out.extra).toEqual({ rev: 1, reads: [], ...want });
+      expect(out.extra).toEqual({ rev: 1, ...want });
     });
 
     test(`media.proxy, ${name} (an asset and a library file)`, async () => {
       const { sd, jobsRoot } = serverData();
       const k = mediaProxyKind({ serverData: sd, jobsRoot, projects: { onBranch }, cache: () => undefined, report: () => r });
       const asset = await run(k, { fingerprint: "fp", tier: "540", codec: "av1", decoderClass: "software", key: "k", asset: "a1", projectId: "p" });
-      expect(asset.extra).toEqual({ rev: 1, reads: [], ...want });
-      const file = await run(k, { fingerprint: "fp", tier: "540", codec: "av1", decoderClass: "software", key: "k", file: { library: "l", root: sd, rel: { components: [] }, expect: {}, hydrate: false } });
-      expect(file.extra).toEqual({ reads: [], ...want });
+      expect(asset.extra).toEqual({ rev: 1, ...want });
+      const file = await run(k, { fingerprint: "fp", tier: "540", codec: "av1", decoderClass: "software", key: "k", file: { library: "l", input: "library:l", root: sd, rel: { components: [] }, expect: {}, hydrate: false } });
+      expect(file.extra).toEqual({ ...want });
     });
   }
 });

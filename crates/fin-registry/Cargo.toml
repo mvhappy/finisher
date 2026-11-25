@@ -44,6 +44,8 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 # The HTTP transport, for the `tuf-conformance` suite only: never enabled by a default member
 # (`scripts/check-test-hooks.mjs`).
 test-http = ["dep:ureq", "dep:rustls"]
+# `without_sync` for test fixtures (#556): never enabled by a default member.
+test-hooks = []
 
 [[example]]
 name = "tuf_conformance_client"
@@ -67,6 +69,8 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # The HTTP transport's tests (`tests/http_transport.rs`); dev-only, so no shipped build has it.
 fin-registry = { path = ".", features = ["test-http"] }
+# The command-name refusals' details are checked against their catalogue rows (#727).
+fin-errors = { path = "../fin-errors" }
 # The hostile-archive corpus writes zip bytes by hand (tests/support/hostile.rs).
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

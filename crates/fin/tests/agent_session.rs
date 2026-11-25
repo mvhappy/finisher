@@ -89,7 +89,7 @@ fn try_state_is_per_session() {
     let (a, b) = (host.open(&project, "draft"), host.open(&project, "draft"));
     let (wa, wb) = (host.workspace(&dir, &a), host.workspace(&dir, &b));
     let tried = ok(host.agent(&a, &wa, &["try", "alt"]));
-    let try_id = tried["branch"]["id"].as_str().unwrap().to_string();
+    let try_id = tried["branchInfo"]["id"].as_str().unwrap().to_string();
     assert_eq!(default_of(&host, &a, &wa), try_id);
     // The other session's default and tries are untouched.
     let root_b = b.root.clone().unwrap();
@@ -98,11 +98,12 @@ fn try_state_is_per_session() {
     assert_eq!(state["tries"], serde_json::json!([]), "{state}");
     ok(host.agent(&a, &wa, &insert));
     ok(host.agent(&b, &wb, &insert));
+    // fin-config.json is byte-identical after the agents' calls (the person's reads below move
+    // the person's own read cursor in it, arch D41), and a person's fin keeps its own default.
+    assert_eq!(config_bytes(&host), before);
     assert_eq!(items_on(&host, &dir, &try_id), 1);
     assert_eq!(items_on(&host, &dir, &root_b), 1);
     assert_eq!(items_on(&host, &dir, a.root.as_ref().unwrap()), 0);
-    // fin-config.json is byte-identical, and a person's fin keeps its own default.
-    assert_eq!(config_bytes(&host), before);
     let person = ok(host.fin(&dir, &["branch", "default"]));
     let mine = ok(host.fin(&dir, &["branch", "ls"]));
     let mine_id = mine["branches"]
@@ -149,14 +150,14 @@ fn abort_try_restores_default() {
     let ws = host.workspace(&dir, &s);
     let root = s.root.clone().unwrap();
     let tried = ok(host.agent(&s, &ws, &["try"]));
-    let try_id = tried["branch"]["id"].as_str().unwrap().to_string();
+    let try_id = tried["branchInfo"]["id"].as_str().unwrap().to_string();
     ok(host.agent(&s, &ws, &insert));
     let dropped = ok(host.agent(&s, &ws, &["try", "drop"]));
     assert_eq!(dropped["switchedTo"], root.as_str(), "{dropped}");
     assert_eq!(default_of(&host, &s, &ws), root);
     // A second try is kept: merged into the root.
     let tried = ok(host.agent(&s, &ws, &["try"]));
-    assert_ne!(tried["branch"]["id"], try_id.as_str());
+    assert_ne!(tried["branchInfo"]["id"], try_id.as_str());
     ok(host.agent(&s, &ws, &insert));
     ok(host.agent(&s, &ws, &["try", "keep"]));
     assert_eq!(default_of(&host, &s, &ws), root);
@@ -180,7 +181,10 @@ fn keyed_try_retries_answer_the_first_attempt() {
     let root = s.root.clone().unwrap();
     let tried = ok(host.agent(&s, &ws, &["--idem-key", "t1", "try"]));
     let again = ok(host.agent(&s, &ws, &["--idem-key", "t1", "try"]));
-    assert_eq!(again["branch"]["id"], tried["branch"]["id"], "{again}");
+    assert_eq!(
+        again["branchInfo"]["id"], tried["branchInfo"]["id"],
+        "{again}"
+    );
     assert_eq!(again["txId"], tried["txId"]);
     let dropped = ok(host.agent(&s, &ws, &["--idem-key", "d1", "try", "drop"]));
     let again = ok(host.agent(&s, &ws, &["--idem-key", "d1", "try", "drop"]));
@@ -191,7 +195,7 @@ fn keyed_try_retries_answer_the_first_attempt() {
     // from inside another try merges into the default it replaced (the outer try), not its
     // parent.
     let outer = ok(host.agent(&s, &ws, &["try", "outer"]));
-    let outer_id = outer["branch"]["id"].as_str().unwrap().to_string();
+    let outer_id = outer["branchInfo"]["id"].as_str().unwrap().to_string();
     ok(host.agent(&s, &ws, &["--branch", &root, "try", "inner"]));
     ok(host.agent(&s, &ws, &insert));
     let kept = ok(host.agent(&s, &ws, &["--idem-key", "k1", "try", "keep"]));

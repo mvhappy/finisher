@@ -7,6 +7,7 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Seek};
+use std::sync::Arc;
 
 use fin_container::{Demuxer, Limits, VideoTrack};
 use fin_core::CoreError;
@@ -42,7 +43,8 @@ fn at(e: CoreError, backend: &str, index: usize) -> CoreError {
 /// A demuxer, a decoder and the track's tables.
 pub struct FrameReader<R: Read + Seek> {
     demux: Demuxer<R>,
-    track: VideoTrack,
+    /// The demuxer's own track, shared with the decoder session the reader opens (#602, #627).
+    track: Arc<VideoTrack>,
     decoder: Box<dyn VideoDecoder>,
     /// The run in progress: the sample it began at (a sync sample) and the next one to send,
     /// both in decode order.
@@ -84,17 +86,35 @@ impl<R: Read + Seek> FrameReader<R> {
         threads: DecodeThreads,
         max_pixels: u32,
     ) -> Result<Self, CoreError> {
-        let demux = Demuxer::open(r, limits)?;
-        let track = demux.video().cloned().ok_or_else(|| {
+        Self::from_demuxer_with_limit(Demuxer::open(r, limits)?, caps, threads, max_pixels)
+    }
+
+    /// A reader on a demuxer the caller already opened and checked, sharing its track: one
+    /// sample table for both (#650), the demuxer moved in rather than a second one opened.
+    pub fn from_demuxer(demux: Demuxer<R>, caps: &ProbeResult) -> Result<Self, CoreError> {
+        Self::from_demuxer_with_limit(
+            demux,
+            caps,
+            DecodeThreads::default(),
+            crate::av1::MAX_PIXELS,
+        )
+    }
+
+    fn from_demuxer_with_limit(
+        demux: Demuxer<R>,
+        caps: &ProbeResult,
+        threads: DecodeThreads,
+        max_pixels: u32,
+    ) -> Result<Self, CoreError> {
+        let track = demux.video_arc().map(Arc::clone).ok_or_else(|| {
             CoreError::new("NOT_FOUND", "the file has no video track")
                 .with_details(json!({ "kind": "videoTrack" }))
         })?;
         let decoder = open_decoder(
             &DecoderConfig {
-                track: &track,
                 threads,
                 max_pixels,
-                adapter: None,
+                ..DecoderConfig::shared(&track)
             },
             caps,
         )?;
@@ -252,5 +272,33 @@ impl<R: Read + Seek> FrameReader<R> {
                 return Err(at(e, self.decoder.backend().0, index));
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    use fin_container::Limits;
+
+    use super::FrameReader;
+    use crate::fixture::{ClipSpec, pattern_clip};
+    use crate::registry::ProbeResult;
+
+    #[test]
+    fn the_reader_shares_the_demuxers_track() {
+        let clip = pattern_clip(&ClipSpec::default()).unwrap();
+        let r = FrameReader::open(
+            Cursor::new(clip),
+            &Limits::default(),
+            &ProbeResult::software_only(),
+        )
+        .unwrap();
+        // The reader and the demuxer hold one `Arc`; a decoder session (d3d11va only, here
+        // software) holds it too, which `tests/decoder_session.rs` `a_session_shares_its_track`
+        // covers.
+        let held = r.demux.video_arc().expect("a video track");
+        assert!(Arc::ptr_eq(&r.track, held), "one track, not a copy (#627)");
     }
 }

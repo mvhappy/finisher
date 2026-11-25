@@ -41,7 +41,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,8 +49,9 @@ use fin_core::CoreError;
 use fin_core::layout::TextMeasurer;
 use serde_json::json;
 
+use crate::folder::{Backends, LocalFolder, SegmentStore};
 use crate::lease::{MonoClock, Params, ServerLock, SystemClock};
-use crate::project_file::{self, ProjectFile, read_project_file};
+use crate::project_file::{self, ProjectFile};
 use crate::storage_kind::{self, StorageKind};
 use crate::{
     Head, MAIN, Store, StoreError, copies, db, db_path, export, import, migrations,
@@ -82,6 +82,8 @@ pub struct OpenOptions {
     /// Accept project data that is not on a known local filesystem (review #4,
     /// [`crate::locality`]). `None`: [`locality::ALLOW_NONLOCAL_ENV`](crate::locality::ALLOW_NONLOCAL_ENV) decides.
     pub allow_nonlocal: Option<bool>,
+    /// Where the project folder's files are (arch D55). `Default`: the folder at the path.
+    pub backends: Backends,
 }
 
 impl std::fmt::Debug for OpenOptions {
@@ -93,6 +95,7 @@ impl std::fmt::Debug for OpenOptions {
             .field("measurer", &self.measurer.as_ref().map(|m| m.fingerprint()))
             .field("expect_id", &self.expect_id)
             .field("allow_nonlocal", &self.allow_nonlocal)
+            .field("backends", &self.backends)
             .finish()
     }
 }
@@ -104,6 +107,24 @@ impl OpenOptions {
             .allow_nonlocal
             .unwrap_or_else(crate::locality::allowed_by_env);
         crate::locality::check(data_dir, "project data", allow)
+    }
+
+    /// The folder a store on `project_dir` works on ([`Backends::folder`]). Until the lease
+    /// has its own seam (plan Tasks 6–7) the lease lives beside the files at `project_dir`,
+    /// so a folder that is not that directory on this machine is refused (`DB_ERROR`).
+    pub(crate) fn folder_for(
+        &self,
+        project_dir: &Path,
+    ) -> Result<Arc<dyn SegmentStore>, StoreError> {
+        match &self.backends.folder {
+            None => Ok(Arc::new(LocalFolder::open(project_dir.to_path_buf()))),
+            Some(f) if f.local_root() == Some(project_dir) => Ok(f.clone()),
+            Some(f) => Err(
+                CoreError::new("DB_ERROR", "a custom folder needs a lease authority")
+                    .with_details(json!({ "folder": format!("{f:?}") }))
+                    .into(),
+            ),
+        }
     }
 
     pub(crate) fn params(&self, kind: StorageKind) -> Params {
@@ -137,7 +158,8 @@ impl Store {
         project_dir: &Path,
         opts: OpenOptions,
     ) -> Result<Store, StoreError> {
-        let file = read_project_file(project_dir)?;
+        let folder = opts.folder_for(project_dir)?;
+        let file = project_file::read_in(folder.as_ref())?;
         if let Some(want) = &opts.expect_id
             && *want != file.id
         {
@@ -155,7 +177,7 @@ impl Store {
         // The folder names this id: a create mark left by a crash after its commit point goes.
         crate::orphans::unmark(db_path.parent().unwrap_or(server_data));
         crate::orphans::sweep_once(server_data);
-        let detected = storage_kind::detect(project_dir, None);
+        let detected = folder.kind();
         let recorded = file.storage.as_deref();
         let kind = storage_kind::combine(detected, recorded, file.storage_override.as_ref());
         // What `storage` should hold: the sync marker, or the detected kind for a file that
@@ -165,6 +187,7 @@ impl Store {
         let plan = rebuild::Plan {
             db_path: &db_path,
             project_dir,
+            folder: &folder,
             file: &file,
             identity: &identity,
             kind: kind.0,
@@ -190,7 +213,7 @@ impl Store {
                 .with_details(json!({ "projectId": file.id, "dbProjectId": stored, "path": db_path.to_string_lossy() }))
                 .into());
         }
-        copies::check(&conn, project_dir, &file.id, opts.relocate)?;
+        copies::check(&conn, project_dir, folder.as_ref(), &file.id, opts.relocate)?;
         migrations::migrate(&mut conn, db_path.parent().unwrap_or(server_data))?;
         // A seed found to differ from the log's replay (#384, option B): rebuilt from the log
         // alone. Never fails the open: in use elsewhere, it waits for the next open; a failed
@@ -228,6 +251,7 @@ impl Store {
             file.id.clone(),
             db_path,
             project_dir,
+            folder,
             identity,
             heads,
             kind,
@@ -249,6 +273,7 @@ impl Store {
         project_id: String,
         db_path: PathBuf,
         project_dir: &Path,
+        folder: Arc<dyn SegmentStore>,
         identity: crate::ServerIdentity,
         heads: HashMap<String, Head>,
         (kind, storage_warning): (StorageKind, Option<String>),
@@ -264,11 +289,15 @@ impl Store {
                 && storage_kind::detect(data_dir, None) == StorageKind::Local
                 && storage_kind::local_disk::is_local_disk(data_dir),
         });
+        let commits = Arc::new(crate::rebuild::Commits::default());
+        let mut conn = conn;
+        crate::rebuild::watch_commits(&mut conn, &commits);
         Store {
             conn,
             project_id,
             db_path,
             project_dir: project_dir.to_path_buf(),
+            folder,
             server_id: identity.id,
             identity_note: identity.renewed,
             export: export::ExportState::default(),
@@ -291,9 +320,10 @@ impl Store {
             compact: crate::compact::CompactState::default(),
             measurer: opts.measurer.clone(),
             write_outcome: None,
+            seen_through: None,
             guard: crate::WriteGuard::default(),
             when_lost: fin_core::rebase::placement::WhenLost::default(),
-            phase: tick::Phase::default(),
+            phase: tick::Phase::counting(commits),
             #[cfg(any(test, feature = "test-hooks"))]
             fail_after_apply: false,
             #[cfg(any(test, feature = "test-hooks"))]
@@ -310,7 +340,7 @@ impl Store {
         if !self.file_old {
             // Failing to make it (a read-only share) only means the lease cannot be acquired:
             // the store follows.
-            let _ = fs::create_dir_all(self.project_dir.join(".finisher"));
+            let _ = self.folder.make_dir(&crate::folder::FolderKey::dot());
         }
         crate::history::note_server_id(&self.conn, &self.server_id)?;
         crate::history::ensure_incarnation(&self.conn)?;
@@ -352,7 +382,7 @@ impl Store {
         if let Some(k) = self.sync_marker {
             file.storage = Some(k.to_string());
         }
-        let _ = pf::write(&self.project_dir, &file);
+        let _ = pf::write(self.folder.as_ref(), &file);
         Ok(())
     }
 }

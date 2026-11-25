@@ -36,12 +36,16 @@
 // meeting a template with no listed pass starts its check in the background (`ensure`: from the
 // original, after hashing it in place to skip bytes with a kept verdict), which is how a
 // template that arrived by sync or import is checked when first rendered here (Decision 27).
-// Looks' checks run whole, one at a time per server (`look-check-queue.ts`, #253): a fingerprint
+// Looks' checks run whole, one at a time per server, in one queue with the SVG checks'
+// (`look-check-queue.ts`, #253, #568; the wait: `look-check-wait.ts`): a fingerprint
 // waiting there is joined by later looks and starts nothing more, its layers are skipped
 // `{noVerdict}` meanwhile with no back-off; when it runs, a pass or a kept verdict of its bytes
 // found by then (the gate's, a twin's) starts no job, and a job it submits keeps its slot and
 // its staged input until the job has ended, past any wait (a queued job has no bound of its
-// own). Past `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off.
+// own). Past `LOOK_CHECKS_QUEUED` waiting, a look starts nothing and backs nothing off. A look's
+// job still queued `TEMPLATE_LOOK_BACKOFF_MS` past its submit is failed (`failQueued`) unless a probe or the
+// gate waits on it, and one a user paused is left paused, its stage held apart until it ends; the
+// look moves on and backs the fingerprint off either way (the backstop, #569, `look-check-wait.ts`).
 // `asset.probe` and the commit gate call `check` directly, never behind looks, and stop waiting
 // at their deadline. A look that found no pass to list (a kept refusal, a file that is not the
 // one the project names, a check that kept no pass such as a hang; never a job whose input went
@@ -62,14 +66,15 @@ import type { RenderManifest, TemplateCheckResult, TemplateChecked, TemplateChec
 import { BUDGETS } from "@finisher/contracts/budgets";
 import { mediaVersions, probe, stagedBlake3 } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
-import { finError, toFinError } from "../errors.ts";
+import { finError, finErrorRaw, toFinError } from "../errors.ts";
 import { MEDIA_TEMPLATE_CHECK, TEMPLATE_CHECK_MEMORY } from "../jobs/kinds/media.templateCheck.ts";
 import { type Deadline, deadlineIn, waitLeft } from "./deadline.ts";
-import { LOOK_CHECKS_QUEUED, makeLookCheckQueue } from "./look-check-queue.ts";
-import type { CheckEngine } from "./svg-check.ts";
+import { LOOK_CHECKS_QUEUED, type LookCheckQueue, makeLookCheckQueue } from "./look-check-queue.ts";
+import { type CheckEngine, type LookWait, makeWaiters, once, submitAndWait } from "./look-check-wait.ts";
 import { memoryPolicy } from "./svg-check-verdict.ts";
 import { MEDIA_TEMPLATE_SIZE_CHECK, TEMPLATE_BASE_SIDE, isSizeClass, sizeCoverage, templateCheckKey, templateSizeKeepPeakBytes } from "./template-size-check.ts";
 import { crashOf, makeVerdictStore } from "./verdict-store.ts";
+import { readBinding } from "../jobs/materialiser.ts";
 
 /**
  * How long a probe or a commit waits for its checks, as one deadline over every run (a second
@@ -85,8 +90,6 @@ export const TEMPLATE_LOOK_BACKOFF_MS = 10 * 60_000;
 /** The largest original a look hashes or stages (the probe's whole-file limit). */
 const TEMPLATE_MAX_BYTES = 256 * 1024 * 1024;
 const BACKOFFS_KEPT = 4096;
-/** A look's shortest wait between asking again for its job's end (`waitEnd`). */
-const WAIT_FLOOR_MS = 50;
 /** Under the `sampled` memory policy, the highest worker peak whose pass is kept: half the sampler's limit. */
 export const TEMPLATE_SAMPLED_KEEP_PEAK_BYTES = ((TEMPLATE_CHECK_MEMORY.sampledMiB ?? 1024) * 1024 * 1024) / 2;
 
@@ -110,7 +113,7 @@ export function templateUnchecked(fingerprint: string, reason: TemplateUnchecked
 /** `error` naming `asset` (the commit gate's) and the fingerprint checked. */
 function naming(e: Pick<FinErrorData, "code" | "message" | "details"> & { readonly fix?: string | undefined }, fingerprint: string, asset: string | undefined): FinError {
   const details = { ...((e.details as object | undefined) ?? {}), ...(asset === undefined ? {} : { asset }), fingerprint };
-  return finError(e.code, e.message, details, e.fix);
+  return finErrorRaw(e.code, e.message, details, e.fix);
 }
 
 /**
@@ -178,13 +181,14 @@ export interface TemplateCheckDeps {
   readonly log?: (message: string) => void;
   /** Tests shorten the store's bound (`TEMPLATE_VERDICTS_KEPT`). */
   readonly keep?: number;
-  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`). */
+  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`, also the backstop's: #569). */
   readonly waitMs?: number;
   readonly backoffMs?: number;
   /** Tests watch a look's reads of an original: its in-place hash (`stagedBlake3`) and its staging probe (`probe`). */
   readonly hash?: (path: string) => Promise<string>;
   readonly stage?: (path: string, stage: string) => Promise<string>;
-  /** Tests shorten the looks' queue (`LOOK_CHECKS_QUEUED`). */
+  /** The server's looks' queue, shared with the SVG checks (`wiring.ts`); else a queue of its own, of `queueMax` (tests; `LOOK_CHECKS_QUEUED`). */
+  readonly looks?: LookCheckQueue;
   readonly queueMax?: number;
 }
 
@@ -237,9 +241,11 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const hashOriginal = deps.hash ?? stagedBlake3;
   const stageProbe = deps.stage ?? probe;
   /** Looks' checks, whole and one at a time (module docs): each reads a whole file on the libuv pool. */
-  const looks = makeLookCheckQueue(deps.queueMax ?? LOOK_CHECKS_QUEUED);
+  const looks = deps.looks ?? makeLookCheckQueue(deps.queueMax ?? LOOK_CHECKS_QUEUED);
   /** Each BLAKE3's staged copies, one per waiting check: any of them is the job's input. */
   const stagedBy = new Map<string, Set<string>>();
+  /** Probes' and the gate's waits per BLAKE3 (the job's dedupe): a look's backstop never fails a job they wait on. */
+  const direct = makeWaiters();
   let versions: ReturnType<typeof mediaVersions> | undefined;
   let bound: CheckEngine | undefined;
   let policy: string | undefined;
@@ -305,20 +311,10 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   };
 
   /**
-   * The end of job `id`: within `timeoutMs`, or, `untilEnd` (a look's), however long it takes,
-   * in waits of `TEMPLATE_CHECK_WAIT_MS`. A running job is bounded by the kind's `timeoutS`; a
-   * queued one has no bound of its own (the engine never expires a queued job). Each later wait
-   * is at least `WAIT_FLOOR_MS`, so a zero wait (tests) never spins.
+   * One job's end, waited for while `stage` is held for it (`look`: until it ends or the backstop
+   * stops the look, `look-check-wait.ts`: then `TEMPLATE_UNCHECKED {cancelled|timeout}`). A direct
+   * wait is counted from before its submit, so a look's backstop sees a probe joining its job.
    */
-  const waitEnd = (engine: CheckEngine, id: string, timeoutMs: number, untilEnd: boolean): Effect.Effect<JobView, FinError> =>
-    engine.wait([id], { timeoutMs }).pipe(
-      Effect.map(([done]) => done as JobView),
-      Effect.catch((e: FinError) =>
-        untilEnd && e.code === "WAIT_TIMEOUT" ? Effect.suspend(() => waitEnd(engine, id, Math.max(deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS, WAIT_FLOOR_MS), true)) : Effect.fail(e),
-      ),
-    );
-
-  /** One job's end, waited for while `stage` is held for it (`untilEnd`: `waitEnd`'s). */
   const run = (
     engine: CheckEngine,
     fingerprint: string,
@@ -326,33 +322,48 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     stage: string,
     deadline: Deadline,
     asset: string | undefined,
-    untilEnd: boolean,
+    look: LookWait | undefined,
     side: number | undefined,
-  ): Effect.Effect<JobView, FinError> =>
-    Effect.gen(function* () {
+  ): Effect.Effect<JobView, FinError> => {
+    const release = once(() => letGo(blake3, stage));
+    // The job's dedupe identity (the kinds'): a sized check's names its side.
+    const identity = side === undefined ? blake3 : `${blake3}#${side}`;
+    const waited = look === undefined ? direct.add(identity) : undefined;
+    return Effect.gen(function* () {
       hold(blake3, stage);
       const params = { ...(asset === undefined ? {} : { asset }), fingerprint, blake3, ...(side === undefined ? {} : { side }) };
       const kind = side === undefined ? MEDIA_TEMPLATE_CHECK : MEDIA_TEMPLATE_SIZE_CHECK;
-      const job = yield* engine.submit(owner, { kind, params, maxAttempts: 1 });
-      return yield* waitEnd(engine, job.id, waitLeft(deadline), untilEnd);
+      const submit = () => engine.submit(owner, { kind, params, maxAttempts: 1 });
+      const end = yield* submitAndWait(engine, submit, waitLeft(deadline), look === undefined ? undefined : { look, release, direct: () => direct.has(identity) });
+      if ("job" in end) return end.job;
+      return yield* Effect.fail(templateUnchecked(fingerprint, end.stalled === "cancelled" ? "cancelled" : "timeout", undefined, asset));
     }).pipe(
       Effect.catch((e: FinError) =>
-        Effect.fail(templateUnchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details }, asset)),
+        e.code === "TEMPLATE_UNCHECKED"
+          ? Effect.fail(e)
+          : Effect.fail(templateUnchecked(fingerprint, e.code === "WAIT_TIMEOUT" ? "timeout" : "workerUnavailable", { code: e.code, message: e.message, details: e.details }, asset)),
       ),
-      Effect.ensuring(Effect.sync(() => letGo(blake3, stage))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          waited?.();
+          // A paused job's stage is held apart until it ends (`look-check-wait.ts`).
+          if (look?.detached !== true) release();
+        }),
+      ),
     );
+  };
 
   /**
-   * `check`; `untilEnd` (a look's, from the looks' queue): the stage stays held until the job
-   * has ended, however long past the wait, so a job is never left queued with its input gone
-   * (Codex review of 8ad121a7b) and the next look's check starts only after it.
+   * `check`; `look` (a look's, from the looks' queue): the stage stays held until the job has
+   * ended, however long past the wait, so a job is never left queued with its input gone (Codex
+   * review of 8ad121a7b) and the next look's check starts only after it.
    */
   const checkFor = (
     fingerprint: string,
     stage: string,
     asset: string | undefined,
     deadline: Deadline | undefined,
-    untilEnd: boolean,
+    look: LookWait | undefined,
     ended?: (job: JobView) => void,
     side?: number,
   ): Effect.Effect<TemplateCheckResult, FinError> =>
@@ -371,7 +382,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       }
       const engine = engineNow();
       if (engine === undefined) return yield* Effect.fail(templateUnchecked(fingerprint, "workerUnavailable", undefined, asset));
-      let done = yield* run(engine, fingerprint, blake3, stage, d, asset, untilEnd, side);
+      let done = yield* run(engine, fingerprint, blake3, stage, d, asset, look, side);
       // A deduped job that started after every owner's staging was gone: the joined result, when
       // another owner's job kept one, else once more with these bytes.
       if (done.state === "failed" && done.error?.code === "JOB_INPUT_INVALID") {
@@ -380,7 +391,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
           yield* Effect.promise(() => pointAt(joined));
           return yield* settle(joined, fingerprint, asset);
         }
-        done = yield* run(engine, fingerprint, blake3, stage, d, asset, untilEnd, side);
+        done = yield* run(engine, fingerprint, blake3, stage, d, asset, look, side);
       }
       ended?.(done);
       const v = templateVerdictOf(done, fingerprint, policyNow(), blake3, side);
@@ -392,25 +403,34 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       return yield* settle(v.verdict, fingerprint, asset);
     });
   const check = (fingerprint: string, stage: string, asset?: string, deadline?: Deadline): Effect.Effect<TemplateCheckResult, FinError> =>
-    checkFor(fingerprint, stage, asset, deadline, false);
+    checkFor(fingerprint, stage, asset, deadline, undefined);
   const checkSized = (fingerprint: string, stage: string, side: number, asset?: string, deadline?: Deadline): Effect.Effect<void, FinError> =>
     Effect.gen(function* () {
       if (!isSizeClass(side)) return yield* Effect.fail(finError("JOB_PARAMS_INVALID", `no template size class ${side}`, { side }));
       const d = deadline ?? deadlineIn(deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS);
-      const base = yield* checkFor(fingerprint, stage, asset, d, false);
+      const base = yield* checkFor(fingerprint, stage, asset, d, undefined);
       const c = yield* Effect.promise(() => coverage(base.blake3));
       if (c.side >= side) return;
       const refused = c.refused !== undefined && c.refused.side <= side ? yield* Effect.promise(() => known(base.blake3, c.refused?.side)) : undefined;
       if (refused !== undefined) return yield* Effect.asVoid(settle(refused, fingerprint, asset));
-      yield* checkFor(fingerprint, stage, asset, d, false, undefined, side);
+      yield* checkFor(fingerprint, stage, asset, d, undefined, undefined, side);
     });
 
   /** A look's read of the original; its own failure is `undefined`. */
   const quiet = <A>(f: () => Promise<A>): Promise<A | undefined> => f().catch(() => undefined);
   /** One look-started check, run from the looks' queue: a pass or kept verdict found by now starts nothing. */
+  /** A look-started run's wait (`look-check-wait.ts`), whose stage is `stage`. */
+  const lookWait = (stage: string): LookWait => ({
+    queue: looks,
+    sliceMs: deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS,
+    backoffMs: deps.backoffMs ?? TEMPLATE_LOOK_BACKOFF_MS,
+    cleanup: () => rm(stage, { force: true }).catch(() => undefined),
+    detached: false,
+  });
   const ensureNow = async (fingerprint: string, path: string, side?: number): Promise<void> => {
     if (side !== undefined) return ensureSized(fingerprint, path, side);
     const stage = join(stageDir, `${randomUUID()}.lottie`);
+    const look = lookWait(stage);
     try {
       if ((await passing(fingerprint)) !== undefined) return;
       // Bytes with a kept verdict start nothing: a pass is pointed to, a refusal stays out.
@@ -435,7 +455,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       let end: JobView | undefined;
       const failed = await Effect.runPromise(
         Effect.match(
-          checkFor(fingerprint, stage, undefined, undefined, true, (job) => {
+          checkFor(fingerprint, stage, undefined, undefined, look, (job) => {
             end = job;
           }),
           { onFailure: (e) => e, onSuccess: () => undefined },
@@ -449,7 +469,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     } catch (e) {
       deps.log?.(`template check: ${fingerprint} was not checked: ${toFinError(e).message}`);
     } finally {
-      await rm(stage, { force: true }).catch(() => undefined);
+      if (!look.detached) await rm(stage, { force: true }).catch(() => undefined);
     }
   };
   /** `ensureNow` at the class `side` (module docs): the base first, then the class unless a kept verdict covers it. */
@@ -464,6 +484,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
     if ((pass.side ?? TEMPLATE_BASE_SIDE) >= side) return;
     if (pass.refused != null && pass.refused.side <= side) return backOff(fingerprint, side);
     const stage = join(stageDir, `${randomUUID()}.lottie`);
+    const look = lookWait(stage);
     try {
       await mkdir(stageDir, { recursive: true, mode: 0o700 });
       const probed = JSON.parse((await quiet(() => stageProbe(path, stage))) ?? "{}") as { kind?: string; fingerprint?: string };
@@ -472,14 +493,14 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
       const ended = (job: JobView) => {
         end = job;
       };
-      const failed = await Effect.runPromise(Effect.match(checkFor(fingerprint, stage, undefined, undefined, true, ended, side), { onFailure: (e) => e, onSuccess: () => undefined }));
+      const failed = await Effect.runPromise(Effect.match(checkFor(fingerprint, stage, undefined, undefined, look, ended, side), { onFailure: (e) => e, onSuccess: () => undefined }));
       if (failed !== undefined && end?.state === "failed" && end.error?.code === "JOB_INPUT_INVALID") return;
       // No pass kept at this class (a refusal, a hang, a pass not kept): the next looks leave it alone.
       if (failed !== undefined || ((await passing(fingerprint))?.side ?? TEMPLATE_BASE_SIDE) < side) backOff(fingerprint, side);
     } catch (e) {
       deps.log?.(`template check: ${fingerprint} was not checked at ${side}: ${toFinError(e).message}`);
     } finally {
-      await rm(stage, { force: true }).catch(() => undefined);
+      if (!look.detached) await rm(stage, { force: true }).catch(() => undefined);
     }
   };
   const ensure = (fingerprint: string, path: string, side?: number): Promise<void> => {
@@ -543,13 +564,18 @@ export async function writeLookTemplateChecks(inDir: string, checks: Pick<Templa
   const listed: TemplateChecked[] = [];
   if (checks !== undefined) {
     const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;
+    // The manifest names each original; the binding places it (#327).
+    const bound = await readBinding(inDir);
     const seen = new Set<string>();
     for (const a of manifest.assets) {
       if (a.kind !== "lottieTemplate" || seen.has(a.fingerprint)) continue;
       seen.add(a.fingerprint);
       const pass = await checks.passing(a.fingerprint);
       if (pass !== undefined) listed.push(pass);
-      else if (a.original != null) void checks.ensure(a.fingerprint, a.original.path);
+      else {
+        const original = bound.file(a.input);
+        if (original !== undefined) void checks.ensure(a.fingerprint, original.path);
+      }
     }
   }
   const file: TemplateChecksFile = { version: 1, checks: listed };

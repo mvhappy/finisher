@@ -28,30 +28,30 @@ fn unpacked(store: &Store, branch: &str) -> usize {
         .count()
 }
 
+/// What a run remembers only while it may run (the lease held, writable).
+fn forget(store: &mut Store) {
+    store.compact.seen.clear();
+    store.compact.orphans.clear();
+    store.compact.claim_set = None;
+    store.compact.corrupt_sets.clear();
+    store.compact.supersede.forget();
+}
+
 /// Why compaction cannot run now (read-only, not holding); forgets the manifests seen then.
 fn cannot_run(store: &mut Store) -> Option<String> {
     // A twin (spec 4 §4.9.1) changes nothing in the folder until the next open renews its id;
     // it released its lease, so this reason comes before read-only's.
     if crate::devices::shared_here(&store.conn, &store.device()) {
-        store.compact.seen.clear();
-        store.compact.orphans.clear();
-        store.compact.claim_set = None;
-        store.compact.corrupt_sets.clear();
+        forget(store);
         return Some("this server's id is shared with a live twin (SERVER_ID_SHARED)".into());
     }
     if let Some(r) = store.read_only() {
-        store.compact.seen.clear();
-        store.compact.orphans.clear();
-        store.compact.claim_set = None;
-        store.compact.corrupt_sets.clear();
+        forget(store);
         return Some(format!("the project is read-only ({})", r.code()));
     }
     // In memory only: every write and delete takes the full check first.
     if let Err(e) = store.export.lease.quick_check() {
-        store.compact.seen.clear();
-        store.compact.orphans.clear();
-        store.compact.claim_set = None;
-        store.compact.corrupt_sets.clear();
+        forget(store);
         return Some(e.message);
     }
     None
@@ -101,6 +101,7 @@ fn start(
     let now = store.ctl.now();
     if force {
         store.compact.retry_plan.clear();
+        store.compact.supersede.clear_retry();
         state::set_abandoned(store, &Default::default())?;
         for s in store.compact.seen.values_mut() {
             s.retry_at = None;
@@ -217,11 +218,13 @@ pub(crate) fn run_with<A: StoreAccess>(
             }
         }
     }
-    // Claim sets (spec 4 §4.9.1): `devices/` folded into one set past its file limit.
+    // Claim sets (spec 4 §4.9.1): `devices/` folded into one set past its file limit. A unit
+    // only when it wrote or deleted something (or a delete ended `Gone` or abandoned), so a
+    // one-unit run with nothing to fold reaches the steps below (the supersede, phase 1).
     if units > 0 && !stopped {
-        units -= 1;
         match super::claim_sets::run(access, &planned, now, &mut report.deleted)? {
             None => return Ok(None),
+            Some(Step::Done(false)) => {}
             Some(Step::Stopped(why)) => {
                 report.skipped = Some(why);
                 stopped = true;
@@ -230,8 +233,16 @@ pub(crate) fn run_with<A: StoreAccess>(
                 report.skipped = Some(OVERTAKEN.into());
                 stopped = true;
             }
+            // Waiting is no progress either: the steps below still get the unit.
             Some(Step::Wait(why)) => report.waiting.push(("devices".into(), why)),
-            Some(Step::Done(()) | Step::Gone | Step::Abandon(_)) => {}
+            Some(Step::Done(true) | Step::Gone | Step::Abandon(_)) => units -= 1,
+        }
+    }
+    // The seed supersede (#577): its own step, a branch a unit.
+    if units > 0 && !stopped {
+        match super::supersede::steps(access, &planned, &mut report, &mut units, now)? {
+            None => return Ok(None),
+            Some(stop) => stopped = stop,
         }
     }
     for branch in with!(access, |s| db::branches(&s.conn))? {
@@ -283,7 +294,7 @@ pub(crate) fn due_with<A: StoreAccess>(
     };
     let read = observe.read();
     planned.at(Point::CompactList);
-    with!(access, |s| -> Result<bool, StoreError> {
+    let due = with!(access, |s| -> Result<bool, StoreError> {
         if state::observe(s, &planned, read, now, now_ms)? != Observed::Listed {
             return Ok(false);
         }
@@ -300,8 +311,12 @@ pub(crate) fn due_with<A: StoreAccess>(
             }
         }
         Ok(false)
-    })
-    .map(Some)
+    })?;
+    if due {
+        return Ok(Some(true));
+    }
+    // A seed supersede check due (#577): its listings run without the store.
+    Ok(super::supersede::due(access, now)?.map(|b| !b.is_empty()))
 }
 
 /// Notes what phase 2 of manifest `name` did (with the store). `true`: the run stops (the
@@ -366,13 +381,6 @@ fn phase1<A: StoreAccess>(
     now: Instant,
     now_ms: i64,
 ) -> Result<Option<bool>, StoreError> {
-    let vplan = with!(access, |s| view::plan(s, branch))?;
-    // Without the store: the full lease check, the fresh read.
-    if let super::Fence::Lost(_) = planned.check(0) {
-        return Ok(Some(true));
-    }
-    let scanned = vplan.scan();
-    planned.at(Point::CompactRead);
     let wait = |store: &mut Store, report: &mut CompactReport, why: String| {
         store
             .compact
@@ -380,6 +388,23 @@ fn phase1<A: StoreAccess>(
             .insert(branch.to_string(), now + RETRY);
         report.waiting.push((branch.to_string(), why));
     };
+    // No snapshot or pack built on a seed not yet compared or found to differ (#577).
+    let vplan = with!(access, |s| -> Result<Option<view::ViewPlan>, StoreError> {
+        if crate::diffs::rests_on_seed(&s.conn, branch)? {
+            wait(s, report, crate::diffs::SEED_WAIT.into());
+            return Ok(None);
+        }
+        view::plan(s, branch).map(Some)
+    })?;
+    let Some(vplan) = vplan else {
+        return Ok(Some(false));
+    };
+    // Without the store: the full lease check, the fresh read.
+    if let super::Fence::Lost(_) = planned.check(0) {
+        return Ok(Some(true));
+    }
+    let scanned = vplan.scan();
+    planned.at(Point::CompactRead);
     // With it: the read against the database now, what an abandoned compaction holds, and
     // what planning needs from the store.
     let checked = with!(access, |s| -> Result<Option<Option<Checked>>, StoreError> {

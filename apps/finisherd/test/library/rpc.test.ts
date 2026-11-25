@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exitCodeOf } from "../../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import {
   defaultScopes,
   type FinError,
@@ -111,16 +111,17 @@ describe("scopes", () => {
   });
 
   test("human_only_matrix_for_add_remove_aliases_and_admin_fields", async () => {
-    const calls: Array<[string, object]> = [["library.add", {}], ["library.remove", {}], ["library.set", { aliases: ["/mnt/x"] }], ["library.set", { hydrate: true }], ["library.set", { bandwidthMiBs: 5 }], ["library.set", { acceptVolume: true }], ["library.set", { acceptUnmounted: { dir: "mount" } }], ["library.set", { acceptEmptyRoot: true }]];
+    // `media.folder.map` (arch D40) is gated as `library.add` is.
+    const calls: Array<[string, object]> = [["library.add", {}], ["library.remove", {}], ["media.folder.map", {}], ["library.set", { aliases: ["/mnt/x"] }], ["library.set", { hydrate: true }], ["library.set", { bandwidthMiBs: 5 }], ["library.set", { acceptVolume: true }], ["library.set", { acceptUnmounted: { dir: "mount" } }], ["library.set", { acceptEmptyRoot: true }]];
     for (const [tag, extra] of calls) {
       for (const p of [LOCAL, credential("agent", [...SCOPES]), credential("mcp", [...SCOPES])]) {
-        const h = chainHarness(p);
+        const h = chainHarness(p, [...TAGS, "media.folder.map"]);
         expect(await h.call(tag, extra), `${tag} ${JSON.stringify(extra)} × ${p.kind}`).toBe("HUMAN_ONLY");
         expect(h.seen).toEqual([]);
         expect(h.audited.map((a) => [a.kind, a.code, a.details?.rpc])).toEqual([["auth.denied", "HUMAN_ONLY", tag]]);
       }
       // Only the console passes, with the connection's challenge code, once.
-      const owner = chainHarness(CONSOLE);
+      const owner = chainHarness(CONSOLE, [...TAGS, "media.folder.map"]);
       expect(await owner.call(tag, extra), tag).toBe("CONFIRMATION_REQUIRED");
       expect(await owner.call(tag, extra, owner.challenge()), tag).toBeUndefined();
       expect(owner.seen).toEqual([tag]);
@@ -153,7 +154,7 @@ describe("scopes", () => {
 
   test("exit_codes_mapped", () => {
     const want: Record<string, number> = {
-      LIBRARY_ROOT_INVALID: 3, LIBRARY_OVERLAP: 3, LIBRARY_NOT_FOUND: 3, LIBRARY_NAME_TAKEN: 3, FILE_NOT_FOUND: 3, INVALID_PATH: 3,
+      LIBRARY_ROOT_INVALID: 3, LIBRARY_OVERLAP: 3, LIBRARY_NOT_FOUND: 3, LIBRARY_NAME_TAKEN: 3, LIBRARY_ID_TAKEN: 3, FILE_NOT_FOUND: 3, INVALID_PATH: 3,
       PATH_AMBIGUOUS: 3, CURSOR_EXPIRED: 3, CURSOR_INVALID: 3, SEARCH_QUERY_INVALID: 3, LIBRARY_METADATA_ONLY: 3, NAME_COLLISION: 3,
       FILE_CLOUD_ONLY: 4, FILE_CHANGED: 4,
       LIBRARY_OFFLINE: 5, LIBRARY_PAUSED: 5, LIBRARY_ROOT_UNREADABLE: 5, CATALOG_TOO_NEW: 5, ROOT_EMPTY_SUSPECT: 5, DIR_EMPTY_SUSPECT: 5,
@@ -200,12 +201,12 @@ describe("handlers", () => {
     expect((await h.call<{ libraries: unknown[] }>("library.list", {})).libraries).toHaveLength(1);
     const status = await h.call<{ library: { counts: Record<string, number> }; stages: unknown[] }>("library.status", { id: "raw" });
     expect(Object.values(status.library.counts).reduce((a, b) => a + b, 0)).toBe(4);
-    const listing = await h.call<{ dir: { display: string }; dirs: Array<{ name: string; display: string }>; files: Array<{ name: string; display: string }> }>("library.files", { id });
-    expect(listing.dir.display).toBe("");
+    const listing = await h.call<{ folder: { display: string }; dirs: Array<{ name: string; display: string }>; files: Array<{ name: string; display: string }> }>("library.files", { id });
+    expect(listing.folder.display).toBe("");
     expect(listing.dirs.map((d) => [d.name, d.display])).toEqual([["clips", "clips"]]);
     expect(listing.files.map((f) => f.display)).toEqual(["a.png", "b.mov"]);
-    const sub = await h.call<{ dir: { display: string }; files: Array<{ display: string }>; next?: string }>("library.files", { id, dir: "clips/", limit: 1 });
-    expect(sub.dir.display).toBe("clips");
+    const sub = await h.call<{ folder: { display: string }; files: Array<{ display: string }>; next?: string }>("library.files", { id, dir: "clips/", limit: 1 });
+    expect(sub.folder.display).toBe("clips");
     expect(sub.files.map((f) => f.display)).toEqual(["clips/c.png"]);
     expect(sub.next).toBeDefined();
     const page2 = await h.call<{ files: Array<{ display: string }> }>("library.files", { id, dir: "clips", limit: 1, cursor: sub.next });
@@ -219,8 +220,9 @@ describe("handlers", () => {
     expect(hits.stale).toBe(false);
     expect((await h.call<{ hits: unknown[] }>("library.search", { query: "interview", libraries: ["RAW"] })).hits).toHaveLength(1);
     expect((await h.fail("library.search", { query: "x", libraries: ["nope"] })).code).toBe("LIBRARY_NOT_FOUND");
-    const scan = await h.call<{ job: { id: string; params: unknown } }>("library.scan", { id: "raw", dirs: ["clips"] });
-    expect(scan.job.params).toEqual({});
+    const scan = await h.call<{ job: string; state: string }>("library.scan", { id: "raw", dirs: ["clips"] });
+    // The scan names its job by id, with its state (#571).
+    expect(scan).toEqual({ job: expect.any(String), state: expect.any(String) });
     expect((await h.fail("library.scan", { id: "raw", dirs: ["nope"] })).code).toBe("FILE_NOT_FOUND");
     const set = await h.call<{ library: { name: string; state: string } }>("library.set", { id: "raw", name: "Footage", paused: true });
     expect(set.library).toMatchObject({ name: "Footage", state: "paused" });
@@ -266,7 +268,7 @@ describe("handlers", () => {
     expect((await h.fail("library.status", { id }, blind)).code).toBe("LIBRARY_NOT_FOUND");
     expect((await h.call<{ libraries: unknown[] }>("library.list", {}, blind)).libraries).toEqual([]);
     expect((await h.call<{ hits: unknown[] }>("library.search", { query: "interview" }, blind)).hits).toEqual([]);
-    expect((await h.call<{ matches: unknown[] }>("library.lookup", { fingerprints: ["fp1:00"] }, blind)).matches).toEqual([]);
+    expect((await h.call<{ matches: unknown[] }>("library.lookup", { fingerprints: ["fp2:00"] }, blind)).matches).toEqual([]);
   });
 
   test("status_warns_about_flagged_directories", { timeout: 90_000 }, async () => {
@@ -275,13 +277,13 @@ describe("handlers", () => {
     const rig = await liveRig();
     const { h, id } = await addAndScan(rig, root);
     for (const f of ["a.mov", "b.mov"]) rmSync(join(root, "d", f));
-    const scan = await h.call<{ job: { id: string } }>("library.scan", { id, dirs: ["d"] });
-    expect((await rig.t.wait(scan.job.id, 30_000)).state).toBe("succeeded");
+    const scan = await h.call<{ job: string }>("library.scan", { id, dirs: ["d"] });
+    expect((await rig.t.wait(scan.job, 30_000)).state).toBe("succeeded");
     // A directory that suddenly lists nothing is only suspect until a later listing says so (Decision 25).
-    const status = await h.call<{ library: { warnings: Array<{ code: string; dir?: string }> } }>("library.status", { id });
-    expect(status.library.warnings).toContainEqual({ code: "DIR_EMPTY_SUSPECT", dir: "d" });
+    const status = await h.call<{ library: { warnings: Array<{ code: string; message: string; details?: { dir?: string } }> } }>("library.status", { id });
+    expect(status.library.warnings).toContainEqual(expect.objectContaining({ code: "DIR_EMPTY_SUSPECT", details: { dir: "d" } }));
     const listed = await h.call<{ libraries: Array<{ warnings: unknown[] }> }>("library.list", {});
-    expect(listed.libraries[0]!.warnings).toContainEqual({ code: "DIR_EMPTY_SUSPECT", dir: "d" });
+    expect(listed.libraries[0]!.warnings).toContainEqual(expect.objectContaining({ code: "DIR_EMPTY_SUSPECT", details: { dir: "d" } }));
     // Its files stay present meanwhile.
     expect((await h.call<{ library: { counts: Record<string, number> } }>("library.status", { id })).library.counts.missing).toBeUndefined();
   });

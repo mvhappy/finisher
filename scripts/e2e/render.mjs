@@ -18,12 +18,12 @@
 // cancelled with `fin job cancel` (no file at the destination); a proxied clip's original moved
 // away (`ORIGINALS_MISSING` from `--check` and from `fin render`, exit 3, while `fin look` still
 // draws it from the proxy with an `originalOffline` notice, skipping nothing and matching the
-// look of the original) and restored with a new mtime
-// (`ASSET_CHANGED`); and the journal's `job.done` (`media.encoder` names `svt-av1`) with the leak
+// look of the original) and restored with a new mtime (unchanged: the fingerprint has no mtime),
+// then with a byte more (`ASSET_CHANGED`); and the journal's `job.done` (`media.encoder` names `svt-av1`) with the leak
 // grep over `events/`. `E2E_RENDER_BLESS=1` rewrites the goldens (refused under CI). Needs a GPU
 // adapter (`FIN_GPU`); without one the scenario is skipped, unless `FIN_REQUIRE_GPU=1`.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, assertEqual, fin, finRaw, live, log, removeTmp, scenarioTmp, startServer, stopServer, waitFor } from "./lib.mjs";
 import { trustProject } from "./hooks-lib.mjs";
@@ -135,7 +135,7 @@ async function h264Export(sd, project, jobs, tmp) {
   need(want, `no H.264 export encoders are known for ${process.platform}`);
   const v = report.video;
   assertEqual([v.codec, v.encoder, v.class, v.level, report.audio.codec, report.audio.encoder], ["h264", want.video, "os", 40, "aac", want.audio], "the H.264 report");
-  assertEqual([report.frames, report.verify.frames, report.size, report.fellBack], [FRAMES, FRAMES, { width: 1080, height: 1920 }, []], "the H.264 export");
+  assertEqual([report.frames, report.verify.frames, report.dimensions, report.fellBack], [FRAMES, FRAMES, { width: 1080, height: 1920 }, []], "the H.264 export");
   const o = oracle(aside, file, join(tmp, "left-h264.f32"));
   assertEqual([o.frames.length, o.rangeFrames, o.size], [FRAMES, FRAMES, [1080, 1920]], "decoded H.264 frames");
   const bad = t5Failures(o.frames);
@@ -255,7 +255,7 @@ export async function run() {
     });
     const file = join(project, report.file.path);
     need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the export at ${file}: ${JSON.stringify(report.file)}`);
-    assertEqual([report.frames, report.verify.frames, report.template.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
+    assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoder, report.audio.encoder], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
     log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mix.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
     // The report's plan hashes (its samples, `digests.plan`) cover device-tagged ids, random per
@@ -356,7 +356,7 @@ export async function run() {
       assertEqual(made.state, "ready", "the proxy of a2");
       // At 2.5 s only c2 (the VFR clip, a2) is in the frame: the look of the original first.
       const online = f(["look", "--at", "2.5s", "--originals", "--out", join(tmp, "look-online")]);
-      assertEqual([online.frames[0].source, online.skipped], ["original", []], "the look of the original");
+      assertEqual([online.stills[0].source, online.skipped], ["original", []], "the look of the original");
       renameSync(join(project, "b.mp4"), join(tmp, "b-away.mp4"));
       // `--overwrite`: the first export's default destination exists (its refusal would come first).
       for (const args of [["render", "--check", "--template", "av1-web", "--overwrite"], ["render", "--template", "av1-web", "--overwrite"]]) {
@@ -364,24 +364,31 @@ export async function run() {
         need(assetsOf(e).includes(a2), `ORIGINALS_MISSING does not list a2: ${JSON.stringify(e)}`);
       }
       const look = f(["look", "--at", "2.5s", "--out", join(tmp, "look-offline")]);
-      const notices = look.frames[0].notices ?? [];
-      need(notices.some((n) => n.asset === a2 && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.frames[0])}`);
+      const notices = look.stills[0].notices ?? [];
+      need(notices.some((n) => n.asset === a2 && n.reason === "originalOffline"), `fin look did not draw a2 from its proxy: ${JSON.stringify(look.stills[0])}`);
       // The notice is said before the proxy is decoded: the layer must also be drawn, and be the clip.
-      assertEqual([look.frames[0].source, look.skipped], ["proxy", []], "the offline look: from the proxy, nothing skipped");
-      const psnr = psnrRgb(readPng(look.frames[0].file), readPng(online.frames[0].file));
+      assertEqual([look.stills[0].source, look.skipped], ["proxy", []], "the offline look: from the proxy, nothing skipped");
+      const psnr = psnrRgb(readPng(look.stills[0].file), readPng(online.stills[0].file));
       need(psnr >= 30, `the offline look is not the clip: ${psnr.toFixed(2)} dB against the original's look (≥ 30)`);
       log(`the offline look against the original's: ${psnr.toFixed(2)} dB`);
       // A default look is fitted to 2000 px and about 1.3 MP (#362): this 640x360 timeline is in
       // both, so either source draws it at its own size.
-      const sizes = [online, look].map((l) => readPng(l.frames[0].file)).map((p) => [p.width, p.height]);
+      const sizes = [online, look].map((l) => readPng(l.stills[0].file)).map((p) => [p.width, p.height]);
       assertEqual(sizes, [[640, 360], [640, 360]], "the default look's size from the original and from the proxy");
     });
 
-    await timed(10, "the original restored with a new mtime: ASSET_CHANGED", () => {
+    await timed(10, "the original restored with a new mtime: unchanged; with other bytes: ASSET_CHANGED", () => {
       renameSync(join(tmp, "b-away.mp4"), join(project, "b.mp4"));
       const later = new Date(Date.now() + 60_000);
       utimesSync(join(project, "b.mp4"), later, later);
-      const e = refused(fr(["render", "--check", "--template", "av1-web", "--overwrite"]), 3, "ASSET_CHANGED", "the touched original");
+      // The fingerprint (`fp2`) is the size and sampled bytes, not the mtime (arch D40; media
+      // spec §9.1): a file touched alone is the same original.
+      const touched = fr(["render", "--check", "--template", "av1-web", "--overwrite"]);
+      need(touched.status === 0, `the touched original was refused: ${touched.text} ${touched.stderr}`);
+      assertEqual(touched.json?.preflight?.refusals ?? [], [], "the touched original's preflight refusals");
+      // One more byte is another size, so another fingerprint.
+      appendFileSync(join(project, "b.mp4"), Buffer.from([0]));
+      const e = refused(fr(["render", "--check", "--template", "av1-web", "--overwrite"]), 3, "ASSET_CHANGED", "the changed original");
       need(e.details?.asset === id("a2") || assetsOf(e).includes(id("a2")), `ASSET_CHANGED does not name a2: ${JSON.stringify(e)}`);
     });
 
@@ -413,7 +420,7 @@ async function longCancelled(sd, project, f, fr, asset) {
     const out = `exports/long-${attempt}.mp4`;
     const sub = fr(["--timeline", tl, "render", "--template", "av1-web", "--out", out, "--no-wait"]);
     need(sub.status === 0, `the long render was not submitted: ${sub.text} ${sub.stderr}`);
-    const job = sub.json?.job?.id;
+    const job = sub.json?.job;
     need(typeof job === "string", `no job id: ${sub.text}`);
     const show = () => f(["job", "show", job]);
     const v = await waitFor("the long render's first video frames, or its end", () => {
@@ -421,7 +428,20 @@ async function longCancelled(sd, project, f, fr, asset) {
       return ["succeeded", "failed", "cancelled"].includes(x.state) || (x.state === "running" && x.progress?.phase === "video" && x.progress.done >= 30) ? x : undefined;
     }, 120_000, () => "", 100);
     need(v.state !== "failed" && v.state !== "cancelled", `the long render ended ${v.state} by itself: ${JSON.stringify(v.error ?? v)}`);
-    const cancelled = v.state === "running" ? f(["job", "cancel", job]) : v;
+    let cancelled = v;
+    if (v.state === "running") {
+      const c = fr(["job", "cancel", job]);
+      if (c.status === 0) cancelled = c.json;
+      else {
+        // A run that ended first, or passed its last cancellable phase, is `JOB_ENDED` (exit 4,
+        // #571 item 23): it ends by itself.
+        need(c.json?.error?.code === "JOB_ENDED", `fin job cancel ${job}: ${c.text} ${c.stderr}`);
+        cancelled = await waitFor("the uncancelled render's end", () => {
+          const x = show();
+          return ["succeeded", "failed", "cancelled"].includes(x.state) ? x : undefined;
+        }, 120_000, () => "", 100);
+      }
+    }
     if (cancelled.state === "succeeded") {
       log(`attempt ${attempt}: the long render finished before the cancel; again`);
       rmSync(join(project, out), { force: true });

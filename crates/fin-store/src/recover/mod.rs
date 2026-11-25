@@ -280,7 +280,7 @@ impl Store {
     }
 
     fn writers(&self) -> Result<Writers, StoreError> {
-        Writers::new(&self.conn, &self.server_id, &self.project_dir)
+        Writers::new(&self.conn, &self.server_id, self.folder.clone())
     }
 
     /// Recovers quarantined records (module docs): reads `import_dir` into quarantine,
@@ -313,7 +313,7 @@ impl Store {
                 imported = import_dir::run(&txn, &self.project_id, dir)?;
             }
             if let Some(id) = &r.dismiss {
-                let writers = Writers::new(&txn, &self.server_id, &self.project_dir)?;
+                let writers = Writers::new(&txn, &self.server_id, self.folder.clone())?;
                 dismissed = dismiss_group(&txn, &writers, id, self.measurer.clone())?;
             }
             txn.commit()?;

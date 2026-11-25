@@ -277,8 +277,11 @@ fn samples_before_plugins() -> Vec<AnyPayload> {
         .into(),
         typed::<AgentToolCall>(json!({
             "callId": "01JC0000000000000000000006", "turnId": "01JC0000000000000000000005",
-            "tool": "fin", "command": "item.trim", "argsHash": h('a'),
-            "args": { "inline": { "item": "c1", "delta": "1" } },
+            "tool": "fin", "commands": ["item.trim"], "argsHash": h('a'),
+            "args": { "inline": {
+                "commands": [{ "id": "item.trim", "argv": ["item", "trim", "c1", "--delta", "1"] }],
+                "raw": { "tool": "fin", "input": { "argv": ["item", "trim", "c1", "--delta", "1"] } },
+            } },
         }))
         .into(),
         typed::<AgentToolResult>(json!({

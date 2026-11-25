@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { type FinError, type Principal, requiredScopes, SCOPES, type Scope } from "@finisher/contracts";
 import { Registry, testHooks } from "@finisher/fin-node";
 import { Effect, Exit, Layer } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { checkScopes } from "../src/chain/authorize.ts";
 import { withChain } from "../src/chain/chain.ts";
 import { Connections } from "../src/connections.ts";
@@ -550,6 +550,40 @@ describe("a person present", () => {
     expect((await run(s2.life.install({ planId: mine.planId, digest: mine.digest }, CONSOLE))).plugin).toMatchObject({ id: "@acme/pack" });
   });
 
+  test("a start sweep the database refuses does not block start; the plans it left are refused at approval (#580)", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    const old = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    // The clock steps back across the restart: the refusal does not read it.
+    now -= MINUTE;
+    const fonts = { setExtraCatalogs: () => Effect.succeed([]) } as unknown as FontsShape;
+    const bundledRoot = join(tmp, "no-bundled");
+    mkdirSync(bundledRoot);
+    const refuse = vi.spyOn(PluginTables.prototype, "deleteAllPlans").mockImplementation(() => {
+      throw new Error("SQLITE_BUSY: database is locked");
+    });
+    try {
+      const started = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const p = yield* PluginsTag;
+            return p.lifecycle;
+          }).pipe(Effect.provide(layerPlugins(serverData, { clock: () => now, bundledRoot }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(ControlStoreTag, control), Layer.succeed(AuditTag, s.audit), Layer.succeed(Fonts, fonts)))))),
+        ),
+      );
+      expect(refuse).toHaveBeenCalled();
+      // The row stays (the delete failed), but no approval uses it; the refusal frees its slot.
+      expect(s.tables.plan(old.planId)).toBeDefined();
+      const e = await failure(started.install({ planId: old.planId, digest: old.digest }, CONSOLE));
+      expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLAN_EXPIRED", "beforeStart"]);
+      expect(s.tables.plan(old.planId)).toBeUndefined();
+      // A person's plan made after the start applies.
+      const mine = (await run(started.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+      expect((await run(started.install({ planId: mine.planId, digest: mine.digest }, CONSOLE))).plugin).toMatchObject({ id: "@acme/pack" });
+    } finally {
+      refuse.mockRestore();
+    }
+  });
+
   test("registry reads and the error scrubber never ask where the peer comes from", async () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     let asked = 0;
@@ -573,11 +607,14 @@ describe("a person present", () => {
     const s = await setup({ packages: ["@acme/pack@1.0.0"] });
     await install(s, "@acme/pack", { autoUpdate: true });
     publish(s.reg, { packages: ["@acme/pack@1.1.0"] });
-    // A console whose peer cannot be cleared refreshes, but updates nothing by itself.
-    const uncleared = await consoleRefresh(s, 600);
-    expect(uncleared.code).toBe(0);
-    expect(uncleared.out).toEqual(["team: refreshed, 1 plugins"]);
-    expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.0.0");
+    // A console whose peer cannot be cleared, or a known agent session's process, refreshes,
+    // but updates nothing by itself (#580).
+    for (const pid of [600, 400]) {
+      const refreshed = await consoleRefresh(s, pid);
+      expect(refreshed.code, String(pid)).toBe(0);
+      expect(refreshed.out, String(pid)).toEqual(["team: refreshed, 1 plugins"]);
+      expect(s.tables.installedOne("@acme/pack")?.version, String(pid)).toBe("1.0.0");
+    }
     // A console cleared as a person's own process does.
     const cleared = await consoleRefresh(s, 500);
     expect(cleared.out).toContain("Updated @acme/pack 1.0.0 → 1.1.0 automatically (it widens nothing).");
@@ -598,6 +635,24 @@ describe("a person present", () => {
       expect(await codeOf(s.life.plan(req, { ...CONSOLE, present: false })), name).toBe("HUMAN_ONLY");
     }
     expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.1.0");
+  });
+
+  /**
+   * Defence in depth (#580): through the chain, `plugin.install` from an agent's process is
+   * refused by the human-only rule before the lifecycle runs, so its own `approver` check is
+   * reached only by a caller that skips the chain; it is tested here directly for that reason.
+   */
+  test("an approval from an agent's process: the chain refuses it, and the lifecycle again", async () => {
+    const s = await setup({ packages: ["@acme/pack@1.0.0"] });
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    for (const [name, pid] of ORIGINS) {
+      expect((await failure(chainedAt(s, pid)("plugin.install", { planId: plan.planId, digest: plan.digest })))?.details, name).toMatchObject({ reason: "agentProcess" });
+    }
+    // What either origin is to the lifecycle: a person's principal not present.
+    const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, { ...CONSOLE, present: false }));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["HUMAN_ONLY", "approver"]);
+    expect(s.tables.installed()).toEqual([]);
+    expect(s.tables.plan(plan.planId)).toMatchObject({ human: true, unusable: false });
   });
 
   test("a plan it makes is not a person's plan and apply refuses it", async () => {
@@ -623,7 +678,7 @@ describe("updates", () => {
     publish(s.reg, { packages: [code("@acme/tool", "1.1.0", [{ perm: "project:read" }, NET])] });
     // A person's refresh installs nothing that widens; the old version keeps running.
     const refreshed = await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revoked: [], updated: [] });
+    expect(refreshed.applied).toEqual({ revocations: [], updates: [] });
     expect(s.tables.installedOne("@acme/tool")?.version).toBe("1.0.0");
     const plan = await run(s.h["plugin.plan"]({ id: "@acme/tool", update: true }, as(CONSOLE)));
     expect([plan.action, plan.from]).toEqual(["update", "1.0.0"]);
@@ -655,7 +710,7 @@ describe("updates", () => {
     await install(s, "@acme/manual");
     publish(s.reg, { packages: ["@acme/pack@1.1.0", "@acme/manual@1.1.0"] });
     const first = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(first.applied.updated).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
+    expect(first.applied.updates).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ version: "1.1.0", autoUpdate: true, enabled: true, state: "active" });
     // Automatic updates are off by default.
     expect(s.tables.installedOne("@acme/manual")?.version).toBe("1.0.0");
@@ -663,7 +718,7 @@ describe("updates", () => {
     // 1.2 turns into code with network access: that widens, so it waits for a person.
     publish(s.reg, { packages: [code("@acme/pack", "1.2.0", [NET])] });
     const second = await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)));
-    expect(second.applied.updated).toEqual([]);
+    expect(second.applied.updates).toEqual([]);
     expect(s.tables.installedOne("@acme/pack")?.version).toBe("1.1.0");
     // Nothing of the declined plan is left behind.
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM plugin_plans").get()).toEqual({ n: 0 });
@@ -675,7 +730,7 @@ describe("updates", () => {
     await install(s, "@acme/pack", { autoUpdate: true });
     publish(s.reg, { packages: ["@acme/prompts@1.1.0", "@acme/pack@1.1.0"] });
     const r = await run(s.plugins.refresh("team", CONSOLE));
-    expect(r.applied.updated.map((u) => u.id)).toEqual(["@acme/pack"]);
+    expect(r.applied.updates.map((u) => u.id)).toEqual(["@acme/pack"]);
     expect(s.tables.installedOne("@acme/prompts")?.version).toBe("1.0.0");
     // A person may still update it, from a plan that says it is agent-facing.
     const { plan } = await run(s.life.plan({ id: "@acme/prompts", update: true }, CONSOLE));
@@ -693,15 +748,15 @@ describe("updates", () => {
     for (const by of [AGENT, LOCAL]) {
       const r = await run(s.h["registry.refresh"]({ id: "team" }, as(by, ["plugin.read"])));
       expect(r.byHuman).toBe(false);
-      expect(r.applied.updated).toEqual([]);
+      expect(r.applied.updates).toEqual([]);
     }
     // The metadata moved and the advisory applied; the update waits for a person.
-    expect((await run(s.plugins.status("team"))).trusted.snapshot).toBeGreaterThan(trusted.snapshot!);
+    expect((await run(s.plugins.status("team"))).trusted.snapshotVersion).toBeGreaterThan(trusted.snapshotVersion!);
     expect(s.tables.installedOne("@acme/bad")).toMatchObject({ state: "revoked", enabled: false });
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ version: "1.0.0", state: "active" });
     expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => [r.principalKind, r.code, r.details])).toEqual([["agent", "PLUGIN_REVOKED", { pluginId: "@acme/bad", version: "1.0.0", registryId: "team", code: "PLUGIN_REVOKED" }]]);
     // A person's refresh installs it.
-    expect((await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).applied.updated).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
+    expect((await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).applied.updates).toEqual([{ id: "@acme/pack", from: "1.0.0", to: "1.1.0" }]);
   });
 
   test("advisory_disable_on_refresh", async () => {
@@ -710,7 +765,7 @@ describe("updates", () => {
     await install(s, "@acme/other");
     publish(s.reg, { advisories: [advisory("@acme/pack", "<1.1.0"), advisory("@acme/other", ">=1.0.0", "warn")] });
     const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(r.applied.revoked).toEqual([{ id: "@acme/pack", version: "1.0.0", advisory: "ADV-10-6" }]);
+    expect(r.applied.revocations).toEqual([{ id: "@acme/pack", version: "1.0.0", advisory: "ADV-10-6" }]);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
     // A `warn` advisory changes nothing.
     expect(s.tables.installedOne("@acme/other")).toMatchObject({ state: "active", enabled: true });
@@ -736,8 +791,8 @@ describe("updates", () => {
     writeFileSync(join(s.reg.dir, "metadata", "timestamp.json"), readFileSync(join(other.dir, "metadata", "timestamp.json")));
     expect(await codeOf(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).toMatch(/^(TUF_|REGISTRY_)/);
     const all = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(all.results[0]?.ok).toBe(false);
-    expect(all.applied).toEqual({ revoked: [], updated: [] });
+    expect(all.results[0]?.kind).toBe("failed");
+    expect(all.applied).toEqual({ revocations: [], updates: [] });
     expect(snapshot()).toEqual(before);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: true, state: "active" });
     // A plan from it fails with the refresh's error.
@@ -817,7 +872,7 @@ describe("audit and suggestions", () => {
 
   test("fresh_control_db_has_no_plugin_suggestions_table", () => {
     expect(control.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'plugin_suggestions%'").all()).toEqual([]);
-    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }]);
+    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }]);
   });
 });
 
@@ -828,7 +883,7 @@ describe("registry paths", () => {
       expect((await run(s.h["registry.list"]({}, as(by)))).registries[0]?.path, by.kind).toBe(s.reg.dir);
       expect((await run(s.h["registry.status"]({ id: "team" }, as(by)))).path, by.kind).toBe(s.reg.dir);
       const r = (await run(s.h["registry.refresh"]({ id: "team" }, as(by)))).results[0];
-      expect(r?.ok && r.status.path, by.kind).toBe(s.reg.dir);
+      expect(r?.kind === "refreshed" && r.registryView.path, by.kind).toBe(s.reg.dir);
     }
     // `local` is not a person (Decision 20): an agent in a shell authenticates as it (L1).
     for (const by of [LOCAL, AGENT, MCP]) {
@@ -838,7 +893,7 @@ describe("registry paths", () => {
       expect(await run(s.h["registry.status"]({ id: "team" }, as(by, ["plugin.read"])))).not.toHaveProperty("path");
       const refreshed = await run(s.h["registry.refresh"]({ id: "team" }, as(by, ["plugin.read"])));
       const r = refreshed.results[0];
-      expect(r?.ok && r.status, by.kind).not.toHaveProperty("path");
+      expect(r?.kind === "refreshed" && r.registryView, by.kind).not.toHaveProperty("path");
       expect(JSON.stringify(refreshed)).not.toContain(s.reg.dir);
       expect(JSON.stringify(list)).not.toContain(s.reg.dir);
     }

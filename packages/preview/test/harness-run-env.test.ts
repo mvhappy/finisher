@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { finBinary, finEnv, makeRunRoot } from "../harness/run-env.ts";
+import { finBinary, finEnv, failAfterRemoving, makeRunRoot, removeRunDirs } from "../harness/run-env.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -18,13 +18,45 @@ describe("the client-path run's folders (#317)", () => {
     const link = join(real, "link");
     symlinkSync(join(real, "target"), link, process.platform === "win32" ? "junction" : "dir");
     const { root, serverData, projectRoot } = makeRunRoot(link);
+    made.push(serverData);
     expect(root.startsWith(realpathSync(join(real, "target")))).toBe(true);
     // What the server reports for a project it places in its root: the canonical folder.
     const placed = join(projectRoot, "Client path");
     mkdirSync(placed);
     const rel = relative(projectRoot, realpathSync(placed));
     expect(rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)).toBe(true);
-    expect(realpathSync(serverData)).toBe(serverData);
+    expect(realpathSync.native(serverData)).toBe(serverData);
+  });
+
+  it("server_data_socket_fits_under_a_long_base", () => {
+    // A deep FIN_PREVIEW_TARGET (#593): the server's socket must still fit `sun_path` (macOS: 103 bytes).
+    const deep = join(mkdtempSync(join(tmpdir(), "fin-run-env-")), "a".repeat(60), "b".repeat(40));
+    made.push(resolve(deep, "../.."));
+    mkdirSync(deep, { recursive: true });
+    const { root, serverData, projectRoot } = makeRunRoot(deep);
+    made.push(serverData);
+    expect(root.startsWith(realpathSync(deep))).toBe(true);
+    expect(projectRoot.startsWith(root)).toBe(true);
+    expect(realpathSync.native(serverData)).toBe(serverData);
+    expect(Buffer.byteLength(join(serverData, "run", "fin.sock"))).toBeLessThanOrEqual(103);
+  });
+
+  it("server_data_socket_too_long_even_in_tmp_fails_with_a_hint", () => {
+    const deep = mkdtempSync(join(tmpdir(), "fin-run-env-"));
+    made.push(deep);
+    const long = join(deep, "c".repeat(100));
+    mkdirSync(long);
+    expect(() => makeRunRoot(deep, long, "darwin")).toThrow(/TMPDIR/);
+    // Neither folder is left behind.
+    expect(readdirSync(long)).toEqual([]);
+    expect(readdirSync(deep)).toEqual(["c".repeat(100)]);
+  });
+
+  it("missing_base_leaves_no_server_data", () => {
+    const short = mkdtempSync(join(tmpdir(), "fin-run-env-"));
+    made.push(short);
+    expect(() => makeRunRoot(join(short, "missing", "base"), short)).toThrow();
+    expect(readdirSync(short)).toEqual([]);
   });
 });
 
@@ -37,5 +69,41 @@ describe("the client-path run's fin", () => {
   it("fin_binary_is_the_release_build_of_the_target_dir", () => {
     expect(finBinary("/repo", {}, "linux")).toBe(join(resolve("/repo", "target"), "release", "fin"));
     expect(finBinary("/repo", { CARGO_TARGET_DIR: "/t" }, "win32")).toBe(join(resolve("/t"), "release", "fin.exe"));
+  });
+
+  it("run_dirs_are_removed_with_retries", () => {
+    // #593: on Windows a just-stopped server's workers still hold files for a moment (EPERM);
+    // Node's rm retries EBUSY/EPERM only when asked. Every folder is tried even if one fails.
+    const calls: Array<{ path: string; opts: { maxRetries?: number; retryDelay?: number } }> = [];
+    const rm = (path: string, opts: { maxRetries?: number; retryDelay?: number }) => {
+      calls.push({ path, opts });
+      if (path === "a") throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    };
+    expect(() => removeRunDirs(["a", undefined, "b"], rm)).toThrow("EPERM");
+    expect(calls.map((c) => c.path)).toEqual(["a", "b"]);
+    for (const { opts } of calls) {
+      expect(opts).toMatchObject({ recursive: true, force: true });
+      expect(opts.maxRetries).toBeGreaterThanOrEqual(10);
+      expect(opts.retryDelay).toBeGreaterThan(0);
+    }
+  });
+
+  it("a_failed_cleanup_keeps_the_original_error", () => {
+    // Review of #593: on an error path the reason the run failed must survive a failed cleanup.
+    const cause = new Error("finisherd exited 1: SERVER_DATA_UNSAFE");
+    const ok = () => undefined;
+    expect(() => failAfterRemoving(cause, ["a"], ok)).toThrow(cause);
+    const locked = () => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    };
+    let thrown: unknown;
+    try {
+      failAfterRemoving(cause, ["a"], locked);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).message).toContain("SERVER_DATA_UNSAFE");
+    expect((thrown as AggregateError).errors[0]).toBe(cause);
   });
 });

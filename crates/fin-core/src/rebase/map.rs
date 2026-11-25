@@ -289,6 +289,23 @@ impl Mapping {
         self.map_from(0, track, pos, assoc)
     }
 
+    /// `pos` through `maps[start..]`, never refused: a position strictly inside a removed range
+    /// collapses to the range's start, whatever `assoc`, and carries on; no mirror is followed. The
+    /// seen-rev judgment reads a span's end back to the base this way (`seen_frame`).
+    pub(crate) fn map_edge(
+        &self,
+        start: usize,
+        track: &str,
+        pos: Rational,
+        assoc: Assoc,
+    ) -> Result<Rational, CoreError> {
+        let mut pos = pos;
+        for m in self.maps.iter().skip(start) {
+            pos = m.map(track, pos, assoc)?.pos;
+        }
+        Ok(pos)
+    }
+
     /// [`Mapping::map`] through `maps[start..]` only (ProseMirror `Mapping.slice(start).map`),
     /// so a growing mapping serves every op of a rebase without copies. Mirrors to maps before
     /// `start` are never followed.

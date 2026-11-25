@@ -1,14 +1,15 @@
 //! The static name tables (plan D, Decision 4): the only values a [`Name`] can hold besides
 //! literals in code. Each table is a `&'static [&'static str]`; a value not in it reads as
 //! `"other"` (except a media extension, which reads as absent). Drift tests keep them honest:
-//! `fin` checks its registry's command and flag names against `CLI_COMMANDS`/`CLI_FLAGS`,
-//! `finisherd` checks `RPC_METHODS` against its RPCs, and `OP_KINDS` is `Op::NAMES` itself.
+//! `CLI_COMMANDS`/`CLI_FLAGS` are generated from `fin`'s exports, which `fin` checks its parse
+//! against; `finisherd` checks `RPC_METHODS` against its RPCs; `OP_KINDS` is `Op::NAMES` itself.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer};
 
 use super::class::Name;
+use super::names_cli_gen::{CLI_COMMAND_NAMES, CLI_FLAG_NAMES};
 use super::payloads::Counts;
 
 /// A closed list of names.
@@ -36,7 +37,7 @@ impl NameTable {
 
     /// The table's [`Name`] for `s`, if it holds it.
     pub fn get(&self, s: &str) -> Option<Name> {
-        self.entries
+        self.entries()
             .iter()
             .find(|e| **e == s)
             .map(|e| Name::from_static(e))
@@ -48,345 +49,55 @@ impl NameTable {
     }
 
     pub fn entries(&self) -> &'static [&'static str] {
+        #[cfg(feature = "test-hooks")]
+        if EMPTY_CLI_MIRROR.with(std::cell::Cell::get)
+            && (std::ptr::eq(self, &CLI_COMMANDS) || std::ptr::eq(self, &CLI_FLAGS))
+        {
+            return &["other"];
+        }
         self.entries
     }
 }
 
-/// `fin` commands by registry id (arch D54: the first shipped name, dotted; equal to the name
-/// until a command is renamed after the first public release), plus the
-/// `fin diagnostics` commands of Task D6 and the `fin plugin|registry` commands of 8A Task 12c
-/// (`plugin.commands`: 8B Task 10; `fin @<id> <command>` itself is no registry command: `other`).
-pub static CLI_COMMANDS: NameTable = NameTable::new(
-    "CLI_COMMANDS",
-    &[
-        "agent.interrupt",
-        "agent.ls",
-        "agent.resume",
-        "agent.rollback",
-        "agent.send",
-        "agent.spawn",
-        "agent.stop",
-        "agent.wait",
-        "apply",
-        "approval.ls",
-        "approval.wait",
-        "asset.add",
-        "asset.ls",
-        "asset.move",
-        "asset.remove",
-        "asset.reprobe",
-        "asset.update",
-        "batch",
-        "bin.add",
-        "bin.ls",
-        "bin.move",
-        "bin.remove",
-        "branch.archive",
-        "branch.default",
-        "branch.ls",
-        "branch.new",
-        "branch.rename",
-        "budget",
-        "cache.gc",
-        "cache.status",
-        "caption.import",
-        "caption.merge",
-        "caption.set-text",
-        "caption.split",
-        "caption.style",
-        "checkpoint",
-        "cherry-pick",
-        "clip.delete",
-        "clip.insert",
-        "clip.trim",
-        "context",
-        "diagnostics.consent",
-        "diagnostics.export",
-        "diagnostics.project",
-        "diagnostics.purge",
-        "diagnostics.show",
-        "drop",
-        "effect.add",
-        "effect.ls",
-        "effect.move",
-        "effect.remove",
-        "eval.audio",
-        "eval.frame",
-        "fonts.fetch",
-        "fonts.ls",
-        "fonts.pin",
-        "fonts.repin",
-        "fonts.status",
-        "fonts.unpin",
-        "graphic.insert",
-        "guide",
-        "help",
-        "image.insert",
-        "item.delete",
-        "item.insert",
-        "item.link",
-        "item.move",
-        "item.slide",
-        "item.slip",
-        "item.split",
-        "item.trim",
-        "item.unlink",
-        "job.cancel",
-        "job.ls",
-        "job.pause",
-        "job.resume",
-        "job.show",
-        "keyframe.remove",
-        "keyframe.set",
-        "library.files",
-        "library.ls",
-        "library.scan",
-        "library.search",
-        "library.set",
-        "library.show",
-        "library.status",
-        "listen",
-        "log",
-        "look",
-        "marker.add",
-        "marker.remove",
-        "marker.set",
-        "mask.remove",
-        "mask.set",
-        "media.caps",
-        "media.pcm",
-        "media.probe",
-        "media.proxy",
-        "media.status",
-        "media.thumbs",
-        "media.wave",
-        "merge",
-        "note",
-        "param.set",
-        "plugin.commands",
-        "plugin.disable",
-        "plugin.enable",
-        "plugin.info",
-        "plugin.install",
-        "plugin.ls",
-        "plugin.rm",
-        "plugin.search",
-        "plugin.suggest",
-        "plugin.update",
-        "project.acknowledge",
-        "project.compact",
-        "project.create",
-        "project.open",
-        "project.rebuild",
-        "project.recover",
-        "project.status",
-        "project.takeover",
-        "project.verify",
-        "redo",
-        "registry.add",
-        "registry.forget",
-        "registry.ls",
-        "registry.refresh",
-        "registry.rm",
-        "registry.status",
-        "render",
-        "review.close",
-        "review.comment",
-        "review.decide",
-        "review.ls",
-        "review.merge",
-        "review.refresh",
-        "review.request",
-        "review.show",
-        "revert",
-        "schema",
-        "schema.param",
-        "search",
-        "status",
-        "style.add",
-        "style.ls",
-        "style.remove",
-        "style.set",
-        "timeline.add",
-        "timeline.remove",
-        "timeline.set",
-        "track.add",
-        "track.ls",
-        "track.move",
-        "track.remove",
-        "track.set",
-        "transition.remove",
-        "transition.set",
-        "try",
-        "try.drop",
-        "try.keep",
-        "undo",
-        "view",
-        "wait",
-        "whoami",
-        "other",
-    ],
-);
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    /// [`empty_cli_mirror`].
+    static EMPTY_CLI_MIRROR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
-/// `fin` long flag names, without the dashes, plus the `fin diagnostics` flags of Task D6.
-pub static CLI_FLAGS: NameTable = NameTable::new(
-    "CLI_FLAGS",
-    &[
-        "accept",
-        "accept-empty-root",
-        "accept-pending",
-        "accept-unmounted",
-        "accept-volume",
-        "alias",
-        "all",
-        "any",
-        "as",
-        "as-upload",
-        "asset",
-        "at",
-        "audio-track",
-        "bandwidth",
-        "before",
-        "between",
-        "bin",
-        "branch",
-        "brief",
-        "budget",
-        "cached",
-        "catalog",
-        "catalog-version",
-        "check",
-        "choke",
-        "clear",
-        "co-writer",
-        "codec",
-        "color",
-        "confirm",
-        "conflicts-from",
-        "content",
-        "create",
-        "cursor",
-        "curve",
-        "deep",
-        "detail",
-        "dir",
-        "dismiss",
-        "dismissed",
-        "dry-run",
-        "dur",
-        "end",
-        "exclude",
-        "expect",
-        "fallback",
-        "feather",
-        "from",
-        "full",
-        "hydrate",
-        "id",
-        "idem-key",
-        "import",
-        "in",
-        "include",
-        "index",
-        "interp",
-        "into",
-        "invert",
-        "italic",
-        "json",
-        "key",
-        "kind",
-        "kinds",
-        "label",
-        "lib",
-        "limit",
-        "list-templates",
-        "matte",
-        "max-duration",
-        "max-side",
-        "min-duration",
-        "min-height",
-        "min-width",
-        "mine",
-        "mode",
-        "model",
-        "name",
-        "nested",
-        "no-aliases",
-        "no-audio",
-        "no-exclude",
-        "no-include",
-        "no-linked",
-        "no-wait",
-        "offset",
-        "originals",
-        "out",
-        "output",
-        "outputs",
-        "overwrite",
-        "parent",
-        "path",
-        "pause",
-        "pending",
-        "pinned",
-        "poll",
-        "project",
-        "purge-data",
-        "qa",
-        "range",
-        "rate",
-        "reason",
-        "recipe",
-        "registry",
-        "reject",
-        "rejected",
-        "relocate",
-        "requalify",
-        "request-changes",
-        "resend-returned",
-        "reset",
-        "resolution",
-        "restore",
-        "resume",
-        "rewind",
-        "role",
-        "root",
-        "root-sha256",
-        "salvage",
-        "scope",
-        "session",
-        "set",
-        "since",
-        "size",
-        "skip-conflicting",
-        "slot",
-        "source-in",
-        "srt",
-        "start",
-        "state",
-        "status",
-        "store",
-        "strip",
-        "style",
-        "summary",
-        "template",
-        "tier",
-        "tile-height",
-        "timeline",
-        "timeout",
-        "title",
-        "to",
-        "to-run",
-        "track",
-        "tx",
-        "undo",
-        "up-to",
-        "weight",
-        "with-items",
-        "word",
-        "words",
-        "other",
-    ],
-);
+/// With `on`, [`CLI_COMMANDS`] and [`CLI_FLAGS`] read on this thread as if their generated
+/// mirror were empty (nothing but `"other"`), so `fin`'s tests can show its exports never
+/// consult them (arch D54 Task 6). Only in the test-only `test-hooks` build.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub fn empty_cli_mirror(on: bool) {
+    EMPTY_CLI_MIRROR.with(|c| c.set(on));
+}
+
+/// `entries` then `"other"` (the value of a name not in the table).
+const fn with_other<const N: usize>(entries: &[&'static str]) -> [&'static str; N] {
+    let mut all = ["other"; N];
+    let mut i = 0;
+    while i < entries.len() {
+        all[i] = entries[i];
+        i += 1;
+    }
+    all
+}
+
+const CLI_COMMAND_ENTRIES: [&str; CLI_COMMAND_NAMES.len() + 1] = with_other(CLI_COMMAND_NAMES);
+const CLI_FLAG_ENTRIES: [&str; CLI_FLAG_NAMES.len() + 1] = with_other(CLI_FLAG_NAMES);
+
+/// `fin` commands by registry id (arch D54: the first shipped name, dotted; equal to the name
+/// until a command is renamed after the first public release), plus `"other"` (`fin @<id>
+/// <command>` is no registry command). Generated into `names_cli_gen.rs` from
+/// `packages/contracts/registry.json` (`pnpm regen`, arch D54 Task 6): a new command is a row in
+/// its feature module under `crates/fin/src/registry/`, never a line here.
+pub static CLI_COMMANDS: NameTable = NameTable::new("CLI_COMMANDS", &CLI_COMMAND_ENTRIES);
+
+/// `fin` long flag names, without the dashes, plus `"other"`. Generated into `names_cli_gen.rs`
+/// from `packages/contracts/fin-flags.json` (`fin schema --flags`; `pnpm regen`).
+pub static CLI_FLAGS: NameTable = NameTable::new("CLI_FLAGS", &CLI_FLAG_ENTRIES);
 
 /// Media file extensions a [`super::class::PathRef`] may keep (lower case, no dot).
 pub static MEDIA_EXTS: NameTable = NameTable::new(
@@ -424,7 +135,13 @@ pub static OP_KINDS: NameTable = NameTable::new("OP_KINDS", crate::ops::Op::NAME
 pub use super::names_details::DETAIL_KEYS;
 
 pub use super::agent_names::{
-    AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES, AGENT_TOOLS, AGENT_UPSTREAMS, agent_upstream,
+    AGENT_HARNESSES, AGENT_MODELS, AGENT_PROVIDERS, AGENT_ROLES, AGENT_TOOLS, AGENT_TRIGGERS,
+    AGENT_UPSTREAMS, AGENT_WEIGHTS, APPROVAL_KINDS, MAX_TOOL_COMMANDS, agent_upstream,
+    cli_commands_capped,
+};
+pub(crate) use super::agent_names::{
+    stored_agent_tool, stored_approval_kind, stored_cli_commands, stored_harness, stored_trigger,
+    stored_weights,
 };
 pub use super::names_rpc::RPC_METHODS;
 
@@ -447,6 +164,10 @@ pub static TABLES: &[&NameTable] = &[
     &AGENT_ROLES,
     &AGENT_TOOLS,
     &AGENT_UPSTREAMS,
+    &AGENT_HARNESSES,
+    &AGENT_WEIGHTS,
+    &AGENT_TRIGGERS,
+    &APPROVAL_KINDS,
     &super::names_jobs::JOB_KINDS,
     &super::names_jobs::WORKER_FAMILIES,
     &super::names_jobs::SIGNALS,

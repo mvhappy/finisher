@@ -3,6 +3,7 @@
 
 pub mod hostile;
 pub mod plans;
+pub mod search;
 pub mod tuf;
 
 use std::path::Path;

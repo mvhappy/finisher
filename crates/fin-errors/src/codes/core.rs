@@ -98,7 +98,11 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "NEIGHBOURS_GONE", Conflict),
     // Anything a row does not name, and every bug (spec §19).
     Entry::open(F, "INTERNAL", Internal),
+    // A file or folder the server or a crate reads or writes failed underneath (a staged asset,
+    // a job directory, media I/O). Raised before the catalogue knew it; admitted untyped (#323).
+    Entry::open(F, "IO_ERROR", Internal),
     Entry::typed::<PendingFull>(F, Unavailable),
+    Entry::typed::<RevGap>(F, Conflict),
 ];
 
 /// `PENDING_FULL` (arch D50, #321): the client's core refused a proposal because its queue of
@@ -128,4 +132,20 @@ pub enum PendingFullWhat {
 
 impl Details for PendingFull {
     const CODE: &'static str = "PENDING_FULL";
+}
+
+/// `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
+/// so nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from
+/// its rev; `packages/preview` does that by itself.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevGap {
+    /// The session's rev.
+    pub have: u64,
+    /// The item's rev.
+    pub got: u64,
+}
+
+impl Details for RevGap {
+    const CODE: &'static str = "REV_GAP";
 }

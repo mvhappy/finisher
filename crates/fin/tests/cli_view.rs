@@ -162,14 +162,14 @@ fn view_budget_degrades_in_order_and_says_so() {
     assert_eq!(roomy["elided"], json!([]));
     let b200 = at(200);
     golden("budget_200.txt", &text(&b200));
-    // `items` counts the lines shown: details of the clips the merge folded are not counted.
+    // `itemsTotal` counts the lines shown: details of the clips the merge folded are not counted.
     assert_eq!(
         b200["elided"],
-        json!([{ "step": "detail", "items": 6 }, { "step": "merge", "items": 9 }])
+        json!([{ "step": "detail", "itemsTotal": 6 }, { "step": "merge", "itemsTotal": 9 }])
     );
     assert_eq!(
-        at(240)["elided"],
-        json!([{ "step": "detail", "items": 11 }])
+        at(244)["elided"],
+        json!([{ "step": "detail", "itemsTotal": 11 }])
     );
     let order = ["detail", "text", "merge", "tail"];
     let mut shown = usize::MAX;
@@ -197,10 +197,10 @@ fn view_budget_degrades_in_order_and_says_so() {
             assert!(lines(&v).is_empty(), "{b}: {}", text(&v));
             assert!(response(&v) <= floor + 2, "{b}: {}", v["responseTokens"]);
         }
-        assert_eq!(v["resolved"]["budget"], b);
+        assert_eq!(v["resolved"]["tokenBudget"], b);
     }
     // Below the headers, they go too, last timeline first, each marked on its tail entry.
-    let v = at(115);
+    let v = at(118);
     assert_eq!(lines(&v).len(), 1, "{v}");
     assert_eq!(v["elided"][1]["header"], true, "{v}");
     assert_eq!(v["elided"][0].get("header"), None, "{v}");
@@ -208,13 +208,13 @@ fn view_budget_degrades_in_order_and_says_so() {
     assert!(lines(&v).is_empty());
     assert_eq!(
         v["elided"][1],
-        json!({ "step": "tail", "timeline": "tl2", "from": "0", "to": "2001/1000", "items": 2, "header": true,
+        json!({ "step": "tail", "timeline": "tl2", "from": "0", "to": "2001/1000", "itemsTotal": 2, "header": true,
                 "offset": 0, "next": "fin view --timeline tl2 --budget 0" })
     );
     let v = at(200);
     // Merging folds runs of a kind on a track; the tail cut names its range per timeline.
     assert!(steps(&v).contains(&"merge".to_string()), "{v}");
-    let v = at(160);
+    let v = at(165);
     assert!(
         lines(&v).iter().any(|l| l.contains("c1…c3 3 clips")),
         "{}",
@@ -229,11 +229,11 @@ fn view_budget_degrades_in_order_and_says_so() {
     assert!(!tails.is_empty());
     for t in tails {
         assert!(t["timeline"].is_string() && t["from"].is_string() && t["to"].is_string());
-        assert!(t["items"].as_u64().unwrap() > 0);
+        assert!(t["itemsTotal"].as_u64().unwrap() > 0);
         // Review batch L: the exact command for the cut lines, same budget.
         let next = t["next"].as_str().unwrap();
         assert!(next.starts_with("fin view --timeline tl"), "{next}");
-        assert!(next.ends_with(" --budget 160"), "{next}");
+        assert!(next.ends_with(" --budget 165"), "{next}");
     }
     // Just past the detail step, the text step shortens long caption text, and stops there
     // (a caption long enough for that to pay for its own `elided` entry).
@@ -250,14 +250,14 @@ fn view_budget_degrades_in_order_and_says_so() {
             }
         }
     }
-    // Without `--budget` the response lacks `resolved.budget`, so this budget is just short.
+    // Without `--budget` the response lacks `resolved.tokenBudget`, so this budget is just short.
     let full = response(&view_of(&p, &[]));
     let detail_only = view_of(&p, &["--budget", &full.to_string()]);
     assert_eq!(steps(&detail_only), ["detail"], "{detail_only}");
     let after_detail = response(&detail_only) - 5;
     let v = view_of(&p, &["--budget", &after_detail.to_string()]);
     assert_eq!(steps(&v), ["detail", "text"], "{v}");
-    assert_eq!(v["elided"][1], json!({ "step": "text", "items": 1 }));
+    assert_eq!(v["elided"][1], json!({ "step": "text", "itemsTotal": 1 }));
     assert!(
         lines(&v)
             .iter()
@@ -428,7 +428,7 @@ fn status_offline() {
     assert_eq!(tls[1]["rate"], "30000/1001");
     assert_eq!(
         tls[1]["tracks"][0],
-        json!({ "id": "t5", "name": "V1", "kind": "video", "items": 2, "end": "2001/1000" })
+        json!({ "id": "t5", "name": "V1", "kind": "video", "itemsTotal": 2, "end": "2001/1000" })
     );
     assert_eq!(tls[0]["end"], "10");
     assert_eq!(tls[0]["markers"], 2);
@@ -548,7 +548,7 @@ fn status_online_fields() {
     assert_eq!(unmerged.len(), 1, "{status}");
     assert_eq!(unmerged[0]["name"], "side");
     assert!(unmerged[0]["id"].is_string());
-    assert_eq!(status["timelines"][0]["tracks"][2]["items"], 2);
+    assert_eq!(status["timelines"][0]["tracks"][2]["itemsTotal"], 2);
     let missing = status["fonts"]["missing"].as_array().unwrap();
     assert!(
         missing.iter().any(|m| m["key"] == "Test Sans|400|normal"),
@@ -570,8 +570,9 @@ fn status_online_fields() {
         l[1].ends_with(&format!("({st1}) (unmeasured: font missing)")),
         "{l:?}"
     );
+    // The import copied preset:bold into the project (#316): its caption names the copy.
     assert!(
-        l[2].ends_with("(preset:bold) (unmeasured: font unpinned)"),
+        l[2].ends_with(&format!("({}) (unmeasured: font unpinned)", tag.id("st2"))),
         "{l:?}"
     );
 }

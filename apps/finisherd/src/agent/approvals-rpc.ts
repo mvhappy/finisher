@@ -10,7 +10,7 @@
 //   `rule` or `provider` card through `Approvals.answer`, with `remember` (`remember.ts`); a card
 //   whose subject says `remember: false` refuses `remember` (`INVALID_REQUEST {reason:
 //   notRememberable}`, plan 7D/7E auto modes AM-2).
-import type { Approval, FinError, Principal, RememberScope } from "@finisher/contracts";
+import { type Approval, type FinError, isAgentSession, type Principal, type RememberScope } from "@finisher/contracts";
 import { Effect } from "effect";
 import { approvalPending } from "../chain/fixes.ts";
 import { finError, toFinError } from "../errors.ts";
@@ -44,7 +44,7 @@ export function approvalDenied(a: Approval, how: "deny" | "expired"): FinError {
 /** The approval `id` when the caller may see it: a session only its own (else exactly a missing one's answer). */
 function visible(store: AgentStore, p: Principal, id: string) {
   return Effect.flatMap(approvalInReach(store, p, id), (r) =>
-    p.kind === "agent" && r.approval.sessionId !== p.id ? Effect.fail(approvalNotFound(id)) : Effect.succeed(r),
+    isAgentSession(p) && r.approval.sessionId !== p.id ? Effect.fail(approvalNotFound(id)) : Effect.succeed(r),
   );
 }
 
@@ -70,7 +70,7 @@ export function approvalHandlers(deps: ApprovalRpcDeps) {
       guard("agent.approval.list", Effect.suspend(() => {
         const p = by(options);
         // A session sees only its own cards.
-        const query = p.kind === "agent" ? { ...q, sessionId: p.id } : q;
+        const query = isAgentSession(p) ? { ...q, sessionId: p.id } : q;
         const filter = projectsFilter(p);
         const list = () => sync(() => ({ approvals: deps.lookup.approvalIds({ ...query, ...(filter === undefined ? {} : { projects: filter }) }).flatMap((x) => store.approval(x) ?? []) }));
         return query.sessionId === undefined ? list() : Effect.flatMap(sessionInReach(store, p, query.sessionId), list);

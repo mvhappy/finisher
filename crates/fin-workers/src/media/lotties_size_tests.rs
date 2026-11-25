@@ -10,8 +10,7 @@ fn asset() -> ManifestAsset {
         asset: "a1".into(),
         kind: fin_core::AssetKind::LottieTemplate,
         fingerprint: "fp".into(),
-        original: None,
-        refused: None,
+        input: fin_media::jobs::InputName::asset("a1").unwrap(),
         proxies: Vec::new(),
     }
 }

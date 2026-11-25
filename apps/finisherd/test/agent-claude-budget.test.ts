@@ -285,7 +285,7 @@ async function claudeServer(script: Record<string, unknown>, claudeCode: Record<
 }
 
 async function start(r: Running, budget?: Record<string, number>): Promise<Session> {
-  return ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go", ...(budget === undefined ? {} : { budget }) })).session;
+  return ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go", ...(budget === undefined ? {} : { budget }) })).sessionInfo;
 }
 
 async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms = 20_000): Promise<T> {

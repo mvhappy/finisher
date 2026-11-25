@@ -1,13 +1,14 @@
 // One open provider instance of a session (plan 7A Task 6b): its scope, the pump that forwards
 // its bound events to the runtime, and the per-run bookkeeping the engine keeps beside the
-// store (calls in flight, a stop waiting for a safe point, held steers, budget reservations).
-import type { FinError } from "@finisher/contracts";
+// store (calls in flight, a stop waiting for a safe point, held steers, budget reservations);
+// the harnesses' detected capabilities and an instance's call gate (moved out of `runtime-engine.ts`).
+import type { FinError, Harness, Session } from "@finisher/contracts";
 import { Cause, Effect, Exit, Fiber, Option, Scope, Stream } from "effect";
-import type { BoundEvent, Capabilities, ProviderAdapter, ProviderSession, SessionSpec } from "./adapter.ts";
-import type { Reading, Reservation } from "./budget.ts";
+import type { BoundEvent, CallGate, Capabilities, ProviderAdapter, ProviderSession, SessionSpec } from "./adapter.ts";
+import type { Budget, Reading, Reservation } from "./budget.ts";
 import type { Said } from "./client-context.ts";
-import { toFinError } from "../errors.ts";
-import type { OpenEnvironment, RuntimeDeps } from "./runtime-deps.ts";
+import { finError, toFinError } from "../errors.ts";
+import { budgetError, type OpenEnvironment, type RuntimeDeps } from "./runtime-deps.ts";
 import type { SessionSandbox } from "./sandbox.ts";
 import { unconfinedOf } from "./sandbox-input.ts";
 
@@ -172,4 +173,56 @@ function failureOf<A>(exit: Exit.Failure<A, FinError>): FinError {
   const err = Cause.findErrorOption(exit.cause);
   if (Option.isSome(err)) return err.value;
   throw Cause.squash(exit.cause);
+}
+
+/** Each harness's capabilities, detected once (a failed detection is tried again next time). */
+export class CapsCache {
+  readonly #caps = new Map<Harness, Promise<Capabilities>>();
+
+  of(adapter: ProviderAdapter): Promise<Capabilities> {
+    let c = this.#caps.get(adapter.harness);
+    if (c === undefined) {
+      c = Effect.runPromise(adapter.detect()).then((d) => d.capabilities);
+      this.#caps.set(adapter.harness, c);
+      c.catch(() => this.#caps.delete(adapter.harness));
+    }
+    return c;
+  }
+}
+
+/** What one instance's gate reads of the engine (`instanceGate`). */
+export interface GateOf {
+  readonly sessionId: string;
+  /** The instance, while it is still the session's current one. */
+  readonly current: () => Live | undefined;
+  readonly session: () => Session | undefined;
+  readonly budget: (s: Session) => Budget;
+  /** Stops the session for `r`, in its queue (`requestStop`). */
+  readonly stop: (live: Live, r: Reading) => void;
+}
+
+/** The gate of one instance: a replaced instance's late calls are refused, never charged (moved out of `runtime-engine.ts`). */
+export function instanceGate(g: GateOf): CallGate {
+  return {
+    beforeCall: (projected) => {
+      const live = g.current();
+      const s = g.session();
+      if (live === undefined || s === undefined) {
+        return { ok: false, error: finError("SESSION_INTERRUPTED", "this provider instance is no longer the session's", { sessionId: g.sessionId }) };
+      }
+      const a = g.budget(s).canCall(projected);
+      if (a.ok) {
+        live.reservations.push(a.reservation);
+        return { ok: true };
+      }
+      // A per-run cap ends the run only; anything else stops the session.
+      if (a.kind !== "modelCalls") g.stop(live, a);
+      return { ok: false, error: budgetError(a) };
+    },
+    release: () => {
+      const live = g.current();
+      const s = g.session();
+      if (live && s) g.budget(s).release(live.reservations.shift());
+    },
+  };
 }

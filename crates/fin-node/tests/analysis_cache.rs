@@ -658,6 +658,71 @@ fn names_in(dir: &std::path::Path) -> Vec<String> {
     v
 }
 
+/// #616: a kind folder segment that is a link (made while the cache is open, or a pack kind's
+/// `@<publisher>`/`<name>`, which the adoption leaves alone) refuses the commit, `CACHE_IO`, and
+/// nothing is written through it.
+#[cfg(unix)]
+#[test]
+fn a_commit_never_writes_through_a_kind_folder_link() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let away = fx.jobs.join("away");
+    fs::create_dir_all(&away).unwrap();
+    let links = [
+        fx.root().join("transcript"),
+        fx.root().join("@acme"),
+        fx.root().join("@other").join("vision"),
+    ];
+    fs::create_dir_all(fx.root().join("@other")).unwrap();
+    for l in &links {
+        std::os::unix::fs::symlink(&away, l).unwrap();
+    }
+    let r = recipe("fp:1", 1);
+    let other = ArtifactKind::parse("@other/vision:faces").unwrap();
+    let jobs = [
+        fx.job("j1", &r, &transcript_bytes(2)),
+        pack_job(&fx, "j2", &faces(), &r, br#"{"faces":[]}"#),
+        pack_job(&fx, "j3", &other, &r, br#"{"faces":[]}"#),
+    ];
+    for job in &jobs {
+        let e = cache.commit(job).unwrap_err();
+        assert_eq!(e.code, "CACHE_IO", "{e:?}");
+        assert!(
+            cache
+                .get(&job.artifact.to_string(), None)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(names_in(&away).is_empty(), "{:?}", names_in(&away));
+    // Nothing staged is left behind.
+    let staged = |root: &std::path::Path| {
+        names_in(root)
+            .into_iter()
+            .filter(|n| n.starts_with(".tmp-"))
+            .collect::<Vec<_>>()
+    };
+    assert!(staged(&fx.root()).is_empty(), "{:?}", staged(&fx.root()));
+    // A dangling link is refused alike.
+    std::os::unix::fs::symlink(fx.jobs.join("nowhere"), fx.root().join("@dangle")).unwrap();
+    let dangle = ArtifactKind::parse("@dangle/vision:faces").unwrap();
+    let e = cache
+        .commit(&pack_job(&fx, "j5", &dangle, &r, br#"{"faces":[]}"#))
+        .unwrap_err();
+    assert_eq!(e.code, "CACHE_IO", "{e:?}");
+    assert!(!fx.jobs.join("nowhere").exists());
+    // A file where a kind folder goes is refused alike.
+    fs::remove_file(&links[0]).unwrap();
+    fs::write(&links[0], b"x").unwrap();
+    assert_eq!(cache.commit(&jobs[0]).unwrap_err().code, "CACHE_IO");
+    // Missing segments are made, as before.
+    let fresh = ArtifactKind::parse("@new/vision:faces").unwrap();
+    cache
+        .commit(&pack_job(&fx, "j4", &fresh, &r, br#"{"faces":[]}"#))
+        .unwrap();
+    assert!(fx.root().join("@new").join("vision").join("faces").is_dir());
+}
+
 #[test]
 fn a_pack_kind_lands_under_its_plugin_and_is_found_and_counted() {
     let fx = Fx::new();
@@ -1288,4 +1353,50 @@ fn a_v1_index_with_builtin_rows_opens_unchanged() {
     }
     drop(cache);
     assert_eq!(rows(&db), before);
+}
+
+/// Plan arch-schema9 Task 14.1 (#302): artifacts made from a `legacy` asset's `fp1` and from a
+/// converted asset's `fp2` live side by side and both read (by id and by fingerprint); once no
+/// asset names the `fp1` value its artifact is unreferenced (no project cites it) and eviction
+/// takes it first, while the cited `fp2` one stays.
+#[test]
+fn an_unreferenced_fp1_artifact_is_evicted_first() {
+    let fx = Fx::new();
+    let bytes = transcript_bytes(20);
+    let n = bytes.len() as u64;
+    let (mut cache, _) = fx.open(None);
+    let fp1 = format!("fp1:{}", "1".repeat(64));
+    let fp2 = format!("fp2:{}", "2".repeat(64));
+    let old = cache
+        .commit(&fx.job("j1", &recipe(&fp1, 1), &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    fx.tick();
+    let new = cache
+        .commit(&fx.job("j2", &recipe(&fp2, 1), &bytes))
+        .unwrap()
+        .entry
+        .artifact
+        .to_string();
+    assert_ne!(old, new, "the identity string is in the recipe");
+    for (fp, id) in [(&fp1, &old), (&fp2, &new)] {
+        fx.tick();
+        assert!(cache.get(id, None).unwrap().is_some(), "{fp}");
+        let kind: ArtifactKind = BuiltinArtifactKind::Transcript.into();
+        let found = cache.find(fp, kind, None, None).unwrap().unwrap();
+        assert_eq!(&found.artifact.to_string(), id);
+    }
+    // The converted asset's captions cite the `fp2` artifact; nothing names the `fp1` one.
+    assert!(cache.pin(&new, "project:p1").unwrap());
+    fx.tick();
+    assert!(
+        cache.get(&old, None).unwrap().is_some(),
+        "a read is no reference"
+    );
+    let g = cache.gc(Some(n)).unwrap();
+    assert_eq!(g.evicted, 1);
+    assert!(cache.get(&old, None).unwrap().is_none());
+    assert!(cache.get(&new, None).unwrap().is_some());
 }

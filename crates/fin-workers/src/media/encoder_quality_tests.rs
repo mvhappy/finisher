@@ -102,6 +102,7 @@ fn row(backend: &str, class: VendorClass, codec: VideoCodec, hw: bool) -> Encode
             device_id: 0x7550,
             driver_major: Some(32),
         }),
+        env_id: Some("0123456789abcdef".into()),
         export_quality: None,
     }
 }
@@ -112,9 +113,11 @@ fn mf_hw() -> EncoderCaps {
 
 #[test]
 fn qualify_passes_a_good_encoder() {
-    let c = check(&mf_hw(), &Fake::PassThrough, &SMALL);
+    let c = check(&mf_hw(), &Fake::PassThrough, &SMALL).unwrap();
     assert!(c.pass, "{c:?}");
     assert_eq!(c.failure, None);
+    // The environment the check ran under: the row's (#285).
+    assert_eq!(c.env_id.as_deref(), Some("0123456789abcdef"));
     assert_eq!(c.frames, SMALL.frames);
     let worst = c.worst.unwrap();
     assert_eq!(
@@ -136,7 +139,7 @@ fn qualify_passes_a_good_encoder() {
 
 #[test]
 fn qualify_fails_a_blurry_encoder() {
-    let c = check(&mf_hw(), &Fake::HalfResolution, &SMALL);
+    let c = check(&mf_hw(), &Fake::HalfResolution, &SMALL).unwrap();
     assert!(!c.pass, "{c:?}");
     let worst = c.worst.expect("the frames were measured");
     assert!(worst.psnr < PSNR_FLOOR, "{worst:?}");
@@ -149,7 +152,7 @@ fn qualify_fails_a_blurry_encoder() {
 
 #[test]
 fn qualify_fails_a_dropped_frame() {
-    let c = check(&mf_hw(), &Fake::Drops(4), &SMALL);
+    let c = check(&mf_hw(), &Fake::Drops(4), &SMALL).unwrap();
     assert!(!c.pass, "{c:?}");
     assert_eq!(c.failure, Some(QualifyFailure::FrameCount));
     assert_eq!(c.frames, SMALL.frames - 1);
@@ -160,14 +163,14 @@ fn qualify_fails_a_dropped_frame() {
 
 #[test]
 fn qualify_fails_missing_keyframes_an_oversized_stream_and_a_hang() {
-    let c = check(&mf_hw(), &Fake::OneKeyframe, &SMALL);
+    let c = check(&mf_hw(), &Fake::OneKeyframe, &SMALL).unwrap();
     assert_eq!(
         (c.pass, c.failure, c.frame),
         (false, Some(QualifyFailure::Keyframes), Some(6))
     );
-    let c = check(&mf_hw(), &Fake::TooBig, &SMALL);
+    let c = check(&mf_hw(), &Fake::TooBig, &SMALL).unwrap();
     assert_eq!((c.pass, c.failure), (false, Some(QualifyFailure::Size)));
-    let c = check(&mf_hw(), &Fake::Hangs, &SMALL);
+    let c = check(&mf_hw(), &Fake::Hangs, &SMALL).unwrap();
     assert_eq!((c.pass, c.failure), (false, Some(QualifyFailure::Encode)));
     assert_eq!(c.code.as_deref(), Some("ENCODER_HUNG"));
     assert_eq!((c.worst, c.frames), (None, 0));
@@ -189,9 +192,9 @@ fn only_quality_failures_are_verdicts() {
     }
     assert!(!QualifyFailure::Encode.verdict());
     assert!(!QualifyFailure::Decode.verdict());
-    let hung = check(&mf_hw(), &Fake::Hangs, &SMALL);
+    let hung = check(&mf_hw(), &Fake::Hangs, &SMALL).unwrap();
     assert!(!hung.failure.unwrap().verdict());
-    let dropped = check(&mf_hw(), &Fake::Drops(4), &SMALL);
+    let dropped = check(&mf_hw(), &Fake::Drops(4), &SMALL).unwrap();
     assert!(dropped.failure.unwrap().verdict());
 }
 
@@ -255,9 +258,10 @@ fn qualify_runs_through_open_encoder() {
         encoder,
         codec: VideoCodec::Av1,
         decoders: &caps,
+        cancel: Default::default(),
     };
     let svt = row("svt-av1", VendorClass::Software, VideoCodec::Av1, false);
-    let c = check(&svt, &coder, &SMALL);
+    let c = check(&svt, &coder, &SMALL).unwrap();
     // Every frame came back with its id, keyframes where asked, within the cap, measured. (The
     // floor is a hardware encoder's at 1080p: SVT-AV1's VBR on 12 small frames undershoots its
     // target, so only the plumbing is asserted here.)
@@ -395,9 +399,10 @@ fn a_software_session_is_no_hardware_verdict() {
         encoder: vt.clone(),
         codec: VideoCodec::H264,
         decoders: &decoders,
+        cancel: Default::default(),
     };
     let r = row("videotoolbox", VendorClass::Os, VideoCodec::H264, true);
-    let c = check(&r, &coder, &SMALL);
+    let c = check(&r, &coder, &SMALL).unwrap();
     assert!(!c.pass);
     assert_eq!(c.failure, Some(QualifyFailure::Encode));
     assert_eq!(c.code.as_deref(), Some("ENCODER_NOT_HARDWARE"));
@@ -420,9 +425,48 @@ fn a_session_of_unknown_mode_is_no_hardware_verdict() {
         encoder: silent,
         codec: VideoCodec::H264,
         decoders: &decoders,
+        cancel: Default::default(),
     };
-    let c = check(&r, &coder, &SMALL);
+    let c = check(&r, &coder, &SMALL).unwrap();
     assert_eq!(c.failure, Some(QualifyFailure::Encode));
     assert_eq!(c.code.as_deref(), Some("ENCODER_NOT_HARDWARE"));
     assert!(!c.failure.unwrap().verdict());
+}
+
+/// The machine's round trip on SVT-AV1, read back by a lone fake `d3d11va` (the decoder that
+/// opens in a session and reads the job's cancel) of `behaviour`, under `cancel`.
+fn read_back_by(
+    behaviour: fin_codecs::testing::fake::DecodeBehaviour,
+    cancel: bool,
+) -> Result<EncoderCheck, JobError> {
+    use fin_codecs::testing::fake::FakeDecoderBackend;
+    let caps = ProbeResult::software_only();
+    let encoder = (caps.encoders().iter())
+        .find(|e| e.entry().name == "svt-av1")
+        .cloned()
+        .expect("every build has SVT-AV1");
+    let hw = FakeDecoderBackend::new("d3d11va", true, &[VideoCodec::Av1])
+        .behaving(behaviour)
+        .arc();
+    let decoders = ProbeResult::new(vec![hw as Arc<dyn fin_codecs::DecoderBackend>], Vec::new());
+    let coder = Machine {
+        encoder,
+        codec: VideoCodec::Av1,
+        decoders: &decoders,
+        cancel: Arc::new(AtomicBool::new(cancel)),
+    };
+    let svt = row("svt-av1", VendorClass::Software, VideoCodec::Av1, false);
+    check(&svt, &coder, &SMALL)
+}
+
+/// #555: a cancel that ends the read-back's wait on a stuck session is the job's
+/// `JOB_CANCELLED`, never a `decode` check row the host would keep for the encoder.
+#[test]
+fn a_cancelled_read_back_is_the_jobs_error_not_a_check() {
+    use fin_codecs::testing::fake::DecodeBehaviour;
+    let e = read_back_by(DecodeBehaviour::Hang, true).unwrap_err();
+    assert_eq!(e.code, "JOB_CANCELLED", "{e:?}");
+    // A read-back that fails on its own is still the check's `decode` failure.
+    let c = read_back_by(DecodeBehaviour::Corrupt, false).unwrap();
+    assert_eq!(c.failure, Some(QualifyFailure::Decode), "{c:?}");
 }

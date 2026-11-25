@@ -2,7 +2,9 @@
 // MP4 probe at ~540 bytes of JSON, which alone took the catalog past the 1 KiB-per-file budget
 // (the FTS `dir` column costs ~50). So the column holds a BLOB: a format byte, then the
 // deflate-raw of the probe's JSON with the fields the row already holds (`fingerprint` = `fp`,
-// `size`, `kind`) left out when they are equal to it. Both threads run this, never the main one.
+// `size`, `kind`) left out when they are equal to it. Both threads run this, never the main
+// one. A row whose `fp` core step 3 cleared (schema 8's `fp1`, arch D40) decodes without a
+// `fingerprint` until its re-probe stores `fp2`.
 // Format 1 is frozen with the schema; a better encoding gets the next format byte.
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 
@@ -22,7 +24,7 @@ export function encodeProbe(probe: unknown, row: ProbeRowFields): Uint8Array | n
     const p = { ...(probe as Record<string, unknown>) };
     if (p.fingerprint === row.fp && row.fp !== null) delete p.fingerprint;
     if (p.size === row.size) delete p.size;
-    if (p.kind === row.kind && row.kind !== null) delete p.kind;
+    if (p.kind === row.kind && row.kind !== null) delete p.kind; // kind-check: a probe kind
     value = p;
   }
   const body = deflateRawSync(Buffer.from(JSON.stringify(value), "utf8"));

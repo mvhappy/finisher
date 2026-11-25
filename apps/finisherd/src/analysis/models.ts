@@ -242,7 +242,7 @@ export class ModelManager {
     this.#write({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "fetching", received: 0, error: undefined }, null);
     this.#deps.store.fetch(k.spec).catch((e: unknown) => {
       const err = toFinError(e);
-      this.#onEvent({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "failed", received: 0, error: { code: err.code, message: err.message, details: err.details ?? {} } });
+      this.#onEvent({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "failed", received: 0, error: { code: err.code, message: err.message, details: typeof err.details === "object" && err.details !== null ? (err.details as { [k: string]: unknown }) : {} } });
     });
   }
 
@@ -302,7 +302,7 @@ export class ModelManager {
   }
 
   /** `models.rm` (a person's): deletes the named models' files and rows. */
-  remove(names: ReadonlyArray<string>): Effect.Effect<{ removed: string[] }, FinError> {
+  remove(names: ReadonlyArray<string>): Effect.Effect<{ removedModels: string[] }, FinError> {
     return Effect.suspend(() => {
       const rows = this.#q.all.all() as unknown as Row[];
       const targets: Array<{ sha256: string; id: string }> = [];
@@ -327,7 +327,7 @@ export class ModelManager {
         this.#deps.store.remove(t.sha256);
         this.#q.del.run(t.sha256);
       }
-      return Effect.succeed({ removed: targets.map((t) => t.id) });
+      return Effect.succeed({ removedModels: targets.map((t) => t.id) });
     });
   }
 

@@ -23,21 +23,22 @@
 //   `core.credentials.handle`, and a resume refreshes the credential first. The journal is
 //   Task 10's (`RuntimeJournal`); the built-in tools are 8b's (`ToolExecutor`).
 // - Hooks (7F Task 6, `hooks/session.ts`, `hook-context.ts`): `UserPrompt`, `SessionStart`, `SessionEnd`, context.
-// - A prompt's `ClientContext` (#319, `client-context.ts`): one `Said` from the call to the node and the provider.
+// - A prompt's `ClientContext` (#319, `client-context.ts`): one `Said` from the call to the node and the provider; its branch's head read for the caller (`read-at.ts`).
 import type { AgentWarning, Approval, ApprovalDecision, ChildResult, ClientContext, FinError, Principal, Run, RunTrigger, Session, WatchItem } from "@finisher/contracts";
-import { Effect, Exit, type Stream } from "effect";
+import { Effect, type Stream } from "effect";
 import type { CallMeta } from "../diagnostics.ts";
 import { finError, toFinError } from "../errors.ts";
 import { DEFAULT_BUDGET } from "./budget.ts";
 import { cardRefusal, raiseWithRoom } from "./budget-card.ts";
 import { childCarve } from "./carve.ts";
 import { providerText, returnedSaid, type Said, said } from "./client-context.ts";
+import { branchHead, type ReadAt, stampHead } from "./read-at.ts";
 import { interruptReason, resumeDenied, resumePrompt } from "./child-resume.ts";
 import { CommandOrder, HookContexts, type HookContextItem, type Prompted } from "./hook-context.ts";
 import { AgentCoreTag } from "./core.ts";
 import { openSession, registryBranchOps } from "./credentials.ts";
 import { attempt, type BudgetRaise, exitOf, principalRef } from "./runtime-util.ts";
-import { approvalNode, deliverSteer, reviewNotice, sandboxViolationNotice, sandboxWarningNotice, userMessageNode } from "./runtime-nodes.ts";
+import { approvalNode, deliverSteer, reviewNotice, sandboxNotices, sandboxViolationNotice, userMessageNode } from "./runtime-nodes.ts";
 import { type RuntimeDeps, RuntimeEngine, STOP_GRACE_MS } from "./runtime-engine.ts";
 import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "./runtime-deps.ts";
 import { call, closeLive, type Live } from "./runtime-live.ts";
@@ -48,6 +49,7 @@ import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
 import { type ChildOpen, Subagents } from "./subagents.ts";
 import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback.ts";
+import { sweepDone, sweepScopeMarkers } from "./scope-marker.ts";
 import { sessionWarnings } from "./warnings.ts";
 
 export type { RuntimeDeps } from "./runtime-engine.ts";
@@ -90,7 +92,7 @@ export class Runtime extends RuntimeEngine {
       turns: {
         session: (id) => this.session(id),
         open: (s) => this.ensureLive(s),
-        started: (live, runId) => this.#sandboxNotices(live, runId),
+        started: (live, runId) => sandboxNotices(live, runId, (n) => this.append(n)),
         startClock: (s) => this.budget(s).startRun(),
         facts: (s) => this.facts(s),
         append: async (n) => (await this.append(n)).node,
@@ -124,11 +126,15 @@ export class Runtime extends RuntimeEngine {
 
   /**
    * At server start, before the transports listen: recovery (every live session becomes
-   * `interrupted`, open calls get a synthetic result), the orphan sweep, the outbox drained;
-   * then the timers.
+   * `interrupted`, open calls get a synthetic result), the escapees of sandboxes a crash left
+   * open (`scope-marker.ts`, issue #526: after the provider sweep, before anything resumes), the
+   * orphan sweep, the outbox drained; then the timers.
    */
   async boot(): Promise<Recovery & { orphans: number; credentialsEnded: number }> {
     const recovery = this.store.recoverAfterCrash();
+    for (const s of await sweepScopeMarkers(this.store.root)) {
+      if (!sweepDone(s.outcome)) this.log("sandbox: a marked sweep at start did not finish", { dir: s.dir, outcome: s.outcome, killed: s.killed.length });
+    }
     const orphans = await this.store.sweepOrphans(0);
     await this.drain();
     // Cards already overdue (a budget card of an interrupted session) expire now, not within the hour.
@@ -218,7 +224,7 @@ export class Runtime extends RuntimeEngine {
    * 2–5 in Task 7's `openSession` (the root branch `agent.<role>-<n>` created as the starter,
    * whose actor and guard `meta` carries; the record; the credential; `idle`), then the first run.
    */
-  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt"): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
+  start(req: StartRequest, by: Principal, meta: CallMeta, parent?: Session, trigger?: "savedPrompt", reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
     return attempt(async () => {
       this.#guard();
       const plan = await this.deps.planner.plan(req, by, parent);
@@ -238,6 +244,8 @@ export class Runtime extends RuntimeEngine {
       const pre = parent === undefined && req.prompt !== undefined ? await this.deps.hooks?.startPrompt(req.projectId, by, req.prompt) : undefined;
       // A critic on a branch under review works on a child branch of it (7B Decision 26, `review-link.ts`).
       const under = child === undefined && plan.role === CRITIC_ROLE && req.base !== undefined ? await exitOf(this.core.reviewLink.criticUnder(req.projectId, req.base)) : undefined;
+      // An eval session's child is an eval session, of its tag when it has one (Decision 12; spec 7 §14 as built).
+      const tag = req.eval ?? parent?.eval;
       const link = this.core.reviewLink;
       const ops = registryBranchOps(this.deps.registry, meta, {
         archived: (p, b) => link.archived(p, b, principalRef(by)),
@@ -264,7 +272,7 @@ export class Runtime extends RuntimeEngine {
             ...(under === undefined ? {} : { under }),
             ...(req.title === undefined ? {} : { title: req.title }),
             ...(trigger === undefined ? {} : { trigger }),
-            ...(req.eval === undefined ? {} : { trigger: "eval" as const, eval: { runId: req.eval.runId, taskId: req.eval.taskId, variant: req.eval.variant } }),
+            ...(tag === undefined && parent?.trigger !== "eval" ? {} : { trigger: "eval" as const, ...(tag === undefined ? {} : { eval: { runId: tag.runId, taskId: tag.taskId, variant: tag.variant } }) }),
             ...(plan.tools === undefined ? {} : { tools: plan.tools }),
           },
           by,
@@ -281,7 +289,7 @@ export class Runtime extends RuntimeEngine {
         // A parent that stopped while the child was opened stops it, and the spawn fails.
         if (child !== undefined) await this.subagents.adopt(child.parent, id);
         await this.deps.hooks?.sessionStart(this.session(id), by, pre);
-        const run = req.prompt === undefined ? undefined : await this.promptIn(id, said(req.prompt, req.context), "prompt", req.attachments);
+        const run = req.prompt === undefined ? undefined : await this.promptIn(id, await this.#stamp(said(req.prompt, req.context), id, reads), "prompt", req.attachments);
         return { session: this.session(id), ...(run === undefined ? {} : { run }), warnings: [...sessionWarnings(this.lives.get(id)?.sandbox), ...(this.deps.startWarnings?.(plan.harness) ?? [])] };
       });
     });
@@ -291,8 +299,8 @@ export class Runtime extends RuntimeEngine {
    * `agent.session.start` from a session (7B Decision 16): a child of `parent` (`subagents.ts`),
    * its brief its first run; spawns under one root session one at a time.
    */
-  spawnChild(parent: Session, req: StartRequest, by: Principal, meta: CallMeta): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
-    return attempt(() => this.subagents.serialSpawn(parent, () => exitOf(this.start(req, by, meta, this.session(parent.id)))));
+  spawnChild(parent: Session, req: StartRequest, by: Principal, meta: CallMeta, reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run; warnings: AgentWarning[] }, FinError> {
+    return attempt(() => this.subagents.serialSpawn(parent, () => exitOf(this.start(req, by, meta, this.session(parent.id), undefined, reads))));
   }
 
   /** `agent.session.wait` (7B Decision 21): `WAIT_TIMEOUT` when not done in time. */
@@ -314,10 +322,10 @@ export class Runtime extends RuntimeEngine {
   }
 
   /** `agent.session.prompt`: a run; `SESSION_BUSY` while one runs, `BUDGET_EXCEEDED` when nothing is left. */
-  prompt(sessionId: string, text: string, by: Principal, attachments?: ReadonlyArray<unknown>, client?: ClientContext): Effect.Effect<Run, FinError> {
+  prompt(sessionId: string, text: string, by: Principal, attachments?: ReadonlyArray<unknown>, client?: ClientContext, reads?: ReadAt): Effect.Effect<Run, FinError> {
     return attempt(() => {
       this.#guard();
-      return this.#command(sessionId, (context) => this.promptIn(sessionId, said(text, client), "prompt", attachments, context), { by, text, origin: "prompt" });
+      return this.#command(sessionId, async (context) => this.promptIn(sessionId, await this.#stamp(said(text, client), sessionId, reads), "prompt", attachments, context), { by, text, origin: "prompt" });
     });
   }
 
@@ -345,23 +353,11 @@ export class Runtime extends RuntimeEngine {
     );
   }
 
-  /**
-   * Once per opened instance of a sandboxed session: a `notice` per persistent warning of the
-   * `agent` profile (F2, spec §8.9) and of its own sandbox (O5), so a person sees it on the session.
-   */
-  async #sandboxNotices(live: Live, runId: string): Promise<void> {
-    if (live.sandbox === undefined || live.noticed) return;
-    live.noticed = true;
-    for (const w of sessionWarnings(live.sandbox)) {
-      await this.append(sandboxWarningNotice(live.sessionId, runId, w));
-    }
-  }
-
   /** A branch's head seq (by id), for `headAtStart`; undefined when it cannot be read. */
-  async #head(projectId: string, branch: string): Promise<number | undefined> {
-    const exit = await Effect.runPromiseExit(this.deps.registry.branches(projectId, false));
-    return Exit.isSuccess(exit) ? exit.value.branches.find((b) => b.id === branch)?.head : undefined;
-  }
+  #head = (projectId: string, branch: string): Promise<number | undefined> => branchHead(this.deps.registry, projectId, branch);
+
+  /** `what` with the head of the branch its context names, read now when the caller and the session may (`read-at.ts`, #319). */
+  #stamp = (what: Said, id: string, reads?: ReadAt): Promise<Said> => stampHead(what, this.session(id), reads, (p, b) => this.#head(p, b));
 
   /** Task 7: the credential's expiry restarts before a resume; an ended one refuses it. */
   async #refresh(s: Session): Promise<void> {
@@ -375,11 +371,11 @@ export class Runtime extends RuntimeEngine {
    * (the built-in loop appends it before its next model call), else held for the next run
    * (`queued: true`). On an idle session it starts a run.
    */
-  steer(sessionId: string, text: string, by: Principal, client?: ClientContext): Effect.Effect<{ queued: boolean }, FinError> {
+  steer(sessionId: string, text: string, by: Principal, client?: ClientContext, reads?: ReadAt): Effect.Effect<{ queued: boolean }, FinError> {
     return attempt(() => {
       this.#guard();
       return this.#command(sessionId, async (context) => {
-        const what = said(text, client);
+        const what = await this.#stamp(said(text, client), sessionId, reads);
         const target = { sessionId, status: this.session(sessionId).status, live: this.lives.get(sessionId), hold: (x: Said) => this.#limits.hold(sessionId, x), append: (n: NewNode) => this.append(n) };
         const delivered = await deliverSteer(target, what);
         if (delivered !== undefined) return this.#contexts.deliverThen(sessionId, context, delivered);
@@ -431,7 +427,7 @@ export class Runtime extends RuntimeEngine {
    * (`resendReturned`: the texts the last run handed back, with their newest context unless `client` is given). An agent resumes only a child it
    * interrupted itself (`child-resume.ts`, checked again here under the lock); none past an open budget card (`budget-card.ts`).
    */
-  resume(sessionId: string, by: Principal, given?: string, resendReturned = false, client?: ClientContext): Effect.Effect<{ session: Session; run?: Run }, FinError> {
+  resume(sessionId: string, by: Principal, given?: string, resendReturned = false, client?: ClientContext, reads?: ReadAt): Effect.Effect<{ session: Session; run?: Run }, FinError> {
     return attempt(() => {
       this.#guard();
       let prompt = given === undefined ? undefined : said(given, client);
@@ -446,7 +442,7 @@ export class Runtime extends RuntimeEngine {
         if (denied !== null) throw denied;
         await this.#refresh(this.session(sessionId));
         await this.apply(sessionId, { kind: "resumed" });
-        const run = prompt === undefined ? undefined : await this.promptIn(sessionId, prompt, "prompt", undefined, context);
+        const run = prompt === undefined ? undefined : await this.promptIn(sessionId, await this.#stamp(prompt, sessionId, reads), "prompt", undefined, context);
         return { session: this.session(sessionId), ...(run === undefined ? {} : { run }) };
       }, given === undefined && !resendReturned ? undefined : prompted);
     });

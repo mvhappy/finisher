@@ -7,11 +7,15 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { main } from "./cli.ts";
 import { FORMAT, makeRoot } from "./drive.fixtures.ts";
 
+/** What the stubbed start throws: an Error, or (#587) a value that is not one. */
+const start = vi.hoisted(() => ({ throwsString: false }));
+
 vi.mock("./server.ts", async (actual) => {
   const real = await actual<typeof import("./server.ts")>();
   return {
     ...real,
     startServer: vi.fn(async () => {
+      if (start.throwsString) throw "the server never wrote finisherd.json";
       throw new Error("the server never wrote finisherd.json");
     }),
     removeServerData: vi.fn(async () => {
@@ -26,7 +30,8 @@ afterAll(() => {
 });
 
 describe("a preflight whose server start and cleanup both fail", () => {
-  it("preflight_keeps_start_error: reports the start's error, with the cleanup's failure added", async () => {
+  it.each([false, true])("preflight_keeps_start_error: reports the start's error, with the cleanup's failure added (thrown as a string: %s)", async (throwsString) => {
+    start.throwsString = throwsString;
     const { root, cache, tasksDir } = makeRoot([FORMAT]);
     roots.push(root);
     const prev = process.env.FIN_MEDIA_FIXTURES;

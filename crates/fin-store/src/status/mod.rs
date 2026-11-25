@@ -51,7 +51,7 @@ pub(crate) use warnings::missing_after;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use fin_core::{CommittedTx, CoreError};
+use fin_core::CoreError;
 use rusqlite::params;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -70,9 +70,14 @@ pub const INCOMPLETE_POLLS: u32 = 5;
 
 /// What [`Store::tick`] reports.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Tx carries optional schema 9 members (seenRev, stack, subject); these values are built once and moved, so boxing buys nothing"
+)]
 pub enum StoreEvent {
-    /// A record imported from the folder (its branch is in the tx).
-    Applied(CommittedTx),
+    /// A record imported from the folder (its branch is in the tx), as the follow stream serves
+    /// it ([`crate::ServedTx`]: a newer record's stored JSON, arch D39).
+    Applied(crate::ServedTx),
     /// The status changed.
     Status(Box<ProjectStatus>),
     /// An import took records out of `branch`'s history: an applied line that lost to a
@@ -117,7 +122,10 @@ pub struct BranchStatus {
     pub head: u64,
     /// The highest seq in the folder (0: none).
     pub exported_through: u64,
-    /// Bumped whenever an import takes records out of this branch's history (a rewind).
+    /// Bumped whenever an import takes records out of this branch's history (a rewind): the
+    /// generation's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a
+    /// client reads a branch at).
+    #[serde(rename = "rewinds")]
     pub generation: u64,
 }
 
@@ -142,7 +150,7 @@ pub struct Warning {
     pub code: String,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Value")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub details: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
@@ -210,12 +218,16 @@ pub(crate) struct Follow {
     pub(crate) queued: Vec<StoreEvent>,
 }
 
-/// Conflict copies of the project file in `project_dir` (none when it cannot be listed).
-pub(crate) fn project_file_copies(project_dir: &Path) -> Vec<String> {
-    std::fs::read_dir(project_dir)
-        .map(|rd| {
-            let mut v: Vec<String> = rd
-                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+/// Conflict copies of the project file in the project folder (none when it cannot be
+/// listed; a name that is not a key is not one).
+pub(crate) fn project_file_copies(folder: &dyn crate::folder::SegmentStore) -> Vec<String> {
+    folder
+        .list_names(&crate::folder::FolderKey::root(), false)
+        .map(|l| {
+            let mut v: Vec<String> = l
+                .entries
+                .into_iter()
+                .filter_map(|e| Some(e.key?.name()?.to_owned()))
                 .filter(|n| crate::conflict_names::classify_project_file(n).is_some())
                 .collect();
             v.sort();

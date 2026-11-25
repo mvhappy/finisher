@@ -31,6 +31,7 @@ use fin_core::CoreError;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
+use crate::folder::{FolderKey, SegmentStore, What};
 use crate::{StoreError, db, project_file};
 
 const KEY: &str = "projectDir";
@@ -124,7 +125,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 
 /// Whether `dir` holds, per branch, the newest segment the database knows from the folder.
 /// A database without any (nothing exported yet) cannot tell an old copy apart: yes.
-fn holds_newest_segments(conn: &Connection, dir: &Path) -> bool {
+fn holds_newest_segments(conn: &Connection, folder: &dyn SegmentStore) -> bool {
     let newest = conn
         .prepare(
             "SELECT branch, name FROM segments s WHERE state IN ('exported', 'imported')
@@ -138,15 +139,19 @@ fn holds_newest_segments(conn: &Connection, dir: &Path) -> bool {
     let Ok(newest) = newest else {
         return false;
     };
-    let segments = dir.join(".finisher").join("segments");
     // Per branch, any of the rows ending at its newest seq (a segment or the pack replacing
     // it) will do.
     let mut by_branch: std::collections::BTreeMap<&str, bool> = Default::default();
     for (branch, name) in &newest {
         // Never through a link (`crate::reserved`).
-        let dir = segments.join(branch);
-        let present = crate::reserved::no_links(&dir).is_ok()
-            && std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_file());
+        let present = FolderKey::segments(branch).is_ok_and(|dir| {
+            folder.validate(std::slice::from_ref(&dir)).is_ok()
+                && dir.child(name).is_ok_and(|key| {
+                    folder
+                        .stat(&key)
+                        .is_ok_and(|m| m.is_some_and(|m| m.what == What::File))
+                })
+        });
         *by_branch.entry(branch).or_default() |= present;
     }
     by_branch.values().all(|p| *p)
@@ -206,6 +211,7 @@ fn reachable(recorded: &Path) -> bool {
 pub(crate) fn check(
     conn: &Connection,
     project_dir: &Path,
+    folder: &dyn SegmentStore,
     id: &str,
     relocate: bool,
 ) -> Result<(), StoreError> {
@@ -222,7 +228,7 @@ pub(crate) fn check(
     let here = canonical(project_dir);
     if !still_there {
         let reachable = reachable(&recorded);
-        if relocate || (reachable && holds_newest_segments(conn, project_dir)) {
+        if relocate || (reachable && holds_newest_segments(conn, folder)) {
             return Ok(()); // moved
         }
         return Err(CoreError::new(

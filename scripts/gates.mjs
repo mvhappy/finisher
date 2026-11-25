@@ -17,6 +17,8 @@ export const steps = [
   ["node", ["scripts/check-a0-history.mjs"]],
   // The N-1 client pin moves with every model schema step (arch D49, #317): build-skew-client.mjs builds it.
   ["node", ["scripts/check-skew-pin.mjs"]],
+  // fin-core's test-only skew features (a server one synthetic model step newer) are built only by build-skew-next.mjs (#317).
+  ["node", ["scripts/check-skew-features.mjs"]],
   // Conventional Commits subjects and no `wip` commit in the commits not yet landed (audit XCUT-12, D7).
   ["node", ["scripts/check-commit-messages.mjs"]],
   ["node", ["scripts/check-wasm-deps.mjs"]],
@@ -25,6 +27,8 @@ export const steps = [
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
+  // Registry indexes and mirrors (#230): `scripts/registries/*.mjs` regenerated into a temp copy.
+  ["node", ["scripts/check-registries.mjs"]],
   ["node", ["scripts/check-typecheck.mjs"]],
   // The contracts' runtime envelope schemas against the generated Rust types.
   ["node", ["scripts/check-envelopes.mjs"]],
@@ -47,6 +51,8 @@ export const steps = [
   ["node", ["scripts/check-codex-protocol.mjs"]],
   // No hand-loaded `fs`/`child_process` under apps/finisherd/src (the store spy's blind spot, 7D Task 11).
   ["node", ["scripts/check-module-escapes.mjs"]],
+  // Who a principal is is asked through principal-is.ts' predicates, not by reading its kind (arch D53, #309).
+  ["node", ["scripts/check-principal-kind.mjs"]],
   // One function decides which encoder a purpose may use; encoders open only through
   // fin_codecs::open_encoder (6B-1 plan Decision 2).
   ["node", ["scripts/check-encoder-call-sites.mjs"]],
@@ -72,6 +78,9 @@ export const steps = [
   ["cargo", ["build", "-q", "-p", "fin-errors", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-text", "--target", "wasm32-unknown-unknown"]],
   ["cargo", ["build", "-q", "-p", "fin-plugin-api", "--target", "wasm32-unknown-unknown"]],
+  // The manifest freeze (#742): a manifest field added after the first release has a `field:`
+  // feature id, so an older host refuses it as PLUGIN_HOST_API, not as a schema error.
+  ["cargo", ["test", "-q", "-p", "fin-plugin-api", "--test", "manifest_freeze"]],
   ["cargo", ["build", "-q", "-p", "fin-media", "-p", "fin-container", "--target", "wasm32-unknown-unknown"]],
   // The audio crate: mixer, resampler, effects and limiter build for the browser too (6C).
   ["cargo", ["build", "-q", "-p", "fin-audio", "--target", "wasm32-unknown-unknown"]],

@@ -10,10 +10,10 @@
 //! placeholder after a read (a slow sync client) cannot keep the budget from the ones after
 //! it. A segment is at most [`SEGMENT_CAP`], below the budget, so each one gets read.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::folder::{FolderKey, SegmentStore};
 use crate::scan::{self, Entry, NotArrivedWhy, SEGMENT_CAP};
 
 /// Bytes read to hydrate placeholders in one pass.
@@ -49,11 +49,11 @@ fn next_pass(candidates: &[(PathBuf, u64)], after: Option<&Path>, budget: u64) -
 /// Reads the placeholders of `entries` that fit the budget, taking turns from `cursor` (the
 /// last path read, updated); returns those read.
 pub(super) fn run(
-    project_dir: &Path,
+    folder: &dyn SegmentStore,
     entries: &[Entry],
     cursor: &mut Option<PathBuf>,
 ) -> Vec<PathBuf> {
-    let root = project_dir.join(".finisher").join("segments");
+    let root = folder.describe(&FolderKey::segments_root());
     let candidates: Vec<(PathBuf, u64)> = entries
         .iter()
         .filter_map(|e| match e {
@@ -69,7 +69,7 @@ pub(super) fn run(
                 .is_some_and(|n| n.starts_with('.') && n.ends_with(".icloud"))
         })
         // The directory entry's own metadata: a placeholder reports its full logical size.
-        .filter_map(|p| Some((p.clone(), fs::symlink_metadata(p).ok()?.len())))
+        .filter_map(|p| Some((p.clone(), folder.stat(&folder.key_at(p)?).ok()??.len)))
         .filter(|(_, len)| *len <= SEGMENT_CAP)
         .collect();
     let mut candidates = candidates;
@@ -79,15 +79,18 @@ pub(super) fn run(
         *cursor = Some(last.clone());
     }
     turn.into_iter()
-        .filter(|p| read_through(p).is_ok())
+        .filter(|p| read_through(folder, p).is_ok())
         .inspect(|p| scan::hydrated(p))
         .collect()
 }
 
-/// Reads `path` to its end, keeping nothing.
-fn read_through(path: &Path) -> io::Result<u64> {
-    crate::reserved::no_links(path.parent().unwrap_or(path))?;
-    io::copy(&mut fs::File::open(path)?, &mut io::sink())
+/// Reads `path` (a scan entry's) to its end, keeping nothing; its directory validated first.
+fn read_through(folder: &dyn SegmentStore, path: &Path) -> io::Result<u64> {
+    let key = folder
+        .key_at(path)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not in the folder"))?;
+    folder.validate(&[key.parent().unwrap_or_else(FolderKey::root)])?;
+    folder.read_through(&key)
 }
 
 #[cfg(test)]

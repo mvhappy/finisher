@@ -18,10 +18,12 @@ pub mod class;
 pub mod intent;
 pub mod kinds;
 pub mod names;
+mod names_cli_gen;
 mod names_details;
 pub mod names_jobs;
 pub mod names_media;
 pub mod names_rpc;
+mod names_rpc_gen;
 pub mod payloads;
 mod plugin_names;
 pub mod redact;
@@ -33,14 +35,14 @@ pub mod wire_agent;
 pub use class::{
     Blake3Hex, BlobHash, BlobRef, BranchId, Code, Content, ContentKind, Hashed, IdRef, KindName,
     MAX_RAW_ID, Name, NeedsHash, PathRef, PathRoot, ProjectId, RawId, ScrubCtx, Scrubbed, SrcLoc,
-    Ulid, Version,
+    StoredName, Ulid, Version,
 };
 pub use intent::{IntentTx, MAX_INTENT_ENTRY_BYTES, TxIntent};
 pub use kinds::{
-    AnyPayload, EventPayload, KindSpec, WIRE_KINDS, decode_payload, kind, kinds, require_kind,
-    validate_payload,
+    AnyPayload, EventPayload, KindSpec, LEGACY_KINDS, WIRE_KINDS, decode_payload, kind, kinds,
+    require_current, require_kind, validate_payload,
 };
-pub use redact::{ContentPath, Seg, blob_refs, content_paths, redact};
+pub use redact::{ContentPath, Seg, blob_refs, content_paths, paths_cached, redact};
 pub use wire::{CliCommandIn, ErrorPanicIn, WireForm};
 
 /// The envelope version (`v`).

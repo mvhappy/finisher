@@ -9,23 +9,23 @@ use crate::rebase::Footprint;
 use crate::time::Rational;
 use crate::tx::Diff;
 
-/// Lists every op variant with its module once, and generates the dispatch from it. Each
-/// module provides `NAME`, `INTERNAL`, `refs_mut`, `ids`, `allocates`,
+/// Lists every op variant with its module once, and generates the dispatch from it (an entry's
+/// `#[cfg]` applies to everything generated for it). Each module provides `NAME`, `INTERNAL`, `refs_mut`, `ids`, `allocates`,
 /// `positions_mut`, `offsets_mut`, `inverse_len`, `apply` and `footprint`.
 macro_rules! ops_table {
-    ($($variant:ident => $module:ident),* $(,)?) => {
+    ($($(#[$attr:meta])* $variant:ident => $module:ident),* $(,)?) => {
         impl Op {
             /// Every op's wire name, in table order (`events::names::OP_KINDS`).
-            pub const NAMES: &'static [&'static str] = &[$($module::NAME),*];
+            pub const NAMES: &'static [&'static str] = &[$($(#[$attr])* $module::NAME),*];
 
             /// The wire name (`"item.insert"`, ...).
             pub fn name(&self) -> &'static str {
-                match self { $(Op::$variant { .. } => $module::NAME,)* }
+                match self { $($(#[$attr])* Op::$variant { .. } => $module::NAME,)* }
             }
 
             /// Internal ops are produced as inverses and never accepted from clients.
             pub fn is_internal(&self) -> bool {
-                match self { $(Op::$variant { .. } => $module::INTERNAL,)* }
+                match self { $($(#[$attr])* Op::$variant { .. } => $module::INTERNAL,)* }
             }
 
             /// Every id reference in the op (new-entity ids, tracks, assets, items, and the ids
@@ -35,7 +35,7 @@ macro_rules! ops_table {
             /// parameter paths are not fields of their own: [`Op::try_for_each_ref`] reaches
             /// these and those, and is what renames ids.
             pub fn refs_mut(&mut self) -> Vec<&mut String> {
-                match self { $(Op::$variant { .. } => $module::refs_mut(self),)* }
+                match self { $($(#[$attr])* Op::$variant { .. } => $module::refs_mut(self),)* }
             }
 
             /// Every id the op names (new-entity ids, tracks, assets, clips). After
@@ -45,7 +45,7 @@ macro_rules! ops_table {
             /// Then the effect ids inside its parameter paths (`effects.<fx>.<param>`, the
             /// keys of the keyframe maps it carries), which [`Op::try_for_each_ref`] rewrites.
             pub fn ids(&self) -> Vec<&str> {
-                let mut out = match self { $(Op::$variant { .. } => $module::ids(self),)* };
+                let mut out = match self { $($(#[$attr])* Op::$variant { .. } => $module::ids(self),)* };
                 out.extend(util::paths::path_ids(self));
                 out
             }
@@ -54,13 +54,13 @@ macro_rules! ops_table {
             /// these are the order ids are allocated in). `item.restore` binds one when its
             /// item id is a placeholder (spec §4.3).
             pub fn allocates(&self) -> Option<&str> {
-                match self { $(Op::$variant { .. } => $module::allocates(self),)* }
+                match self { $($(#[$attr])* Op::$variant { .. } => $module::allocates(self),)* }
             }
 
             /// Every timeline position the op carries, with its track, mutably, so a rebase
             /// can map them (`item.insert` `at`, `item.restore` `item.start`).
             pub(crate) fn positions_mut(&mut self) -> Vec<(String, &mut Rational)> {
-                match self { $(Op::$variant { .. } => $module::positions_mut(self),)* }
+                match self { $($(#[$attr])* Op::$variant { .. } => $module::positions_mut(self),)* }
             }
 
             /// Every item-relative value the op carries (content-anchored, plan 4C Decisions
@@ -68,7 +68,7 @@ macro_rules! ops_table {
             /// rebase can map them through the content offsets of the steps between
             /// (`item.split` `offset`; Task 14 adds keyframe `at`s).
             pub(crate) fn offsets_mut(&mut self) -> Vec<(String, &mut Rational)> {
-                match self { $(Op::$variant { .. } => $module::offsets_mut(self),)* }
+                match self { $($(#[$attr])* Op::$variant { .. } => $module::offsets_mut(self),)* }
             }
         }
 
@@ -80,12 +80,12 @@ macro_rules! ops_table {
             ids: &mut dyn IdAlloc,
             diff: &mut util::OpDiff<'_>,
         ) -> Result<Vec<Op>, CoreError> {
-            match op { $(Op::$variant { .. } => $module::apply(project, op, bindings, ids, diff),)* }
+            match op { $($(#[$attr])* Op::$variant { .. } => $module::apply(project, op, bindings, ids, diff),)* }
         }
 
         /// [`inverse_len`] by the op's own module (without the prune pass).
         fn module_inverse_len(op: &Op, own: &Diff) -> usize {
-            match op { $(Op::$variant { .. } => $module::inverse_len(op, own),)* }
+            match op { $($(#[$attr])* Op::$variant { .. } => $module::inverse_len(op, own),)* }
         }
 
         /// The conflict footprint of `op` by its own rules, from its own diff (`op_diff`:
@@ -93,7 +93,7 @@ macro_rules! ops_table {
         /// committed op comes with its placeholders resolved; one of ours may keep its
         /// `$name`s.
         pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
-            match op { $(Op::$variant { .. } => $module::footprint(op, op_diff),)* }
+            match op { $($(#[$attr])* Op::$variant { .. } => $module::footprint(op, op_diff),)* }
         }
     };
 }
@@ -156,6 +156,7 @@ pub(crate) fn prunes(op: &Op) -> bool {
                 | Op::AssetMove(_)
                 | Op::AssetReprobe(_)
                 | Op::AssetUpdate(_)
+                | Op::AssetHash(_)
                 | Op::ParamSet(_)
                 | Op::EffectAdd(_)
                 | Op::EffectRemove(_)
@@ -167,6 +168,7 @@ pub(crate) fn prunes(op: &Op) -> bool {
                 | Op::StyleAdd(_)
                 | Op::StyleSet(_)
                 | Op::StyleRemove(_)
+                | Op::StyleSetSafeArea(_)
                 | Op::FontPin(_)
                 | Op::FontUnpin(_)
                 | Op::FontRepin(_)
@@ -270,6 +272,7 @@ ops_table! {
     AssetMove => asset_move,
     AssetReprobe => asset_reprobe,
     AssetUpdate => asset_update,
+    AssetHash => asset_hash,
     TrackRestore => track_restore,
     TimelineRestore => timeline_restore,
     AssetRemove => asset_remove,
@@ -286,6 +289,7 @@ ops_table! {
     StyleAdd => style_add,
     StyleSet => style_set,
     StyleRemove => style_remove,
+    StyleSetSafeArea => style_set_safe_area,
     FontPin => font_pin,
     FontUnpin => font_unpin,
     FontRepin => font_repin,
@@ -299,4 +303,6 @@ ops_table! {
     ClipInsert => clip_insert,
     ClipTrim => clip_trim,
     ClipDelete => clip_delete,
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    SkewProbe => skew_probe,
 }

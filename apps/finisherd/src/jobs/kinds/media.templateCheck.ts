@@ -8,8 +8,8 @@
 //   the bytes the probe read) into `in/template.lottie`; a check whose staging is gone fails
 //   `JOB_INPUT_INVALID` (the caller answers the joined verdict, or checks once more).
 // - Limits: **15 s** (`timeoutS`, spec §11.1: a check runs in about a second; a test-hooks build
-//   takes `FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S`), and the SVG check's memory rule (512 MiB where the
-//   kernel enforces it, else the sampler's 1 GiB backstop) with, on Linux, the worker's own 1 GiB
+//   takes `FIN_TEST_TEMPLATE_CHECK_TIMEOUT_S`), and the SVG check's memory rule (512 MiB resident under
+//   cgroups, 1 GiB of commit charge under a Windows job object, else the sampler's 1 GiB backstop) with, on Linux, the worker's own 1 GiB
 //   address space (`RLIMIT_AS`); the frame's own plan is Task 23's `lottie::budget`. One attempt:
 //   a crash is the verdict, not a reason to retry.
 // - Identity (`dedupe`): the staged bytes' BLAKE3 (`params.blake3`, 6D Decision 29, owner 2026-11-17:

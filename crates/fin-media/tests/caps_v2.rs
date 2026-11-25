@@ -72,6 +72,7 @@ fn report() -> MediaCapabilities {
                 device_id: 0x7550,
                 driver_major: Some(32),
             }),
+            env_id: Some("0123456789abcdef".into()),
             export_quality: None,
         }],
         excluded: vec![ExcludedEncoder {

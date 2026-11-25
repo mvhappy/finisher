@@ -42,6 +42,21 @@ fn success_fixtures_decode_to_their_values() {
     assert_eq!(committed.rev, 1);
     // Fixtures carry minted ids under the placeholder tag `fxtg` (the capture script).
     assert_eq!(committed.bindings["$a"], "a1_fxtg");
+    // Arch D40 review S2: `asset.hash` of an asset without a hash answers the job reading its
+    // file (`fin asset hash` without `--wait`), and `asset.relink` of one that is not `legacy`
+    // answers `unchanged`.
+    let hash = only_exit("asset-hash-job").unwrap();
+    assert!(
+        hash["asset"].as_str().is_some_and(|a| a.ends_with("_fxtg")),
+        "{hash}"
+    );
+    assert!(
+        hash["job"].as_str().is_some_and(|j| !j.is_empty()),
+        "{hash}"
+    );
+    assert_eq!(hash.as_object().map(|o| o.len()), Some(2), "{hash}");
+    let relink = only_exit("asset-relink").unwrap();
+    assert_eq!(relink, json!({ "asset": "a1_fxtg", "unchanged": true }));
 }
 
 #[test]
@@ -291,7 +306,7 @@ fn an_oversized_request_is_refused_before_it_is_written() {
     assert_eq!(err.details["max"], MAX_LINE);
     assert!(err.details["size"].as_u64().unwrap() > MAX_LINE as u64);
     assert!(err.fix.as_deref().unwrap_or("").contains("smaller"));
-    assert_eq!(crate::output::exit_code(&err.code), 2);
+    assert_eq!(crate::output::exit_code(&err.code, err.class.as_deref()), 2);
     drop(client);
     assert_eq!(got.join().unwrap(), 0, "nothing reached the server");
     // A request at the limit is sent.
@@ -355,4 +370,25 @@ fn a_held_answer_outlives_the_ordinary_read_timeout() {
         let e = c.call(tag, payload).unwrap_err();
         assert_eq!(e.code, "SERVER_TIMEOUT", "{tag}: {e:?}");
     }
+}
+
+/// Task 3b (#323): the server's `class` survives the decode, so `output::error` can exit by it
+/// for a code this `fin` does not know; a frame without one decodes to `None`.
+#[test]
+fn a_failure_keeps_its_wire_class() {
+    let line = r#"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"FinError","code":"NEWER_CODE","message":"m","details":{},"class":"unavailable"}}]}}"#;
+    let Frame::Exit { result, .. } = parse_frame(line).unwrap() else {
+        panic!("not an exit")
+    };
+    let e = result.unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.class.as_deref()),
+        ("NEWER_CODE", Some("unavailable"))
+    );
+    assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
+    let bare = line.replace(r#","class":"unavailable""#, "");
+    let Frame::Exit { result, .. } = parse_frame(&bare).unwrap() else {
+        panic!("not an exit")
+    };
+    assert_eq!(result.unwrap_err().class, None);
 }

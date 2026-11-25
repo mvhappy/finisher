@@ -406,10 +406,18 @@ pub fn read_uncached_once(path: &Path) -> io::Result<Vec<u8>> {
 ///   delete sharing so writers are never blocked (parent spec §27.9). `ERROR_INVALID_PARAMETER`
 ///   falls back to a buffered read.
 /// - Elsewhere: a plain read.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(unix)]
 fn read_uncached_os(path: &Path) -> io::Result<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    read_uncached_by(&|flags| OpenOptions::new().read(true).custom_flags(flags).open(path))
+}
+
+/// [`read_uncached_once`] of the file `open` opens, given extra `open(2)` flags (`O_DIRECT`
+/// or none): the lease's release reads through its folder's handle with `openat`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) fn read_uncached_by(open: &dyn Fn(i32) -> io::Result<File>) -> io::Result<Vec<u8>> {
     use std::os::fd::AsRawFd;
-    let mut file = File::open(path)?;
+    let mut file = open(0)?;
     // SAFETY: `file` owns the descriptor for the whole call; F_NOCACHE takes an int.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_NOCACHE, 1) } == -1 {
         return Err(io::Error::last_os_error());
@@ -420,27 +428,36 @@ fn read_uncached_os(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn read_uncached_os(path: &Path) -> io::Result<Vec<u8>> {
-    use std::os::unix::fs::OpenOptionsExt;
+pub(crate) fn read_uncached_by(open: &dyn Fn(i32) -> io::Result<File>) -> io::Result<Vec<u8>> {
     let refused = |e: &io::Error| matches!(e.raw_os_error(), Some(libc::EINVAL | libc::EOPNOTSUPP));
-    let direct = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECT)
-        .open(path);
-    match hooked_direct(direct, libc::EINVAL).and_then(read_aligned) {
-        Err(e) if refused(&e) => read_dropping_cache(path),
-        Ok(None) => read_dropping_cache(path),
+    match hooked_direct(open(libc::O_DIRECT), libc::EINVAL).and_then(read_aligned) {
+        Err(e) if refused(&e) => read_dropping_cache(open(0)?),
+        Ok(None) => read_dropping_cache(open(0)?),
         Ok(Some(bytes)) => Ok(bytes),
         Err(e) => Err(e),
     }
 }
 
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "android"
+    ))
+))]
+pub(crate) fn read_uncached_by(open: &dyn Fn(i32) -> io::Result<File>) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    open(0)?.read_to_end(&mut out)?;
+    Ok(out)
+}
+
 /// A buffered read after asking the kernel to drop the file's cached pages.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn read_dropping_cache(path: &Path) -> io::Result<Vec<u8>> {
+fn read_dropping_cache(mut file: File) -> io::Result<Vec<u8>> {
     use std::os::fd::AsRawFd;
     note_fallback();
-    let mut file = File::open(path)?;
     // SAFETY: `file` owns the descriptor for the whole call. Advice only: failure is harmless.
     unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
     let mut out = Vec::new();
@@ -479,13 +496,7 @@ fn read_uncached_os(path: &Path) -> io::Result<Vec<u8>> {
     }
 }
 
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "ios",
-    target_os = "linux",
-    target_os = "android",
-    windows
-)))]
+#[cfg(not(any(unix, windows)))]
 fn read_uncached_os(path: &Path) -> io::Result<Vec<u8>> {
     fs::read(path)
 }

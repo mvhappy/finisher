@@ -18,16 +18,15 @@ use fin_container::{CodecConfig, Limits, Mp4Options, Mp4Writer, VideoTrackConfig
 use fin_core::eval::{FramePlan, Layer, eval_frame};
 use fin_core::{
     AssetAdd, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational, Resolution,
-    SCHEMA_VERSION, Tx, VideoInfo, apply_tx, new_project,
+    SCHEMA_VERSION, Tx, VideoInfo, apply_internal, new_project,
 };
 use fin_media::jobs::{
-    JobSnapshot, LookParams, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile,
-    PlanSample, RenderManifest,
+    Bound, InputBinding, InputName, JobSnapshot, LookParams, MANIFEST_VERSION, ManifestAsset,
+    ManifestFonts, PlanSample, RenderManifest,
 };
 use fin_media::{ColourTags, Rotation, Size, frame_at};
-use serde_json::Value;
 
-use crate::support::{Job, expect_of};
+use crate::support::{Job, bound_dir, bound_file, write_manifest};
 
 pub const CLIP_FRAMES: u32 = 64;
 pub const CLIP_SIZE: Size = Size::new(320, 180);
@@ -179,6 +178,9 @@ pub struct Fixture {
     /// Asset ids as the ops allocated them.
     pub av1_id: String,
     pub h264_id: String,
+    /// Where the job's inputs are (#327): both originals present until a test binds otherwise;
+    /// [`Fixture::manifest_with`] adds the proxy entry it lists.
+    pub bound: std::cell::RefCell<InputBinding>,
 }
 
 fn tx(ops: Vec<Op>) -> Tx {
@@ -190,6 +192,9 @@ fn tx(ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -241,7 +246,7 @@ impl Fixture {
         let ops = vec![
             AssetAdd::media(
                 "$v",
-                av1.to_str().unwrap(),
+                fin_core::AssetLocation::legacy(av1.to_str().unwrap()),
                 Rational::new(CLIP_FRAMES as i64, 30).unwrap(),
                 Some(video(320, 180)),
                 None,
@@ -250,7 +255,7 @@ impl Fixture {
             .into(),
             AssetAdd::media(
                 "$h",
-                h264.to_str().unwrap(),
+                fin_core::AssetLocation::legacy(h264.to_str().unwrap()),
                 Rational::from_int(1),
                 Some(video(320, 180)),
                 None,
@@ -266,26 +271,40 @@ impl Fixture {
             width: 1920,
             height: 1080,
         };
-        let project = apply_tx(&p, &tx(ops), &mut MemIds::after(&p))
+        let project = apply_internal(&p, &tx(ops), &mut MemIds::after(&p))
             .unwrap()
             .project;
         let id_of = |path: &Path| {
             project
                 .assets
                 .values()
-                .find(|a| a.path == path.to_str().unwrap())
+                .find(|a| a.location.path == path.to_str().unwrap())
                 .unwrap()
                 .id
                 .clone()
         };
+        let (av1_id, h264_id) = (id_of(&av1), id_of(&h264));
+        let mut bound = InputBinding::new();
+        bound
+            .inputs
+            .insert(InputName::asset(&av1_id).unwrap(), bound_file(&av1));
+        bound
+            .inputs
+            .insert(InputName::asset(&h264_id).unwrap(), bound_file(&h264));
         Fixture {
-            av1_id: id_of(&av1),
-            h264_id: id_of(&h264),
+            av1_id,
+            h264_id,
             av1,
             h264,
             project,
             dir,
+            bound: std::cell::RefCell::new(bound),
         }
+    }
+
+    /// Binds `name` as `b` in the jobs [`Fixture::job`] writes from now on.
+    pub fn bind(&self, name: InputName, b: Bound) {
+        self.bound.borrow_mut().inputs.insert(name, b);
     }
 
     /// The plan the host would sample at `t`.
@@ -294,28 +313,18 @@ impl Fixture {
     }
 
     pub fn manifest(&self) -> RenderManifest {
-        let original = |p: &Path| {
-            let e = serde_json::to_value(expect_of(p)).unwrap();
-            OriginalFile {
-                path: p.to_str().unwrap().into(),
-                size: e["size"].as_u64().unwrap(),
-                mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-            }
-        };
-        let asset = |id: &str, fp: &str, p: &Path| ManifestAsset {
+        let asset = |id: &str, fp: &str| ManifestAsset {
             asset: id.into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: Some(original(p)),
+            input: InputName::asset(id).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         };
         RenderManifest {
             version: MANIFEST_VERSION,
             assets: vec![
-                asset(&self.av1_id, "fp-av1", &self.av1),
-                asset(&self.h264_id, "fp-h264", &self.h264),
+                asset(&self.av1_id, "fp-av1"),
+                asset(&self.h264_id, "fp-h264"),
             ],
             fonts: ManifestFonts::default(),
             pcm: Default::default(),
@@ -344,7 +353,8 @@ impl Fixture {
         }
     }
 
-    /// A job directory with this fixture's inputs (and `manifest` when given).
+    /// A job directory with this fixture's inputs (and `manifest` when given), bound as
+    /// [`Fixture::bound`] says (an input it does not bind is bound absent).
     pub fn job(&self, manifest: Option<&RenderManifest>) -> Job {
         let job = Job::new();
         let snapshot = JobSnapshot {
@@ -358,11 +368,11 @@ impl Fixture {
         )
         .unwrap();
         let m = manifest.cloned().unwrap_or_else(|| self.manifest());
-        std::fs::write(
-            job.path("in/manifest.json"),
-            serde_json::to_vec(&m).unwrap(),
-        )
-        .unwrap();
+        let mut b = self.bound.borrow().clone();
+        for n in m.names() {
+            b.inputs.entry(n.clone()).or_insert(Bound::absent(None));
+        }
+        write_manifest(&job, &m, &b);
         job
     }
 
@@ -493,20 +503,30 @@ impl ProxyEntry {
         fin_media::jobs::ManifestProxy {
             tier: fin_media::jobs::ProxyTier::Preview,
             key: self.key.clone(),
-            dir: self.dir.to_str().unwrap().into(),
+            input: self.input(),
             codec: fin_media::jobs::ProxyCodec::Av1,
         }
+    }
+
+    /// The entry's input name (`cache:<key>`).
+    pub fn input(&self) -> InputName {
+        InputName::cache(&self.key).unwrap()
+    }
+
+    /// The entry, bound present.
+    pub fn bound(&self) -> (InputName, Bound) {
+        (self.input(), bound_dir(&self.dir))
     }
 }
 
 /// Runs `media.proxy` (tier `1080`, AV1) on the fixture's AV1 clip and files its output the way
 /// the cache does.
 pub fn make_proxy(fx: &Fixture) -> ProxyEntry {
-    make_proxy_of(fx.manifest().asset(&fx.av1_id).unwrap())
+    make_proxy_of(fx.manifest().asset(&fx.av1_id).unwrap(), &fx.av1)
 }
 
-/// [`make_proxy`] of any AV1 manifest asset of fingerprint `fp-av1` (its original present).
-pub fn make_proxy_of(asset: &fin_media::jobs::ManifestAsset) -> ProxyEntry {
+/// [`make_proxy`] of any AV1 manifest asset of fingerprint `fp-av1`, its original at `original`.
+pub fn make_proxy_of(asset: &fin_media::jobs::ManifestAsset, original: &Path) -> ProxyEntry {
     use fin_media::jobs::{ProxyCodec, ProxyParams, ProxyTier, proxy_key};
     let tier = ProxyTier::Preview;
     let key = proxy_key(
@@ -538,11 +558,8 @@ pub fn make_proxy_of(asset: &fin_media::jobs::ManifestAsset) -> ProxyEntry {
         fonts: Default::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&manifest).unwrap(),
-    )
-    .unwrap();
+    let b = crate::support::binding([(asset.input.clone(), bound_file(original))]);
+    write_manifest(&job, &manifest, &b);
     let mut w = crate::support::spawn_with(&["media"], &worker_env());
     w.hello();
     let start = job.start(
@@ -581,8 +598,10 @@ pub fn make_proxy_of(asset: &fin_media::jobs::ManifestAsset) -> ProxyEntry {
 }
 
 impl Fixture {
-    /// The manifest with `proxy` listed for the AV1 asset.
+    /// The manifest with `proxy` listed for the AV1 asset (and bound).
     pub fn manifest_with(&self, proxy: &ProxyEntry) -> RenderManifest {
+        let (name, b) = proxy.bound();
+        self.bind(name, b);
         let mut m = self.manifest();
         for a in &mut m.assets {
             if a.asset == self.av1_id {

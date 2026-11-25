@@ -11,6 +11,11 @@
 //   is enforced on Linux the seccomp filter (plan 7C Task 4) refuses `socket(AF_UNIX)` for
 //   them, so the namespace is defence in depth and its absence exposes no socket. The
 //   launcher's `--probe` answer stays readable (`probeLauncher`);
+// - on Windows, `SANDBOX_NETWORK_UNFILTERED {os, reason, fix}` while the no-network WFP filter is
+//   not installed (#441): a container without `internetClient` is still refused every connection
+//   but can tell an open port of the host from a closed one. The filter is a one-off elevated
+//   step (`finisherd sandbox network install`, later the installer's); until then the profiles
+//   stay ready and run, as Linux did without the socket namespace;
 // - the `sandbox.unconfined {profile, os, reason}` journal event, once per profile per server
 //   start and again when its reason changes (`SandboxReporter`).
 import { execFileSync } from "node:child_process";
@@ -23,7 +28,7 @@ export const SANDBOX_PROFILES: ReadonlyArray<SandboxProfile> = ["agent", "hook",
 export type { SandboxMechanism, SandboxNamespaces, SandboxProfile, SandboxStatus };
 
 export interface SandboxWarning {
-  readonly code: "SANDBOX_DISABLED" | "PLUGINS_UNCONFINED" | "SANDBOX_UNAVAILABLE";
+  readonly code: "SANDBOX_DISABLED" | "PLUGINS_UNCONFINED" | "SANDBOX_UNAVAILABLE" | "SANDBOX_NETWORK_UNFILTERED";
   readonly message: string;
   readonly details: Readonly<Record<string, unknown>>;
   readonly fix: string;
@@ -63,6 +68,28 @@ export function profileWarning(profile: SandboxProfile, os: string, m: SandboxMe
         fix: `This host needs ${m.need}.`,
       };
   }
+}
+
+/** The `fix` of `SANDBOX_NETWORK_UNFILTERED`: the one-off elevated step. */
+export const NETWORK_FILTER_FIX =
+  "Run `finisherd sandbox network install` once and approve the Windows administrator prompt; it adds Finisher's no-network firewall filter.";
+
+/**
+ * `SANDBOX_NETWORK_UNFILTERED` (#441) while the no-network filter is missing or unreadable on a
+ * host where a profile without network (`hook`, `worker`, `plugin`) is confined; none elsewhere.
+ */
+export function networkWarning(status: SandboxStatus): SandboxWarning | undefined {
+  // A status without the field (a stub, an older binary) has no filter to speak of.
+  const n = status.network as SandboxStatus["network"] | undefined;
+  if (n === undefined || n.kind === "installed" || n.kind === "notApplicable") return undefined;
+  if (!(["hook", "worker", "plugin"] as const).some((p) => status[p].kind === "enforced")) return undefined;
+  return {
+    code: "SANDBOX_NETWORK_UNFILTERED",
+    message:
+      "Finisher's no-network firewall filter is not installed: sandboxed hooks, workers and plugins still cannot connect anywhere, but they can tell which ports of this computer are open.",
+    details: { os: status.os, reason: n.kind === "missing" ? "filterMissing" : "statusUnreadable", ...(n.kind === "unreadable" ? { error: n.reason } : {}) },
+    fix: NETWORK_FILTER_FIX,
+  };
 }
 
 let source: () => SandboxStatus = sandboxStatus;

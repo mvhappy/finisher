@@ -116,7 +116,7 @@ pub fn parse_from(from: &str) -> Result<(String, Option<Value>), CoreError> {
     Ok((branch.to_string(), Some(at)))
 }
 
-/// `branch.create`: `{branch, record, dryRun}`.
+/// `branch.create`: `{branchInfo, record, dryRun}`.
 pub fn create(
     backend: &dyn Backend,
     g: &Globals,
@@ -249,7 +249,7 @@ fn default_cmd(backend: &dyn Backend, g: &Globals, a: &DefaultArgs) -> Result<Va
     if !g.dry_run {
         crate::config::set_default_branch(&sd, &project_id, (id != "main").then_some(id))?;
     }
-    Ok(dry(json!({ "default": id, "branch": view }), g))
+    Ok(dry(json!({ "default": id, "branchInfo": view }), g))
 }
 
 /// `fin branch default` in an agent session: the session's own default on the server (its root,
@@ -294,7 +294,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, cmd: &BranchCmd) -> Result<Value,
             };
             let r = create(backend, g, Some(&a.name), &from, at)?;
             let mut doc = record_doc(&r["record"], r["dryRun"] == json!(true));
-            doc["branch"] = r["branch"].clone();
+            doc["branchInfo"] = r["branchInfo"].clone();
             Ok(doc)
         }
         BranchCmd::Ls(a) => Ok(json!({ "branches": list(backend, a.all)? })),

@@ -19,19 +19,20 @@ use fin_compositor::{LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPictu
 use fin_core::eval::{FramePlan, Layer, PlanValue, eval_frame};
 use fin_core::{
     AssetAdd, AssetKind, ImageInfo, InsertMode, ItemBody, ItemInsert, LottieInfo, MemIds, Op,
-    ParamValue, Project, Rational, Resolution, SCHEMA_VERSION, SlotSpec, Tx, apply_tx, new_project,
+    ParamValue, Project, Rational, Resolution, SCHEMA_VERSION, SlotSpec, Tx, apply_internal,
+    new_project,
 };
 use fin_graphics::lottie::{self, SlotValue, Template};
 use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::jobs::{
-    JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
-    OriginalFile, PlanSample, RenderManifest, TEMPLATE_CHECKS_FILE, TEMPLATE_CHECKS_VERSION,
-    TemplateChecked, TemplateChecks,
+    InputName, JobSnapshot, LookParams, LookResult, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
+    PlanSample, RenderManifest, TEMPLATE_CHECKS_FILE, TEMPLATE_CHECKS_VERSION, TemplateChecked,
+    TemplateChecks,
 };
 use media_support::{OUT, gpu_or_skip, plan_hash, read_png, worker_env};
 use serde_json::{Value, json};
-use support::{Job, Proc, expect_of, no_calls, spawn_with};
+use support::{Job, Proc, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 /// A 100 × 100 square centred on `(cx, cy)` in `colour`; `fill` is spliced into its colour.
 fn square(cx: u32, cy: u32, colour: &str, fill: &str) -> Value {
@@ -103,8 +104,9 @@ impl Graphic {
             AssetAdd {
                 id: "$g".into(),
                 kind: AssetKind::LottieTemplate,
-                path: path.to_str().unwrap().into(),
+                location: fin_core::AssetLocation::legacy(path.to_str().unwrap()),
                 fingerprint: "fp-lottie".into(),
+                content_hash: None,
                 duration: Some(Rational::from_int(1)),
                 video: None,
                 audio: None,
@@ -155,9 +157,14 @@ impl Graphic {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops,
         };
-        let project = apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project;
+        let project = apply_internal(&p, &tx, &mut MemIds::after(&p))
+            .unwrap()
+            .project;
         let asset = project
             .assets
             .values()
@@ -193,30 +200,23 @@ impl Graphic {
             serde_json::to_vec(&snapshot).unwrap(),
         )
         .unwrap();
-        let e = serde_json::to_value(expect_of(&self.path())).unwrap();
         let manifest = RenderManifest {
             version: MANIFEST_VERSION,
             assets: vec![ManifestAsset {
                 asset: self.asset.clone(),
                 kind: AssetKind::LottieTemplate,
                 fingerprint: "fp-lottie".into(),
-                original: Some(OriginalFile {
-                    path: self.path().to_str().unwrap().into(),
-                    size: e["size"].as_u64().unwrap(),
-                    mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                    file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-                }),
-                refused: None,
+                input: InputName::asset(&self.asset).unwrap(),
                 proxies: Vec::new(),
             }],
             fonts: ManifestFonts::default(),
             pcm: Default::default(),
         };
-        std::fs::write(
-            job.path("in/manifest.json"),
-            serde_json::to_vec(&manifest).unwrap(),
-        )
-        .unwrap();
+        let b = binding([(
+            InputName::asset(&self.asset).unwrap(),
+            bound_file(&self.path()),
+        )]);
+        write_manifest(&job, &manifest, &b);
         self.checked(&job, Some(&std::fs::read(self.path()).unwrap()));
         job
     }
@@ -643,7 +643,7 @@ fn unbound_image_slot_not_read_at_look() {
         duration: None,
         ..AssetAdd::media(
             "$img",
-            png.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(png.to_str().unwrap()),
             Rational::from_int(1),
             None,
             None,

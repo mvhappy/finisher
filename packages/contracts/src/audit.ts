@@ -75,6 +75,9 @@ export const AUDIT_KINDS = [
   "agent.rule.add",
   "agent.rule.remove",
   "agent.project.trust",
+  // A workspace gc that deleted (7G Task 11, Decision 13): its project, how many files and bytes
+  // went and how many were skipped; never a path.
+  "workspace.gc",
 ] as const;
 
 export const AuditKindSchema = Schema.Literals(AUDIT_KINDS);
@@ -89,6 +92,7 @@ export type AuditOutcome = typeof AuditOutcomeSchema.Type;
  * remote address per minute). `details` never holds secrets, tokens, MACs, nonces, links,
  * paths or request payloads.
  */
+/** On the wire its `id` is `seq` and `at` is `recordedAt` (#571: an id is a string, a time ends in `At`). */
 export const AuditEntrySchema = Schema.Struct({
   id: Schema.Number,
   at: Schema.Number,
@@ -101,7 +105,7 @@ export const AuditEntrySchema = Schema.Struct({
   remote: Schema.optional(Schema.String),
   count: Schema.Number,
   details: Schema.Record(Schema.String, Schema.Unknown),
-});
+}).pipe(Schema.encodeKeys({ id: "seq", at: "recordedAt" }));
 export type AuditEntry = typeof AuditEntrySchema.Type;
 
 // Closed `details` per kind (review of 5A Task 1): every kind takes only ids, RPC tags,
@@ -202,15 +206,22 @@ const PLUGIN_FIELDS = {
 const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer) };
 /**
  * What `agent.rule.*` and `agent.project.trust` rows may say: the rule's id and layer, the
- * session it is scoped to, the approval it was remembered from, and a trusted file's hash.
- * Never the command pattern or a path (the effect is `value`, the project `projectId`).
+ * session it is scoped to, the approval it was remembered from (`adopt`: adopted at a trust,
+ * #687 P2), a trusted file's hash, the remembered file's hash and how many allows a trust adopted,
+ * and whether a removal declined an adopted allow. Never the command pattern or a path (the
+ * effect is `value`, the project `projectId`).
  */
 const RULE_FIELDS = {
   ruleId: Schema.optional(Id),
+  /** A hand-written rule id's reference (#744): the first 16 hex characters of its SHA-256, never the id's text. */
+  ruleRef: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))),
   layer: Schema.optional(Schema.Literals(["managed", "local", "project", "user", "role"])),
   sessionId: Schema.optional(Id),
-  from: Schema.optional(Id),
+  from: Schema.optional(Schema.Union([Id, Schema.Literal("adopt")])),
   rulesHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  rememberedHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  adopted: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  declined: Schema.optional(Schema.Literal(true)),
   promptsHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
   hooksHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
 };
@@ -305,6 +316,9 @@ const HOOK_FIELDS = {
   after: Schema.optional(Schema.Literal(true)),
 };
 
+/** `workspace.gc {projectId, count, bytes, skipped}` (7G Task 11): counts only, never a path. */
+const WORKSPACE_FIELDS = { bytes: Schema.optional(Schema.Int), skipped: Schema.optional(Schema.Int), folders: Schema.optional(Schema.Int) };
+
 const REVIEW_KINDS_AUDITED: ReadonlyArray<AuditKind> = ["history.drop", "review.merge", "review.policy"];
 const PAIRING: ReadonlyArray<AuditKind> = ["pair.offer", "pair.redeem", "pair.approve", "pair.reject", "pair.expire"];
 /** Kinds whose details may name a device or credential. */
@@ -331,9 +345,10 @@ const SandboxDetails = Schema.Struct({ ...COMMON, ...SANDBOX });
 const HookDetails = Schema.Struct({ ...COMMON_BUT_REASON, ...HOOK_FIELDS });
 const LibraryDetails = Schema.Struct({ ...COMMON, ...LIBRARY });
 const ReviewDetails = Schema.Struct({ ...COMMON, ...REVIEW_FIELDS });
+const WorkspaceDetails = Schema.Struct({ ...COMMON, ...WORKSPACE_FIELDS });
 const NamedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES });
 const AddressedDetails = Schema.Struct({ ...COMMON, ...SERVER, ...NAMES, ...ADDRESS });
-type DetailsSchema = typeof PlainDetails | typeof LibraryDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
+type DetailsSchema = typeof WorkspaceDetails | typeof PlainDetails | typeof LibraryDetails | typeof NamedDetails | typeof AddressedDetails | typeof PluginDetails | typeof RuleDetails | typeof DenialDetails | typeof SandboxDetails | typeof ReviewDetails | typeof HookDetails;
 
 /** Kinds whose details may name a plugin, a registry and a version. */
 export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUDIT_KINDS.filter((k) => k.startsWith("plugin.") || k.startsWith("registry.")));
@@ -342,6 +357,7 @@ export const AUDIT_PLUGIN_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(AUD
 export const AUDIT_RULE_KINDS: ReadonlySet<AuditKind> = new Set<AuditKind>(["agent.rule.add", "agent.rule.remove", "agent.project.trust"]);
 
 function detailsSchema(kind: AuditKind): DetailsSchema {
+  if (kind === "workspace.gc") return WorkspaceDetails;
   if (kind === "sandbox.violation") return SandboxDetails;
   if (kind === "hook.block") return HookDetails;
   if (kind === "auth.denied") return DenialDetails;
@@ -359,6 +375,7 @@ export const AUDIT_DETAILS: { readonly [K in AuditKind]: DetailsSchema } = Objec
 ) as { readonly [K in AuditKind]: DetailsSchema };
 
 const DECODE = {
+  workspace: Schema.decodeUnknownExit(WorkspaceDetails),
   sandbox: Schema.decodeUnknownExit(SandboxDetails),
   hook: Schema.decodeUnknownExit(HookDetails),
   rule: Schema.decodeUnknownExit(RuleDetails),
@@ -373,7 +390,9 @@ const DECODE = {
 
 /** True when `details` fits `kind`'s schema exactly (no other field). */
 export function auditDetailsValid(kind: AuditKind, details: unknown): boolean {
-  const decode = kind === "sandbox.violation"
+  const decode = kind === "workspace.gc"
+    ? DECODE.workspace
+    : kind === "sandbox.violation"
     ? DECODE.sandbox
     : kind === "hook.block"
     ? DECODE.hook

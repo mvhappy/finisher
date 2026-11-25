@@ -27,8 +27,8 @@ use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest}
 use fin_jobs::sandbox::{ENV, NONE, SelfSandbox};
 use fin_jobs::{EXIT_SELF_SANDBOX, FileMode, HostMsg};
 use fin_media::jobs::{
-    LookResult, ManifestProxy, ProxyCodec, ProxyParams, ProxySourceAudio, ProxyTier,
-    RenderManifest, ThumbsMode, ThumbsParams, proxy_key, thumbs_key,
+    Bound, InputName, LookResult, ManifestProxy, ProxyCodec, ProxyParams, ProxySourceAudio,
+    ProxyTier, RenderManifest, ThumbsMode, ThumbsParams, proxy_key, thumbs_key,
 };
 use fin_sandbox::WorkerInput;
 use fin_sandbox::linux::landlock::{Support, query};
@@ -157,6 +157,9 @@ fn media_input(srv: &Path, job: &Job, reads: &[PathBuf]) -> WorkerInput {
     let mut grants = vec![
         g(job.path("in/manifest.json"), FileMode::Read),
         g(job.path("in/snapshot.json"), FileMode::Read),
+        // The job's inputs (#327).
+        g(job.path(fin_media::jobs::INPUTS_FILE), FileMode::Read),
+        g(job.path(fin_media::jobs::BINDING_FILE), FileMode::Read),
         g(job.out(), FileMode::ReadWrite),
         g(job.path("tmp"), FileMode::ReadWrite),
     ];
@@ -412,7 +415,12 @@ fn served(fx: &Fixture, manifest: Option<&RenderManifest>) -> Served {
     let srv = std::fs::canonicalize(d.path()).unwrap();
     let job = server_job(&srv);
     let plain = fx.job(manifest);
-    for f in ["in/snapshot.json", "in/manifest.json"] {
+    for f in [
+        "in/snapshot.json",
+        "in/manifest.json",
+        fin_media::jobs::INPUTS_FILE,
+        fin_media::jobs::BINDING_FILE,
+    ] {
         std::fs::copy(plain.path(f), job.path(f)).unwrap();
     }
     Served { _d: d, srv, job }
@@ -505,15 +513,17 @@ fn look_proxy_and_thumbs_run_under_the_profile_with_identical_bytes() {
         }
         dir
     };
-    // The manifest names the entry under each server's own cache: written per run below.
-    let with_proxy = |srv: &Path| -> RenderManifest {
+    // The manifest names the entry by its input; each server's binding places it under that
+    // server's own cache (#327): written per run below.
+    let entry_input = InputName::cache(&proxy.key).unwrap();
+    let with_proxy = || -> RenderManifest {
         let mut m = fx.manifest();
         for a in &mut m.assets {
             if a.asset == fx.av1_id {
                 a.proxies = vec![ManifestProxy {
                     tier: ProxyTier::Preview,
                     key: proxy.key.clone(),
-                    dir: placed(srv).to_str().unwrap().into(),
+                    input: entry_input.clone(),
                     codec: ProxyCodec::Av1,
                 }];
             }
@@ -523,13 +533,16 @@ fn look_proxy_and_thumbs_run_under_the_profile_with_identical_bytes() {
     let mut outs = vec![];
     for confined in [true, false] {
         let s = served(&fx, None);
-        let m = with_proxy(&s.srv);
-        std::fs::write(
-            s.job.path("in/manifest.json"),
-            serde_json::to_vec(&m).unwrap(),
-        )
-        .unwrap();
+        let m = with_proxy();
         let entry = placed(&s.srv);
+        let mut b = fx.bound.borrow().clone();
+        b.inputs.insert(
+            entry_input.clone(),
+            Bound::PresentDir {
+                dir: entry.to_str().unwrap().into(),
+            },
+        );
+        support::write_manifest(&s.job, &m, &b);
         let mut reads = sources(&fx);
         reads.extend(["proxy.mp4", "table.bin", "meta.json"].map(|f| entry.join(f)));
         let input = media_input(&s.srv, &s.job, &reads);
@@ -884,7 +897,12 @@ fn a_confined_look_hits_the_warm_shader_cache() {
     for with_cache in [true, false] {
         // A job of the same server: the cache is server data the spawner maps as a cache.
         let job = server_job(&s.srv);
-        for f in ["in/snapshot.json", "in/manifest.json"] {
+        for f in [
+            "in/snapshot.json",
+            "in/manifest.json",
+            fin_media::jobs::INPUTS_FILE,
+            fin_media::jobs::BINDING_FILE,
+        ] {
             std::fs::copy(s.job.path(f), job.path(f)).unwrap();
         }
         let mut reads = sources(&fx);

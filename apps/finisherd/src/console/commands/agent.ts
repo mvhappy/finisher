@@ -13,7 +13,10 @@
 // removed. A cancelled answer, Ctrl-C or any other failure removes the file too. Without
 // `--out` (`agent mint` only) the file's contents are shown once on this terminal.
 import { resolve } from "node:path";
-import type { Credential, CredentialFile, CredentialKind } from "@finisher/contracts";
+import type { CredentialFile, CredentialKind, CredentialSchema } from "@finisher/contracts";
+
+/** A credential as the wire carries it (#571: its reach is a list, `["*"]` for every one). */
+type Credential = (typeof CredentialSchema)["Encoded"];
 import { SCOPES } from "@finisher/contracts";
 import { createPrivateFile, type PrivateFile } from "@finisher/fin-node";
 import { consoleError, valueOf } from "../client.ts";
@@ -157,8 +160,9 @@ function when(ms: number | undefined): string {
 }
 
 function line(c: Credential): string {
-  const projects = c.projects === "*" ? "every project" : c.projects.join(",");
-  const branches = c.branches === "*" ? "every branch" : c.branches.join(",");
+  const every = (l: ReadonlyArray<string>) => l.length === 1 && l[0] === "*";
+  const projects = every(c.projects) ? "every project" : c.projects.join(",");
+  const branches = every(c.branches) ? "every branch" : c.branches.join(",");
   const parts = [c.id, c.kind, c.status, JSON.stringify(c.label), `scopes ${c.scopes.join(",")}`, projects, branches];
   parts.push(`used ${when(c.lastUsedAt)}`, `idle ${Math.round(c.idleExpiryS / 3600)}h`, `expires ${when(c.absoluteExpiryAt)}`);
   return parts.join("  ");

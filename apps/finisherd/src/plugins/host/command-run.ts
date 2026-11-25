@@ -15,14 +15,26 @@
 //    author: the invoker}`, checked by fin-core against the held snapshot
 //    (`PLUGIN_TX_INVALID {problems}`), then committed through the chain's `tx.commit` as the
 //    live invoker (`commit`, wired in `handlers.ts`): its scopes, branch limits, write guard
-//    and author apply as to any commit of the invoker's. `dryRun` takes the same path and
-//    commits nothing. fin-core's `CONFLICT` is the outcome `conflict`. A transaction with no
+//    and author apply as to any commit of the invoker's. `dryRun` takes the same path and the
+//    store plans it (judged as the commit would be), committing nothing. fin-core's `CONFLICT`
+//    is the outcome `conflict`, with its details (`seen`, `conflicts` naming each `since`
+//    record; arch D41, #634). A transaction with no
 //    ops is a no-op (owner decision, spec 8 §24.4): it passes `tx.commit`'s every check as a
 //    commit would (refused or asked alike) and is never written (`HostCommit.empty`; the
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
 //    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
-import { FinError, type JobView, type Principal } from "@finisher/contracts";
+// A name that is a live alias of the command (#727) runs it as its current name (the job, the
+// transaction's `via` and the journal name the command), and the answer carries the host's
+// `deprecated: {command, use}` notice; a retired alias is `COMMAND_RETIRED` at step 1.
+// The invoker's read cursor (arch D41, #303) is read once, beside the snapshot pin (`seenOf`),
+// and travels with the commit in the host's options (`HostCommit.seen`): the chain stamps the
+// commit's `seenRev` from it. An `agent` or `mcp` invoker's `req.seenRev` and `seenGeneration` are
+// ignored; any other invoker's `seenRev` goes into the transaction as sent, judged at the
+// payload's `seenGeneration`, the generation it was read at (#690), else at the pinned
+// snapshot's (`HostCommit.seenGeneration`), so a rewind between the reader's read and the pin
+// is the store's `HISTORY_REWOUND`, never a judgment over history it did not read.
+import { FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
@@ -32,6 +44,8 @@ import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { COMMAND_KIND } from "../../jobs/kinds/plugin.command.ts";
 import { type HostCalls, pinOf } from "./calls.ts";
+import type { Generation } from "../../agent/read-cursors.ts";
+import type { HostCommit } from "./commit-channel.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { scrubLogText } from "./log.ts";
@@ -73,7 +87,7 @@ export function opCounts(ops: ReadonlyArray<unknown>): Record<string, number> {
 }
 
 /** A commit through the chain as the live invoker (`handlers.ts`); a dry run commits nothing. */
-export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
+export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean; readonly seen?: NonNullable<HostCommit["seen"]> }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
 
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
@@ -82,6 +96,8 @@ export interface CommandRunDeps {
     readonly calls: Pick<HostCalls, "hold">;
     /** The branch reach of the host's calls (`checkBranch`); unset until the host serves them. */
     reach?(): Pick<ReachDeps, "subtree"> | undefined;
+    /** The known roots of a project's text (#697); the host's folders alone without it. */
+    rootsOf?(projectId: string): readonly string[];
   };
   readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
   readonly projects: {
@@ -93,6 +109,8 @@ export interface CommandRunDeps {
   readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
+  /** An `agent` or `mcp` invoker's read cursor on a branch id, read at invoke; `undefined` for any other invoker. */
+  readonly seenOf?: (p: Principal, projectId: string, branch: string) => HostCommit["seen"];
   readonly onRun?: (e: CommandRunEvent) => void;
   readonly clock?: () => number;
 }
@@ -181,7 +199,7 @@ export function makeCommandRun(d: CommandRunDeps) {
       // An agent's rights reach its session's subtree (a plan session's base alone, `subtree:
       // false`, #21): another branch is refused before its snapshot is read, a job runs or the
       // plugin learns its head (#532), by the check the plugin's own host reads make.
-      if (rights.branch != null || rights.principal.kind === "agent") {
+      if (rights.branch != null || isAgentSession(rights.principal)) {
         const reach = d.host.reach?.();
         if (reach === undefined) return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not run plugin commands", {}));
         yield* checkBranch(rights, req.projectId, branch, reach).pipe(
@@ -189,7 +207,8 @@ export function makeCommandRun(d: CommandRunDeps) {
         );
       }
       const snap = yield* d.projects.snapshot(req.projectId, branch);
-      const pin = pinOf(snap);
+      const pin = d.host.rootsOf === undefined ? pinOf(snap) : pinOf(snap, d.host.rootsOf(req.projectId));
+      const seenAt = d.seenOf?.(principal, req.projectId, branch);
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
         (held) => Effect.gen(function* () {
@@ -198,7 +217,7 @@ export function makeCommandRun(d: CommandRunDeps) {
           // A read-only command's transaction is refused before fin-core applies anything.
           if (!e.info.writes && (out as { kind?: unknown } | null)?.kind === "tx") return yield* Effect.fail(readOnly(e.info.name));
           const via = { plugin: e.info.plugin, command: e.info.command };
-          const checkedOut = pluginCommandOutcome(pin.json, out, { txId: ulid(clock()), author: d.authorOf(principal), branch, baseRev: pin.rev, via });
+          const checkedOut = pluginCommandOutcome(pin.json, out, { txId: ulid(clock()), author: d.authorOf(principal), branch, baseRev: pin.rev, via }, pin.seen);
           if (!checkedOut.ok) {
             if ("protocol" in checkedOut) return yield* Effect.fail(finError("PLUGIN_PROTOCOL", `${e.info.name} returned something that is not a command result: ${checkedOut.protocol}`, { name: e.info.name, error: checkedOut.protocol }));
             return yield* Effect.fail(txInvalid(e.info.name, [checkedOut.invalid]));
@@ -211,16 +230,27 @@ export function makeCommandRun(d: CommandRunDeps) {
           // Nothing to commit: checked as the commit it would be, never written (no record, event
           // or audit row of one).
           const empty = ops.length === 0;
-          const committed = yield* d.commit(req.projectId, checkedOut.tx, pin.generation, { via, dryRun, ...(empty ? { empty } : {}) }).pipe(
+          // A person's `seenRev` is the transaction's own, read at the payload's generation (else
+          // the pin's); a kept invoker's is stamped by the chain.
+          const own = seenAt === undefined && req.seenRev != null;
+          const sent = own ? { ...checkedOut.tx, seenRev: req.seenRev } : checkedOut.tx;
+          const readAt = (req.seenGeneration ?? pin.generation) as Generation | undefined;
+          const seenOpts = seenAt !== undefined ? { seen: seenAt } : own && readAt !== undefined ? { seenGeneration: readAt } : {};
+          const committed = yield* d.commit(req.projectId, sent, pin.generation, { via, dryRun, ...(empty ? { empty } : {}), ...seenOpts }).pipe(
             Effect.map((c) => ({ c }) as const),
+            // Only a CONFLICT is an outcome; HISTORY_REWOUND (a cursor of a rewound line) stays the RPC's error (#634).
             Effect.catchIf(
               (x) => x.code === "CONFLICT",
               (x) => Effect.succeed({ conflict: x } as const),
             ),
           );
-          if ("conflict" in committed) return { outcome: "conflict", rev: pin.rev, ops } satisfies PluginCommandRunResult;
+          if ("conflict" in committed) {
+            const details = committed.conflict.details;
+            return { outcome: "conflict", rev: pin.rev, ops, ...(details === undefined || details === null ? {} : { details }) } satisfies PluginCommandRunResult;
+          }
           const c = committed.c;
-          if ("dryRun" in c) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
+          // A dry run's plan (or an empty transaction's `{dryRun: true}`): nothing was committed.
+          if (dryRun || "dryRun" in c) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
           seen = { ...seen, txId: c.tx.txId };
           return { outcome: c.rev === pin.rev + 1 ? "accepted" : "rebased", txId: c.tx.txId, rev: c.rev } satisfies PluginCommandRunResult;
         }),
@@ -236,6 +266,8 @@ export function makeCommandRun(d: CommandRunDeps) {
         d.onRun({ plugin: named.id, command: named.command, principal: { kind: principal.kind, id: principal.id }, outcome, ...(code === undefined ? {} : { code }), dryRun, ms: clock() - started, ...seen });
       });
     return body.pipe(
+      // The host's notice, never the plugin's: a call by a live alias (#727).
+      Effect.map((r): PluginCommandRunResult => (entry?.called === undefined ? r : { ...r, deprecated: { command: entry.called, use: entry.info.name } })),
       Effect.tap((r) => report(r.outcome)),
       Effect.tapError((e) => report("error", e.code)),
     );

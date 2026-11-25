@@ -14,9 +14,9 @@
 //!   reuse is `IDEM_KEY_REUSED`.
 //! - **Names.** Speculative ids are bare `MemIds` ids and never leave the client. A pending
 //!   entity's stable name is `(txId, $placeholder)`: a later proposal names it as
-//!   `{"pending": txId, "placeholder": "$x"}` wherever an id stands, and the core writes the
-//!   earlier tx's placeholder now and the real id once it resolved. A bare speculative id is
-//!   refused ([`crate::core::pending_refs`]).
+//!   `{"pending": txId, "placeholder": "$x"}` wherever an id stands (an effect's param as a
+//!   path: with `"param"`, #572), and the core writes the earlier tx's placeholder now and the
+//!   real id once it resolved. A bare speculative id is refused ([`crate::core::pending_refs`]).
 //! - **Idempotence.** A propose of a pending txId with the same `argsHash` (a retry) returns the
 //!   pending one; with another, or a txId resolved this session (the last [`RESOLVED_KEPT`]), it is
 //!   `IDEM_KEY_REUSED`. This is stricter than the store's commit (Decision 26), which also
@@ -35,8 +35,8 @@
 //!   step 4.0 spike, #321). An own record replaces its prediction whatever it says
 //!   (`resolved {txId, rev, bindings}`), and the rest continue from it; every record recomputes
 //!   the queue (`rebased {txId}`). Each tx keeps `proposedRev`, the committed rev it was proposed
-//!   at (the `seenRev` of arch D41 once the seen-rev judgment exists; until then only `baseRev`
-//!   is sent).
+//!   at: the `seenRev` of arch D41 a stamped session sends, and judges as the store does
+//!   ([`crate::core::pending_seen`]).
 //! - **Refusals.** A tx whose rebase conflicts, or the sent one the server refused (`reject`),
 //!   is removed with what names its entities, and the rest are rebased as if it had never been:
 //!   `dropped {txId, error, because?}`. A refused `propose` queues nothing. Nothing is retried.
@@ -57,7 +57,8 @@ use serde_json::{Value, json};
 use crate::core::pending_exact::Exact;
 use crate::core::pending_names::{localize, strip_ops};
 use crate::core::pending_rebase::Frame;
-use crate::core::pending_refs::{Drawn, Ref, decode, invalid, not_found};
+use crate::core::pending_refs::{Drawn, Ref, decode, invalid, not_found, own_only};
+use crate::core::pending_seen::Seen;
 use crate::core::session::Generation;
 
 /// How many txIds resolved this session are kept to refuse their reuse.
@@ -116,6 +117,20 @@ pub struct SendForm {
     pub tx: Tx,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generation: Option<Generation>,
+    /// The generation `tx.seenRev` was read at (the session's), sent with it (arch D41).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_generation: Option<Generation>,
+}
+
+impl SendForm {
+    fn new(tx: Tx, generation: Option<&Generation>) -> SendForm {
+        let seen_generation = tx.seen_rev.and(generation.cloned());
+        SendForm {
+            tx,
+            generation: generation.cloned(),
+            seen_generation,
+        }
+    }
 }
 
 /// The sent tx as the server's own rebase predicts it at the head: the state and its bindings
@@ -178,7 +193,7 @@ pub(super) struct Entry {
     args_hash: String,
     /// The length of its op JSON as proposed.
     bytes: usize,
-    proposed_rev: u64,
+    pub(super) proposed_rev: u64,
     pub(super) state: State,
     /// The send form, from `mark_sent` on.
     pub(super) frozen: Option<Tx>,
@@ -200,6 +215,9 @@ impl Entry {
             ops,
             args_hash: Some(self.args_hash.clone()),
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
         }
     }
 
@@ -237,6 +255,8 @@ pub struct Pending {
     pub(super) exact: Option<Exact>,
     next_ord: u64,
     pub(super) window: usize,
+    /// The seen-rev stamp and the records its judgment needs ([`crate::core::pending_seen`]).
+    pub(super) seen: Seen,
 }
 
 impl Default for Pending {
@@ -251,6 +271,7 @@ impl Default for Pending {
             exact: None,
             next_ord: 0,
             window: PREDICTION_WINDOW,
+            seen: Seen::default(),
         }
     }
 }
@@ -379,6 +400,9 @@ impl Pending {
             ops: form,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
         })?;
         self.entries.push(Entry {
             tx_id: normal.tx_id,
@@ -425,17 +449,21 @@ impl Pending {
         if self.entries[i].state != State::Queued {
             return Err(wrong_state(tx_id, self.entries[i].state, "a queued tx"));
         }
+        let from = self.events.len();
         self.remove(i, None);
         self.predict(committed, rev, m, i);
+        self.judge_seen(committed, rev, m, from);
         Ok(())
     }
 
     /// Recomputes the queue under a new measurer `m` (#573): what it accepts or refuses may
     /// change (a caption that overflows now is dropped; a sent tx held under the old one may be
-    /// predicted again).
+    /// predicted again). Only a tx whose drawn part or bindings changed is `rebased` (#599).
     pub fn remeasure(&mut self, committed: &Project, rev: u64, m: Option<&dyn TextMeasurer>) {
         if !self.entries.is_empty() {
-            self.predict(committed, rev, m, 0);
+            let from = self.events.len();
+            self.predict_changed(committed, rev, m);
+            self.judge_seen(committed, rev, m, from);
         }
     }
 
@@ -453,7 +481,13 @@ impl Pending {
         let e = &self.entries[i];
         let tx = match (&e.frozen, &e.current) {
             (Some(tx), _) => tx.clone(),
-            (None, Some(ops)) if i == 0 => e.tx(rev, strip_ops(ops)),
+            (None, Some(ops)) if i == 0 => {
+                own_only(e, ops)?;
+                Tx {
+                    seen_rev: self.seen_rev(e),
+                    ..e.tx(rev, strip_ops(ops))
+                }
+            }
             _ => {
                 return Err(
                     wrong_state(tx_id, e.state, "the head of the queue, predicted")
@@ -461,10 +495,7 @@ impl Pending {
                 );
             }
         };
-        Ok(SendForm {
-            tx,
-            generation: generation.cloned(),
-        })
+        Ok(SendForm::new(tx, generation))
     }
 
     /// Freezes the head's send form and returns it: the sender sends it, and every retry sends
@@ -489,45 +520,18 @@ impl Pending {
             ));
         }
         self.write_over_head(committed, rev);
+        let seen_rev = self.seen_rev(&self.entries[0]);
         let e = &mut self.entries[0];
-        let tx = e.tx(rev, strip_ops(&e.form));
+        own_only(e, &e.form)?;
+        let tx = Tx {
+            seen_rev,
+            ..e.tx(rev, strip_ops(&e.form))
+        };
         e.frozen = Some(tx.clone());
         e.state = State::Sent;
         self.exact = Some(Exact::at(committed));
         self.predict_exact(committed, m);
-        Ok(SendForm {
-            tx,
-            generation: generation.cloned(),
-        })
-    }
-
-    /// The server refused the sent tx `tx_id` with `error` (definitively): it is dropped with
-    /// what names its entities, and the rest are rebased without it.
-    pub fn reject(
-        &mut self,
-        tx_id: &str,
-        error: CoreError,
-        committed: &Project,
-        rev: u64,
-        m: Option<&dyn TextMeasurer>,
-    ) -> Result<(), CoreError> {
-        let i = self
-            .find(tx_id)
-            .ok_or_else(|| not_found(tx_id, None, "is not pending"))?;
-        let e = &self.entries[i];
-        if e.frozen.is_none() {
-            return Err(wrong_state(tx_id, e.state, "a sent tx"));
-        }
-        self.events.push(Event::Dropped {
-            tx_id: tx_id.to_string(),
-            error,
-            because: None,
-        });
-        self.drop_dependants(0);
-        self.replace_head(committed, rev, None);
-        self.exact = None;
-        self.predict(committed, rev, m, 0);
-        Ok(())
+        Ok(SendForm::new(tx, generation))
     }
 
     /// After the session applied the record `c` (the state was `before`, is `committed` at
@@ -535,14 +539,17 @@ impl Pending {
     pub fn committed(
         &mut self,
         c: &CommittedTx,
+        inverse: &[Op],
         before: &Project,
         committed: &Project,
         rev: u64,
         m: Option<&dyn TextMeasurer>,
     ) {
+        self.log_seen(c, inverse);
         if self.entries.is_empty() {
             return;
         }
+        let from = self.events.len();
         match self.find(&c.tx.tx_id) {
             Some(0) => self.resolve(c, before, committed, rev, m),
             Some(i) => {
@@ -561,6 +568,7 @@ impl Pending {
                 self.predict(committed, rev, m, 0);
             }
         }
+        self.judge_seen(committed, rev, m, from);
     }
 
     /// Reports `tx_id` resolved at `rev` and keeps it to refuse its reuse.

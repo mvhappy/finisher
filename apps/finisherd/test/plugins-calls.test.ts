@@ -6,8 +6,8 @@
 // probe (`fixtures/plugins/probe`) under the real plugin host; unit cases call `onCall` directly.
 import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import { SCOPES } from "@finisher/contracts";
@@ -28,6 +28,7 @@ import { LOG_PER_SECOND, makePluginLog, scrubLogText } from "../src/plugins/host
 import { makePluginHost, type PluginHost, PLUGIN_HOST_API } from "../src/plugins/host/processes.ts";
 import type { Invoker } from "../src/plugins/host/rights.ts";
 import { PENDING_METHODS, rightsFor } from "../src/plugins/host/rights.ts";
+import type { PluginRootSource } from "../src/plugins/host/roots.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { LOCAL } from "../src/principal.ts";
 import { run } from "./support/jobs.ts";
@@ -86,12 +87,12 @@ interface Rig {
 
 type RunOpts = { owner?: JobOwner; project?: string; branch?: string; scopes?: ReadonlyArray<string>; projects?: "*" | string[]; grants?: ReadonlyArray<Permission> };
 
-async function rig(): Promise<Rig> {
+async function rig(o: { roots?: PluginRootSource } = {}): Promise<Rig> {
   const serverData = realpathSync(mkdtempSync(join(tmpdir(), "fin-plugin-calls-")));
   const control = openControlStore(serverData, { serverId: "sid-test", checkpoint: false });
   const tables = new PluginTables(control);
   const logs: Array<{ level: string; message: string }> = [];
-  const host = makePluginHost({ serverData, control, tables, log: (level, message) => void logs.push({ level, message }) });
+  const host = makePluginHost({ serverData, control, tables, log: (level, message) => void logs.push({ level, message }), ...(o.roots === undefined ? {} : { roots: o.roots }) });
   const sink = memorySink();
   const engine = await Effect.runPromise(
     buildJobEngine(serverData, {
@@ -208,14 +209,16 @@ describe("host calls", () => {
 
   test("snapshot_redacts_host_paths: an absolute asset path reaches a plugin as its file name (#439)", async () => {
     const r = await rig();
-    const asset = (id: string, path: string) => ({ id, kind: "media", path, fingerprint: "fp", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
+    // Schema 9 (arch D40): an absolute path can only be a `legacy` root's (a schema-8 upcast).
+    type Root = { kind: "legacy" } | { kind: "project" };
+    const asset = (id: string, path: string, root: Root = { kind: "legacy" }) => ({ id, kind: "media", location: { root, path }, fingerprint: "fp", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
     const base = r.world.project as Record<string, unknown>;
     r.world.project = {
       ...base,
       assets: {
         a1: asset("a1", "/Users/someone/Movies/Secret Project/clip.mov"),
         a2: asset("a2", "C:\\Users\\someone\\Hidden\\take.mov"),
-        a3: asset("a3", "media/rel.mov"),
+        a3: asset("a3", "media/rel.mov", { kind: "project" }),
       },
     };
     const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view", params: { budget: 4000 } }]);
@@ -226,11 +229,45 @@ describe("host calls", () => {
       expect(String(view?.value?.text)).not.toContain(part);
     }
     // Only the absolute paths change: relative media is kept, everything else is the snapshot's.
-    const assets = (JSON.parse(text) as { assets: Record<string, { path: string }> }).assets;
-    expect(Object.values(assets).map((a) => a.path)).toEqual(["clip.mov", "take.mov", "media/rel.mov"]);
+    const assets = (JSON.parse(text) as { assets: Record<string, { location: { path: string } }> }).assets;
+    expect(Object.values(assets).map((a) => a.location.path)).toEqual(["clip.mov", "take.mov", "media/rel.mov"]);
     expect({ ...(JSON.parse(text) as object), assets: {} }).toEqual({ ...base, assets: {} });
     expect(String(view?.value?.text)).toMatch(/timeline/i);
     expect(r.world.reads).toBe(1);
+  });
+
+  test("snapshot_redacts_text_paths: a host folder in the model's text reaches a plugin as a file name or <folder> (#545)", async () => {
+    const r = await rig();
+    const home = homedir();
+    const base = r.world.project as { timelines: Array<Record<string, unknown> & { tracks: Array<Record<string, unknown>> }> };
+    const [tl, ...rest] = base.timelines;
+    const [track, ...others] = tl!.tracks;
+    r.world.project = {
+      ...base,
+      timelines: [{ ...tl, name: `From ${join(home, "Private", "plan.txt")}`, tracks: [{ ...track, name: home }, ...others] }, ...rest],
+    };
+    const [snap, view] = await replies(r, [{ method: "project.snapshot" }, { method: "project.view", params: { budget: 4000 } }]);
+    const text = Buffer.from(String(snap?.value?.bytesB64), "base64").toString("utf8");
+    const seen = JSON.parse(text) as typeof base;
+    expect(seen.timelines[0]!.name).toBe("From plan.txt");
+    expect(seen.timelines[0]!.tracks[0]!.name).toBe("<folder>");
+    for (const part of [home, basename(home), "Private"]) {
+      expect(text).not.toContain(part);
+      expect(String(view?.value?.text)).not.toContain(part);
+    }
+  });
+
+  test("snapshot_redacts_server_roots: the project's and a library's folders, spaces and all, leave a file name (#697)", async () => {
+    const project = "/Volumes/My Projects/Trip 2024";
+    const library = "/Volumes/Stock Disk/Footage 2023";
+    const r = await rig({ roots: { dirOf: () => project, serverDirs: () => [library], onChange: () => () => {} } });
+    const base = r.world.project as { timelines: Array<Record<string, unknown>> };
+    const [tl, ...rest] = base.timelines;
+    r.world.project = { ...base, timelines: [{ ...tl, name: `From ${project}/a.mov and ${library}/b.mov` }, ...rest] };
+    const [snap] = await replies(r, [{ method: "project.snapshot" }]);
+    const text = Buffer.from(String(snap?.value?.bytesB64), "base64").toString("utf8");
+    expect((JSON.parse(text) as typeof base).timelines[0]!.name).toBe("From a.mov and b.mov");
+    for (const part of ["My Projects", "Trip 2024", "Footage 2023"]) expect(text).not.toContain(part);
   });
 
   test("host_errors_name_no_host_path: a read that fails names no folder to the plugin (#439)", async () => {

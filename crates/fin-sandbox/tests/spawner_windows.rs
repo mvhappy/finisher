@@ -12,7 +12,7 @@ use fin_jobhost::spawner::{
 };
 use fin_jobs::FileMode;
 use fin_sandbox::spawner::{Decision, SandboxSpawner};
-use fin_sandbox::windows::capability::{self, capability_sid};
+use fin_sandbox::windows::capability::{self, NO_NETWORK, capability_sid};
 use fin_sandbox::windows::job::UI_LIMITS;
 use fin_sandbox::windows::{appcontainer, sid};
 use windows_sys::Win32::Security::SECURITY_CAPABILITIES;
@@ -105,8 +105,14 @@ fn a_worker_is_placed_in_its_family_container() {
         (sid::string_of(sc.AppContainerSid).unwrap(), caps)
     };
     assert_eq!(ac, appcontainer::sid(&container).unwrap().string());
-    // One capability, its job's; no network, no toolchain.
-    assert_eq!(caps, [capability_sid(&capability::job("j1").unwrap())]);
+    // Its job's capability and the no-network one the WFP filter blocks (#441); no toolchain.
+    assert_eq!(
+        caps,
+        [
+            capability_sid(&capability::job("j1").unwrap()),
+            capability_sid(NO_NETWORK)
+        ]
+    );
     // Its TEMP is its job's own (review: a family's container is shared across projects).
     let temp = job
         .join("tmp")

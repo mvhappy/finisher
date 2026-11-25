@@ -6,84 +6,20 @@
 mod support;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
-use fin_plugin_api::{FeatureId, Manifest, Platform, PluginId, host_api, host_features};
-use fin_registry::editor::SigningKey;
-use fin_registry::registry::{Registry, RegistryConfig, RootSource};
-use fin_registry::search::{HostCaps, Listing, SearchQuery};
+use fin_plugin_api::{FeatureId, Manifest, PluginId, host_api};
+use fin_registry::search::{HostCaps, SearchQuery};
 use fin_registry::target::{TargetCustom, custom_for};
-use fin_registry::tuf::sha256_hex;
 use serde_json::{Map, Value, json};
 use support::plans::{Fx, code, content, default_files};
-use support::tuf::Reg;
+use support::search::{added, by_id, forge, this_host, with_legacy};
 
 fn ids(list: &[&str]) -> Vec<FeatureId> {
     list.iter().map(|s| FeatureId::parse(s).unwrap()).collect()
 }
 
-fn this_host() -> HostCaps {
-    HostCaps {
-        features: host_features(),
-        host_api: host_api(),
-        // As the plan's validation context (`support::plans::ctx`).
-        platform: Some(Platform::LinuxX64),
-    }
-}
-
-/// Adds the registry of `r` as `team` and refreshes it.
-fn added(r: &Reg) -> Registry {
-    let sha = sha256_hex(&r.b.first_root_bytes().unwrap());
-    let base: PathBuf = r.tmp.path().join("server/plugins");
-    let cfg = RegistryConfig {
-        id: "team".into(),
-        path: r.repo.clone(),
-        root_sha256: sha.clone(),
-    };
-    let mut reg = Registry::add(&base, cfg, RootSource::Sha256(sha)).unwrap();
-    reg.refresh(r.clock.as_ref()).unwrap();
-    reg
-}
-
-/// Signs, beside `@acme/legacy` 1.0.0 (published first), a target `acme/<name>/<version>.finpkg`
-/// whose custom metadata is the legacy one's with `custom` set over it: search reads nothing else.
-fn forge(r: &mut Reg, key: &SigningKey, name: &str, version: &str, custom: Value) {
-    let mut role = r.b.role("acme").unwrap().clone();
-    let real = role
-        .targets
-        .iter()
-        .find(|(n, _)| n.raw() == "acme/legacy/1.0.0.finpkg")
-        .map(|(_, t)| t.clone())
-        .unwrap();
-    let mut t = real;
-    t.custom.insert("id".into(), json!(format!("@acme/{name}")));
-    t.custom.insert("version".into(), json!(version));
-    for (k, v) in custom.as_object().unwrap() {
-        t.custom.insert(k.clone(), v.clone());
-    }
-    let target = format!("acme/{name}/{version}.finpkg");
-    role.targets
-        .insert(tough::TargetName::new(target).unwrap(), t);
-    r.b.commit_unchecked_role("acme", role, std::slice::from_ref(key))
-        .unwrap();
-}
-
-/// A registry with `@acme/legacy` 1.0.0 published and the key of `acme`.
-fn with_legacy() -> (Reg, SigningKey) {
-    let mut r = Reg::new(None);
-    let acme = r.publisher("acme");
-    r.b.publish(&r.pkg("@acme/legacy", "1.0.0"), &acme).unwrap();
-    (r, acme)
-}
-
 fn manifest(v: Value) -> Manifest {
     serde_json::from_value(v).unwrap()
-}
-
-fn by_id<'a>(all: &'a [Listing], id: &str) -> &'a Listing {
-    all.iter()
-        .find(|l| l.id == id)
-        .unwrap_or_else(|| panic!("{id} is not listed"))
 }
 
 #[test]
@@ -212,11 +148,11 @@ fn search_marks_what_this_host_would_refuse() {
     }
     assert_eq!(
         json_of("@acme/absent")["incompatible"],
-        json!({ "range": "^1.0", "host": host, "missing": ["call:media.pcm"] })
+        json!({ "wanted": "^1.0", "host": host, "missing": ["call:media.pcm"] })
     );
     assert_eq!(
         json_of("@acme/future")["incompatible"],
-        json!({ "range": "^2.0", "host": host })
+        json!({ "wanted": "^2.0", "host": host })
     );
     // An older host, announcing less: `call:log` is missing there.
     let old = HostCaps {
@@ -225,11 +161,12 @@ fn search_marks_what_this_host_would_refuse() {
             .collect::<BTreeSet<_>>(),
         host_api: semver::Version::new(1, 2, 0),
         platform: None,
+        node: None,
     };
     let older = reg.search(&SearchQuery::default(), &old);
     assert_eq!(
         serde_json::to_value(by_id(&older, "@acme/present")).unwrap()["incompatible"],
-        json!({ "range": "^1.0", "host": "1.2.0", "missing": ["call:log"] })
+        json!({ "wanted": "^1.0", "host": "1.2.0", "missing": ["call:log"] })
     );
     // `latest`, `versions` and `--kind` are unchanged by the mark.
     let absent = by_id(&all, "@acme/absent");
@@ -364,6 +301,7 @@ fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
                 v.as_ref(),
                 &out,
                 r.clock.as_ref(),
+                &this_host(),
             )
             .expect_err("a malformed custom is refused");
         assert_eq!(e.code, "REGISTRY_INVALID", "{id} {version:?}: {e:?}");
@@ -383,7 +321,8 @@ fn a_malformed_custom_is_invalid_at_fetch_not_absent() {
             &PluginId::parse("@acme/legacy").unwrap(),
             Some(&semver::Version::new(1, 0, 0)),
             &out,
-            r.clock.as_ref()
+            r.clock.as_ref(),
+            &this_host()
         )
         .is_ok()
     );

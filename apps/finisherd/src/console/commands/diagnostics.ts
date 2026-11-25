@@ -77,8 +77,8 @@ async function purge(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<
         ? `This removes the diagnostics entries of project ${selector.project}.`
         : `This removes the diagnostics entries from before ${new Date(selector.before).toISOString()}.`;
   requireTty(ctx.prompt, "diagnostics purge");
-  const report = await withConnection(ctx, (c) => confirmed<{ removed?: number }>(c, ctx.prompt, what, typeName("word", "diagnostics"), "diagnostics.purge", { selector }));
-  ctx.output.out(`Removed ${report.removed ?? 0} diagnostics entries.`);
+  const report = await withConnection(ctx, (c) => confirmed<{ removedTotal?: number }>(c, ctx.prompt, what, typeName("word", "diagnostics"), "diagnostics.purge", { selector }));
+  ctx.output.out(`Removed ${report.removedTotal ?? 0} diagnostics entries.`);
   return 0;
 }
 

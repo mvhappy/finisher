@@ -1,5 +1,5 @@
 // The `plugins` chain's tables (8A Task 9a, spec §5.1): the only module that touches
-// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s). Importing it registers the chain
+// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s). Importing it registers the chain
 // (`main.ts` imports it before it opens the control store). Statements are prepared once.
 import type { StatementSync } from "node:sqlite";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
@@ -12,8 +12,9 @@ import { plugins0004 } from "../control/migrations/plugins/0004.ts";
 import { plugins0005 } from "../control/migrations/plugins/0005.ts";
 import { plugins0006 } from "../control/migrations/plugins/0006.ts";
 import { plugins0007 } from "../control/migrations/plugins/0007.ts";
+import { plugins0008 } from "../control/migrations/plugins/0008.ts";
 
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007], { formatVersion: 7, minReaderVersion: 1 });
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008], { formatVersion: 8, minReaderVersion: 1 });
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;
@@ -121,7 +122,7 @@ function toRegistryRow(r: RegistryDbRow): RegistryRow {
   return {
     ...base,
     lastRefresh: {
-      at: r.lastRefreshAt,
+      endedAt: r.lastRefreshAt,
       by: r.lastRefreshBy ?? "",
       byHuman: r.lastRefreshByHuman === 1,
       ok: r.lastRefreshOk === 1,
@@ -186,7 +187,7 @@ export class PluginTables {
       deletePlan: p("DELETE FROM plugin_plans WHERE id = ?"),
       expiredPlans: p("DELETE FROM plugin_plans WHERE expiresAt <= ?"),
       allPlans: p("DELETE FROM plugin_plans RETURNING id"),
-      openPlans: p("SELECT COUNT(*) AS n FROM plugin_plans WHERE byKind = ? AND byId = ? AND expiresAt > ?"),
+      openPlans: p("SELECT COUNT(*) AS n FROM plugin_plans WHERE byKind = ? AND byId = ? AND human = ? AND expiresAt > ?"),
     };
   }
 
@@ -322,9 +323,13 @@ export class PluginTables {
     return (this.#s.allPlans!.all() as Array<{ id: string }>).map((r) => r.id);
   }
 
-  /** How many plans `by` has that have not expired at `now` (usable or not). */
-  openPlans(by: { readonly kind: string; readonly id: string }, now: number): number {
-    return Number((this.#s.openPlans!.get(by.kind, by.id, now) as { n: number }).n);
+  /**
+   * How many plans `by` has that have not expired at `now` (usable or not), counted apart for a
+   * person present and for the same key without one (an agent's process, #579): plans made from
+   * an agent's process never fill the person's cap.
+   */
+  openPlans(by: { readonly kind: string; readonly id: string; readonly present: boolean }, now: number): number {
+    return Number((this.#s.openPlans!.get(by.kind, by.id, by.present ? 1 : 0, now) as { n: number }).n);
   }
 
   /** The root of registry `id` as `control.db` records it (M1); absent when it is not added. */

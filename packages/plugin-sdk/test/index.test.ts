@@ -143,7 +143,9 @@ describe("errors", () => {
 
 describe("results", () => {
   test("{tx} and {data} become a CommandOut; nothing is null data", () => {
-    // Ops are stamped with the model schema this SDK was built against (PLUG-1).
+    // Ops are stamped with the model schema this SDK was built against (PLUG-1): its ops are
+    // core-types' `Op`, so an older stamp sends them through the host's upcasters, which refuse
+    // a schema-10 `asset.add` stamped 8 (#683). The typecheck pins the two as well (runtime.ts).
     expect(MODEL_SCHEMA).toBe(SCHEMA_VERSION);
     expect(toCommandOut({ tx: [] })).toEqual({ kind: "tx", ops: [], schemaVersion: SCHEMA_VERSION });
     expect(toCommandOut({ data: { a: 1 } })).toEqual({ kind: "data", value: { a: 1 } });
@@ -223,6 +225,8 @@ describe("job files", () => {
     const dir = join(tmp, "a-dir");
     mkdirSync(dir, { recursive: true });
     expect(() => new InputFile({ name: "in/d", path: dir, mode: "read" })).toThrow(expect.objectContaining({ code: "PLUGIN_PROTOCOL", details: { file: "in/d", reason: "notRegular" } }));
+    // An output that is a directory fails its open for writing (`EISDIR`), not its `fstat` (#693).
+    expect(() => new OutputFile({ name: "out/d", path: dir, mode: "write", bytes: 4 })).toThrow(expect.objectContaining({ code: "PLUGIN_OUTPUT_INVALID", details: { file: "out/d", reason: "notRegular" } }));
     expect(() => new JobFiles(new Map(), {}, []).jobFile("in/x", "input")).toThrow(expect.objectContaining({ code: "PLUGIN_PROTOCOL", details: { reason: "noFile", file: "in/x" } }));
     if (process.platform !== "win32") {
       const link = join(tmp, "link.bin");

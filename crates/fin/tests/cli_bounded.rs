@@ -136,7 +136,7 @@ fn a_proxy_that_runs_out_names_its_job_and_the_cached_read() {
     let hit = Scripted::start(|tag, _| {
         basics(tag).unwrap_or(Reply::Ok(json!({
             "asset": "a1", "key": "k", "levels": [256, 1024, 4096, 16384, 65536],
-            "state": "ready", "cached": true,
+            "state": "ready", "cached": true, "job": null,
         })))
     });
     let (code, doc) = run(&hit, &["media", "wave", "a1"]);

@@ -40,9 +40,9 @@
 //
 // The `auto` merge path does not pass the chain (5E's internal path merges through `mergeReview`
 // directly): its `PreMerge`/`PostMerge` are `review.ts`'s, so a merge fires them once.
-import type { FinError, FinRpcTag, Principal, ReviewItem, Session } from "@finisher/contracts";
+import { type FinError, type FinRpcTag, isAgentSession, isProved, type Principal, type ReviewItem, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
-import { commandsOf } from "../agent/command-of.ts";
+import { type CommandNaming, NAMING } from "../agent/command-of.ts";
 import type { ChainHooks } from "../chain/hooks.ts";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
 import { finError } from "../errors.ts";
@@ -61,6 +61,8 @@ export interface ChainHooksDeps {
   /** The reviews workflow, once the reviews have started (`HooksWiring.bindReviews`). */
   readonly reviews: () => ReviewItems | undefined;
   readonly log?: (message: string) => void;
+  /** How calls are named for `match` (default the exported registry's; the server's knows plugin commands' old names, #550). */
+  readonly naming?: CommandNaming;
 }
 
 export interface ChainHookPoints {
@@ -82,14 +84,15 @@ const text = (payload: unknown, key: string): string | undefined => {
 const opt = <K extends string>(key: K, v: string | undefined) => (v === undefined ? {} : ({ [key]: v } as Record<K, string>));
 
 export function chainHooks(d: ChainHooksDeps): ChainHookPoints {
-  const sessionOf = (p: Principal) => (p.kind === "agent" ? d.sessions.get(p.id) : undefined);
+  const sessionOf = (p: Principal) => (isAgentSession(p) ? d.sessions.get(p.id) : undefined);
+  const naming = d.naming ?? NAMING;
 
   /** `(project, mergeId)` of the merges `PostMerge` fired for, oldest first. */
   const merged = new Set<string>();
 
   /** Where a call's hooks run: its project (none: server-scoped) and session; `undefined` for an `anonymous` caller. */
   const atOf = (principal: Principal, payload: unknown, projectIds?: ReadonlyArray<string>, names?: readonly string[]): HookAt | undefined => {
-    if (principal.kind === "anonymous") return undefined;
+    if (!isProved(principal)) return undefined;
     const session = sessionOf(principal);
     const projectId = text(payload, "projectId") ?? session?.projectId ?? projectIds?.[0];
     return { ...(projectId === undefined ? {} : { projectId }), principal, ...(session === undefined ? {} : { session }), ...(names === undefined ? {} : { names }) };
@@ -104,7 +107,7 @@ export function chainHooks(d: ChainHooksDeps): ChainHookPoints {
 
   const preCommand: PolicyRule = (input) =>
     Effect.suspend(() => {
-      const commands = commandsOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
+      const commands = naming.commandsOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
       const at = atOf(input.principal, input.payload, input.projectIds, commands);
       if (at === undefined) return Effect.succeed(undefined);
       const payload = { rpc: input.tag, command: commands[0], commands, payload: input.payload };
@@ -138,7 +141,7 @@ export function chainHooks(d: ChainHooksDeps): ChainHookPoints {
 
   /** Stage 7, after a call that answered: queued, never failing or delaying it. */
   const observeAfter = (tag: FinRpcTag, principal: Principal, payload: unknown, result: unknown, projects?: ReadonlyArray<string>): void => {
-    const commands = commandsOf(tag, payload);
+    const commands = naming.commandsOf(tag, payload);
     const at = atOf(principal, payload, projects, commands);
     if (at === undefined) return;
     d.engine.observe("PostCommand", at, { rpc: tag, command: commands[0], commands, payload });

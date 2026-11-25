@@ -27,17 +27,19 @@ pub(crate) fn shift_content(item: &mut Item, by: Rational) -> Result<(), CoreErr
 }
 
 /// Moves the start edge of `item` by `delta` under its content: the source moves with the edge
-/// (`sourceIn += delta × speed` for a clip, `+ delta` for a nested item or a graphic's template,
-/// plan 4C Decision 14, review #54),
-/// `duration −= delta`, and every item-relative time moves by `−delta`. `start` is the
-/// caller's: a ripple trim keeps it, every other start-edge move adds `delta`. Returns the
-/// content offset `by = −delta` the change records.
+/// (`sourceIn += delta × speed` for a clip, `+ delta` for a nested item, a graphic's template
+/// or a generator, plan 4C Decision 14, review #54), `duration −= delta`, and every
+/// item-relative time moves by `−delta`. `start` is the caller's: a ripple trim keeps it,
+/// every other start-edge move adds `delta`. Returns the content offset `by = −delta` the
+/// change records.
 pub(crate) fn move_start_edge(item: &mut Item, delta: Rational) -> Result<Rational, CoreError> {
     match &mut item.body {
         ItemBody::Clip {
             source_in, speed, ..
         } => *source_in = source_in.checked_add(delta.checked_mul(*speed)?)?,
-        ItemBody::Nested { source_in, .. } | ItemBody::Graphic { source_in, .. } => {
+        ItemBody::Nested { source_in, .. }
+        | ItemBody::Graphic { source_in, .. }
+        | ItemBody::Generator { source_in, .. } => {
             *source_in = source_in.checked_add(delta)?;
         }
         _ => {}

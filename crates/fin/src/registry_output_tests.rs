@@ -18,6 +18,17 @@ struct Sample {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Always {
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
+    tx_id: Option<String>,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
+    inner: Option<Inner>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Inner {
     n: u32,
@@ -47,6 +58,126 @@ fn check_refuses_an_unknown_key_at_any_depth() {
     assert!(top.contains("extra"), "{top}");
     let deep = (s.check)(&json!({ "id": "a", "inner": { "n": 1, "deeper": 2 } })).unwrap_err();
     assert!(deep.contains("deeper"), "{deep}");
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Stamped {
+    created_at: UnixMs,
+}
+
+#[test]
+fn a_timestamp_is_ms_and_says_so() {
+    let s = shape(output_of::<Stamped>());
+    assert_eq!(
+        (s.check)(&json!({ "createdAt": 1_764_000_000_000u64 })),
+        Ok(())
+    );
+    let secs = (s.check)(&json!({ "createdAt": 1_764_000_000u64 })).unwrap_err();
+    assert!(secs.contains("seconds"), "{secs}");
+    let schema = (s.schema)();
+    assert_eq!(
+        schema["properties"]["createdAt"]["format"], "unix-ms",
+        "{schema}"
+    );
+}
+
+#[test]
+fn a_nullable_key_always_emitted_is_required_in_schema_and_check() {
+    let s = shape(output_of::<Always>());
+    assert_eq!((s.check)(&json!({ "txId": null, "inner": null })), Ok(()));
+    assert_eq!(
+        (s.check)(&json!({ "txId": "t", "inner": { "n": 1 } })),
+        Ok(())
+    );
+    let missing = (s.check)(&json!({ "inner": null })).unwrap_err();
+    assert!(missing.contains("txId"), "{missing}");
+    let schema = (s.schema)();
+    assert_eq!(schema["required"], json!(["txId", "inner"]), "{schema}");
+    // Required and still nullable (#571 item 7): a type gains "null".
+    assert_eq!(
+        schema["properties"]["txId"]["type"],
+        json!(["string", "null"]),
+        "{schema}"
+    );
+    assert_eq!(
+        schema["properties"]["inner"]["type"],
+        json!(["object", "null"]),
+        "{schema}"
+    );
+}
+
+#[test]
+fn or_null_admits_null_as_an_option_does() {
+    let mut reference = schemars::json_schema!({ "$ref": "#/$defs/Inner" });
+    or_null(&mut reference);
+    assert_eq!(
+        reference.to_value(),
+        json!({ "anyOf": [{ "$ref": "#/$defs/Inner" }, { "type": "null" }] })
+    );
+    let mut constant = schemars::json_schema!({ "const": "a" });
+    or_null(&mut constant);
+    assert_eq!(constant.to_value(), json!({ "enum": ["a", null] }));
+    let mut listed = schemars::json_schema!({ "type": ["string", "integer"], "enum": ["a", 1] });
+    or_null(&mut listed);
+    assert_eq!(
+        listed.to_value(),
+        json!({ "type": ["string", "integer", "null"], "enum": ["a", 1, null] })
+    );
+    let mut nullable =
+        schemars::json_schema!({ "anyOf": [{ "type": "string" }, { "type": "null" }] });
+    let before = nullable.clone();
+    or_null(&mut nullable);
+    assert_eq!(nullable, before);
+}
+
+/// The attributes of each field (the `#[…]` lines before it) in `src`.
+fn field_attrs(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for line in src.lines().map(str::trim) {
+        if line.starts_with("#[") {
+            cur.push_str(line);
+        } else if !line.starts_with("//") && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    out
+}
+
+/// Every always-sent nullable key is both halves (#571 item 7): the check's `nullable` (a
+/// missing key is refused, `null` taken) with the schema's `required` plus `or_null` (the key is
+/// required and admits `null`), never one without the other, in every source of `fin`.
+#[test]
+fn every_always_sent_nullable_key_is_required_and_nullable_in_both() {
+    let check = "deserialize_with = \"crate::registry_output::nullable\"";
+    let schema = "#[schemars(required, transform = crate::registry_output::or_null)]";
+    let mut files = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let (mut seen, mut bad) = (0, Vec::new());
+    while let Some(p) = files.pop() {
+        if p.is_dir() {
+            files.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        if p.extension().is_none_or(|e| e != "rs") || p.ends_with("registry_output.rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&p).unwrap();
+        for attrs in field_attrs(&src) {
+            let (c, s) = (attrs.contains(check), attrs.contains(schema));
+            let required = attrs.contains("schemars(required");
+            seen += usize::from(c);
+            if c != s || (required && !s) {
+                bad.push(format!("{}: {attrs}", p.display()));
+            }
+        }
+    }
+    assert!(seen > 50, "found only {seen} always-sent nullable keys");
+    assert!(
+        bad.is_empty(),
+        "fields with one half only:\n{}",
+        bad.join("\n")
+    );
 }
 
 #[test]
@@ -133,10 +264,12 @@ fn all_closed(v: &Value, at: &str, out: &mut Vec<String>) {
 const OPEN_DEFS: &[&str] = &[
     // `fin_core`'s, in `fin-store`'s `RecoverGroup` and `ReviewPlan`.
     "/$defs/Conflict",
+    // `fin_core`'s journal `events::Actor` (a stored shape: its reads stay tolerant), the
+    // schema of a `ReviewPlan` entry's `actor` (#571).
+    "/$defs/Actor",
     // `fin-store`'s, in its `ReviewPlan`'s heads.
     "/$defs/Generation",
     // `fin_core`'s worker diagnostics (`events::payloads`), in `fin media probe`'s `media`.
-    "/$defs/JobMedia",
     "/$defs/JobEncoder",
 ];
 
@@ -269,10 +402,20 @@ fn the_export_has_every_typed_command_and_the_plugin_pattern() {
 
 #[test]
 fn the_output_of_an_untyped_command_says_so() {
-    // `schema` stays untyped (`meta_out.rs`: its `deprecated: true` meets the D54 envelope).
-    let c = crate::registry::find("schema").unwrap();
+    let c = crate::registry::find("schema.param").unwrap();
     let s = schema_of_output(c);
     assert_eq!(s["x-untyped"], true, "{s}");
+    assert_eq!(s["title"], "schema.param");
+}
+
+#[test]
+fn schema_answers_a_dynamic_shape() {
+    // `fin schema <cmd>` answers the JSON Schema of the command it names (#571 item 1), so the
+    // envelope check does not read its JSON Schema keywords (`deprecated`) as fin's.
+    let c = crate::registry::find("schema").unwrap();
+    assert!(matches!(c.output, Output::Dynamic));
+    let s = schema_of_output(c);
+    assert_eq!(s["x-dynamic"], true, "{s}");
     assert_eq!(s["title"], "schema");
 }
 
@@ -337,13 +480,17 @@ fn strict_store_parts_are_their_types() {
     }
 }
 
-/// A principal's `projects` and `branches` are `"*"` or a list (`PrincipalSchema`), no other
-/// string (#325 review O1).
+/// A principal's `projects` and `branches` are lists of ids, `["*"]` every one
+/// (`PrincipalSchema`, #571): a bare `"*"` no longer reads.
 #[test]
-fn all_or_list_takes_only_the_star() {
-    use crate::commands::schema::out::AllOrList;
-    assert!(serde_json::from_value::<AllOrList>(json!("*")).is_ok());
-    assert!(serde_json::from_value::<AllOrList>(json!(["p1"])).is_ok());
-    assert!(serde_json::from_value::<AllOrList>(json!("p1")).is_err());
-    assert!(serde_json::from_value::<AllOrList>(json!("")).is_err());
+fn principal_reach_is_a_list() {
+    use crate::commands::schema::out::Principal;
+    let p = |projects: Value| {
+        serde_json::from_value::<Principal>(json!({
+            "kind": "agent", "id": "a", "scopes": [], "projects": projects, "branches": ["*"], "human": false
+        }))
+    };
+    assert!(p(json!(["*"])).is_ok());
+    assert!(p(json!(["p1"])).is_ok());
+    assert!(p(json!("*")).is_err());
 }

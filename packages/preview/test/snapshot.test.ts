@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { isKnownCode } from "@finisher/contracts/errors";
 import { describe, expect, it, vi } from "vitest";
+import type { FinErrorLike, SnapshotGetResult } from "../src/session/rpc.ts";
 import { PreviewSession, type SessionEvent } from "../src/session/snapshot.ts";
 import { FakeRpc, fakeFactory, finErr, gen } from "./support/fake-rpc.ts";
 
@@ -122,7 +125,8 @@ describe("PreviewSession", () => {
 
   it("a_snapshot_without_a_generation_is_refused", async () => {
     const rpc = new FakeRpc();
-    rpc.snapshots = [{ project: "A", rev: 1 }];
+    // A malformed answer off the wire, which the types rule out.
+    rpc.snapshots = [{ project: "A", rev: 1 } as unknown as SnapshotGetResult];
     const { session } = open(rpc);
     await expect(session.ready).rejects.toMatchObject({ code: "INVALID_FORMAT" });
   });
@@ -223,5 +227,48 @@ describe("PreviewSession fixes", () => {
     await vi.waitFor(() => expect(rpc.streams).toHaveLength(6));
     expect(delays).toEqual([250, 500, 1_000]);
     await session.close();
+  });
+});
+
+describe("the codes the session acts on (#323)", () => {
+  it("retryable codes are catalogue codes", () => {
+    const src = readFileSync(new URL("../src/session/snapshot.ts", import.meta.url), "utf8");
+    const retryable = /const RETRYABLE = new Set\(\[([^\]]*)\]\)/.exec(src)?.[1] ?? "";
+    const reasons = /function reasonOf[\s\S]*?\n}/.exec(src)?.[0] ?? "";
+    const codes = [...`${retryable} ${reasons}`.matchAll(/"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]!);
+    expect(codes).toContain("REV_GAP");
+    expect(codes).toContain("HISTORY_REWOUND");
+    // `EVENTS_LAGGED` is HISTORY_REWOUND's `details.reason`, not a code.
+    for (const code of codes.filter((c) => c !== "EVENTS_LAGGED")) expect(isKnownCode(code), code).toBe(true);
+  });
+
+  // #323 Task 3b: a code this page does not know is retried by the class the server stamped.
+  const outcome = async (error: FinErrorLike): Promise<"retried" | "final"> => {
+    const rpc = new FakeRpc();
+    rpc.snapshots = [error, snap("A", 1)];
+    const session = PreviewSession.start({ rpc, projectId: "p1", branch: "main", fromSnapshot: fakeFactory().fromSnapshot, sleep: async () => {} });
+    const ready = await session.ready.then(
+      () => "retried" as const,
+      () => "final" as const,
+    );
+    await session.close();
+    expect(rpc.snapshotCalls).toHaveLength(ready === "retried" ? 2 : 1);
+    return ready;
+  };
+  const withClass = (code: string, cls?: string): FinErrorLike => (cls === undefined ? finErr(code) : { ...finErr(code), class: cls });
+
+  it("a known code keeps the page's own rules whatever class it carries", async () => {
+    expect(await outcome(withClass("PROJECT_NOT_FOUND", "unavailable"))).toBe("final");
+    expect(await outcome(withClass("ENGINE_CLOSED", "validation"))).toBe("retried");
+  });
+
+  it("an unknown code stamped unavailable is retried", async () => {
+    expect(await outcome(withClass("A_NEWER_SERVERS_CODE", "unavailable"))).toBe("retried");
+  });
+
+  it("an unknown code with any other class, an unknown class or none is final", async () => {
+    for (const cls of ["conflict", "internal", "sometimes", "Unavailable", undefined]) {
+      expect(await outcome(withClass("A_NEWER_SERVERS_CODE", cls)), String(cls)).toBe("final");
+    }
   });
 });

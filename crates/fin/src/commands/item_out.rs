@@ -24,11 +24,11 @@ macro_rules! resolved {
 pub(crate) use resolved;
 
 resolved! {
-    /// A split an insert or `item split` made: the item cut, where (from its start) and the
-    /// right part's id.
+    /// A split an insert or `item split` made: the item cut, where (`cutOffset`, from its
+    /// start) and the right part's id.
     Split {
         pub item: String,
-        pub offset: Rational,
+        pub cut_offset: Rational,
         pub id: String,
     }
 
@@ -38,11 +38,15 @@ resolved! {
         pub id: String,
     }
 
-    /// `asset.add`: the probe's path, kind and length, and `placed` (a workspace file the
-    /// server copied into `assets/`).
+    /// `asset.add`: the probe's path, kind and length, `location` (the root and path the record
+    /// names, schema 9, arch D40) and `placed` (a workspace file the server copied into
+    /// `assets/`).
     AssetAdd {
         pub path: String,
         pub kind: AssetKind,
+        #[serde(default)]
+        /// `fin_core`'s `AssetLocation`.
+        pub location: Option<crate::registry_output::Object>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]
@@ -55,6 +59,9 @@ resolved! {
         pub asset: String,
         pub path: String,
         pub kind: AssetKind,
+        #[serde(default)]
+        /// `fin_core`'s `AssetLocation`.
+        pub location: Option<crate::registry_output::Object>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]
@@ -80,6 +87,8 @@ resolved! {
     /// `asset.move`.
     AssetMove {
         pub asset: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub bin: Option<String>,
     }
 
@@ -92,11 +101,19 @@ resolved! {
     /// the linked audio leg.
     ClipInsert {
         pub track: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub asset: String,
         #[serde(rename = "in")]
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub source_in: Option<Rational>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub out: Option<Rational>,
         pub mode: String,
         #[serde(default)]
@@ -115,7 +132,9 @@ resolved! {
         pub edge: Edge,
         pub delta: Rational,
         pub mode: String,
-        pub edge_at: Option<Rational>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
+        pub edge_position: Option<Rational>,
     }
 
     /// `clip.delete`.
@@ -127,8 +146,12 @@ resolved! {
     /// `image.insert`.
     ImageInsert {
         pub track: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub asset: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
         pub mode: String,
         #[serde(default)]
@@ -138,8 +161,12 @@ resolved! {
     /// `graphic.insert`: `slots` are the template's values set (`fin_core`'s `ParamValue`).
     GraphicInsert {
         pub track: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub template: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
         #[serde(default)]
         pub slots: Option<BTreeMap<String, Value>>,
@@ -151,9 +178,15 @@ resolved! {
     /// `item.insert` (a nested timeline).
     ItemInsert {
         pub track: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         pub nested: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub source_in: Option<Rational>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
         pub mode: String,
         #[serde(default)]
@@ -166,12 +199,16 @@ resolved! {
         pub track: String,
         pub at: Rational,
         pub mode: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub items: Option<Vec<String>>,
     }
 
     /// `item.split`: the time cut, the cuts made (linked items too) and their link.
     ItemSplit {
         pub item: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub at: Option<Rational>,
         #[serde(default)]
         pub splits: Option<Vec<Split>>,
@@ -183,6 +220,8 @@ resolved! {
     ItemDelete {
         pub item: String,
         pub mode: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub items: Option<Vec<String>>,
     }
 
@@ -192,7 +231,11 @@ resolved! {
         pub edge: Edge,
         pub delta: Rational,
         pub mode: String,
-        pub edge_at: Option<Rational>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
+        pub edge_position: Option<Rational>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub items: Option<Vec<String>>,
     }
 
@@ -200,6 +243,8 @@ resolved! {
     ItemSlip {
         pub item: String,
         pub delta: Rational,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub source_in: Option<Rational>,
     }
 
@@ -207,6 +252,8 @@ resolved! {
     ItemSlide {
         pub item: String,
         pub delta: Rational,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub start: Option<Rational>,
     }
 
@@ -218,7 +265,11 @@ resolved! {
 
     /// `item.unlink`: the group dissolved and its items.
     ItemUnlink {
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub group: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub items: Option<Vec<String>>,
     }
 
@@ -244,10 +295,13 @@ resolved! {
         pub updated: Option<bool>,
     }
 
-    /// A linked cut `transition.set` skipped.
+    /// A linked cut `transition.set` skipped; `reason: "keeps"` when its cut already has a
+    /// transition this build cannot replace (a pack's, or one holding params; arch D47).
     TransitionSkipped {
         pub track: String,
         pub between: Vec<String>,
+        #[serde(default)]
+        pub reason: Option<String>,
     }
 
     /// `transition.remove`.
@@ -259,15 +313,21 @@ resolved! {
     TrackAdd {
         pub timeline: String,
         pub kind: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub index: Option<usize>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub name: Option<String>,
     }
 
-    /// `track.remove`: `items`, how many items went with it.
+    /// `track.remove`: `itemsTotal`, how many items went with it.
     TrackRemove {
         pub track: String,
         pub with_items: bool,
-        pub items: Option<usize>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
+        pub items_total: Option<usize>,
     }
 
     /// `track.move`.
@@ -312,8 +372,12 @@ resolved! {
     MarkerAdd {
         pub timeline: String,
         pub at: Rational,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
         pub label: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub color: Option<String>,
     }
 
@@ -332,12 +396,16 @@ resolved! {
     /// `bin.add`.
     BinAdd {
         pub name: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub parent: Option<String>,
     }
 
     /// `bin.move`.
     BinMove {
         pub bin: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub parent: Option<String>,
     }
 

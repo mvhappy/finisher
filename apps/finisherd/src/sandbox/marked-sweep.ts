@@ -4,7 +4,7 @@
 // process it starts inherits, a command a CLI runs for itself among them. Without the launcher
 // (`direct`) nothing reaps a process that left its group (`setsid`); at the sandbox's close this
 // finds the processes still carrying its marker and kills each by pid. It starts nothing.
-// - **Linux only.** Each `/proc` read is synchronous and opens one descriptor (`readdirSync`, then
+// - **Linux and macOS.** Each `/proc` read is synchronous and opens one descriptor (`readdirSync`, then
 //   each pid's `environ`, the exact NUL-delimited entry, and `stat`); the scan yields to the event
 //   loop every `YIELD_EVERY` pids, between reads, so no read is in flight across an await and the
 //   server keeps answering. A process that is gone (`ENOENT`, `ESRCH`) or another user's (`EACCES`
@@ -18,9 +18,18 @@
 //   equal the outer one: `NStgid: 103 103`), and `/proc/self/ns/pid` is
 //   `/proc/<process.pid>/ns/pid`; it skips entirely on a mismatch or when any of them cannot be
 //   read (a kernel before 4.1 has no `NStgid`: skipped too).
-// - **macOS:** nothing. `ps -E` prints argv and environment in one column, so a process with the
-//   marker as an argument would match; direct mode there keeps the escape until a structured
-//   environment read exists (`KERN_PROCARGS2` through fin-node).
+// - **macOS** (issue #527): the same scan over fin-node's reads, each synchronous: every pid
+//   (`processIds`, `proc_listallpids`), each one's environment entries (`processEnvironment`,
+//   `sysctl(KERN_PROCARGS2)` split, so an argument equal to the marker's entry never matches,
+//   unlike `ps -E`'s one column), its start and parent (`processInfo`, `proc_pidinfo`). A process
+//   that is another user's, gone or a zombie (`EPERM`, `ESRCH`, `EINVAL`: `null`) is not a hit,
+//   and neither is a marked one whose start cannot be read (gone since, a zombie); any other
+//   failure makes the scan incomplete. No pid namespaces: no namespace check. **Residual:**
+//   macOS 27 leaves the environment out of `KERN_PROCARGS2` for Apple's platform binaries
+//   (observed: `/bin/sleep`, `/bin/sh`, `/bin/zsh`, even as finisherd's own child), so an escapee
+//   running one is missed (never a false hit); a third-party binary (node, python from a package
+//   manager, a CLI's own) shows it. An inherited marker descriptor was rejected (#694, agent
+//   spec §25.4): Node's spawn passes only fds 0-2 on.
 // - **Windows:** nothing (stream W1 owns Windows: the launcher's job object).
 // **The marker is no secret, and grants nothing.** It sits in the Codex app server's argv
 // (`shell_environment_policy.set`), readable by any process of the same user. Under direct mode
@@ -42,6 +51,7 @@
 // memory map's lock) blocks the event loop for as long as it hangs, as `finisherd`'s synchronous
 // `processStart` reads on accept do (`transport.ts`).
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { processEnvironment, processIds, processInfo } from "@finisher/fin-node";
 
 /** The marker's name in a sandbox's environment. */
 export const SCOPE_ENV = "FIN_SANDBOX_SCOPE";
@@ -79,8 +89,8 @@ export interface ScanDeps {
   /** The `/proc` root (default `/proc`). */
   readonly root?: string;
   readonly list?: () => readonly number[];
-  /** `pid`'s environment, NUL-delimited. */
-  readonly read?: (pid: number) => string;
+  /** `pid`'s environment, NUL-delimited; null when it is not ours to read (macOS). */
+  readonly read?: (pid: number) => string | null;
   /** `pid`'s start time (`startOf`). */
   readonly start?: (pid: number) => string | null;
 }
@@ -91,6 +101,43 @@ const gone = (e: unknown) => ["ENOENT", "ESRCH"].includes(code(e));
 
 const entryOf = (marker: string) => `${SCOPE_ENV}=${marker}`;
 const readEnviron = (root: string, pid: number) => readFileSync(`${root}/${pid}/environ`, "latin1");
+
+/** The platforms the sweep runs on (module docs). */
+const sweeps = (platform: NodeJS.Platform) => platform === "linux" || platform === "darwin";
+
+/** One platform's process table (module docs), each read throwing what its source throws. */
+interface Table {
+  readonly list: () => readonly number[];
+  readonly read: (pid: number) => string | null;
+  readonly start: (pid: number) => string | null;
+  readonly parent: (pid: number) => number;
+}
+
+/** macOS through fin-node: the entries joined by NUL (none holds one), as `/proc` lists them. */
+const DARWIN: Table = {
+  list: () => processIds(),
+  read: (pid) => processEnvironment(pid)?.join("\0") ?? null,
+  start: (pid) => {
+    const f = processInfo(pid);
+    return f === null ? null : `darwin:${f.start}`;
+  },
+  parent: (pid) => {
+    const f = processInfo(pid);
+    if (f === null) throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+    return f.ppid;
+  },
+};
+
+/** The process table of `platform` (Linux: under `root`). */
+function tableOf(platform: NodeJS.Platform, root: string): Table {
+  if (platform === "darwin") return DARWIN;
+  return {
+    list: () => readdirSync(root).filter((n) => /^\d+$/.test(n)).map(Number),
+    read: (pid) => readEnviron(root, pid),
+    start: (pid) => startOf(pid, root),
+    parent: (pid) => parentOf(pid, root),
+  };
+}
 
 /**
  * `pid`'s start time from `<root>/<pid>/stat` (the format of `processStart`'s Linux reading),
@@ -123,14 +170,14 @@ export function procIsOurs(root = "/proc"): boolean {
   }
 }
 
-/** The processes whose environment holds `marker` (module docs); none off Linux. */
+/** The processes whose environment holds `marker` (module docs); none off Linux and macOS. */
 export async function scanMarked(marker: string, platform: NodeJS.Platform = process.platform, deps: ScanDeps = {}): Promise<Scan> {
-  if (platform !== "linux" || !SCOPE_VALUE.test(marker)) return { hits: [], complete: true };
+  if (!sweeps(platform) || !SCOPE_VALUE.test(marker)) return { hits: [], complete: true };
   const deadline = deps.deadline ?? Number.POSITIVE_INFINITY;
-  const root = deps.root ?? "/proc";
-  const list = deps.list ?? (() => readdirSync(root).filter((n) => /^\d+$/.test(n)).map(Number));
-  const read = deps.read ?? ((pid: number) => readEnviron(root, pid));
-  const start = deps.start ?? ((pid: number) => startOf(pid, root));
+  const table = tableOf(platform, deps.root ?? "/proc");
+  const list = deps.list ?? table.list;
+  const read = deps.read ?? table.read;
+  const start = deps.start ?? table.start;
   let pids: readonly number[];
   try {
     // Numeric order, so the resume cursor (`from`) moves forward whatever order /proc lists in (review r4 O1).
@@ -149,7 +196,8 @@ export async function scanMarked(marker: string, platform: NodeJS.Platform = pro
     const pid = pids[n]!;
     if (Date.now() >= deadline) return { hits, complete: false, next: pid };
     try {
-      if (!read(pid).split("\0").includes(entry)) continue;
+      // Null: not ours to read (macOS), as `EACCES` is.
+      if (read(pid)?.split("\0").includes(entry) !== true) continue;
     } catch (e) {
       // Another user's (`EACCES`) is a skip, as gone is.
       if (!gone(e) && code(e) !== "EACCES") complete = false;
@@ -166,10 +214,12 @@ export async function scanMarked(marker: string, platform: NodeJS.Platform = pro
   return { hits, complete: complete && Date.now() < deadline };
 }
 
-/** Whether `pid` still carries `marker` and started at `start` (Linux; any failure: no). */
-export function stillMarked(pid: number, marker: string, start: string, root = "/proc"): boolean {
+/** Whether `pid` still carries `marker` and started at `start` (Linux, macOS; any failure: no). */
+export function stillMarked(pid: number, marker: string, start: string, root = "/proc", platform: NodeJS.Platform = process.platform): boolean {
+  if (!sweeps(platform)) return false;
+  const t = tableOf(platform, root);
   try {
-    return readEnviron(root, pid).split("\0").includes(entryOf(marker)) && startOf(pid, root) === start;
+    return t.read(pid)?.split("\0").includes(entryOf(marker)) === true && t.start(pid) === start;
   } catch {
     return false;
   }
@@ -182,10 +232,10 @@ export interface Spared {
 }
 
 /** `pid`'s parent from `<root>/<pid>/stat`; throws what the read throws. */
-const parentOf = (pid: number, root = "/proc") => {
+function parentOf(pid: number, root = "/proc"): number {
   const stat = readFileSync(`${root}/${pid}/stat`, "utf8");
   return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-};
+}
 
 /**
  * `finisherd`'s pid, pid 1 and the ancestors between them (module docs). Walked per sweep, not
@@ -213,7 +263,7 @@ export interface SweepDeps {
   readonly platform?: NodeJS.Platform;
   /** The `/proc` root (default `/proc`). */
   readonly root?: string;
-  /** Whether the root is finisherd's own pid namespace's (default `procIsOurs`). */
+  /** Whether the root is finisherd's own pid namespace's (default `procIsOurs`; Linux only). */
   readonly ownProc?: (root: string) => boolean;
   /** The processes carrying `marker`, read by `deadline` (default `scanMarked`). */
   readonly scan?: (marker: string, deadline: number, from?: number) => Promise<Scan>;
@@ -228,7 +278,7 @@ export interface SweepDeps {
 
 /**
  * How a sweep ended: `swept` (it signalled, then a complete scan found none), `none` (nothing to
- * sweep: a complete scan found none at once, or not Linux), `skipped:notOurNamespace` (`/proc` is
+ * sweep: a complete scan found none at once, or neither Linux nor macOS), `skipped:notOurNamespace` (`/proc` is
  * not finisherd's pid namespace's: nothing scanned), `incomplete:ancestors` (its last round could
  * not walk finisherd's ancestors: nothing signalled then), `incomplete:deadline` (its time or its
  * rounds ran out before a complete empty scan).
@@ -244,18 +294,19 @@ export interface Swept {
 /**
  * Kills (`SIGKILL`, by pid) every process still carrying `marker`, each re-checked first (module
  * docs), scanning again until a complete scan finds none: at most `rounds` (5) scans, all of it
- * within `budgetMs` (2 s). Linux only, in finisherd's own pid namespace.
+ * within `budgetMs` (2 s). Linux (in finisherd's own pid namespace) and macOS.
  */
 export async function sweepMarked(marker: string, deps: SweepDeps = {}): Promise<Swept> {
   const platform = deps.platform ?? process.platform;
-  if (platform !== "linux" || !SCOPE_VALUE.test(marker)) return { outcome: "none", killed: [] };
+  if (!sweeps(platform) || !SCOPE_VALUE.test(marker)) return { outcome: "none", killed: [] };
   const root = deps.root ?? "/proc";
   // Another namespace's `/proc` names other processes than `kill` reaches (module docs).
-  if (!(deps.ownProc ?? procIsOurs)(root)) return { outcome: "skipped:notOurNamespace", killed: [] };
+  if (platform === "linux" && !(deps.ownProc ?? procIsOurs)(root)) return { outcome: "skipped:notOurNamespace", killed: [] };
   const deadline = Date.now() + (deps.budgetMs ?? 2_000);
   const scan = deps.scan ?? ((m: string, d: number, from?: number) => scanMarked(m, platform, { deadline: d, root, ...(from === undefined ? {} : { from }) }));
-  const recheck = deps.recheck ?? ((pid: number, m: string, s: string) => stillMarked(pid, m, s, root));
-  const spared = deps.spared ?? (() => selfAndAncestors((pid) => parentOf(pid, root)));
+  const recheck = deps.recheck ?? ((pid: number, m: string, s: string) => stillMarked(pid, m, s, root, platform));
+  const table = tableOf(platform, root);
+  const spared = deps.spared ?? (() => selfAndAncestors(table.parent));
   const kill = deps.kill ?? ((pid: number) => process.kill(pid, "SIGKILL"));
   const killed: number[] = [];
   const late = () => Date.now() >= deadline;

@@ -1,9 +1,12 @@
 //! Edit intents (plan D, Decision 22; content `txIntent`): a [`Tx`] as the journal keeps it.
 //! Content is still "never raw" (Decision 4): [`IntentTx::from_tx`] keys the free-text author,
-//! a txId that is not a ULID (an idempotency key), the unkeyed `argsHash` and every
-//! `asset.add` path (the one op field that holds a file path; the other `path`s of ops are
-//! parameter paths), and keeps the ops otherwise as they are (captions, names and labels are
-//! the user's content). Pure: the journal passes its key.
+//! a txId that is not a ULID (an idempotency key), the unkeyed `argsHash`, a rollback's
+//! `stack` (keyed as an author is, #645) and every `asset.add` and
+//! `asset.update` `location.path` (the op fields that hold a file path; the other `path`s of
+//! ops are parameter paths), and keeps the ops otherwise as they are (captions, names and
+//! labels are the user's content; a location's root and its library or folder id stay).
+//! `seenRev` is kept as stamped. `subject` is not journaled until the identity seam writes it
+//! (#658). Pure: the journal passes its key.
 //!
 //! The intent's serialised size is computed once, exactly, when it is built (a counting
 //! writer, no allocation), for the journal's byte bound and the 32 KiB rule of
@@ -17,6 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::approx::ApproxBytes;
 use super::class::{BranchId, Hashed, IdRef, PathRef, PathRoot};
+use crate::model::{AssetLocation, AssetRoot};
 use crate::ops::Op;
 use crate::tx::Tx;
 
@@ -24,11 +28,11 @@ use crate::tx::Tx;
 pub const MAX_INTENT_TXS: usize = 64;
 
 /// An entry with an intent is at most this large; past it the intent is left out
-/// (`intentOmitted: tooLarge`) and the builder takes it from the op log.
+/// (`intentOmitted: tooLarge`) and the intent is absent from its example.
 pub const MAX_INTENT_ENTRY_BYTES: usize = 32 * 1024;
 
 /// One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which
-/// refuses a raw `asset.add` path); its fields are read through accessors.
+/// refuses a raw `asset.add` or `asset.update` path); its fields are read through accessors.
 #[derive(Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IntentTx {
@@ -44,7 +48,18 @@ pub struct IntentTx {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Hashed")]
     args_hash: Option<Hashed>,
-    /// The ops, each `asset.add` path a keyed path token ([`PathRef::token`]).
+    /// The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64")]
+    seen_rev: Option<u64>,
+    /// The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
+    /// is. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes
+    /// as that author does; the owner's stack hashes as its name, `owner`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Hashed")]
+    stack: Option<Hashed>,
+    /// The ops, each `asset.add` and `asset.update` `location.path` a keyed path token
+    /// ([`PathRef::token`]).
     ops: Vec<Op>,
     #[serde(skip)]
     bytes: usize,
@@ -53,7 +68,8 @@ pub struct IntentTx {
 impl IntentTx {
     /// The intent of `tx`, consumed (nothing is cloned). `key` is the journal's keyed hash
     /// (16 bytes): the author, the `argsHash`, a txId that is not a canonical ULID and each
-    /// `asset.add` path are keyed. A branch that is not a branch id (a name) is left out.
+    /// asset op's `location.path` are keyed. A branch that is not a branch id (a name) is left
+    /// out.
     pub fn from_tx(tx: Tx, key: &dyn Fn(&[u8]) -> [u8; 16]) -> IntentTx {
         let Tx {
             tx_id,
@@ -65,10 +81,14 @@ impl IntentTx {
             args_hash,
             // Not journaled: a third-party plugin id would need a keyed hash (spec §11).
             via: _,
+            seen_rev,
+            stack,
+            // Not journaled until the identity seam writes it (#658).
+            subject: _,
         } = tx;
         for op in &mut ops {
-            if let Op::AssetAdd(a) = op {
-                a.path = PathRef::of_path(&a.path, key).token();
+            if let Some(location) = file_location(op) {
+                location.path = PathRef::of_location(location, key).token();
             }
         }
         let mut out = IntentTx {
@@ -78,6 +98,8 @@ impl IntentTx {
             base_rev,
             schema_version,
             args_hash: args_hash.map(|h| Hashed::keyed(h.as_bytes(), key)),
+            seen_rev,
+            stack: stack.map(|s| Hashed::keyed(s.as_bytes(), key)),
             ops,
             bytes: 0,
         };
@@ -109,6 +131,14 @@ impl IntentTx {
         self.args_hash.as_ref()
     }
 
+    pub fn seen_rev(&self) -> Option<u64> {
+        self.seen_rev
+    }
+
+    pub fn stack(&self) -> Option<&Hashed> {
+        self.stack.as_ref()
+    }
+
     pub fn ops(&self) -> &[Op] {
         &self.ops
     }
@@ -128,6 +158,8 @@ impl fmt::Debug for IntentTx {
             .field("base_rev", &self.base_rev)
             .field("schema_version", &self.schema_version)
             .field("args_hash", &self.args_hash)
+            .field("seen_rev", &self.seen_rev)
+            .field("stack", &self.stack)
             .field("ops", &self.ops)
             .finish()
     }
@@ -142,6 +174,8 @@ impl PartialEq for IntentTx {
             && self.base_rev == other.base_rev
             && self.schema_version == other.schema_version
             && self.args_hash == other.args_hash
+            && self.seen_rev == other.seen_rev
+            && self.stack == other.stack
             && self.ops == other.ops
     }
 }
@@ -157,19 +191,23 @@ struct Decoded {
     schema_version: u32,
     #[serde(default)]
     args_hash: Option<Hashed>,
+    #[serde(default)]
+    seen_rev: Option<u64>,
+    #[serde(default)]
+    stack: Option<Hashed>,
     ops: Vec<Op>,
 }
 
 impl<'de> Deserialize<'de> for IntentTx {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let x = Decoded::deserialize(d)?;
+        let mut x = Decoded::deserialize(d)?;
         let raw_path = x
             .ops
-            .iter()
-            .any(|op| matches!(op, Op::AssetAdd(a) if PathRef::from_token(&a.path).is_none()));
+            .iter_mut()
+            .any(|op| file_location(op).is_some_and(|l| PathRef::from_token(&l.path).is_none()));
         if raw_path {
             return Err(D::Error::custom(
-                "an intent's asset.add path is not a path token",
+                "an intent's asset location path is not a path token",
             ));
         }
         let mut out = IntentTx {
@@ -179,6 +217,8 @@ impl<'de> Deserialize<'de> for IntentTx {
             base_rev: x.base_rev,
             schema_version: x.schema_version,
             args_hash: x.args_hash,
+            seen_rev: x.seen_rev,
+            stack: x.stack,
             ops: x.ops,
             bytes: 0,
         };
@@ -218,7 +258,32 @@ impl ApproxBytes for TxIntent {
     }
 }
 
+/// The location of the file an `asset.add` or `asset.update` names.
+fn file_location(op: &mut Op) -> Option<&mut AssetLocation> {
+    match op {
+        Op::AssetAdd(a) => Some(&mut a.location),
+        Op::AssetUpdate(u) => Some(&mut u.location),
+        _ => None,
+    }
+}
+
 impl PathRef {
+    /// The [`PathRef`] of an asset location: its root's (`project`, `library`; a linked folder
+    /// is `other`) and the keyed hash of its path. A `legacy` location is its schema-8 path
+    /// ([`PathRef::of_path`]).
+    pub fn of_location(location: &AssetLocation, key: &dyn Fn(&[u8]) -> [u8; 16]) -> PathRef {
+        let root = match location.root {
+            AssetRoot::Legacy => return PathRef::of_path(&location.path, key),
+            AssetRoot::Project => PathRoot::Project,
+            AssetRoot::Library { .. } => PathRoot::Library,
+            AssetRoot::Folder { .. } => PathRoot::Other,
+        };
+        let path = &location.path;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let ext = name.rsplit_once('.').map(|(_, e)| e);
+        PathRef::new(root, ext, Hashed::keyed(path.as_bytes(), key))
+    }
+
     /// The [`PathRef`] of a file path: the keyed hash of the path, its media extension, and
     /// its root (`project` for a relative path; `other` for an absolute one, whose root only
     /// the emitter could tell).

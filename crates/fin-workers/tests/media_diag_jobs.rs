@@ -19,13 +19,13 @@ use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
 use fin_media::Size;
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, ProbeDeepParams, ProxyCodec,
+    InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ProbeDeepParams, ProxyCodec,
     ProxyParams, ProxySourceAudio, ProxyTier, RenderManifest, ThumbsMode, ThumbsParams, proxy_key,
     thumbs_key,
 };
 use media_support::{av1_decoder, gpu_or_skip, worker_env};
 use serde_json::Value;
-use support::{End, Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{End, Job, Proc, Run, binding, bound_file, no_calls, spawn_with, write_manifest};
 
 struct Clip {
     _dir: tempfile::TempDir,
@@ -45,16 +45,6 @@ fn clip(frames: u32, size: Size) -> Clip {
     Clip { _dir: dir, path }
 }
 
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
-
 /// A job whose manifest names asset `a1` (fingerprint `fp`) at `path`.
 fn job_for(path: &Path) -> Job {
     let job = Job::new();
@@ -64,18 +54,17 @@ fn job_for(path: &Path) -> Job {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: "fp".into(),
-            original: Some(original(path)),
+            input: InputName::asset("a1").unwrap(),
             proxies: Vec::new(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    write_manifest(
+        &job,
+        &m,
+        &binding([(InputName::asset("a1").unwrap(), bound_file(path))]),
+    );
     job
 }
 

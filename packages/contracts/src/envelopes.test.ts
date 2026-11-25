@@ -93,11 +93,23 @@ test("ProjectEventSchema is fin-store's EngineEvent less what finisherd keeps to
   // reaches project.events.
   const kept = (t: string) => t !== "applied" && t !== "lagged" && t !== "collect";
   expect(Object.keys(ours).sort()).toEqual(Object.keys(engine).filter(kept).sort());
-  // The status is the generated `ProjectStatusView` (a `$ref` on the Rust side).
-  const status = ours.status as { props: Json };
-  expect(status.props.status).toEqual(effect(Generated.ProjectStatusViewSchema));
-  expect(engine.status).toEqual({ ...status, props: { ...status.props, status: "unknown" } });
-  for (const [type, member] of Object.entries(ours)) if (type !== "status") expect(member, type).toEqual(engine[type]);
+  // The status is the generated `ProjectStatusView` (a `$ref` on the Rust side), `projectStatus` on the wire (#571).
+  const status = ours.status as { props: Json; required: string[] };
+  expect(status.props.projectStatus).toEqual(effect(Generated.ProjectStatusViewSchema));
+  const { projectStatus: _status, ...statusRest } = status.props;
+  expect(engine.status).toEqual({ props: { ...statusRest, status: "unknown" }, required: status.required.map((k) => (k === "projectStatus" ? "status" : k)).sort() });
+  // Other wire names (#571): a rewind's count is `rewinds`; an error is the error document.
+  const renamed: Record<string, Record<string, string>> = { rewound: { rewinds: "generation" } };
+  const unwire = (m: { props: Json; required: string[] }, r: Record<string, string>) => ({
+    props: Object.fromEntries(Object.entries(m.props).map(([k, v]) => [r[k] ?? k, v])),
+    required: m.required.map((k) => r[k] ?? k).sort(),
+  });
+  for (const [type, member] of Object.entries(ours)) {
+    if (type === "status") continue;
+    const m = unwire(member as { props: Json; required: string[] }, renamed[type] ?? {});
+    if (type === "error") expect(Object.keys(m.props).sort(), type).toEqual(Object.keys((engine[type] as { props: Json }).props).sort());
+    else expect(m, type).toEqual(engine[type]);
+  }
 });
 
 /** The generated schemas' definitions (`<Name>Schema`), by name. */
@@ -109,8 +121,8 @@ test("every generated schema lists its definition's fields, required as Rust has
   for (const [name, schema] of generated) {
     const def = defs[name] as { properties?: Json; required?: string[] } | undefined;
     expect(def, name).toBeDefined();
-    // `CommittedTx` and `PatchRecord` (#320) are passed through (`Schema.Unknown`); every other object is a `Struct`.
-    if (def!.properties === undefined || name === "CommittedTx" || name === "PatchRecord") continue;
+    // `CommittedTx`, `PatchRecord` (#320) and `CommitAnswer` (#617) are passed through (`Schema.Unknown`); every other object is a `Struct`.
+    if (def!.properties === undefined || ["CommittedTx", "PatchRecord", "CommitAnswer"].includes(name)) continue;
     objects++;
     const ours = Schema.toJsonSchemaDocument(schema).schema as { properties: Json; required?: string[] };
     expect(Object.keys(ours.properties).sort(), name).toEqual(Object.keys(def!.properties).sort());

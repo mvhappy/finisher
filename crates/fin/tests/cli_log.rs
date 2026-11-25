@@ -72,7 +72,7 @@ fn log_pages_newest_first_and_shows_one_record() {
     assert_eq!(records[0]["name"], "base");
     assert_eq!(records[1]["txId"], "m-24");
     assert_eq!(records[1]["kind"], "edit");
-    assert_eq!(records[1]["ops"], 1);
+    assert_eq!(records[1]["opsTotal"], 1);
     assert_eq!(records[1]["author"], "fin");
     let lowest = records[9]["rev"].as_u64().unwrap();
     assert_eq!(

@@ -21,10 +21,9 @@ use fin_jobs::{JobError, StartJob};
 use fin_media::Size;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{
-    JobSnapshot, LayerReads, LookSkipped, LookStats, MANIFEST_VERSION, PreviewFrame,
-    PreviewFramesParams, PreviewFramesResult, RenderManifest, SVG_CHECKS_FILE,
-    TEMPLATE_CHECKS_FILE, plan_assets, preview_file_name, preview_key_input, preview_size,
-    select_layers,
+    JobSnapshot, LayerReads, LookSkipped, LookStats, PreviewFrame, PreviewFramesParams,
+    PreviewFramesResult, SVG_CHECKS_FILE, TEMPLATE_CHECKS_FILE, plan_assets, preview_file_name,
+    preview_key_input, preview_size, select_layers,
 };
 use fin_shm::JobDir;
 use serde_json::{Value, json};
@@ -114,17 +113,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     let dir = inputs::job_dir(ctx)?;
     let snapshot: JobSnapshot = inputs::read_json(ctx, &dir, "in/snapshot.json", SNAPSHOT_CAP)?;
-    let manifest: RenderManifest = inputs::read_json(ctx, &dir, "in/manifest.json", MANIFEST_CAP)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(JobError::new(
-            "JOB_INPUT_INVALID",
-            format!(
-                "manifest version {} (this worker reads {MANIFEST_VERSION})",
-                manifest.version
-            ),
-        )
-        .with_details(json!({ "file": "in/manifest.json", "version": manifest.version })));
-    }
+    let manifest = super::bound::manifest_and_inputs(ctx, &dir, warm)?;
     // The passing SVG and template checks, as a look's (none listed, none drawn).
     let checks = Checks {
         svgs: inputs::read_json_if_granted(ctx, &dir, SVG_CHECKS_FILE, MANIFEST_CAP)?
@@ -133,7 +122,7 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
             .unwrap_or_default(),
     };
     inputs::out_dir(ctx, &dir)?;
-    warm.fonts.set(&manifest.fonts);
+    warm.fonts.set(&manifest.fonts, warm.sources.inputs());
     warm.sources.forget_failures();
     let device_reused = warm.gpu.is_some();
     gpu(warm)?;
@@ -237,6 +226,10 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
                 return Err(job_error(e));
             }
         };
+        // A cancel that cut a layer's decode short is the job's, before any entry is written (#555).
+        if rendered.skipped.iter().any(|s| s.code == "JOB_CANCELLED") {
+            return Err(JobError::cancelled());
+        }
         if params.layers.is_some() {
             unpremultiply(&mut rendered.rgba8);
         }

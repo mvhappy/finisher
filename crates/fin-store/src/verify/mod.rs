@@ -89,6 +89,7 @@ use crate::{MAIN, Store, StoreError, db};
 pub struct Check {
     pub name: String,
     pub ok: bool,
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub details: Value,
 }
 
@@ -187,6 +188,8 @@ impl DamageSeen {
 pub(crate) struct Subject<'a> {
     pub(crate) conn: &'a Connection,
     pub(crate) project_dir: &'a Path,
+    /// The project folder's files (`Store::folder`).
+    pub(crate) folder: &'a dyn crate::folder::SegmentStore,
     pub(crate) project_id: &'a str,
     pub(crate) kind: StorageKind,
     /// The live heads `(rev, state)` per branch; `None` skips the replay checks (a rebuild,
@@ -261,7 +264,7 @@ fn integrity(conn: &Connection) -> Result<(bool, Value), StoreError> {
 }
 
 fn genesis(s: &Subject) -> Result<(bool, Value), StoreError> {
-    let file = crate::project_file::read_project_file_once(s.project_dir)?;
+    let file = crate::project_file::read_once_in(s.folder)?;
     let rev0 = db::snapshot_at(s.conn, MAIN, 0)?;
     let mut ok = true;
     let expected = match (&file.genesis, &rev0) {
@@ -276,7 +279,7 @@ fn genesis(s: &Subject) -> Result<(bool, Value), StoreError> {
         (None, None) => None,
     };
     let disagree = match &expected {
-        Some(h) => folder::genesis_disagree(s.project_dir, h),
+        Some(h) => folder::genesis_disagree(s.folder, h),
         None => 0,
     };
     ok &= disagree == 0;
@@ -341,6 +344,7 @@ impl Store {
         let report = run(&Subject {
             conn: &txn,
             project_dir: &self.project_dir,
+            folder: self.folder.as_ref(),
             project_id: &self.project_id,
             kind: self.storage_kind(),
             live: Some(live),

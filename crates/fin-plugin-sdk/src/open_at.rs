@@ -90,8 +90,9 @@ pub(crate) fn open_plain(
         match e.raw_os_error() {
             // `O_NOFOLLOW` on a final link: ELOOP (Linux, macOS), EMLINK (FreeBSD).
             Some(libc::ELOOP | libc::EMLINK) if no_follow => return OpenFail::Link,
-            // A FIFO with no reader opened for writing, a socket, a device with no driver.
-            Some(libc::ENXIO) => return OpenFail::NotRegular,
+            // A FIFO with no reader opened for writing, a socket, a device with no driver; a
+            // directory opened for writing (#513).
+            Some(libc::ENXIO | libc::EISDIR) => return OpenFail::NotRegular,
             _ => {}
         }
         // Windows opens no directory without backup semantics: one fails the open itself, so
@@ -246,7 +247,7 @@ mod unix {
 
     /// A refused `openat` of `name` in `dir`: a link when it is one (`ELOOP`, `ENOTDIR` for a
     /// link opened `O_DIRECTORY`, `EMLINK` on the BSDs), a FIFO, socket or device with no
-    /// peer (`ENXIO`) not regular, else I/O.
+    /// peer (`ENXIO`) or a directory opened for writing (`EISDIR`) not regular, else I/O.
     fn open_error(dir: RawFd, name: &CStr, e: io::Error) -> OpenFail {
         match e.raw_os_error() {
             Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => {
@@ -255,7 +256,7 @@ mod unix {
                     _ => OpenFail::Io(e),
                 }
             }
-            Some(libc::ENXIO) => OpenFail::NotRegular,
+            Some(libc::ENXIO | libc::EISDIR) => OpenFail::NotRegular,
             _ => OpenFail::Io(e),
         }
     }

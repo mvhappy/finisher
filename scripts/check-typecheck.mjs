@@ -1,6 +1,9 @@
 // Typecheck gate: `tsc --noEmit -p` for every workspace package (the directories
-// `pnpm-workspace.yaml` lists that have a package.json). A package without a tsconfig.json, or
-// a workspace that lists none, fails the gate; so does any diagnostic (TYPECHECK_FAILED). Uses
+// `pnpm-workspace.yaml` lists that have a package.json), once for its tsconfig.json and once for
+// each other `tsconfig.*.json` beside it (e.g. a harness program with its own compiler options,
+// #594). Only tracked configs count in a git root, so a local untracked one is not run (#630); a
+// root outside git lists the directory. A package without a tsconfig.json, or a workspace that
+// lists none, fails the gate; so does any diagnostic (TYPECHECK_FAILED). Uses
 // the repository's own TypeScript.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -39,9 +42,32 @@ function workspacePackages(root) {
   return [...dirs].sort();
 }
 
+/** Whether `root` is the top of a git work tree (not a folder inside another repo's tree). */
+function isRepoTop(root) {
+  const git = spawnSync("git", ["rev-parse", "--show-prefix"], { cwd: root, encoding: "utf8" });
+  return !git.error && git.status === 0 && git.stdout.trim() === "";
+}
+
+/**
+ * The `tsconfig.*.json` beside a package's tsconfig.json, sorted: the tracked ones when `root`
+ * is the top of a git work tree (an untracked local config is not the gate's, #630), else every
+ * one (a root that is no repo, or a folder inside another repo's tree, lists its directory).
+ */
+function extraConfigs(root, dir, tracked) {
+  const isExtra = (f) => /^tsconfig\..+\.json$/.test(f);
+  const git = tracked ? spawnSync("git", ["ls-files", "-z", "--", `${dir}/`], { cwd: root, encoding: "utf8" }) : undefined;
+  if (!git || git.status !== 0 || git.error) return readdirSync(join(root, dir)).filter(isExtra).sort();
+  return git.stdout
+    .split("\0")
+    .map((p) => p.slice(dir.length + 1))
+    .filter((f) => isExtra(f) && existsSync(join(root, dir, f)))
+    .sort();
+}
+
 const root = rootArg();
 const tsc = join(createRequire(import.meta.url).resolve("typescript/package.json"), "..", "bin", "tsc");
 const projects = workspacePackages(root);
+const tracked = isRepoTop(root);
 
 const violations = [];
 if (projects.length === 0) violations.push("TYPECHECK_FAILED: pnpm-workspace.yaml lists no package");
@@ -50,9 +76,13 @@ for (const dir of projects) {
     violations.push(`TYPECHECK_FAILED: ${dir}/tsconfig.json is missing`);
     continue;
   }
-  const run = spawnSync(process.execPath, [tsc, "--noEmit", "-p", join(root, dir)], { cwd: root, encoding: "utf8" });
-  if (run.status !== 0) {
-    violations.push(`TYPECHECK_FAILED: ${dir}\n${(run.stdout + run.stderr).trim()}`);
+  const extra = extraConfigs(root, dir, tracked);
+  for (const config of ["tsconfig.json", ...extra]) {
+    const run = spawnSync(process.execPath, [tsc, "--noEmit", "-p", join(root, dir, config)], { cwd: root, encoding: "utf8" });
+    if (run.status !== 0) {
+      const name = config === "tsconfig.json" ? dir : `${dir}/${config}`;
+      violations.push(`TYPECHECK_FAILED: ${name}\n${(run.stdout + run.stderr).trim()}`);
+    }
   }
 }
 report(violations);

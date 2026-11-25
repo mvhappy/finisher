@@ -123,7 +123,7 @@ fn keyed_trim_retry_echoes_the_committed_edge() {
         "--end",
         "+1s",
     ]);
-    assert_eq!(first["resolved"]["edgeAt"], "5", "{first}");
+    assert_eq!(first["resolved"]["edgePosition"], "5", "{first}");
     let clip = t.retried(&[
         "--idem-key",
         "clip-trim",
@@ -133,7 +133,7 @@ fn keyed_trim_retry_echoes_the_committed_edge() {
         "--end",
         "-1s",
     ]);
-    assert_eq!(clip["resolved"]["edgeAt"], "8", "{clip}");
+    assert_eq!(clip["resolved"]["edgePosition"], "8", "{clip}");
 }
 
 #[test]
@@ -196,18 +196,24 @@ fn keyed_batch_retry_echoes_the_commit() {
     );
     let lines = lines.as_str();
     let first = t.batch("batch-key", lines);
-    assert_eq!(first["resolved"][0]["resolved"]["edgeAt"], "5", "{first}");
-    assert_eq!(first["resolved"][1]["resolved"]["at"], "9", "{first}");
-    assert_eq!(first["resolved"][2]["resolved"]["edgeAt"], "10", "{first}");
+    assert_eq!(
+        first["steps"][0]["resolved"]["edgePosition"], "5",
+        "{first}"
+    );
+    assert_eq!(first["steps"][1]["resolved"]["at"], "9", "{first}");
+    assert_eq!(
+        first["steps"][2]["resolved"]["edgePosition"], "10",
+        "{first}"
+    );
     let again = t.batch("batch-key", lines);
     assert_eq!(again["rev"], first["rev"]);
     assert_eq!(again["diff"], first["diff"]);
     assert_eq!(again["bindings"], first["bindings"]);
     // Line 1's edge is not the commit's last state (line 3 rippled after it), so the commit
     // cannot tell it: null. Everything else is exactly what the first answer said.
-    let mut want = first["resolved"].clone();
-    want[0]["resolved"]["edgeAt"] = Value::Null;
-    assert_eq!(again["resolved"], want);
+    let mut want = first["steps"].clone();
+    want[0]["resolved"]["edgePosition"] = Value::Null;
+    assert_eq!(again["steps"], want);
     assert_eq!(t.rev(), first["rev"]);
 }
 
@@ -254,7 +260,7 @@ fn rebased_trim_echoes_the_edge_it_committed() {
     ));
     std::fs::write(&gate, b"").unwrap();
     let first = ok(finish(&args, writer.wait_with_output().unwrap()));
-    assert_eq!(first["resolved"]["edgeAt"], "7", "{first}");
+    assert_eq!(first["resolved"]["edgePosition"], "7", "{first}");
     let again = ok(fin(&server.sd, &dir, &args));
     assert_eq!(again, first);
 }
@@ -387,7 +393,7 @@ fn keyed_retry_after_the_default_branch_moved_is_refused_then_echoes_on_its_bran
         "+1s",
     ];
     let first = t.run(&trim);
-    assert_eq!(first["resolved"]["edgeAt"], "5", "{first}");
+    assert_eq!(first["resolved"]["edgePosition"], "5", "{first}");
     t.run(&["branch", "default", "--clear"]);
     // main reaches the commit's rev number with c1 untouched (ending at 4).
     while t.rev() != first["rev"] {
@@ -439,4 +445,34 @@ fn keyed_single_retry_answers_commit_despite_usage() {
     assert_eq!(again["bindings"], first["bindings"], "{again}");
     assert_eq!(again["resolved"], first["resolved"], "{again}");
     assert_eq!(t.rev(), head, "a retry commits nothing");
+}
+
+/// #316 review: a keyed retry of `style set … safeZone` echoes the area the commit left (read
+/// from the state after it, as the font key is), and the retry changes nothing.
+#[test]
+fn keyed_style_zone_retry_echoes_the_committed_area() {
+    let (server, dir, tag) = setup!("keyed_style_zone_retry_echoes_the_committed_area");
+    let t = T(&server, &dir, &tag);
+    let added = t.run(&["style", "add", "--name", "Mine"]);
+    let st = added["bindings"]["$style"].as_str().unwrap().to_string();
+    let args = [
+        "--idem-key",
+        "zone-key",
+        "style",
+        "set",
+        &st,
+        "safeZone",
+        "tiktok",
+    ];
+    let mut first = t.run(&args);
+    let rev = t.rev();
+    let again = t.run(&args);
+    assert_eq!(t.rev(), rev, "a retry commits nothing");
+    assert_eq!(again["resolved"]["safeArea"]["zone"], "tiktok", "{again}");
+    assert_eq!(again["resolved"]["safeArea"]["width"], 720, "{again}");
+    // The retry echoes the commit but for `fonts`: a keyed retry of any font-planning write
+    // plans no pins and leaves `resolved.fonts` out (`builder_fonts::plan_fonts`; `style set
+    // … text.size` alike), so it is not compared here.
+    first["resolved"].as_object_mut().unwrap().remove("fonts");
+    assert_eq!(again, first, "a retry echoes the commit");
 }

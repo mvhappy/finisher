@@ -1,12 +1,9 @@
-// The `review.*` RPCs and `history.drop` (5E plan Decision 23, spec §8.6), spread into `FinRpcs` (`rpc.ts`) so that
-// file stays small. Their rules are in `scopes.ts`. Review text (titles, summaries, comments,
-// reasons) is content: never audited, never in an error.
-import type { ReviewPlan } from "@finisher/core-types";
+// The payloads and answers of the `review.*` RPCs (5E plan Decision 23, spec §8.6); the RPCs, their
+// rules and streams are the review feature module's (`rpc/review.ts`, #230). Review text (titles,
+// summaries, comments, reasons) is content: never audited, never in an error.
 import { Schema } from "effect";
-import { Rpc } from "effect/rpc";
 import { ChallengeField } from "./auth.ts";
-import { FinError } from "./errors.ts";
-import { HistoryDropPayload, RecordSuccess } from "./history.ts";
+import { MergeReportSchema, ReviewPlanSchema } from "./generated/schemas.ts";
 import {
   AutoMergePolicySchema,
   BranchPolicySchema,
@@ -23,7 +20,6 @@ import {
   ReviewItemSchema,
   ReviewKindSchema,
   ReviewStateSchema,
-  ReviewWatchEventSchema,
   reviewTextProblem,
   SnapshotSchema,
 } from "./reviews.ts";
@@ -45,7 +41,8 @@ export const ReviewRequestPayload = Schema.Struct({
   title: Title,
   summary: Schema.optional(text(REVIEW_SUMMARY_MAX)),
 });
-export const ReviewRequestSuccess = Schema.Struct({ item: ReviewItemSchema, existing: Schema.Boolean });
+/** On the wire the item is `review` (#571: `item` is a timeline item's id), as in every review answer. */
+export const ReviewRequestSuccess = Schema.Struct({ item: ReviewItemSchema, existing: Schema.Boolean }).pipe(Schema.encodeKeys({ item: "review" }));
 
 export const ReviewCommentPayload = Schema.Struct({
   itemId: Schema.String,
@@ -62,7 +59,7 @@ export const ReviewCommentSuccess = Schema.Struct({ comment: CommentSchema });
 export const ReviewViewSchema = Schema.Struct({
   item: ReviewItemSchema,
   stale: Schema.Boolean,
-  plan: Schema.optional(Schema.Unknown),
+  plan: Schema.optional(ReviewPlanSchema),
   decisions: Schema.Array(DecisionSchema),
   comments: Schema.Array(CommentSchema),
   /**
@@ -70,15 +67,15 @@ export const ReviewViewSchema = Schema.Struct({
    * decision 2026-11-12, a reviewer of the target only): the origin, the drop record, its author.
    */
   undropped: Schema.optional(Schema.Array(Schema.Struct({ txId: Schema.String, dropTx: Schema.String, droppedBy: Schema.String }))),
-});
-export type ReviewView = Omit<typeof ReviewViewSchema.Type, "plan"> & { readonly plan?: ReviewPlan };
+}).pipe(Schema.encodeKeys({ item: "review" }));
+export type ReviewView = typeof ReviewViewSchema.Type;
 
 export const ReviewListPayload = Schema.Struct({
   projectId: Schema.String,
   state: Schema.optional(ReviewStateSchema),
   kind: Schema.optional(ReviewKindSchema),
 });
-export const ReviewListSuccess = Schema.Struct({ items: Schema.Array(ReviewItemSchema) });
+export const ReviewListSuccess = Schema.Struct({ items: Schema.Array(ReviewItemSchema) }).pipe(Schema.encodeKeys({ items: "reviews" }));
 
 export const ReviewWatchPayload = Schema.Struct({ projectId: Schema.String });
 
@@ -115,19 +112,19 @@ export const ReviewMergePayload = Schema.Struct({
 });
 export const ReviewMergeSuccess = Schema.Struct({
   item: ReviewItemSchema,
-  /** fin-store's `MergeReport`. */
-  merge: Schema.Unknown,
+  /** fin-store's `MergeReport` (generated). */
+  merge: MergeReportSchema,
   /** The target moved since the snapshot (Decision 14); the reviewed transactions were still the only ones copied. */
   targetMoved: Schema.Boolean,
   /** The source was archived: an agent's branch with nothing left to merge into the target. */
   archived: Schema.Boolean,
-});
+}).pipe(Schema.encodeKeys({ item: "review" }));
 
 export const ReviewClosePayload = Schema.Struct({
   itemId: Schema.String,
   state: Schema.Literals(["rejected", "dismissed"]),
 });
-export const ReviewCloseSuccess = Schema.Struct({ item: ReviewItemSchema });
+export const ReviewCloseSuccess = Schema.Struct({ item: ReviewItemSchema }).pipe(Schema.encodeKeys({ item: "review" }));
 
 /**
  * `review.policy` (`auth.admin`, human-only): `protected` entries are branch references,
@@ -148,19 +145,3 @@ export const ReviewPolicyPayload = Schema.Struct({
 export const ReviewPolicySuccess = Schema.Struct({ policy: BranchPolicySchema, old: BranchPolicySchema });
 export const ReviewPolicyGetPayload = Schema.Struct({ projectId: Schema.String });
 export const ReviewPolicyGetSuccess = Schema.Struct({ policy: BranchPolicySchema });
-
-export const REVIEW_RPCS = [
-  // A rejection made durable: a `drop` record on the target branch.
-  Rpc.make("history.drop", { payload: HistoryDropPayload, success: RecordSuccess, error: FinError }),
-  Rpc.make("review.request", { payload: ReviewRequestPayload, success: ReviewRequestSuccess, error: FinError }),
-  Rpc.make("review.comment", { payload: ReviewCommentPayload, success: ReviewCommentSuccess, error: FinError }),
-  Rpc.make("review.refresh", { payload: ReviewIdPayload, success: ReviewViewSchema, error: FinError }),
-  Rpc.make("review.list", { payload: ReviewListPayload, success: ReviewListSuccess, error: FinError }),
-  Rpc.make("review.get", { payload: ReviewIdPayload, success: ReviewViewSchema, error: FinError }),
-  Rpc.make("review.watch", { payload: ReviewWatchPayload, success: ReviewWatchEventSchema, error: FinError, stream: true }),
-  Rpc.make("review.decide", { payload: ReviewDecidePayload, success: ReviewViewSchema, error: FinError }),
-  Rpc.make("review.merge", { payload: ReviewMergePayload, success: ReviewMergeSuccess, error: FinError }),
-  Rpc.make("review.close", { payload: ReviewClosePayload, success: ReviewCloseSuccess, error: FinError }),
-  Rpc.make("review.policy", { payload: ReviewPolicyPayload, success: ReviewPolicySuccess, error: FinError }),
-  Rpc.make("review.policy.get", { payload: ReviewPolicyGetPayload, success: ReviewPolicyGetSuccess, error: FinError }),
-] as const;

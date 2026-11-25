@@ -214,7 +214,7 @@ fn gpu_reason(e: &CoreError) -> Option<&str> {
 
 /// What a session's thread opens its decoders with (an owned [`DecoderConfig`]).
 pub(crate) struct OwnedConfig {
-    track: VideoTrack,
+    track: Arc<VideoTrack>,
     threads: DecodeThreads,
     max_pixels: u32,
     adapter: Option<AdapterBinding>,
@@ -224,6 +224,7 @@ impl OwnedConfig {
     fn view(&self) -> DecoderConfig<'_> {
         DecoderConfig {
             track: &self.track,
+            shared: Some(&self.track),
             threads: self.threads,
             max_pixels: self.max_pixels,
             adapter: self.adapter,
@@ -269,8 +270,15 @@ impl DecoderSession {
         rule: DeadlineRule,
         record: &DecoderHangs,
     ) -> Result<DecoderSession, CoreError> {
+        debug_assert!(
+            cfg.shared.is_none_or(|s| std::ptr::eq(&**s, cfg.track)),
+            "DecoderConfig::shared is not the Arc of its track"
+        );
         let owned = Arc::new(OwnedConfig {
-            track: cfg.track.clone(),
+            // The caller's shared track, else a copy of its own (#602).
+            track: cfg
+                .shared
+                .map_or_else(|| Arc::new(cfg.track.clone()), Arc::clone),
             threads: cfg.threads,
             max_pixels: cfg.max_pixels,
             adapter: cfg.adapter,

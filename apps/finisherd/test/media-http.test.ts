@@ -12,6 +12,7 @@ import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CredentialFile, FinError, Principal } from "@finisher/contracts";
+import { ERROR_CLASS } from "@finisher/contracts/errors";
 import { generateIdentityKey, MediaCache, selfSignedCert } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -510,6 +511,10 @@ describe("serving", () => {
       const bad = await r.get(t, "thumb.png", { origin });
       expect(bad.status, origin).toBe(403);
       expect(bad.body.toString(), origin).not.toContain("png bytes");
+      // The refusal carries its catalogue class (#323 Task 3b).
+      const { error } = JSON.parse(bad.body.toString()) as { error: { code: string; class?: string } };
+      expect(error.class, origin).toBe(ERROR_CLASS[error.code as keyof typeof ERROR_CLASS]);
+      expect(error.class, origin).toBeDefined();
     }
     // An allowed origin (the page's own, or a configured one) is served, and given no CORS leave.
     for (const origin of [`http://127.0.0.1:${r.port}`, "https://app.example.test"]) {
@@ -790,7 +795,8 @@ describe("on a running server", () => {
     const got = ok<{ url: string; expiresAt: number }>(await c.call("media.url", { key, file: "proxy.mp4" }));
     expect(got.url).toMatch(/^\/media\/cap\/[A-Za-z0-9_-]{43}\/proxy\.mp4$/);
     expect(got.expiresAt).toBeGreaterThan(Date.now());
-    expect(got.expiresAt).toBeLessThanOrEqual(Date.now() + CAP_TTL_MS);
+    // The server's clock and this one, read at millisecond granularity (1 ms apart on Windows, #710).
+    expect(got.expiresAt).toBeLessThanOrEqual(Date.now() + CAP_TTL_MS + (process.platform === "win32" ? 5 : 0));
     const base = `http://127.0.0.1:${server.info.wsPort}`;
     const res = await fetch(base + got.url, { headers: { range: "bytes=1000-1999" } });
     expect(res.status).toBe(206);
@@ -813,7 +819,7 @@ describe("on a running server", () => {
     // `local` reaches every project (`"*"`), the stranger's entry included.
     expect(ok<{ url: string }>(await c.call("media.url", { key: stranger, file: "proxy.mp4" })).url).toMatch(/^\/media\/cap\//);
     // The cache's pin of an entry served leaves nothing behind.
-    expect(ok<{ pinned: number }>(await c.call("media.cache.status", {})).pinned).toBe(0);
+    expect(ok<{ pinnedTotal: number }>(await c.call("media.cache.status", {})).pinnedTotal).toBe(0);
     await c.close();
   });
 

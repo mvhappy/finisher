@@ -3,8 +3,9 @@
 // derived from `credential.master`), handed to a harness as a credential file that `fin` and the
 // MCP adapter find through `FIN_CREDENTIAL`.
 import { Schema } from "effect";
+import { wildcardList } from "./wire-shapes.ts";
 import { ChallengeField } from "./auth.ts";
-import { type Scope, ScopeSchema } from "./scopes.ts";
+import { type Scope, ScopeSchema } from "./scope-names.ts";
 
 export const CREDENTIAL_KINDS = ["agent", "mcp"] as const;
 export const CredentialKindSchema = Schema.Literals(CREDENTIAL_KINDS);
@@ -53,8 +54,9 @@ export const CredentialSchema = Schema.Struct({
   kind: CredentialKindSchema,
   label: Schema.String,
   scopes: Schema.Array(ScopeSchema),
-  projects: Schema.Union([Schema.Literal("*"), Schema.Array(Schema.String)]),
-  branches: Schema.Union([Schema.Literal("*"), Schema.Array(BranchRuleSchema)]),
+  /** `"*"` (every one) or a list; on the wire always a list, `["*"]` for every one (#571). */
+  projects: wildcardList("*"),
+  branches: wildcardList("*"),
   createdBy: Schema.String,
   createdAt: Schema.Number,
   lastUsedAt: Schema.optional(Schema.Number),

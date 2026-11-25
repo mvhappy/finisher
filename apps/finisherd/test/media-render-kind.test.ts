@@ -7,9 +7,9 @@
 // `FIN_REQUIRE_GPU=1`): a retry after a crash, cancel, a server stop, pause, dedupe.
 import { chmodSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
+import { type ExportReport, type FormatTemplate, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -25,7 +25,9 @@ import { exportPreflightOf } from "../src/media/preflight.ts";
 import { RenderHooks } from "../src/media/render-hooks.ts";
 import type { ProjectRegistryShape } from "../src/projects.ts";
 import { closeTestEngines, hostOf, OWNER, procOf, run, testClock, testEngine, type TestEngine, until, waitThroughBackoff } from "./support/jobs.ts";
-import { makeAv1Fixture } from "./support/media.ts";
+import { makeAv1Fixture, testRoots } from "./support/media.ts";
+import type { Roots } from "../src/media/roots.ts";
+import { inputReadsOf } from "../src/jobs/materialiser.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const hooks = testHooks;
@@ -55,7 +57,7 @@ afterEach(async () => {
 
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const av1Web = (): FormatTemplate => {
   const t = templateFind("av1-web");
@@ -67,7 +69,12 @@ interface Project {
   readonly engine: Engine;
   readonly dir: string;
   readonly id: string;
+  /** The project folder and the linked folder that holds its clip (arch D40). */
+  readonly roots: Roots;
 }
+
+/** The linked folder the clip of `project` is named below (it lies outside the project). */
+const MEDIA_FOLDER = "01jf000000000000000000med1";
 
 /** A project whose 160×90 timeline `tl1` at 30 fps holds `media` (`seconds` long) on its one video track. */
 async function project(serverData: string, media: string, seconds: string): Promise<Project> {
@@ -80,21 +87,23 @@ async function project(serverData: string, media: string, seconds: string): Prom
   await engine.commit(
     tx("t1", 0, [
       { op: "timeline.set", timeline: "tl1", path: "resolution", value: [160, 90] },
-      { op: "asset.add", id: "$a1", path: media, duration: seconds, video, fingerprint },
+      { op: "asset.add", id: "$a1", location: { root: { kind: "folder", id: MEDIA_FOLDER }, path: basename(media) }, duration: seconds, video, fingerprint },
       { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: seconds },
     ]),
   );
-  return { engine, dir, id: engine.projectId };
+  const roots = testRoots(dir, { [MEDIA_FOLDER]: dirname(media) });
+  await engine.setRoots(JSON.stringify(roots));
+  return { engine, dir, id: engine.projectId, roots };
 }
 
 function projectsOf(...ps: Project[]): Pick<ProjectRegistryShape, "onBranch" | "dirOf"> {
   const of = (id: string) => ps.find((p) => p.id === id);
   return {
-    onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string) => Promise<string>) => {
+    onBranch: <A>(projectId: string, branch: string, f: (engine: Engine, branch: string, roots: string) => Promise<string>) => {
       const p = of(projectId);
       return p === undefined
         ? Effect.fail(toFinError(new Error("unknown project")))
-        : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch)) as A, catch: toFinError });
+        : Effect.tryPromise({ try: async () => JSON.parse(await f(p.engine, branch, JSON.stringify(p.roots))) as A, catch: toFinError });
     },
     dirOf: (projectId) => of(projectId)?.dir,
   };
@@ -194,8 +203,9 @@ async function realExport(): Promise<Fixture | undefined> {
   const at = join(r.p.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4");
   const keep = join(work, `fixture-${Date.now()}.mp4`);
   copyFileSync(at, keep);
-  const extra = r.t.jobs.row(v.id)?.extra as { sizeCap: number; reads: string[] };
-  fixture = { file: keep, report, sizeCap: extra.sizeCap, reads: extra.reads, serverData: r.serverData, p: r.p, params };
+  const extra = r.t.jobs.row(v.id)?.extra as { sizeCap: number };
+  // The grants the materialiser answered, which the engine keeps beside the extra (#327).
+  fixture = { file: keep, report, sizeCap: extra.sizeCap, reads: inputReadsOf(extra), serverData: r.serverData, p: r.p, params };
   return fixture;
 }
 
@@ -278,6 +288,8 @@ describe("the kind", () => {
       files: [
         { name: "in/snapshot.json", mode: "read" },
         { name: "in/manifest.json", mode: "read" },
+        { name: "in/inputs.json", mode: "read" },
+        { name: "in/inputs.local.json", mode: "read" },
         { name: "out/", mode: "write" },
       ],
     });
@@ -894,17 +906,18 @@ describe("review fixes", () => {
   test("render_prepare_hands_the_worker_the_avoid_set", async () => {
     const sd = realpathSync(mkdtempSync(join(work, "avoid-")));
     mkdirSync(join(sd, "jobs", "01AVOID"), { recursive: true });
-    const prepared = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const prepared = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), legacy: {}, sizeCap: 1 << 20 };
     const projects = { onBranch: () => Effect.succeed(prepared), dirOf: () => undefined } as never;
     const report = { dropped: [{ backend: "dav1d", class: "software", codec: "av1", reason: "failed" }], excluded: [{ backend: "svt-av1", class: "software", codec: "av1", reason: "hung", code: "ENCODER_HUNG" }] };
     const k = mediaRenderKind({ serverData: sd, projects, report: () => report }) as Kind;
     const job = { id: "01AVOID", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" } } as never;
-    const out = (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
+    const out = (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise: () => Effect.succeed({ reads: ["/granted"], absent: [] }) } as never))) as { extra: Record<string, unknown> };
     expect(out.extra.avoid).toEqual({ decoders: [{ backend: "dav1d", codec: "av1" }], encoders: [{ backend: "svt-av1", codec: "av1" }] });
-    expect(out.extra.reads).toEqual([realpathSync(clip)]);
+    // The grants are the materialiser's, never the worker's extra (#327).
+    expect(out.extra.reads).toBeUndefined();
     // A report that leaves nothing out sends no avoid set.
     const plain = mediaRenderKind({ serverData: sd, projects, report: () => ({ dropped: [], excluded: [] }) }) as Kind;
-    const quiet = (await Effect.runPromise((plain.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
+    const quiet = (await Effect.runPromise((plain.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise: () => Effect.succeed({ reads: ["/granted"], absent: [] }) } as never))) as { extra: Record<string, unknown> };
     expect(quiet.extra.avoid).toBeUndefined();
   });
 
@@ -914,12 +927,12 @@ describe("review fixes", () => {
     const sd = realpathSync(mkdtempSync(join(work, "qualified-")));
     mkdirSync(join(sd, "jobs", "01QUAL"), { recursive: true });
     const qualified = [{ backend: "mf-hw", codec: "h264", checkVersion: 1, adapter: { vendorId: 0x1002, deviceId: 0x7550 }, psnr: 50.4, ssim: 0.997 }];
-    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), legacy: {}, sizeCap: 1 << 20 };
     const job = { id: "01QUAL", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1" } } as never;
     const run = async (prepared: object) => {
       const projects = { onBranch: () => Effect.succeed(prepared), dirOf: () => undefined } as never;
       const k = mediaRenderKind({ serverData: sd, projects }) as Kind;
-      return (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")) } as never))) as { extra: Record<string, unknown> };
+      return (await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise: () => Effect.succeed({ reads: ["/granted"], absent: [] }) } as never))) as { extra: Record<string, unknown> };
     };
     const withPlan = (await run({ ...base, qualified, software: ["mf-ms"] })).extra;
     expect(withPlan.qualified).toEqual(qualified);
@@ -935,13 +948,13 @@ describe("review fixes", () => {
     // whose pools were re-resolved without it) cannot run a hardware encoder without its slot.
     const sd = realpathSync(mkdtempSync(join(work, "pools-")));
     mkdirSync(join(sd, "jobs", "01POOL"), { recursive: true });
-    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), sources: [clip], sizeCap: 1 << 20 };
+    const base = { rev: 1, planSamples: [], audioPlan: "0".repeat(64), legacy: {}, sizeCap: 1 << 20 };
     const vt = { backend: "videotoolbox", codec: "h264", checkVersion: 1, psnr: 50, ssim: 0.99 };
     const job = { id: "01POOL", params: { projectId: "p1", branch: "main", rev: 1, timeline: "tl1", from: "0", to: "1", template: { video: { codec: "h264" } } } } as never;
     const asked: Array<{ hardware?: unknown }> = [];
     const engine = {
       prepareRenderJob: (...args: unknown[]) => {
-        const o = args[6] as { hardware?: boolean };
+        const o = args[7] as { hardware?: boolean };
         asked.push(o);
         return Promise.resolve(JSON.stringify({ ...base, qualified: o.hardware === true ? [vt] : [], software: [] }));
       },
@@ -950,7 +963,7 @@ describe("review fixes", () => {
     const k = mediaRenderKind({ serverData: sd, projects }) as Kind;
     expect(k.prepareEachAttempt).toBe(true);
     const prepare = async (attempt: number, resources?: ReadonlyArray<string>) =>
-      ((await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt, open: () => Promise.reject(new Error("no")), ...(resources === undefined ? {} : { resources }) } as never))) as { extra: Record<string, unknown> }).extra;
+      ((await Effect.runPromise((k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt, open: () => Promise.reject(new Error("no")), materialise: () => Effect.succeed({ reads: [], absent: [] }), ...(resources === undefined ? {} : { resources }) } as never))) as { extra: Record<string, unknown> }).extra;
     // Attempt 1 holds hwenc; the retry's pools were re-resolved to cpu: its plan keeps no hardware.
     expect((await prepare(1, ["gpu", "hwenc"])).qualified).toEqual([vt]);
     expect((await prepare(2, ["gpu", "cpu"])).qualified).toEqual([]);
@@ -976,7 +989,7 @@ describe("review fixes", () => {
     const env = { run: (e: Effect.Effect<unknown, unknown>) => Effect.runFork(e), hooks: new Set() } as unknown as RunnerEnv;
     const outcome = async (checking: (codec: string) => ReadonlyArray<string>) => {
       const k = mediaRenderKind({ serverData: sd, projects, checking }) as Kind;
-      return runHook(env, "prepare", Effect.suspend(() => (k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), resources: ["gpu", "cpu"] } as never)), 10);
+      return runHook(env, "prepare", Effect.suspend(() => (k.prepare as NonNullable<Kind["prepare"]>)({ job, attempt: 1, open: () => Promise.reject(new Error("no")), materialise: () => Effect.succeed({ reads: [], absent: [] }), resources: ["gpu", "cpu"] } as never)), 10);
     };
     const out = await outcome((codec) => (codec === "h264" ? ["videotoolbox"] : []));
     expect(out.ok).toBe(false);

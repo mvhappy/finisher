@@ -31,7 +31,7 @@
 //
 // The tracker never fails a call: the write has landed. What it cannot record is reported on
 // stderr.
-import type { Principal, Session } from "@finisher/contracts";
+import { actsForAgent, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { type Journal, kindVersion } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -242,8 +242,8 @@ export class OutcomeTracker {
   }
 
   #byOf(p: Principal): OutcomeBy {
-    if (p.kind === "agent") return this.#d.store.get(p.id)?.role === CRITIC_ROLE ? "critic" : "agent";
-    return p.kind === "mcp" ? "agent" : "user";
+    if (isAgentSession(p)) return this.#d.store.get(p.id)?.role === CRITIC_ROLE ? "critic" : "agent";
+    return actsForAgent(p) ? "agent" : "user";
   }
 }
 

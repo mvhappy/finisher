@@ -6,6 +6,7 @@ use crate::error::CoreError;
 use crate::ops::Op;
 
 mod alone;
+pub(crate) mod asset_file;
 mod caption;
 mod carve;
 mod check;
@@ -14,6 +15,7 @@ pub(crate) mod contents;
 pub(crate) mod fades;
 mod group;
 pub(crate) mod keys;
+pub(crate) mod kind_params;
 mod limits;
 pub(crate) mod lists;
 mod lock;
@@ -32,8 +34,8 @@ mod values;
 
 pub(crate) use alone::{dissolve_alone, split_dissolved};
 pub(crate) use caption::{
-    base_style, block_mut, caption_at, check_caption, check_caption_words, check_name,
-    check_overrides, check_style_value, check_word_count, merge_source, project_style,
+    base_style, block_mut, bounds_error, caption_at, check_caption, check_caption_words,
+    check_name, check_overrides, check_style_value, check_word_count, merge_source, project_style,
     split_source,
 };
 pub(crate) use carve::{carve, check_carve};

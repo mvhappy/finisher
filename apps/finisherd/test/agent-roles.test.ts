@@ -63,7 +63,8 @@ describe("bundled roles", () => {
       expect(by("plugin.install")?.effect).toBe("deny");
       expect(by("render")).toMatchObject({ effect: "ask", where: { minutesOver: 10, mode: "draft" } });
       expect(by("asset.add")).toBeUndefined();
-      expect(by("workspace.gc")?.effect).toBe("ask");
+      // No role carries a gc rule (#731): the built-in managed ask (`rules.ts`) asks every non-person.
+      expect(by("workspace.gc")).toBeUndefined();
       for (const r of role.rules) {
         expect(r).toMatchObject({ layer: "role", source: `role:${role.name}` });
         expect(Schema.decodeUnknownSync(Rule)(r)).toEqual(r);
@@ -73,24 +74,21 @@ describe("bundled roles", () => {
   });
 
   it("bundled_role_rules_name_current_commands (arch D54)", () => {
-    // `workspace.gc` comes with 7G Task 11: allowed while no command has the name, and the test
-    // fails once it is a command, so the exception is dropped then.
-    const PENDING = new Set(["workspace.gc"]);
     /** The exact command names of `commands` that are not a current registry name, and why. */
     const stale = (commands: readonly string[], registry?: Registry) =>
       commands
         .filter((c) => !c.includes("*") && !/^(?:tool|rpc|plugin):/.test(c))
         .flatMap((c) => {
           const r = resolveCommand(c, registry);
-          if (r.kind === "current") return PENDING.has(c) ? [`${c}: now a command, drop the exception`] : [];
-          if (r.kind === "unknown") return PENDING.has(c) ? [] : [`${c}: no such command`];
+          if (r.kind === "current") return [];
+          if (r.kind === "unknown") return [`${c}: no such command`];
           return [`${c}: an old name of ${r.command.name}`];
         });
     const commands = [...BUNDLED_ROLES.values()].flatMap((r) => r.rules.map((rule) => rule.command));
-    expect(commands).toContain("workspace.gc");
+    expect(commands).toContain("plugin.install");
     expect(stale(commands)).toEqual([]);
     // The check itself, over a registry where `clip.put` and `clip.place` are old names.
-    expect(stale(["clip.put", "clip.place", "item.insert", "clip.*", "rpc:tx.commit", "workspace.gc"], ALIAS_REGISTRY)).toEqual(["clip.put: an old name of item.insert", "clip.place: an old name of item.insert"]);
+    expect(stale(["clip.put", "clip.place", "item.insert", "clip.*", "rpc:tx.commit", "no.such"], ALIAS_REGISTRY)).toEqual(["clip.put: an old name of item.insert", "clip.place: an old name of item.insert", "no.such: no such command"]);
   });
 
   it("spawn_roles_are_known_names", () => {
@@ -117,7 +115,7 @@ describe("bundled roles", () => {
     }
     expect(invalid(broken("critic.json", (r) => { r.defaultMode = "auto"; })).details).toMatchObject({ file: "critic.json", field: "defaultMode" });
     expect(invalid(broken("critic.json", (r) => { r.tools = { allow: ["fin", "agent.approve"] }; })).details).toMatchObject({ file: "critic.json", field: "tools.allow[1]" });
-    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[3].command" });
+    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[2].command" });
     // A role cannot claim another layer or source for its rules.
     expect(invalid(broken("critic.json", (r) => { (r.rules as Record<string, unknown>[])[0]!.layer = "managed"; })).details).toMatchObject({ file: "critic.json", field: "rules[0].layer" });
   });

@@ -26,12 +26,11 @@
 //   jobs that ends so (`jobEnded`, from the wiring's `onDone`, whoever waited for it) under the
 //   report identity it was keyed for (the latest end wins); a request keys with it under that report.
 import { stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FeedGpu, FramesParams, FramesPlan, FramesRange, FramesResult, FramesSample, GpuAdapter, MediaInfo, VideoCodec } from "@finisher/core-types";
 import { type MediaCache, mediaFeedGpu, mediaFramesCheck, mediaFramesPlan, probe as probeFile } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FRAMES } from "../jobs/kinds/media.frames.ts";
@@ -40,6 +39,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { provisional } from "./caps.ts";
 import { checkFeedEntry } from "./frames-entry.ts";
 import { PROXY_WAIT_MS, scrubPath } from "./proxy.ts";
+import { assetFile } from "./roots.ts";
 
 export interface FramesRequest {
   readonly projectId: string;
@@ -63,7 +63,7 @@ export interface FramesAnswer {
 }
 
 export interface FramesServiceDeps {
-  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf">;
+  readonly registry: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf">;
   readonly engine: Pick<JobEngine, "submit" | "wait" | "get">;
   /** The cached `media.capabilities` answer (`media/caps.ts`). */
   readonly capabilities: (owner: JobOwner) => Effect.Effect<unknown, FinError>;
@@ -84,14 +84,14 @@ const MAKING = new Set(["queued", "running", "paused"]);
 
 interface AssetJson {
   readonly kind?: string;
-  readonly path?: string;
+  readonly location?: unknown;
   readonly fingerprint?: string;
   readonly video?: unknown;
 }
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the frame feed job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the frame feed job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 /** The worker's own GPU identity a failed job names (`adapterChanged`), else `undefined`; one
@@ -145,7 +145,7 @@ export function capabilityReprobe(engine: Pick<JobEngine, "submit" | "wait">, ti
       const view = done as JobView | undefined;
       if (view?.state === "succeeded") return view.result;
       const e = view?.error;
-      if (e != null) return yield* Effect.fail(finError(e.code, e.message, { ...(e.details as object), job: job.id }, e.fix));
+      if (e != null) return yield* Effect.fail(finErrorRaw(e.code, e.message, { ...(e.details as object), job: job.id }, e.fix));
       return yield* Effect.fail(finError("JOB_FAILED", `the GPU re-probe ended ${view?.state ?? "unseen"}`, { job: job.id, state: view?.state ?? null }));
     });
 }
@@ -183,11 +183,10 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       const assets = ((snap.project as { assets?: Record<string, AssetJson> } | null)?.assets ?? {}) as Record<string, AssetJson>;
       const a = Object.hasOwn(assets, asset) ? assets[asset] : undefined;
       if (a === undefined) return yield* Effect.fail(finError("ASSET_NOT_FOUND", `no asset ${asset} on ${branch}`, { asset, branch }, "use the id of an existing asset"));
-      if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.path !== "string" || typeof a.video !== "object" || a.video === null) {
+      if (a.kind !== "media" || typeof a.fingerprint !== "string" || typeof a.video !== "object" || a.video === null) {
         return yield* Effect.fail(finError("ASSET_TYPE_UNSUPPORTED", `asset ${asset} is not a video asset`, { asset, kind: a.kind ?? null }, "ask for frame feeds of video assets"));
       }
-      const dir = deps.registry.dirOf(projectId);
-      const path = isAbsolute(a.path) || dir === undefined ? a.path : join(dir, a.path);
+      const path = yield* assetFile(deps.registry, projectId, asset, a);
       const present = yield* Effect.promise(() => stat(path).then((s) => s.isFile(), () => false));
       if (!present) return yield* Effect.fail(finError("ORIGINALS_MISSING", `the original of asset ${asset} is offline`, { asset, reason: "missing" }, "reconnect the drive that holds it, or relink the asset"));
       const json = yield* attempt(() => probe(path)).pipe(Effect.mapError((e) => scrubPath(e, path, asset)));
@@ -210,6 +209,10 @@ export function makeFramesService(deps: FramesServiceDeps): FramesService {
       const key = JSON.stringify([owner.kind, owner.id, stale]);
       let shared = probing.get(key);
       if (shared === undefined) {
+        // Run detached, as the requests share it: neither a requester's interrupt nor the
+        // server's shutdown interrupts it, and it ends with its job (`media.capabilities`, bounded
+        // by its wait). Harmless while `deps.reprobe` needs no services of the caller's scope;
+        // one that does must be run in the service's own scope instead (#596).
         const mine = Effect.runPromiseExit(deps.reprobe(owner));
         probing.set(key, mine);
         void mine.then(() => {

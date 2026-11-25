@@ -229,7 +229,7 @@ fn crossfade_shapes_with_curve() {
         ],
     );
     let mut tr = crossfade("tr1", "c1", "c2", secs(2), Curve::EqualPower);
-    tr.kind = TransitionKind::Dissolve;
+    tr.kind = TransitionKind::Dissolve.into();
     a1.transitions.push(tr);
     let p = audio_project(vec![a1]);
     let items = plan(&p, "0", "8").items;
@@ -257,6 +257,39 @@ fn crossfade_shapes_with_curve() {
     assert_eq!(mid[0].gain[0].within(h, q).shapes[0].p, [0.5, 0.75]);
     let side = &mid[1].gain[0].within(h, q).shapes[0];
     assert_eq!((side.kind, side.p), (ShapeKind::CrossIn, [0.5, 0.75]));
+}
+
+/// Arch D47 re-check: a transition of a kind this build does not mix on an audio track (only
+/// replay or an internal apply puts one there) cuts at its window's midpoint, as the picture
+/// and nested audio do: neither side reads its handle or carries a crossfade shape.
+#[test]
+fn a_pack_transition_on_an_audio_track_cuts() {
+    for kind in ["@acme/fx:whoosh", "swirl"] {
+        let mut a1 = track(
+            "t2",
+            TrackKind::Audio,
+            vec![
+                clip("c1", secs(0), secs(0), secs(4)),
+                clip("c2", secs(4), secs(10), secs(4)),
+            ],
+        );
+        let mut tr = crossfade("tr1", "c1", "c2", secs(2), Curve::Linear);
+        tr.kind = fin_core::TransitionKindName::parse(kind).unwrap();
+        a1.transitions.push(tr);
+        let p = audio_project(vec![a1]);
+        let items = plan(&p, "0", "8").items;
+        assert_eq!(items.len(), 2, "{kind}: {items:?}");
+        let (a, b) = (&items[0], &items[1]);
+        assert_eq!((a.from, a.to, a.source_from), (secs(0), secs(4), secs(0)));
+        assert_eq!((b.from, b.to, b.source_from), (secs(4), secs(8), secs(10)));
+        assert!(
+            a.gain.iter().chain(&b.gain).all(|g| g.shapes.is_empty()),
+            "{kind}: {items:?}"
+        );
+        // Inside the window only the side of the cut it is on sounds.
+        assert_eq!(only(&p, "3", "4").item, "c1");
+        assert_eq!(only(&p, "4", "5").item, "c2");
+    }
 }
 
 /// A crossfade longer than a trimmed item is clamped to it (as frames are).

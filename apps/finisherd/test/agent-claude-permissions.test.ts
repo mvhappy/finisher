@@ -24,6 +24,11 @@ import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, confirmed, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+holdProbeClock();
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");
@@ -452,7 +457,7 @@ async function claudeServer(script: Record<string, unknown>, opts: { status?: ()
 }
 
 const start = async (r: Running, mode?: Session["mode"]) =>
-  ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go", ...(mode === undefined ? {} : { mode }) })).session;
+  ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt: "go", ...(mode === undefined ? {} : { mode }) })).sessionInfo;
 
 async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;

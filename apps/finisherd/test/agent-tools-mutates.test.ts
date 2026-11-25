@@ -29,6 +29,19 @@ describe("isWrite reads the registry's mutates flag (CLI-4)", () => {
     }
   });
 
+  // 7G Task 14: a session renders (and looks and listens) through this tool; a render changes the
+  // project folder and starts a job, so it runs alone and in order, while perception reads.
+  test("render_is_not_parallel_read: a render is serial (isWrite from mutates, not write), look and listen are reads", () => {
+    const render = commands.find((c) => c.name === "render")!;
+    expect(render).toMatchObject({ write: false, mutates: true });
+    for (const argv of [["render"], ["render", "--from", "0", "--to", "120", "--no-wait"], ["render", "--out", "x.mp4"], ["render", "--qa"], ["render", "--check"], ["render", "--dry-run"]]) {
+      expect(isWrite("fin", { argv }, index), argv.join(" ")).toBe(true);
+    }
+    for (const argv of [["look", "--at", "1s"], ["look", "--at", "1s,2s", "--no-wait"], ["listen"], ["listen", "--from", "0", "--to", "5"]]) {
+      expect(isWrite("fin", { argv }, index), argv.join(" ")).toBe(false);
+    }
+  });
+
   test("a dry run makes only a project write a read", () => {
     expect(isWrite("fin", { argv: ["clip", "trim", "--dry-run"] }, index)).toBe(false);
     expect(isWrite("fin", { argv: ["render", "--dry-run"] }, index)).toBe(true);

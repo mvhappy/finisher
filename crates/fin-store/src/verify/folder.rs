@@ -32,8 +32,9 @@ pub(super) struct Folder {
 }
 
 /// How many of the folder's segments name another genesis than `expected`.
-pub(super) fn genesis_disagree(project_dir: &Path, expected: &str) -> usize {
-    crate::scan::scan(project_dir)
+pub(super) fn genesis_disagree(folder: &dyn crate::folder::SegmentStore, expected: &str) -> usize {
+    crate::scan::Scanner::new()
+        .scan_folder(folder)
         .unwrap_or_default()
         .iter()
         .filter(|e| matches!(e, Entry::Segment { seg, .. } if seg.header.genesis_hash != expected))
@@ -65,12 +66,16 @@ fn rel(dir: &Path, p: &Path) -> String {
 
 impl Folder {
     pub(super) fn read(s: &Subject) -> Folder {
-        let entries = crate::scan::scan(s.project_dir).map_err(|e| e.to_string());
+        let entries = crate::scan::Scanner::new()
+            .scan_folder(s.folder)
+            .map_err(|e| e.to_string());
         let mut by_branch: HashMap<String, Vec<SegRef>> = HashMap::new();
         let mut damaged = vec![];
         let mut locked = vec![];
         let mut arriving = false;
-        let segments_root = s.project_dir.join(".finisher").join("segments");
+        let segments_root = s
+            .folder
+            .describe(&crate::folder::FolderKey::segments_root());
         if let Ok(es) = &entries {
             for e in es {
                 match e {
@@ -88,7 +93,7 @@ impl Folder {
                         path,
                         why: why @ (NotArrivedWhy::Incomplete | NotArrivedWhy::Locked),
                     } => {
-                        let (len, mtime) = crate::scan::stat_now(path);
+                        let (len, mtime) = crate::scan::stat_now(s.folder, path);
                         damaged.push((path.clone(), len, mtime));
                         if *why == NotArrivedWhy::Locked {
                             locked.push(path.clone());

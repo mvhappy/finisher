@@ -270,13 +270,16 @@ pub fn sections(
                     continue;
                 };
                 let half = tr.duration.checked_div(Rational::from_int(2))?;
-                let kind = serde_json::to_value(tr.kind)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_string))
-                    .unwrap_or_default();
+                let kind = tr.kind.as_str();
                 let mut detail = Vec::new();
                 if tr.curve != crate::Curve::Linear {
                     detail.push("equalPower".to_string());
+                }
+                // Its parameters (arch D47; a built-in draws without them), `name=value` in
+                // name order.
+                for (k, v) in &tr.params {
+                    let v = serde_json::to_string(v).unwrap_or_default();
+                    detail.push(format!("{k}={v}"));
                 }
                 entries.push(Entry {
                     start: b.start.checked_sub(half)?,
@@ -348,7 +351,7 @@ pub fn unmeasured(
         };
         let why = faces.iter().find_map(|f| {
             let file = files.get(&f.sha256);
-            match file.and_then(|v| v["state"]["state"].as_str()) {
+            match file.and_then(|v| v["cache"]["kind"].as_str()) {
                 Some("cached") => None,
                 Some("queued" | "fetching") => Some("font fetching"),
                 Some("failed") if file.is_some_and(|v| !v["entry"].is_null()) => {

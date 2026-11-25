@@ -26,10 +26,11 @@
 //!   (`analysis.cacheMaxGiB`, default 2 GiB). Artifacts are regenerable.
 //! - **Adoption at open:** staging files go; a row whose files are gone is dropped; a pair of
 //!   files without a row is adopted when its meta parses, its recipe recomputes its name and the
-//!   artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one);
-//!   anything else under a kind's directory is deleted. A name at the root or the `@` levels
-//!   that is no kind's directory (a `<kind>` name that does not decode among them) is left
-//!   alone (`adopt.rs`).
+//!   artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one),
+//!   kept with a warning when unreadable (#538); anything else under a kind's directory, a kind
+//!   folder that is a link among them (#538: never followed), is deleted. A name at the root or
+//!   the `@` levels that is no kind's directory (a `<kind>` name that does not decode among
+//!   them) is left alone (`adopt.rs`).
 
 // The cache's own files and the jobs' outputs under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
@@ -134,6 +135,23 @@ pub(super) fn file_present(path: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Whether each segment of `kind`'s directory under `root` (`<kind>`, or `@<publisher>`,
+/// `<name>` and `<kind>`) is a real directory, none followed: a link or a file there (even a
+/// link to a folder this user cannot search) means the kind's files are gone (#538).
+fn kind_dir_present(root: &Path, kind: &ArtifactKind) -> std::io::Result<bool> {
+    let mut dir = root.to_path_buf();
+    for segment in kind.dir_segments() {
+        dir.push(&*segment);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Ok(false),
+            Err(e) if gone(&e) => return Ok(false),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn gone(e: &std::io::Error) -> bool {
     use std::io::ErrorKind;
     #[cfg(unix)]
@@ -147,7 +165,7 @@ pub(super) fn gone(e: &std::io::Error) -> bool {
 pub(super) fn remove_any(path: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
-        Ok(_) => std::fs::remove_file(path),
+        Ok(m) => super::commit::remove_link_or_file(path, &m),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
@@ -237,18 +255,18 @@ impl Cache {
         kind_dir(&self.root, &artifact.kind).join(format!("{}.meta.json", artifact.hex16))
     }
 
-    /// Whether both files of `artifact` are there; an error that is not gone (`file_present`) is
-    /// `CACHE_IO`, and the caller changes nothing (#510: a row is deleted only for files gone).
+    /// Whether both files of `artifact` are there, under real kind folders (`kind_dir_present`);
+    /// an error that is not gone (`file_present`) is `CACHE_IO`, and the caller changes nothing
+    /// (#510: a row is deleted only for files gone).
     pub(super) fn present(&self, artifact: &ArtifactRef) -> Result<bool, CoreError> {
-        let check = |p: PathBuf| {
-            file_present(&p).map_err(|e| {
-                io(format!(
-                    "cannot read a cached artifact's metadata ({}): {e}",
-                    artifact
-                ))
-            })
+        let fail = |e: std::io::Error| {
+            io(format!(
+                "cannot read a cached artifact's metadata ({artifact}): {e}"
+            ))
         };
-        Ok(check(self.file_of(artifact))? && check(self.meta_of(artifact))?)
+        Ok(kind_dir_present(&self.root, &artifact.kind).map_err(fail)?
+            && file_present(&self.file_of(artifact)).map_err(fail)?
+            && file_present(&self.meta_of(artifact)).map_err(fail)?)
     }
 
     /// Commits one artifact of a job that has exited (`commit.rs`; module docs). An existing
@@ -303,9 +321,7 @@ impl Cache {
             created_at: now,
         };
         let meta_bytes = serde_json::to_vec(&meta).map_err(|e| io(e.to_string()))?;
-        let dir = kind_dir(&self.root, &a.artifact.kind);
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| io(format!("cannot make {}: {e}", dir.display())))?;
+        let dir = super::commit::make_kind_dir(&self.root, &a.artifact.kind)?;
         let staged_meta = self.stage(&a.artifact, "meta.json", &meta_bytes)?;
         let staged = match self.stage(&a.artifact, "json", &bytes) {
             Ok(p) => p,

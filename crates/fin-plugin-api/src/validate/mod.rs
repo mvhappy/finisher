@@ -19,8 +19,9 @@
 //!   elsewhere ([`models::licence_warnings`]). This is fc §2.3's licence-class row, the one
 //!   source-dependent licence site.
 //!
-//! The parse stops at the first structural error (serde); the rule families then report
-//! every violation they find.
+//! The parse stops at the first structural error (serde), unless the manifest's own `hostApi`
+//! and `requires`, read leniently, say this host cannot use it (`PLUGIN_HOST_API`, #742); the
+//! rule families then report every violation they find.
 
 mod analyzers;
 pub mod compat;
@@ -193,8 +194,15 @@ pub fn validate(
             "the manifest starts with a byte-order mark",
         )]);
     }
-    let manifest: Manifest = serde_json::from_str(text)
-        .map_err(|e| vec![Invalid::manifest("", "schema", e.to_string())])?;
+    // A missing feature beats a schema error (#742): what an older host cannot parse may be a
+    // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
+    // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
+    let manifest: Manifest = serde_json::from_str(text).map_err(|e| {
+        vec![
+            host_api::pre_read(text, ctx)
+                .unwrap_or_else(|| Invalid::manifest("", "schema", e.to_string())),
+        ]
+    })?;
     if manifest.manifest_version != 1 {
         return Err(vec![Invalid::manifest(
             "/manifestVersion",

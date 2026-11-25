@@ -368,7 +368,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     }
     const started = await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" });
     if (!started.ok) return { started, local, paths, children: [] as Child[], nodes: [] as Node[], session: undefined };
-    const { session, warnings } = started.value as { session: Session; warnings?: unknown[] };
+    const { sessionInfo: session, warnings } = started.value as { sessionInfo: Session; warnings?: unknown[] };
     const s = await settle(local, session.id);
     const nodes = server.core.store.nodes(s.id, 1, 1000) as Node[];
     const children = nodes.filter((n) => n.kind === "notice" && (n.payload as { child?: unknown }).child !== undefined).map((n) => (n.payload as { child: Child }).child);
@@ -386,7 +386,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     const local = await server.local();
     const projectId = await project(local, paths.dir, "P");
     const started = await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" });
-    const { session } = ok<{ session: Session }>(started);
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(started);
     const s = await settle(local, session.id);
     const nodes = server.core.store.nodes(s.id, 1, 1000) as Node[];
     const children = nodes.filter((n) => n.kind === "notice" && (n.payload as { child?: unknown }).child !== undefined).map((n) => (n.payload as { child: Child }).child);
@@ -401,7 +401,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
 
   async function settle(c: NdjsonClient, sessionId: string): Promise<Session> {
     for (let i = 0; i < 1500; i++) {
-      const { session } = ok<{ session: Session }>(await c.call("agent.session.get", { sessionId }));
+      const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await c.call("agent.session.get", { sessionId }));
       if (session.status === "idle" || session.status === "interrupted" || session.status === "ended") return session;
       await new Promise((r) => setTimeout(r, 20));
     }
@@ -612,8 +612,9 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     // Linux and macOS launchers stay the parent and reap it (Decision 3 as amended).
     const escape = sh(`${setsid("echo $$ > pid; exec sleep 300")} >/dev/null 2>&1 < /dev/null & while [ ! -s pid ]; do sleep 0.05; done; cat pid`);
     // Without the launcher (the profile not ready on this OS): on Linux the sandbox's marker
-    // sweep finds it at the close (issue #478); on macOS it outlives the session (no structured
-    // environment read there yet).
+    // sweep finds it at the close (issue #478); on macOS it outlives the session: `sleep` is a
+    // platform binary, whose environment macOS 27 hides from the sweep (issue #527; a third-party
+    // escapee is swept: `agent-marked-sweep.test.ts`).
     const direct = await run(() => [escape], NOT_READY);
     const free = Number(direct.children[0]!.stdout.trim());
     const freeStart = free > 0 ? processStart(free) : null;
@@ -815,9 +816,13 @@ describe("the sandbox's scope", () => {
             // A write that failed (say a non-blocking fd) would read as this bug's 0 bytes.
             expect([marker("error-1"), marker("error-2")]).toEqual([undefined, undefined]);
             const written = [Number(marker("written-1") ?? 0), Number(marker("written-2") ?? 0)];
-            // More than a pipe holds reached each stream before the kill…
-            expect(written[0]).toBeGreaterThan(65536);
-            expect(written[1]).toBeGreaterThan(65536);
+            // More than a pipe holds reached each stream before the kill (not on Windows, where a
+            // write to a pipe completes only once the parent has read it, so the kept stream's
+            // backpressure holds the first one, #710)…
+            if (process.platform !== "win32") {
+              expect(written[0]).toBeGreaterThan(65536);
+              expect(written[1]).toBeGreaterThan(65536);
+            }
             // …and a late reader got all of it.
             expect(out).toBeGreaterThanOrEqual(written[0]!);
             expect(err).toBeGreaterThanOrEqual(written[1]!);

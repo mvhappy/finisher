@@ -1,10 +1,13 @@
 //! The writes' answers (arch D54 outputs, #325 Task 4b). Every composable write answers the
-//! same delta, [`WriteOutput`]: the commit's `rev` (or `dryRun` for a plan), its `txId`,
+//! same delta, [`WriteOutput`], tagged by `kind` (`committed` or `planned`, #571): the commit's
+//! `rev` (or `dryRun` for a plan), its `txId`,
 //! `bindings` and `diff`, and `resolved`, the command's own part (`item::out`,
-//! `caption::out`). `batch` and `apply` answer [`StepsOutput`]: `resolved` lists each step's
+//! `caption::out`). `batch` and `apply` answer [`StepsOutput`]: `steps` lists each step's
 //! part under its command name ([`BatchLine`], [`ApplyEdit`]), and a caption's font pins go on
 //! the document. A step's part is `null` when a retry could neither plan it nor find the op it
-//! made (`echo.rs`). `asset reprobe`, which the server commits, answers [`ReprobeOutput`].
+//! made (`echo.rs`). `asset reprobe`, which the server commits, answers [`ReprobeOutput`];
+//! `asset hash` and `asset relink` (arch D40), which the server commits as its system author,
+//! answer [`HashOutput`] and [`RelinkOutput`].
 
 use std::collections::BTreeMap;
 
@@ -28,7 +31,7 @@ pub struct Diff {
 
 /// One write command's answer: the commit, or with `--dry-run` the plan.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WriteOutput<R> {
     Committed(Committed<R>),
     Planned(Planned<R>),
@@ -37,29 +40,42 @@ pub enum WriteOutput<R> {
 /// A committed write: `rev` the record's. `bindings` maps each placeholder (`$clip`) to the
 /// id the commit minted.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    bound(deserialize = "R: Deserialize<'de>")
+)]
 pub struct Committed<R> {
     pub rev: u64,
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
 }
 
 /// A planned write (`--dry-run`, or offline): the ids a commit would mint.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    rename_all = "camelCase",
+    deny_unknown_fields,
+    bound(deserialize = "R: Deserialize<'de>")
+)]
 pub struct Planned<R> {
     pub dry_run: bool,
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
 }
 
-/// `batch`'s or `apply`'s answer: the commit, or with `--dry-run` the plan, of all its steps.
+/// `batch`'s or `apply`'s answer: the commit, or with `--dry-run` the plan, of all its steps,
+/// tagged by `kind` as [`WriteOutput`].
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StepsOutput<L> {
     Committed(CommittedSteps<L>),
     Planned(PlannedSteps<L>),
@@ -73,7 +89,8 @@ pub struct CommittedSteps<L> {
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
-    pub resolved: Vec<L>,
+    /// Each step's part, in order.
+    pub steps: Vec<L>,
     #[serde(default)]
     pub fonts: Option<s::FontsEcho>,
 }
@@ -86,7 +103,8 @@ pub struct PlannedSteps<L> {
     pub tx_id: String,
     pub bindings: BTreeMap<String, String>,
     pub diff: Diff,
-    pub resolved: Vec<L>,
+    /// Each step's part, in order.
+    pub steps: Vec<L>,
     #[serde(default)]
     pub fonts: Option<s::FontsEcho>,
 }
@@ -99,11 +117,16 @@ pub type ApplyOutput = StepsOutput<ApplyEdit>;
 /// A `batch` line's result: its number, its command's current name and its part;
 /// `deprecated` when the line named the command by a live alias.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "C: Deserialize<'de>, R: Deserialize<'de>")
+)]
 #[schemars(rename = "Line_{C}")]
 pub struct Line<C, R> {
     pub line: usize,
     pub cmd: C,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
     #[serde(default)]
     pub deprecated: Option<Deprecated>,
@@ -111,11 +134,16 @@ pub struct Line<C, R> {
 
 /// An `apply` edit's result: [`Line`] numbered by the edit's `index`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "C: Deserialize<'de>, R: Deserialize<'de>")
+)]
 #[schemars(rename = "Edit_{C}")]
 pub struct Edit<C, R> {
     pub index: usize,
     pub cmd: C,
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub resolved: Option<R>,
     #[serde(default)]
     pub deprecated: Option<Deprecated>,
@@ -146,6 +174,11 @@ macro_rules! steps {
         pub enum ApplyEdit {
             $($variant(Edit<$marker, $ty>),)*
         }
+
+        /// The commands a step is typed for: exactly the composable rows
+        /// (`registry_rows_tests.rs`).
+        #[cfg(test)]
+        pub const STEP_CMDS: &[&str] = &[$($cmd,)*];
     };
 }
 
@@ -206,9 +239,9 @@ steps! {
 
 /// `fin asset reprobe`: the server's probe of the asset's file (`video` and `audio`,
 /// `fin_core`'s stream info; `deep`, the worker's decode probe with `--deep`), and its
-/// commit, the head it left `unchanged`, or the plan.
+/// commit, the head it left `unchanged`, or the plan; `kind` says which (#571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ReprobeOutput {
     Committed(ReprobeCommitted),
     Unchanged(ReprobeUnchanged),
@@ -223,9 +256,9 @@ macro_rules! reprobe {
             $name {
                 pub asset: String,
                 #[serde(default)]
-                pub video: Option<Value>,
+                pub video: Option<crate::registry_output::Object>,
                 #[serde(default)]
-                pub audio: Option<Value>,
+                pub audio: Option<crate::registry_output::Object>,
                 #[serde(default)]
                 pub deep: Option<Value>,
                 $($body)*
@@ -251,4 +284,40 @@ reprobe! {
     ReprobePlanned {
         pub dry_run: bool,
     }
+}
+
+/// `fin asset hash` (arch D40): `{asset, job}` (the job hashing it), `{asset, contentHash,
+/// unchanged: true}` when the record already holds the hash, or with `--wait` `{asset,
+/// contentHash, job?}` once the server recorded it.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HashOutput {
+    pub asset: String,
+    #[serde(default)]
+    pub content_hash: Option<String>,
+    #[serde(default)]
+    pub unchanged: Option<bool>,
+    #[serde(default)]
+    pub job: Option<String>,
+}
+
+/// `fin asset relink` (arch D40): `{asset, relinked: true, location, fingerprint, rev, txId}`,
+/// or `{asset, unchanged: true}` for an asset that is not `legacy`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelinkOutput {
+    pub asset: String,
+    #[serde(default)]
+    pub relinked: Option<bool>,
+    #[serde(default)]
+    pub unchanged: Option<bool>,
+    /// `fin_core`'s `AssetLocation`.
+    #[serde(default)]
+    pub location: Option<crate::registry_output::Object>,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    #[serde(default)]
+    pub rev: Option<u64>,
+    #[serde(default)]
+    pub tx_id: Option<String>,
 }

@@ -31,7 +31,7 @@ fn fonts_pin_asset() {
     assert_eq!(
         r.json["resolved"],
         json!({ "key": "TestSans|700|normal", "sha256": "ab".repeat(32),
-                "source": { "type": "asset", "asset": "a3" }, "fallback": 0 })
+                "fontSource": { "type": "asset", "asset": "a3" }, "fallback": 0 })
     );
     let font = r.json["diff"]["changes"]
         .as_array()
@@ -94,8 +94,8 @@ fn fonts_ls_pinned_works_offline() {
     assert_eq!(r.code, 0, "{}", r.stdout);
     assert_eq!(
         r.json["pins"],
-        json!([{ "key": "TestSans|400|normal", "source": { "type": "asset", "asset": "a3" },
-                 "fallback": 0, "styles": ["st1"], "captions": ["cap1", "cap2"] }])
+        json!([{ "key": "TestSans|400|normal", "fontSource": { "type": "asset", "asset": "a3" },
+                 "fallback": 0, "styles": ["st1"], "captions": ["cap1", "cap2"], "cache": null }])
     );
     for args in [
         &["fonts", "ls"][..],
@@ -204,7 +204,7 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
 
     // Fetch by key: cached, and listed as such.
     let status = ok(fin(&sd, &dir, &["fonts", "fetch", "Test Sans|400|normal"]));
-    assert_eq!(status["files"][0]["state"]["state"], "cached", "{status}");
+    assert_eq!(status["files"][0]["cache"]["kind"], "cached", "{status}");
     assert_eq!(fonts.hits("sans.ttf"), 1);
     let cached = ok(fin(&sd, &dir, &["fonts", "ls", "--cached"]));
     assert_eq!(cached["entries"][0]["entry"], "sans");
@@ -214,7 +214,7 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
     assert_eq!(pin["resolved"]["key"], "Test Sans|400|normal");
     assert_eq!(pin["resolved"]["sha256"], sha256(&old));
     assert_eq!(
-        pin["resolved"]["source"],
+        pin["resolved"]["fontSource"],
         json!({ "type": "catalog", "entry": "sans", "style": "regular", "catalog": "2026.11.1" })
     );
     let e = fin(&sd, &dir, &["fonts", "pin", "Test Sans", "--weight", "700"]);
@@ -256,15 +256,46 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
     assert_eq!(
         repin["resolved"],
         json!({ "key": "Test Sans|400|normal",
-                "from": { "sha256": sha256(&old), "catalog": "2026.11.1" },
-                "to": { "sha256": sha256(&new), "catalog": "2026.11.2" } })
+                "pinnedBefore": { "sha256": sha256(&old), "catalog": "2026.11.1" },
+                "pinnedAfter": { "sha256": sha256(&new), "catalog": "2026.11.2" } })
     );
+    assert_eq!(repin["kind"], "committed", "{repin}");
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned", "--detail"]));
     assert_eq!(pinned["pins"][0]["sha256"], sha256(&new));
-    // Unused now: unpin removes it.
-    ok(fin(&sd, &dir, &["fonts", "unpin", "Test Sans|400|normal"]));
+    // Again to the catalog the pin holds (#712): nothing committed, the head where it was.
+    let key = "Test Sans|400|normal";
+    let again = ok(fin(&sd, &dir, &["fonts", "repin", key]));
+    assert_eq!(again["kind"], "unchanged", "{again}");
+    assert_eq!(again["unchanged"], true);
+    assert_eq!(again["rev"], repin["rev"], "{again}");
+    assert_eq!(again["resolved"]["unchanged"], true);
+    assert_eq!(again.get("txId"), None, "{again}");
+    // Its dry run answers the plan, as before.
+    let dry = ok(fin(&sd, &dir, &["fonts", "repin", key, "--dry-run"]));
+    assert_eq!(dry["kind"], "planned", "{dry}");
+    // A `batch` line of it commits with the others, in the steps' shape (here alone: empty).
+    let line = json!({ "cmd": "fonts.repin", "args": { "key": key } }).to_string();
+    let batch = ok(piped(&sd, &dir, &["batch"], &line));
+    assert_eq!(batch["kind"], "committed", "{batch}");
+    assert_eq!(batch["steps"][0]["resolved"]["unchanged"], true, "{batch}");
+    let rev = repin["rev"].as_u64().unwrap();
+    assert_eq!(batch["rev"], rev + 1, "{batch}");
+    // Unused now: unpin removes it, the next commit after the batch's.
+    let unpin = ok(fin(&sd, &dir, &["fonts", "unpin", key]));
+    assert_eq!(unpin["rev"], rev + 2, "{unpin}");
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned"]));
     assert_eq!(pinned["pins"], json!([]));
+}
+
+/// `fin <args>` with `stdin` piped in.
+fn piped(sd: &std::path::Path, cwd: &std::path::Path, args: &[&str], stdin: &str) -> Run {
+    use std::io::Write as _;
+    let mut cmd = fin_cmd(sd, cwd, args);
+    let mut child = cmd.stdin(std::process::Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(stdin.as_bytes()).unwrap();
+    drop(input);
+    finish(args, child.wait_with_output().unwrap())
 }
 
 #[test]

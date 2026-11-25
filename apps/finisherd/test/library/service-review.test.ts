@@ -103,7 +103,7 @@ describe("accepting a volume", () => {
     const full = h.active().find((j) => j.mode === "full")!;
     await h.finish(full.id, "failed", { error: { code: "ROOT_DROP_SUSPECT", message: "", details: {} } });
     expect(h.registry.get(lib.id)).toMatchObject({ state: "offline", offlineReason: "ROOT_DROP_SUSPECT" });
-    expect(h.svc.view(h.registry.get(lib.id)!).warnings).toContainEqual({ code: "ROOT_DROP_SUSPECT" });
+    expect(h.svc.view(h.registry.get(lib.id)!).warnings).toContainEqual(expect.objectContaining({ code: "ROOT_DROP_SUSPECT", message: expect.any(String) }));
     // Re-probes answer online, but only the owner lifts it.
     await h.time.advance(5 * MIN);
     expect(h.registry.get(lib.id)!.state).toBe("offline");

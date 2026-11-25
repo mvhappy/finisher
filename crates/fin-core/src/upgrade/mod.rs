@@ -16,15 +16,26 @@
 //! `fit` item parameter, `CaptionStyle.animation`; plan 6D Task 4) has [`snapshot_v6`] and
 //! [`record_v6`], frozen identities: each new field is absent at its default. Version 8 (the
 //! `asset.update` op; plan 7G Task 9) has [`snapshot_v7`] and [`record_v7`], frozen identities:
-//! a new op kind, and no model field. Adding version
-//! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, .. }` to each
-//! table, with a golden test (frozen old shape in, expected new shape out).
+//! a new op kind, and no model field. Version 9 (an asset's `location`, the sampled `fp2`
+//! fingerprint and `contentHash`, and `asset.hash`; arch D40) has [`snapshot_v8`] and
+//! [`record_v8`], frozen: each asset's `path` becomes a `legacy` location, verbatim, and the
+//! client-op step from 8 ([`client_ops`]) refuses a schema-8 `asset.add` or `asset.update`.
+//! Version 10 (a caption style's copied `safeArea` and `origin`, and `style.setSafeArea`; arch
+//! D48) is the first additive step: the shared identity, for records, snapshots and client
+//! txs, and the floor stays 9.
+//! Adding version
+//! `n + 1` means bumping `SCHEMA_VERSION` and appending a `Step { from: n, class, .. }` to each
+//! table in [`steps`], with a golden test (frozen old shape in, expected new shape out). The
+//! class (arch D39) says whether older readers keep reading; [`steps`] holds the rule.
 //!
 //! Stored diffs (`txs.diff`) are not versioned themselves: [`upcast_diff`] reads their shape
 //! (plan 4C Decision 5, [`diff_v1`]).
 
 pub mod client_ops;
+mod client_ops_v8;
+mod committed;
 mod diff_v1;
+mod floor;
 mod record_v1;
 mod record_v2;
 mod record_v3;
@@ -32,6 +43,7 @@ mod record_v4;
 mod record_v5;
 mod record_v6;
 mod record_v7;
+mod record_v8;
 mod snapshot_v1;
 mod snapshot_v2;
 mod snapshot_v3;
@@ -39,89 +51,24 @@ mod snapshot_v4;
 mod snapshot_v5;
 mod snapshot_v6;
 mod snapshot_v7;
+mod snapshot_v8;
+mod steps;
+mod tolerant;
 
 use serde_json::{Value, json};
+
+pub use committed::upcast_committed;
+pub use floor::{
+    RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for, newer_format, served_floor, served_project,
+};
+pub(crate) use steps::{CLIENT_TX_IDENTITY_FROM, RECORD_STEPS, SNAPSHOT_STEPS, Step};
+pub use steps::{MIN_READER_SCHEMA, StepClass, step_class};
+pub use tolerant::{Partial, decoded_diff, read_diff, read_record, read_snapshot, stored_diff_of};
 
 use crate::error::CoreError;
 use crate::model::{Project, SCHEMA_VERSION};
 use crate::record::{Record, RecordKind, decode_record, invalid_format};
 use crate::tx::Diff;
-
-/// Converts a value at schema version `from` to `from + 1`. The runner stamps the new version.
-pub(crate) struct Step {
-    pub(crate) from: u32,
-    pub(crate) run: fn(Value) -> Result<Value, CoreError>,
-}
-
-const RECORD_STEPS: &[Step] = &[
-    Step {
-        from: 1,
-        run: record_v1::run,
-    },
-    Step {
-        from: 2,
-        run: record_v2::run,
-    },
-    Step {
-        from: 3,
-        run: record_v3::run,
-    },
-    Step {
-        from: 4,
-        run: record_v4::run,
-    },
-    Step {
-        from: 5,
-        run: record_v5::run,
-    },
-    Step {
-        from: 6,
-        run: record_v6::run,
-    },
-    Step {
-        from: 7,
-        run: record_v7::run,
-    },
-];
-const SNAPSHOT_STEPS: &[Step] = &[
-    Step {
-        from: 1,
-        run: snapshot_v1::run,
-    },
-    Step {
-        from: 2,
-        run: snapshot_v2::run,
-    },
-    Step {
-        from: 3,
-        run: snapshot_v3::run,
-    },
-    Step {
-        from: 4,
-        run: snapshot_v4::run,
-    },
-    Step {
-        from: 5,
-        run: snapshot_v5::run,
-    },
-    Step {
-        from: 6,
-        run: snapshot_v6::run,
-    },
-    Step {
-        from: 7,
-        run: snapshot_v7::run,
-    },
-];
-
-/// The schema versions `n` whose step to `n + 1` is an identity for a *client* transaction:
-/// every client tx valid at `n` is valid, with the same meaning, at `n + 1` (CORE-3). 1 → 2 is
-/// not (`ops::normalize` upgrades it); 2 → 3 is, for clients (a client's keyframe ops keep
-/// their time form, spec §5.12), though the stored record step is not; 3 → 4 through 7 → 8 are
-/// identities for records and snapshots too (the module docs). A bump adds its `from` here, or
-/// leaves it out when the step changes what a client tx means (then such a tx is
-/// `SCHEMA_VERSION`, as is any version above the current one).
-const CLIENT_TX_IDENTITY_FROM: &[u32] = &[2, 3, 4, 5, 6, 7];
 
 /// Whether a client tx at `version` is accepted as one at `SCHEMA_VERSION`: it is older and
 /// every step from it up is declared an identity ([`CLIENT_TX_IDENTITY_FROM`]). A plugin's ops
@@ -132,13 +79,26 @@ pub fn client_tx_upgrades(version: u32) -> bool {
 }
 
 /// A record value of any known schema version, upgraded to `SCHEMA_VERSION`. Upgrading also
-/// stamps `intent.schemaVersion`, which follows the record's. Above `SCHEMA_VERSION`, or an
-/// unknown string `kind`, is `NEWER_FORMAT`; an older version with no step is `SCHEMA_VERSION`;
-/// a value that is not a record, or whose kind fields do not match its kind
-/// ([`Record::link`]), is `INVALID_FORMAT`.
+/// stamps `intent.schemaVersion`, which follows the record's. Above `SCHEMA_VERSION` is
+/// `NEWER_FORMAT` naming both versions and the class ([`newer_format`]); an unknown string
+/// `kind` is `NEWER_FORMAT` `class: "breaking"` (a record kind is structure of the log); an
+/// older version with no step is `SCHEMA_VERSION`; a value that is not a record, or whose kind
+/// fields do not match its kind ([`Record::link`]), is `INVALID_FORMAT`.
 pub fn upcast_record(v: Value) -> Result<Record, CoreError> {
+    let stored = schema_version(&v, "record").ok();
     let v = upcast(v, RECORD_STEPS, SCHEMA_VERSION, "record")?;
-    // An unknown kind was written by a newer Finisher; a non-string kind is damage.
+    known_kind(&v)?;
+    let mut record = decode_record(v)?;
+    record.upcast_from = stored.filter(|&s| s < SCHEMA_VERSION);
+    // The kind fields must match the kind (`INVALID_FORMAT`).
+    record.link()?;
+    Ok(record)
+}
+
+/// `NEWER_FORMAT` (`class: "breaking"`) for a record whose string `kind` this code does not
+/// know: written by a newer Finisher, and a record kind is structure of the log. A non-string
+/// kind is left to decoding (damage).
+fn known_kind(v: &Value) -> Result<(), CoreError> {
     if let Some(kind @ Value::String(name)) = v.get("kind")
         && serde_json::from_value::<RecordKind>(kind.clone()).is_err()
     {
@@ -146,13 +106,12 @@ pub fn upcast_record(v: Value) -> Result<Record, CoreError> {
             "NEWER_FORMAT",
             format!("record kind {name:?} is not known to this Finisher"),
         )
-        .with_details(json!({ "kind": "record", "recordKind": name }))
+        .with_details(json!({
+            "kind": "record", "recordKind": name, "class": "breaking", "supported": SCHEMA_VERSION
+        }))
         .with_fix("update Finisher to open this project"));
     }
-    let record = decode_record(v)?;
-    // The kind fields must match the kind (`INVALID_FORMAT`).
-    record.link()?;
-    Ok(record)
+    Ok(())
 }
 
 /// A snapshot (model state) value of any known schema version, upgraded to `SCHEMA_VERSION`.
@@ -201,12 +160,13 @@ pub(crate) fn upcast(
 ) -> Result<Value, CoreError> {
     let mut version = schema_version(&v, what)?;
     if version > target {
-        return Err(CoreError::new(
-            "NEWER_FORMAT",
-            format!("the {what} has schema version {version}; this Finisher reads up to {target}"),
-        )
-        .with_details(json!({ "kind": what, "schemaVersion": version, "supported": target }))
-        .with_fix("update Finisher to open this project"));
+        let key = if what == "snapshot" {
+            SNAPSHOT_FLOOR_KEY
+        } else {
+            RECORD_FLOOR_KEY
+        };
+        let floor = floor::read_floor(&v, key, version);
+        return Err(newer_format(what, version, floor, target));
     }
     while version < target {
         let Some(step) = steps.iter().find(|s| s.from == version) else {
@@ -244,16 +204,26 @@ mod tests {
     use super::*;
 
     /// A schema bump decides whether its step is an identity for client txs: the table names
-    /// every step from 2 up but the new one, which fails here until it is added (or this test
-    /// is changed to leave it out on purpose).
+    /// every step from 2 up to 7, 8 → 9 is left out on purpose (a client-op step reads it,
+    /// plan arch-schema9 Task 8 point 6), and 9 → 10 (additive, #316) is in; a new step fails
+    /// here until it is decided. The test-only skew step past the real ones (#317) is decided
+    /// by its own tests in [`super::steps`] and [`super::client_ops`].
     #[test]
     fn client_identity_table_decides_every_step() {
-        assert_eq!(
-            CLIENT_TX_IDENTITY_FROM,
-            (2..SCHEMA_VERSION).collect::<Vec<_>>().as_slice()
-        );
+        let real = crate::model::REAL_SCHEMA_VERSION;
+        let real_rows: Vec<u32> = CLIENT_TX_IDENTITY_FROM
+            .iter()
+            .copied()
+            .filter(|&v| v < real)
+            .collect();
+        assert_eq!(real_rows, [2, 3, 4, 5, 6, 7, 9]);
+        assert_eq!(real, 10, "decide the step from {}", real - 1);
         assert!(!client_tx_upgrades(1) && !client_tx_upgrades(SCHEMA_VERSION));
-        assert!(!client_tx_upgrades(SCHEMA_VERSION + 1) && client_tx_upgrades(2));
+        // A tx at 9 is one at 10; every older schema crosses the non-identity step from 8.
+        #[cfg(not(feature = "test-skew-breaking"))]
+        assert!(client_tx_upgrades(9));
+        assert!((1..9).all(|v| !client_tx_upgrades(v)));
+        assert!(!client_tx_upgrades(SCHEMA_VERSION + 1));
     }
 
     /// Synthetic v0 → v1: v0 called `author` `actor` and stored `committedAt` in seconds.
@@ -280,10 +250,12 @@ mod tests {
     const STEPS: &[Step] = &[
         Step {
             from: 1,
+            class: StepClass::Breaking,
             run: v1_to_v2,
         },
         Step {
             from: 0,
+            class: StepClass::Breaking,
             run: v0_to_v1,
         },
     ];
@@ -433,7 +405,9 @@ mod tests {
     /// `NEWER_FORMAT` instead of failing on an unknown op.
     #[test]
     fn older_reader_refuses_asset_update() {
-        let ops = json!([{ "op": "asset.update", "id": "a1", "kind": "media", "path": "media/v2.mov",
+        // In the current (schema 9) shape: the file by location.
+        let ops = json!([{ "op": "asset.update", "id": "a1", "kind": "media",
+                           "location": { "root": { "kind": "project" }, "path": "media/v2.mov" },
                            "fingerprint": "fp2", "duration": "10",
                            "video": { "width": 1280, "height": 720, "rate": "25" } }]);
         let mut v = golden_v0();
@@ -445,13 +419,76 @@ mod tests {
         v["resolved"] = ops;
         v.as_object_mut().unwrap().remove("actor");
         let record = upcast_record(v.clone()).unwrap();
-        assert_eq!(SCHEMA_VERSION, 8);
         assert_eq!(record.resolved[0].name(), "asset.update");
         let e = upcast(v, RECORD_STEPS, 7, "record").unwrap_err();
         assert_eq!(
             (e.code.as_str(), &e.details["schemaVersion"]),
-            ("NEWER_FORMAT", &json!(8))
+            ("NEWER_FORMAT", &json!(SCHEMA_VERSION))
         );
+    }
+
+    /// Plan arch-schema9 Task 8.5: a schema-9 record (an `asset.add` with a location, an
+    /// `asset.hash`) met by a schema-8 reader (the same runner with target 8) is `NEWER_FORMAT`
+    /// `class: "breaking"`: the record names no floor, so the floor is its version, 9.
+    #[test]
+    fn a_schema_8_reader_refuses_a_schema_9_record_as_breaking() {
+        let ops = json!([
+            { "op": "asset.add", "id": "$a", "kind": "media",
+              "location": { "root": { "kind": "project" }, "path": "media/a.mov" },
+              "fingerprint": format!("fp2:{}", "a".repeat(64)), "duration": "10",
+              "audio": { "sampleRate": 48000, "channels": 2 } },
+            { "op": "asset.hash", "id": "$a", "fingerprint": format!("fp2:{}", "a".repeat(64)),
+              "contentHash": format!("blake3:{}", "b".repeat(64)) }
+        ]);
+        let mut v = golden_v0();
+        v["schemaVersion"] = json!(9);
+        v["author"] = json!("fixture");
+        v["committedAt"] = json!(1_700_000_000_000_i64);
+        v["intent"]["schemaVersion"] = json!(9);
+        v["intent"]["ops"] = ops.clone();
+        v["resolved"] = ops;
+        v.as_object_mut().unwrap().remove("actor");
+        let record = upcast_record(v.clone()).unwrap();
+        assert_eq!(record.resolved[1].name(), "asset.hash");
+        let e = upcast(v, RECORD_STEPS, 8, "record").unwrap_err();
+        assert_eq!(e.code, "NEWER_FORMAT");
+        assert_eq!(
+            e.details,
+            json!({ "kind": "record", "schemaVersion": 9, "minSchemaVersion": 9,
+                    "supported": 8, "class": "breaking" })
+        );
+    }
+
+    /// Plan arch-schema9 Task 8.5 for the D47 riders (#314): a schema-9 record holding a
+    /// generator `item.insert` or a pack `transition.set` with params, met by a schema-8 reader
+    /// (the runner with target 8), is `NEWER_FORMAT` `class: "breaking"`, never a partial read.
+    #[test]
+    fn a_schema_8_reader_refuses_generator_and_pack_transition_records_as_breaking() {
+        for op in [
+            json!({ "op": "item.insert", "id": "$g", "track": "t1", "at": "0", "duration": "2",
+                    "mode": "ripple", "kind": "generator", "generator": "noise" }),
+            json!({ "op": "transition.set", "id": "$tr", "track": "t1", "between": ["c1", "c2"],
+                    "kind": "@acme/fx:wipe", "duration": "1", "params": { "angle": 45.0 } }),
+        ] {
+            let mut v = golden_v0();
+            v["schemaVersion"] = json!(9);
+            v["author"] = json!("fixture");
+            v["committedAt"] = json!(1_700_000_000_000_i64);
+            v["intent"]["schemaVersion"] = json!(9);
+            v["intent"]["ops"] = json!([op.clone()]);
+            v["resolved"] = json!([op]);
+            v.as_object_mut().unwrap().remove("actor");
+            upcast_record(v.clone()).unwrap();
+            let e = upcast(v, RECORD_STEPS, 8, "record").unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), &e.details),
+                (
+                    "NEWER_FORMAT",
+                    &json!({ "kind": "record", "schemaVersion": 9, "minSchemaVersion": 9,
+                             "supported": 8, "class": "breaking" })
+                )
+            );
+        }
     }
 
     #[test]

@@ -12,6 +12,6 @@ export const NOTE_MAX_BYTES = 16 * 1024;
 export const AgentNotePayload = Schema.Struct({ projectId: Schema.String, text: Schema.String });
 export type AgentNotePayload = typeof AgentNotePayload.Type;
 
-/** `node`: the note node's id; `file`: its text's path, relative to the project folder. */
-export const AgentNoteSuccess = Schema.Struct({ node: Schema.String, file: Schema.String });
+/** `node`: the note node's id; `path`: its text's file, relative to the project folder. */
+export const AgentNoteSuccess = Schema.Struct({ node: Schema.String, path: Schema.String });
 export type AgentNoteSuccess = typeof AgentNoteSuccess.Type;

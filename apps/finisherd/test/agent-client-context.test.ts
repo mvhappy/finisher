@@ -5,13 +5,18 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ClientContext, FinError, Node } from "@finisher/contracts";
+import type { ClientContext, FinError, Node, Principal, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { CLIENT_CONTEXT_NOTE, clientContextBlock, contextOf, returnedSaid, storedSteers } from "../src/agent/client-context.ts";
 import { historyFromNodes } from "../src/agent/builtin/loop-history.ts";
 import { LOOP_LIMITS } from "../src/agent/builtin/loop.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { type ReadAt, readAtFor } from "../src/agent/read-at.ts";
+import { sessionAuthor } from "../src/agent/reach.ts";
+import type { ChainHooks } from "../src/chain/hooks.ts";
+import type { ChainProjects } from "../src/chain/resolve.ts";
+import { finError } from "../src/errors.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
 import { hookContextBlock } from "../src/agent/hook-context.ts";
 import { AgentStore } from "../src/agent/store.ts";
@@ -32,6 +37,18 @@ describe("clientContextBlock", () => {
     expect(block).toBe(
       ["<client-context>", CLIENT_CONTEXT_NOTE, "timeline: tl1", "selection: item c1, marker m1", "playhead: 25/2", "visible: 10 to 20", "</client-context>"].join("\n"),
     );
+  });
+
+  test("read_at_line_after_visible", () => {
+    const base = { visible: { from: "10", to: "20" }, timeline: "tl1" };
+    const lines = (ctx: ClientContext, head?: number) => clientContextBlock(ctx, head).split("\n").slice(2, -1);
+    expect(lines({ ...base, branch: "main", rev: 4 })).toEqual(["timeline: tl1", "visible: 10 to 20", "read at: branch main, rev 4"]);
+    expect(lines({ branch: "main" })).toEqual(["read at: branch main"]);
+    expect(lines({ rev: 4 })).toEqual(["read at: rev 4"]);
+    // The "moved" line only from a head read at delivery, and only when the rev is below it.
+    expect(lines({ branch: "main", rev: 4 }, 7)).toEqual(["read at: branch main, rev 4", "the branch has moved since (head 7)"]);
+    expect(lines({ branch: "main", rev: 7 }, 7)).toEqual(["read at: branch main, rev 7"]);
+    expect(lines({ branch: "main" }, 7)).toEqual(["read at: branch main"]);
   });
 
   test("an id cannot close the block or pass as the person", () => {
@@ -331,6 +348,140 @@ describe("delivery to the provider and the node", () => {
     expect(first.content[0]!.text).toBe(h.adapter.log.turns[0]!.text);
   });
 
+  // `branch?` and `rev?` (#319, arch D41): a `read at` line, and a "moved since" line from the
+  // head read once at delivery, only for a branch the caller and the session may both read.
+  const AT: ClientContext = { ...CTX, branch: "main", rev: 1 };
+  const MOVED = (head: number) => `the branch has moved since (head ${head})`;
+  /** A read check that lets `by` read every branch that resolves (the fake registry's), recording its calls. */
+  function readAt(h: ReturnType<typeof harness>, allow = true) {
+    const calls: string[] = [];
+    const check: ReadAt = async (s, branch) => {
+      calls.push(branch);
+      if (!allow) return undefined;
+      return h.registry.list(s.projectId).find((b) => b.id === branch || b.name === branch)?.id;
+    };
+    return { check, calls };
+  }
+
+  test("moved_line_when_rev_below_head", async () => {
+    const h = harness([ENDS]);
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    const r = readAt(h);
+    // `main` is at seq 3 in the fake registry; the person read it at 1.
+    await run(h.runtime.prompt(session.id, "caption these", PEOPLE, undefined, AT, r.check));
+    await until(() => h.adapter.log.turns.length === 1, "the turn");
+    const text = h.adapter.log.turns[0]!.text;
+    expect(text).toContain("read at: branch main, rev 1");
+    expect(text).toContain(MOVED(3));
+    expect(said(session.id)).toEqual([{ text: "caption these", clientContext: AT, clientContextHead: 3, trigger: "prompt" }]);
+    expect(r.calls).toEqual(["main"]);
+    // At the head: no "moved" line.
+    await until(() => status(session.id) === "idle", "idle");
+    await run(h.runtime.prompt(session.id, "and these", PEOPLE, undefined, { ...AT, rev: 3 }, r.check));
+    await until(() => h.adapter.log.turns.length === 2, "the second turn");
+    expect(h.adapter.log.turns[1]!.text).toContain("read at: branch main, rev 3");
+    expect(h.adapter.log.turns[1]!.text).not.toContain("moved since");
+  });
+
+  test("no_moved_line_for_unreadable_branch", async () => {
+    const h = harness([ENDS]);
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    // An unknown branch, rendered as given and nothing else.
+    await run(h.runtime.prompt(session.id, "caption these", PEOPLE, undefined, { ...AT, branch: "nope" }, readAt(h).check));
+    await until(() => h.adapter.log.turns.length === 1, "the turn");
+    expect(h.adapter.log.turns[0]!.text).toContain("read at: branch nope, rev 1");
+    expect(h.adapter.log.turns[0]!.text).not.toContain("moved since");
+    expect(said(session.id)[0]).not.toHaveProperty("clientContextHead");
+  });
+
+  test("a rev alone is read on the session's branch; without a check no head is read", async () => {
+    const h = harness([ENDS, ENDS]);
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    const r = readAt(h);
+    await run(h.runtime.prompt(session.id, "caption these", PEOPLE, undefined, { rev: 0 }, r.check));
+    await until(() => h.adapter.log.turns.length === 1, "the turn");
+    const own = session.rootBranch ?? session.base.branch;
+    expect(r.calls).toEqual([own]);
+    expect(h.adapter.log.turns[0]!.text).toContain("read at: rev 0");
+    expect(h.adapter.log.turns[0]!.text).toContain("moved since");
+    // Without a check (a call the RPC layer did not hand one), no head is read.
+    const { session: other } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    await run(h.runtime.prompt(other.id, "caption these", PEOPLE, undefined, AT));
+    await until(() => h.adapter.log.turns.length === 2, "the other turn");
+    expect(h.adapter.log.turns[1]!.text).toContain("read at: branch main, rev 1");
+    expect(h.adapter.log.turns[1]!.text).not.toContain("moved since");
+  });
+
+  test("rebuild_uses_stored_head", async () => {
+    const h = harness([WORKING]);
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    await run(h.runtime.prompt(session.id, "caption these", PEOPLE, undefined, AT, readAt(h).check));
+    await until(() => h.adapter.log.turns.length === 1, "the turn");
+    // The branch moves on after delivery: the rebuilt text keeps the head the provider was told.
+    const main = h.registry.list("P1").findIndex((b) => b.id === "main");
+    h.registry.list("P1")[main] = { ...h.registry.list("P1")[main]!, head: 9 };
+    const first = historyFromNodes(store.nodes(session.id), LOOP_LIMITS)[0] as unknown as { content: Array<{ text: string }> };
+    expect(first.content[0]!.text).toBe(h.adapter.log.turns[0]!.text);
+    expect(first.content[0]!.text).toContain(MOVED(3));
+  });
+
+  test("prompt_with_context_leaves_cursor_table", async () => {
+    const h = harness([ENDS]);
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    await run(h.runtime.prompt(session.id, "caption these", PEOPLE, undefined, AT, readAt(h).check));
+    await until(() => h.adapter.log.turns.length === 1, "the turn");
+    expect(store.cursors.ofAuthor(sessionAuthor(session))).toEqual([]);
+  });
+
+  test("branch_outside_callers_reach_discloses_no_head (runtime)", async () => {
+    const h = harness([ENDS]);
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1" }, PEOPLE, META));
+    const r = readAt(h, false);
+    await run(h.runtime.prompt(session.id, "caption these", PEOPLE, undefined, AT, r.check));
+    await until(() => h.adapter.log.turns.length === 1, "the turn");
+    expect(r.calls).toEqual(["main"]);
+    expect(h.adapter.log.turns[0]!.text).toContain("read at: branch main, rev 1");
+    expect(h.adapter.log.turns[0]!.text).not.toContain("moved since");
+    expect(said(session.id)[0]).not.toHaveProperty("clientContextHead");
+  });
+
+  test("held_steer_checks_its_own_caller", async () => {
+    const h = harness([{ name: "tool-held", turns: [[{ emit: [{ type: "toolStarted", providerId: "call_1", tool: "fin", input: { argv: ["view"] } }] }, { awaitTool: "call_1" }, { emit: [msg("done"), done] }]], capabilities: { steer: false } }]);
+    await h.runtime.boot();
+    h.tool.hold = true;
+    const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "first" }, PEOPLE, META));
+    await until(() => h.tool.waiting().length === 1, "the tool running");
+    const yes = readAt(h);
+    const no = readAt(h, false);
+    // Each steer is checked when it is taken, with its own caller's check.
+    expect(await run(h.runtime.steer(session.id, "a", PEOPLE, AT, yes.check))).toEqual({ queued: true });
+    expect(await run(h.runtime.steer(session.id, "b", PEOPLE, { ...AT, rev: 2 }, no.check))).toEqual({ queued: true });
+    expect([yes.calls, no.calls]).toEqual([["main"], ["main"]]);
+    h.tool.hold = false;
+    h.tool.release();
+    await until(() => h.adapter.log.turns.length === 2, "the held steers' turn");
+    // The last context is the second caller's, which may not read `main`: no head.
+    expect(h.adapter.log.turns[1]!.text).toContain("read at: branch main, rev 2");
+    expect(h.adapter.log.turns[1]!.text).not.toContain("moved since");
+    expect(said(session.id)[1]).toEqual({ text: "a\n\nb", clientContext: { ...AT, rev: 2 }, trigger: "steer" });
+  });
+
+  test("a live steer's head is read when it is taken", async () => {
+    const h = harness([WORKING]);
+    await h.runtime.boot();
+    const { session } = await run(h.runtime.start({ projectId: "P1", prompt: "first" }, PEOPLE, META));
+    await until(() => h.adapter.log.turns.length === 1, "the turn");
+    await run(h.runtime.steer(session.id, "trim", PEOPLE, AT, readAt(h).check));
+    expect(h.adapter.log.steers[0]!.text).toContain(MOVED(3));
+    expect(said(session.id)[1]).toEqual({ text: "trim", clientContext: AT, clientContextHead: 3, trigger: "steer" });
+  });
+
   test("client_context_is_journal_content_never_meta", async () => {
     const s = openStores(dir, { diagnostics: "on", training: "on" });
     cleanups.push(() => s.close());
@@ -381,6 +532,17 @@ describe("returnedSaid", () => {
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: null } }));
     expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "odd", text: "a + block" }]);
   });
+
+  test("a stored context's unknown fields are dropped on the restored entry (#606)", async () => {
+    const sel = [{ kind: "item", id: "c1" }];
+    const notice = {
+      sessionId: "s1",
+      kind: "notice" as const,
+      payload: { steerReturned: { steers: [{ nodeId: "n1", text: "a + block" }] } },
+    };
+    const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: { selection: sel, extra: "x", playhead: "1/2" } } }));
+    expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "n1", text: "a", clientContext: { selection: sel, playhead: "1/2" } }]);
+  });
 });
 
 describe("contextOf", () => {
@@ -400,5 +562,47 @@ describe("storedSteers", () => {
       { text: "retry" },
       { text: "keep", context: ctx },
     ]);
+  });
+});
+
+// The check `rpc.ts` hands the runtime (#319 review fixes): the caller passes the chain's checks
+// for a read of `{projectId, branch}` (as `snapshot.get`), and the branch is in the session's reach.
+describe("readAtFor", () => {
+  const S = { id: "s1", projectId: "P1", rootBranch: "agent.r-1", base: { branch: "main", seq: 3 } } as unknown as Session;
+  const projects = {
+    isOpen: () => true,
+    dirOf: () => undefined,
+    resolveBranch: (_p: string, ref: string) => (ref === "main" || ref === "main#main" ? Effect.succeed("main") : Effect.fail(finError("BRANCH_NOT_FOUND", `no branch ${ref}`, { branch: ref }))),
+    branches: () => Effect.succeed([{ id: "main", createdBy: "local" }]),
+  } as unknown as ChainProjects;
+  const reader = (p: Partial<Principal> = {}): Principal => ({ kind: "local", id: "local", scopes: ["project.read"], projects: ["P1"], branches: "*", human: true, ...p });
+  const inReach = (ok: boolean) => {
+    const asked: string[] = [];
+    return { asked, f: (s: Session, id: string) => Effect.sync(() => (asked.push(`${s.id}:${id}`), ok)) };
+  };
+
+  test("a branch the caller and the session may read: its id", async () => {
+    const r = inReach(true);
+    expect(await readAtFor({ projects, inReach: r.f }, reader())(S, "main#main")).toBe("main");
+    expect(r.asked).toEqual(["s1:main"]);
+    // Unknown: nothing.
+    expect(await readAtFor({ projects, inReach: r.f }, reader())(S, "nope")).toBeUndefined();
+  });
+
+  test("branch_outside_callers_reach_discloses_no_head", async () => {
+    const r = inReach(true);
+    // Another project's reader, and one without `project.read`.
+    expect(await readAtFor({ projects, inReach: r.f }, reader({ projects: ["P2"] }))(S, "main")).toBeUndefined();
+    expect(await readAtFor({ projects, inReach: r.f }, reader({ scopes: [] }))(S, "main")).toBeUndefined();
+    // The chain's hooks refuse it (a session's mode, a child check).
+    const hooks = { authorize: () => Effect.fail(finError("SCOPE_DENIED", "no", { tag: "snapshot.get", scopes: [] })) } as unknown as ChainHooks;
+    expect(await readAtFor({ projects, hooks, inReach: r.f }, reader())(S, "main")).toBeUndefined();
+    expect(r.asked).toEqual([]);
+  });
+
+  test("branch_outside_session_reach_discloses_no_head", async () => {
+    const r = inReach(false);
+    expect(await readAtFor({ projects, inReach: r.f }, reader())(S, "main")).toBeUndefined();
+    expect(r.asked).toEqual(["s1:main"]);
   });
 });

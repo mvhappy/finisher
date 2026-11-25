@@ -54,7 +54,7 @@ Effect.runFork(
 const local = await connectProved({ info: await info, serverData }, "local");
 const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
 ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaaP", 0, [addAsset()])));
-const s = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "trim c1" })).session;
+const s = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "claudeCode", prompt: "trim c1" })).sessionInfo;
 
 // A `tx` or a file point is reached once the call's `toolCall` node is stored too: the CLI runs
 // the shell as soon as it wrote the `tool_use` line, while the server reads that line and stores

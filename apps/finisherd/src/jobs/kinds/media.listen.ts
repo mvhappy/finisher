@@ -23,6 +23,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
+import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
 export const MEDIA_LISTEN = "media.listen";
 
@@ -46,23 +47,7 @@ export function listenDedupe(p: ListenParams): string | undefined {
 
 const invalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "submit a media.listen through fin listen");
 
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out = new Set<string>();
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.add(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted (the worker notes the source missing).
-    }
-  }
-  return [...out].sort();
-}
 
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
 /** `media.listen` v1. */
 export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, ListenResult> {
@@ -83,6 +68,7 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
     files: [
       { name: "in/snapshot.json", mode: "read" },
       { name: "in/manifest.json", mode: "read" },
+      ...INPUT_FILES,
     ],
     dedupe: listenDedupe,
     journal: mediaJournal,
@@ -96,15 +82,16 @@ export function mediaListenKind(deps: ListenKindDeps): KindSpec<ListenParams, Li
         const inDir = join(dirs.job, "in");
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
         const { planSamples: _, ...request } = p;
-        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: ReadonlyArray<{ at: string; blake3: string }>; sources: ReadonlyArray<string> }>(projectId, p.branch, (engine, branch) =>
-          engine.prepareListenJob(branch, p.timeline, String(p.from), String(p.to), inDir, JSON.stringify(request), p.rev ?? null),
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<{ rev: number; planSamples: ReadonlyArray<{ at: string; blake3: string }>; legacy: Readonly<Record<string, string>> }>(projectId, p.branch, (engine, branch, r) =>
+          ((roots = r), engine.prepareListenJob(branch, p.timeline, String(p.from), String(p.to), inDir, JSON.stringify(request), p.rev ?? null)),
         );
         const cache = deps.cache();
-        const pcmFiles = cache === undefined ? [] : yield* Effect.tryPromise({ try: () => cache.attachPcm(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
-        const reads = yield* Effect.promise(() => canonical([...done.sources, ...pcmFiles]));
-        return { extra: { planSamples: done.planSamples, rev: done.rev, reads } };
+        if (cache !== undefined) yield* Effect.tryPromise({ try: () => cache.attachPcm(inDir, `job:${ctx.job.id}`, [projectId]), catch: toFinError });
+        yield* bindInputs(ctx, { projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy, ...(cache?.root === undefined ? {} : { cacheRoot: cache.root }) });
+        return { extra: { planSamples: done.planSamples, rev: done.rev } };
       }),
-    reads: readsOf,
     onSucceeded: (ctx) => Effect.succeed(ctx.result),
   };
 }

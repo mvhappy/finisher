@@ -9,26 +9,14 @@
 //! `build.rs` compiles nothing. A crate of its own with no features, so the C build runs once per
 //! profile. The safe wrapper is `fin-codecs`' `vpx/ffi.rs`.
 
-#[cfg(test)]
-mod version;
-
-#[cfg(test)]
-mod tests {
-    /// libvpx is built on both shipped Linux targets, x86_64 and aarch64 (#376), and nowhere
-    /// else.
-    #[test]
-    fn built_on_the_shipped_linux_targets() {
-        let linux = cfg!(target_os = "linux");
-        let shipped = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
-        assert_eq!(super::BUILT, linux && shipped);
-    }
-}
-
 /// Whether this target links libvpx: Linux x86_64 and aarch64 (`build.rs` keeps the same rule).
 pub const BUILT: bool = cfg!(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
 ));
+
+#[cfg(test)]
+mod version;
 
 #[cfg(all(
     target_os = "linux",
@@ -278,3 +266,13 @@ mod linux {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use linux::*;
+
+#[cfg(test)]
+mod tests {
+    /// `BUILT` says what the build script decided (two rules written apart, #588): it builds
+    /// libvpx on Linux x86_64 and aarch64 (#376) and nowhere else.
+    #[test]
+    fn built_is_what_the_build_script_decided() {
+        assert_eq!(super::BUILT, option_env!("FIN_VPX_TARGET").is_some());
+    }
+}

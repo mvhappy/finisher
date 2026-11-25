@@ -25,8 +25,8 @@
 //!      mask (a plugin key's private temp, a holder's data directory; sp8 §16.1).
 //! 4. **Project state**: a mask with any right beyond read and execute is refused on a
 //!    project folder itself (a folder holding `finisher.project.json`) and on its
-//!    `.finisher/`, `assets/`, `finisher.project.json`, `finisher.rules.json` and below (the
-//!    profiles' `protect` roots). Residual: an inheritable write grant on a folder that holds a
+//!    `.finisher/`, `assets/`, `finisher.project.json`, `finisher.rules.json`,
+//!    `finisher.remembered.json` and below (the profiles' `protect` roots). Residual: an inheritable write grant on a folder that holds a
 //!    project somewhere below is not found (that would walk the subtree).
 //!
 //! **One form of each path** ([`Rules::resolve`]): the path is resolved once on entry (links,

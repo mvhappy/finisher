@@ -20,5 +20,10 @@ export async function commitJobOutput(from, to, maxBytes, copy, options, cancel)
   return call(sync(() => native.commitJobOutput(from, to, maxBytes, copy ?? null, options ?? null, cancel ?? null)));
 }
 
+/** Binds a media job's inputs where they are on this server (#327); see `probe.d.ts`. */
+export function materialiseMediaInputs(inputDir, request) {
+  return call(native.materialiseMediaInputs(inputDir, request));
+}
+
 /** A commit's cancel flag (6E Task 13); see `probe.d.ts`. */
 export const CommitCancel = native.CommitCancel;

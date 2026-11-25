@@ -160,7 +160,7 @@ impl Originals {
     fn of(fx: &Fx) -> Originals {
         Originals {
             paths: (fx.p.assets.values())
-                .map(|a| (a.id.clone(), PathBuf::from(&a.path)))
+                .map(|a| (a.id.clone(), PathBuf::from(&a.location.path)))
                 .collect(),
             pts: fx.pts(),
             readers: HashMap::new(),
@@ -497,9 +497,10 @@ fn t5_dissolve_and_blend() {
             id: "$x".into(),
             track: "t1".into(),
             between: ["$c1".into(), "$c2".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: q("1"),
             curve: Curve::Linear,
+            params: Default::default(),
         }
         .into(),
         TrackAdd {
@@ -827,7 +828,7 @@ mod macos_h264 {
     use fin_container::{CodecConfig, Demuxer};
 
     use super::*;
-    use crate::render_support::qualified;
+    use crate::render_support::{qualified, qualified_by_check};
 
     fn h264_or_skip(name: &str) -> bool {
         if !media_support::platform_gpu_or_skip(name) {
@@ -873,18 +874,26 @@ mod macos_h264 {
         ((avcc[1], avcc[3]), (avcc[9], avcc[11]))
     }
 
+    /// 6E Task 34 (replaces Task 20's `t5_h264_videotoolbox_social`): this machine's real
+    /// quality check runs on VideoToolbox's hardware H.264 encoder, the export of the social
+    /// template takes it qualified (the report's `video.qualified` is the check's worst frame),
+    /// and the file meets T5 with exact ids.
     #[test]
-    fn t5_h264_videotoolbox_social() {
-        if !h264_or_skip("t5_h264_videotoolbox_social") {
+    fn t5_h264_vt_hardware_social() {
+        if !h264_or_skip("t5_h264_vt_hardware_social") {
             return;
         }
         let fx = two_cuts();
-        // VideoToolbox's hardware encoder exports once it passed this machine's check (OD4).
-        let params = qualified(params(&fx.p, "social-9x16-1080p", q("0"), q("4")));
+        let params = qualified_by_check(params(&fx.p, "social-9x16-1080p", q("0"), q("4")));
+        let q = (params.qualified.iter())
+            .find(|q| q.backend == "videotoolbox")
+            .expect("VideoToolbox passed this machine's check");
         let (job, report) = render(&fx.p, &params);
         assert_videotoolbox("social", &report);
+        let got = report.video.qualified.expect("the report names the check");
+        assert_eq!((got.psnr, got.ssim), (q.psnr, q.ssim));
         let out = job.out().join("export.mp4");
-        t5("h264_videotoolbox_social", &fx, &params, &out, &report);
+        t5("h264_vt_hardware_social", &fx, &params, &out, &report);
         ids_exact(&fx, &params, &out);
     }
 

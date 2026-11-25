@@ -18,6 +18,7 @@ import { commandsOf } from "../src/agent/command-of.ts";
 import { commandRunOf } from "../src/plugins/host/command-journal.ts";
 import { keyTmpDir } from "../src/plugins/host/keys.ts";
 import { LOCAL } from "../src/principal.ts";
+import { wireJson } from "../src/strict-errors.ts";
 import { addAsset, insert, tx } from "./support/ndjson-client.ts";
 import { type CommandRig, commandRig, errorOf, value } from "./support/plugin-command-rig.ts";
 
@@ -185,7 +186,9 @@ describe("plugin commands", () => {
     for (let i = 0; i < 400 && !jobsOf(r).some((j) => j.state === "running"); i++) await new Promise((x) => setTimeout(x, 25));
     await r.commit(tx("t-del", now, [{ op: "clip.delete", clip: r.ids["$c"] }]));
     const lost = value(await conflicting);
-    expect(lost).toEqual({ outcome: "conflict", rev: now, ops: [{ op: "clip.delete", clip: r.ids["$c"] }] });
+    expect(lost).toMatchObject({ outcome: "conflict", rev: now, ops: [{ op: "clip.delete", clip: r.ids["$c"] }] });
+    // The CONFLICT's details, naming the record that refused it (#634).
+    expect((lost.details as { conflicts: Array<{ details: { since: unknown } }> }).conflicts[0]!.details.since).toMatchObject({ rev: now + 1, author: "test" });
     expect(r.runs.at(-1)).toMatchObject({ outcome: "conflict" });
   });
 
@@ -231,7 +234,7 @@ describe("plugin commands", () => {
     expect(r.host.calls.heldSnapshots()).toBe(0);
   });
 
-  test("plugin_asset_paths: absolute asset.add is refused without the path; a redacted name written back keeps the real path (#439)", async () => {
+  test("plugin_asset_paths: an asset.add outside the project is refused without the path; the location read is written back as it is (#439, arch D40)", async () => {
     const r = await rig();
     const head = await r.head();
     const secret = "/Users/someone/Secret Project/b.mov";
@@ -245,22 +248,23 @@ describe("plugin commands", () => {
     expect(await r.head()).toBe(head);
     // A project-relative path is the plugin's to add.
     expect(value(await r.runCommand("edit", { out: txOut([addAsset("$ok", "media/ok.mov")]) }))).toMatchObject({ outcome: "accepted" });
-    // The rig's asset is linked at `/media/a.mov`: the plugin read `a.mov` and writes it back
-    // with a new fingerprint; the real path stays, in the project and in the journal.
-    const update = (path: string) => ({ op: "asset.update", id: r.ids["$a"], kind: "media", path, fingerprint: "fp2", duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
-    const done = value(await r.runCommand("edit", { out: txOut([update("a.mov")]) }));
+    // Schema 9 (arch D40): the rig's asset is at the project location `media/a.mov`, which the
+    // plugin reads as it is and writes back with a new fingerprint; the location stays.
+    const fp = `fp2:${"1".repeat(64)}`;
+    const own = { root: { kind: "project" }, path: "media/a.mov" };
+    const update = (location: unknown) => ({ op: "asset.update", id: r.ids["$a"], kind: "media", location, fingerprint: fp, duration: "600", video: { width: 1920, height: 1080, rate: "30" } });
+    const done = value(await r.runCommand("edit", { out: txOut([update(own)]) }));
     expect(done).toMatchObject({ outcome: "accepted" });
     const got = (await Effect.runPromise(r.projects.txGet(r.projectId, done.txId!))) as CommittedTx;
-    expect(got.tx.ops).toMatchObject([{ op: "asset.update", path: "/media/a.mov", fingerprint: "fp2" }]);
-    expect(JSON.stringify(got)).not.toContain('"a.mov"');
-    const assets = ((await Effect.runPromise(r.projects.snapshot(r.projectId, "main"))).project as { assets: Record<string, { path: string; fingerprint: string }> }).assets;
-    expect(assets[r.ids["$a"]!]).toMatchObject({ path: "/media/a.mov", fingerprint: "fp2" });
-    // Another absolute path is refused.
-    const moved = errorOf(await r.runCommand("edit", { out: txOut([update("/elsewhere/a.mov")]) }));
+    expect(got.tx.ops).toMatchObject([{ op: "asset.update", location: own, fingerprint: fp }]);
+    const assets = ((await Effect.runPromise(r.projects.snapshot(r.projectId, "main"))).project as { assets: Record<string, { location: unknown; fingerprint: string }> }).assets;
+    expect(assets[r.ids["$a"]!]).toMatchObject({ location: own, fingerprint: fp });
+    // A file outside the project (a linked folder's, by id) is refused.
+    const moved = errorOf(await r.runCommand("edit", { out: txOut([update({ root: { kind: "folder", id: "01jf0000000000000000000000" }, path: "a.mov" })]) }));
     expect((moved?.details as { problems: unknown[] }).problems).toMatchObject([{ details: { reason: "absolutePath", op: 0 } }]);
-    expect(JSON.stringify(moved)).not.toContain("elsewhere");
-    // A relative path whose `..` leaves the project is refused the same way (owner, #439).
-    for (const out of [txOut([addAsset("$c", "../Secret/c.mov")]), txOut([update("media/../../Secret/a.mov")])]) {
+    // A `legacy` path whose `..` leaves the project is refused the same way (owner, #439).
+    const legacy = (path: string) => ({ root: { kind: "legacy" }, path });
+    for (const out of [txOut([{ ...addAsset("$c"), location: legacy("../Secret/c.mov") }]), txOut([update(legacy("media/../../Secret/a.mov"))])]) {
       const e = errorOf(await r.runCommand("edit", { out }));
       expect((e?.details as { problems: unknown[] }).problems).toMatchObject([{ details: { reason: "absolutePath", op: 0 } }]);
       expect(JSON.stringify(e)).not.toContain("Secret");
@@ -287,6 +291,8 @@ describe("plugin commands", () => {
       const e = errorOf(await fail({ code, message: `acme says ${code}`, details: { fix: "call acme", origin: "acme" } }));
       expect([code, e?.code, e?.details, e?.fix]).toEqual([code, "PLUGIN_COMMAND_FAILED", { cause: "plugin" }, undefined]);
       expect(JSON.stringify(e)).not.toContain("acme");
+      // On the wire it carries its carrier's class (#323 Task 3b), whatever the plugin's own code was.
+      expect((JSON.parse(wireJson({ error: { code: e?.code, message: e?.message, details: e?.details } })) as { error: { class?: string } }).error.class, code).toBe("conflict");
     }
   });
 

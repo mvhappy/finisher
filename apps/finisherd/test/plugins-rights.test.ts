@@ -45,7 +45,7 @@ const projects: ChainProjects = {
   isOpen: () => true,
   dirOf: () => undefined,
   resolveBranch: (_, ref) => Effect.succeed(ref),
-  branches: () => Effect.succeed(BRANCHES.map((b) => ({ ...b, createdBy: "x" }))),
+  branches: () => Effect.succeed(BRANCHES.map((b) => ({ ...b, author: "x" }))),
 };
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: P_OWN, role: "editor", rootBranch: "br1" } as unknown as Session;
@@ -218,6 +218,26 @@ describe("reach", () => {
     expect(await code((authorizeMethod(stale, "project.view", { project: P_OWN, branch: "br2" }, deps())))).toBe("BRANCH_NOT_ALLOWED");
     // The answer names the branch, as the chain's own `BRANCH_NOT_ALLOWED` does.
     expect((await failure(read("br3"))).details).toMatchObject({ branch: "br3" });
+  });
+
+  test("a refused host read says read, never write (#603): every BRANCH_NOT_ALLOWED path of a plugin's branch read", async () => {
+    const agent = rightsOf(AGENT, ALL_GRANTS, "br1");
+    const { branch: _b, ...stripped } = agent;
+    const refusals = [
+      authorizeMethod(agent, "project.view", { project: P_OWN }, deps()),
+      authorizeMethod(stripped, "project.snapshot", { project: P_OWN, branch: "main" }, deps()),
+      authorizeMethod({ ...agent, branch: { root: "br1", subtree: false } }, "project.view", { project: P_OWN, branch: "br2" }, deps()),
+      authorizeMethod(agent, "project.view", { project: P_OWN, branch: "br3" }, deps()),
+      authorizeMethod(agent, "project.view", { project: P_OWN, branch: "kid" }, deps([SESSION, CHILD])),
+      authorizeMethod({ ...agent, branch: { root: "br2", subtree: true } }, "project.view", { project: P_OWN, branch: "br2" }, deps()),
+      authorizeMethod(agent, "project.view", { project: P_OWN, branch: "br1" }, deps([])),
+    ];
+    for (const [i, r] of refusals.entries()) {
+      const e = await failure(r);
+      expect(e.code, `refusal ${i}`).toBe("BRANCH_NOT_ALLOWED");
+      expect(e.message, `refusal ${i}`).toMatch(/^plugin\.call: this credential may not read branch/);
+      expect(`${e.message} ${e.fix ?? ""}`, `refusal ${i}`).not.toMatch(/write/);
+    }
   });
 });
 

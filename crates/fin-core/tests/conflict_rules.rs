@@ -32,6 +32,7 @@ fn commit(p: &Project, ops: Vec<Op>, tx_id: &str) -> (CommittedTx, Project) {
     }
     .unwrap_or_else(|e| panic!("{tx_id} does not apply: {e}"));
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,
@@ -447,9 +448,10 @@ fn every_op_has_a_footprint() {
             id: id.into(),
             track: "t1".into(),
             between: ["c1".into(), "c2".into()],
-            kind: fin_core::TransitionKind::Dissolve,
+            kind: fin_core::TransitionKind::Dissolve.into(),
             duration: secs(1),
             curve: fin_core::Curve::Linear,
+            params: Default::default(),
         }
         .into()
     };
@@ -607,8 +609,10 @@ fn every_op_has_a_footprint() {
             fin_core::AssetUpdate {
                 id: "a1".into(),
                 kind: fin_core::AssetKind::Media,
-                path: "/media/v2.mov".into(),
-                fingerprint: "fp2".into(),
+                location: fin_core::AssetLocation::project("media/v2.mov"),
+                fingerprint: "fp2:30bab95953620a6938ca0114f3bdb71410839b0ca0bb66dcf304369dcb3cb7e6"
+                    .into(),
+                content_hash: None,
                 duration: lib.assets["a1"].duration,
                 video: lib.assets["a1"].video.clone(),
                 audio: lib.assets["a1"].audio.clone(),
@@ -617,6 +621,16 @@ fn every_op_has_a_footprint() {
                 font: None,
                 lut: None,
                 pins: std::collections::BTreeMap::new(),
+            }
+            .into(),
+            vec![],
+        ),
+        (
+            lib.clone(),
+            fin_core::AssetHash {
+                id: "a1".into(),
+                fingerprint: lib.assets["a1"].fingerprint.clone(),
+                content_hash: Some(blake3('e')),
             }
             .into(),
             vec![],
@@ -777,11 +791,22 @@ fn every_op_has_a_footprint() {
                     && f.uses.is_empty()
             }
             Op::AssetUpdate(u) => {
-                let params = ["path", "fingerprint", "duration", "video", "audio"];
+                let params = [
+                    "location",
+                    "fingerprint",
+                    "contentHash",
+                    "duration",
+                    "video",
+                    "audio",
+                ];
                 f.touches
                     == params
                         .map(|p| (u.id.clone(), Touch::Param(p.into())))
                         .to_vec()
+                    && f.uses.is_empty()
+            }
+            Op::AssetHash(h) => {
+                f.touches == [(h.id.clone(), Touch::Param("contentHash".into()))]
                     && f.uses.is_empty()
             }
             Op::ParamSet(s) => f.touches == [(s.item.clone(), Touch::Param(s.path.clone()))],
@@ -833,6 +858,14 @@ fn every_op_has_a_footprint() {
             }
             Op::StyleAdd(a) => f.creates == [a.id.clone()] && f.uses.is_empty(),
             Op::StyleSet(s) => f.touches == [(s.style.clone(), Touch::Param(s.path.clone()))],
+            // #316: it conflicts with a `style.set safeZone`, and records its own path.
+            Op::StyleSetSafeArea(s) => {
+                f.touches
+                    == [
+                        (s.style.clone(), Touch::Param("safeZone".into())),
+                        (s.style.clone(), Touch::Param("safeArea".into())),
+                    ]
+            }
             Op::StyleRemove(r) => {
                 f.removes == [r.style.clone()] && f.touches == [(r.style.clone(), Touch::Exists)]
             }
@@ -892,6 +925,9 @@ fn every_op_has_a_footprint() {
                 f.touches == mask_touches(&s.item) && f.uses == [s.mask.matte.clone()]
             }
             Op::MaskRemove(r) => f.touches == mask_touches(&r.item) && f.uses.is_empty(),
+            // The test-only synthetic op (#317) is in no table of this file.
+            #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+            Op::SkewProbe(_) => unreachable!("skew.probe is not listed here"),
         };
         assert!(want, "{}: {f:?}", op.name());
         assert!(
@@ -899,7 +935,7 @@ fn every_op_has_a_footprint() {
             "{f:?}"
         );
     }
-    assert_eq!(seen.len(), 54);
+    assert_eq!(seen.len(), 56);
 }
 
 /// What a mask op touches on `item`: its `mask` group, then each mask path.
@@ -922,11 +958,11 @@ fn mask_ops(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
         kind: fin_core::AssetKind::Matte,
         ..fin_core::AssetAdd::media(
             "$m",
-            "/m/matte.mp4",
+            fin_core::AssetLocation::project("m/matte.mp4"),
             secs(10),
             Some(fin_core::VideoInfo::coded(1920, 1080, secs(30))),
             None,
-            "fp-m",
+            "fp2:2c7f9141283c3b8002d81d9766397cd850e4237dbe4eb44c21ffb157a8cfef92",
         )
     };
     let set: Op = fin_core::MaskSet {
@@ -972,6 +1008,8 @@ fn styles_and_fonts(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
         name: "S".into(),
         from: Some("preset:bold".into()),
         set: Default::default(),
+        safe_area: None,
+        origin: None,
     }
     .into();
     let pin: Op = FontPinOp {
@@ -990,6 +1028,15 @@ fn styles_and_fonts(p: &Project) -> Vec<(Project, Op, Vec<&'static str>)> {
                 style: "st1".into(),
                 path: "color".into(),
                 value: None,
+            }
+            .into(),
+            vec![],
+        ),
+        (
+            styled.clone(),
+            fin_core::StyleSetSafeArea {
+                style: "st1".into(),
+                area: None,
             }
             .into(),
             vec![],

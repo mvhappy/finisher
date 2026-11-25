@@ -29,7 +29,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::ids::IdAlloc;
 use crate::model::{Item, Project};
-use crate::ops::item_insert::check_body;
+use crate::ops::item_insert::{check_body, defer_not_yet};
 use crate::ops::item_slide::START;
 use crate::ops::util::{
     OpDiff, TrackAt, carve, check_effect_domains, check_mask_domain, check_unlocked,
@@ -94,8 +94,13 @@ fn check_legs(project: &Project, legs: &[Leg], mode: InsertMode) -> Result<(), C
 }
 
 /// The members' legs, checked: the named item fits the target track on its timeline; policy:
-/// the locks and non-negative targets.
-fn plan(project: &Project, m: &ItemMove, bindings: &Bindings) -> Result<Vec<Leg>, CoreError> {
+/// the locks and non-negative targets. A generator's track-kind `notYet` is returned, not
+/// raised: the caller raises it after the members' positions are judged too (#757).
+fn plan(
+    project: &Project,
+    m: &ItemMove,
+    bindings: &Bindings,
+) -> Result<(Vec<Leg>, Option<CoreError>), CoreError> {
     let id = bindings.resolve(&m.item)?;
     let to = track_index(project, &bindings.resolve(&m.track)?)?;
     let (from, ci) = item_index(project, &id)?;
@@ -107,15 +112,23 @@ fn plan(project: &Project, m: &ItemMove, bindings: &Bindings) -> Result<Vec<Leg>
         .with_details(json!({ "item": id, "track": to.get(project).id }))
         .with_fix("move it to a track of its own timeline"));
     }
+    // The named item's locks first, as `item.insert`: a locked track is the conflict a person
+    // resolves, which a body's refusal (a generator's `notYet`) must not mask (#706). Policy
+    // only: replay skips them. Each member's are checked again below.
+    check_unlocked(from.get(project), Some(&id), bindings)?;
+    check_unlocked(to.get(project), Some(&id), bindings)?;
     let named = &from.get(project).items[ci];
-    check_body(
-        project,
-        &project.timelines[to.timeline].id,
-        to.get(project),
+    let deferred = defer_not_yet(
         &named.body,
-        named.duration,
-        frame_of(project, to)?,
-        bindings,
+        check_body(
+            project,
+            &project.timelines[to.timeline].id,
+            to.get(project),
+            &named.body,
+            named.duration,
+            frame_of(project, to)?,
+            bindings,
+        ),
     )?;
     let delta = m.at.checked_sub(named.start)?;
     let mut legs = Vec::new();
@@ -149,7 +162,7 @@ fn plan(project: &Project, m: &ItemMove, bindings: &Bindings) -> Result<Vec<Leg>
         legs.push(leg);
     }
     check_legs(project, &legs, m.mode)?;
-    Ok(legs)
+    Ok((legs, deferred))
 }
 
 pub(crate) fn apply(
@@ -160,10 +173,16 @@ pub(crate) fn apply(
     diff: &mut OpDiff<'_>,
 ) -> Result<Vec<Op>, CoreError> {
     let m = payload(op)?;
-    let legs = plan(project, m, bindings)?;
-    match m.mode {
+    let (legs, not_yet) = plan(project, m, bindings)?;
+    let inverse = match m.mode {
         InsertMode::Ripple => ripple_move(project, legs, bindings, diff),
         InsertMode::Overwrite => overwrite_move(project, legs, bindings, diff),
+    }?;
+    // After the moves' own position checks (`INSERT_INSIDE_CLIP`, the carve), which need no
+    // spec; a failed op's changes are discarded.
+    match not_yet {
+        Some(e) => Err(e),
+        None => Ok(inverse),
     }
 }
 

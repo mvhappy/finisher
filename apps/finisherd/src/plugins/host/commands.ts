@@ -6,7 +6,13 @@
 // version). Developer plugins (`source: dev`, Task 11) are never listed to, nor run by, an
 // `agent` or `mcp` principal (Decision 19). `digest` = BLAKE3 of the list's canonical JSON,
 // so `fin` caches it per server.
-import type { FinError, Principal } from "@finisher/contracts";
+//
+// A command's old names (#727, owner decision (d) on #550, as `fin`'s own aliases run): a call
+// by a **live** alias of the installed manifest runs the command (`CommandEntry.called`: the
+// run's answer carries the host's `deprecated: {command, use}` notice, never the plugin's); one
+// by a **retired** alias answers `COMMAND_RETIRED {command, use}` before anything runs. The
+// runtime reads only the installed manifest's state, as the rules do (`command-names.ts`).
+import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import type { CommandContribution, Permission, PluginCommandInfo, PluginCommandList, ValidationReport } from "@finisher/core-types";
 import { blake3Hex, PluginCommandArgs, validateManifest } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -27,6 +33,8 @@ export interface CommandEntry {
   readonly row: InstalledFull;
   readonly grants: ReadonlyArray<Permission>;
   readonly args: PluginCommandArgs;
+  /** The full spelling the call used, when it named the command by a live alias (module docs). */
+  readonly called?: string;
 }
 
 /** `plugin:<id>/<command>`. */
@@ -45,7 +53,13 @@ export function parseCommandName(name: string): { readonly id: string; readonly 
 
 /** Whether `principal` may see and run `row`'s commands (no developer plugin for agents or MCP). */
 function visible(principal: Pick<Principal, "kind">, row: InstalledFull): boolean {
-  return row.source !== "dev" || (principal.kind !== "agent" && principal.kind !== "mcp");
+  return row.source !== "dev" || !actsForAgent(principal);
+}
+
+/** `COMMAND_RETIRED {command, use}` (`fin`'s code, arch D54): `name` is a retired alias of `use`. */
+export function commandRetired(name: string, use: string): FinError {
+  const fin = parseCommandName(use);
+  return finError("COMMAND_RETIRED", `${name} was renamed to ${use} and the old name is retired`, { command: name, use }, fin === undefined ? undefined : `run \`fin ${fin.id} ${fin.command} …\` instead`);
 }
 
 export function commandNotFound(name: string): FinError {
@@ -112,6 +126,7 @@ export function makeCommandRegistry(d: CommandRegistryDeps) {
           args: c.args,
           writes: c.writes === true,
           timeoutS: Math.min(MAX_COMMAND_TIMEOUT_S, c.timeoutS ?? DEFAULT_COMMAND_TIMEOUT_S),
+          ...(c.aliases === undefined || c.aliases.length === 0 ? {} : { aliases: c.aliases }),
         },
         row,
         grants,
@@ -133,9 +148,16 @@ export function makeCommandRegistry(d: CommandRegistryDeps) {
       if (parsed === undefined) return yield* Effect.fail(commandNotFound(name));
       const row = rows(principal).find((r) => r.id === parsed.id);
       if (row === undefined) return yield* Effect.fail(commandNotFound(name));
-      const found = (yield* Effect.orElseSucceed(entriesOf(row), () => [] as CommandEntry[])).find((e) => e.info.command === parsed.command);
-      if (found === undefined) return yield* Effect.fail(commandNotFound(name));
-      return found;
+      const all = yield* Effect.orElseSucceed(entriesOf(row), () => [] as CommandEntry[]);
+      const found = all.find((e) => e.info.command === parsed.command);
+      if (found !== undefined) return found;
+      for (const e of all) {
+        const alias = e.info.aliases?.find((a) => a.name === parsed.command);
+        if (alias === undefined) continue;
+        if (alias.state === "retired") return yield* Effect.fail(commandRetired(name, e.info.name));
+        return { ...e, called: name };
+      }
+      return yield* Effect.fail(commandNotFound(name));
     });
 
   return {

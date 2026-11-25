@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 import { defaultScopes, type Principal, PrincipalKind, PrincipalSchema } from "./auth.ts";
 import { Schema } from "effect";
-import { DEVICE_RPCS } from "./device-rpcs.ts";
-import { STREAM_RPCS } from "./diagnostics.ts";
-import { REVIEW_RPCS } from "./review-rpcs.ts";
+import { RPCS as DEVICE_RPCS } from "./rpc/device.ts";
+import { STREAM_RPCS } from "./stream-rpcs.ts";
+import { RPCS as REVIEW_RPCS } from "./rpc/review.ts";
 import { FinRpcs } from "./rpc.ts";
 import { RULE_WHO } from "./principal-is.ts";
-import { mayCall, needsConfirmation, requiredScopes, ruleOf, WRITE_RPCS } from "./scope-checks.ts";
-import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, SCOPES } from "./scopes.ts";
+import { mayCall, needsConfirmation, requiredScopes, ruleOf, TARGET_RPCS, WRITE_RPCS } from "./scope-checks.ts";
+import { HUMAN_ONLY, RPC_SCOPES, type ResolverName, type RpcRule, SCOPES } from "./scopes.ts";
 import { isDryRunCommit } from "./tx-commit.ts";
 
 /** The rules that opt out of the typed confirmation, and why. */
@@ -212,6 +212,18 @@ test("writes_required_on_writing_rules: exactly the RPCs whose handlers write th
   expect(ruleOf("project.recover").author).toBe("author");
 });
 
+test("targets_name_the_branch_of_the_calls_that_act_on_one_without_a_record", () => {
+  // Arch D40 review N1: the server's own commit of a hash or a relink still acts on the
+  // caller's branch, so the policy stage checks it as `project.acknowledgeRewind`'s.
+  // A presence drag (arch D50, #321) names its branch inside the state: `state.drag.branch`.
+  expect([...TARGET_RPCS].sort()).toEqual(["asset.hash", "asset.relink", "presence.update", "project.acknowledgeRewind"]);
+  expect(ruleOf("presence.update").targets).toEqual(["state.drag.branch"]);
+  for (const t of [...TARGET_RPCS].filter((t) => t !== "presence.update")) {
+    expect(ruleOf(t).targets, t).toEqual(["branch"]);
+    expect(WRITE_RPCS.has(t), t).toBe(false);
+  }
+});
+
 test("reopening_a_closed_project_needs_project_write", () => {
   expect(requiredScopes("project.status", { projectId: "p" }, { reopens: false })).toEqual(["project.read"]);
   expect(requiredScopes("project.status", { projectId: "p" }, { reopens: true })).toEqual(["project.read", "project.write"]);
@@ -317,7 +329,7 @@ test("review_rpcs_have_rules (5E Decision 23, spec §8.6)", () => {
   const needs = (Object.keys(RPC_SCOPES) as Array<keyof typeof RPC_SCOPES>).filter((t) => ruleOf(t).protectedNeeds !== undefined).sort();
   expect(needs).toEqual(["history.drop", "review.close", "review.decide", "review.merge"]);
   expect(STREAM_RPCS.filter((t) => t.startsWith("review."))).toEqual(["review.watch"]);
-  // `REVIEW_RPCS` carries `history.drop` too (moved there so `rpc.ts` stays within its size limit).
+  // The review feature module carries `history.drop` too (`rpc/review.ts`).
   expect(REVIEW_RPCS.map((r) => r._tag).sort()).toEqual([...Object.keys(RPC_SCOPES).filter((t) => t.startsWith("review.")), "history.drop"].sort());
 });
 
@@ -369,6 +381,40 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
   for (const tag of declared) expect((RPC_SCOPES as Record<string, { branchDefault?: string }>)[tag]!.branchDefault, tag).toBe("main");
 });
 
+/** A payload schema's top-level field (any union member): absent, required or optional. */
+function fieldOf(schema: unknown, name: string): "absent" | "required" | "optional" {
+  const s = schema as { fields?: Record<string, { ast?: { context?: { isOptional?: boolean } } }>; members?: unknown[] };
+  if (s.members !== undefined) {
+    const each = s.members.map((m) => fieldOf(m, name));
+    return each.includes("optional") ? "optional" : each.includes("required") ? "required" : "absent";
+  }
+  const f = s.fields?.[name];
+  return f === undefined ? "absent" : f.ast?.context?.isOptional === true ? "optional" : "required";
+}
+
+test("branch_fields_name_payload_fields_and_default_exactly_the_optional_ones (#533)", () => {
+  const declared = Object.entries(RPC_SCOPES).flatMap(([tag, rule]) => {
+    const r = rule as RpcRule;
+    return r.branchFields === undefined ? [] : [[tag, r] as const];
+  });
+  expect(declared.map(([t]) => t)).toEqual(["review.request"]);
+  for (const [tag, r] of declared) {
+    const schema = (FinRpcs.requests.get(tag) as unknown as { payloadSchema: unknown }).payloadSchema;
+    for (const f of r.branchFields!) {
+      const shape = fieldOf(schema, f.field);
+      expect(shape, `${tag}.${f.field}`).not.toBe("absent");
+      expect(f.default !== undefined, `${tag}.${f.field} has a default exactly when optional`).toBe(shape === "optional");
+      // Read for `where.branch` only: never a field the policy stage limits.
+      expect([...(r.writes ?? []), ...(r.targets ?? [])], `${tag}.${f.field}`).not.toContain(f.field);
+    }
+  }
+  expect(ruleOf("review.request").branchFields).toEqual([{ field: "source" }, { field: "into", default: "main" }]);
+  // Who may request a review is unchanged: no write, no target, not a writer.
+  expect(ruleOf("review.request").writes).toBeUndefined();
+  expect(ruleOf("review.request").targets).toBeUndefined();
+  expect(WRITE_RPCS.has("review.request")).toBe(false);
+});
+
 // Arch D53 (#309): rules name who may call them; no rule spells a kind list.
 test("no rule names a kind list", () => {
   for (const [tag, rule] of Object.entries(RPC_SCOPES)) {
@@ -376,7 +422,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(18);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(20);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */
@@ -418,25 +464,29 @@ test("mayCall agrees with the chain's stage-2 answer", () => {
 });
 
 test("a principal decodes with and without a subject; encoded without one it has no subject key", () => {
-  const base = { kind: "local", id: "local", scopes: ["project.read"], projects: "*", branches: "*", human: true };
+  // On the wire every one is `["*"]`; in memory `"*"`; the person is `subjectId` on the wire (#571).
+  const base = { kind: "local", id: "local", scopes: ["project.read"], projects: ["*"], branches: ["*"], human: true };
+  const mem = { ...base, projects: "*", branches: "*" };
   const decode = Schema.decodeUnknownSync(PrincipalSchema);
   const encode = Schema.encodeSync(PrincipalSchema);
-  expect(decode({ ...base, subject: "owner" })).toEqual({ ...base, subject: "owner" });
+  expect(decode({ ...base, subjectId: "owner" })).toEqual({ ...mem, subject: "owner" });
   const bare = decode(base);
-  expect(bare).toEqual(base);
-  expect(Object.keys(encode(bare))).not.toContain("subject");
-  expect(encode(decode({ ...base, subject: "owner" }))).toEqual({ ...base, subject: "owner" });
-  expect(() => decode({ ...base, subject: "Owner" })).toThrow();
+  expect(bare).toEqual(mem);
+  expect(Object.keys(encode(bare))).not.toContain("subjectId");
+  expect(encode(decode({ ...base, subjectId: "owner" }))).toEqual({ ...base, subjectId: "owner" });
+  expect(() => decode({ ...base, projects: "*" })).toThrow();
+  expect(() => decode({ ...base, projects: ["*", "p1"] })).toThrow();
+  expect(() => decode({ ...base, subjectId: "Owner" })).toThrow();
 });
 
 test("a subject is refused on a principal that is no person's, kept on a person's (arch D53)", () => {
   const decode = Schema.decodeUnknownSync(PrincipalSchema);
   const encode = Schema.encodeSync(PrincipalSchema);
-  const of = (kind: string, subject?: string) => ({ kind, id: kind, scopes: [], projects: "*", branches: "*", human: false, ...(subject === undefined ? {} : { subject }) });
+  const of = (kind: string, subject?: string) => ({ kind, id: kind, scopes: [], projects: ["*"], branches: ["*"], human: false, ...(subject === undefined ? {} : { subjectId: subject }) });
   for (const kind of ["local", "console", "device"]) expect(encode(decode(of(kind, "owner")))).toEqual(of(kind, "owner"));
   for (const kind of ["anonymous", "agent", "mcp", "plugin"]) {
-    expect(decode(of(kind))).toEqual(of(kind));
+    expect(decode(of(kind))).toEqual({ ...of(kind), projects: "*", branches: "*" });
     expect(() => decode(of(kind, "owner"))).toThrow(/subject/);
-    expect(() => encode(of(kind, "owner") as Principal)).toThrow(/subject/);
+    expect(() => encode({ ...of(kind), subject: "owner", projects: "*", branches: "*" } as Principal)).toThrow(/subject/);
   }
 });

@@ -71,7 +71,8 @@ async function boot(hooks: unknown[]): Promise<Booted> {
   const n = ++boots;
   const dir = join(tmp, `P${n}`);
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir, name: "P", rate: "30" })).projectId;
-  const media = join(tmp, `clip${n}.mp4`);
+  // Inside the project folder (arch D40: a location below it; no linked folder is mapped here).
+  const media = join(dir, "clip.mp4");
   copyFileSync(clip, media);
   const fingerprint = (JSON.parse(await probe(media)) as { fingerprint: string }).fingerprint;
   ok(
@@ -80,7 +81,7 @@ async function boot(hooks: unknown[]): Promise<Booted> {
       projectId,
       tx("01T00000000000000000000001", 0, [
         { op: "timeline.set", timeline: "tl1", path: "resolution", value: [160, 90] },
-        { op: "asset.add", id: "$a1", path: media, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
+        { op: "asset.add", id: "$a1", location: { root: { kind: "project" }, path: "clip.mp4" }, duration: "1/2", video: { width: 160, height: 90, rate: "30" }, fingerprint },
         { op: "clip.insert", id: "$c1", track: "t1", at: "0", asset: "$a1", sourceIn: "0", duration: "1/2" },
       ]),
     ),
@@ -130,9 +131,9 @@ describe("PreRender over the wire", () => {
     await server!.stop();
     server = undefined;
     const loose = await boot([hook("slow-render", "PreRender", ["--sleep", "5000"], { timeoutS: 1, onTimeout: "allow" })]);
-    const out = ok<{ job: JobView }>(await loose.local.call("media.render", { projectId: loose.projectId, template: "av1-web", wait: false }));
-    expect(out.job.kind).toBe("media.render");
-    ok(await loose.local.call("jobs.cancel", { job: out.job.id }));
+    const out = ok<{ job: string }>(await loose.local.call("media.render", { projectId: loose.projectId, template: "av1-web", wait: false }));
+    expect(ok<JobView>(await loose.local.call("jobs.get", { job: out.job })).kind).toBe("media.render");
+    ok(await loose.local.call("jobs.cancel", { job: out.job }));
   });
 
   test("pre_render_failure_blocks_by_default: a non-zero exit or a garbage reply", { timeout: 60_000 }, async () => {
@@ -165,18 +166,18 @@ describe("PreRender over the wire", () => {
 describe("PostRender", () => {
   test("post_render_observes_commit, and post_render_external_destination_names_file_only", { timeout: 300_000 }, async () => {
     const b = await boot([hook("post", "PostRender", rec("post"))]);
-    const one = ok<{ job: JobView }>(await b.local.call("media.render", { projectId: b.projectId, template: "av1-web", wait: false }));
-    if ((await ended(b, one.job.id)) === undefined) return;
+    const one = ok<{ job: string }>(await b.local.call("media.render", { projectId: b.projectId, template: "av1-web", wait: false }));
+    if ((await ended(b, one.job)) === undefined) return;
     expect(existsSync(join(b.dir, "workspace", "shared", "exports", "tl1-av1-web.mp4"))).toBe(true);
     const outside = realpathSync(mkdtempSync(join(work, "elsewhere-")));
-    const two = ok<{ job: JobView }>(await b.local.call("media.render", { projectId: b.projectId, template: "av1-web", wait: false, out: join(outside, "final.mp4") }));
-    const v = await ended(b, two.job.id);
+    const two = ok<{ job: string }>(await b.local.call("media.render", { projectId: b.projectId, template: "av1-web", wait: false, out: join(outside, "final.mp4") }));
+    const v = await ended(b, two.job);
     expect(v?.state).toBe("succeeded");
     await server!.agents.hookWiring.engine.settled();
     const seen = requests("post");
     expect(seen.map((r) => r.event)).toEqual(["PostRender", "PostRender"]);
     expect(seen[0]!.payload).toEqual({
-      jobId: one.job.id,
+      jobId: one.job,
       projectId: b.projectId,
       timeline: "tl1",
       template: "av1-web",

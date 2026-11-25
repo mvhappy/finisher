@@ -25,6 +25,11 @@
 //!   policy; speed is 1). A restore or move does not re-check the end: the nested timeline's
 //!   length changes with its own edits, as the trims and slips of a nested item are bounded
 //!   by 0 alone;
+//! - `generator` (schema 9, arch D47) goes on video tracks (a client's rule,
+//!   `TRACK_KIND_MISMATCH {reason: notYet}`); the assets its params name exist (structural).
+//!   A client may not create one until 8H (`INVALID_OP {reason: notYet}`); replay and
+//!   internal applies (restores, undo) take it on any track, for symmetry with transitions
+//!   (a generator that sounds would be a schema step);
 //! - a graphic's slots must be its template's (`SLOT_UNKNOWN`) with values of the slot's kind
 //!   (`PARAM_TYPE`), both structural, in range (policy; plan 4C Task 11).
 
@@ -34,6 +39,7 @@ use crate::error::CoreError;
 use crate::eval::timeline_of;
 use crate::ids::{IdAlloc, IdKind};
 use crate::model::{Asset, AssetKind, Item, ItemBody, ParamValue, Project, Track, TrackKind};
+use crate::ops::util::kind_params::{MAX_KIND_PARAMS, check_params};
 use crate::ops::util::param_check::check_value;
 use crate::ops::util::{
     OpDiff, TrackAt, asset, carve, check_caption, check_carve, check_frame, check_kind,
@@ -117,17 +123,40 @@ pub(crate) fn check_body(
             (TrackKind::Video, &[AssetKind::LottieTemplate])
         }
         ItemBody::Adjustment {} => (TrackKind::Video, &[]),
+        // No spec to check `params` against until 8H pins a pack's: only the assets they name
+        // must exist and the map keep its structural bounds (`kind_params`), as every id and
+        // float an item carries.
+        ItemBody::Generator { params, .. } => {
+            for a in params.values().filter_map(ParamValue::asset) {
+                named(a)?;
+            }
+            check_params("a generator", "params", params, MAX_KIND_PARAMS)?;
+            (TrackKind::Video, &[])
+        }
         ItemBody::Caption { block } => {
             check_caption(project, block, None, bindings)?;
             (TrackKind::Caption, &[])
         }
     };
+    // Replay stops here. The track kind an item fits (`want`) is policy, not structure, and for
+    // a generator the client's alone (`reason: notYet`): one on an audio or caption track
+    // replays, and is restored by an undo, as written. That is for symmetry with transitions
+    // (a pack kind takes any track in replay and internal applies), not a promise: an audio
+    // generator itself (audio effects, `audio.*` params, masks on it) is a schema step, as
+    // every model rule outside D47's pack kinds and their params is (sub-project 4 spec,
+    // Task 3/5 design note).
     if !bindings.policy() {
         return Ok(());
     }
     check_frame(frame, duration)?;
     let kind = body.kind_name();
-    if track.kind != want {
+    let generator = matches!(body, ItemBody::Generator { .. });
+    if track.kind != want && !(generator && bindings.internal()) {
+        let mut details =
+            json!({ "track": track.id, "trackKind": kind_name(track.kind), "kind": kind });
+        if generator {
+            details["reason"] = json!("notYet");
+        }
         return Err(CoreError::new(
             "TRACK_KIND_MISMATCH",
             format!(
@@ -136,9 +165,7 @@ pub(crate) fn check_body(
                 track.id
             ),
         )
-        .with_details(
-            json!({ "track": track.id, "trackKind": kind_name(track.kind), "kind": kind }),
-        )
+        .with_details(details)
         .with_fix(format!("put it on a {} track", kind_name(want))));
     }
     if let Some(a) = body.asset() {
@@ -156,6 +183,37 @@ pub(crate) fn check_body(
         }
     }
     Ok(())
+}
+
+/// A generator `body`'s refusal for want of a spec (`details.reason: notYet`, client policy:
+/// its track kind) from [`check_body`]'s `result`, held back so the caller raises it after the
+/// checks that need no spec (owner ruling 2026-11-25, #706, #757). It is the last check
+/// `check_body` makes of a generator, so none is skipped. Any other refusal is raised.
+pub(crate) fn defer_not_yet(
+    body: &ItemBody,
+    result: Result<(), CoreError>,
+) -> Result<Option<CoreError>, CoreError> {
+    match result {
+        Err(e)
+            if matches!(body, ItemBody::Generator { .. })
+                && e.details["reason"] == json!("notYet") =>
+        {
+            Ok(Some(e))
+        }
+        r => r.map(|()| None),
+    }
+}
+
+/// `INVALID_OP {reason: notYet}`: a client may not create a generator item until 8H pins the
+/// pack that declares its kind (no `ParamSpec` to check its params against). Replay and
+/// internal applies take one (schema 9 holds the member; arch D47, #314).
+fn not_yet(generator: &crate::model::KindName) -> CoreError {
+    CoreError::new(
+        "INVALID_OP",
+        format!("generator items cannot be created yet ({generator})"),
+    )
+    .with_details(json!({ "reason": "notYet", "kind": "generator", "generator": generator }))
+    .with_fix("generators arrive with plugin packs; edit an existing generator item instead")
 }
 
 /// A new nested item's `sourceIn + duration` ends within the timeline it shows (its last item
@@ -225,14 +283,23 @@ pub(crate) fn validate(
     let i = payload(op)?;
     let ti = track_index(project, &bindings.resolve(&i.track)?)?;
     let track = ti.get(project);
-    check_body(
-        project,
-        &project.timelines[ti.timeline].id,
-        track,
+    // The lock first, as `param.set` and `effect.add`: a locked track is the conflict a person
+    // resolves, which a generator's `notYet` (an update to wait for) must not mask (#706).
+    // Policy only, as the `notYet` is client only: replay runs neither.
+    check_unlocked(track, None, bindings)?;
+    // A generator's `notYet`s (its kind, its track) wait for every check that needs no spec:
+    // the body's, the position's and the carve's (#757).
+    let deferred = defer_not_yet(
         &i.body,
-        i.duration,
-        frame_of(project, ti)?,
-        bindings,
+        check_body(
+            project,
+            &project.timelines[ti.timeline].id,
+            track,
+            &i.body,
+            i.duration,
+            frame_of(project, ti)?,
+            bindings,
+        ),
     )?;
     if let ItemBody::Nested {
         timeline,
@@ -256,7 +323,6 @@ pub(crate) fn validate(
     // Policy (skipped on replay). An insert inside an item also overlaps it, which replay
     // still rejects through the structural track check.
     if bindings.policy() {
-        check_unlocked(track, None, bindings)?;
         if i.at < Rational::zero() {
             return Err(invalid_range(
                 "insert position must not be negative",
@@ -275,6 +341,14 @@ pub(crate) fn validate(
     if i.mode == InsertMode::Overwrite {
         let frame = policy_frame(project, ti, bindings)?;
         check_carve(track, i.at, i.at.checked_add(i.duration)?, frame)?;
+    }
+    if let ItemBody::Generator { generator, .. } = &i.body
+        && !bindings.internal()
+    {
+        return Err(not_yet(generator));
+    }
+    if let Some(e) = deferred {
+        return Err(e);
     }
     bindings.check_new(project, &i.id, IdKind::of_item(&i.body))?;
     Ok(ti)
@@ -333,9 +407,11 @@ pub(crate) fn footprint(op: &Op, op_diff: &Diff) -> Footprint {
     {
         f.uses.push(block.style.clone());
     }
-    if let ItemBody::Graphic { slots, .. } = &i.body {
+    if let ItemBody::Graphic { slots: values, .. } | ItemBody::Generator { params: values, .. } =
+        &i.body
+    {
         f.uses.extend(
-            slots
+            values
                 .values()
                 .filter_map(ParamValue::asset)
                 .map(str::to_string),

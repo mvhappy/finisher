@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RenderManifest } from "@finisher/core-types";
 import type { MemoryRule } from "../jobs/kinds.ts";
+import { readBinding } from "../jobs/materialiser.ts";
 import { MEDIA_TEMPLATE_CHECK, MEDIA_TEMPLATE_CHECK_VERSION, TEMPLATE_CHECK_RULES } from "../jobs/kinds/media.templateCheck.ts";
 
 /** The base check's side: a raster whose longer side fits it needs only the base pass. */
@@ -84,8 +85,9 @@ interface Skip {
 /**
  * Starts the sized checks a look's skips ask for (`media.look` and `media.previewFrames`'
  * `onSucceeded`): each `TEMPLATE_UNCHECKED {reason: sizeUnchecked, side, fingerprint}` whose side
- * is a class and whose fingerprint is a template asset of the look's own `in/manifest.json` (the
- * path is the host's, never the worker's), once per (fingerprint, side). The look does not wait.
+ * is a class and whose fingerprint is a template asset of the look's own `in/manifest.json`, its
+ * original where the look's binding placed it (#327: the host's path, never the worker's), once
+ * per (fingerprint, side). The look does not wait.
  */
 export async function noteTemplateSizeSkips(
   inDir: string,
@@ -101,8 +103,10 @@ export async function noteTemplateSizeSkips(
   }
   if (wanted.size === 0) return;
   const manifest = JSON.parse(await readFile(join(inDir, "manifest.json"), "utf8")) as RenderManifest;
+  const bound = await readBinding(inDir);
   for (const { fingerprint, side } of wanted.values()) {
-    const a = manifest.assets.find((x) => x.kind === "lottieTemplate" && x.fingerprint === fingerprint && x.original != null);
-    if (a?.original != null) void checks.ensure(fingerprint, a.original.path, side);
+    const a = manifest.assets.find((x) => x.kind === "lottieTemplate" && x.fingerprint === fingerprint);
+    const original = a === undefined ? undefined : bound.file(a.input);
+    if (original !== undefined) void checks.ensure(fingerprint, original.path, side);
   }
 }

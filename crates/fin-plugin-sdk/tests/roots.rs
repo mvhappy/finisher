@@ -331,6 +331,21 @@ fn files_open_by_handle_and_refusals_follow_the_table() {
             op("list", "tmp", ""),
             ok(json!(["deep:dir", "rw.txt:file"])),
         ),
+        // A directory opened for writing is not a regular file, as a read (#513).
+        (
+            write("tmp", "deep", "x", "write"),
+            err(
+                "PLUGIN_COMMAND_FAILED",
+                json!({ "reason": "notRegular", "handle": "tmp", "path": "deep" }),
+            ),
+        ),
+        (
+            write("tmp", "deep", "x", "readWrite"),
+            err(
+                "PLUGIN_COMMAND_FAILED",
+                json!({ "reason": "notRegular", "handle": "tmp", "path": "deep" }),
+            ),
+        ),
         // An open file is held to its mode.
         (
             op("readBack", "tmp", "rw.txt"),
@@ -461,6 +476,12 @@ fn a_link_at_any_segment_under_in_and_out_is_refused() {
             json!({ "reason": "link", "handle": handle, "path": path }),
         )
     };
+    let not_regular = |handle: &str, path: &str| {
+        err(
+            "PLUGIN_PROTOCOL",
+            json!({ "reason": "notRegular", "handle": handle, "path": path }),
+        )
+    };
     let cases = [
         (op("read", "in", "via/x.txt"), link("in", "via/x.txt")),
         (op("list", "in", "via/sub"), link("in", "via/sub")),
@@ -476,6 +497,9 @@ fn a_link_at_any_segment_under_in_and_out_is_refused() {
         (op("read", "tmp", "via/x.txt"), ok(json!("away"))),
         // A real path still opens, its parents made; `""` lists the (linked) root.
         (write("made/new.txt", "write"), ok(json!(1))),
+        // Under `out` a directory opened for writing is the host's fault (#513).
+        (write("made", "write"), not_regular("out", "made")),
+        (write("made", "readWrite"), not_regular("out", "made")),
         (op("list", "in", ""), ok(json!(["via:link"]))),
         (op("remove", "out", "tree"), ok(Value::Null)),
         // The final link itself is removed, not what it points to.
@@ -706,6 +730,7 @@ fn job_files_open_by_handle_under_fin_shm_rules() {
         file("out", "sized.bin", "write", Some(8)),
         file("out", "ro.bin", "read", None),
         file("out", "o-link/o.bin", "write", None),
+        file("out", "sub", "write", None),
     ]);
     let input_op = |name: &str, cap: u64| json!({ "op": "input", "name": name, "cap": cap });
     let output_op = |name: &str, declared: u64, chunks: &[&str]| json!({ "op": "output", "name": name, "declared": declared, "chunks": chunks });
@@ -752,6 +777,11 @@ fn job_files_open_by_handle_under_fin_shm_rules() {
         (
             output_op("out/sized.bin", 4, &["abcd"]),
             shm("PLUGIN_OUTPUT_INVALID", "size", "out/sized.bin"),
+        ),
+        // An output that is a directory is not a regular file (#693), never an I/O failure.
+        (
+            output_op("out/sub", 1, &["x"]),
+            shm("PLUGIN_OUTPUT_INVALID", "notRegular", "out/sub"),
         ),
         (
             output_op("out/ro.bin", 4, &["abcd"]),

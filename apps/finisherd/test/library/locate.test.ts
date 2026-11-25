@@ -8,7 +8,7 @@ import { addLibrary, scanLibrary } from "../../src/library/admin.ts";
 import type { FileRow } from "../../src/library/catalog/core/queries.ts";
 import { foldKey, relUnder } from "../../src/library/locate.ts";
 import { exec } from "../../src/library/service.ts";
-import { PNG_1X1, overlay, tree } from "./support/kinds.ts";
+import { distinctPng, PNG_1X1, overlay, tree } from "./support/kinds.ts";
 import { closeLiveRigs, liveRig, liveRoots } from "./support/live.ts";
 
 afterEach(closeLiveRigs, 60_000);
@@ -46,7 +46,8 @@ describe("locate", () => {
   test("locate_by_path_alias_fp_hash", { timeout: 90_000 }, async () => {
     const root = join(liveRoots(), "lib");
     tree(root, { sub: ["a.png", "b.png"] });
-    utimesSync(join(root, "sub", "b.png"), 1_700_000_100, 1_700_000_100);
+    // Bytes of its own (fp2 reads no mtime, arch D40): `b` is told from `a` by its fingerprint.
+    writeFileSync(join(root, "sub", "b.png"), distinctPng("b"));
     const rig = await liveRig();
     const { library, job } = await addLibrary(rig.svc, { root, aliases: ["/mnt/media", "\\\\server\\media"] }, ACTOR);
     expect((await rig.t.wait(job!.id, WAIT)).state).toBe("succeeded");
@@ -78,14 +79,17 @@ describe("locate", () => {
     expect((await rig.t.wait(hashJob.id, WAIT)).state).toBe("succeeded");
     const hashed = await eventually(async () => (await exec(rig.catalogs.reader.file(lib, { fileId: a.id }))).matches[0]?.fullHash ?? undefined);
     expect(await Effect.runPromise(rig.svc.locate({ fullHash: hashed }))).toMatchObject({ fileId: a.id, match: "hash" });
+    // An asset whose fingerprint is its full hash (arch D40) is found by that hash; an `fp1` (a `legacy` asset's) by nothing.
+    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: hashed }))).toMatchObject({ fileId: a.id, match: "hash" });
+    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: `fp1:${a.fp!.slice(4)}` }))).toBeUndefined();
     expect(await Effect.runPromise(rig.svc.locate({ path: join(root, "sub", "none.png") }))).toBeUndefined();
-    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: "fp1:none" }))).toBeUndefined();
+    expect(await Effect.runPromise(rig.svc.locate({ fingerprint: "fp2:none" }))).toBeUndefined();
     for (const path of ["sub/a.png", `${root}/sub/../sub/a.png`]) {
       expect((await Effect.runPromise(Effect.flip(rig.svc.locate({ path })))).code).toBe("INVALID_PATH");
     }
     // A file gone from its path: the path still answers its missing row; its moved copy wins by fingerprint.
     const b = rows.find((r) => r.nameNfc === "b.png") as FileRow;
-    writeFileSync(join(root, "b-moved.png"), PNG_1X1);
+    writeFileSync(join(root, "b-moved.png"), distinctPng("b"));
     utimesSync(join(root, "b-moved.png"), 1_700_000_100, 1_700_000_100);
     rmSync(join(root, "sub", "b.png"));
     const scan = await scanLibrary(rig.svc, lib, { full: true });

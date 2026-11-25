@@ -11,7 +11,7 @@ import type { FileEvent, StageSpec } from "../../src/library/api.ts";
 import type { FileRow } from "../../src/library/catalog/core/queries.ts";
 import { exec } from "../../src/library/service.ts";
 import { until } from "../support/jobs.ts";
-import { PNG_1X1, overlay, tree } from "./support/kinds.ts";
+import { distinctPng, PNG_1X1, overlay, tree } from "./support/kinds.ts";
 import { type LiveRig, type LiveRigOptions, closeLiveRigs, liveRig, liveRoots } from "./support/live.ts";
 import { ManualTime } from "./support/service.ts";
 import { type Seen, type TestStageKnobs, registerTestStageKind, testStage } from "./support/stages.ts";
@@ -34,9 +34,10 @@ async function eventually<A>(f: () => Promise<A | undefined | false>, ms = WAIT)
   }
 }
 
-/** Writes `names` at the root, each with its own mtime (distinct fingerprints even on a coarse clock). */
+/** Writes `names` at the root, each with its own bytes (distinct fingerprints: fp2 reads no mtime) and mtime. */
 function files(root: string, names: ReadonlyArray<string>, offset = 0): void {
   tree(root, { "": names });
+  for (const n of names) if (n.endsWith(".png")) writeFileSync(join(root, n), distinctPng(n));
   names.forEach((n, i) => utimesSync(join(root, n), BASE_S + offset + i, BASE_S + offset + i));
 }
 
@@ -177,7 +178,7 @@ describe("pumping", () => {
     const rootA = join(liveRoots(), "a");
     const rootB = join(liveRoots(), "b");
     files(rootA, ["x.png"]);
-    files(rootB, ["x.png"]); // same bytes, size and mtime: the same fp1
+    files(rootB, ["x.png"]); // same bytes and size: the same fp2
     const a = await setup({ rig, root: rootA });
     const fp = (await probed(a, ["x.png"]))["x.png"]!.fp!;
     const running = await eventually(async () => active(rig)[0]);
@@ -316,6 +317,47 @@ describe("review fixes", () => {
     expect(dirs.map((j) => (j.params as { dirs: unknown[] }).dirs)).toEqual([[{ components: [] }]]);
   });
 
+  test("an_item_whose_library_has_no_folder_here_fails_and_is_retried_once_it_has_one", { timeout: 120_000 }, async () => {
+    // FILE_NOT_FOUND {reason: unmapped} (#674): an attempt spent, no rescan, retried after the
+    // hour while attempts remain. Spent, the row stays failed until the library comes back
+    // online (its folder is here again): its attempts start over and the next one succeeds.
+    const time = new ManualTime();
+    time.now = Date.now();
+    let mapped = false;
+    const unmapped = (files: ReadonlyArray<{ fp: string }>): TestStageKnobs => ({ failItems: Object.fromEntries(files.map((f) => [f.fp, "FILE_NOT_FOUND"])), failDetails: { reason: "unmapped" } });
+    const s = await setup({
+      names: ["a.png"],
+      service: { clock: () => time.now, timers: time },
+      stages: [testStage("t.unmapped", { knobs: (files) => (mapped ? {} : unmapped(files)) })],
+    });
+    const fp = (await probed(s, ["a.png"]))["a.png"]!.fp!;
+    const failedAt = (attempts: number) => eventually(async () => (await stageRows(s, "t.unmapped")).find((r) => r.fp === fp && r.state === "failed" && r.attempts === attempts));
+    expect(await failedAt(1)).toMatchObject({ code: "FILE_NOT_FOUND" });
+    const dirScans = () => s.rig.t.jobs.list({ kind: "library.scan", library: s.lib, limit: 500 }).jobs.filter((j) => (j.params as { mode: string }).mode === "dirs");
+    expect(dirScans()).toEqual([]);
+    // Not before the hour.
+    await time.advance(30 * 60_000);
+    await sleep(300);
+    expect(stageJobs(s.rig)).toHaveLength(1);
+    await time.advance(40 * 60_000);
+    await failedAt(2);
+    await time.advance(70 * 60_000);
+    expect(await failedAt(3)).toMatchObject({ code: "FILE_NOT_FOUND" });
+    // Spent: no fourth attempt, however long it waits.
+    await time.advance(5 * 60 * 60_000);
+    await sleep(500);
+    expect(stageJobs(s.rig)).toHaveLength(3);
+    expect((await stageRows(s, "t.unmapped")).find((r) => r.fp === fp)).toMatchObject({ state: "failed", attempts: 3 });
+    // The folder is here again: the library goes offline and comes back online.
+    mapped = true;
+    await s.rig.svc.goOffline(s.lib, "ROOT_UNREACHABLE", "unreachable", true);
+    await s.rig.svc.goOnline(s.lib);
+    const rows = await settled(s, "t.unmapped", [fp], ["done"]);
+    expect(rows.find((r) => r.fp === fp)).toMatchObject({ state: "done", attempts: 0 });
+    expect(stageJobs(s.rig)).toHaveLength(4);
+    expect(dirScans()).toEqual([]);
+  });
+
   test("a_stage_job_that_ends_before_its_submit_answers_still_settles", { timeout: 120_000 }, async () => {
     const s = await setup({ names: ["a.png"] });
     const fp = (await probed(s, ["a.png"]))["a.png"]!.fp!;
@@ -414,7 +456,7 @@ describe("priority and restarts", () => {
     }
     // Unknown stages and fingerprints are refused.
     expect((await Effect.runPromise(Effect.flip(s.rig.svc.prioritize(last, "t.none")))).code).toBe("INVALID_REQUEST");
-    expect((await Effect.runPromise(Effect.flip(s.rig.svc.prioritize("fp1:nope", "t.a")))).code).toBe("FILE_NOT_FOUND");
+    expect((await Effect.runPromise(Effect.flip(s.rig.svc.prioritize("fp2:nope", "t.a")))).code).toBe("FILE_NOT_FOUND");
     const states = await Effect.runPromise(s.rig.svc.stageStates(last));
     expect(states.map((x) => x.stage)).toEqual(["probe", "t.a", "t.b"]);
     expect(states.every((x) => x.library === s.lib && x.state === "done")).toBe(true);

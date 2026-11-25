@@ -35,7 +35,7 @@ export const isDevice = (p: Kinded): boolean => p.kind === "device";
 /** An agent session's own credential. */
 export const isAgentSession = (p: Kinded): boolean => p.kind === "agent";
 /** Acts for an agent: a session's credential, or an MCP client's (confined to its project). */
-export const actsForAgent = (p: Kinded): boolean => p.kind === "agent" || p.kind === "mcp";
+export const actsForAgent = <P extends Kinded>(p: P): p is P & { readonly kind: "agent" | "mcp" } => p.kind === "agent" || p.kind === "mcp";
 /** Proved with a minted or paired credential, not a server key file. */
 export const isCredential = (p: Kinded): boolean => p.kind === "agent" || p.kind === "mcp" || p.kind === "device" || p.kind === "plugin";
 /** Its credential can be revoked, closing its connections. */

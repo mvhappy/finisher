@@ -23,27 +23,20 @@ use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::colour::{ChromaSiting, Matrix, Primaries, Range, Transfer};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, ProxyCodec, ProxyLibraryFile,
+    InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ProxyCodec, ProxyLibraryFile,
     ProxyParams, ProxyResult, ProxySourceAudio, ProxyTier, RenderManifest, proxy_key,
 };
 use fin_media::table_bin::{self, TABLE_FILE};
 use fin_media::testing::read_id_y;
 use fin_media::{ColourTags, Rotation, Size};
 use media_support::{av1_decoder, gpu_or_skip, hdr_mapping, worker_env};
-use serde_json::{Value, json};
-use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};
+use serde_json::json;
+use support::{
+    End, Job, Proc, Run, bind_library, binding, bound_file, expect_of, no_calls, rel, spawn_with,
+    write_inputs, write_manifest,
+};
 
 const PROXY_FILE: &str = "proxy.mp4";
-
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
 
 /// A clip written into a fresh directory.
 struct Clip {
@@ -67,18 +60,14 @@ fn job_for(fp: &str, path: &Path) -> Job {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: Some(original(path)),
+            input: InputName::asset("a1").unwrap(),
             proxies: Vec::new(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    let b = binding([(InputName::asset("a1").unwrap(), bound_file(path))]);
+    write_manifest(&job, &m, &b);
     job
 }
 
@@ -467,19 +456,50 @@ fn a_changed_asset_or_file_is_refused() {
 }
 
 fn library_params(c: &Clip, size_off: u64) -> ProxyParams {
-    let root = c.path.parent().unwrap();
     let mut expect = serde_json::to_value(expect_of(&c.path)).unwrap();
     expect["size"] = json!(expect["size"].as_u64().unwrap() + size_off);
     ProxyParams {
         asset: None,
         file: Some(ProxyLibraryFile {
             library: "l1".into(),
-            root: root.to_str().unwrap().into(),
+            input: InputName::library("l1").unwrap(),
+            root: None,
             rel: serde_json::to_value(rel(&["clip.mp4"])).unwrap(),
-            expect,
+            expect: Some(expect),
             hydrate: false,
         }),
         ..params("fp", ProxyTier::Scrub)
+    }
+}
+
+/// A library with no folder on this machine (the host bound it absent, `unmapped`) is
+/// `FILE_NOT_FOUND {library, reason: unmapped}` with the way back in `fix` (#674).
+#[test]
+fn an_unmapped_library_is_file_not_found_with_its_fix() {
+    let c = clip(&spec(2, Size::new(320, 180)));
+    let job = Job::new();
+    let mut p = library_params(&c, 0);
+    let f = p.file.as_mut().unwrap();
+    f.expect = None;
+    let absent = fin_media::jobs::Bound::absent(Some("unmapped"));
+    write_inputs(&job, None, &binding([(f.input.clone(), absent)]));
+    let run = run(&job, &p);
+    assert_eq!(outcome(&run, "fp").unwrap_err(), "FILE_NOT_FOUND");
+    let (item, e) = &run.item_errors[0];
+    assert_eq!(item, "fp");
+    assert_eq!(e.details["library"], "l1");
+    assert_eq!(e.details["reason"], "unmapped");
+    let fix = e.details["fix"].as_str().expect("a fix");
+    assert!(fix.starts_with("map the library"), "{fix}");
+    assert!(e.message.contains("l1"), "{}", e.message);
+}
+
+/// `p` bound in `job` below `root`, as its worker gets it: the file without the catalogue's
+/// facts, which only the binding carries (#654).
+fn bound_params(job: &Job, p: &ProxyParams, root: &Path) -> ProxyParams {
+    ProxyParams {
+        file: Some(bind_library(job, p.file.as_ref().unwrap(), root)),
+        ..p.clone()
     }
 }
 
@@ -487,15 +507,18 @@ fn library_params(c: &Clip, size_off: u64) -> ProxyParams {
 fn library_files_open_through_the_catalogue_s_expectations() {
     let c = clip(&spec(3, Size::new(320, 180)));
     let job = Job::new();
+    let root = c.path.parent().unwrap();
     // A file that is not what the catalogue says is FILE_CHANGED (the stage rescans it).
+    let changed = bound_params(&job, &library_params(&c, 1), root);
     assert_eq!(
-        outcome(&run(&job, &library_params(&c, 1)), "fp").unwrap_err(),
+        outcome(&run(&job, &changed), "fp").unwrap_err(),
         "FILE_CHANGED"
     );
     if !gpu_or_skip("library_files_open_through_the_catalogue_s_expectations") {
         return;
     }
-    let r = outcome(&run(&job, &library_params(&c, 0)), "fp").unwrap();
+    let same = bound_params(&job, &library_params(&c, 0), root);
+    let r = outcome(&run(&job, &same), "fp").unwrap();
     assert_eq!(r.frames, 3);
     assert_eq!(ids(&entry(&job, &r.key).join(PROXY_FILE)), ids(&c.path));
 }

@@ -140,7 +140,8 @@ impl Engine {
         let inner = Arc::new_cyclic(|weak| Inner {
             fonts: fonts
                 .manager
-                .attach(project_id.clone(), weak.clone(), fonts.branches),
+                .clone()
+                .attach(project_id.clone(), weak.clone(), fonts),
             state: Mutex::new(State::Open(Box::new(store))),
             status: Mutex::new(status),
             auto: crate::auto::Auto::default(),
@@ -284,7 +285,9 @@ impl Engine {
     /// the same arguments, resolves to the `CommittedTx` JSON the commit would make (under the
     /// namespace the device's claim would take), with nothing kept, claimed or published, and
     /// no read-only or lease check; the write guard still applies. Its `log.commit` entry says
-    /// `dryRun`. A separate method, so a dropped flag can never turn a plan into a commit.
+    /// `dryRun`. A txId already committed answers that commit with `deduped: true`
+    /// (`CommitAnswer`, #617). A separate method, so a dropped flag can never turn a plan into
+    /// a commit.
     #[napi(catch_unwind)]
     pub fn plan_commit(
         &self,
@@ -307,7 +310,8 @@ impl Engine {
         self.task(Call::Snapshot { branch })
     }
 
-    /// Resolves to the JSON array of `CommittedTx` on `branch` with `rev > after`.
+    /// Resolves to the JSON array of `CommittedTx` on `branch` with `rev > after` (a newer
+    /// record's stored `tx` and `diff`, arch D39).
     #[napi(catch_unwind)]
     pub fn ops_since(&self, branch: String, rev: f64) -> AsyncTask<StoreTask> {
         self.task(Call::OpsSince { branch, after: rev })

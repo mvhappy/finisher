@@ -108,11 +108,13 @@ pub(super) fn matte(
         .asset(&mask.matte)
         .filter(|a| a.kind == AssetKind::Matte)
         .ok_or_else(|| matte_missing(l, mask, "notAMatte", none()))?;
-    let original = asset
-        .original
-        .as_ref()
-        .ok_or_else(|| matte_missing(l, mask, "missing", none()))?;
-    let (entry, got) = sources.cache.get(asset, original, sources.caps);
+    let original = sources
+        .cache
+        .inputs()
+        .file(&asset.input)
+        .cloned()
+        .map_err(|_| matte_missing(l, mask, "missing", none()))?;
+    let (entry, got) = sources.cache.get(asset, &original, sources.caps);
     match got {
         Got::Opened => sources.opened += 1,
         Got::Reused => sources.reused += 1,
@@ -130,7 +132,11 @@ pub(super) fn matte(
         .clone()
         .ok_or_else(|| matte_missing(l, mask, "noVideo", none()))?;
     let index = frame_at(reader.table(), mask.time).index;
-    let key = (asset.fingerprint.clone(), original.path.clone(), index);
+    let key = (
+        asset.fingerprint.clone(),
+        original.facts.path.clone(),
+        index,
+    );
     if let Some(m) = state.get(&key) {
         return Ok(m);
     }

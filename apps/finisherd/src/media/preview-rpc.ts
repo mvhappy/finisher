@@ -10,6 +10,7 @@ import type { FramesService } from "./frames.ts";
 import type { PreviewFramesRequest, PreviewFramesService } from "./preview-frames.ts";
 import { makeSvgVerdicts, type SvgVerdictDeps, type SvgVerdictRequest } from "./svg-verdict.ts";
 import type { ThumbsRequest, ThumbsService } from "./thumbs.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A, R>(tag: string, self: Effect.Effect<A, FinError, R>) => Effect.Effect<A, FinError, R>;
 
@@ -41,3 +42,6 @@ export function previewHandlers({ guard, media, registry, svgChecks, ownerOf, pr
     "fonts.url": (req: FontUrlRequest, options: object) => guard("fonts.url", fontsUrl(media?.fontUrls, principalOf(options), req)),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => previewHandlers({ guard: ctx.guard, media: ctx.mediaProxy, registry: ctx.registry, svgChecks: ctx.svgChecks, ownerOf: ctx.ownerOf, principalOf: ctx.principalOf });

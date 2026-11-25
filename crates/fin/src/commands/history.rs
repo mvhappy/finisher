@@ -202,7 +202,8 @@ pub fn cap(doc: &mut Value, key: &str) {
     }
 }
 
-/// An undo/redo refusal says whose stack it looked at, and how to look at another's.
+/// An undo/redo refusal says whose stack it looked at: a person's is every edit they made on
+/// the branch, from every device and whatever `$FIN_AUTHOR` labelled it (arch D44).
 fn with_author(mut e: CoreError, branch: &str) -> CoreError {
     if matches!(
         e.code.as_str(),
@@ -216,9 +217,7 @@ fn with_author(mut e: CoreError, branch: &str) -> CoreError {
         let note = if crate::agent_session::active() {
             format!("an agent session's undo and redo act on its own edits on {branch} only")
         } else {
-            format!(
-                "undo and redo act on edits by author {who:?} on {branch}; set FIN_AUTHOR to act as another author"
-            )
+            format!("undo and redo act on your edits on this branch (every device): {branch}")
         };
         e.fix = Some(match e.fix.take() {
             Some(f) => format!("{f}; {note}"),
@@ -404,8 +403,8 @@ pub fn checkpoint(
     Ok(record_doc(&r, dry))
 }
 
-/// `{merge: {...report, rev, records}}`: every report field but the committed records, which
-/// are summarised (`records`, `rev` of the last).
+/// `{merge: {...report, rev, recordsTotal}}`: every report field but the committed records,
+/// which are summarised (`recordsTotal`, `rev` of the last).
 pub fn merge_doc(report: &Value) -> Value {
     let mut merge = report.clone();
     if let Some(map) = merge.as_object_mut() {
@@ -413,7 +412,7 @@ pub fn merge_doc(report: &Value) -> Value {
         let (rev, _) = last_of(&committed);
         map.insert("rev".into(), rev);
         map.insert(
-            "records".into(),
+            "recordsTotal".into(),
             json!(committed.as_array().map_or(0, Vec::len)),
         );
     }

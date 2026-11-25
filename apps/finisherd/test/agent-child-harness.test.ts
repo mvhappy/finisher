@@ -1,6 +1,6 @@
 // A child an agent spawns keeps to its parent's harness and provider (readiness audit AGENT-6,
-// spec agent §6.3): the same harness and provider as the parent, unless a person starts it;
-// otherwise `INVALID_REQUEST {reason: childHarness|childProvider}`. Checked in the planner and
+// spec agent §6.3): the same harness and provider as the parent, unless a person present starts
+// it (#624); otherwise `INVALID_REQUEST {reason: childHarness|childProvider}`. Checked in the planner and
 // over RPC (`agent.session.start` from a session's own credential).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,8 +73,15 @@ describe("AGENT-6: a spawned child's harness and provider", () => {
     expect(await planner().plan(start({ model: "default" }), AGENT, parent("claudeCode", "anthropic"))).toMatchObject({ harness: "claudeCode", provider: "anthropic" });
   });
 
-  test("a person may start any child", async () => {
-    expect(await planner().plan(start({ provider: "openrouter", model: "anthropic/claude-sonnet-5.5" }), PEOPLE, parent("builtin", "local"))).toMatchObject({ provider: "openrouter" });
+  test("a person present may start any child", async () => {
+    expect(await planner().plan(start({ provider: "openrouter", model: "anthropic/claude-sonnet-5.5" }), PEOPLE, parent("builtin", "local"), { personPresent: true })).toMatchObject({ provider: "openrouter" });
+  });
+
+  // #624: a person's principal is not a person present (its connection may come from an agent
+  // session's process), so without `personPresent` the child keeps its parent's reach.
+  test("a person's principal without a person present is held to the parent's reach", async () => {
+    expect(await failure(planner().plan(start({ provider: "openrouter", model: "anthropic/claude-sonnet-5.5" }), PEOPLE, parent("builtin", "local")))).toMatchObject({ code: "INVALID_REQUEST", details: { field: "provider", reason: "childProvider" } });
+    expect(await failure(planner().plan(start({ harness: "codex" }), PEOPLE, parent("claudeCode", "anthropic"), { personPresent: false }))).toMatchObject({ details: { reason: "childHarness" } });
   });
 });
 
@@ -106,7 +113,7 @@ describe("AGENT-6 over RPC: agent.session.start from a session's credential", ()
     const local = await server.local();
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
     ok(await commit(local, projectId, tx("01T00000000000000000000001", 0, [addAsset()])));
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
     const t0 = Date.now();
     while (server.core.store.get(session.id)!.status !== "running") {
       if (Date.now() - t0 > 8000) throw new Error("the parent never ran");
@@ -121,6 +128,6 @@ describe("AGENT-6 over RPC: agent.session.start from a session's credential", ()
     }
     expect(count()).toBe(before);
     // The parent's own harness is fine.
-    expect(ok<{ session: Session }>(await parentClient.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).session).toMatchObject({ parent: session.id, harness: "fake" });
+    expect(ok<{ sessionInfo: Session }>(await parentClient.call("agent.session.start", { projectId, role: "fixer", prompt: "brief" })).sessionInfo).toMatchObject({ parent: session.id, harness: "fake" });
   });
 });

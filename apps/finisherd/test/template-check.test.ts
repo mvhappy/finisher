@@ -11,20 +11,24 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { FinError, JobView, Principal } from "@finisher/contracts";
 import { probe as fileProbe, stagedBlake3, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
-import { finError } from "../src/errors.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
+import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { finError, finErrorRaw } from "../src/errors.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_TEMPLATE_CHECK, mediaTemplateCheckKind, TEMPLATE_CHECK_RULES, TEMPLATE_CHECK_TIMEOUT_S, templateCheckTimeoutS } from "../src/jobs/kinds/media.templateCheck.ts";
 import { makeLookCheckQueue } from "../src/media/look-check-queue.ts";
 import type { CheckEngine } from "../src/media/svg-check.ts";
 import { makeTemplateChecks, type TemplateChecks, templateVerdictOf, writeLookTemplateChecks } from "../src/media/template-check.ts";
+import { LinkedFolders } from "../src/media/linked-folders.ts";
+import { VettedOriginals } from "../src/media/vetted.ts";
+import { commitGateOf } from "../src/media/wiring.ts";
 import { type CommitGate, type CommitReach, templateAdds, templateGate } from "../src/media/template-gate.ts";
 import type { CataloguedFile } from "../src/library/reach.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
@@ -33,14 +37,17 @@ import { symlinkOrSkip } from "./support/link-or-skip.ts";
 import { templateTwins } from "./support/fingerprint-twins.ts";
 import { libraryExpect } from "./support/library-expect.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 
 let work: string;
 const scopes: Scope.Closeable[] = [];
+const controls: ControlStore[] = [];
 beforeAll(() => {
   work = realpathSync(mkdtempSync(join(tmpdir(), "fin-template-check-")));
 });
 afterEach(async () => {
   for (const s of scopes.splice(0)) await Effect.runPromise(Scope.close(s, Exit.void));
+  for (const c of controls.splice(0)) await c.close();
   await closeTestEngines();
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -127,10 +134,26 @@ async function setup(opts: { timeoutS?: number; serverData?: string; engine?: bo
   return { engine, checks, serverData, probe, fail, submitted, reads, submittedIds };
 }
 
+/** The linked folder at `work` the templates outside a project are named below (arch D40), mapped by every registry here. */
+const WORK_FOLDER = "01jf0000000000000000000wk1";
+
 async function registry(serverData: string, options?: RegistryOptions): Promise<ProjectRegistryShape> {
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
-  return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(serverData, options)));
+  return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(serverData, { rootDirs: () => ({ libraries: {}, folders: { [WORK_FOLDER]: work } }), ...options })));
+}
+
+/** Where `path` is as a record names it: below the project folder of `projectId`, else below `work`'s linked folder; a relative path is the project's. */
+function locationIn(r: ProjectRegistryShape, projectId: string, path: string) {
+  const below = (root: string) => {
+    const rel = relative(root, path);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel.split(sep).join("/") : undefined;
+  };
+  if (!isAbsolute(path)) return { root: { kind: "project" }, path };
+  const dir = r.dirOf(projectId);
+  const inProject = dir === undefined ? undefined : below(dir);
+  if (inProject !== undefined) return { root: { kind: "project" }, path: inProject };
+  return { root: { kind: "folder", id: WORK_FOLDER }, path: below(work) ?? path };
 }
 
 /** A client's tx adding the template at `path` (its probe's fields), at the branch head. */
@@ -138,7 +161,7 @@ async function addTemplate(r: ProjectRegistryShape, projectId: string, path: str
   const probed = JSON.parse(await fileProbe(path)) as { fingerprint: string; duration: unknown; lottie: unknown };
   const snap = await Effect.runPromise(r.snapshot(projectId, "main"));
   const schemaVersion = (snap.project as { schemaVersion: number }).schemaVersion;
-  const op = { op: "asset.add", id: "$t", kind: "lottieTemplate", path, fingerprint: probed.fingerprint, duration: probed.duration, lottie: probed.lottie };
+  const op = { op: "asset.add", id: "$t", kind: "lottieTemplate", location: locationIn(r, projectId, path), fingerprint: probed.fingerprint, duration: probed.duration, lottie: probed.lottie };
   return { txId, author: "test", branch: "main", baseRev: snap.rev, schemaVersion, ops: [op] };
 }
 const assetsOf = async (r: ProjectRegistryShape, projectId: string) =>
@@ -385,7 +408,7 @@ describe("looks: the passing check of a template's bytes", () => {
     const inDir = mkdtempSync(join(work, "in-"));
     const asset = (id: string, kind: string, fingerprint: string) => ({ asset: id, kind, fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "1" }, proxies: [] });
     const manifest = { version: 1, assets: [asset("a1", "lottieTemplate", "fp-pass"), asset("a2", "lottieTemplate", "fp-new"), asset("a3", "svg", "fp-svg")], fonts: {}, pcm: {} };
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify(manifest));
+    writeBoundManifest(inDir, manifest);
     const ensured: string[] = [];
     const checks = {
       passing: async (fp: string) => (fp === "fp-pass" ? { fingerprint: fp, blake3: "b".repeat(64) } : undefined),
@@ -400,24 +423,41 @@ describe("looks: the passing check of a template's bytes", () => {
 });
 
 describe("the commit gate", () => {
-  const gated = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => {
-    const gate: CommitGate = (projectId, dir, tx, reach) => {
+  /**
+   * A registry behind the server's own commit gate (`commitGateOf`: the linked folders claimed
+   * first, then the templates), over a control store whose folders hold `work`'s.
+   */
+  const gatedWith = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => {
+    const control = openControlStore(mkdtempSync(join(work, "ctl-")), { serverId: "sid", checkpoint: false });
+    controls.push(control);
+    const folders = new LinkedFolders(control.db);
+    folders.register({ id: WORK_FOLDER, root: work }, LOCAL);
+    const vetted = new VettedOriginals(control.db, { folders });
+    const templates: CommitGate = (projectId, roots, tx, reach) => {
       extra.calls?.push(projectId);
-      return templateGate({ checks })(projectId, dir, tx, reach);
+      return templateGate({ checks })(projectId, roots, tx, reach);
     };
-    return registry(join(work, `reg-${n++}`), { commitGate: gate });
+    return { r: await registry(join(work, `reg-${n++}`), { commitGate: commitGateOf(vetted, templates) }), folders, vetted };
+  };
+  const gated = async (checks: TemplateChecks, extra: { calls?: string[] } = {}) => (await gatedWith(checks, extra)).r;
+  /** An image's `asset.add` fields (`fingerprint`, `image`), from fin-node's probe of a 1×1 PNG. */
+  const pngProbe = async () => {
+    const path = join(work, `i${n++}.png`);
+    writeFileSync(path, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"));
+    const { fingerprint, image } = JSON.parse(await fileProbe(path)) as { fingerprint: string; image: unknown };
+    return { fingerprint, image };
   };
 
   test("templateAdds: only asset.add ops of kind lottieTemplate", () => {
     const ops = [
-      { op: "asset.add", id: "$a", kind: "media", path: "/a", fingerprint: "f" },
-      { op: "asset.add", id: "$t", kind: "lottieTemplate", path: "t.lottie", fingerprint: "g" },
-      { op: "asset.add", id: "$u", kind: "lottieTemplate", path: 7 },
+      { op: "asset.add", id: "$a", kind: "media", location: { root: { kind: "project" }, path: "a" }, fingerprint: "f" },
+      { op: "asset.add", id: "$t", kind: "lottieTemplate", location: { root: { kind: "project" }, path: "t.lottie" }, fingerprint: "g" },
+      { op: "asset.add", id: "$u", kind: "lottieTemplate", location: 7 },
       { op: "marker.add", id: "$m" },
     ];
     expect(templateAdds({ ops })).toEqual([
-      { id: "$t", path: "t.lottie", fingerprint: "g" },
-      { id: "$u", path: "", fingerprint: "" },
+      { id: "$t", location: { root: { kind: "project" }, path: "t.lottie" }, fingerprint: "g" },
+      { id: "$u", location: 7, fingerprint: "" },
     ]);
     expect(templateAdds(null)).toEqual([]);
   });
@@ -481,22 +521,92 @@ describe("the commit gate", () => {
     const r = await gated(s.checks);
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
     const tx = await addTemplate(r, projectId, write(), "tx-1");
-    (tx.ops[0] as { path: string }).path = write(lottieTemplate("other"));
+    (tx.ops[0] as { location: unknown }).location = locationIn(r, projectId, write(lottieTemplate("other")));
     const e = await Effect.runPromise(Effect.flip(r.commit(projectId, tx, undefined, undefined, AS_LOCAL)));
     expect(e.code, JSON.stringify(e)).toBe("ASSET_CHANGED");
     expect(await assetsOf(r, projectId)).toEqual([]);
   });
 
-  test("an op with no path or fingerprint fails closed: INVALID_OP, nothing committed", async () => {
+  test("an op with no location or fingerprint fails closed: INVALID_OP, nothing committed", async () => {
     const s = await setup({ engine: false });
     const r = await gated(s.checks);
     const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
     const tx = await addTemplate(r, projectId, write(), "tx-1");
-    for (const [field, value] of [["path", ""], ["fingerprint", undefined]] as const) {
+    for (const [field, value] of [["location", undefined], ["fingerprint", undefined]] as const) {
       const bad = { ...tx, ops: [{ ...tx.ops[0], [field]: value }] };
       const e = await Effect.runPromise(Effect.flip(r.commit(projectId, bad, undefined, undefined, AS_LOCAL)));
       expect([e.code, (e.details as { field?: string }).field], JSON.stringify(e)).toEqual(["INVALID_OP", field]);
     }
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  test("a location whose path the grammar refuses is INVALID_OP, not ASSET_ROOT_UNMAPPED", async () => {
+    // Review of batch 2, item 3: a bad record, whatever its root (an unmapped one included).
+    const s = await setup({ engine: false });
+    const r = await gated(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const tx = await addTemplate(r, projectId, write(), "tx-1");
+    for (const [root, path, reason] of [[{ kind: "folder", id: WORK_FOLDER }, "../t.json", "dotComponent"], [{ kind: "folder", id: "01jf00000000000000000000zz" }, "a/NUL.json", "reservedName"]] as const) {
+      const bad = { ...tx, ops: [{ ...tx.ops[0], location: { root, path } }] };
+      const e = await Effect.runPromise(Effect.flip(r.commit(projectId, bad, undefined, undefined, AS_LOCAL)));
+      expect([e.code, e.details], JSON.stringify(e)).toEqual(["INVALID_OP", { asset: "$t", field: "location.path", reason }]);
+    }
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  test("a_bad_location_claims_no_folder: grammar and id refusals are INVALID_OP and register nothing", async () => {
+    // Re-review of batch 2, blocker: the folder claim must not answer for a bad record, nor
+    // register a live pending folder for an op the engine then refuses.
+    const s = await setup({ engine: false });
+    const { r, folders, vetted } = await gatedWith(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    // A folder a probe minted and holds (as `noteProbe` reserves it), not registered yet.
+    const live = "01jf00000000000000000000pp";
+    vetted.ledger.reserve({ id: live, root: join(work, "away") });
+    const before = folders.list();
+    const snap = await Effect.runPromise(r.snapshot(projectId, "main"));
+    const schemaVersion = (snap.project as { schemaVersion: number }).schemaVersion;
+    const cases = [
+      [{ kind: "folder", id: "01jf00000000000000000000zz" }, "a/NUL.json", "location.path", "reservedName"],
+      [{ kind: "folder", id: "not-a-ulid" }, "a.png", "location.root.id", "notUlid"],
+      [{ kind: "folder", id: live.toUpperCase() }, "a.png", "location.root.id", "notUlid"],
+      [{ kind: "folder", id: live }, "../x.mov", "location.path", "dotComponent"],
+    ] as const;
+    const seen: unknown[] = [];
+    const want: unknown[] = [];
+    for (const [root, path, field, reason] of cases) {
+      for (const kind of ["image", "lottieTemplate"]) {
+        const op = { op: "asset.add", id: "$a", kind, location: { root, path }, ...(await pngProbe()) };
+        const tx = { txId: `tx-${n++}`, author: "test", branch: "main", baseRev: snap.rev, schemaVersion, ops: [op] };
+        const e = await Effect.runPromise(Effect.match(r.commit(projectId, tx, undefined, undefined, AS_LOCAL), { onFailure: (f) => f, onSuccess: () => undefined }));
+        const details = e?.details as { field?: unknown; reason?: unknown } | undefined;
+        seen.push([kind, path, e?.code ?? "committed", details?.field, details?.reason, folders.list().length]);
+        want.push([kind, path, "INVALID_OP", field, reason, before.length]);
+      }
+    }
+    expect(seen).toEqual(want);
+    expect(await assetsOf(r, projectId)).toEqual([]);
+  });
+
+  test("a_dry_run_names_an_unmapped_folder_as_the_commit_would_and_registers_nothing", async () => {
+    // Re-review of batch 2, fix 3: a dry run reads the folder check, never writes a row.
+    const s = await setup({ engine: false });
+    const { r, folders, vetted } = await gatedWith(s.checks);
+    const { projectId } = await Effect.runPromise(r.create(join(work, `p${n++}`), "Demo", "30"));
+    const snap = await Effect.runPromise(r.snapshot(projectId, "main"));
+    const schemaVersion = (snap.project as { schemaVersion: number }).schemaVersion;
+    const probed = await pngProbe();
+    const txOf = (root: unknown) => ({ txId: `tx-${n++}`, author: "test", branch: "main", baseRev: snap.rev, schemaVersion, ops: [{ op: "asset.add", id: "$a", kind: "image", location: { root, path: "a.png" }, ...probed }] });
+    const unknown = { kind: "folder", id: "01jf00000000000000000000zz" };
+    const e = await Effect.runPromise(Effect.flip(r.commit(projectId, txOf(unknown), undefined, undefined, AS_LOCAL, true)));
+    expect([e.code, e.details], JSON.stringify(e)).toEqual(["ASSET_ROOT_UNMAPPED", { asset: "$a", root: unknown }]);
+    // A live pending folder passes the dry run and stays pending: only a commit registers it.
+    const pending = { kind: "folder", id: "01jf00000000000000000000pp" };
+    vetted.ledger.reserve({ id: pending.id, root: join(work, "away") });
+    const before = folders.list();
+    await Effect.runPromise(r.commit(projectId, txOf(pending), undefined, undefined, AS_LOCAL, true));
+    expect(folders.list()).toEqual(before);
+    expect(vetted.ledger.pendingFolder(pending.id)).toBeDefined();
     expect(await assetsOf(r, projectId)).toEqual([]);
   });
 
@@ -527,7 +637,7 @@ describe("the commit gate", () => {
     const tx = await addTemplate(r, projectId, outside, "tx-1");
     const refusals: FinError[] = [];
     for (const path of [outside, join(work, "missing.lottie"), link, "link.lottie"]) {
-      const sent = { ...tx, ops: [{ ...tx.ops[0], path }] };
+      const sent = { ...tx, ops: [{ ...tx.ops[0], location: locationIn(r, projectId, path) }] };
       refusals.push(await Effect.runPromise(Effect.flip(r.commit(projectId, sent, undefined, undefined, reach))));
     }
     for (const e of refusals) {
@@ -547,7 +657,7 @@ describe("the commit gate", () => {
     const reach: CommitReach = { principal: restricted("agent", [projectId]), projects: { ...projects, dirOf: (id: string) => r.dirOf(id) } };
     writeDotLottie(join(dir, "own.lottie"), lottieTemplate());
     const tx = await addTemplate(r, projectId, join(dir, "own.lottie"), "tx-1");
-    await Effect.runPromise(r.commit(projectId, { ...tx, ops: [{ ...tx.ops[0], path: "own.lottie" }] }, undefined, undefined, reach));
+    await Effect.runPromise(r.commit(projectId, { ...tx, ops: [{ ...tx.ops[0], location: { root: { kind: "project" }, path: "own.lottie" } }] }, undefined, undefined, reach));
     expect(s.submitted()).toBe(1);
     expect(await assetsOf(r, projectId)).toHaveLength(1);
   }, 60_000);
@@ -621,7 +731,7 @@ function fakeEngine() {
     submit: (_owner: unknown, spec: { params: Job["params"] }) =>
       Effect.suspend(() => {
         calls.submit += 1;
-        return faults.submit === undefined ? Effect.void : Effect.fail(finError(faults.submit, "refused"));
+        return faults.submit === undefined ? Effect.void : Effect.fail(finErrorRaw(faults.submit, "refused"));
       }).pipe(Effect.andThen(() => Effect.sync(() => {
         let resolve!: (v: JobView) => void;
         const done = new Promise<JobView>((r) => (resolve = r));
@@ -639,7 +749,7 @@ function fakeEngine() {
       }))),
     wait: (ids: readonly string[], opts: { timeoutMs: number }) => {
       calls.wait += 1;
-      if (faults.wait !== undefined) return Effect.fail(finError(faults.wait, "the wait failed"));
+      if (faults.wait !== undefined) return Effect.fail(finErrorRaw(faults.wait, "the wait failed"));
       const job = jobs.find((j) => j.id === ids[0]) as Job;
       return Effect.promise(() => job.done).pipe(
         Effect.map((v) => [v]),

@@ -5,7 +5,7 @@
 // name no location.
 import { pathToFileURL } from "node:url";
 import type { FinError } from "@finisher/contracts";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 
 /**
  * After a start, a space, a quote, a backtick or `(=:,[`: a `file:` URL, an absolute POSIX path of
@@ -144,5 +144,5 @@ export function scrubParts(e: { readonly code: string; readonly message: string;
 
 export function scrubError(e: FinError): FinError {
   const p = scrubParts(e);
-  return finError(p.code, p.message, p.details, p.fix);
+  return finErrorRaw(p.code, p.message, p.details, p.fix);
 }

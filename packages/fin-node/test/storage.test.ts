@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Engine, type FinNodeError, type PatchesPage } from "../index.js";
 
@@ -31,17 +32,17 @@ function keep(e: Engine): Engine {
 }
 
 function tx(txId: string, baseRev: number, ops: unknown[]): string {
-  return JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+  return JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 }
 
 const addAsset = {
   op: "asset.add",
   id: "$a",
-  path: "/media/a.mov",
+  location: { root: { kind: "project" }, path: "media/a.mov" },
   duration: "600",
   video: { width: 1920, height: 1080, rate: "30" },
   audio: null,
-  fingerprint: "fp",
+  fingerprint: `fp2:${"f".repeat(64)}`,
 };
 
 async function rejection(p: Promise<unknown>): Promise<FinNodeError> {
@@ -274,7 +275,7 @@ describe("storage", () => {
     const rebuiltEvent = await until(() => events.find((e) => e.type === "rebuilt"), 3_000, "a rebuilt event");
     expect(rebuiltEvent.incarnation).toBe(JSON.parse(await engine.status()).incarnation);
     const compacted = JSON.parse(await engine.compact());
-    expect(compacted).toMatchObject({ packsWritten: 0, deleted: 0 });
+    expect(compacted).toMatchObject({ packsWritten: 0, deletedTotal: 0 });
     expect(Array.isArray(compacted.manifests)).toBe(true);
   });
 
@@ -365,6 +366,80 @@ describe("storage", () => {
       10_000,
       "the backup taken again",
     );
+  });
+
+  /** Records main's seed as differing from the log, as a background replay step would. */
+  function seedDiffers(engine: Engine): void {
+    const db = new DatabaseSync(join(serverData, "projects", engine.projectId, "project.fdb"));
+    try {
+      db.prepare(
+        "INSERT INTO meta (key, value) VALUES ('seedDiffers.main', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      ).run();
+    } finally {
+      db.close();
+    }
+  }
+
+  /** An engine with one exported commit on main, whose seed is then found to differ. */
+  async function differingSeed(): Promise<{ engine: Engine; incarnation: string }> {
+    const engine = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    await engine.commit(tx("tx-1", 0, [addAsset]));
+    const status = async () => JSON.parse(await engine.status());
+    await until(async () => ((await status()).branches[0].exportedThrough === 1 ? true : undefined), 10_000, "the export");
+    const { incarnation } = await status();
+    seedDiffers(engine);
+    return { engine, incarnation };
+  }
+
+  async function swapped(engine: Engine, before: string): Promise<void> {
+    await until(async () => (JSON.parse(await engine.status()).incarnation !== before ? true : undefined), 20_000, "the swap");
+  }
+
+  test("a differing seed is rebuilt in the background; its branch answers CATCHING_UP until the swap (#578)", async () => {
+    const { engine, incarnation } = await differingSeed();
+    const events = listen(engine);
+    const refused = await rejection(engine.commit(tx("tx-2", 1, [addAsset])));
+    expect(refused.code).toBe("PROJECT_READ_ONLY");
+    expect(refused.details.reason).toBe("CATCHING_UP");
+    engine.pauseAutoSeedRebuildForTest(1_000);
+    engine.setAutoIdleForTest(0);
+    await until(() => (engine.autoSeedRebuildRunningForTest() ? true : undefined), 10_000, "the rebuild to start");
+    // While it builds, reads answer and writes are CATCHING_UP, never ENGINE_BUSY.
+    expect(await engine.head("main")).toBe(1);
+    expect((await rejection(engine.commit(tx("tx-2", 1, [addAsset])))).details.reason).toBe("CATCHING_UP");
+    expect(JSON.parse(await engine.status()).busy).toBeNull();
+    await swapped(engine, incarnation);
+    await until(() => (events.some((e) => e.type === "rebuilt") ? true : undefined), 5_000, "the rebuilt event");
+    const codes = (JSON.parse(await engine.status()).warnings as { code: string }[]).map((w) => w.code);
+    expect(codes).not.toContain("SEED_DIFFERS");
+    const rev = await until(
+      async () => {
+        try {
+          return JSON.parse(await engine.commit(tx("tx-2", 1, [addAsset]))).rev as number;
+        } catch {
+          return undefined;
+        }
+      },
+      5_000,
+      "a writable branch",
+    );
+    expect(rev).toBe(2);
+  });
+
+  test("a long call cancels a running seed rebuild; it runs again later (#578)", async () => {
+    const { engine, incarnation } = await differingSeed();
+    engine.pauseAutoSeedRebuildForTest(60_000);
+    engine.setAutoIdleForTest(0);
+    await until(() => (engine.autoSeedRebuildRunningForTest() ? true : undefined), 10_000, "the rebuild to start");
+    const started = Date.now();
+    await engine.verify();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(engine.autoSeedRebuildRunningForTest()).toBe(false);
+    const dir = join(serverData, "projects", engine.projectId);
+    expect(readdirSync(dir).filter((n) => n.startsWith("project.fdb.rebuild-"))).toEqual([]);
+    expect(JSON.parse(await engine.status()).incarnation).toBe(incarnation);
+    engine.pauseAutoSeedRebuildForTest(0);
+    await swapped(engine, incarnation);
   });
 
   test("automatic work waits for a quiet engine", async () => {
@@ -497,6 +572,24 @@ describe("storage", () => {
     expect(await again.head("main")).toBe(2);
     expect(JSON.parse(await again.verify()).ok).toBe(true);
   }, 30_000);
+
+  test("a tick can be held at a compaction step's snapshot fence (#695)", async () => {
+    const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));
+    // `compactSnapshotWrite` is the snapshot's fence (`TickPoint::CompactSnapshotWrite`), apart
+    // from `compactWrite` (the packs'). Reaching it takes a branch past the 200-segment trigger
+    // or a seed to supersede, which fin-store's tests drive (`compact_unlocked.rs`).
+    a.hangNextTickForTest("compactSnapshotWrite");
+    a.panicNextTickIoForTest("compactSnapshotWrite");
+    a.releaseTickForTest();
+    expect(a.tickHungForTest()).toBe(false);
+    let thrown: FinNodeError | undefined;
+    try {
+      a.hangNextTickForTest("compactSnapshot" as never);
+    } catch (e) {
+      thrown = e as FinNodeError;
+    }
+    expect(thrown?.code).toBe("INVALID_OP");
+  });
 
   test("records imported at open are announced as applied", async () => {
     const a = keep(await Engine.create(serverData, projectDir, "Demo", "30"));

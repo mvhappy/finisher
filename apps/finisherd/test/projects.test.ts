@@ -1,5 +1,5 @@
 // In-process ProjectRegistry tests (fin-node `test-hooks` build via vitest.config.ts).
-import { cpSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -21,7 +21,8 @@ beforeEach(() => {
 afterEach(async () => {
   if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
   scope = undefined;
-  rmSync(tmp, { recursive: true, force: true });
+  // On Windows a late engine's files may still be closing (EPERM for a moment, #710).
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 async function registry(options?: RegistryOptions): Promise<ProjectRegistryShape> {
@@ -51,6 +52,17 @@ describe("ProjectRegistry", () => {
     for (let i = 1; i <= N; i++) await run(r.commit(projectId, tx(`tx-${i}`, i, [addAsset(`$a${i}`)])));
     const revs = await Effect.runPromise(Fiber.join(collected));
     expect(revs).toEqual(Array.from({ length: N }, (_, i) => i + 2));
+  });
+
+  test("onRootsChanged: a project opened or closed and a roots change tell the plugin host's scrub (#697)", async () => {
+    let told = 0;
+    const r = await registry({ onRootsChanged: () => void told++ });
+    const { projectId } = await run(r.create(join(tmp, "p"), "Demo", "30"));
+    expect(told).toBe(1);
+    expect((await run(r.close(projectId))).closed).toBe(true);
+    expect(told).toBe(2);
+    r.rootsChanged?.();
+    expect(told).toBe(3);
   });
 
   test("open checks the project it was told to expect, before registering it (review of Task 5, H2)", async () => {
@@ -266,6 +278,153 @@ describe("ProjectRegistry", () => {
     const items = (await Effect.runPromise(Fiber.join(two))) as ReadonlyArray<{ type: string; fromRev?: number }>;
     expect(items[0]?.type).toBe("status");
     expect(items[1]).toMatchObject({ type: "rewound", fromRev: 9 });
+  });
+
+  // #620: `agent.note`'s root. A project opened here, even one closed since (idle or by
+  // project.close), answers from the root recorded when it opened: it is not reopened (no
+  // engine, lease or onOpened). One never opened here is opened, and a failed open is that
+  // open's error, never `undefined` ("not open on this server").
+  test("rootOf answers a closed project from its recorded root and passes a failed open's error through", async () => {
+    const opened: string[] = [];
+    const r = await registry({ onOpened: (id) => opened.push(id) });
+    const dir = join(tmp, "p");
+    const { projectId } = await run(r.create(dir, "Demo", "30"));
+    await new Promise((res) => setTimeout(res, 0));
+    expect(opened).toEqual([projectId]);
+    expect((await run(r.close(projectId))).closed).toBe(true);
+    const root = await run(r.rootOf(projectId));
+    expect(root?.real).toBe(realpathSync(dir));
+    expect(r.engineOf(projectId), "not reopened").toBeUndefined();
+    await new Promise((res) => setTimeout(res, 0));
+    expect(opened).toEqual([projectId]);
+    // A fresh registry over the same server data (a restarted server), the project's database a
+    // folder: the open's own error, as it is.
+    await Effect.runPromise(Scope.close(scope!, Exit.void));
+    scope = undefined;
+    const db = join(tmp, "sd", "projects", projectId, "project.fdb");
+    rmSync(db);
+    mkdirSync(db);
+    const r2 = await registry();
+    const failed = await failure(r2.rootOf(projectId));
+    expect(failed.code).toBe("IO_ERROR");
+  });
+
+  // #626: the root recorded is the folder the engine opened. A folder replaced (or removed)
+  // after the engine opened it, before the root is taken, fails the open once the engine has
+  // closed: nothing registered, no root. A retry at once, the original back at the path, opens
+  // writable. The lease is per folder (`.finisher/lease.json`): the failed engine's close
+  // releases the record of the folder it opened, wherever that went, and never the record of
+  // the folder now at the path (#629; through the folder's handle on Linux and macOS).
+  const swapOnce = (at: string, swap: () => void) => {
+    let armed = true;
+    return async (d: string) => {
+      if (d !== at || !armed) return;
+      armed = false;
+      swap();
+    };
+  };
+  const closedProject = async (dir: string) => {
+    const engine = await Engine.create(join(tmp, "sd"), dir, "Demo", "30");
+    await engine.close();
+    return engine.projectId;
+  };
+  const ino = (dir: string) => statSync(dir, { bigint: true }).ino;
+  /** The body of `dir`'s `.finisher/lease.json`, `undefined` when it has none. */
+  const lease = (dir: string): { serverId: string; epoch: number; released?: boolean } | undefined => {
+    const file = join(dir, ".finisher", "lease.json");
+    if (!existsSync(file)) return undefined;
+    const text = readFileSync(file, "utf8");
+    return JSON.parse(text.slice(0, text.indexOf("\n")));
+  };
+  const releasedThroughHandle = process.platform === "linux" || process.platform === "darwin";
+
+  test("a project folder replaced while it opens fails the open and records no root; a retry opens writable", async () => {
+    const [dir, copy, original] = [join(tmp, "p"), join(tmp, "copy"), join(tmp, "original")];
+    const projectId = await closedProject(dir);
+    cpSync(dir, copy, { recursive: true }); // The same project id in another folder.
+    const originalIno = ino(dir);
+    const copied = lease(copy);
+    const r = await registry({
+      openedForTest: swapOnce(dir, () => {
+        renameSync(dir, original);
+        renameSync(copy, dir);
+      }),
+    });
+    const failed = await failure(r.open(dir));
+    expect(failed).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
+    expect(lease(dir)).toEqual(copied); // The copy's record is not the failed engine's to release.
+    // Released through the folder's handle on Linux and macOS; on Windows the record stays held (no `released` key, #710).
+    expect(lease(original)).toMatchObject({ epoch: copied!.epoch + 1 });
+    expect(lease(original)?.released).toBe(releasedThroughHandle ? true : undefined);
+    expect(r.isOpen(projectId)).toBe(false);
+    expect(r.engineOf(projectId)).toBeUndefined();
+    renameSync(dir, copy);
+    renameSync(original, dir);
+    expect((await run(r.open(dir))).projectId).toBe(projectId);
+    expect(await run(r.rootOf(projectId))).toMatchObject({ real: realpathSync(dir), ino: originalIno });
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+  });
+
+  test("a project folder removed while it opens fails the open; put back, it opens writable", async () => {
+    const [dir, away] = [join(tmp, "p"), join(tmp, "away")];
+    const projectId = await closedProject(dir);
+    const r = await registry({ openedForTest: swapOnce(dir, () => renameSync(dir, away)) });
+    expect(await failure(r.open(dir))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
+    expect(r.isOpen(projectId)).toBe(false);
+    expect(lease(away)?.released).toBe(releasedThroughHandle || undefined);
+    renameSync(away, dir);
+    expect((await run(r.open(dir))).projectId).toBe(projectId);
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+  });
+
+  test("create trusts a folder it made as it is after; an existing folder replaced during create fails it", async () => {
+    const r0 = await registry();
+    const made = join(tmp, "made");
+    const { projectId } = await run(r0.create(made, "Made", "30"));
+    expect(await run(r0.rootOf(projectId))).toMatchObject({ real: realpathSync(made), ino: ino(made) });
+    await Effect.runPromise(Scope.close(scope!, Exit.void));
+    scope = undefined;
+    const dir = join(tmp, "existing");
+    mkdirSync(dir);
+    const r = await registry({
+      openedForTest: swapOnce(dir, () => {
+        renameSync(dir, join(tmp, "created"));
+        mkdirSync(dir);
+      }),
+    });
+    expect(await failure(r.create(dir, "Demo", "30"))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, reason: "changed" } });
+    expect(r.knownDirs()).not.toContain(dir);
+    expect(lease(join(tmp, "created"))?.released).toBe(releasedThroughHandle || undefined);
+    expect(lease(dir)).toBeUndefined();
+  });
+
+  test("a moved project whose new folder is replaced while it reopens is left closed there, its streams ended", async () => {
+    const [from, to, aside] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "aside")];
+    const r = await registry({
+      openedForTest: swapOnce(to, () => {
+        renameSync(to, aside);
+        mkdirSync(to);
+      }),
+    });
+    const { projectId } = await run(r.create(from, "Demo", "30"));
+    await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
+    const ops = Effect.runFork(Effect.flip(r.subscribe(projectId, "main", 1).pipe(Stream.runDrain)));
+    await new Promise((res) => setTimeout(res, 20));
+    renameSync(from, to);
+    expect(await failure(r.open(to))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir: to, projectId, reason: "changed" } });
+    expect(await Effect.runPromise(Fiber.join(ops))).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "closed" } });
+    // Its commit never reached a folder (the move came first), so neither close released: a
+    // close with records unexported keeps the lease (spec 4 §3.5). The record is the failed
+    // engine's, left held where the folder went, and nothing was made at the path.
+    expect(lease(aside)).toMatchObject({ epoch: 2 });
+    expect(lease(aside)?.released).toBeUndefined();
+    expect(lease(to)).toBeUndefined();
+    expect(r.engineOf(projectId)).toBeUndefined();
+    expect([r.isOpen(projectId), r.dirOf(projectId)]).toEqual([true, to]);
+    rmSync(to, { recursive: true });
+    renameSync(aside, to);
+    expect((await run(r.open(to))).projectId).toBe(projectId);
+    await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
   });
 
   test("an engine that finishes opening after shutdown started is closed, not registered", async () => {

@@ -7,9 +7,10 @@ import type { PurgeReport } from "@finisher/core-types";
 import type { FinError } from "@finisher/contracts";
 import type { Journal } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { attemptJson, finError } from "./errors.ts";
+import { attemptJson, finError, finErrorRaw } from "./errors.ts";
 
-export type PurgeStore = "agentTraces" | "diagnostics";
+/** The two stores: the agent traces and the diagnostics journal. */
+export type PurgeStore = "agentTraces" | "journal";
 
 /** One store's part: its report, or the error of its last attempt. */
 export type StorePurge = PurgeReport | { readonly error: { readonly code: string; readonly message: string } };
@@ -38,16 +39,16 @@ export function purgeStores(stores: Readonly<Record<PurgeStore, Pick<Journal, "p
     });
   return Effect.gen(function* () {
     const agentTraces = yield* one(stores.agentTraces);
-    const diagnostics = yield* one(stores.diagnostics);
-    const parts = { agentTraces, diagnostics };
+    const journal = yield* one(stores.journal);
+    const parts = { agentTraces, journal };
     const bad = (Object.keys(parts) as PurgeStore[]).filter((k) => failed(parts[k]));
     if (bad.length > 0) {
       const first = parts[bad[0]!] as Extract<StorePurge, { error: unknown }>;
       return yield* Effect.fail(
-        finError(first.error.code, `the purge of ${bad.join(" and ")} failed: ${first.error.message}`, { stores: parts, failed: bad }, "run the purge again"),
+        finErrorRaw(first.error.code, `the purge of ${bad.join(" and ")} failed: ${first.error.message}`, { stores: parts, failed: bad }, "run the purge again"),
       );
     }
-    const sum = (k: keyof PurgeReport) => (agentTraces as PurgeReport)[k] + (diagnostics as PurgeReport)[k];
-    return { removed: sum("removed"), files: sum("files"), blobs: sum("blobs"), stores: parts };
+    const sum = (k: keyof PurgeReport) => (agentTraces as PurgeReport)[k] + (journal as PurgeReport)[k];
+    return { removedTotal: sum("removedTotal"), filesTotal: sum("filesTotal"), blobs: sum("blobs"), stores: parts };
   });
 }

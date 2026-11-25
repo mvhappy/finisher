@@ -61,6 +61,7 @@ const EXPORT_NAMES = [
   "libraryWatchStart",
   "lockExclusive",
   "makePrivateDir",
+  "materialiseMediaInputs",
   "mediaFeedGpu",
   "mediaFeedSize",
   "mediaFramesCheck",
@@ -72,7 +73,9 @@ const EXPORT_NAMES = [
   "mediaThumbsPlan",
   "mediaVersions",
   "mediaWavePlan",
+  "mkdirBeneath",
   "mountPoints",
+  "originalMatches",
   "permissionRisks",
   "pipeClientOpenFlags",
   "placeContentOnce",
@@ -84,6 +87,8 @@ const EXPORT_NAMES = [
   "probe",
   "probeAsMatte",
   "probeBeneath",
+  "processEnvironment",
+  "processIds",
   "processInfo",
   "processStartTime",
   "qrSvg",
@@ -119,6 +124,9 @@ const EXPORT_NAMES = [
   "validateManifest",
   "validatePrivacy",
   "workersBinaryPath",
+  "workspaceRemove",
+  "workspaceRemoveFolders",
+  "workspaceScan",
 ] as const;
 
 /**
@@ -193,6 +201,7 @@ export const VALUE_EXPORTS = [
   finNode.libraryProbeStatus,
   finNode.libraryProbeVersion,
   finNode.libraryWatchStart,
+  finNode.materialiseMediaInputs,
   finNode.lockExclusive,
   finNode.makePrivateDir,
   finNode.mediaFeedGpu,
@@ -206,7 +215,9 @@ export const VALUE_EXPORTS = [
   finNode.mediaThumbsPlan,
   finNode.mediaVersions,
   finNode.mediaWavePlan,
+  finNode.mkdirBeneath,
   finNode.mountPoints,
+  finNode.originalMatches,
   finNode.permissionRisks,
   finNode.pipeClientOpenFlags,
   finNode.placeContentOnce,
@@ -253,6 +264,9 @@ export const VALUE_EXPORTS = [
   finNode.validateManifest,
   finNode.validatePrivacy,
   finNode.workersBinaryPath,
+  finNode.workspaceRemove,
+  finNode.workspaceRemoveFolders,
+  finNode.workspaceScan,
 ];
 
 /** Every type-only export: a name the barrel drops is a compile error here. */
@@ -300,9 +314,13 @@ export type TypeOnlyExports = [
   finNode.PrivateDirReport,
   finNode.ProcessFacts,
   finNode.RenderFactsOptions,
+  finNode.RootIdentity,
   finNode.SandboxMechanism,
+  finNode.ScanOptions,
   finNode.SandboxStatus,
   finNode.TickPoint,
+  finNode.TreeFile,
+  finNode.TreeIdentity,
   finNode.VaultBackend,
 ];
 

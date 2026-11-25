@@ -15,13 +15,14 @@ use fin_core::Rational;
 use fin_jobs::HostMsg;
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
-    FirstFrame, HdrSource, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile,
+    FirstFrame, HdrSource, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
     ProbeDeepParams, ProbeDeepResult, RenderManifest,
 };
 use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
 use media_support::{CLIP_SIZE, Fixture, av1_decoder};
-use serde_json::Value;
-use support::{Job, Proc, Run, expect_of, no_calls, spawn_with};
+use support::{
+    Job, Proc, Run, binding, bound_file, no_calls, spawn_with, unbind_assets, write_manifest,
+};
 
 fn params(asset: &str, fingerprint: &str) -> ProbeDeepParams {
     ProbeDeepParams {
@@ -51,16 +52,6 @@ fn result(run: &Run) -> ProbeDeepResult {
     serde_json::from_value(run.result().clone()).unwrap()
 }
 
-fn original(p: &std::path::Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
-
 /// A job whose manifest names only `asset` (fingerprint `fp`) at `path`.
 fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
     let job = Job::new();
@@ -70,18 +61,17 @@ fn job_for(asset: &str, fp: &str, path: &std::path::Path) -> Job {
             asset: asset.into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: Some(original(path)),
+            input: InputName::asset(asset).unwrap(),
             proxies: Vec::new(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    write_manifest(
+        &job,
+        &m,
+        &binding([(InputName::asset(asset).unwrap(), bound_file(path))]),
+    );
     job
 }
 
@@ -212,13 +202,7 @@ fn an_original_the_host_refused_reports_its_reason() {
     // never `notFound`.
     let fx = Fixture::new();
     let job = fx.job(None);
-    let path = job.path("in/manifest.json");
-    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    for a in m["assets"].as_array_mut().unwrap() {
-        a["original"] = serde_json::Value::Null;
-        a["refused"] = "link".into();
-    }
-    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    unbind_assets(&job, Some("link"));
     let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
     let e = run.error();
     assert_eq!(e.code, "ORIGINALS_MISSING");
@@ -232,13 +216,7 @@ fn a_changed_original_says_how_to_get_it_back() {
     // back (re-add the asset, or restore the file) in `details.fix`, which finisherd lifts.
     let fx = Fixture::new();
     let job = fx.job(None);
-    let path = job.path("in/manifest.json");
-    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    for a in m["assets"].as_array_mut().unwrap() {
-        a["original"] = serde_json::Value::Null;
-        a["refused"] = "changed".into();
-    }
-    std::fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+    unbind_assets(&job, Some("changed"));
     let run = probe(&job, &params(&fx.av1_id, "fp-av1"));
     let e = run.error();
     assert_eq!(e.details["reason"], "changed");
@@ -251,5 +229,46 @@ fn a_changed_original_says_how_to_get_it_back() {
         e.message.contains("changed since it was added"),
         "{}",
         e.message
+    );
+}
+
+/// #555 through the worker (`MediaFamily::run` hands the job's cancel to the readers it
+/// opens): a test-hooks worker whose first AV1 decoder is a fake `d3d11va` whose session never
+/// answers. A cancel while the probe waits on it ends the job with `JOB_CANCELLED` within 2 s,
+/// not at the session's deadline (120 frames of the 30 fps clip: 4 s), after which the probe
+/// would decode on the fallback and answer for the asset.
+#[test]
+fn a_cancel_ends_a_probe_stuck_on_a_hardware_decoder() {
+    use std::time::{Duration, Instant};
+    let fx = Fixture::new();
+    let mut env = media_support::worker_env();
+    env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
+    let mut w = spawn_with(&["media"], &env);
+    w.hello();
+    let job = fx.job(None);
+    let mut start = job.start(
+        "media.probeDeep",
+        serde_json::to_value(params(&fx.av1_id, "fp-av1")).unwrap(),
+        &["in/manifest.json"],
+    );
+    // An OS decoder tried before the fake (class `gpu`) would decode: avoided, as a host that
+    // planned without it would (VideoToolbox on Apple M3 and later, Media Foundation's own).
+    let os = media_support::av1_decoder();
+    if os.1 == VendorClass::Os {
+        start.job.extra = Some(serde_json::json!({
+            "avoid": { "decoders": [{ "backend": os.0, "codec": "av1" }] }
+        }));
+    }
+    w.send(&HostMsg::Start(start));
+    // Long enough for the probe to reach the decode, well inside the session's deadline.
+    std::thread::sleep(Duration::from_millis(1000));
+    let cancelled = Instant::now();
+    w.cancel("j1");
+    let run = w.drive(no_calls);
+    let took = cancelled.elapsed();
+    assert_eq!(run.error().code, "JOB_CANCELLED", "{:?}", run.end);
+    assert!(
+        took < Duration::from_secs(2),
+        "answered {took:?} after the cancel"
     );
 }

@@ -89,12 +89,17 @@ pub(crate) struct WriteCtx<'a> {
     /// What an undo, redo or copy of this write does with an item whose neighbours are both
     /// gone ([`crate::Store::with_when_lost`]).
     pub when_lost: fin_core::rebase::placement::WhenLost,
+    /// A commit with `seenRev`: its `seenThrough` (`branch::seen_window`), noted on the store
+    /// only when the write is committed ([`crate::Store::take_seen_through`]).
+    pub seen_through: Option<u64>,
+    /// The project's id, for the errors a write's checks return.
+    project_id: String,
 }
 
 impl WriteCtx<'_> {
     /// The branch this write changes, for reference `r`: [`writable`], then the guard
     /// ([`crate::guard`]: `BRANCH_PROTECTED`, `BRANCH_NOT_ALLOWED`), inside the transaction.
-    pub(crate) fn target(&self, r: &str) -> Result<BranchInfo, StoreError> {
+    pub(crate) fn target(&mut self, r: &str) -> Result<BranchInfo, StoreError> {
         let info = writable(self.txn, r)?;
         self.guarded(&info)?;
         Ok(info)
@@ -102,8 +107,44 @@ impl WriteCtx<'_> {
 
     /// The guard's check of `info`, a branch this write changes through another branch's
     /// log (a `branchSet` on its parent's).
-    pub(crate) fn guarded(&self, info: &BranchInfo) -> Result<(), StoreError> {
-        crate::guard::check(&self.guard, info)
+    ///
+    /// A branch this Finisher reads only in part (arch D39, `crate::partial`) is refused here,
+    /// before anything is applied: `NEWER_FORMAT` `{class: "additive"}`.
+    pub(crate) fn guarded(&mut self, info: &BranchInfo) -> Result<(), StoreError> {
+        crate::guard::check(&self.guard, info)?;
+        self.refuse_catching_up(&info.id)?;
+        self.refuse_partial(&info.id)
+    }
+
+    /// `PROJECT_READ_ONLY` (`CATCHING_UP`) when branch `id`, written to or read as a merge,
+    /// pick, drop or fork source, rests on a differing seed (#578, spec §3.8). A dry run is
+    /// not refused: like every read-only reason, it only plans.
+    pub(crate) fn refuse_catching_up(&self, id: &str) -> Result<(), StoreError> {
+        if self.dry_run {
+            return Ok(());
+        }
+        match crate::diffs::catching_up(self.txn, id)? {
+            Some(seed) => {
+                let failed = db::meta(self.txn, crate::diffs::SEED_REBUILD_FAILED)?;
+                Err(crate::import::catching_up_error(
+                    &self.project_id,
+                    id,
+                    &seed,
+                    failed.as_deref(),
+                ))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// `NEWER_FORMAT` `{class: "additive"}` when branch `id` is partial (`crate::partial`):
+    /// older code writes after an additive step only while it has understood every record
+    /// (owner decision 2026-11-23).
+    pub(crate) fn refuse_partial(&mut self, id: &str) -> Result<(), StoreError> {
+        match self.head(id)?.partial {
+            Some(mark) => Err(mark.refusal(id)),
+            None => Ok(()),
+        }
     }
 
     /// The head of `branch` as this write sees it: moved by its own appends, else the
@@ -119,8 +160,10 @@ impl WriteCtx<'_> {
                     .ok_or_else(|| branch_not_found(branch).into());
             }
             // The cached head still is the branch's head in this transaction (no row of it
-            // was added or replaced): use it without copying the project.
+            // was added or replaced, and no other connection wrote since its partial mark
+            // was derived): use it without copying the project.
             if let Some(h) = self.cache.get(branch)
+                && h.seen == Some(crate::heads::data_version(self.txn)?)
                 && db::latest_rev(self.txn, branch)? == Some(h.rev)
                 && lineage::hash_at(self.txn, branch, h.rev)? == h.tip
             {
@@ -171,12 +214,28 @@ impl WriteCtx<'_> {
             .into());
         }
         let head = self.head(&d.branch)?;
+        // Older code writes after an additive step only while it has understood every record
+        // of the branch (arch D39, owner decision 2026-11-23; `crate::partial`).
+        if let Some(mark) = &head.partial {
+            return Err(mark.refusal(&d.branch));
+        }
+        // A stored `seenRev` asserts the store judged the record (#746): only an edit carries it;
+        // a planner that re-runs or rebases a record drops it.
+        debug_assert!(
+            d.intent.seen_rev.is_none() || matches!(d.link, Link::Edit),
+            "record {} carries seenRev but is no edit",
+            d.intent.tx_id
+        );
         debug_assert_eq!(
             d.intent.base_rev, head.rev,
             "a draft's intent is applied at the head"
         );
         let seq = head.rev + 1;
         let parent = head.tip.clone();
+        // This write's own record leaves the mark as it was (none): the head keeps the
+        // watermark it was derived at, so the next refresh scans nothing on its account.
+        let seen = head.seen;
+        let basis = head.basis.clone();
         let mut record = db::new_record(
             seq,
             d.link,
@@ -197,15 +256,23 @@ impl WriteCtx<'_> {
         )?;
         crate::branch::index::absorb(self.txn, &d.branch, seq, &record, &tip)?;
         self.touched.record(&d.branch, link.as_deref());
-        if seq.is_multiple_of(SNAPSHOT_EVERY) {
-            db::insert_snapshot(self.txn, &d.branch, seq, &d.project)?;
-        }
+        // A snapshot of the new head's own state: the head rests on it now.
+        let basis = if seq.is_multiple_of(SNAPSHOT_EVERY) {
+            let hash = db::insert_snapshot(self.txn, &d.branch, seq, &d.project)?;
+            basis.restarted(seq, hash)
+        } else {
+            basis
+        };
         self.staged.insert(
             d.branch,
             Head {
                 rev: seq,
                 tip: Some(tip),
                 project: d.project,
+                partial: None,
+                read: None,
+                basis,
+                seen,
             },
         );
         Ok(CommittedTx {
@@ -214,6 +281,10 @@ impl WriteCtx<'_> {
             diff: d.diff,
             bindings: d.bindings,
             link,
+            min_schema_version: fin_core::upgrade::served_floor(
+                record.schema_version,
+                record.min_schema_version,
+            ),
         })
     }
 }
@@ -264,6 +335,7 @@ impl Store {
         f: impl FnOnce(&mut WriteCtx<'_>) -> Result<R, StoreError>,
     ) -> Result<Option<R>, StoreError> {
         self.write_outcome = None;
+        self.seen_through = None;
         // A retry of a committed write is answered whatever the state (it writes nothing).
         if committed(&self.conn, first_tx_id)? {
             self.write_outcome = Some(WriteOutcome::Deduped);
@@ -322,10 +394,16 @@ impl Store {
             staged: HashMap::new(),
             changes_at_start: txn.total_changes(),
             touched: crate::derived::Touched::default(),
+            seen_through: None,
+            project_id: self.project_id.clone(),
         };
         let out = f(&mut ctx)?;
         ctx.settle()?;
-        let WriteCtx { staged, .. } = ctx;
+        let WriteCtx {
+            staged,
+            seen_through,
+            ..
+        } = ctx;
         let Some(epoch) = epoch else {
             txn.rollback()?;
             self.write_outcome = Some(WriteOutcome::Planned);
@@ -363,6 +441,7 @@ impl Store {
         txn.commit()?;
         self.heads.get_mut().extend(staged);
         self.write_outcome = Some(WriteOutcome::Written);
+        self.seen_through = seen_through;
         Ok(Some(out))
     }
 }

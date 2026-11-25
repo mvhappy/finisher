@@ -11,7 +11,12 @@
 // any of them has (`joinSaid`). A provider hands a steer back as it was sent (the block with the
 // text): `returnedSaid` gives a `steerReturned` steer back its typed text and `clientContext`,
 // read from its stored `userMessage` node.
-import { ClientContext, type NodeKind } from "@finisher/contracts";
+//
+// Where the ids were read (#319, arch D41): a `read at` line, and when the `rev` is below the
+// branch's head a "moved since" line. That head is read once, at delivery, and only for a branch
+// the caller and the session may both read (`read-at.ts`); it travels with the `Said` and is
+// stored on the node (`clientContextHead`), so a rebuilt text equals the delivered one.
+import { ClientContext, type KnownNodeKind } from "@finisher/contracts";
 import { Schema } from "effect";
 import { escapeHookText } from "./hook-context.ts";
 
@@ -20,47 +25,59 @@ export const CLIENT_CONTEXT_NOTE = "(The person's editor state when this was sen
 /** One line: tabs and newlines as spaces, then escaped as hook text. */
 const one = (v: string): string => escapeHookText(v.replace(/[\t\n\r]/g, " "));
 
-/** The block for `ctx`, or `""` when it says nothing. */
-export function clientContextBlock(ctx: ClientContext | undefined): string {
+/** The block for `ctx` (with `head`, the branch's head read at delivery), or `""` when it says nothing. */
+export function clientContextBlock(ctx: ClientContext | undefined, head?: number): string {
   if (ctx === undefined) return "";
   const lines: string[] = [];
   if (ctx.timeline !== undefined) lines.push(`timeline: ${one(ctx.timeline)}`);
   if (ctx.selection !== undefined && ctx.selection.length > 0) lines.push(`selection: ${ctx.selection.map((s) => `${one(s.kind)} ${one(s.id)}`).join(", ")}`);
   if (ctx.playhead !== undefined) lines.push(`playhead: ${one(ctx.playhead)}`);
   if (ctx.visible !== undefined) lines.push(`visible: ${one(ctx.visible.from)} to ${one(ctx.visible.to)}`);
+  const at = [...(ctx.branch === undefined ? [] : [`branch ${one(ctx.branch)}`]), ...(ctx.rev === undefined ? [] : [`rev ${ctx.rev}`])];
+  if (at.length > 0) lines.push(`read at: ${at.join(", ")}`);
+  if (ctx.rev !== undefined && head !== undefined && ctx.rev < head) lines.push(`the branch has moved since (head ${head})`);
   return lines.length === 0 ? "" : ["<client-context>", CLIENT_CONTEXT_NOTE, ...lines, "</client-context>"].join("\n");
 }
 
-/** What a person said: the typed text and the editor state it was sent with. */
+/** What a person said: the typed text, the editor state it was sent with, and the head of the branch it names read at delivery. */
 export interface Said {
   readonly text: string;
   readonly context?: ClientContext;
+  readonly head?: number;
 }
 
-/** A `Said` of `text`, with `context` only when its block says something. */
-export const said = (text: string, context?: ClientContext): Said => (clientContextBlock(context) === "" ? { text } : { text, context: context! });
+/** A `Said` of `text`, with `context` (and `head`) only when its block says something. */
+export const said = (text: string, context?: ClientContext, head?: number): Said =>
+  clientContextBlock(context) === "" ? { text } : { text, context: context!, ...(head === undefined ? {} : { head }) };
 
 /** What the provider gets: the text, then the block after a blank line when there is one. */
 export function providerText(s: Said): string {
-  const block = clientContextBlock(s.context);
+  const block = clientContextBlock(s.context, s.head);
   return block === "" ? s.text : `${s.text}\n\n${block}`;
 }
 
-/** What the `userMessage` node stores: the typed text, and `clientContext` only when its block says something (else today's bytes). */
-export function saidPayload(s: Said): { text: string; clientContext?: ClientContext } {
-  return clientContextBlock(s.context) === "" ? { text: s.text } : { text: s.text, clientContext: s.context! };
+/** What the `userMessage` node stores: the typed text, and `clientContext` (and `clientContextHead`) only when its block says something (else today's bytes). */
+export function saidPayload(s: Said): { text: string; clientContext?: ClientContext; clientContextHead?: number } {
+  if (clientContextBlock(s.context) === "") return { text: s.text };
+  return { text: s.text, clientContext: s.context!, ...(s.head === undefined ? {} : { clientContextHead: s.head }) };
 }
 
-/** Held steers as one prompt: their texts joined by a blank line, with the last context any of them has (older ones are stale). */
+/** A stored node's `Said` (its typed text, context and head), as the runtime delivered it. */
+export function storedSaid(p: { text?: unknown; clientContext?: unknown; clientContextHead?: unknown }): Said {
+  const head = p.clientContextHead;
+  return said(typeof p.text === "string" ? p.text : "", p.clientContext as ClientContext | undefined, typeof head === "number" ? head : undefined);
+}
+
+/** Held steers as one prompt: their texts joined by a blank line, with the last context any of them has (older ones are stale) and that steer's head. */
 export function joinSaid(held: ReadonlyArray<Said>): Said {
   const last = held.findLast((h) => clientContextBlock(h.context) !== "");
-  return said(held.map((h) => h.text).join("\n\n"), last?.context);
+  return said(held.map((h) => h.text).join("\n\n"), last?.context, last?.head);
 }
 
-type NodeLike = { readonly sessionId: string; readonly kind: NodeKind; readonly payload: unknown };
+type NodeLike = { readonly sessionId: string; readonly kind: KnownNodeKind; readonly payload: unknown };
 
 /** A stored node's kind and payload, by its id in the session (undefined when it has none). */
-export type StoredNode = (sessionId: string, nodeId: string) => Promise<{ readonly kind: NodeKind; readonly payload: unknown } | undefined>;
+export type StoredNode = (sessionId: string, nodeId: string) => Promise<{ readonly kind: KnownNodeKind; readonly payload: unknown } | undefined>;
 
 /**
  * A node about to be stored: a provider hands back the text it was sent (the block with the
@@ -87,11 +104,13 @@ export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode)
 
 async function restore(x: { nodeId?: unknown }, sessionId: string, stored: StoredNode): Promise<unknown> {
   const node = typeof x?.nodeId === "string" ? await stored(sessionId, x.nodeId) : undefined;
-  const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: ClientContext } | null) : undefined;
+  const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: unknown } | null) : undefined;
+  const text = m?.trigger === "steer" ? m.text : undefined;
+  if (typeof text !== "string") return x;
   // Only a context the contract accepts is restored: a stored one of another shape keeps the entry.
-  const ctx = m?.trigger === "steer" && typeof m.text === "string" ? contextOf(m.clientContext) : undefined;
+  const ctx = contextOf(m?.clientContext);
   if (ctx === undefined) return x;
-  return { ...x, ...saidPayload(said(m!.text as string, ctx)) };
+  return { ...x, ...saidPayload(said(text, ctx)) };
 }
 
 const decodeContext = Schema.decodeUnknownSync(ClientContext);

@@ -19,7 +19,7 @@ import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { EntryMeta, ThumbsParams, ThumbsPlan, VideoCodec } from "@finisher/core-types";
 import { type MediaCache, mediaThumbsCheck, mediaThumbsPlan } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { attempt, finError } from "../errors.ts";
+import { attempt, finError, finErrorRaw } from "../errors.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_THUMBS } from "../jobs/kinds/media.thumbs.ts";
 import { decodersOf } from "../jobs/kinds/media.proxy.ts";
@@ -60,10 +60,13 @@ export interface ThumbsAnswer {
   readonly key: string;
   /** `ready`: in the cache (`cached`: it was before this call); `making`: `job` makes it. */
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
-  /** The entry's files, when it is ready (`media.url` makes a URL of one). */
-  readonly files?: ReadonlyArray<{ readonly name: string; readonly bytes: number }>;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
+  /** The entry's files, when it is ready (`media.url` makes a URL of one): `result`, as proxy,
+   * pcm and wave answer theirs (#571 item 20). */
+  readonly result?: { readonly files: ReadonlyArray<{ readonly name: string; readonly bytes: number }> };
 }
 
 export interface ThumbsServiceDeps {
@@ -86,7 +89,7 @@ const bad = (field: string, why: string): FinError => finError("INVALID_REQUEST"
 
 function errorOf(job: JobView): FinError {
   const e = job.error;
-  return e === undefined || e === null ? finError("JOB_FAILED", `the thumbnails job ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix);
+  return e === undefined || e === null ? finError("JOB_FAILED", `the thumbnails job ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix);
 }
 
 export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
@@ -123,7 +126,7 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
         const meta = yield* attempt(() => cache.lookup(planned.key));
         if (meta !== null) {
           yield* attempt(() => cache.serve(planned.key, [req.projectId]));
-          return { ...base, state: "ready", cached: true, files: filesOf(meta) };
+          return { ...base, state: "ready", cached: true, job: null, result: { files: filesOf(meta) } };
         }
       }
       const params: ThumbsParams = {
@@ -140,14 +143,14 @@ export function makeThumbsService(deps: ThumbsServiceDeps): ThumbsService {
       yield* beforeGpuJob(deps.capabilities, owner);
       const job = yield* deps.engine.submit(owner, { kind: MEDIA_THUMBS, params, project: req.projectId, priority: "normal" });
       if (!MAKING.has(job.state) && job.state !== "succeeded") return yield* Effect.fail(errorOf(job));
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PROXY_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the thumbnails are still being made: fin wait <job>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(errorOf(view));
       const meta = cache === undefined ? null : yield* attempt(() => cache.lookup(planned.key));
-      return { ...base, state: "ready", job: job.id, ...(meta === null ? {} : { files: filesOf(meta) }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(meta === null ? {} : { result: { files: filesOf(meta) } }) };
     });
 
   return { request };

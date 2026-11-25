@@ -63,6 +63,7 @@ pub struct Conflict {
     pub fix: String,
     /// Boxed: rarely present, and it keeps `Result<_, Conflict>` small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
     pub details: Option<Box<Value>>,
 }
 

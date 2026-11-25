@@ -20,9 +20,11 @@ pub struct DiagnosticsReport {
     pub consent: ConsentState,
     #[serde(flatten)]
     pub status: JournalStatus,
-    /// Entries stored per kind.
+    /// Entries stored per kind (`byKind`).
+    #[serde(rename = "byKind")]
     pub kinds: BTreeMap<String, u64>,
-    /// Every project this server was told about, with its flag now.
+    /// Every project this server was told about, with its flag now (`byProject`).
+    #[serde(rename = "byProject")]
     pub projects: BTreeMap<String, ProjectPolicy>,
 }
 

@@ -34,6 +34,7 @@ import {
   nodesOf,
   outcomesOf,
   startWatch,
+  toolInputOf,
   txsOf,
   waitSession,
 } from "./agent-lib.mjs";
@@ -105,7 +106,7 @@ export async function run() {
 
     step(1, "owner sets a dummy OpenRouter key and the local endpoint; session A starts in draft mode");
     const set = await consoleRpc(server, "agent.key.set", { provider: "openrouter", key: DUMMY_KEY });
-    assertEqual([set.key.provider, JSON.stringify(set).includes(DUMMY_KEY)], ["openrouter", false], "the key's metadata");
+    assertEqual([set.keyInfo.provider, JSON.stringify(set).includes(DUMMY_KEY)], ["openrouter", false], "the key's metadata");
     const local = await consoleRpc(server, "agent.local.set", { endpoint: models.baseUrl });
     assertEqual(local.preset, "custom", "the local preset");
     const providers = await consoleRpc(server, "agent.providers", {}, { confirm: false });
@@ -116,7 +117,7 @@ export async function run() {
     const startSession = (prompt, extra) => {
       const r = consoleCli(sd, startArgs(prompt, extra));
       assertEqual(r.status, 0, `agent start (${r.stderr})`);
-      return JSON.parse(r.stdout).session;
+      return JSON.parse(r.stdout).sessionInfo;
     };
     const A = startSession(PROMPTS.intro, ["--title", "intro"]);
     const watchA = startWatch(sd, A.id);
@@ -127,7 +128,7 @@ export async function run() {
     assertEqual([idle.status, idle.harness, idle.provider, idle.model, idle.mode], ["idle", "builtin", "local", MODEL, "draft"], "session A after its run");
 
     step(2, "the model's calls: view, item trim, caption import");
-    const callsOf = (id) => nodesOf(sd, id).filter((n) => n.kind === "toolCall").map((n) => n.payload.input.argv);
+    const callsOf = (id) => nodesOf(sd, id).filter((n) => n.kind === "toolCall").map((n) => toolInputOf(sd, id, n).argv);
     const callsA = callsOf(A.id);
     assertEqual(callsA.map((a) => a.slice(0, 2).join(" ")), ["view --budget", "item trim", "caption import"], "tool calls of session A");
     const resultsA = nodesOf(sd, A.id).filter((n) => n.kind === "toolResult");
@@ -139,7 +140,7 @@ export async function run() {
     assertEqual(rows.map((r) => r.attribution), ["exact", "exact"], "attribution of A's commits");
     const root = (await getSession(server, A.id)).rootBranch;
     for (const r of rows) {
-      const got = (await ws.call("tx.get", { projectId, txId: r.txId })).tx;
+      const got = (await ws.call("tx.get", { projectId, txId: r.txId })).record.tx;
       assertEqual([got.author, got.branch], [`agent:editor:${A.id}`, root], `tx ${r.txId}`);
     }
     assertEqual(await mainContent(), mainBefore, "main's content is untouched by the session");
@@ -155,11 +156,11 @@ export async function run() {
     assertEqual([self.defaultBranch, self.tries], [root, []], "the session's default branch after a person's fin try");
     const manual = agentFin(A.id, ["item", "trim", clip1, "--end", "-1s"]);
     assertEqual(manual.status, 0, `a write with no --branch (${manual.text})`);
-    const landed = (await ws.call("tx.get", { projectId, txId: manual.json.txId })).tx;
+    const landed = (await ws.call("tx.get", { projectId, txId: manual.json.txId })).record.tx;
     assertEqual([landed.branch, landed.author], [root, `agent:editor:${A.id}`], "the unbranched write lands on the session's branch");
     assertEqual(txsOf(sd, A.id).length, 3, "session_txs follows every write of the credential");
     person(["try", "drop"]);
-    log(`a person's try branch: ${JSON.stringify(tried.branch?.display ?? tried)}`);
+    log(`a person's try branch: ${JSON.stringify(tried.branchInfo?.display ?? tried)}`);
     assertEqual(await mainContent(), mainBefore, "main's content after the person's try");
     // Paths outside the project, and the `--project /` argv shape (review B1), are refused before any file is read.
     const importArgs = (...words) => ["caption", ...words, "--track", track, "--style", "preset:bold"];
@@ -253,7 +254,7 @@ export async function run() {
     const D = startSession(PROMPTS.budget, ["--budget-tokens", "250"]);
     const stopped = await waitSession(server, D.id, ["interrupted", "waitingApproval"]);
     assertEqual(stopped.statusReason, "BUDGET_EXCEEDED", "session D's stop");
-    const approvals = (await consoleRpc(server, "agent.approval.list", { status: "open" }, { confirm: false })).approvals.filter((a) => a.sessionId === D.id);
+    const approvals = (await consoleRpc(server, "agent.approval.list", { status: "open" }, { confirm: false })).approvals.filter((a) => a.session === D.id);
     assertEqual([approvals.length, approvals[0]?.kind], [1, "budget"], "D's budget approval");
     const shown = consoleCli(sd, ["agent", "show", D.id]);
     assertEqual(shown.stdout.includes(approvals[0].id), true, "agent show names the approval");
@@ -278,7 +279,7 @@ export async function run() {
     await consoleRpc(s2, "agent.local.set", { endpoint: models.baseUrl });
     const second = consoleCli(sd2, ["agent", "start", "--project", project2, "--provider", "local", "--model", MODEL, "--mode", "draft", "--prompt", PROMPTS.local, "--json"]);
     assertEqual(second.status, 0, `agent start on the second server (${second.stderr})`);
-    const E = JSON.parse(second.stdout).session;
+    const E = JSON.parse(second.stdout).sessionInfo;
     const done2 = await waitSession(s2, E.id, ["idle"]);
     assertEqual([done2.provider, done2.weights, done2.usage.moneyMicros], ["local", "open", 0], "the local session: provider, weights, cost");
     if (process.platform !== "win32") assertEqual([statSync(join(sd2, "secrets.json")).isDirectory(), readdirSync(join(sd2, "secrets.json"))], [true, []], "the secret store's place was never opened or written");

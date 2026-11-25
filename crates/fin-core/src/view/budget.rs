@@ -13,9 +13,9 @@
 //! 4. `tail`: lines are dropped from the end (the last timeline first) until the rest fits.
 //!    Headers and the envelope are never dropped, so a budget below them is exceeded.
 //!
-//! `elided` lists each step that changed something: `{step, items}` (how many lines it
+//! `elided` lists each step that changed something: `{step, itemsTotal}` (how many lines it
 //! changed or folded), and per timeline the tail cut `{step: "tail", timeline, from, to,
-//! items, offset}` (the dropped lines' first start and last end, and the least time-order
+//! itemsTotal, offset}` (the dropped lines' first start and last end, and the least time-order
 //! index among them, [`super::Entry::index`]: where the rest starts). The same project and budget give
 //! the same lines.
 //!
@@ -219,7 +219,7 @@ fn fit_with(
         let n = all().filter(|e| !e.detail.is_empty()).count();
         level.no_detail = true;
         if n > 0 {
-            elided.push(json!({ "step": "detail", "items": n }));
+            elided.push(json!({ "step": "detail", "itemsTotal": n }));
         }
     }
     if over(&sections, level, &elided) {
@@ -228,13 +228,13 @@ fn fit_with(
             .count();
         level.short_text = true;
         if n > 0 {
-            elided.push(json!({ "step": "text", "items": n }));
+            elided.push(json!({ "step": "text", "itemsTotal": n }));
         }
     }
     if over(&sections, level, &elided) {
         let n: usize = sections.iter_mut().map(merge).sum();
         if n > 0 {
-            elided.push(json!({ "step": "merge", "items": n }));
+            elided.push(json!({ "step": "merge", "itemsTotal": n }));
         }
     }
     let steps = elided.iter().map(|e| e["step"].clone()).collect::<Vec<_>>();
@@ -315,12 +315,12 @@ fn shown_steps(sections: &[Section], steps: &[Value], level: Level) -> Vec<Value
                 "merge" => shown().map(|e| e.folded).sum(),
                 _ => 0,
             };
-            (n > 0).then(|| json!({ "step": step, "items": n }))
+            (n > 0).then(|| json!({ "step": step, "itemsTotal": n }))
         })
         .collect()
 }
 
-/// The `tail` entries: per timeline cut, `{step, timeline, from, to, items, offset}` (the dropped item
+/// The `tail` entries: per timeline cut, `{step, timeline, from, to, itemsTotal, offset}` (the dropped item
 /// lines' first start and last end), plus `header: true` when its header went too (`from`
 /// and `to` only when item lines went).
 fn tails(sections: &[Section], cuts: &[Cut], headless: &[bool]) -> Vec<Value> {
@@ -328,10 +328,10 @@ fn tails(sections: &[Section], cuts: &[Cut], headless: &[bool]) -> Vec<Value> {
     for ((s, cut), &header) in sections.iter().zip(cuts).zip(headless) {
         let mut e = match cut {
             Some((from, to, n, offset)) => {
-                json!({ "step": "tail", "timeline": s.timeline, "from": from, "to": to, "items": n,
+                json!({ "step": "tail", "timeline": s.timeline, "from": from, "to": to, "itemsTotal": n,
                         "offset": offset })
             }
-            None if header => json!({ "step": "tail", "timeline": s.timeline, "items": 0 }),
+            None if header => json!({ "step": "tail", "timeline": s.timeline, "itemsTotal": 0 }),
             None => continue,
         };
         if header {

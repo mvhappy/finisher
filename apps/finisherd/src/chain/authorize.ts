@@ -19,12 +19,15 @@
 //      (5C-2 review M2: `SCOPE_DENIED {reason: reach}`).
 // Reach to a path outside a principal's roots is granted by one catalogued library row (5D).
 // A device's roots are the server's allowed roots (5B Decision 32, `rootsOf`).
+import { isAbsolute, normalize } from "node:path";
 import {
   baseScopes,
   escalatedScopes,
   type FinError,
   type FinRpcTag,
   HUMAN_ONLY,
+  isAgentSession,
+  isDevice,
   type Principal,
   requiredScopes,
   RULE_WHO,
@@ -50,6 +53,7 @@ export type AgentProcess = () => AgentOrigin | undefined;
  * whose connection's peer process an agent session started (AM-16), whatever key it proved.
  */
 function humanRefusal(tag: string, scope: Scope, principal: Principal, agentProcess: AgentProcess | undefined): FinError | undefined {
+  // person-check: not a person's principal at all; presence is asked next
   if (!principal.human) return humanOnly(tag, scope, principal);
   const origin = agentProcess?.();
   return personPresent(principal, () => origin) ? undefined : agentProcessRefusal(tag, scope, principal, origin!);
@@ -88,7 +92,7 @@ export function authorize(
   return Effect.gen(function* () {
     const only = ruleOf(tag).only;
     if (only !== undefined && !RULE_WHO[only].test(principal)) return yield* Effect.fail(wrongKind(tag, principal, only));
-    if (principal.kind !== "device" && ruleOf(tag).deviceOnly?.(payload as never) === true) {
+    if (!isDevice(principal) && ruleOf(tag).deviceOnly?.(payload as never) === true) {
       return yield* Effect.fail(consentUiOnly(tag, principal));
     }
     const human = requiredScopes(tag, payload, resolved.facts).find((s) => HUMAN_ONLY.has(s));
@@ -114,12 +118,15 @@ export function authorize(
     if (hooks.authorize !== undefined) yield* hooks.authorize(tag, principal, resolved);
     const escalated = checkScopes(tag, escalatedScopes(tag, payload, resolved.facts), principal, agentProcess);
     if (escalated !== undefined) return yield* Effect.fail(escalated);
+    const invalid = hooks.validate?.(tag, resolved.payload);
+    if (invalid !== undefined) return yield* Effect.fail(invalid);
     // A device's `project.open` folder (5B Decision 32), and the recorded folder of a project
     // its call reopens by id (a reopened folder would join its roots; review of Task 11).
     // Other principals' folders are reach by their project's id.
     // A folder named by id is refused as recorded, never as where a link in its place leads (#318).
-    const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: p }));
-    if (principal.kind === "device") {
+    // A path is refused as sent, never as where a link on the way leads (#503).
+    const checks: Array<{ readonly path: string; readonly shown: string }> = resolved.paths.map((p) => ({ path: p, shown: resolved.shown?.get(p) ?? p }));
+    if (isDevice(principal)) {
       if (resolved.openDir !== undefined) checks.push({ path: resolved.openDir, shown: resolved.openDirShown ?? resolved.openDir });
       if (resolved.facts.reopens === true) {
         for (const id of resolved.projects) {
@@ -141,11 +148,24 @@ export function authorize(
           const row = yield* deps.libraryFile(p);
           if (row !== undefined && libraryReach(principal, row.library)) continue;
         }
-        return yield* Effect.fail(pathNotAllowed(tag, shown));
+        return yield* Effect.fail(pathNotAllowed(tag, shown, { linked: linkedOut(shown, p, roots), agent: isAgentSession(principal) }));
       }
     }
     if (principal.projects !== "*" && ruleOf(tag).allProjects?.(payload as never) === true) return yield* Effect.fail(reachDenied(tag, principal));
+    // Resolve's refusals that name what only a caller in reach may see (#503: a link's target).
+    if (resolved.afterReach !== undefined) return yield* Effect.fail(resolved.afterReach);
   });
+}
+
+/**
+ * Whether `shown`, the path as sent, is inside one of `roots` by name while `p`, where it leads,
+ * is not (#620): a link on the way leads outside. A path with a `..` segment, or a Windows
+ * drive-relative one (`C:foo`), is never inside by name; another relative path is the project's.
+ */
+function linkedOut(shown: string, p: string, roots: ReadonlyArray<string>): boolean {
+  if (shown === p || shown.split(/[\\/]/).includes("..")) return false;
+  if (isAbsolute(shown)) return roots.some((r) => inside(normalize(shown), r));
+  return !/^[A-Za-z]:/.test(shown);
 }
 
 /**
@@ -155,6 +175,7 @@ export function authorize(
  * Every other principal's tickets carry its own principal and are unaffected.
  */
 export function ticketRefused(principal: Principal, agentProcess?: AgentProcess): FinError | undefined {
+  // person-check: not a person's principal: its own tickets; presence is asked next
   if (!principal.human) return undefined;
   const origin = agentProcess?.();
   return personPresent(principal, () => origin) ? undefined : agentProcessRefusal("auth.ticket", undefined, principal, origin!);

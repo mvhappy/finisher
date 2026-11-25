@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f430e0a1d2fa2e3fd206d7c9be27a944775f4db4a8e319e994e07075889aba17 # shrinks to c = Case { at_frames: 0, source_in_ms: 0, speed: (3, 2), len_frames: 60, words: [(0, 60, false), (0, 60, false), (0, 60, false)] }, r = Resync, k = 0
+cc 221c8e4fa001114071369c6f0c09c7e9bee08435cb891da921efe69931409574 # shrinks to c = Case { at_frames: 0, source_in_ms: 0, speed: (2, 1), len_frames: 60, words: [(0, 60, false), (517, 223, false)] }, edge = true, frames = 6
+cc 2d4ec4f8c4c26f538210af7e14f0f533e525b56464cff60e433e39a5e24acc88 # shrinks to c = Case { at_frames: 4, source_in_ms: 2086, speed: (3, 2), len_frames: 60, words: [(357, 551, false), (118, 537, false), (432, 182, false), (0, 60, false)] }, edge = false, frames = -3
+cc 057ad9befa21ebd46ececc1eb27e9abbfef01bc0836e7bd520a4692cf8197e89 # shrinks to c = Case { at_frames: 0, source_in_ms: 220, speed: (1, 2), len_frames: 60, words: [(0, 440, false), (0, 60, false)] }, lead = 1, tail = 0, fr = [(0, 0)], keep = false

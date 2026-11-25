@@ -24,10 +24,11 @@ import { Effect, Exit, type Scope as EffectScope, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import type { ChainJobs } from "../chain/resolve.ts";
 import { finError, toFinError } from "../errors.ts";
-import { ANONYMOUS } from "../principal.ts";
+import { ANONYMOUS, personPresent } from "../principal.ts";
 import { canSee, jobNotFound, listQuery, ownerOf, relationOf } from "./access.ts";
 import type { JobEngine } from "./api.ts";
 import { watchJobs } from "./watch.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -67,6 +68,10 @@ export function chainJobs(engine: JobEngine): ChainJobs {
       const k = engine.kinds.kind(kind);
       // A kind's scopes are names of `SCOPES`; one that is not is held by no principal (fail closed).
       return k?.rpc === true ? (k.scopes as ReadonlyArray<Scope>) : undefined;
+    },
+    kindBranchFields: (kind) => {
+      const k = engine.kinds.kind(kind);
+      return k?.rpc === true ? (k.branchFields ?? []) : undefined;
     },
   };
 }
@@ -125,6 +130,11 @@ function submitRefusal(p: Principal, req: { readonly params: unknown; readonly i
 }
 
 /** `{job} | {all: true}`, exactly one. */
+/** `jobs.pause` / `jobs.resume`'s answer (#571 item 23): the jobs touched, and dispatch's hold. */
+function targetAnswer(engine: JobEngine, jobs: ReadonlyArray<JobView>) {
+  return { jobs: [...jobs], dispatch: engine.pausedAll ? ("paused" as const) : ("running" as const) };
+}
+
 function target(req: { readonly job?: string | undefined; readonly all?: boolean | undefined }, tag: string) {
   const all = req.all === true;
   if (all === (req.job !== undefined)) {
@@ -148,8 +158,10 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
           const p = principalOf(options);
           const refused = submitRefusal(p, req);
           if (refused !== undefined) return Effect.fail(refused);
-          // `interactive` jumps the queue: a person's only; anyone else gets the kind's default (M4).
-          const priority = req.priority === "interactive" && !p.human ? undefined : req.priority;
+          // `interactive` jumps the queue: a person present's only (not the owner's key from an
+          // agent's process, #579); anyone else gets the kind's default (M4).
+          const origin = chainOf(options)?.origin;
+          const priority = req.priority === "interactive" && !(origin !== undefined && personPresent(p, origin)) ? undefined : req.priority;
           // Never a `via` (only the plugin host sets one, and it admits a session's job past its mode).
           return engine.submit(ownerOf(p), {
             kind: req.kind,
@@ -210,17 +222,28 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
       // The slot is held for the stream's life and given back when it ends, however it ends.
       return Stream.unwrap(Effect.as(slots.hold(p), watchJobs(engine, (id) => viewOf(engine, id), p, req))).pipe(Stream.catchDefect((d) => Stream.fail(toFinError(d))));
     },
+    // A cancelled job's cancel is answered with its view (an earlier cancel included); any other
+    // ended state is `JOB_ENDED`: nothing was cancelled (#571 item 23).
     "jobs.cancel": ({ job }: { job: string }, options: object) =>
-      guard("jobs.cancel", Effect.flatMap(visible(engine, principalOf(options), job), () => engine.cancel(job))),
+      guard(
+        "jobs.cancel",
+        Effect.flatMap(visible(engine, principalOf(options), job), () =>
+          Effect.flatMap(engine.cancel(job), (v) =>
+            v.state === "cancelled"
+              ? Effect.succeed(v)
+              : Effect.fail(finError("JOB_ENDED", `job ${job} had already ${v.state === "running" ? "passed its last cancellable phase" : `ended (${v.state})`}`, { job, state: v.state }, `fin job show ${job} shows how it ended`)),
+          ),
+        ),
+      ),
     "jobs.pause": (req: { job?: string | undefined; all?: boolean | undefined }, options: object) =>
       guard(
         "jobs.pause",
         Effect.gen(function* () {
           const t = yield* target(req, "jobs.pause");
-          if ("all" in t) return yield* Effect.as(engine.pause(t), {});
+          if ("all" in t) return yield* Effect.map(engine.pause(t), () => targetAnswer(engine, []));
           yield* visible(engine, principalOf(options), t.job);
           yield* engine.pause(t);
-          return { job: yield* engine.get(t.job) };
+          return targetAnswer(engine, [yield* engine.get(t.job)]);
         }),
       ),
     "jobs.resume": (req: { job?: string | undefined; all?: boolean | undefined }, options: object) =>
@@ -228,12 +251,15 @@ export function jobHandlers({ engine, guard, slots = new CallSlots() }: JobRpcDe
         "jobs.resume",
         Effect.gen(function* () {
           const t = yield* target(req, "jobs.resume");
-          if ("all" in t) return yield* Effect.as(engine.resume(t), {});
+          if ("all" in t) return yield* Effect.map(engine.resume(t), () => targetAnswer(engine, []));
           yield* visible(engine, principalOf(options), t.job);
           yield* engine.resume(t);
-          return { job: yield* engine.get(t.job) };
+          return targetAnswer(engine, [yield* engine.get(t.job)]);
         }),
       ),
     "jobs.workers": () => guard("jobs.workers", Effect.sync(() => engine.workers())),
   };
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => jobHandlers({ engine: ctx.jobEngine, guard: ctx.guard });

@@ -12,7 +12,7 @@ use fin_core::{
     rebase_tx_env,
 };
 
-use crate::core::pending::Pending;
+use crate::core::pending::{Event, Pending, wrong_state};
 use crate::core::pending_names::{bindings_of, localize, ns, rename, replace};
 use crate::core::pending_rebase::{Frame, apply_in, inverse_step, op_index, rebase_tail};
 use crate::core::pending_refs::{Target, not_found};
@@ -41,6 +41,37 @@ fn same_modulo_ids(
 }
 
 impl Pending {
+    /// The server refused the sent tx `tx_id` with `error` (definitively): it is dropped with
+    /// what names its entities, and the rest are rebased without it.
+    pub fn reject(
+        &mut self,
+        tx_id: &str,
+        error: CoreError,
+        committed: &Project,
+        rev: u64,
+        m: Option<&dyn TextMeasurer>,
+    ) -> Result<(), CoreError> {
+        let i = self
+            .find(tx_id)
+            .ok_or_else(|| not_found(tx_id, None, "is not pending"))?;
+        let e = &self.entries[i];
+        if e.frozen.is_none() {
+            return Err(wrong_state(tx_id, e.state, "a sent tx"));
+        }
+        let from = self.events.len();
+        self.events.push(Event::Dropped {
+            tx_id: tx_id.to_string(),
+            error,
+            because: None,
+        });
+        self.drop_dependants(0);
+        self.replace_head(committed, rev, None);
+        self.exact = None;
+        self.predict(committed, rev, m, 0);
+        self.judge_seen(committed, rev, m, from);
+        Ok(())
+    }
+
     /// The head applied in the frame (its entities named by `named`, the concat's names, when
     /// given: its record's ids or its exact prediction's), and the steps from there past it:
     /// `[its form inverted, unmirrored; the records since the frame; extra]`, where a step of its
@@ -211,15 +242,24 @@ impl Pending {
         }
     }
 
-    /// Whether the head of the concat, predicted alone from the frame over the records before
-    /// `c`, is `c`'s result (`committed`) modulo ids.
-    fn head_predicts(
+    /// Whether the head as drawn is `c`'s result (`committed`) modulo ids: its exact prediction
+    /// when it is drawn as that (#599; the rest were written past it), else the head of the
+    /// concat predicted alone from the frame over the records before `c`.
+    pub(crate) fn head_predicts(
         &self,
         c: &CommittedTx,
         before: &Project,
         committed: &Project,
         m: Option<&dyn TextMeasurer>,
     ) -> bool {
+        let ord = self.entries[0].ord;
+        if let Some(x) = self.prediction()
+            && self.head_is_exact()
+        {
+            let b = &x.applied.bindings;
+            let spec = b.iter().map(|(k, v)| (ns(ord, k), v.clone())).collect();
+            return same_modulo_ids(&x.applied.project, &spec, ord, committed, &c.bindings);
+        }
         let (tx, _) = self.concat(0..1, self.frame().rev);
         let env = ApplyEnv::measuring(m);
         let frame = &self.frame().project;
@@ -236,14 +276,6 @@ impl Pending {
         } else {
             apply_in(frame, &tx, env)
         };
-        applied.is_ok_and(|a| {
-            same_modulo_ids(
-                &a.project,
-                &a.bindings,
-                self.entries[0].ord,
-                committed,
-                &c.bindings,
-            )
-        })
+        applied.is_ok_and(|a| same_modulo_ids(&a.project, &a.bindings, ord, committed, &c.bindings))
     }
 }

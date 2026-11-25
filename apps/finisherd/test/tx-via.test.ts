@@ -44,7 +44,10 @@ describe("Tx.via", () => {
     ok(await commit(c, projectId, { ...tx("t-2", 1, [insert(0, 5, committed.bindings.$a)]), via: null }));
     ok(await commit(c, projectId, { ...tx("t-3", 2, [insert(5, 5, committed.bindings.$a)]), via: "x" }));
     for (const id of ["t-1", "t-2", "t-3"]) {
-      const got = ok<CommittedTx>(await c.call("tx.get", { projectId, txId: id }));
+      // On the wire `tx.get` is tagged (#571): `{kind: "committed", record}`.
+      const answer = ok<{ kind: string; record: CommittedTx }>(await c.call("tx.get", { projectId, txId: id }));
+      expect(answer.kind).toBe("committed");
+      const got = answer.record;
       expect(got.tx.txId).toBe(id);
       expect("via" in got.tx).toBe(false);
     }
@@ -65,7 +68,7 @@ describe("Tx.via", () => {
     expect(got.tx.via).toEqual(via);
 
     const picked = (await run(
-      r.history(projectId, "cherryPick", { projectId, txId: "k1", author: "dave", origin: "p1", into: made.branch.id }),
+      r.history(projectId, "cherryPick", { projectId, txId: "k1", author: "dave", origin: "p1", into: made.branchInfo.id }),
     )) as HistoryResult;
     expect(picked.committed.map((x) => [x.tx.author, x.tx.via])).toEqual([["dave", via]]);
   });

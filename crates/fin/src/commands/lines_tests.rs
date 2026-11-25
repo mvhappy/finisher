@@ -263,8 +263,11 @@ fn unknown_arg_refused() {
 
 #[test]
 fn global_flag_in_line_refused() {
-    assert_eq!(GLOBAL_KEYS, ["project", "branch", "idemKey", "dryRun"]);
-    for key in ["branch", "idemKey", "dryRun", "project"] {
+    assert_eq!(
+        GLOBAL_KEYS,
+        ["project", "branch", "idemKey", "dryRun", "seenRev"]
+    );
+    for key in ["branch", "idemKey", "dryRun", "project", "seenRev"] {
         let mut args = json!({ "clip": "c1" });
         args[key] = json!(if key == "dryRun" {
             json!(true)
@@ -312,17 +315,12 @@ fn non_composable_refused() {
 }
 
 /// The registry's `composable` rows are exactly the commands a `Write` holds: each command's
-/// sample line (`tests/fixtures/registry-samples.txt`) parses, and `Write::from_cmd` takes it
-/// exactly when the row says composable.
+/// sample line ([`registry::Command::sample`]) parses, and `Write::from_cmd` takes it exactly
+/// when the row says composable.
 #[test]
 fn composable_equals_write_enum() {
-    let samples: Vec<&str> = include_str!("../../tests/fixtures/registry-samples.txt")
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    let commands: Vec<_> = registry::commands().collect();
-    assert_eq!(samples.len(), commands.len());
-    for (sample, c) in samples.iter().zip(commands) {
+    for c in registry::commands() {
+        let sample = c.sample;
         let words: Vec<&str> = sample.split_whitespace().collect();
         let Ok(cli) = crate::parse(shell(&words)) else {
             assert!(
@@ -372,9 +370,6 @@ fn values_keep_their_grammar() {
 
 #[path = "lines_round_trip_tests.rs"]
 mod round_trip;
-
-#[path = "lines_examples_tests.rs"]
-mod examples;
 
 /// An array outside an argument's value count, or a value that would read as a flag, is
 /// refused: no element of a line can become a flag (review: `--between a b --no-linked`).
@@ -553,4 +548,35 @@ fn caption_import_plan_confines_its_files() {
         let e = r.expect_err("confined");
         assert_eq!(e.code, "PATH_NOT_ALLOWED", "{e:?}");
     }
+}
+
+/// Arch D47 review: `transition set` without `--kind` on a cut that has a transition keeps its
+/// kind; a pack's is then refused by the op (`notYet`), never silently replaced by a dissolve.
+#[test]
+fn transition_set_without_a_kind_keeps_the_cuts_kind() {
+    use crate::commands::transition::{SetArgs, TransitionCmd};
+    let backend = round_trip::Recording::edited(|p| {
+        p.timelines[0].tracks[0].transitions.push(
+            serde_json::from_value(json!({ "id": "tr9", "between": ["c1", "c2"],
+                                           "kind": "@acme/fx:wipe", "duration": "1" }))
+            .unwrap(),
+        );
+    });
+    let step = Write::Edit(crate::commands::Edit::Transition(TransitionCmd::Set(
+        SetArgs {
+            between: vec!["c1".into(), "c2".into()],
+            kind: None,
+            set: Vec::new(),
+            dur: "2s".into(),
+            curve: None,
+            no_linked: true,
+        },
+    )));
+    let mut b = crate::commands::Builder::new(&backend, &Globals::default()).unwrap();
+    let e = crate::commands::plan(&mut b, &step, None).expect_err("a pack kind is not yet");
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"], &e.details["kind"]),
+        ("INVALID_OP", &json!("notYet"), &json!("@acme/fx:wipe")),
+        "{e:?}"
+    );
 }

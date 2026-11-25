@@ -1,5 +1,8 @@
 //! `fin_core::normalize` (plan 4C Decision 6): the `clip.*` client aliases become `item.*` ops
 //! at the commit entry, and a schema-1 client tx of schema-1 op kinds is upgraded.
+// A test here reads a tx at schema 9 and is off in the test-only breaking skew build (#317),
+// which leaves its helpers unused there.
+#![cfg_attr(feature = "test-skew-breaking", allow(unused_imports, dead_code))]
 
 mod common;
 
@@ -59,26 +62,41 @@ fn v1_tx(ops: serde_json::Value) -> Tx {
     .unwrap()
 }
 
+/// Schema 9 names an asset's file by location (arch D40): a schema-1 `asset.add` (which named
+/// it by path) is refused as the client-op step from 8 refuses a schema-8 one. A schema-1 tx
+/// written in the old shape does not even decode.
 #[test]
-fn normalize_adds_media_kind_to_v1_asset_add() {
-    let t = v1_tx(
-        json!([{ "op": "asset.add", "id": "$a", "path": "/m.mov", "duration": "10",
-                           "audio": { "sampleRate": 48000, "channels": 2 }, "fingerprint": "fp" }]),
-    );
-    let got = normalize(t).unwrap();
-    let Op::AssetAdd(a) = &got.ops[0] else {
-        panic!("{:?}", got.ops)
+fn a_v1_asset_add_is_refused() {
+    let old: Result<Tx, _> = serde_json::from_value(json!({
+        "txId": "tx-1", "author": "old-fin", "branch": "main", "baseRev": 3, "schemaVersion": 1,
+        "ops": [{ "op": "asset.add", "id": "$a", "path": "/m.mov", "duration": "10",
+                  "audio": { "sampleRate": 48000, "channels": 2 }, "fingerprint": "fp" }]
+    }));
+    assert!(old.is_err());
+    let t = v1_tx(json!([
+        { "op": "clip.trim", "clip": "c1", "edge": "end", "delta": "-1" },
+        { "op": "asset.add", "id": "$a", "location": { "root": { "kind": "project" }, "path": "m.mov" },
+          "duration": "10", "audio": { "sampleRate": 48000, "channels": 2 }, "fingerprint": fp('a') }
+    ]));
+    let Op::AssetAdd(a) = &t.ops[1] else {
+        panic!("{:?}", t.ops)
     };
-    assert_eq!(a.kind, AssetKind::Media);
-    assert_eq!(serde_json::to_value(&got.ops[0]).unwrap()["kind"], "media");
+    assert_eq!(a.kind, AssetKind::Media, "a v1 asset.add names no kind");
+    let e = normalize(t).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details),
+        (
+            "SCHEMA_VERSION",
+            &json!({ "expected": SCHEMA_VERSION, "actual": 1, "op": "asset.add", "opIndex": 1,
+                     "reason": "assetLocation" })
+        )
+    );
 }
 
 #[test]
 fn v1_client_tx_is_accepted_and_upgraded() {
     let t = v1_tx(json!([
-        { "op": "asset.add", "id": "$a", "path": "/m.mov", "duration": "10",
-          "video": { "width": 2, "height": 2, "rate": "30" }, "fingerprint": "fp" },
-        { "op": "clip.insert", "id": "$c", "track": "t1", "at": "0", "asset": "$a",
+        { "op": "clip.insert", "id": "$c", "track": "t1", "at": "0", "asset": "a1",
           "sourceIn": "0", "duration": "4" },
         { "op": "clip.trim", "clip": "$c", "edge": "end", "delta": "-1" }
     ]));
@@ -90,8 +108,8 @@ fn v1_client_tx_is_accepted_and_upgraded() {
         "ids, base and argsHash are untouched"
     );
     let names: Vec<&str> = got.ops.iter().map(Op::name).collect();
-    assert_eq!(names, ["asset.add", "item.insert", "item.trim"]);
-    let p = project();
+    assert_eq!(names, ["item.insert", "item.trim"]);
+    let p = apply(&project(), vec![av_asset("$a", secs(10))]).project;
     let a = apply_tx_mode(&p, &got, &mut MemIds::after(&p), ApplyMode::Client).unwrap();
     assert_eq!(clip(&a.project, "c1").duration, secs(3));
     // Unnormalised, a schema-1 tx is refused by the apply.
@@ -111,7 +129,7 @@ fn v1_tx_with_a_v2_op_is_refused() {
     );
     // Other versions are the apply's to refuse.
     let mut t = tx(aliases());
-    t.schema_version = 9;
+    t.schema_version = SCHEMA_VERSION + 1;
     assert_eq!(normalize(t.clone()).unwrap(), t);
 }
 
@@ -172,24 +190,27 @@ fn normalize_makes_insert_values_canonical() {
     );
 }
 
-/// CORE-3: every older schema whose steps up to the current one are identities for a client
-/// tx is accepted and committed at the current schema (5 and 6 were refused).
+/// CORE-3: an older schema is committed at the current one only when every step up is an
+/// identity for client txs. Since 8 → 9 (arch D40) no tx at 2 to 8 is: it is left at its
+/// schema and the apply refuses it `SCHEMA_VERSION` naming both, until `fin` and the WASM
+/// client adopt `upcast_client_tx` (sub-project 9). Newer and unknown versions likewise. A tx
+/// at 9 crosses only the additive 9 → 10 (#316) and is committed at 10 (at the synthetic
+/// schema past it under the test-only additive skew step, #317).
+// The breaking skew step (#317) refuses the tx at 9 too.
+#[cfg(not(feature = "test-skew-breaking"))]
 #[test]
-fn client_tx_at_every_identity_schema_is_accepted() {
+fn client_tx_at_an_older_schema_is_refused_by_the_apply() {
     let p = with_clips(&[5, 5]);
-    for v in 2..SCHEMA_VERSION {
-        let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
-        t.schema_version = v;
-        let n = normalize(t).unwrap_or_else(|e| panic!("schema {v}: {e}"));
-        assert_eq!(n.schema_version, SCHEMA_VERSION, "schema {v}");
-        apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client)
-            .unwrap_or_else(|e| panic!("schema {v}: {e}"));
-    }
-    // Newer and unknown versions are still the apply's to refuse.
-    for v in [0, SCHEMA_VERSION + 1] {
+    let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
+    t.schema_version = 9;
+    let n = normalize(t).unwrap();
+    assert_eq!(n.schema_version, SCHEMA_VERSION);
+    apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client).unwrap();
+    for v in (0..9).filter(|&v| v != 1).chain([SCHEMA_VERSION + 1]) {
         let mut t = tx(vec![trim("c1", Edge::End, secs(-1))]);
         t.schema_version = v;
         let n = normalize(t).unwrap();
+        assert_eq!(n.schema_version, v, "schema {v}");
         let e = apply_tx_mode(&p, &n, &mut MemIds::after(&p), ApplyMode::Client).unwrap_err();
         assert_eq!(e.code, "SCHEMA_VERSION", "schema {v}");
     }

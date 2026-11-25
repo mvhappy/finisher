@@ -7,6 +7,12 @@
 //! wasm runner needs only `--dir .`. `FIN_EVAL_CORPUS_BLESS=1` rewrites `expected.json`
 //! (natively) after review, and is refused when `CI` is set; a mismatch prints the first
 //! differing plan.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -188,6 +194,7 @@ fn corpus_plans_match_expected() {
 /// The corpus files are model JSON exactly: a field the model does not know (dropped on read)
 /// or one at its default (omitted on write) would make the file say something the plan does
 /// not.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn corpus_projects_round_trip() {
     for (id, case, project) in cases() {

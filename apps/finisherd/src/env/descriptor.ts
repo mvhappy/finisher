@@ -183,7 +183,7 @@ export class Environment {
     return count;
   }
 
-  rotateIdentity(reason: "owner" | "lost", by: By): { spki: string; revoked: number } {
+  rotateIdentity(reason: "owner" | "lost", by: By): { spki: string; revokedTotal: number } {
     this.#identity();
     const fresh = generateIdentityKey();
     // Staged, committed, promoted (`ServerSecrets`): a crash leaves the old key or the new one.
@@ -197,10 +197,10 @@ export class Environment {
     this.#d.secrets.promoteIdentity(fresh);
     this.#resetDone("rotation");
     this.#changed();
-    return { spki: fresh.spki, revoked: ended };
+    return { spki: fresh.spki, revokedTotal: ended };
   }
 
-  reset(by: By): { envId: string; devices: number; credentials: number } {
+  reset(by: By): { envId: string; devicesTotal: number; credentialsTotal: number } {
     this.#identity();
     const envId = ulid(Date.now());
     const fresh = generateIdentityKey();
@@ -225,7 +225,7 @@ export class Environment {
     this.#d.rewriteInfo();
     this.#resetDone("reset");
     this.#changed();
-    return { envId, devices, credentials };
+    return { envId, devicesTotal: devices, credentialsTotal: credentials };
   }
 }
 

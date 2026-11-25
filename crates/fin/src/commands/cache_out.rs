@@ -14,16 +14,16 @@ resolved! {
     /// recipe's share.
     CacheStatusOutput {
         pub bytes: u64,
-        pub entries: u64,
+        pub entries_total: u64,
         pub cap_bytes: u64,
-        pub pinned: u64,
+        pub pinned_total: u64,
         pub by_recipe: BTreeMap<String, RecipeUsage>,
     }
 
     /// One recipe's share of the cache.
     RecipeUsage {
         pub bytes: u64,
-        pub entries: u64,
+        pub entries_total: u64,
     }
 
     /// `fin cache gc`, the owner's (the server refuses `fin` `HUMAN_ONLY`; `finisherd cache gc`

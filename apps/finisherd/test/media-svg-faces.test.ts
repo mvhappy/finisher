@@ -13,12 +13,14 @@ import type { SvgCheckParams, SvgCheckResult, SvgChecks as SvgChecksFile, SvgFac
 import { createHash } from "node:crypto";
 import { stagedBlake3, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Cause, Effect, Exit } from "effect";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerMediaKinds } from "../src/jobs/kinds/media.look.ts";
 import { MEDIA_SVG_CHECK, mediaSvgCheckKind } from "../src/jobs/kinds/media.svgCheck.ts";
+import type { LookCheckQueue } from "../src/media/look-check-queue.ts";
 import { type CheckEngine, makeSvgChecks, type SvgCheckDeps, type SvgChecks, writeLookSvgChecks } from "../src/media/svg-check.ts";
-import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily, isRecorded } from "../src/media/svg-faces.ts";
+import { type FaceSource, facesFor, facesKey, faceSources, isGenericFamily } from "../src/media/svg-faces.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
+import { writeBoundManifest } from "./support/bound-manifest.ts";
 
 let work: string;
 beforeAll(() => {
@@ -136,28 +138,32 @@ describe("the faces of an SVG's families", () => {
     expect(await faceSources(one, manifest)).toEqual([]);
   });
 
-  test("on Windows the file id is the opener's 128-bit FileIdInfo, compared with Node's 64-bit file index (its low half, little-endian)", () => {
-    const st = { size: 6n, mtimeNs: 5n, ino: 0x1122_3344_5566n };
-    const win = (lo: bigint, hi = 0n) => {
-      const b = Buffer.alloc(16);
-      b.writeBigUInt64LE(lo, 0);
-      b.writeBigUInt64LE(hi, 8);
-      return b.toString("base64");
-    };
-    const unix = (ino: bigint) => {
-      const b = Buffer.alloc(8);
-      b.writeBigUInt64BE(ino);
-      return b.toString("base64");
-    };
-    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino) }, "win32")).toBe(true);
-    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino + 1n) }, "win32")).toBe(false);
-    // Another encoding than the opener's 16 bytes is never its id.
-    expect(isRecorded(st, { fileId: unix(st.ino) }, "win32")).toBe(false);
-    expect(isRecorded(st, { fileId: unix(st.ino) }, "linux")).toBe(true);
-    expect(isRecorded(st, { fileId: unix(st.ino + 1n) }, "darwin")).toBe(false);
-    expect(isRecorded(st, { fileId: null }, "win32")).toBe(true);
-    // A 128-bit id (ReFS) is more than Node's 64-bit index says: not compared, size and mtime are.
-    expect(isRecorded(st, { size: 6, mtimeNs: "5", fileId: win(st.ino + 1n, 1n) }, "win32")).toBe(true);
+  test("a manifest file is judged by the look worker's own opener (#583): a record it could not use, or a whole id that differs, is not the file", async () => {
+    const dir = mkdtempSync(join(work, "opener-"));
+    const path = join(dir, "f.ttf");
+    writeFileSync(path, "font f");
+    const st = statSync(path, { bigint: true });
+    const original = { path, size: Number(st.size), mtimeNs: st.mtimeNs.toString(), fileId: recordedId(st.ino) };
+    const sha256 = createHash("sha256").update("font f").digest("hex");
+    const one = [{ sha256, face: 0 }];
+    const with_ = (o: Record<string, unknown>) => ({ fonts: { files: [{ sha256, original: o as typeof original }] } });
+    expect(await faceSources(one, with_(original))).toEqual([{ ...one[0], path }]);
+    // The hash is kept now; a kept hash never skips the check.
+    expect(await faceSources(one, with_({ ...original, size: original.size + 1 }))).toEqual([]);
+    // A record without its size or mtime is no manifest the worker reads: the host refuses it too.
+    const { mtimeNs: _m, ...noMtime } = original;
+    expect(await faceSources(one, with_(noMtime))).toEqual([]);
+    const { size: _s, ...noSize } = original;
+    expect(await faceSources(one, with_(noSize))).toEqual([]);
+    // Without an id, size and mtime decide (Decision 22), as the opener.
+    expect(await faceSources(one, with_({ ...original, fileId: null }))).toEqual([{ ...one[0], path }]);
+    if (process.platform === "win32") {
+      // A 128-bit FileIdInfo id (ReFS) whose high half differs is another file, though Node's
+      // 64-bit index (its low half) is equal.
+      const high = Buffer.from(original.fileId, "base64");
+      high.writeUInt8(0x80, 15);
+      expect(await faceSources(one, with_({ ...original, fileId: high.toString("base64") }))).toEqual([]);
+    }
   });
 });
 
@@ -365,17 +371,93 @@ describe("verdicts by faces", () => {
         : ({ id: "j", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "not the font file the check names", details: { file: `in/fonts/${sha("a")}` } } } as unknown as JobView),
     );
     await f.checks.ensure(fp, path);
-    expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed" });
+    expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed", font: true });
     // Run once more (a deduped job may have read another owner's file), then never again for a while.
     expect(f.submitted).toHaveLength(3);
-    expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "backedOff" });
+    expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "backedOff", font: true });
     expect(f.submitted).toHaveLength(3);
     expect(await f.checks.verdict(await stagedBlake3(path), faces)).toBeUndefined();
+  });
+
+  test("a drifted font's back-off ends after hungBackoffMs: that font file is checked again", async () => {
+    const path = write(svg('<text font-family="Test Sans">n</text>'));
+    const fp = await fingerprintOf(path);
+    const refused = { id: "j", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "not the font file the check names", details: { file: `in/fonts/${sha("a")}` } } } as unknown as JobView;
+    const f = fakeChecks((p) => (p.faces === undefined ? fakeChecks().pass(p, ["Test Sans"]) : refused), { hungBackoffMs: 60_000 });
+    await f.checks.ensure(fp, path);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed", font: true });
+      const runs = f.submitted.length;
+      vi.setSystemTime(Date.now() + 59_000);
+      expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "backedOff", font: true });
+      expect(f.submitted).toHaveLength(runs);
+      vi.setSystemTime(Date.now() + 1_000);
+      expect(await f.checks.ensure(fp, path, undefined, sources(faces))).toEqual({ kind: "changed", font: true });
+      expect(f.submitted.length).toBeGreaterThan(runs);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("concurrent ensures of one SVG with other font files of its faces are runs of their own, never one's answer for the other (#584)", async () => {
+    const path = write(svg('<text font-family="Test Sans">o</text>'));
+    const fp = await fingerprintOf(path);
+    const f = fakeChecks();
+    await f.checks.ensure(fp, path);
+    const a = f.checks.ensure(fp, path, undefined, sources(faces, "/fonts/a.ttf"));
+    const b = f.checks.ensure(fp, path, undefined, sources(faces, "/fonts/b.ttf"));
+    // The same files: the run in flight.
+    expect(f.checks.ensure(fp, path, undefined, sources(faces, "/fonts/a.ttf"))).toBe(a);
+    expect(b).not.toBe(a);
+    expect(await Promise.all([a, b])).toEqual([
+      { kind: "verdict", verdict: expect.objectContaining({ ok: true }) },
+      { kind: "verdict", verdict: expect.objectContaining({ ok: true }) },
+    ]);
+  });
+
+  test("a font drift while two files of its bytes are held backs neither off: the job may have copied the other one", async () => {
+    // Two looks check two SVGs at once with one font's bytes from two files; the kind's prepare
+    // copies the first file held, so a refusal cannot say whose file drifted (#584 review).
+    const [p1, p2] = [write(svg('<text font-family="Test Sans">k</text>')), write(svg('<text font-family="Test Sans">l</text>'))];
+    const [fp1, fp2] = [await fingerprintOf(p1), await fingerprintOf(p2)];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const submitted: SvgCheckParams[] = [];
+    const refused = { id: "j", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "not the font file the check names", details: { file: `in/fonts/${sha("a")}` } } } as unknown as JobView;
+    const plain = fakeChecks();
+    const engine: CheckEngine = {
+      submit: (_o, spec) => Effect.sync(() => (submitted.push(spec.params as SvgCheckParams), { id: `j${submitted.length}` } as JobView)),
+      wait: (ids) =>
+        Effect.promise(async () => {
+          const p = submitted[Number(String(ids[0]).slice(1)) - 1]!;
+          if (p.faces === undefined) return [plain.pass(p, ["Test Sans"])];
+          await gate;
+          return [refused];
+        }),
+    };
+    // Looks' checks run one at a time (#568): a queue as wide as the looks stands for the other
+    // holder of the font's bytes (a paused job's detached hold, #569, or a probe's check).
+    const wide: LookCheckQueue = { offer: (task) => task(), detach: () => false, holds: () => false, size: 0, detached: 0 };
+    const checks = makeSvgChecks({ serverData: mkdtempSync(join(work, "sd-")), engine: () => engine, looks: wide });
+    await checks.ensure(fp1, p1);
+    await checks.ensure(fp2, p2);
+    const both = Promise.all([checks.ensure(fp1, p1, undefined, sources(faces, "/fonts/stale.ttf")), checks.ensure(fp2, p2, undefined, sources(faces, "/fonts/healthy.ttf"))]);
+    while (submitted.filter((p) => p.faces !== undefined).length < 2) await new Promise((r) => setTimeout(r, 5));
+    release();
+    expect(await both).toEqual([{ kind: "changed", font: true }, { kind: "changed", font: true }]);
+    // Neither file was blamed: the healthy one is checked again, not backed off.
+    const before = submitted.length;
+    expect(await checks.ensure(fp2, p2, undefined, sources(faces, "/fonts/healthy.ttf"))).not.toMatchObject({ kind: "backedOff" });
+    expect(submitted.length).toBeGreaterThan(before);
   });
 
   test("a drifted file backs off only itself: another file of the pass's bytes under the fingerprint is checked", async () => {
     const text = svg('<text font-family="Test Sans">g</text>');
     const [one, two] = [write(text), write(text)];
+    // One mtime (fp1 names it): two writes may straddle a clock tick.
+    const at = new Date(1_700_000_000_000);
+    for (const p of [one, two]) utimesSync(p, at, at);
     const fp = await fingerprintOf(one);
     expect(await fingerprintOf(two)).toBe(fp);
     const stage = async (from: string, to: string) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: fp }));
@@ -397,7 +479,7 @@ describe("a look's svg-checks.json with pinned fonts", () => {
     const fontA = createHash("sha256").update("font a").digest("hex");
     writeFileSync(join(cache, fontA), "font a");
     const asset = (id: string, fingerprint: string) => ({ asset: id, kind: "svg", fingerprint, original: { path: `/p/${id}`, size: 1, mtimeNs: "0" }, proxies: [] });
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", "fp-faced"), asset("a2", "fp-wants"), asset("a3", "fp-new")], fonts: { cache, files: [] }, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset("a1", "fp-faced"), asset("a2", "fp-wants"), asset("a3", "fp-new")], fonts: { cache, files: [] } });
     writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA), "Gone|400|normal": pin("Gone", sha("f")) } } } }));
     const faced = [{ sha256: fontA, face: 0 }];
     const resolvedWith: string[][] = [];
@@ -437,21 +519,85 @@ describe("a look's svg-checks.json with pinned fonts", () => {
     const [one, two] = [write(text), write(text)];
     const fp = await fingerprintOf(one);
     const stage = async (from: string, to: string) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: fp }));
-    const f = fakeChecks(undefined, { stage });
+    // The twin's first faced check finds no worker (no verdict, no back-off), so the next look checks again.
+    let facedRuns = 0;
+    const unavailable = { id: "j", state: "failed", error: { code: "WORKER_UNAVAILABLE", message: "no media worker" } } as unknown as JobView;
+    const f: ReturnType<typeof fakeChecks> = fakeChecks((p) => (p.faces !== undefined && ++facedRuns === 1 ? unavailable : f.pass(p, ["Test Sans"])), { stage });
     await f.checks.ensure(fp, one);
     writeFileSync(one, svg('<text font-family="Test Sans">drifted</text>'));
     const asset = (id: string, path: string) => ({ asset: id, kind: "svg", fingerprint: fp, original: { path, size: 1, mtimeNs: "0" }, proxies: [] });
-    writeFileSync(join(inDir, "manifest.json"), JSON.stringify({ version: 1, assets: [asset("a1", one), asset("a2", two)], fonts: { cache, files: [] }, pcm: [] }));
+    writeBoundManifest(inDir, { assets: [asset("a1", one), asset("a3", one), asset("a2", two)], fonts: { cache, files: [] } });
     writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA) } } } }));
     const faced = { fingerprint: fp, blake3: await stagedBlake3(two), faces: [{ sha256: fontA, face: 0 }] };
-    // Two looks: the drifted file is changed, then backed off; each time the twin is reached.
-    for (let look = 0; look < 2; look++) {
-      await writeLookSvgChecks(inDir, f.checks);
-      expect((JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks).toHaveLength(1);
-      await expect.poll(() => f.submitted.at(-1)).toEqual(faced);
+    const outcomes: Array<[string, string]> = [];
+    const watched: Pick<SvgChecks, "lookPass" | "ensure"> = {
+      lookPass: f.checks.lookPass,
+      ensure: (...a) => f.checks.ensure(...a).then((o) => (outcomes.push([a[1], o.kind]), o)),
+    };
+    // Two looks: the drifted file is changed, then backed off (no faced verdict kept yet); each time
+    // the twin is reached (a file named twice is tried once).
+    for (const [look, first] of [[0, "changed"], [1, "backedOff"]] as const) {
+      await writeLookSvgChecks(inDir, watched);
+      expect((JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks).toEqual([{ fingerprint: fp, blake3: await stagedBlake3(two), raster: { width: 4096, height: 2048 } }]);
+      await expect.poll(() => outcomes.length).toBe(2 * (look + 1));
+      expect(outcomes.slice(-2)).toEqual([
+        [one, first],
+        [two, look === 0 ? "unchecked" : "verdict"],
+      ]);
+      expect(f.submitted.at(-1)).toEqual(faced);
     }
-    expect(f.submitted).toHaveLength(2);
+    expect(f.submitted).toHaveLength(3);
+    await writeLookSvgChecks(inDir, watched);
     expect((JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks[0]?.faces).toEqual(faced.faces);
+  });
+
+  test("a drifted font file stops the twin search: twins submit only the first file's two attempts, and a later healthy font source is checked", async () => {
+    const inDir = mkdtempSync(join(work, "in-"));
+    const [stale, healthy] = [mkdtempSync(join(work, "fonts-")), mkdtempSync(join(work, "fonts-"))];
+    const fontA = createHash("sha256").update("font a").digest("hex");
+    for (const dir of [stale, healthy]) writeFileSync(join(dir, fontA), "font a");
+    const text = svg('<text font-family="Test Sans">twins</text>');
+    const twins = Array.from({ length: 6 }, () => write(text));
+    const fp = await fingerprintOf(twins[0]!);
+    const stage = async (from: string, to: string) => (copyFileSync(from, to), JSON.stringify({ kind: "svg", fingerprint: fp }));
+    // The stale cache's font is other bytes by the time the worker copies it (replaced after the host hashed it).
+    const refused = { id: "j", state: "failed", error: { code: "JOB_INPUT_INVALID", message: "not the font file the check names", details: { file: `in/fonts/${fontA}` } } } as unknown as JobView;
+    const f: ReturnType<typeof fakeChecks> = fakeChecks((p) => (p.faces !== undefined && f.checks.font(fontA) === join(stale, fontA) ? refused : f.pass(p, ["Test Sans"])), { stage });
+    await f.checks.ensure(fp, twins[0]!);
+    expect(f.submitted).toHaveLength(1);
+    const asset = (id: string, path: string) => ({ asset: id, kind: "svg", fingerprint: fp, original: { path, size: 1, mtimeNs: "0" }, proxies: [] });
+    const manifest = (cache: string) => writeBoundManifest(inDir, { assets: twins.map((p, i) => asset(`a${i}`, p)), fonts: { cache, files: [] } });
+    writeFileSync(join(inDir, "snapshot.json"), JSON.stringify({ branch: "main", rev: 1, project: { fonts: { pins: { "Test Sans|400|normal": pin("Test Sans", fontA) } } } }));
+    const calls: string[] = [];
+    const outcomes: string[] = [];
+    const watched: Pick<SvgChecks, "lookPass" | "ensure"> = {
+      lookPass: f.checks.lookPass,
+      ensure: (...a) => (calls.push(a[1]), f.checks.ensure(...a).then((o) => (outcomes.push(o.kind), o))),
+    };
+    // A look's twin search ends with its last ensure: any next one starts in the microtasks after it.
+    const look = async (ends: number) => {
+      await writeLookSvgChecks(inDir, watched);
+      await expect.poll(() => outcomes.length).toBe(ends);
+      await new Promise((r) => setImmediate(r));
+    };
+    manifest(stale);
+    await look(1);
+    expect(outcomes).toEqual(["changed"]);
+    // The first file's run and its retry: no twin submits the stale font again.
+    expect(f.submitted).toHaveLength(3);
+    // The next look with the same font source is backed off at its first file and searches no further.
+    await look(2);
+    expect(outcomes).toEqual(["changed", "backedOff"]);
+    expect(calls).toEqual([twins[0], twins[0]]);
+    expect(f.submitted).toHaveLength(3);
+    // A healthy source of the same face is not backed off: it is checked, and its pass listed.
+    manifest(healthy);
+    await look(3);
+    expect(outcomes.at(-1)).toBe("verdict");
+    expect(f.submitted).toHaveLength(4);
+    expect(f.held.at(-1)).toBe(join(healthy, fontA));
+    await writeLookSvgChecks(inDir, watched);
+    expect((JSON.parse(readFileSync(join(inDir, "svg-checks.json"), "utf8")) as SvgChecksFile).checks[0]?.faces).toEqual([{ sha256: fontA, face: 0 }]);
   });
 });
 
@@ -488,13 +634,14 @@ describe.skipIf(testHooks === undefined)("faced checks in a worker", () => {
     const resolve = (families: ReadonlyArray<string>) => faceSources(facesFor(families, projectPins), { fonts: { cache, files: [] } });
     const before = await checks.lookPass(fp, resolve);
     expect(before?.wants).toEqual([{ sha256, face: 0, path: join(cache, sha256) }]);
-    // A face whose file holds other bytes: the worker refuses it, nothing is kept, and the file
-    // is backed off for those faces (another file of the pass's bytes is still checked).
+    // A face whose file holds other bytes: the worker refuses it, nothing is kept, and that font
+    // source is backed off for those faces, whichever file of the fingerprint (#584); a healthy
+    // source of the face is still checked.
     const other = join(work, "other.ttf");
     writeFileSync(other, testHooks!.testFont("rtl"));
-    expect(await checks.ensure(fp, path, undefined, [{ sha256, face: 0, path: other }])).toEqual({ kind: "changed" });
+    expect(await checks.ensure(fp, path, undefined, [{ sha256, face: 0, path: other }])).toEqual({ kind: "changed", font: true });
     expect((await checks.lookPass(fp, resolve))?.wants).toBeDefined();
-    expect(await checks.ensure(fp, path, undefined, before!.wants)).toEqual({ kind: "backedOff" });
+    expect(await checks.ensure(fp, twin, undefined, [{ sha256, face: 0, path: other }])).toEqual({ kind: "backedOff", font: true });
     const done = await checks.ensure(fp, twin, undefined, before!.wants);
     expect(done).toMatchObject({ kind: "verdict", verdict: { ok: true, result: { faces: [{ sha256, face: 0 }], fonts: ["TestSans"] } } });
     expect(await checks.lookPass(fp, resolve)).toEqual({ checked: { fingerprint: fp, blake3: await stagedBlake3(path), raster: { width: 4096, height: 2048 }, faces: [{ sha256, face: 0 }] } });

@@ -10,7 +10,17 @@
 // - **Remembered** (`agent_remembered`, agent migration 0006): the record of each rule a
 //   person's `remember` wrote (`remember.ts`), written only by `add(…, from)` and `remembered`,
 //   never by an RPC that takes a rule from its caller. It is what proves a remembered `allow`
-//   for the lift (`rules.ts`); a rule's `source` text proves nothing.
+//   for the lift (`rules.ts`); a rule's `source` text proves nothing, except that a project
+//   record names its file (agent migration 0017, #678 review): one of `finisher.remembered.json`
+//   is proven only by a rule read from that file, one of `finisher.rules.json` only by that file's.
+//   A record's `origin` (agent 0018, #687 P2) is `remember` or `adopt`: a person trusting the
+//   project adopted another person's remembered allow (`adopt.ts`), recorded as one of this server's.
+//   A record of a `${folder:<id>}` or `${library:<id>}` allow keeps `rootBinding` (agent 0020, #687
+//   P5, `portable-roots.ts`): the digest of the root's mapping it was given under; one bound to
+//   another mapping lifts nothing, and a trust adopting the line again replaces it (`adopt`).
+// - **Declined adoptions** (`agent_adoption_declined`, agent 0018): an adopted allow a person took
+//   back on this server only (`decline`); no trust adopts that id with that command again while
+//   the file holds the line (`keepDeclined` drops the row once it does not).
 // - **Trust** records the hash of a project's `finisher.rules.json` a person trusted
 //   (`trust.ts`), so a changed file stops applying until it is trusted again; with it, that of
 //   its saved prompts (`promptsHash`) and its `finisher.hooks.json` (`hooksHash`, 7F), each
@@ -18,6 +28,7 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type Rule, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
+import { REMEMBERED_FILE } from "./remembered-file.ts";
 
 /** A local rule as it is added: the store fills `layer` and keeps the rest. */
 export interface NewLocalRule {
@@ -49,10 +60,26 @@ export interface RememberedRule {
   readonly sessionId?: string;
   /** Only an `allow` is recorded (only an allow lifts). */
   readonly effect: "allow";
+  /** A `project` record's file (agent 0017): `rules` (default) or `remembered` (#678). */
+  readonly file?: ProjectFile;
+  /** How it came to be (agent 0018): a `remember` (default), or adopted at trust (#687 P2) by `adoptedBy`. */
+  readonly origin?: RecordOrigin;
+  readonly adoptedBy?: string;
+  /** A root allow's binding (agent 0020, #687 P5): the root's mapping it was given under. */
+  readonly rootBinding?: string;
   readonly command: string;
   readonly approvalId: string;
   readonly createdAt: number;
 }
+
+/** Which project file a `project` record's rule is in (agent migration 0017). */
+export type ProjectFile = "rules" | "remembered";
+/** How a record came to be (agent migration 0018): a person's `remember`, or adopted at trust (#687 P2). */
+export type RecordOrigin = "remember" | "adopt";
+/** The file a project rule was read from, by the source its reader gave it (`trust.ts`). */
+const fileOf = (r: Rule): ProjectFile => (r.source === REMEMBERED_FILE ? "remembered" : "rules");
+/** A declined line's key: its id and command. */
+export const declinedKey = (ruleId: string, command: string) => `${ruleId}\0${command}`;
 
 export interface ProjectTrust {
   readonly projectId: string;
@@ -82,11 +109,22 @@ const decodeWhere = Schema.decodeUnknownSync(RuleWhere);
 const SQL = {
   insert: `INSERT INTO agent_rules (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   remove: "DELETE FROM agent_rules WHERE id = ?",
-  record: "INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  record: "INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy, rootBinding) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  adopt: `INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file, origin, adoptedBy, rootBinding)
+    VALUES (?, 'project', ?, NULL, 'allow', ?, ?, ?, 'remembered', 'adopt', ?, ?) ON CONFLICT DO NOTHING`,
+  recordOf: "SELECT file, origin, command, rootBinding FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ?",
+  origins: "SELECT ruleId, origin FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND file = 'remembered'",
+  decline: "INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+  declined: "SELECT ruleId, command FROM agent_adoption_declined WHERE projectId = ?",
+  undecline: "DELETE FROM agent_adoption_declined WHERE projectId = ? AND ruleId = ? AND command = ?",
   forget: "DELETE FROM agent_remembered WHERE layer = ? AND projectId = ? AND ruleId = ?",
   forgetLocal: "DELETE FROM agent_remembered WHERE layer = 'local' AND ruleId = ?",
-  proves: "SELECT 1 AS ok FROM agent_remembered WHERE layer = ? AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS ?",
-  projectRecords: "SELECT ruleId, effect, command FROM agent_remembered WHERE layer = 'project' AND projectId = ?",
+  proves: "SELECT 1 AS ok FROM agent_remembered WHERE layer = 'local' AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS ?",
+  provesProject: "SELECT 1 AS ok FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS NULL AND file = ?",
+  provenBy: "SELECT approvalId FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND effect = 'allow' AND command = ? AND sessionId IS NULL AND file = 'rules'",
+  projectRecords: "SELECT ruleId, effect, command FROM agent_remembered WHERE layer = 'project' AND projectId = ? AND file = ?",
+  projectOfRecord: "SELECT projectId FROM agent_remembered WHERE layer = 'project' AND ruleId = ? ORDER BY file = 'remembered' DESC, projectId LIMIT 1",
+  relocate: "UPDATE agent_remembered SET file = 'remembered' WHERE layer = 'project' AND projectId = ? AND ruleId = ? AND file = 'rules'",
   get: `SELECT ${COLUMNS} FROM agent_rules WHERE id = ?`,
   all: `SELECT ${COLUMNS} FROM agent_rules ORDER BY createdAt, id`,
   applicable: `SELECT ${COLUMNS} FROM agent_rules WHERE (projectId IS NULL OR projectId = ?) AND (sessionId IS NULL OR sessionId = ?) ORDER BY createdAt, id`,
@@ -158,20 +196,90 @@ export class RuleStore {
 
   /** Records a rule a `remember` wrote (a project file's, or through `add`). */
   remembered(m: RememberedRule): void {
-    this.#s.record.run(m.ruleId, m.layer, m.projectId, m.sessionId ?? null, m.effect, m.command, m.approvalId, m.createdAt);
+    this.#s.record.run(m.ruleId, m.layer, m.projectId, m.sessionId ?? null, m.effect, m.command, m.approvalId, m.createdAt, m.file ?? "rules", m.origin ?? "remember", m.adoptedBy ?? null, m.rootBinding ?? null);
   }
 
   /**
-   * Drops the records of a project's remembered rules that `rules` (the file being trusted) no
-   * longer holds as written: the same id, effect and command, no `where`. A rule a person took
-   * out and wrote back by hand is theirs, not a `remember`'s.
+   * Records `rule` (an allow of `finisher.remembered.json`) as adopted at a trust by `by` at `at`
+   * (#687 P2): approval `adopt:<at>`. Whether it was recorded (`false`: a record of its id is there).
+   * `binding` (a root allow's, #687 P5): a record of the same line bound to another mapping is
+   * replaced (call it inside the trust's transaction).
    */
-  keepRemembered(projectId: string, rules: readonly Rule[]): void {
-    const rows = this.#s.projectRecords.all(projectId) as unknown as Array<{ ruleId: string; effect: string; command: string }>;
+  adopt(projectId: string, rule: Rule, by: string, at: number, binding?: string): boolean {
+    const r = binding === undefined ? undefined : this.recordOf(projectId, rule.id);
+    if (r !== undefined && r.file === "remembered" && r.command === rule.command && r.rootBinding !== binding) this.forget(projectId, rule.id);
+    return Number(this.#s.adopt.run(rule.id, projectId, rule.command, `adopt:${at}`, at, by, binding ?? null).changes) > 0;
+  }
+
+  /** A project record of `ruleId`: its file, origin, command and root binding (`undefined`: none). */
+  recordOf(projectId: string, ruleId: string): { file: ProjectFile; origin: RecordOrigin; command: string; rootBinding: string | null } | undefined {
+    return this.#s.recordOf.get(projectId, ruleId) as { file: ProjectFile; origin: RecordOrigin; command: string; rootBinding: string | null } | undefined;
+  }
+
+  /** The root binding of a project record (`null`: none kept; `undefined`: no record). */
+  bindingOf(projectId: string, ruleId: string): string | null | undefined {
+    return this.recordOf(projectId, ruleId)?.rootBinding;
+  }
+
+  /** The ids of a project's `finisher.remembered.json` records adopted at trust. */
+  adoptedIds(projectId: string): ReadonlySet<string> {
+    const rows = this.#s.origins.all(projectId) as unknown as Array<{ ruleId: string; origin: RecordOrigin }>;
+    return new Set(rows.filter((r) => r.origin === "adopt").map((r) => r.ruleId));
+  }
+
+  /**
+   * Takes back an adopted allow on this server only (module docs): its record goes and the line
+   * (id and command) is declined, in one transaction. `false` when no adopted record of that id is there.
+   */
+  decline(projectId: string, ruleId: string, by: string, at: number): boolean {
+    return this.#atomic(() => {
+      const r = this.recordOf(projectId, ruleId);
+      if (r?.origin !== "adopt") return false;
+      this.#s.decline.run(projectId, ruleId, r.command, by, at);
+      this.forget(projectId, ruleId);
+      return true;
+    });
+  }
+
+  /** The lines declined on this server for a project, as `<ruleId>\0<command>`. */
+  declined(projectId: string): ReadonlySet<string> {
+    return new Set((this.#s.declined.all(projectId) as unknown as Array<{ ruleId: string; command: string }>).map((r) => declinedKey(r.ruleId, r.command)));
+  }
+
+  /** Drops a project's declined lines that `rules` (`finisher.remembered.json`'s, as read) no longer holds as an allow. */
+  keepDeclined(projectId: string, rules: readonly Rule[]): void {
+    const held = new Set(rules.filter((r) => r.effect === "allow").map((r) => declinedKey(r.id, r.command)));
+    for (const row of this.#s.declined.all(projectId) as unknown as Array<{ ruleId: string; command: string }>) {
+      if (!held.has(declinedKey(row.ruleId, row.command))) this.#s.undecline.run(projectId, row.ruleId, row.command);
+    }
+  }
+
+  /**
+   * Drops the records of a project's remembered rules of `file` that `rules` (that file's, as
+   * read) no longer holds as written: the same id, effect and command, no `where`. A rule a person
+   * took out and wrote back by hand is theirs, not a `remember`'s.
+   */
+  keepRemembered(projectId: string, file: ProjectFile, rules: readonly Rule[]): void {
+    const rows = this.#s.projectRecords.all(projectId, file) as unknown as Array<{ ruleId: string; effect: string; command: string }>;
     for (const row of rows) {
       const held = rules.some((r) => r.id === row.ruleId && r.effect === row.effect && r.command === row.command && r.where === undefined);
       if (!held) this.forget(projectId, row.ruleId);
     }
+  }
+
+  /** The file a project record names (`undefined`: no record of that id). */
+  fileOfRecord(projectId: string, ruleId: string): ProjectFile | undefined {
+    return this.recordOf(projectId, ruleId)?.file;
+  }
+
+  /** A rules-file record's rule moved to `finisher.remembered.json` (`localize.ts`, #678): its record follows it. */
+  relocated(projectId: string, ruleId: string): void {
+    this.#s.relocate.run(projectId, ruleId);
+  }
+
+  /** The project of a recorded project rule `ruleId`, its remembered file's first (`agent.rules.remove`, #678 review). */
+  projectOfRecord(ruleId: string): string | undefined {
+    return (this.#s.projectOfRecord.get(ruleId) as { projectId: string } | undefined)?.projectId;
   }
 
   /** Drops the record of a project file's remembered rule (its write was taken back). */
@@ -187,9 +295,23 @@ export class RuleStore {
   proves(rule: Rule | LocalRule, projectId: string | undefined): boolean {
     if (rule.effect !== "allow" || rule.where !== undefined) return false;
     const l = rule as LocalRule;
-    if (rule.layer === "local") return l.projectId !== undefined && this.#s.proves.get("local", l.projectId, rule.id, rule.command, l.sessionId ?? null) !== undefined;
-    if (rule.layer === "project") return projectId !== undefined && this.#s.proves.get("project", projectId, rule.id, rule.command, null) !== undefined;
+    if (rule.layer === "local") return l.projectId !== undefined && this.#s.proves.get(l.projectId, rule.id, rule.command, l.sessionId ?? null) !== undefined;
+    if (rule.layer === "project") return projectId !== undefined && this.#s.provesProject.get(projectId, rule.id, rule.command, fileOf(rule)) !== undefined;
     return false;
+  }
+
+  /**
+   * The approval a project file's rule was remembered from, when the record proves it (as
+   * `proves`), else `undefined` (`localize.ts` moves it to the `local` layer with that record).
+   */
+  provenBy(rule: Rule, projectId: string): string | undefined {
+    if (rule.layer !== "project" || rule.effect !== "allow" || rule.where !== undefined) return undefined;
+    return (this.#s.provenBy.get(projectId, rule.id, rule.command) as { approvalId: string } | undefined)?.approvalId;
+  }
+
+  /** Runs `f` in one transaction of `control.db`: a throw takes back every change it made. */
+  atomically<A>(f: () => A): A {
+    return this.#atomic(f);
   }
 
   #atomic<A>(f: () => A): A {

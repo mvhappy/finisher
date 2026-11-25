@@ -230,11 +230,43 @@ fn asset_update_links_project_file() {
     let path = dir.join("media").join("b.mp4").display().to_string();
     assert_eq!(u["resolved"]["path"], path.as_str(), "{u}");
     assert!(u["resolved"]["placed"].is_null(), "{u}");
+    // The record names the file below the project folder (arch D40): `asset ls` lists its location.
+    let listed = asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), &id);
+    assert_eq!(listed["path"], "media/b.mp4", "{listed}");
     assert_eq!(
-        asset(ok(fin(&server.sd, &dir, &["asset", "ls"])), &id)["path"],
-        path.as_str()
+        listed["location"],
+        json!({ "root": { "kind": "project" }, "path": "media/b.mp4" })
     );
     assert!(assets_dir(&dir).is_empty());
+}
+
+/// Arch D40 (plan arch-schema9 Task 9): the server hashes a file of at most 256 MiB at probe,
+/// and `fin asset add` commits that hash as the asset's `contentHash`.
+#[test]
+fn asset_add_commits_the_probe_content_hash() {
+    let Some(server) = Server::start("asset_add_commits_the_probe_content_hash") else {
+        return;
+    };
+    let dir = server.root.join("film");
+    ok(fin(
+        &server.sd,
+        &server.root,
+        &["project", "create", "film", "--name", "Film"],
+    ));
+    media(&dir.join("a.mp4"), 4);
+    let added = ok(fin(&server.sd, &dir, &["asset", "add", "a.mp4"]));
+    let tx = added["txId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no txId in {added}"));
+    let logged = ok(fin(&server.sd, &dir, &["log", tx]));
+    let bytes = std::fs::read(dir.join("a.mp4")).unwrap();
+    let want = format!("blake3:{}", blake3::hash(&bytes).to_hex());
+    assert_eq!(logged["tx"]["ops"][0]["op"], "asset.add", "{logged}");
+    assert_eq!(
+        logged["tx"]["ops"][0]["contentHash"],
+        want.as_str(),
+        "{logged}"
+    );
 }
 
 /// `fin asset update <id> <file>`'s refusal reason.

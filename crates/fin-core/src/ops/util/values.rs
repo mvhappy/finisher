@@ -68,6 +68,11 @@ pub(crate) fn body(body: &mut ItemBody) -> Result<(), CoreError> {
                 param(&format!("slots.{k}"), v)?;
             }
         }
+        ItemBody::Generator { params, .. } => {
+            for (k, v) in params {
+                param(&format!("params.{k}"), v)?;
+            }
+        }
         ItemBody::Caption { block } => {
             for (k, v) in &mut block.overrides {
                 param(&format!("overrides.{k}"), v)?;

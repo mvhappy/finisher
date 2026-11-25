@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, ReviewItem } from "@finisher/contracts";
-import type { BranchView, CommittedTx, ReviewPlan } from "@finisher/core-types";
+import { type BranchView, type CommittedTx, type ReviewPlan, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -63,7 +63,8 @@ function engineOf(e: Engine): ReviewEngine {
   };
 }
 
-const asset = (txId: string) => ({ ...addAsset(`$${txId}`), path: `/media/${txId}.mov`, fingerprint: txId });
+/** An `asset.add` of its own file below the project folder, with a made-up `fp2` fingerprint named by `txId` (arch D40). */
+const asset = (txId: string) => ({ ...addAsset(`$${txId}`, `media/${txId}.mov`), fingerprint: `fp2:${Buffer.from(txId).toString("hex").padEnd(64, "0").slice(0, 64)}` });
 
 type Gate = () => Promise<"fail" | void>;
 /** One-shot gates around the engine: each runs once, at the first call that reaches it. */
@@ -102,8 +103,8 @@ async function fixture(): Promise<Fixture> {
   mkdirSync(join(root, "control"));
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
-  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: 2, ops: [addAsset()] }));
-  const shared = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branch: BranchView }).branch.id;
+  await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }));
+  const shared = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
   const gates: Gates = {};
   const plans: string[] = [];
   const writes: unknown[] = [];
@@ -130,7 +131,7 @@ async function fixture(): Promise<Fixture> {
   const warned: string[] = [];
   (reviews.workflow as unknown as { warn: (m: string) => void }).warn = (m) => void warned.push(m);
   const commitAs = async (author: string, txId: string, branch = shared) => {
-    await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: 2, ops: [asset(txId)] }));
+    await e.commit(JSON.stringify({ txId, author, branch, baseRev: await e.head(branch), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   };
   return { e, control, reviews, w: reviews.workflow, shared, gates, plans, writes, warned, restarted: () => makeReviews(control, { engine }), commitAs };
 }
@@ -297,9 +298,9 @@ describe("the load sweep (#367)", () => {
     const control = openControlStore(root, { serverId: "sid-1", checkpoint: false });
     controls.push(control);
     const n = SWEEP_MAX + 1;
-    const roots: BranchView[] = Array.from({ length: n }, (_, i) => ({ id: `br${i + 1}`, name: `agent.editor-${i + 1}`, display: `agent.editor-${i + 1}`, createdBy: `agent:editor:s${i + 1}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
+    const roots: BranchView[] = Array.from({ length: n }, (_, i) => ({ id: `br${i + 1}`, name: `agent.editor-${i + 1}`, display: `agent.editor-${i + 1}`, author: `agent:editor:s${i + 1}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
     const planned: string[] = [];
-    const plan = (from: string, into: string): ReviewPlan => ({ conflicts: [], truncated: false, source: { branch: from, seq: 2 }, target: { branch: into, seq: 1 }, entries: [] }) as unknown as ReviewPlan;
+    const plan = (from: string, into: string): ReviewPlan => ({ conflicts: [], truncated: false, sourceHead: { branch: from, seq: 2 }, targetHead: { branch: into, seq: 1 }, entries: [] }) as unknown as ReviewPlan;
     const engine: ReviewEngine = {
       resolveBranch: (_p, ref) => Effect.succeed(ref),
       branches: () => Effect.succeed(roots),
@@ -420,7 +421,7 @@ describe("the sweep's memory and its candidates (#367 review)", () => {
     const f = await fixture();
     const live: string[] = [B];
     f.w.bindWriters(() => [...live]);
-    const second = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-second", author: A, name: "second", from: "main" }))) as { branch: BranchView }).branch.id;
+    const second = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-second", author: A, name: "second", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
     await f.commitAs(A, "a1");
     expect(await mergeAll(f, (await request(f)).item, "m1")).toBe(false);
     // Merged last: the load plans it first.
@@ -466,7 +467,7 @@ describe("refused roots (#367 review)", () => {
   test("a root this server swept without archiving it since its merge is planned after the others", async () => {
     const control = openControlStore(mkdtempSync(join(tmp, "fake-")), { serverId: "sid-1", checkpoint: false });
     controls.push(control);
-    const roots: BranchView[] = [1, 2, 3].map((i) => ({ id: `br${i}`, name: `agent.editor-${i}`, display: `agent.editor-${i}`, createdBy: `agent:editor:s${i}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
+    const roots: BranchView[] = [1, 2, 3].map((i) => ({ id: `br${i}`, name: `agent.editor-${i}`, display: `agent.editor-${i}`, author: `agent:editor:s${i}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
     const planned: string[] = [];
     const left = new Set(["br1"]);
     const refusing = new Set(["br3"]);
@@ -478,7 +479,7 @@ describe("refused roots (#367 review)", () => {
         Effect.sync(() => {
           planned.push(from);
           const entries = left.has(from) ? [{ origin: "t", txId: "t", branch: from, seq: 2, kind: "edit", author: "a", status: "willMerge" }] : [];
-          return { conflicts: [], truncated: false, source: { branch: from, seq: 2 }, target: { branch: into, seq: 1 }, entries } as unknown as ReviewPlan;
+          return { conflicts: [], truncated: false, sourceHead: { branch: from, seq: 2 }, targetHead: { branch: into, seq: 1 }, entries } as unknown as ReviewPlan;
         }),
       write: (_p, _op, payload) => {
         const b = roots.find((r) => r.id === (payload as unknown as { branch: string }).branch)!;

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { ProbeDeepParams } from "@finisher/core-types";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_PROBE_DEEP } from "../jobs/kinds/media.probeDeep.ts";
 import { type Deadline, deadlineIn, waitLeft, within } from "./deadline.ts";
 import type { MediaRpcDeps } from "./look.ts";
@@ -55,11 +55,20 @@ function renderVersionOf(report: unknown): number | undefined {
   return typeof v === "number" && Number.isSafeInteger(v) ? v : undefined;
 }
 
+/** The job's result as the answer names it: its `media` (the `job.done` diagnostics) says
+ * `resolutionClass` for the stored `resolution` bucket. */
+function answerOf(result: unknown): unknown {
+  const r = result as { media?: { resolution?: unknown } } | null;
+  if (r === null || typeof r !== "object" || r.media === undefined || r.media === null) return result;
+  const { resolution, ...media } = r.media;
+  return { ...r, media: { ...media, ...(resolution === undefined ? {} : { resolutionClass: resolution }) } };
+}
+
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
-  if (job.state === "succeeded") return Effect.succeed(job.result);
+  if (job.state === "succeeded") return Effect.succeed(answerOf(job.result));
   const e = job.error;
   return Effect.fail(
-    e === undefined ? finError("JOB_FAILED", `the probe ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix),
+    e === undefined ? finError("JOB_FAILED", `the probe ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix),
   );
 }
 

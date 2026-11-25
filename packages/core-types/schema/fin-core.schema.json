@@ -262,7 +262,7 @@
           "$ref": "#/$defs/ApprovalDecision"
         },
         "kind": {
-          "$ref": "#/$defs/ApprovalKind"
+          "$ref": "#/$defs/StoredName"
         },
         "latencyMs": {
           "format": "uint64",
@@ -389,7 +389,7 @@
       "description": "`agent.session`: a session started, resumed, was interrupted or ended.",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "mode": {
           "$ref": "#/$defs/AgentMode"
@@ -425,10 +425,10 @@
           "$ref": "#/$defs/SessionTotals"
         },
         "trigger": {
-          "$ref": "#/$defs/SessionTrigger"
+          "$ref": "#/$defs/StoredName"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -445,7 +445,7 @@
       "type": "object"
     },
     "AgentToolCall": {
-      "description": "`agent.toolCall`: the agent called a tool. `callId` is the `FIN_CALL` its `fin` run\ncarries; `command` names the `fin` command when the tool ran `fin`.",
+      "description": "`agent.toolCall` (v2): the agent called a tool. `callId` is the `FIN_CALL` its `fin` run\ncarries.",
       "properties": {
         "args": {
           "allOf": [
@@ -464,14 +464,20 @@
         "callId": {
           "$ref": "#/$defs/IdRef"
         },
-        "command": {
-          "$ref": "#/$defs/Name"
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/StoredName"
+          },
+          "type": "array"
+        },
+        "opaque": {
+          "type": "boolean"
         },
         "provenance": {
           "$ref": "#/$defs/Provenance"
         },
         "tool": {
-          "$ref": "#/$defs/Name"
+          "$ref": "#/$defs/StoredName"
         },
         "turnId": {
           "$ref": "#/$defs/IdRef"
@@ -581,7 +587,7 @@
           "type": "integer"
         },
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "inputTokens": {
           "format": "uint64",
@@ -694,7 +700,7 @@
           "$ref": "#/$defs/Hashed"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -1394,15 +1400,6 @@
       ],
       "type": "string"
     },
-    "ApprovalKind": {
-      "enum": [
-        "rule",
-        "budget",
-        "provider",
-        "plugin"
-      ],
-      "type": "string"
-    },
     "Arch": {
       "enum": [
         "x86_64",
@@ -1510,10 +1507,15 @@
         "bin": {
           "type": "string"
         },
+        "contentHash": {
+          "description": "The whole file's BLAKE3, `blake3:` and 64 lowercase hex, once hashed (schema 9).",
+          "type": "string"
+        },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "What the file is: `fp2:` and 64 hex (the sampled fingerprint), `blake3:` and 64 hex\n(the whole-file hash, after a sampled collision), or `fp1:` (a `legacy` asset). Cache\nkeys and artifact ids name it.",
           "type": "string"
         },
         "font": {
@@ -1528,14 +1530,14 @@
         "kind": {
           "$ref": "#/$defs/AssetKind"
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "video": {
           "$ref": "#/$defs/VideoInfo"
@@ -1544,13 +1546,13 @@
       "required": [
         "id",
         "kind",
-        "path",
+        "location",
         "fingerprint"
       ],
       "type": "object"
     },
     "AssetAdd": {
-      "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`.",
+      "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by\n`location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).",
       "properties": {
         "audio": {
           "$ref": "#/$defs/AudioInfo"
@@ -1558,10 +1560,15 @@
         "bin": {
           "type": "string"
         },
+        "contentHash": {
+          "description": "The whole file's BLAKE3, `blake3:` and 64 lowercase hex.",
+          "type": "string"
+        },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and\ninternal applies only.",
           "type": "string"
         },
         "font": {
@@ -1578,14 +1585,14 @@
           "default": "media",
           "description": "`media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind."
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "video": {
           "$ref": "#/$defs/VideoInfo"
@@ -1593,7 +1600,28 @@
       },
       "required": [
         "id",
-        "path",
+        "location",
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "AssetHash": {
+      "description": "`asset.hash`: asset `id`, whose fingerprint is `fingerprint`, has the whole-file hash\n`contentHash`.",
+      "properties": {
+        "contentHash": {
+          "description": "`blake3:` and 64 lowercase hex; absent only in an inverse (the asset had none).",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The asset's fingerprint the hash was computed for (`ASSET_CHANGED` otherwise).",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
         "fingerprint"
       ],
       "type": "object"
@@ -1610,6 +1638,23 @@
         "matte"
       ],
       "type": "string"
+    },
+    "AssetLocation": {
+      "description": "An asset file's location: `path` below `root`.",
+      "properties": {
+        "path": {
+          "description": "Relative to the root: `/`-separated, as given (no Unicode normalisation). For a\n`legacy` root, schema 8's `path` string verbatim (absolute or relative).",
+          "type": "string"
+        },
+        "root": {
+          "$ref": "#/$defs/AssetRoot"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "type": "object"
     },
     "AssetMove": {
       "description": "`asset.move`: puts `asset` in `bin` (at the top when absent).",
@@ -1644,16 +1689,86 @@
       ],
       "type": "object"
     },
+    "AssetRoot": {
+      "description": "The folder an asset's path is relative to, by kind. A library or linked-folder id is a\nlower-case ULID, checked by shape only; the server maps it to a folder.",
+      "oneOf": [
+        {
+          "description": "The project's own folder.",
+          "properties": {
+            "kind": {
+              "const": "project",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A media library's root (`library.add`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "library",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A linked folder: a folder outside the project and every library that the server\nregistered when a file below it was linked (owner decision 1, 2026-11-23).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "folder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The upcast of a schema-8 `path`: accepted by replay and internal applies, refused from\nclients.",
+          "properties": {
+            "kind": {
+              "const": "legacy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AssetUpdate": {
-      "description": "`asset.update`: asset `id` now points at `path` with what probing it found.",
+      "description": "`asset.update`: asset `id` now points at `location` with what probing it found.",
       "properties": {
         "audio": {
           "$ref": "#/$defs/AudioInfo"
+        },
+        "contentHash": {
+          "description": "The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.",
+          "type": "string"
         },
         "duration": {
           "$ref": "#/$defs/Rational"
         },
         "fingerprint": {
+          "description": "As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.",
           "type": "string"
         },
         "font": {
@@ -1673,14 +1788,14 @@
           ],
           "description": "What the new file probed as; it must be the asset's kind (`kindChanged`)."
         },
+        "location": {
+          "$ref": "#/$defs/AssetLocation"
+        },
         "lottie": {
           "$ref": "#/$defs/LottieInfo"
         },
         "lut": {
           "$ref": "#/$defs/LutInfo"
-        },
-        "path": {
-          "type": "string"
         },
         "pins": {
           "additionalProperties": {
@@ -1696,7 +1811,7 @@
       "required": [
         "id",
         "kind",
-        "path",
+        "location",
         "fingerprint"
       ],
       "type": "object"
@@ -2428,11 +2543,121 @@
         }
       ]
     },
+    "Bound": {
+      "description": "Where one input is, here.",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/BoundFile"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "present",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "A file, with what it looked like when it was bound."
+        },
+        {
+          "description": "A directory.",
+          "properties": {
+            "dir": {
+              "type": "string"
+            },
+            "type": {
+              "const": "presentDir",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "dir"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A library's file: its canonical root, and the facts `fin-library`'s opener checks for the\nfile the job names below it.",
+          "properties": {
+            "expect": {
+              "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`."
+            },
+            "hydrate": {
+              "default": false,
+              "description": "The library hydrates cloud-only files when read.",
+              "type": "boolean"
+            },
+            "root": {
+              "type": "string"
+            },
+            "type": {
+              "const": "libraryFile",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "root",
+            "expect"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not here: missing, or refused by the host (`reason`: `escapes`, `link`, `changed`,\n`cloudOnly`, `unmapped`, `io`; absent: not found).",
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "const": "absent",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BoundFile": {
+      "description": "A file a worker opens, with what it looked like when it was bound.\n\n`path` may be absolute anywhere on the machine (a `legacy` asset's stored path) and the\ndirectories above the file may be links: **by design** only the file itself is opened\nno-follow and checked against these facts. The binding is the host's, written from the\nproject's own model, never from anything a worker or a client sent in the job; `--replay`\nnever trusts it (it binds from the job directory). The worker opens it through\n`fin-library`'s no-follow opener, which refuses it once its size, mtime or file id changed\n(`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are encoded as\n`fin-library`'s `Expect` encodes them (a decimal string; standard base64).",
+      "properties": {
+        "fileId": {
+          "type": "string"
+        },
+        "mtimeNs": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Absolute.",
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "mtimeNs"
+      ],
+      "type": "object"
+    },
     "BranchCreated": {
       "additionalProperties": false,
-      "description": "The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and\nits `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a\nretry of a committed create answers with that create, `dry_run` false).",
+      "description": "The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and\nits `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a\nretry of a committed create answers with that create, `dry_run` false). The new branch is\n`branchInfo` on the wire (#571: `branch` names a branch by reference).",
       "properties": {
-        "branch": {
+        "branchInfo": {
           "$ref": "#/$defs/BranchView"
         },
         "dryRun": {
@@ -2443,7 +2668,7 @@
         }
       },
       "required": [
-        "branch",
+        "branchInfo",
         "record",
         "dryRun"
       ],
@@ -2480,12 +2705,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "generation": {
-          "description": "Bumped whenever an import takes records out of this branch's history (a rewind).",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
         "head": {
           "format": "uint64",
           "minimum": 0,
@@ -2502,6 +2721,12 @@
             "null"
           ]
         },
+        "rewinds": {
+          "description": "Bumped whenever an import takes records out of this branch's history (a rewind): the\ngeneration's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a\nclient reads a branch at).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "state": {
           "$ref": "#/$defs/BranchState"
         }
@@ -2513,15 +2738,15 @@
         "state",
         "head",
         "exportedThrough",
-        "generation"
+        "rewinds"
       ],
       "type": "object"
     },
     "BranchView": {
       "additionalProperties": false,
-      "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record).",
+      "description": "A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):\n`display` is the reference that names it (its name, or `<name>#<id>` for an archived\nbranch or the second holder of a duplicate name); `head` its head seq (its fork seq until\nits first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent\nsession's creator object) is the author of the record that made it.",
       "properties": {
-        "createdBy": {
+        "author": {
           "type": "string"
         },
         "display": {
@@ -2560,7 +2785,7 @@
         "forkSeq",
         "head",
         "state",
-        "createdBy"
+        "author"
       ],
       "type": "object"
     },
@@ -2601,6 +2826,14 @@
         "sinceMs"
       ],
       "type": "object"
+    },
+    "CacheEntry": {
+      "description": "A media-cache entry's recipe family.",
+      "enum": [
+        "proxy",
+        "pcm48"
+      ],
+      "type": "string"
     },
     "CacheGcResult": {
       "description": "What one `gc` (or eviction pass) did.",
@@ -2650,12 +2883,12 @@
           "minimum": 0,
           "type": "integer"
         },
-        "entries": {
+        "entriesTotal": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "pinned": {
+        "pinnedTotal": {
           "description": "Entries with at least one pin (never evicted).",
           "format": "uint64",
           "minimum": 0,
@@ -2664,9 +2897,9 @@
       },
       "required": [
         "bytes",
-        "entries",
+        "entriesTotal",
         "capBytes",
-        "pinned",
+        "pinnedTotal",
         "byRecipe"
       ],
       "type": "object"
@@ -3013,7 +3246,7 @@
       "type": "object"
     },
     "CaptionStyle": {
-      "description": "A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in\n`fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths\nare px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside the safe zone `safeZone` (a v1 name, read from\n  `fin_core::captions::frozen_v1::zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`.",
+      "description": "A caption style: a built-in preset (`preset:<name>`, its frozen v1 values in\n`fin_core::captions::frozen_v1`) or a project style (`st<n>`, made by `style.add`). Lengths\nare px at the timeline resolution.\n\n- `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision\n  29) and how lines are set;\n- `stroke`, `background` and `highlight` (the spoken word's colour) are optional;\n- `position` places the block inside its safe zone: `safeArea` when the style has one (a\n  copied zone, arch D48, #316), else the v1 zone `safeZone` names (read from\n  `fin_core::captions::frozen_v1::zones`);\n- `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;\n  0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);\n- `animation` (schema 7) is the words' animation preset; absent is `none`;\n- `origin` (schema 10) is provenance only: the built-in (`preset:<name>`) or pack style\n  (`@publisher/pack:<name>`) the style was copied from. Eval, replay and validation never\n  read it, and an edit keeps it.",
       "properties": {
         "animation": {
           "$ref": "#/$defs/CaptionAnimation"
@@ -3049,8 +3282,14 @@
         "name": {
           "type": "string"
         },
+        "origin": {
+          "type": "string"
+        },
         "position": {
           "$ref": "#/$defs/CaptionPosition"
+        },
+        "safeArea": {
+          "$ref": "#/$defs/SafeArea"
         },
         "safeZone": {
           "type": "string"
@@ -3370,7 +3609,10 @@
     "Check": {
       "description": "One check's outcome.",
       "properties": {
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "name": {
           "type": "string"
         },
@@ -3636,10 +3878,43 @@
       ],
       "type": "object"
     },
+    "CommandAlias": {
+      "additionalProperties": false,
+      "description": "A command's old name (#550): the registry's alias shape, no dates. A deny or ask written for\nit holds whatever its state; a remembered allow of it lifts only while it is `live`.",
+      "properties": {
+        "name": {
+          "description": "The command grammar, owned by no other name or alias of the plugin.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CommandAliasState"
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "CommandAliasState": {
+      "description": "Whether a command's old name still runs (arch D54 for `plugin:` names, #550), as `fin`'s\nown registry aliases: `live` stands for the command, `retired` names it for rules that only\ntighten and lifts nothing.",
+      "enum": [
+        "live",
+        "retired"
+      ],
+      "type": "string"
+    },
     "CommandContribution": {
       "additionalProperties": false,
       "description": "A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a\n`plugin.command` job.",
       "properties": {
+        "aliases": {
+          "description": "Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.",
+          "items": {
+            "$ref": "#/$defs/CommandAlias"
+          },
+          "type": "array"
+        },
         "args": {
           "$ref": "#/$defs/SchemaSubset"
         },
@@ -3668,6 +3943,25 @@
         "name",
         "title",
         "args"
+      ],
+      "type": "object"
+    },
+    "CommandDeprecated": {
+      "additionalProperties": false,
+      "description": "A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full\nspelling the call used, `use` the command's current full name.",
+      "properties": {
+        "command": {
+          "description": "The spelling the call used.",
+          "type": "string"
+        },
+        "use": {
+          "description": "The command's current name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "use"
       ],
       "type": "object"
     },
@@ -3777,6 +4071,58 @@
       ],
       "type": "object"
     },
+    "CommitAnswer": {
+      "description": "`tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:\ntrue`) whose txId is already committed `deduped: true`: the answer is that commit, not a\nplan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).\nAbsent otherwise, so a commit's answer is the bare `CommittedTx`.",
+      "properties": {
+        "bindings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "deduped": {
+          "type": "boolean"
+        },
+        "diff": {
+          "$ref": "#/$defs/Diff"
+        },
+        "link": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Link"
+            }
+          ],
+          "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
+        },
+        "minSchemaVersion": {
+          "description": "The oldest model schema that reads this value (arch D39, #637), as storage writes it:\nabsent when it equals `tx.schemaVersion`. A newer record is served as stored, with its\nstored floor; any other is served at this version, with this version's floor. So a\nclient tells an additive step from a breaking one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seenThrough": {
+          "description": "A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`\nin `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's\ncursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below\nthe first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the\nnext write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId\nand a tx without `seenRev`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tx": {
+          "$ref": "#/$defs/Tx"
+        }
+      },
+      "required": [
+        "rev",
+        "tx",
+        "diff",
+        "bindings"
+      ],
+      "type": "object"
+    },
     "CommitOutcome": {
       "enum": [
         "accepted",
@@ -3825,6 +4171,12 @@
           ],
           "description": "The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a\nlink would double the size of every `CommittedTx`."
         },
+        "minSchemaVersion": {
+          "description": "The oldest model schema that reads this value (arch D39, #637), as storage writes it:\nabsent when it equals `tx.schemaVersion`. A newer record is served as stored, with its\nstored floor; any other is served at this version, with this version's floor. So a\nclient tells an additive step from a breaking one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "rev": {
           "format": "uint64",
           "minimum": 0,
@@ -3862,13 +4214,14 @@
           },
           "type": "array"
         },
-        "deleted": {
+        "deletedTotal": {
+          "description": "Segment files deleted, a count (`deletedTotal` on the wire, #571).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
         },
         "finished": {
-          "description": "Manifests finished (phase 2) and the segment files deleted.",
+          "description": "Manifests finished (phase 2).",
           "items": {
             "type": "string"
           },
@@ -3892,8 +4245,8 @@
           "minimum": 0,
           "type": "integer"
         },
-        "skipped": {
-          "description": "Why nothing ran (not holding the lease, read-only).",
+        "skipReason": {
+          "description": "Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:\n`skipped` is a list everywhere else).",
           "type": [
             "string",
             "null"
@@ -3922,7 +4275,7 @@
         "packsWritten",
         "replaced",
         "finished",
-        "deleted",
+        "deletedTotal",
         "waiting",
         "abandoned"
       ],
@@ -3968,7 +4321,9 @@
           ]
         },
         "details": {
-          "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+          "additionalProperties": true,
+          "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small.",
+          "type": "object"
         },
         "fix": {
           "type": "string"
@@ -4053,7 +4408,7 @@
         "doNotTrack": {
           "type": "boolean"
         },
-        "env": {
+        "envPurposes": {
           "$ref": "#/$defs/Purposes"
         },
         "rev": {
@@ -4071,7 +4426,7 @@
         "training",
         "basis",
         "rev",
-        "env",
+        "envPurposes",
         "doNotTrack"
       ],
       "type": "object"
@@ -4233,10 +4588,18 @@
     "CoreError": {
       "description": "A structured, machine-readable error. `code` is a stable `SCREAMING_SNAKE` string.",
       "properties": {
+        "class": {
+          "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+          "type": "string"
+        },
         "code": {
           "type": "string"
         },
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "description": "An object (arch §19; the output conventions type it so, #571).",
+          "type": "object"
+        },
         "fix": {
           "type": "string"
         },
@@ -4532,6 +4895,22 @@
           "minimum": 0,
           "type": "integer"
         },
+        "byKind": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Entries stored per kind (`byKind`).",
+          "type": "object"
+        },
+        "byProject": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ProjectPolicy"
+          },
+          "description": "Every project this server was told about, with its flag now (`byProject`).",
+          "type": "object"
+        },
         "bytes": {
           "description": "The `j-*` files' bytes (blobs not included).",
           "format": "uint64",
@@ -4544,43 +4923,28 @@
         "consent": {
           "$ref": "#/$defs/ConsentState"
         },
-        "dropped": {
-          "description": "Entries dropped since the journal opened.",
+        "droppedTotal": {
+          "description": "Entries dropped since the journal opened (`droppedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
+        "filesTotal": {
+          "description": "The `j-*` files (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "kinds": {
-          "additionalProperties": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "description": "Entries stored per kind.",
-          "type": "object"
-        },
-        "newest": {
+        "newestAt": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "oldest": {
-          "description": "The oldest entry's `ts` and the newest's (ms since the epoch).",
+        "oldestAt": {
+          "description": "The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "projects": {
-          "additionalProperties": {
-            "$ref": "#/$defs/ProjectPolicy"
-          },
-          "description": "Every project this server was told about, with its flag now.",
-          "type": "object"
         },
         "skippedUnknownProject": {
           "default": 0,
@@ -4596,13 +4960,13 @@
       "required": [
         "consent",
         "state",
-        "files",
+        "filesTotal",
         "bytes",
         "blobs",
         "blobBytes",
-        "dropped",
-        "kinds",
-        "projects"
+        "droppedTotal",
+        "byKind",
+        "byProject"
       ],
       "type": "object"
     },
@@ -5071,6 +5435,10 @@
         "codec": {
           "$ref": "#/$defs/VideoCodec"
         },
+        "envId": {
+          "description": "A hardware encoder's quality environment (#285): the worker's `env_id` digest of its\nadapter's full driver version and the OS build, which `finisherd` keys its quality\nresults by. Absent for software encoders, and when the worker could not read them (the\nencoder is then never qualified: exports use software).",
+          "type": "string"
+        },
         "exportQuality": {
           "$ref": "#/$defs/ExportQuality"
         },
@@ -5128,6 +5496,10 @@
         },
         "codec": {
           "$ref": "#/$defs/VideoCodec"
+        },
+        "envId": {
+          "description": "The environment the check ran under: the worker's [`env_id`] for the encoder's adapter\n(absent when it could not be read). `finisherd` keeps a verdict only when it is the row's.",
+          "type": "string"
         },
         "failure": {
           "$ref": "#/$defs/QualifyFailure"
@@ -5263,7 +5635,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A record imported from the folder.",
+          "description": "A record imported from the folder, as the follow stream serves it ([`ServedTx`]: a\nnewer record's stored JSON, arch D39).",
           "properties": {
             "tx": {
               "$ref": "#/$defs/CommittedTx"
@@ -5850,7 +6222,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 2,
+              "const": 3,
               "type": "integer"
             },
             "payload": {
@@ -6290,7 +6662,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 1,
+              "const": 2,
               "type": "integer"
             },
             "payload": {
@@ -7085,42 +7457,42 @@
       "type": "object"
     },
     "FileState": {
-      "description": "A catalog file's state in this server (Decision 34).",
+      "description": "A catalog file's state in this server (Decision 34); `kind` says which.",
       "oneOf": [
         {
           "properties": {
-            "state": {
+            "kind": {
               "const": "cached",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
         {
           "description": "Not cached and not queued: never requested, or background fetching is off.",
           "properties": {
-            "state": {
+            "kind": {
               "const": "missing",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
         {
           "properties": {
-            "state": {
+            "kind": {
               "const": "queued",
               "type": "string"
             }
           },
           "required": [
-            "state"
+            "kind"
           ],
           "type": "object"
         },
@@ -7131,7 +7503,7 @@
               "minimum": 0,
               "type": "integer"
             },
-            "state": {
+            "kind": {
               "const": "fetching",
               "type": "string"
             },
@@ -7142,7 +7514,7 @@
             }
           },
           "required": [
-            "state",
+            "kind",
             "bytes",
             "total"
           ],
@@ -7150,22 +7522,23 @@
         },
         {
           "properties": {
+            "kind": {
+              "const": "failed",
+              "type": "string"
+            },
             "reason": {
               "type": "string"
             },
-            "retryAtMs": {
+            "retryAt": {
+              "description": "When the next fetch may start, ms since the Unix epoch (`retryAt`: the output\nconventions, #571).",
               "format": "int64",
               "type": "integer"
-            },
-            "state": {
-              "const": "failed",
-              "type": "string"
             }
           },
           "required": [
-            "state",
+            "kind",
             "reason",
-            "retryAtMs"
+            "retryAt"
           ],
           "type": "object"
         }
@@ -7459,10 +7832,10 @@
       "type": "object"
     },
     "FontFileRef": {
-      "description": "A project font asset's file and the SHA-256 its asset pins.",
+      "description": "A project font asset's file (`font:<assetId>`) and the SHA-256 its asset pins. Several assets\nmay pin one SHA: each is listed, and the worker tries them in order.",
       "properties": {
-        "original": {
-          "$ref": "#/$defs/OriginalFile"
+        "input": {
+          "$ref": "#/$defs/InputName"
         },
         "sha256": {
           "type": "string"
@@ -7470,13 +7843,16 @@
       },
       "required": [
         "sha256",
-        "original"
+        "input"
       ],
       "type": "object"
     },
     "FontFileStatus": {
-      "description": "One font file. `entry` and `style` name its catalog style, when the catalog lists it;\n`keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as.",
+      "description": "One font file. `entry` and `style` name its catalog style, when the catalog lists it;\n`keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as;\n`cache` its state in the font cache.",
       "properties": {
+        "cache": {
+          "$ref": "#/$defs/FileState"
+        },
         "entry": {
           "type": "string"
         },
@@ -7500,9 +7876,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "state": {
-          "$ref": "#/$defs/FileState"
-        },
         "style": {
           "type": "string"
         },
@@ -7520,7 +7893,7 @@
         "weight",
         "italic",
         "keys",
-        "state"
+        "cache"
       ],
       "type": "object"
     },
@@ -7795,10 +8168,18 @@
         "damaged": {
           "description": "The font cache or the catalog could not be used (`FONTS_DAMAGED`): nothing is\nfetched, and only font assets measure.",
           "properties": {
+            "class": {
+              "description": "The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame\nso `fin` can exit by it for a code it does not know; its own row wins for a known one.\nAn open string: a class name this reader does not know reads as `internal`.",
+              "type": "string"
+            },
             "code": {
               "type": "string"
             },
-            "details": true,
+            "details": {
+              "additionalProperties": true,
+              "description": "An object (arch §19; the output conventions type it so, #571).",
+              "type": "object"
+            },
             "fix": {
               "type": "string"
             },
@@ -9676,16 +10057,178 @@
           },
           "type": "array"
         },
-        "range": {
-          "description": "The package's `hostApi` range.",
+        "wanted": {
+          "description": "The package's `hostApi` range: the host API it wants.",
           "type": "string"
         }
       },
       "required": [
-        "range",
+        "wanted",
         "host"
       ],
       "type": "object"
+    },
+    "InputBinding": {
+      "description": "`in/inputs.local.json` (module docs): each name's place where the worker runs.",
+      "properties": {
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Bound"
+          },
+          "type": "object"
+        },
+        "version": {
+          "description": "[`BINDING_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "inputs"
+      ],
+      "type": "object"
+    },
+    "InputIdentity": {
+      "description": "What a file input must be.",
+      "properties": {
+        "contentHash": {
+          "description": "The whole file's BLAKE3 (`blake3:<hex>`), once the asset is hashed (schema 9).",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "The asset's fingerprint in the model.",
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "InputKind": {
+      "description": "A file or a directory.",
+      "enum": [
+        "file",
+        "dir"
+      ],
+      "type": "string"
+    },
+    "InputName": {
+      "description": "An input's name: `<scheme>:<id>`, or `fonts` (module docs). The id is non-empty and holds no\n`/`, `\\`, NUL or control character (the path rules `fin-jobs` states for plugin handles);\nthe whole name is at most [`INPUT_NAME_MAX`] bytes.",
+      "type": "string"
+    },
+    "InputSource": {
+      "description": "Where the server takes an input from. An asset's location is given for the `project`,\n`library` and `folder` roots; a `legacy` asset says only `legacy` (its stored schema-8 string,\noften absolute, stays in the host's model, which the host looks up).",
+      "oneOf": [
+        {
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "legacy": {
+              "type": "boolean"
+            },
+            "location": {
+              "$ref": "#/$defs/AssetLocation"
+            },
+            "type": {
+              "const": "asset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "asset"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "legacy": {
+              "type": "boolean"
+            },
+            "location": {
+              "$ref": "#/$defs/AssetLocation"
+            },
+            "sha256": {
+              "description": "The SHA-256 the font asset pins.",
+              "type": "string"
+            },
+            "type": {
+              "const": "font",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "asset",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry": {
+              "$ref": "#/$defs/CacheEntry"
+            },
+            "key": {
+              "type": "string"
+            },
+            "type": {
+              "const": "cache",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "entry"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "library": {
+              "type": "string"
+            },
+            "rel": {
+              "description": "`fin-library`'s `RawRel`: `{components: [<base64>]}`."
+            },
+            "type": {
+              "const": "library",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "library",
+            "rel"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "fonts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "InsertMode": {
       "description": "How an insert makes room (plan 4C Decision 18): `ripple` moves every later item on the\ntrack by the item's duration; `overwrite` takes the range over, removing the items inside it\nand trimming the ones overlapping its ends (an item strictly containing it is\n`OVERWRITE_SPLITS_ITEM`: split it first, `compose::overwrite`), and moves nothing else.",
@@ -9799,6 +10342,13 @@
       "additionalProperties": false,
       "description": "The installed version a plan is made against (from `control.db` in `finisherd`), and what a\ncommit returns.",
       "properties": {
+        "commands": {
+          "description": "The installed version's command spellings that run today, its current names and live\naliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names\nthose the planned version lacks and `commandsRetired` those it retires. Empty in what a commit\nreturns.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "dir": {
           "description": "The package directory, relative to `<server-data>/plugins` (`/`-separated).",
           "type": "string"
@@ -9850,7 +10400,7 @@
       "type": "string"
     },
     "IntentTx": {
-      "description": "One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which\nrefuses a raw `asset.add` path); its fields are read through accessors.",
+      "description": "One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which\nrefuses a raw `asset.add` or `asset.update` path); its fields are read through accessors.",
       "properties": {
         "argsHash": {
           "$ref": "#/$defs/Hashed"
@@ -9867,7 +10417,7 @@
           "$ref": "#/$defs/BranchId"
         },
         "ops": {
-          "description": "The ops, each `asset.add` path a keyed path token ([`PathRef::token`]).",
+          "description": "The ops, each `asset.add` and `asset.update` `location.path` a keyed path token\n([`PathRef::token`]).",
           "items": {
             "$ref": "#/$defs/Op"
           },
@@ -9877,6 +10427,20 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "seenRev": {
+          "description": "The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Hashed"
+            }
+          ],
+          "description": "The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author\nis. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes\nas that author does; the owner's stack hashes as its name, `owner`."
         },
         "txId": {
           "$ref": "#/$defs/IdRef"
@@ -10108,6 +10672,37 @@
             "kind",
             "timeline",
             "sourceIn"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A picture a generator kind draws (schema 9, arch D47, #314): `generator` is a kind name\n(a built-in's bare name, none yet, or a pack's `@<publisher>/<name>:<kind>`), `params`\nits sparse parameter values (keyframed under `params.<name>`). Generator time =\n`sourceIn + (t − start)`, moved by a split or a start-edge move as a graphic's;\n`seed` is copied by a split. Video tracks only; drawing it is 8H's.",
+          "properties": {
+            "generator": {
+              "$ref": "#/$defs/KindName"
+            },
+            "kind": {
+              "const": "generator",
+              "type": "string"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            },
+            "seed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceIn": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "kind",
+            "generator"
           ],
           "type": "object"
         }
@@ -10353,6 +10948,37 @@
             "sourceIn"
           ],
           "type": "object"
+        },
+        {
+          "description": "A picture a generator kind draws (schema 9, arch D47, #314): `generator` is a kind name\n(a built-in's bare name, none yet, or a pack's `@<publisher>/<name>:<kind>`), `params`\nits sparse parameter values (keyframed under `params.<name>`). Generator time =\n`sourceIn + (t − start)`, moved by a split or a start-edge move as a graphic's;\n`seed` is copied by a split. Video tracks only; drawing it is 8H's.",
+          "properties": {
+            "generator": {
+              "$ref": "#/$defs/KindName"
+            },
+            "kind": {
+              "const": "generator",
+              "type": "string"
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValue"
+              },
+              "type": "object"
+            },
+            "seed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sourceIn": {
+              "$ref": "#/$defs/Rational"
+            }
+          },
+          "required": [
+            "kind",
+            "generator"
+          ],
+          "type": "object"
         }
       ],
       "properties": {
@@ -10383,15 +11009,24 @@
     },
     "ItemKind": {
       "description": "The item kinds, as they appear in plans.",
-      "enum": [
-        "clip",
-        "caption",
-        "graphic",
-        "image",
-        "adjustment",
-        "nested"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "clip",
+            "caption",
+            "graphic",
+            "image",
+            "adjustment",
+            "nested"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "generator",
+          "description": "A generator item (schema 9, arch D47): a layer with no source until 8H draws it.",
+          "type": "string"
+        }
+      ]
     },
     "ItemLink": {
       "description": "`item.link`: makes `items` (at least two, on one timeline, none linked yet) one link group\nnamed `id` (a `$name` placeholder). Internal applies (inverses) may name a literal id: a new\ngroup (the inverse of `item.unlink`, one member included), or an existing one the items\njoin (the undo of a removal that left a member alone, 4C Tasks 9–10 review).",
@@ -11299,6 +11934,57 @@
       },
       "type": "object"
     },
+    "JobInput": {
+      "description": "One input of a job.",
+      "properties": {
+        "identity": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputIdentity"
+            }
+          ],
+          "description": "What the file must be, for the two file sources."
+        },
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        },
+        "name": {
+          "$ref": "#/$defs/InputName"
+        },
+        "source": {
+          "$ref": "#/$defs/InputSource"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source"
+      ],
+      "type": "object"
+    },
+    "JobInputs": {
+      "description": "`in/inputs.json` (module docs).",
+      "properties": {
+        "inputs": {
+          "description": "Once each, in name order.",
+          "items": {
+            "$ref": "#/$defs/JobInput"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "[`INPUTS_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "inputs"
+      ],
+      "type": "object"
+    },
     "JobMedia": {
       "description": "The `media` object of `job.done` `kv` 2: what a media job did. `codec`, `backend` and `hw`\ndescribe the decode that served the job (the first source it decoded; `none` when it\ndecoded nothing). Kinds (6B-1 Task 19): `media.look`; `media.proxy` (frames encoded, the\nproxy's size; its encoder is in `encoder` and in `render.stats`' `encode` rows);\n`media.thumbs` (thumbnails or sprites made, from the proxy or the original it decoded);\n`media.probeDeep` (its first frame); `media.render` (6E Task 16: an export's first source\ndecoded, its video encoder in `encoder`, the template's frame, `N` frames, and the output's\nseconds over the whole job's wall seconds).\nThe audio kinds (6C plan Task 22: `media.pcm`, `media.waveform`, `media.listen`) name the\naudio codec they decoded, with `hw` false, `resolution` `sd` and `frames` samples ÷ 1,024.",
       "properties": {
@@ -11764,24 +12450,25 @@
         "code": {
           "type": "string"
         },
-        "dropped": {
-          "description": "Entries dropped since the journal opened.",
+        "droppedTotal": {
+          "description": "Entries dropped since the journal opened (`droppedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
+        "filesTotal": {
+          "description": "The `j-*` files (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "newest": {
+        "newestAt": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "oldest": {
-          "description": "The oldest entry's `ts` and the newest's (ms since the epoch).",
+        "oldestAt": {
+          "description": "The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -11799,11 +12486,11 @@
       },
       "required": [
         "state",
-        "files",
+        "filesTotal",
         "bytes",
         "blobs",
         "blobBytes",
-        "dropped"
+        "droppedTotal"
       ],
       "type": "object"
     },
@@ -11960,9 +12647,9 @@
       "type": "object"
     },
     "KindName": {
-      "pattern": "^[a-z][A-Za-z0-9]*\\.[a-z][A-Za-z0-9]*$",
-      "type": "string",
-      "x-fin-class": "meta"
+      "description": "A kind name: a built-in's bare name or a pack's `@<publisher>/<name>:<kind>`.",
+      "pattern": "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$",
+      "type": "string"
     },
     "KindVersion": {
       "description": "A kind at a version that a worker serves.",
@@ -13412,13 +14099,37 @@
           "description": "Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details); absent when it\nwould not. Nothing is hidden for it (#428)."
         },
         "kind": {
-          "$ref": "#/$defs/PluginKind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKind"
+            },
+            {
+              "description": "A spelling this host does not know.",
+              "type": "string"
+            }
+          ]
         },
         "latest": {
           "type": "string"
         },
         "license": {
           "type": "string"
+        },
+        "needsNewerHost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/NeedsNewerHost"
+            }
+          ],
+          "description": "Why this host cannot use `latest` at all (#652): install refuses it\n`PLUGIN_HOST_TOO_OLD` with these keys. Nothing is hidden for it."
+        },
+        "nodeExcluded": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/NodeExcluded"
+            }
+          ],
+          "description": "Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details, #535); absent\nwhen it would not, or when this host's Node is unknown."
         },
         "platformExcluded": {
           "allOf": [
@@ -14038,19 +14749,16 @@
         "fingerprint": {
           "type": "string"
         },
-        "kind": {
-          "$ref": "#/$defs/AssetKind"
-        },
-        "original": {
-          "anyOf": [
+        "input": {
+          "allOf": [
             {
-              "$ref": "#/$defs/OriginalFile"
-            },
-            {
-              "type": "null"
+              "$ref": "#/$defs/InputName"
             }
           ],
-          "description": "The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it\nis missing or may not be granted."
+          "description": "The original (`asset:<id>`). The binding says where it is, or why it is absent (6A's\nrefusals: `escapes`, `link`, `changed`, … which the worker's `ORIGINALS_MISSING {reason}`\nsays; none: `notFound`)."
+        },
+        "kind": {
+          "$ref": "#/$defs/AssetKind"
         },
         "proxies": {
           "description": "The proxies the media cache holds for this asset's fingerprint when the manifest was\nwritten (spec §4.2 \"from 6B\"; plan 6B-1 Task 16), pinned for the job's life by the host.\nA layer reads the `1080` one only under [`LayerReads::ProxyFirst`] (a `media.look` that\ndoes not ask for originals; [`ManifestAsset::proxy_for`]).",
@@ -14058,25 +14766,26 @@
             "$ref": "#/$defs/ManifestProxy"
           },
           "type": "array"
-        },
-        "refused": {
-          "description": "Why `original` is `null` when the host refused it rather than found nothing there: 6A's\nreason (`escapes`: a stored relative path that leaves the project folder, never granted\nto a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.",
-          "type": "string"
         }
       },
       "required": [
         "asset",
         "kind",
-        "fingerprint"
+        "fingerprint",
+        "input"
       ],
       "type": "object"
     },
     "ManifestFonts": {
       "description": "Font bytes for captions (plan 6A Decision 3): the server's font cache, read-only, then the\nproject's font asset files by SHA-256.",
       "properties": {
-        "cache": {
-          "description": "`<server-data>/fonts`.",
-          "type": "string"
+        "cacheInput": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "`<server-data>/fonts` (`fonts`)."
         },
         "files": {
           "default": [],
@@ -14091,9 +14800,13 @@
     "ManifestPcm": {
       "description": "One `pcm48` entry of the media cache (`cache/media/<key[0..2]>/<key>/`): `meta.json` and its\nchunks (plan 6C Decision 7). The worker reads it through `audio_src::CachedSource`, which\nrecomputes the key from `meta.json` and checks every chunk's size and BLAKE3.",
       "properties": {
-        "dir": {
-          "description": "The entry's directory on this machine, absolute.",
-          "type": "string"
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "The entry's directory (`cache:<key>`)."
         },
         "key": {
           "description": "The entry's cache key.",
@@ -14102,7 +14815,7 @@
       },
       "required": [
         "key",
-        "dir"
+        "input"
       ],
       "type": "object"
     },
@@ -14112,9 +14825,13 @@
         "codec": {
           "$ref": "#/$defs/ProxyCodec"
         },
-        "dir": {
-          "description": "The entry's directory on this machine, absolute.",
-          "type": "string"
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "The entry's directory (`cache:<key>`)."
         },
         "key": {
           "description": "The entry's cache key.",
@@ -14127,7 +14844,7 @@
       "required": [
         "tier",
         "key",
-        "dir",
+        "input",
         "codec"
       ],
       "type": "object"
@@ -15119,6 +15836,21 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "NeedsNewerHost": {
+      "description": "Why this host cannot use a version: the signed `custom` keys it does not understand\n(`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know,\n`platforms` for a platform it does not know.",
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "type": "object"
+    },
     "NeighbourChange": {
       "description": "How a neighbour changed since the op was written.",
       "enum": [
@@ -15239,6 +15971,25 @@
       "required": [
         "bytesB64",
         "eof"
+      ],
+      "type": "object"
+    },
+    "NodeExcluded": {
+      "additionalProperties": false,
+      "description": "Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.",
+      "properties": {
+        "node": {
+          "description": "The Node this host runs plugins on.",
+          "type": "string"
+        },
+        "wanted": {
+          "description": "The plugin's Node range (`runtime.node`), as `VersionReq` prints it: the Node it wants.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "wanted",
+        "node"
       ],
       "type": "object"
     },
@@ -15803,7 +16554,27 @@
               "type": "object"
             }
           ],
-          "description": "Replaces an asset's file in place: same id, new path, fingerprint and probe fields\n(schema 8)."
+          "description": "Replaces an asset's file in place: same id, new location, fingerprint and probe fields\n(schema 8)."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AssetHash"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "asset.hash",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets an asset's whole-file hash, for the file its fingerprint names (schema 9)."
         },
         {
           "allOf": [
@@ -16121,6 +16892,26 @@
             }
           ],
           "description": "Takes an unused project caption style off the project."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/StyleSetSafeArea"
+            },
+            {
+              "properties": {
+                "op": {
+                  "const": "style.setSafeArea",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Sets (or, with no `area`, clears) a project caption style's copied safe area."
         },
         {
           "allOf": [
@@ -16443,32 +17234,6 @@
       ],
       "type": "object"
     },
-    "OriginalFile": {
-      "description": "A file a worker opens, with what it looked like when the manifest was written.\n\n`path` may be absolute anywhere on the machine (the model stores the path the user gave:\nplan 6A Decision 5) and the directories above the file may be links: **by design** only the\nfile itself is opened no-follow and checked against these facts. The manifest is the host's,\nwritten from the project's own model, never from anything a worker or a client sent in the\njob; `--replay` of a directory that is not the caller's own is the exception, and confines\noriginals to the directory (`--originals-anywhere` lifts that). The worker\nopens it through `fin-library`'s no-follow opener, which refuses it once its size, mtime or\nfile id changed (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are\nencoded as `fin-library`'s `Expect` encodes them (a decimal string; standard base64).",
-      "properties": {
-        "fileId": {
-          "type": "string"
-        },
-        "mtimeNs": {
-          "type": "string"
-        },
-        "path": {
-          "description": "Absolute.",
-          "type": "string"
-        },
-        "size": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "path",
-        "size",
-        "mtimeNs"
-      ],
-      "type": "object"
-    },
     "OriginalState": {
       "description": "The state of an asset's original file, as the worker's opener would find it.",
       "oneOf": [
@@ -16505,6 +17270,11 @@
         {
           "const": "io",
           "description": "The file could not be stat'ed, opened or read.",
+          "type": "string"
+        },
+        {
+          "const": "unmapped",
+          "description": "The asset's location names a library or linked folder this server has no folder for\n(`ASSET_ROOT_UNMAPPED`, schema 9): offline here until it is mapped or relinked.",
           "type": "string"
         }
       ]
@@ -17280,6 +18050,23 @@
         }
       ]
     },
+    "PcmRef": {
+      "additionalProperties": false,
+      "description": "`in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding\nplaces. Written when the host found the entry when the job was asked for; an entry gone since\nis bound absent (the worker decodes).",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/InputName"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "input"
+      ],
+      "type": "object"
+    },
     "PcmResult": {
       "additionalProperties": false,
       "description": "What `media.pcm` v1 answers for its item (the fingerprint).",
@@ -17979,7 +18766,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`.",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running).",
       "properties": {
         "code": {
           "type": "string"
@@ -18041,9 +18828,17 @@
           "description": "This host's platform."
         },
         "platforms": {
-          "description": "The package's platforms, sorted by spelling, once each.",
+          "description": "The package's platforms, sorted by spelling, once each; a registry's may hold one this\nhost does not know (#652).",
           "items": {
-            "$ref": "#/$defs/Platform"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Platform"
+              },
+              {
+                "description": "A spelling this host does not know.",
+                "type": "string"
+              }
+            ]
           },
           "type": "array"
         }
@@ -18120,6 +18915,13 @@
       "additionalProperties": false,
       "description": "One command as `plugin.commands` lists it.",
       "properties": {
+        "aliases": {
+          "description": "The manifest's old names of the command (#550), bare: a live one runs it with a\n`deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.",
+          "items": {
+            "$ref": "#/$defs/CommandAlias"
+          },
+          "type": "array"
+        },
         "args": {
           "$ref": "#/$defs/SchemaSubset"
         },
@@ -18241,6 +19043,20 @@
         },
         "projectId": {
           "type": "string"
+        },
+        "seenGeneration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SeenGeneration"
+            }
+          ],
+          "description": "The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`\nsends its file cursor's own; without one the server takes the pinned snapshot's. Ignored\nwith an `agent` or `mcp` invoker's `seenRev`."
+        },
+        "seenRev": {
+          "description": "The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;\nfor an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -18254,6 +19070,17 @@
       "properties": {
         "data": {
           "description": "A data command's value as the plugin returned it."
+        },
+        "deprecated": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CommandDeprecated"
+            }
+          ],
+          "description": "The host's notice when the call named the command by a live alias (#727, arch D54, as\n`fin`'s own answers say it): the spelling used and the current name. Never the plugin's."
+        },
+        "details": {
+          "description": "A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write\njudged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),\nso `fin plugin run` names the other author as an edit's refusal does."
         },
         "dryRun": {
           "description": "A dry run: nothing was committed.",
@@ -19486,6 +20313,10 @@
         "audio": {
           "$ref": "#/$defs/AudioInfo"
         },
+        "contentHash": {
+          "description": "`blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by\n`asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file\nof at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file\nis hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.",
+          "type": "string"
+        },
         "duration": {
           "allOf": [
             {
@@ -19681,7 +20512,7 @@
           "type": "integer"
         },
         "fingerprint": {
-          "description": "`fp1`, whenever the file could be read that far, even if the probe failed.",
+          "description": "`fp2`, whenever the file could be read that far, even if the probe failed.",
           "type": [
             "string",
             "null"
@@ -20267,7 +21098,7 @@
       "description": "A session's provenance, as the agent-trace store stamps it on every content entry that is\nnot a session or a turn (those carry the same fields flat).",
       "properties": {
         "harness": {
-          "$ref": "#/$defs/Harness"
+          "$ref": "#/$defs/StoredName"
         },
         "model": {
           "$ref": "#/$defs/Name"
@@ -20279,7 +21110,7 @@
           "$ref": "#/$defs/Name"
         },
         "weights": {
-          "$ref": "#/$defs/Weights"
+          "$ref": "#/$defs/StoredName"
         }
       },
       "required": [
@@ -20376,15 +21207,22 @@
     },
     "ProxyLibraryFile": {
       "additionalProperties": false,
-      "description": "A library file the `proxy540` stage hands the worker (5D Decision 39): the library's\ncanonical root, the file's raw chain below it and the `Expect` the opener checks, in\n`fin-library`'s wire forms (`RawRel`, `Expect`), which the worker decodes.",
+      "description": "A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the\nlibrary's root by name (`library:<library>`, #327: the binding holds the root here and the\nfacts the opener checks), and the file's raw chain below it in `fin-library`'s wire form\n(`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds\nfrom its registry and catalogue: host only, the worker reads the binding's and its params\ncarry none of them (`workerParams`, #327, #654).",
       "properties": {
         "expect": {
-          "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`."
+          "description": "`fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted\nparams must carry it (`validateJobParams`), the materialiser binds it, and the worker's\nparams leave it out (#654)."
         },
         "hydrate": {
-          "default": false,
-          "description": "The library hydrates cloud-only files when read.",
+          "description": "The library hydrates cloud-only files when read. Host only, as `expect`.",
           "type": "boolean"
+        },
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/InputName"
+            }
+          ],
+          "description": "`library:<library>`."
         },
         "library": {
           "type": "string"
@@ -20393,15 +21231,14 @@
           "description": "`fin-library`'s `RawRel`: `{components: [<base64>]}`."
         },
         "root": {
-          "description": "The library's canonical root (absolute).",
+          "description": "The library's canonical root (absolute). Host only: the materialiser binds it, and the\nworker's params never carry it (`workerParams`, #327).",
           "type": "string"
         }
       },
       "required": [
         "library",
-        "root",
-        "rel",
-        "expect"
+        "input",
+        "rel"
       ],
       "type": "object"
     },
@@ -20478,7 +21315,7 @@
     },
     "ProxyResult": {
       "additionalProperties": false,
-      "description": "What `media.proxy` v1 answers for its item (the fingerprint).",
+      "description": "What `media.proxy` v1 answers for its item (the fingerprint), as the job row stores it. The\nstored shape never changes (#571): the wire names `decoder` `decoderName` and `size`\n`dimensions` as a job view or a media answer leaves the server.",
       "properties": {
         "audio": {
           "allOf": [
@@ -20680,22 +21517,22 @@
           "minimum": 0,
           "type": "integer"
         },
-        "files": {
-          "description": "Files deleted or rewritten.",
+        "filesTotal": {
+          "description": "Files deleted or rewritten (`filesTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "removed": {
-          "description": "Entries.",
+        "removedTotal": {
+          "description": "Entries (`removedTotal`).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "removed",
-        "files",
+        "removedTotal",
+        "filesTotal",
         "blobs"
       ],
       "type": "object"
@@ -20775,7 +21612,7 @@
     },
     "QualifiedEncoder": {
       "additionalProperties": false,
-      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own probe before it\nopens the encoder (the check's version and the adapter; the driver and the OS build stay in\nthe host's data), and the measures the report names.",
+      "description": "A hardware encoder the export chooser took because it passed this machine's check (6E\nTask 31): what the host planned with, which the worker holds against its own facts before it\nopens the encoder (the check's version, the adapter and the `envId` digest, recomputed live:\na driver or OS update since the check is a mismatch), and the measures the report names.",
       "properties": {
         "adapter": {
           "$ref": "#/$defs/QualifiedAdapter"
@@ -20790,6 +21627,10 @@
         },
         "codec": {
           "$ref": "#/$defs/VideoCodec"
+        },
+        "envId": {
+          "description": "The row's [`env_id`] the check was kept under (absent from an older plan: never opened).",
+          "type": "string"
         },
         "psnr": {
           "format": "double",
@@ -21018,6 +21859,13 @@
           },
           "type": "array"
         },
+        "transitions": {
+          "description": "The transitions of a kind this build does not draw or mix (a pack's, arch D47, until\n8H) whose window meets the range on a drawn or a sounding track, through nested\ntimelines, once each, in the order met; built-ins are left out. Omitted when empty, so a\nrange without one keeps its bytes.",
+          "items": {
+            "$ref": "#/$defs/RangeTransition"
+          },
+          "type": "array"
+        },
         "unmeasured": {
           "description": "The caption blocks in the range that do not measure, in the order met.",
           "items": {
@@ -21031,6 +21879,32 @@
         "fonts",
         "unmeasured",
         "items"
+      ],
+      "type": "object"
+    },
+    "RangeTransition": {
+      "description": "A transition in the range that this build does not draw: its id, kind and cut.",
+      "properties": {
+        "between": {
+          "description": "The outgoing item, then the incoming one.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TransitionKindName"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "between"
       ],
       "type": "object"
     },
@@ -21224,8 +22098,8 @@
           "minimum": 0,
           "type": "integer"
         },
-        "records": {
-          "description": "Records in the new database.",
+        "recordsTotal": {
+          "description": "Records in the new database (`recordsTotal` on the wire, #571).",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -21274,7 +22148,7 @@
       },
       "required": [
         "reason",
-        "records",
+        "recordsTotal",
         "salvaged",
         "missingFromFolder",
         "rebuiltThrough",
@@ -21372,7 +22246,7 @@
           "minimum": 0,
           "type": "integer"
         },
-        "entries": {
+        "entriesTotal": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -21380,7 +22254,7 @@
       },
       "required": [
         "bytes",
-        "entries"
+        "entriesTotal"
       ],
       "type": "object"
     },
@@ -21402,7 +22276,7 @@
     },
     "RecoverGroup": {
       "additionalProperties": false,
-      "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;\n- `server`: the writer's server id (`unknown` when it cannot be told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
+      "description": "One group of quarantined records ([`Store::recover_groups`](crate::Store::recover_groups)).\n\n- `id`: the first record's `txHash`, 12 hex digits (stable on every server);\n- `records_branch`: the branch the records were on;\n- `branch`, `fork_seq`, `fork_hash`: the fork `create` uses: an existing branch, the seq\n  and its record; or, with `fork_group`, the branch that group makes (`branch` its name,\n  `fork_hash` absent: its record is written then); none for a group that cannot be made\n  for want of a fork (`NO_COMMON_HISTORY`);\n- `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;\n  `origin`: the first row's;\n- `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be\n  told);\n- `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group\n  that makes none: it has neither records with ops nor checkpoints, and its child groups\n  fork where it does);\n- `children`: the groups forking from it, or made by its `branch` records;\n- `recoverable`, `problems`: why `create` leaves it whole (fix each, or dismiss it);\n- `notes`: rows `create` leaves in quarantine while making the rest (`NAME_TAKEN`,\n  `BRANCH_NOT_FOUND`, …; they come back as a group of their own), and copies whose source\n  is not here (`SOURCE_NOT_FOUND`).",
       "properties": {
         "branch": {
           "type": "string"
@@ -21414,7 +22288,8 @@
           "type": "array"
         },
         "firstCommittedAt": {
-          "format": "int64",
+          "description": "Milliseconds since the Unix epoch (`fin`'s output conventions, #571).",
+          "format": "unix-ms",
           "type": "integer"
         },
         "forkGroup": {
@@ -21463,18 +22338,18 @@
           },
           "type": "object"
         },
-        "records": {
+        "recordsBranch": {
+          "type": "string"
+        },
+        "recordsTotal": {
           "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
-        "recordsBranch": {
-          "type": "string"
-        },
         "recoverable": {
           "type": "boolean"
         },
-        "server": {
+        "serverId": {
           "type": "string"
         }
       },
@@ -21483,10 +22358,10 @@
         "recordsBranch",
         "branch",
         "forkSeq",
-        "records",
+        "recordsTotal",
         "reasons",
         "origin",
-        "server",
+        "serverId",
         "firstCommittedAt",
         "name",
         "children",
@@ -21712,7 +22587,7 @@
     "RegistryStatus": {
       "description": "One added registry (spec §5.1: `registry.json` and the trusted set).",
       "properties": {
-        "advisories": {
+        "advisoriesTotal": {
           "description": "Advisories in scope of the trusted set.",
           "format": "uint32",
           "minimum": 0,
@@ -21730,7 +22605,7 @@
           "type": "string"
         },
         "lastRefreshAt": {
-          "description": "Seconds since the epoch of the last successful refresh, `None` before the first.",
+          "description": "Milliseconds since the epoch of the last successful refresh, `None` before the first\n(`state.json` keeps seconds; converted here, the output conventions, #571).",
           "format": "int64",
           "type": "integer"
         },
@@ -21744,7 +22619,7 @@
         "path": {
           "type": "string"
         },
-        "plugins": {
+        "pluginsTotal": {
           "description": "Plugins listed (with at least one version), yanked-only ones included.",
           "format": "uint32",
           "minimum": 0,
@@ -21772,8 +22647,8 @@
         "rootSha256",
         "freshness",
         "trusted",
-        "plugins",
-        "advisories",
+        "pluginsTotal",
+        "advisoriesTotal",
         "maxStaleDays"
       ],
       "type": "object"
@@ -22364,9 +23239,16 @@
     },
     "ReviewEntry": {
       "additionalProperties": false,
-      "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner.",
+      "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
       "properties": {
-        "actor": true,
+        "actor": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            }
+          ],
+          "description": "The journal's [`Actor`](crate::events::Actor) shape (#571: typed on the wire; kept a\n`Value` here, as the server fills it)."
+        },
         "author": {
           "type": "string"
         },
@@ -22377,7 +23259,8 @@
           "type": "string"
         },
         "committedAt": {
-          "format": "int64",
+          "description": "Milliseconds since the Unix epoch (`fin`'s output conventions, #571).",
+          "format": "unix-ms",
           "type": "integer"
         },
         "kind": {
@@ -22398,6 +23281,9 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "stack": {
+          "type": "string"
         },
         "status": {
           "$ref": "#/$defs/EntryStatus"
@@ -22426,8 +23312,13 @@
         "branch": {
           "type": "string"
         },
-        "generation": {
-          "$ref": "#/$defs/Generation"
+        "branchGeneration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Generation"
+            }
+          ],
+          "description": "`branchGeneration` on the wire (#571: `generation` is a policy generation, a number)."
         },
         "hash": {
           "type": "string"
@@ -22472,10 +23363,15 @@
           },
           "type": "array"
         },
-        "source": {
-          "$ref": "#/$defs/ReviewHead"
+        "sourceHead": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ReviewHead"
+            }
+          ],
+          "description": "`sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches)."
         },
-        "target": {
+        "targetHead": {
           "$ref": "#/$defs/ReviewHead"
         },
         "truncated": {
@@ -22483,8 +23379,8 @@
         }
       },
       "required": [
-        "source",
-        "target",
+        "sourceHead",
+        "targetHead",
         "entries",
         "conflicts",
         "truncated"
@@ -22885,6 +23781,53 @@
       ],
       "type": "string"
     },
+    "SafeArea": {
+      "description": "A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at\nthe reference size `width × height`, scaled to the timeline by axis as a named zone is\n(`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.\n\nStructural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a\npack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,\n`left + right < width`, `top + bottom < height`, `zone` at most\n[`MAX_SAFE_AREA_ZONE_BYTES`] bytes.",
+      "properties": {
+        "bottom": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "right": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "top": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ],
+      "type": "object"
+    },
     "SampleEntry": {
       "additionalProperties": false,
       "description": "One top-level entry of a root, kept to confirm a volume change (Decision 17). No name:\nentries are matched by file id, size and mtime.",
@@ -23031,6 +23974,65 @@
         }
       ]
     },
+    "SandboxNetworkFilter": {
+      "description": "Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without\nit a container without `internetClient` is still refused every connection, but can tell an\nopen port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "installed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The engine would not say (`reason`: its error).",
+          "properties": {
+            "kind": {
+              "const": "unreadable",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Not Windows.",
+          "properties": {
+            "kind": {
+              "const": "notApplicable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "SandboxOs": {
       "description": "The operating system a sandbox applies on.",
       "enum": [
@@ -23069,6 +24071,14 @@
         "hook": {
           "$ref": "#/$defs/SandboxMechanism"
         },
+        "network": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SandboxNetworkFilter"
+            }
+          ],
+          "description": "Windows: whether the no-network WFP filter is there (#441)."
+        },
         "os": {
           "$ref": "#/$defs/SandboxOs"
         },
@@ -23084,7 +24094,8 @@
         "agent",
         "hook",
         "worker",
-        "plugin"
+        "plugin",
+        "network"
       ],
       "type": "object"
     },
@@ -23349,6 +24360,24 @@
           "type": "string"
         }
       ]
+    },
+    "SeenGeneration": {
+      "description": "A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's\nincarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a\nkey it does not know is left out).",
+      "properties": {
+        "incarnation": {
+          "type": "string"
+        },
+        "n": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "incarnation",
+        "n"
+      ],
+      "type": "object"
     },
     "SelfSandbox": {
       "description": "A requested self-sandbox: a profile name and its arguments.",
@@ -23661,7 +24690,7 @@
       "type": "string"
     },
     "SignedAdvisory": {
-      "description": "An advisory with the role that signed it.",
+      "description": "An advisory with the role that signed it. It answers as [`AdvisoryAnswer`]: the signed\nfile's `versions` range is `versionRange` there (#571).",
       "properties": {
         "action": {
           "$ref": "#/$defs/AdvisoryAction"
@@ -23686,7 +24715,7 @@
         "url": {
           "type": "string"
         },
-        "versions": {
+        "versionRange": {
           "description": "A semver range of affected versions.",
           "type": "string"
         }
@@ -23695,7 +24724,7 @@
         "signedBy",
         "id",
         "plugin",
-        "versions",
+        "versionRange",
         "severity",
         "action",
         "summary"
@@ -23865,7 +24894,7 @@
       "x-fin-class": "meta"
     },
     "Stacks": {
-      "description": "An author's undo and redo stacks on a branch, bottom first (the top is the last entry).",
+      "description": "A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).",
       "properties": {
         "redo": {
           "items": {
@@ -23994,7 +25023,10 @@
         "code": {
           "type": "string"
         },
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "fix": {
           "type": "string"
         },
@@ -24054,6 +25086,12 @@
         "reason"
       ],
       "type": "object"
+    },
+    "StoredName": {
+      "description": "A name from a static table (fin-core events::names), or one a newer build wrote that this build's table lacks (kept when a stored entry is read; arch D51, D39).",
+      "pattern": "^[a-z][A-Za-z0-9_./-]{0,63}$",
+      "type": "string",
+      "x-fin-class": "meta"
     },
     "StripIndex": {
       "additionalProperties": false,
@@ -24160,7 +25198,7 @@
       "type": "object"
     },
     "StyleAdd": {
-      "description": "`style.add`: a project style named `name`, from `from`, with `set` applied.",
+      "description": "`style.add`: a project style named `name`, from `from`, with `set` applied, then the copied\n`safeArea` and the `origin`.",
       "properties": {
         "from": {
           "type": "string"
@@ -24170,6 +25208,12 @@
         },
         "name": {
           "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "safeArea": {
+          "$ref": "#/$defs/SafeArea"
         },
         "set": {
           "additionalProperties": {
@@ -24212,6 +25256,21 @@
       "required": [
         "style",
         "path"
+      ],
+      "type": "object"
+    },
+    "StyleSetSafeArea": {
+      "description": "`style.setSafeArea`: `style` takes `area`; no `area` clears it.",
+      "properties": {
+        "area": {
+          "$ref": "#/$defs/SafeArea"
+        },
+        "style": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "style"
       ],
       "type": "object"
     },
@@ -24427,13 +25486,19 @@
       "type": "string"
     },
     "TargetCustom": {
-      "additionalProperties": false,
-      "description": "A package target's signed custom metadata (`custom` in its publisher's delegated role): one\ntype for the editor that signs it, the TUF client that reads it and the plan that checks it.",
+      "description": "A package target's signed custom metadata (`custom` in its publisher's delegated role): one\ntype for the editor that signs it, the TUF client that reads it and the plan that checks it.\nThe reader is tolerant (#652): a key this host does not know is ignored unless `critical`\nlists it, and a `kind` or platform it does not know is kept by its spelling.",
       "properties": {
         "bytesUnpacked": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "critical": {
+          "description": "The keys a host must understand to use this version (#652; JWS `crit`): a listed key\nthis host does not know, present in the map, marks the version `needsNewerHost` and\ninstall refuses it `PLUGIN_HOST_TOO_OLD`. Never lists a `BASELINE_KEYS` key. Anything\nbut a list of strings is not valid metadata.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "hostApi": {
           "type": "string"
@@ -24442,7 +25507,16 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/PluginKind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKind"
+            },
+            {
+              "description": "A spelling this host does not know.",
+              "type": "string"
+            }
+          ],
+          "description": "An unknown kind reads as needing a newer host ([`TargetCustom::needs_newer_host`])."
         },
         "license": {
           "type": "string"
@@ -24451,13 +25525,26 @@
           "description": "Lowercase hex SHA-256 of `finisher-plugin.json`.",
           "type": "string"
         },
+        "node": {
+          "description": "A node plugin's Node range (the manifest's `runtime.node`) as `VersionReq` prints it, as\n`hostApi` is; absent for any other runtime (#535). Search marks from it a range this\nhost's Node misses; the plan checks it against the manifest. Present means a string: a\nsigned `null` does not parse.",
+          "type": "string"
+        },
         "permissionsDigest": {
           "description": "[`permissions_digest`] of the manifest's permissions.",
           "type": "string"
         },
         "platforms": {
+          "description": "An unknown platform matches no host and needs a newer host.",
           "items": {
-            "$ref": "#/$defs/Platform"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Platform"
+              },
+              {
+                "description": "A spelling this host does not know.",
+                "type": "string"
+              }
+            ]
           },
           "type": "array"
         },
@@ -26349,7 +27436,7 @@
       "type": "object"
     },
     "Transition": {
-      "description": "A transition at the cut between two touching items of one track, centred on the cut.",
+      "description": "A transition at the cut between two touching items of one track, centred on the cut.\nSchema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a\npack's qualified kind, or a later release's bare one) and `params` its sparse parameter\nvalues, omitted when empty (policy-only until 8H; structurally at most\n[`MAX_TRANSITION_PARAMS_STRUCTURAL`](crate::model::MAX_TRANSITION_PARAMS_STRUCTURAL)). No\nkeyframes: a\ntransition's only time axis is its `progress`.",
       "properties": {
         "between": {
           "description": "The outgoing item, then the incoming one.",
@@ -26370,7 +27457,13 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/TransitionKind"
+          "$ref": "#/$defs/TransitionKindName"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -26381,20 +27474,10 @@
       ],
       "type": "object"
     },
-    "TransitionKind": {
-      "description": "How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of\n`progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two\nkinds differ in the space they mix in.",
-      "oneOf": [
-        {
-          "const": "crossfade",
-          "description": "Mixes display-encoded (BT.1886) values.",
-          "type": "string"
-        },
-        {
-          "const": "dissolve",
-          "description": "Mixes linear light.",
-          "type": "string"
-        }
-      ]
+    "TransitionKindName": {
+      "description": "A transition's kind: a built-in (`crossfade`, `dissolve`) or a pack's `@<publisher>/<name>:<kind>`; any other bare name is a later release's built-in, kept.",
+      "pattern": "^([A-Za-z][A-Za-z0-9_-]{0,63}|@[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9-]{0,63}:[A-Za-z][A-Za-z0-9_-]{0,63})$",
+      "type": "string"
     },
     "TransitionRemove": {
       "description": "`transition.remove`: takes transition `transition` off its track.",
@@ -26409,7 +27492,7 @@
       "type": "object"
     },
     "TransitionSet": {
-      "description": "`transition.set`: the transition at the cut between `between[0]` (outgoing) and\n`between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`\nplaceholder to create one, or the literal id of the one to update (a literal id naming no\ntransition restores it: internal only).",
+      "description": "`transition.set`: the transition at the cut between `between[0]` (outgoing) and\n`between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`\nplaceholder to create one, or the literal id of the one to update (a literal id naming no\ntransition restores it: internal only). `kind` and `params` as the transition's (schema 9,\narch D47): an update sets them whole.",
       "properties": {
         "between": {
           "items": {
@@ -26429,7 +27512,13 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/TransitionKind"
+          "$ref": "#/$defs/TransitionKindName"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "type": "object"
         },
         "track": {
           "type": "string"
@@ -26445,7 +27534,7 @@
       "type": "object"
     },
     "TransitionState": {
-      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both\nsides are composited over the same backdrop (the frame below the lower of the two), each as\nit would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and\n`s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of\n`progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`\n(true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,\n`dissolve` linear light.",
+      "description": "A layer inside a transition window `[cut − d/2, cut + d/2)`: `progress` runs 0 → 1 over it.\n\n**Looks** (sub-project 6 spec §4.3, §5.1): a dissolve as professional editors draw it. Both\nsides are composited over the same backdrop (the frame below the lower of the two), each as\nit would be with no transition, and the two composites are mixed by `1 − s` (outgoing) and\n`s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of\n`progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`\n(true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,\n`dissolve` linear light. A pack's kind (arch D47, #314) carries its parameters, omitted when\nempty; until 8H draws it, a compositor cuts at the window's midpoint and reports the layers.",
       "properties": {
         "curve": {
           "$ref": "#/$defs/Curve"
@@ -26454,7 +27543,13 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/TransitionKind"
+          "$ref": "#/$defs/TransitionKindName"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "type": "object"
         },
         "progress": {
           "format": "double",
@@ -26486,29 +27581,29 @@
     "TrustedVersions": {
       "description": "The versions of the trusted metadata roles; a role not yet fetched has none.",
       "properties": {
-        "root": {
+        "rootVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "snapshot": {
+        "snapshotVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "targets": {
+        "targetsVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "timestamp": {
+        "timestampVersion": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "root"
+        "rootVersion"
       ],
       "type": "object"
     },
@@ -26549,6 +27644,20 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "seenRev": {
+          "description": "The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the\nhead the tx was applied to. Stored as stamped. A write that carries it is to be judged\nover `(min(seenRev, baseRev), head]` against other authors' records and never remapped\n(until that judgment lands, nothing reads it). A rebase keeps it (the same write); a\nrecord a history planner makes (undo, redo, rollback, merge, pick, revert) has none.\nAbsent: not written, so records keep their bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stack": {
+          "description": "The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when\nit differs from its author's own stack key: a rollback recorded as the person acting\n(arch D44, #309). Only the server sets it. Absent: not written.",
+          "type": "string"
+        },
+        "subject": {
+          "description": "Reserved for the identity seam (arch D44, D53): the person the record was written by, a\nsubject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The\nopen core never writes it.",
+          "type": "string"
         },
         "txId": {
           "type": "string"
@@ -27016,7 +28125,15 @@
           "type": "string"
         },
         "kind": {
-          "$ref": "#/$defs/PluginKind"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKind"
+            },
+            {
+              "description": "A spelling this host does not know.",
+              "type": "string"
+            }
+          ]
         },
         "length": {
           "format": "uint64",
@@ -27029,12 +28146,32 @@
         "manifestSha256": {
           "type": "string"
         },
+        "needsNewerHost": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/NeedsNewerHost"
+            }
+          ],
+          "description": "Set when this host cannot use the version (#652); install refuses it."
+        },
+        "node": {
+          "description": "The signed Node range of a node plugin, absent for any other runtime (#535).",
+          "type": "string"
+        },
         "permissionsDigest": {
           "type": "string"
         },
         "platforms": {
           "items": {
-            "$ref": "#/$defs/Platform"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Platform"
+              },
+              {
+                "description": "A spelling this host does not know.",
+                "type": "string"
+              }
+            ]
           },
           "type": "array"
         },
@@ -27361,7 +28498,7 @@
       "type": "object"
     },
     "Warning": {
-      "description": "A warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`.",
+      "description": "A warning in `fin`'s one warning shape `{code, message, details}` (#571), e.g.\n`REGISTRY_STALE {days, maxStaleDays, role}`.",
       "properties": {
         "code": {
           "type": "string"
@@ -27369,10 +28506,14 @@
         "details": {
           "additionalProperties": true,
           "type": "object"
+        },
+        "message": {
+          "type": "string"
         }
       },
       "required": [
         "code",
+        "message",
         "details"
       ],
       "type": "object"
@@ -27420,7 +28561,7 @@
           "type": "string"
         },
         "pcmKey": {
-          "description": "The source's `pcm48` entry the host found (its directory is in `in/pcm.json`).",
+          "description": "The source's `pcm48` entry the host found (its input is in `in/pcm.json`).",
           "type": "string"
         },
         "projectId": {
@@ -27438,7 +28579,7 @@
     },
     "WaveResult": {
       "additionalProperties": false,
-      "description": "What `media.waveform` v1 answers for its item (the fingerprint).",
+      "description": "What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The\nstored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a\nmedia answer leaves the server (the answer's `levels` lists them).",
       "properties": {
         "bytes": {
           "description": "`peaks.bin`'s size.",
@@ -27473,15 +28614,6 @@
         "from"
       ],
       "type": "object"
-    },
-    "Weights": {
-      "description": "The model's weights class, from the catalogue at the time (§12.7).",
-      "enum": [
-        "open",
-        "closed",
-        "unknown"
-      ],
-      "type": "string"
     },
     "Widening": {
       "description": "One permission an update widens: the same `perm`, granting more.",
@@ -28176,5 +29308,6 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
-  "x-schemaVersion": 8
+  "x-minReaderSchema": 9,
+  "x-schemaVersion": 10
 }

@@ -73,17 +73,31 @@ pub(crate) fn create_new(path: &Path) -> Result<Opened, CoreError> {
 /// Creates the output file `path` for a worker to fill: no segment may be a link (so a linked
 /// `out/` is refused), the file itself is made `O_EXCL` and `O_NOFOLLOW`, read-write, mode 0600.
 /// An entry of that name already there (a retried attempt's earlier output, or a link or file a
-/// worker or a previous run left) is unlinked first, never followed, and the file made new.
+/// worker or a previous run left) is unlinked first, never followed, and the file made new. A
+/// directory of that name is kept and refused `notRegular` (#693).
 pub fn create_output(path: &Path) -> Result<File, CoreError> {
     check_path(path).map_err(|f| to_error(path, f))?;
     let made = match os::create(path) {
         Err(f) if f.reason == Reason::Exists => {
-            os::remove(path).map_err(|f| to_error(path, f))?;
+            os::remove(path).map_err(|f| to_error(path, dir_not_file(path, f)))?;
             os::create(path)
         }
         other => other,
     };
-    made.map(|o| o.file).map_err(|f| to_error(path, f))
+    made.map(|o| o.file)
+        .map_err(|f| to_error(path, dir_not_file(path, f)))
+}
+
+/// An I/O failure to create or replace `path` where a directory has that name (`EISDIR` on
+/// Linux, `EPERM` on macOS, access denied on Windows) as `NotRegular`, not `Io` (#693). Only
+/// the refusal's reason is read from it: the checked calls already failed.
+fn dir_not_file(path: &Path, f: Fail) -> Fail {
+    let dir = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir());
+    if f.reason == Reason::Io && dir {
+        Fail::new(Reason::NotRegular, "the path is a directory")
+    } else {
+        f
+    }
 }
 
 /// [`create_output`] that never replaces: an entry of that name already there is

@@ -283,7 +283,8 @@ describe("the pool under a sandbox (scripted host)", () => {
     });
     const v = await t.runJob("test.warm", { value: 1 }, { project: "A" });
     expect([v.state, v.warm, v.attempts]).toEqual(["succeeded", false, 1]);
-    expect(starts).toEqual([extra]);
+    // The worker gets the extra without its grants (#327).
+    expect(starts).toEqual([{ planSamples: extra.planSamples }]);
     const cold = fake.spawns.filter((r) => !isWarm(r) && r.role === "worker");
     expect(cold.map((r) => r.grants?.filter((g) => g.mode === "read").map((g) => g.path))).toEqual([["/srv/B/clip.mov"]]);
   });

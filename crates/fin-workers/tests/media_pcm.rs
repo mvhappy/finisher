@@ -21,15 +21,18 @@ use fin_media::AudioCodec;
 use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PcmLayout, PcmParams, PcmRecipe,
-    PcmResult, ProxyLibraryFile, RenderManifest, chunk_name, pcm_key,
+    Bound, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, PcmLayout, PcmParams,
+    PcmRecipe, PcmResult, ProxyLibraryFile, RenderManifest, chunk_name, pcm_key,
 };
 // The HE-AAC v2 CAF case plans from the probe (macOS only: its fixture is AudioToolbox's).
 #[cfg(target_os = "macos")]
 use fin_media::jobs::pcm_plan_key;
 use media_support::worker_env;
 use serde_json::{Value, json};
-use support::{End, Job, Proc, Run, expect_of, no_calls, rel, spawn_with};
+use support::{
+    End, Job, Proc, Run, bind_library, binding, bound_file, expect_of, no_calls, rel, spawn_with,
+    write_inputs, write_manifest,
+};
 
 /// A WAV written into a fresh (canonical) directory.
 struct Source {
@@ -53,16 +56,6 @@ fn source(frames: usize, rate: u32, channels: u16) -> Source {
     Source { _dir: dir, path }
 }
 
-fn original(p: &Path) -> OriginalFile {
-    let e = serde_json::to_value(expect_of(p)).unwrap();
-    OriginalFile {
-        path: p.to_str().unwrap().into(),
-        size: e["size"].as_u64().unwrap(),
-        mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-        file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-    }
-}
-
 /// A job whose manifest names asset `a1` (fingerprint `fp`) at `path` (`None`: missing here).
 fn job_for(fp: &str, path: Option<&Path>) -> Job {
     let job = Job::new();
@@ -72,18 +65,15 @@ fn job_for(fp: &str, path: Option<&Path>) -> Job {
             asset: "a1".into(),
             kind: fin_core::AssetKind::Media,
             fingerprint: fp.into(),
-            original: path.map(original),
+            input: InputName::asset("a1").unwrap(),
             proxies: Vec::new(),
-            refused: None,
         }],
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     };
-    std::fs::write(
-        job.path("in/manifest.json"),
-        serde_json::to_vec(&m).unwrap(),
-    )
-    .unwrap();
+    let a1 = InputName::asset("a1").unwrap();
+    let b = binding([(a1, path.map_or(Bound::absent(None), bound_file))]);
+    write_manifest(&job, &m, &b);
     job
 }
 
@@ -414,23 +404,68 @@ fn library_file_through_the_catalogue() {
         asset: None,
         file: Some(ProxyLibraryFile {
             library: "l1".into(),
-            root: root.to_str().unwrap().into(),
+            input: InputName::library("l1").unwrap(),
+            root: None,
             rel: serde_json::to_value(rel(&["sound.wav"])).unwrap(),
-            expect: serde_json::to_value(expect_of(&s.path)).unwrap(),
+            expect: Some(serde_json::to_value(expect_of(&s.path)).unwrap()),
             hydrate: false,
         }),
         ..params("fp", PcmRecipe::Pcm16m, PcmLayout::Mono)
     };
+    // The worker's params name the file without the catalogue's facts: it reads the binding's.
     let job = Job::new();
-    let r = outcome(&run(&job, &p), "fp").unwrap();
+    let worker = PcmParams {
+        file: Some(bind_library(&job, p.file.as_ref().unwrap(), root)),
+        ..p.clone()
+    };
+    let r = outcome(&run(&job, &worker), "fp").unwrap();
     assert_eq!(r.frames, 16_000);
     // A file that is not what the catalogue says is FILE_CHANGED (the stage rescans it).
     let mut q = p.clone();
-    q.file.as_mut().unwrap().expect["size"] = json!(1);
+    q.file.as_mut().unwrap().expect.as_mut().unwrap()["size"] = json!(1);
+    let job = Job::new();
+    bind_library(&job, q.file.as_ref().unwrap(), root);
     assert_eq!(
-        outcome(&run(&Job::new(), &q), "fp").unwrap_err(),
+        outcome(&run(&job, &worker), "fp").unwrap_err(),
         "FILE_CHANGED"
     );
+}
+
+/// A library bound absent is `FILE_NOT_FOUND {library, reason}`: `unmapped` (no folder for it
+/// here) with the way back in `fix`; no reason is `notFound`, with none (#674).
+#[test]
+fn an_absent_library_file_says_why() {
+    let p = PcmParams {
+        asset: None,
+        file: Some(ProxyLibraryFile {
+            library: "l1".into(),
+            input: InputName::library("l1").unwrap(),
+            root: None,
+            rel: serde_json::to_value(rel(&["sound.wav"])).unwrap(),
+            expect: None,
+            hydrate: false,
+        }),
+        ..params("fp", PcmRecipe::Pcm16m, PcmLayout::Mono)
+    };
+    let input = p.file.as_ref().unwrap().input.clone();
+    for why in [Some("unmapped"), None] {
+        let job = Job::new();
+        write_inputs(&job, None, &binding([(input.clone(), Bound::absent(why))]));
+        let run = run(&job, &p);
+        assert_eq!(outcome(&run, "fp").unwrap_err(), "FILE_NOT_FOUND");
+        let e = &run.item_errors[0].1;
+        assert_eq!(e.details["library"], "l1");
+        assert_eq!(e.details["reason"], why.unwrap_or("notFound"));
+        match why {
+            Some(_) => assert!(
+                e.details["fix"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("map the library")
+            ),
+            None => assert_eq!(e.details.get("fix"), None, "{}", e.details),
+        }
+    }
 }
 
 #[test]

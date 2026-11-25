@@ -1,0 +1,4 @@
+// For editors only, which look for a file named tsconfig.json (#630): the harness program is
+// ../tsconfig.harness.json, which the typecheck gate runs. This adds nothing to it, so the gate
+// does not run this one too; its inherited include and rootDirs resolve beside that config.
+{ "extends": "../tsconfig.harness.json" }

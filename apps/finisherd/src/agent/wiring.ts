@@ -15,6 +15,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness, Node, ProviderInfo, Session } from "@finisher/contracts";
+import { REGISTRY } from "@finisher/contracts/registry";
 import { testHooks } from "@finisher/fin-node";
 import { Context, Effect, type Scope } from "effect";
 import { finError } from "../errors.ts";
@@ -27,16 +28,19 @@ import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
-import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approvals.ts";
+import { AgentApprovals, approvalKey, type GrantPort, grantPort, type LiftPort } from "./approvals.ts";
+import { liftPort } from "./lift-record.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
 import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
-import { remember } from "./remember.ts";
+import { portableNowOf, remember } from "./remember.ts";
+import type { RootRegistry } from "./portable-roots.ts";
 import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
 import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
 import { finIndex } from "./builtin/fin-tool.ts";
 import { indexOf, ShellAttribution } from "./cli/attribution.ts";
+import { ToolCallSource } from "./tool-call.ts";
 import { BuiltinAdapter } from "./builtin/loop.ts";
 import { builtinExecutor } from "./builtin/workspace-rules.ts";
 import { BUNDLED_CATALOGUE, Catalogue } from "./catalogue/catalogue.ts";
@@ -55,7 +59,9 @@ import { pluginHooksOf } from "../jobs/kinds/plugin.hook.ts";
 import { jobDoneHooks } from "../hooks/jobs.ts";
 import { reviewHooks } from "../hooks/review.ts";
 import type { JobEngine } from "../jobs/api.ts";
+import { commandNamesOf, pluginNames } from "../plugins/command-names.ts";
 import { liveInvokers } from "../plugins/host/rights.ts";
+import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
@@ -127,11 +133,15 @@ export interface AgentRuntimeParts {
   readonly approvalKey: Buffer;
   /** One-time grants for `commandRules` (7B Task 5). */
   readonly grants: GrantPort;
+  /** The decision record of a call a remembered allow let through (#747, `lift-record.ts`). */
+  readonly lifts: LiftPort;
   /** Provider permission requests (7B Task 5). */
   readonly permissions: ProviderPermissions;
   readonly requests: ProviderRequests;
   /** CLI shells' inferred attribution (7D Task 12): the chains' after stage matches with it. */
   readonly attribution: ShellAttribution;
+  /** How calls are named for rules and hooks: the registry's commands and plugin commands' recorded names (#550). */
+  readonly naming: CommandNaming;
 }
 
 export class AgentRuntimeTag extends Context.Service<AgentRuntimeTag, AgentRuntimeParts>()("finisherd/AgentRuntime") {}
@@ -182,6 +192,8 @@ export interface AgentWiringDeps {
   readonly agentListener?: () => Promise<string>;
   /** The libraries' roots (every library in v1: library reach is server-wide), read by sandboxed sessions (plan 7C Decision 6). */
   readonly libraryRoots?: () => ReadonlyArray<string>;
+  /** The linked folders and libraries portable rules name (#687 P5, `portable-roots.ts`); none: no root line applies. */
+  readonly roots?: RootRegistry;
   readonly log: (message: string) => void;
   readonly options?: AgentServeOptions;
   /** The box `secrets.json` seals with: the vault's (5B Decision 7); the identity box when absent. */
@@ -198,6 +210,7 @@ const HISTORY_KINDS: ReadonlySet<Node["kind"]> = new Set(["userMessage", "assist
  * Every stored node of a session, in order, each payload the rebuild reads (`historyFromNodes`)
  * read from its blob when it is past the inline limit: a large prompt, reply, tool input or
  * result, or summary comes back byte for byte (the built-in loop rebuilds its history on resume).
+ * A `toolCall` is read as v2 whatever its stored form (`store.toolCall`, #322).
  */
 export async function allNodes(store: AgentStore, sessionId: string): Promise<Node[]> {
   const out: Node[] = [];
@@ -207,7 +220,10 @@ export async function allNodes(store: AgentStore, sessionId: string): Promise<No
     if (page.length < 1000) break;
     from = page[page.length - 1]!.seq + 1;
   }
-  for (const [i, n] of out.entries()) if (n.blobRef !== undefined && HISTORY_KINDS.has(n.kind)) out[i] = { ...n, payload: await store.payload(n) };
+  for (const [i, n] of out.entries()) {
+    if (n.kind === "toolCall") out[i] = { ...n, payload: await store.toolCall(n) };
+    else if (n.blobRef !== undefined && HISTORY_KINDS.has(n.kind)) out[i] = { ...n, payload: await store.payload(n) };
+  }
   return out;
 }
 
@@ -274,6 +290,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     }
     const secrets = openSecrets(serverData, log, d.secretBox);
     const finPath = resolveFinPath(settings);
+    // `toolCall` nodes name their commands with this `fin`'s parse once it has loaded (#322; never waited on).
+    core.store.toolCalls = new ToolCallSource(() => finIndex(finPath), finPath);
+    core.store.toolCalls.warm();
     // Every CLI harness's process goes through its session sandbox (plan 7C Task 11); what the
     // launcher observes is audited (`sandbox.violation`, spec §8.8: no path, the root kind).
     const realData = realpathSync(serverData);
@@ -335,7 +354,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // session's `tool:*` deny/ask rules at its start; they reach the runtime's events too.
     const ruleStore = new RuleStore(d.db);
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf });
+    const roots = d.roots === undefined ? {} : { roots: d.roots };
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots });
     // Advisory only: rules that cannot be read give no notice (the calls' own checks report them).
     const toolRules = (sessionId: string) => {
       try {
@@ -392,11 +412,13 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     // The approval key and provider requests before the runtime: its events reach them.
     // The plugin layer (7F Task 10): empty until `startAgentReviews` binds the plugin host's handlers.
     const plugins = new PluginLayer();
-    const hooks = new HookConfig({ serverData, trustOf: (id) => ruleStore.trustOf(id), dirOf, plugins: () => plugins.rows() });
+    // How calls are named (#550): the registry's commands and the plugin host's record of plugin command names.
+    const naming = commandNaming(REGISTRY, pluginNames(commandNamesOf(d.control)));
+    const hooks = new HookConfig({ serverData, trustOf: (id) => ruleStore.trustOf(id), dirOf, plugins: () => plugins.rows(), naming });
     // `fin` hooks (7F Task 5): their own credentials through 5A's, `fin` and its endpoint as the session sandbox's.
     const finServer = (launcher: boolean) => (launcher ? launcherServer(sandboxDeps, process.platform) : Promise.resolve({ env: d.endpoint }));
     const hookProcess = { finPath, finServer, ...(d.acl === undefined ? {} : { acl: d.acl }), ...(d.allowPipe === undefined ? {} : { allowPipe: d.allowPipe }) };
-    const hookWiring = buildHooks({ config: hooks, plugins, serverData: realData, audit: d.audit, log, credentials: core.credentials.base, sessions: core.store, process: hookProcess, ...(d.options?.hooks === undefined ? {} : { options: d.options.hooks }) });
+    const hookWiring = buildHooks({ config: hooks, plugins, serverData: realData, audit: d.audit, log, credentials: core.credentials.base, sessions: core.store, process: hookProcess, naming, ...(d.options?.hooks === undefined ? {} : { options: d.options.hooks }) });
     yield* Effect.addFinalizer(() => Effect.promise(() => hookWiring.close()));
     const key = approvalKey(serverData);
     const permissions = providerPermissions({ rules, dirOf });
@@ -466,11 +488,14 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       clock: core.clock,
       opened: (s, a, node) => runtime.approvalOpened(s, a, node),
       approve: (id, decision, by) => runtime.approve(id, decision, {}, by),
-      remember: (a, decision, scope, by) => remember({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock }, a, decision, scope, by),
+      remember: (a, decision, scope, by, now) => remember({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock, ...roots }, a, decision, scope, by, now),
+      portableNow: (a, scope) => portableNowOf({ ruleStore, sessions: core.store, dirOf, audit: d.audit, clock: core.clock, ...roots }, a, scope),
     });
     approvals = made;
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, permissions, requests, attribution };
+    // A decision record that cannot be written is logged, never the call's failure (#758).
+    const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

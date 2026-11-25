@@ -10,8 +10,9 @@ use std::fmt::Debug;
 use fin_plugin_api::content_ref::{ContentRef, ContentRefError};
 use fin_plugin_api::features::{host_features, legacy_features};
 use fin_plugin_api::protocol::{
-    CallLimits, CommandOut, CommandRun, HandleInfo, HookEvent, HookOnTimeout, HostMethod,
-    JobRights, PluginContext, PluginError, PluginRefFull, PluginScope, Reach, calls,
+    CallLimits, CommandOut, CommandOutcome, CommandRun, HandleInfo, HookEvent, HookOnTimeout,
+    HostMethod, JobRights, PluginCommandRunRequest, PluginCommandRunResult, PluginContext,
+    PluginError, PluginRefFull, PluginScope, Reach, SeenGeneration, calls,
 };
 use fin_plugin_api::{
     CommandContribution, ContributionKind, HOST_API, HookContribution, IdError, SourceClass,
@@ -117,6 +118,46 @@ fn command_run_round_trips() {
     let r: CommandRun = round(v.clone());
     assert_eq!(r.rev, 7);
     accepts_extra::<CommandRun>(v);
+}
+
+/// #634: a `conflict` carries the `CONFLICT`'s details (`seen`, `conflicts` with `since`), so
+/// `fin plugin run` can name the other author as an edit's refusal does.
+#[test]
+fn command_run_result_conflict_carries_details() {
+    let v = json!({
+        "outcome": "conflict", "rev": 7, "ops": [],
+        "details": { "seen": { "seenRev": 5 }, "conflicts": [{ "details": { "since": { "rev": 6, "author": "agent:b" } } }] }
+    });
+    let r: PluginCommandRunResult = round(v.clone());
+    assert_eq!(r.outcome, CommandOutcome::Conflict);
+    assert_eq!(
+        r.details.as_ref().unwrap()["conflicts"][0]["details"]["since"]["author"],
+        "agent:b"
+    );
+    refuses_extra::<PluginCommandRunResult>(v);
+}
+
+#[test]
+fn command_run_request_carries_the_seen_generation() {
+    // #690: the generation a person's `seenRev` was read at, as `tx.commit`'s `seenGeneration`.
+    let v = json!({
+        "projectId": "p", "name": "plugin:@a/b/c", "args": {}, "seenRev": 3,
+        "seenGeneration": { "incarnation": "i", "n": 2 }
+    });
+    let r: PluginCommandRunRequest = round(v.clone());
+    let g = SeenGeneration {
+        incarnation: "i".into(),
+        n: 2,
+    };
+    assert_eq!(r.seen_generation, Some(g));
+    refuses_extra::<PluginCommandRunRequest>(v.clone());
+    // Optional: an older client's run has none.
+    let mut older = v;
+    older.as_object_mut().unwrap().remove("seenGeneration");
+    assert_eq!(
+        round::<PluginCommandRunRequest>(older).seen_generation,
+        None
+    );
 }
 
 #[test]

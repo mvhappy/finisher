@@ -25,8 +25,8 @@ use napi_derive::napi;
 use serde::Serialize;
 use serde_json::json;
 
-use super::inputs;
 use super::matte_stage::{check_start, stage_inputs};
+use super::roots::{self, Roots};
 use crate::engine::{Engine, Shared, with_store};
 use crate::{encode, guarded, reject};
 
@@ -53,12 +53,15 @@ struct Prepared {
     chunks: u32,
 }
 
-/// The source asset at `branch`'s head: its revision, the model's asset and its file's table.
-fn source_of(store: &Shared, branch: &str, asset: &str) -> Result<(u64, Project, SampleTable)> {
-    let (rev, project, project_dir) = with_store(store, |s| {
-        let (rev, project) = s.snapshot(branch).map_err(reject)?;
-        Ok((rev, project, s.project_dir().to_path_buf()))
-    })?;
+/// The source asset at `branch`'s head: its revision, the model's asset and its file's table,
+/// the file found under `roots`.
+fn source_of(
+    store: &Shared,
+    roots: &Roots,
+    branch: &str,
+    asset: &str,
+) -> Result<(u64, Project, SampleTable)> {
+    let (rev, project) = with_store(store, |s| s.snapshot(branch).map_err(reject))?;
     let a = project.assets.get(asset).ok_or_else(|| {
         reject(
             CoreError::new("ASSET_NOT_FOUND", format!("no asset {asset} on {branch}"))
@@ -79,9 +82,9 @@ fn source_of(store: &Shared, branch: &str, asset: &str) -> Result<(u64, Project,
     // project folder, a link on a relative path, a folder whose listing is not local or (for a
     // path reached through links) a file whose fingerprint is not the model's is refused here,
     // as a look's or a render's manifest refuses it.
-    let path = match inputs::manifest_original(&project_dir, &a.path, &a.fingerprint) {
-        (Some(o), _) => PathBuf::from(o.path),
-        (None, Some(reason)) if reason == super::locate::CHANGED => {
+    let path = match super::materialise::original_here(roots, &a.location, &a.fingerprint) {
+        Ok(o) => PathBuf::from(o.path),
+        Err(Some(reason)) if reason == super::locate::CHANGED => {
             return Err(reject(
                 CoreError::new(
                     "ASSET_CHANGED",
@@ -91,20 +94,25 @@ fn source_of(store: &Shared, branch: &str, asset: &str) -> Result<(u64, Project,
                 .with_fix("relink the asset to its file, then make the matte again"),
             ));
         }
-        (None, reason) => {
-            let reason = reason.unwrap_or_else(|| "missing".into());
+        Err(reason) => {
+            let reason = reason.unwrap_or("missing");
             return Err(reject(
                 CoreError::new(
                     "ORIGINALS_MISSING",
                     format!("the file of asset {asset} cannot be read ({reason})"),
                 )
                 .with_details(json!({ "asset": asset, "reason": reason }))
-                .with_fix("put the asset's file back where the project expects it, then make the matte again"),
+                .with_fix(if reason == super::locate::UNMAPPED {
+                    "map the asset's library or linked folder on this server, then make the matte again"
+                } else {
+                    "put the asset's file back where the project expects it, then make the matte again"
+                }),
             ));
         }
     };
-    let (fingerprint, table) = fin_probe::video_table(&path).map_err(reject)?;
-    if fingerprint != a.fingerprint {
+    let (fingerprint, same, table) =
+        fin_probe::video_table(&path, &a.fingerprint).map_err(reject)?;
+    if !same {
         return Err(reject(
             CoreError::new(
                 "ASSET_CHANGED",
@@ -121,8 +129,8 @@ fn source_of(store: &Shared, branch: &str, asset: &str) -> Result<(u64, Project,
     Ok((rev, project, table))
 }
 
-fn matte_source(store: &Shared, branch: &str, asset: &str) -> Result<String> {
-    let (rev, project, table) = source_of(store, branch, asset)?;
+fn matte_source(store: &Shared, roots: &Roots, branch: &str, asset: &str) -> Result<String> {
+    let (rev, project, table) = source_of(store, roots, branch, asset)?;
     let a = &project.assets[asset];
     let v = a.video.as_ref().expect("checked by source_of");
     let display = v
@@ -139,13 +147,14 @@ fn matte_source(store: &Shared, branch: &str, asset: &str) -> Result<String> {
 
 fn prepare(
     store: &Shared,
+    roots: &Roots,
     branch: &str,
     p: &MatteEncodeParams,
     staged: &Path,
     dir: &Path,
 ) -> Result<String> {
     p.check().map_err(reject)?;
-    let (rev, project, table) = source_of(store, branch, &p.source)?;
+    let (rev, project, table) = source_of(store, roots, branch, &p.source)?;
     if p.frames as usize > table.len() {
         return Err(reject(
             CoreError::new(
@@ -173,23 +182,30 @@ fn prepare(
 #[napi]
 impl Engine {
     /// The frames and display size a matte of video asset `source` on `branch` must have:
-    /// `{rev, fingerprint, frames, width, height}` JSON. Rejects `ASSET_NOT_FOUND`,
-    /// `ASSET_TYPE_UNSUPPORTED` (not a video asset, or `reason: negativeStart`), `ASSET_CHANGED`
-    /// and the probe's errors.
+    /// `{rev, fingerprint, frames, width, height}` JSON, its file found under `roots` (the
+    /// `Roots` JSON, `media/roots.ts` `rootsOf`). Rejects `INVALID_REQUEST {field: roots}`,
+    /// `ASSET_NOT_FOUND`, `ASSET_TYPE_UNSUPPORTED` (not a video asset, or `reason:
+    /// negativeStart`), `ASSET_CHANGED`, `ORIGINALS_MISSING {reason}` (`unmapped` included) and
+    /// the probe's errors.
     #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn matte_source<'e>(
         &self,
         env: &'e Env,
+        roots: String,
         branch: String,
         source: String,
     ) -> Result<Object<'e>> {
         let store = self.inner.clone();
-        self.offload(env, move || matte_source(&store, &branch, &source))
+        self.offload(env, move || {
+            let roots = roots::parse(&roots).map_err(reject)?;
+            matte_source(&store, &roots, &branch, &source)
+        })
     }
 
     /// Writes `table.bin` and the chunks staged in `stagedDir` into `inputDir` (the job's `in/`,
     /// which must exist) for a `media.matteEncode` with `paramsJson`, and resolves to `{rev,
-    /// fingerprint, frames, chunks}` JSON. Rejects as `matteSource`, `JOB_PARAMS_INVALID` and
+    /// fingerprint, frames, chunks}` JSON, the source found under `roots` as `matteSource` finds
+    /// it. Rejects as `matteSource`, `JOB_PARAMS_INVALID` and
     /// `MEDIA_LIMIT` for the shape, `JOB_INPUT_INVALID {reason: framesOverSource | header}` and
     /// `SHM_REFUSED` (`truncated`, or the checked open's) for a staged chunk (named
     /// `staged/<name>` with its `producer`).
@@ -197,6 +213,7 @@ impl Engine {
     pub fn prepare_matte_job<'e>(
         &self,
         env: &'e Env,
+        roots: String,
         branch: String,
         params_json: String,
         staged_dir: String,
@@ -207,8 +224,10 @@ impl Engine {
             let p: MatteEncodeParams = serde_json::from_str(&params_json).map_err(|e| {
                 reject(CoreError::new("JOB_PARAMS_INVALID", format!("params: {e}")))
             })?;
+            let roots = roots::parse(&roots).map_err(reject)?;
             prepare(
                 &store,
+                &roots,
                 &branch,
                 &p,
                 Path::new(&staged_dir),

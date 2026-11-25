@@ -97,7 +97,7 @@ export const OPENROUTER_HOST = "openrouter.ai";
 const CACHING = new Set(["explicit", "automatic", "none"]);
 const isCount = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
-function invalid(message: string, details: unknown = {}) {
+function invalid(message: string, details: Record<string, unknown> = {}) {
   return finError("CATALOGUE_INVALID", message, details, "fix the model catalogue or agents.models");
 }
 

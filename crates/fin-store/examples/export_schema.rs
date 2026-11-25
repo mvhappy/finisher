@@ -1,6 +1,7 @@
 //! Prints the JSON Schema of the TypeScript contract to stdout: `fin-core`'s types plus the
 //! envelope types the engine sends (and `Tx.via`'s `Via`, by name) that live above it (fin-store's
-//! [`Generation`], [`EngineEvent`], [`TxSetAside`], [`HistoryResult`], [`MergeReport`],
+//! [`Generation`], [`EngineEvent`], [`TxSetAside`], [`CommitAnswer`] (`tx.commit`'s, #617),
+//! [`HistoryResult`], [`MergeReport`],
 //! [`HistoryLog`], [`DropReq`] (the one history request whose shape the contracts take from here, plan 5E),
 //! [`DropManyReq`] and [`DropManyReport`] (finisherd's review drops in one transaction, #375),
 //! [`ReviewPlan`] (with fin-core's `ReviewEntry`, plan 5E Decision 7), [`RecoverReport`],
@@ -39,10 +40,10 @@
 use fin_fonts::{FileState, FontCatalog, FontsPlan, FontsStatus};
 use fin_probe::Probe;
 use fin_store::{
-    BranchCreated, BranchView, CompactReport, DropManyReport, DropManyReq, DropReq, EngineEvent,
-    Generation, HistoryLog, HistoryResult, MergeReport, ProjectStatus, ProjectStatusView,
-    RebuildReport, RecoverGroup, RecoverReport, ReviewPlan, SkippedFile, TxSetAside, VerifyReport,
-    WriteGuard,
+    BranchCreated, BranchView, CommitAnswer, CompactReport, DropManyReport, DropManyReq, DropReq,
+    EngineEvent, Generation, HistoryLog, HistoryResult, MergeReport, ProjectStatus,
+    ProjectStatusView, RebuildReport, RecoverGroup, RecoverReport, ReviewPlan, SkippedFile,
+    TxSetAside, VerifyReport, WriteGuard,
 };
 
 fn main() {
@@ -55,6 +56,7 @@ fn main() {
         g.subschema_for::<fin_core::branch::BranchState>();
         g.subschema_for::<BranchView>();
         g.subschema_for::<BranchCreated>();
+        g.subschema_for::<CommitAnswer>();
         g.subschema_for::<HistoryResult>();
         g.subschema_for::<MergeReport>();
         g.subschema_for::<HistoryLog>();
@@ -91,6 +93,8 @@ fn main() {
         g.subschema_for::<fin_core::events::AnyPayload>();
         g.subschema_for::<fin_core::events::EventPayload>();
         fin_core::events::kinds::register_schemas(g);
+        // The journal writer's closed trigger list (#322): stored payloads read it as a `StoredName`.
+        g.subschema_for::<fin_core::events::payloads::SessionTrigger>();
         g.subschema_for::<fin_core::events::CollectPolicy>();
         g.subschema_for::<fin_journal::PrivacySettings>();
         g.subschema_for::<fin_journal::ConsentState>();
@@ -128,6 +132,10 @@ fn main() {
         g.subschema_for::<fin_media::jobs::TestMatteProducerResult>();
         g.subschema_for::<fin_media::jobs::JobSnapshot>();
         g.subschema_for::<fin_media::jobs::RenderManifest>();
+        // A media job's inputs by name and their binding (#327).
+        g.subschema_for::<fin_media::jobs::JobInputs>();
+        g.subschema_for::<fin_media::jobs::InputBinding>();
+        g.subschema_for::<fin_media::jobs::PcmRef>();
         // The media cache (6B-1 Task 13): `meta.json`, the key input, `media.cache.status|gc`.
         g.subschema_for::<fin_media::cache::EntryMeta>();
         g.subschema_for::<fin_media::cache::KeyInput>();

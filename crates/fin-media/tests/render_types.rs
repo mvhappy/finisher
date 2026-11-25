@@ -735,6 +735,18 @@ fn sample_frames_first_last_every_10s() {
     );
 }
 
+/// The release's own tables, spelled out: the frozen v1 presets, zones and base style. A test
+/// that needs a catalogue zone runs under this one, so retuning the live catalogue does not
+/// fail it.
+fn baseline() -> fin_core::captions::presets::Catalogue {
+    use fin_core::captions::frozen_v1;
+    fin_core::captions::presets::Catalogue {
+        presets: frozen_v1::presets().to_vec(),
+        zones: frozen_v1::zones().to_vec(),
+        default: frozen_v1::default_style(),
+    }
+}
+
 /// A first-party render job checks its template's zone against the frozen v1 zones (arch D48):
 /// a release whose catalogue dropped that zone still prepares it. A pack's template is checked
 /// against the catalogue.
@@ -749,7 +761,8 @@ fn first_party_job_reads_the_frozen_zones() {
         id: "@acme/reels".into(),
         version: "1.4.0".into(),
     });
-    assert!(first.check().is_ok() && pack.check().is_ok());
+    let (a, b) = with_catalogue(baseline(), || (first.check(), pack.check()));
+    assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
     let empty = Catalogue {
         presets: presets().to_vec(),
         zones: Vec::new(),
@@ -758,4 +771,31 @@ fn first_party_job_reads_the_frozen_zones() {
     let (first, pack) = with_catalogue(empty, || (first.check(), pack.check()));
     assert!(first.is_ok(), "{first:?}");
     assert_eq!(pack.unwrap_err().details["field"], "template");
+}
+
+/// The inverse: a zone a later catalogue adds (not a frozen v1 name) is a pack template's to
+/// name, never a first-party one's.
+#[test]
+fn catalogue_only_zone_is_a_packs_alone() {
+    use fin_core::captions::frozen_v1;
+    use fin_core::captions::presets::with_catalogue;
+    const NEW: &str = "test-only-4x5";
+    assert!(frozen_v1::zone(NEW).is_none());
+    let mut catalogue = baseline();
+    catalogue.zones.push(fin_core::captions::SafeZone {
+        name: NEW,
+        ..catalogue.zones[0]
+    });
+    let mut first = params(RenderPurpose::Export);
+    first.template = template::find("social-9x16-1080p").unwrap().clone();
+    first.template.safe_zone = Some(NEW.into());
+    let mut pack = first.clone();
+    pack.pack = Some(TemplatePack {
+        id: "@acme/reels".into(),
+        version: "1.4.0".into(),
+    });
+    let (first, pack) = with_catalogue(catalogue, || (first.check(), pack.check()));
+    assert!(pack.is_ok(), "{pack:?}");
+    let e = first.unwrap_err();
+    assert_eq!(e.details["field"], "template", "{e:?}");
 }

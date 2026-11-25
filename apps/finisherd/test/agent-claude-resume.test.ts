@@ -145,7 +145,7 @@ async function claudeServer(script: Record<string, unknown>, extra: Record<strin
   return boot(serverData, binary);
 }
 
-const start = async (r: Running, prompt = "go") => ok<{ session: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt })).session;
+const start = async (r: Running, prompt = "go") => ok<{ sessionInfo: Session }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "claudeCode", prompt })).sessionInfo;
 
 async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms = 25_000): Promise<T> {
   const end = Date.now() + ms;
@@ -157,7 +157,7 @@ async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms = 25
   }
 }
 
-const get = async (r: Running, sessionId: string) => ok<{ session: Session }>(await r.local.call("agent.session.get", { sessionId })).session;
+const get = async (r: Running, sessionId: string) => ok<{ sessionInfo: Session }>(await r.local.call("agent.session.get", { sessionId })).sessionInfo;
 const settle = (r: Running, sessionId: string) =>
   until(async () => {
     const s = await get(r, sessionId);

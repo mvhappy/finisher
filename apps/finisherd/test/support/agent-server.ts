@@ -1,6 +1,6 @@
 // A server in this process for the agent session tests (7A Task 7): its clock is the test's,
 // its agent core is handed over, and sessions are opened through `openSession` with the root
-// branch created over RPC as the `local` starter (what the runtime does through the registry).
+// branch created through the registry as the `local` starter, as the runtime does (`agent-open.ts`).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CredentialFile } from "@finisher/contracts";
@@ -12,6 +12,7 @@ import type { AgentRuntimeParts, AgentServeOptions } from "../../src/agent/wirin
 import type { JobEngine } from "../../src/jobs/api.ts";
 import type { JobEngineOptions } from "../../src/jobs/layer.ts";
 import { serve, StderrLogger } from "../../src/main.ts";
+import { useRegistry } from "./agent-open.ts";
 import { connectProved, type Exit, hello, NdjsonClient, ok, type ServerInfo } from "./ndjson-client.ts";
 
 export function testClock(start = Date.now()) {
@@ -83,6 +84,7 @@ export class AgentServer {
     const got = await Promise.race([info, ended]);
     ended.catch(() => undefined);
     this.#running = { fiber, info: got, core: core!, agents: agents! };
+    useRegistry(core!, agents!);
   }
 
   async stop(): Promise<void> {

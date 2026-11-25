@@ -13,6 +13,8 @@ use std::fs::File;
 use std::io::Cursor;
 use std::path::Path;
 
+use crate::media_support::{plan_hash, worker_env};
+use crate::support::{Job, Run, bound_file, no_calls, spawn_with, write_manifest};
 use fin_audio::channels::Canonical;
 use fin_audio::loudness::{Limiter, Meter};
 use fin_audio::testing::source::MemSource;
@@ -24,22 +26,19 @@ use fin_container::{Limits, Mp4Options, Mp4Writer, VideoTrackConfig};
 use fin_core::eval::{eval_audio, eval_frame};
 use fin_core::{
     AssetAdd, AudioInfo, InsertMode, ItemBody, ItemInsert, MemIds, Op, Project, Rational,
-    Resolution, Rotation, SCHEMA_VERSION, Tx, VideoInfo, apply_tx, new_project,
+    Resolution, Rotation, SCHEMA_VERSION, Tx, VideoInfo, apply_internal, new_project,
 };
 use fin_jobs::HostMsg;
 use fin_media::backend::EncodePurpose;
 use fin_media::export::template::find;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::jobs::{
-    JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, OriginalFile, PlanSample,
-    RenderManifest, RenderParams, RenderPurpose, RenderRange, RenderResult, audio_plan_hash,
+    InputBinding, InputName, JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
+    PlanSample, RenderManifest, RenderParams, RenderPurpose, RenderRange, RenderResult,
+    audio_plan_hash,
 };
 use fin_media::testing::Yuv420;
 use fin_media::{PixelFormat, Size, VideoCodec};
-use serde_json::Value;
-
-use crate::media_support::{plan_hash, worker_env};
-use crate::support::{Job, Run, expect_of, no_calls, spawn_with};
 
 pub const KIND: &str = "media.render";
 const FILES: [&str; 3] = ["in/snapshot.json", "in/manifest.json", "out/"];
@@ -82,7 +81,7 @@ impl Media<'_> {
         let fp = format!("fp-{}", self.handle.trim_start_matches('$'));
         AssetAdd::media(
             self.handle,
-            self.path.to_str().unwrap(),
+            fin_core::AssetLocation::legacy(self.path.to_str().unwrap()),
             self.duration,
             video,
             audio,
@@ -131,38 +130,36 @@ pub fn project(rate: Rational, size: Size, ops: Vec<Op>) -> Project {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     };
-    apply_tx(&p, &tx, &mut MemIds::after(&p)).unwrap().project
+    apply_internal(&p, &tx, &mut MemIds::after(&p))
+        .unwrap()
+        .project
 }
 
 /// The id the ops gave the asset at `path`.
 pub fn asset_id(p: &Project, path: &Path) -> String {
-    let a = p.assets.values().find(|a| a.path == path.to_str().unwrap());
+    let a = p
+        .assets
+        .values()
+        .find(|a| a.location.path == path.to_str().unwrap());
     a.unwrap().id.clone()
 }
 
-/// The render manifest over every asset of `p`, each with its original and no proxy.
+/// The render manifest over every asset of `p`, each read from its original and no proxy.
 pub fn manifest(p: &Project) -> RenderManifest {
     let assets = p
         .assets
         .values()
-        .map(|a| {
-            let path = Path::new(&a.path);
-            let e = serde_json::to_value(expect_of(path)).unwrap();
-            ManifestAsset {
-                asset: a.id.clone(),
-                kind: fin_core::AssetKind::Media,
-                fingerprint: a.fingerprint.clone(),
-                original: Some(OriginalFile {
-                    path: a.path.clone(),
-                    size: e["size"].as_u64().unwrap(),
-                    mtime_ns: e["mtimeNs"].as_str().unwrap().into(),
-                    file_id: e.get("fileId").and_then(Value::as_str).map(str::to_owned),
-                }),
-                proxies: Vec::new(),
-                refused: None,
-            }
+        .map(|a| ManifestAsset {
+            asset: a.id.clone(),
+            kind: fin_core::AssetKind::Media,
+            fingerprint: a.fingerprint.clone(),
+            input: InputName::asset(&a.id).unwrap(),
+            proxies: Vec::new(),
         })
         .collect();
     RenderManifest {
@@ -171,6 +168,18 @@ pub fn manifest(p: &Project) -> RenderManifest {
         fonts: ManifestFonts::default(),
         pcm: Default::default(),
     }
+}
+
+/// Every asset of `p` bound to the file its (legacy, absolute) location names.
+pub fn binding(p: &Project) -> InputBinding {
+    let mut b = InputBinding::new();
+    for a in p.assets.values() {
+        b.inputs.insert(
+            InputName::asset(&a.id).unwrap(),
+            bound_file(Path::new(&a.location.path)),
+        );
+    }
+    b
 }
 
 /// The timeline's rate and end.
@@ -233,10 +242,7 @@ pub fn job(p: &Project) -> Job {
     };
     let write = |name: &str, v: Vec<u8>| std::fs::write(job.path(name), v).unwrap();
     write("in/snapshot.json", serde_json::to_vec(&snapshot).unwrap());
-    write(
-        "in/manifest.json",
-        serde_json::to_vec(&manifest(p)).unwrap(),
-    );
+    write_manifest(&job, &manifest(p), &binding(p));
     job
 }
 
@@ -497,6 +503,80 @@ pub fn qualified(mut p: RenderParams) -> RenderParams {
     let purpose = p.purpose.encode_purpose();
     let e = choose::encoders_for(&p.template, &CapsView::V2(&caps), Os::current(), purpose)
         .unwrap_or_else(|e| panic!("this machine cannot export {}: {e:?}", p.template.name));
+    p.qualified = e.video.qualified();
+    p.software = Some(e.video.software());
+    p
+}
+
+/// `media.encoderQuality` (6E Task 30) run for `encoders` on a warm worker, as `finisherd`
+/// submits it: the real check of this machine's encoders, never a fake verdict.
+pub fn quality_check(encoders: &[(&str, VideoCodec)]) -> fin_media::jobs::EncoderQualityResult {
+    let refs: Vec<_> = (encoders.iter())
+        .map(|(b, c)| serde_json::json!({ "backend": b, "codec": c }))
+        .collect();
+    let mut w = spawn_with(&["media", "--warm"], &worker_env());
+    w.hello();
+    let job = Job::new();
+    let start = job.start(
+        "media.encoderQuality",
+        serde_json::json!({ "encoders": refs }),
+        &[],
+    );
+    w.send(&HostMsg::Start(start));
+    serde_json::from_value(w.drive(no_calls).result().clone()).unwrap()
+}
+
+/// This machine's answer with each hardware encoder of `codec` carrying the `exportQuality` its
+/// real check gave ([`quality_check`]), as `finisherd` fills it from its server data (6E Task
+/// 34), and the checks themselves.
+pub fn checked_answer(
+    codec: VideoCodec,
+) -> (
+    fin_media::jobs::MediaCapabilities,
+    Vec<fin_media::jobs::EncoderCheck>,
+) {
+    use fin_media::backend::VendorClass;
+    use fin_media::jobs::ExportQuality;
+    let mut caps = answer(codec, false);
+    let hardware: Vec<String> = (caps.encoders.iter())
+        .filter(|e| e.codec == codec && (e.hw || e.class == VendorClass::Gpu))
+        .map(|e| e.backend.clone())
+        .collect();
+    let refs: Vec<_> = hardware.iter().map(|b| (b.as_str(), codec)).collect();
+    let checks = if refs.is_empty() {
+        Vec::new()
+    } else {
+        quality_check(&refs).checks
+    };
+    for e in (caps.encoders.iter_mut()).filter(|e| hardware.contains(&e.backend)) {
+        let c = (checks.iter()).find(|c| c.backend == e.backend && c.codec == e.codec);
+        e.export_quality = c.and_then(|c| {
+            let w = c.worst?;
+            Some(ExportQuality {
+                pass: c.pass,
+                psnr: w.psnr,
+                ssim: w.ssim,
+                at: "2026-11-25T12:00:00Z".into(),
+                guidance: None,
+            })
+        });
+    }
+    (caps, checks)
+}
+
+/// `p` with the encoder plan `prepare` hands the worker once this machine's real check ran on
+/// each hardware encoder of its codec ([`checked_answer`]).
+pub fn qualified_by_check(mut p: RenderParams) -> RenderParams {
+    use fin_media::export::choose::{self, CapsView, Os};
+    let (caps, checks) = checked_answer(p.template.video.codec);
+    let purpose = p.purpose.encode_purpose();
+    let e = choose::encoders_for(&p.template, &CapsView::V2(&caps), Os::current(), purpose)
+        .unwrap_or_else(|e| {
+            panic!(
+                "this machine cannot export {} after its check ({checks:?}): {e:?}",
+                p.template.name
+            )
+        });
     p.qualified = e.video.qualified();
     p.software = Some(e.video.software());
     p

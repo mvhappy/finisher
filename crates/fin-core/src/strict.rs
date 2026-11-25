@@ -25,7 +25,8 @@ pub fn check_tx_fields(input: &Value, decoded: &Value) -> Result<(), CoreError> 
     if let (Value::Object(a), Value::Object(b)) = (input, decoded) {
         for (k, va) in a {
             match b.get(k) {
-                None => probe_key::<Tx>(input, &[], 0, k)?,
+                None if unread::<Tx>(input, &[], 0, k) => return Err(unknown(&[], k)),
+                None => {}
                 // Each op is its own document: probing one decodes that op, not the whole tx.
                 Some(vb) if k == "ops" => {
                     if let (Value::Array(xs), Value::Array(ys)) = (va, vb) {
@@ -63,8 +64,9 @@ pub fn check_ops_fields(input: &Value, ops: &[Op]) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Walks `input` (at `path` of `doc`) against `decoded`, probing each key `decoded` lacks.
-/// `path` is the place in the client's document; its first `outer` segments lead to `doc`.
+/// Walks `input` (at `path` of `doc`) against `decoded`, probing each key `decoded` lacks;
+/// the first unread one is `INVALID_OP`. `path` is the place in the client's document; its
+/// first `outer` segments lead to `doc`.
 fn check_known_fields<T: DeserializeOwned + PartialEq>(
     doc: &Value,
     input: &Value,
@@ -72,25 +74,114 @@ fn check_known_fields<T: DeserializeOwned + PartialEq>(
     path: &mut Vec<String>,
     outer: usize,
 ) -> Result<(), CoreError> {
+    walk::<T>(doc, input, decoded, path, outer, false, &mut |p, k| {
+        Err(unknown(p, k))
+    })
+}
+
+/// The keys of `doc` (a stored value) that decoding as `T` ignored (`decoded` is `doc`
+/// decoded and encoded again), anywhere but under the top-level keys in `skip`: the counting
+/// mode of the strict walk, for the tolerant read of a newer value (arch D39). It also
+/// descends into a value the re-encoding left out although a field read it (an object that
+/// decoded to its default, which is omitted), so a key inside it is not missed.
+pub(crate) fn count_unread<T: DeserializeOwned + PartialEq>(
+    doc: &Value,
+    decoded: &Value,
+    skip: &[&str],
+) -> usize {
+    count_unread_upto::<T>(doc, decoded, skip, usize::MAX)
+}
+
+/// [`count_unread`], stopping at the `upto`th key found: each probe of an unread key decodes
+/// the whole document, so a caller that only asks whether there is one stops at the first.
+pub(crate) fn count_unread_upto<T: DeserializeOwned + PartialEq>(
+    doc: &Value,
+    decoded: &Value,
+    skip: &[&str],
+    upto: usize,
+) -> usize {
+    let Value::Object(a) = doc else {
+        return 0;
+    };
+    let view: serde_json::Map<String, Value> = a
+        .iter()
+        .filter(|(k, _)| !skip.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut n = 0;
+    let mut count = |_: &[String], _: &str| {
+        n += 1;
+        if n >= upto {
+            // Enough found: the walk stops here.
+            return Err(CoreError::new("INTERNAL", "enough unread keys"));
+        }
+        Ok(())
+    };
+    // Counting fails only to stop at `upto`.
+    let _ = walk::<T>(
+        doc,
+        &Value::Object(view),
+        decoded,
+        &mut vec![],
+        0,
+        true,
+        &mut count,
+    );
+    n
+}
+
+/// A value of `v`'s shape with nothing in it: what a walk compares a left-out value with, so
+/// every key inside it is probed.
+fn hollow(v: &Value) -> Value {
+    match v {
+        Value::Object(_) => Value::Object(serde_json::Map::new()),
+        Value::Array(xs) => Value::Array(xs.iter().map(hollow).collect()),
+        _ => Value::Null,
+    }
+}
+
+/// What the walk does with an unread key at a path: refuse it, or count it.
+type Found<'a> = dyn FnMut(&[String], &str) -> Result<(), CoreError> + 'a;
+
+/// Walks `input` (at `path` of `doc`) against `decoded`, calling `found` with each key
+/// `decoded` lacks that no field of `T` reads ([`unread`]).
+/// With `deep`, a key `decoded` lacks that a field does read is walked against [`hollow`].
+fn walk<T: DeserializeOwned + PartialEq>(
+    doc: &Value,
+    input: &Value,
+    decoded: &Value,
+    path: &mut Vec<String>,
+    outer: usize,
+    deep: bool,
+    found: &mut Found<'_>,
+) -> Result<(), CoreError> {
     match (input, decoded) {
         (Value::Object(a), Value::Object(b)) => {
             for (k, va) in a {
-                match b.get(k) {
-                    None => probe_key::<T>(doc, path, outer, k)?,
-                    Some(vb) => {
-                        path.push(k.clone());
-                        let r = check_known_fields::<T>(doc, va, vb, path, outer);
-                        path.pop();
-                        r?;
+                let hollowed;
+                let vb = match b.get(k) {
+                    None if unread::<T>(doc, path, outer, k) => {
+                        found(path, k)?;
+                        continue;
                     }
-                }
+                    None if deep => {
+                        hollowed = hollow(va);
+                        &hollowed
+                    }
+                    None => continue,
+                    Some(vb) => vb,
+                };
+                path.push(k.clone());
+                let r = walk::<T>(doc, va, vb, path, outer, deep, found);
+                path.pop();
+                r?;
             }
             Ok(())
         }
         (Value::Array(a), Value::Array(b)) => {
             for (i, (va, vb)) in a.iter().zip(b).enumerate() {
                 path.push(i.to_string());
-                let r = check_known_fields::<T>(doc, va, vb, path, outer);
+                let r = walk::<T>(doc, va, vb, path, outer, deep, found);
                 path.pop();
                 r?;
             }
@@ -100,16 +191,16 @@ fn check_known_fields<T: DeserializeOwned + PartialEq>(
     }
 }
 
-/// `INVALID_OP` when `doc` with `key` (of the object at `path`, past its first `outer`
-/// segments) set to [`PROBE`] decodes to the same `T` as `doc` does: no field read the key.
-fn probe_key<T: DeserializeOwned + PartialEq>(
+/// Whether `doc` with `key` (of the object at `path`, past its first `outer` segments) set to
+/// [`PROBE`] decodes to the same `T` as `doc` does: no field read the key.
+fn unread<T: DeserializeOwned + PartialEq>(
     doc: &Value,
     path: &[String],
     outer: usize,
     key: &str,
-) -> Result<(), CoreError> {
+) -> bool {
     let Ok(original) = serde_json::from_value::<T>(doc.clone()) else {
-        return Ok(());
+        return false;
     };
     let mut probed = doc.clone();
     let mut at = &mut probed;
@@ -120,17 +211,14 @@ fn probe_key<T: DeserializeOwned + PartialEq>(
             Value::Array(v) => seg.parse::<usize>().ok().and_then(|i| v.get_mut(i)),
             _ => None,
         };
-        let Some(next) = next else { return Ok(()) };
+        let Some(next) = next else { return false };
         at = next;
     }
     let Value::Object(obj) = at else {
-        return Ok(());
+        return false;
     };
     obj.insert(key.to_string(), Value::String(PROBE.into()));
-    match serde_json::from_value::<T>(probed) {
-        Ok(t) if t == original => Err(unknown(path, key)),
-        _ => Ok(()),
-    }
+    matches!(serde_json::from_value::<T>(probed), Ok(t) if t == original)
 }
 
 fn pointer(path: &[String], key: &str) -> String {

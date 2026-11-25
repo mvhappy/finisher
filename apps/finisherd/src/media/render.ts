@@ -19,11 +19,11 @@
 // the RPC answers `{job}` (`wait: false`, how `fin render` follows it) or waits for the export
 // report. The params carry the timeline's resolution from the facts (the kind sizes its memory
 // by it; `prepare` refuses one that is not the timeline's). `PostRender` is the kind's (`jobs/kinds/media.render.ts`).
-import type { FinError, JobOwner, JobView, Principal, Session } from "@finisher/contracts";
+import { actsForAgent, type FinError, isAgentSession, type JobOwner, type JobView, type Principal, type Session } from "@finisher/contracts";
 import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
 import { renderFactsDigest, templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { type HookAt, type HookEngine, hookBlockedError, type SessionNotices } from "../hooks/engine.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { MEDIA_RENDER } from "../jobs/kinds/media.render.ts";
@@ -119,7 +119,7 @@ export function refusalError(report: PreflightReport): FinError {
   if (first === undefined) return finError("INTERNAL", "a preflight refusal without a refusal", {});
   const more = rest.length === 0 ? "" : ` (and ${rest.length} more: ${rest.map((r) => r.code).join(", ")})`;
   const details = typeof first.details === "object" && first.details !== null ? first.details : {};
-  return finError(first.code, `${first.message}${more}`, { ...details, refusals: report.refusals, warnings: report.warnings }, first.fix);
+  return finErrorRaw(first.code, `${first.message}${more}`, { ...details, refusals: report.refusals, warnings: report.warnings }, first.fix);
 }
 
 /** Whether the media cache holds a current `1080` proxy of an asset's content (by its model fingerprint), serving `projectId`. */
@@ -131,12 +131,12 @@ export function cacheProxyOf(cache: () => { currentProxy(fingerprint: string, pr
 }
 
 /** Principals whose export is confined to their project's folder (review B1); a person's is not (Decision 17). */
-export const confinedPrincipal = (p: Principal): boolean => p.kind === "agent" || p.kind === "mcp";
+export const confinedPrincipal = actsForAgent;
 
 function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
   if (job.state === "succeeded") return Effect.succeed(job.result);
   const e = job.error;
-  return Effect.fail(e == null ? finError("JOB_FAILED", `the export ended ${job.state}`, { job: job.id, state: job.state }) : finError(e.code, e.message, e.details, e.fix));
+  return Effect.fail(e == null ? finError("JOB_FAILED", `the export ended ${job.state}`, { job: job.id, state: job.state }) : finErrorRaw(e.code, e.message, e.details, e.fix));
 }
 
 /**
@@ -211,7 +211,7 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
     // `PreRender` (Decision 19): after the preflight passed, before anything is submitted.
     if (deps.hooks !== undefined) {
       const p = caller.principal;
-      const session = p.kind === "agent" ? deps.hooks.sessions?.get(p.id) : undefined;
+      const session = isAgentSession(p) ? deps.hooks.sessions?.get(p.id) : undefined;
       const at: HookAt = { projectId: req.projectId, principal: p, ...(session === undefined ? {} : { session }), names: [MEDIA_RENDER] };
       const payload = { projectId: req.projectId, timeline: facts.timeline, branch, rev: facts.rev, range: { from: facts.range.from, to: facts.range.to }, template: name, purpose, destination: pf.destination.file, dryRun: false };
       const out = yield* deps.hooks.engine.fire("PreRender", at, payload);
@@ -240,7 +240,8 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
       ...(confine ? { confine: "project" as const } : {}),
     };
     const job = yield* deps.engine.submit(caller.owner, { kind: MEDIA_RENDER, params, project: req.projectId });
-    if (req.wait === false) return { job, ...said };
+    // The job by its id (#571 item 4), and its state for the follow's first line.
+    if (req.wait === false) return { job: job.id, state: job.state, ...said };
     const [done] = yield* deps.engine.wait([job.id], { timeoutMs: RENDER_WAIT_MS }).pipe(
       Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the export keeps running: fin wait <job>") : e)),
     );

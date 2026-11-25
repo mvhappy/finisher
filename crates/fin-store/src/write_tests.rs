@@ -23,6 +23,9 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
 }
@@ -30,7 +33,7 @@ fn tx(id: &str, base_rev: u64, ops: Vec<Op>) -> Tx {
 fn asset() -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         secs(60),
         Some(VideoInfo {
             width: 1920,
@@ -41,7 +44,7 @@ fn asset() -> Op {
             pixel_aspect: None,
         }),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -328,7 +331,7 @@ fn db_snapshot(
     seq: u64,
     p: &fin_core::Project,
 ) -> Result<(), StoreError> {
-    crate::db::insert_snapshot(ctx.txn, branch, seq, p)
+    crate::db::insert_snapshot(ctx.txn, branch, seq, p).map(drop)
 }
 
 /// The note is the last write's: a retry loop that is deduped, then writes again (its record
@@ -371,4 +374,153 @@ fn a_dry_run_edit_under_a_checkpoints_key_is_idem_key_reused() {
         .into();
     assert_eq!(e.code, "IDEM_KEY_REUSED", "{e:?}");
     assert_eq!(e.details["kind"], "checkpoint", "{e:?}");
+}
+
+/// Second review of batch 1, blocker 2: once a write has changed rows, a warm branch it reads
+/// next still has its partial mark derived again when another connection wrote since (a
+/// newer snapshot at its head), so the write is refused there.
+#[test]
+fn a_write_past_its_first_append_sees_another_connections_mark() {
+    let (_tmp, mut s) = store();
+    let br = s
+        .create_branch(crate::BranchCreate {
+            tx_id: "mk".into(),
+            author: "test".into(),
+            name: Some("try".into()),
+            from: MAIN.into(),
+            at: None,
+            dry_run: false,
+            args_hash: None,
+        })
+        .unwrap()
+        .branch
+        .id;
+    let (rev, state) = s.snapshot(&br).unwrap();
+    assert_eq!(rev, 2);
+    let mut v = serde_json::to_value(&state).unwrap();
+    v["schemaVersion"] = (SCHEMA_VERSION + 1).into();
+    v["minModelSchemaVersion"] = SCHEMA_VERSION.into();
+    v["novel"] = serde_json::json!({ "x": 1 });
+    let other = rusqlite::Connection::open(s.db_path()).unwrap();
+    other
+        .execute(
+            "UPDATE snapshots SET json = ?1 WHERE branch = ?2 AND seq = 2",
+            params![v.to_string(), br],
+        )
+        .unwrap();
+    let a1 = tg(&s, "a1");
+    let head = s.head(MAIN);
+    let err = s
+        .write("w1", false, |ctx| {
+            let d = edit(ctx, "w1", vec![insert(&a1, "$x", 5, 1)])?;
+            ctx.append(d)?;
+            ctx.refuse_partial(&br)
+        })
+        .unwrap_err();
+    assert_eq!(err.code(), "NEWER_FORMAT");
+    // Third review of batch 1: the append before the refusal is rolled back with it.
+    assert_eq!(s.head(MAIN), head);
+    assert_eq!(s.tx_status("w1").unwrap(), TxStatus::Unknown);
+}
+
+/// Second review of batch 1, blocker 5: a write's own append keeps the head's partial
+/// watermark, so the next edit on the same connection runs no lineage scan.
+#[test]
+fn an_own_append_runs_no_lineage_scan() {
+    let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
+    s.commit(tx("m3", 2, vec![insert(&a1, "$x", 5, 1)]))
+        .unwrap();
+    let before = crate::partial::scans();
+    s.commit(tx("m4", 3, vec![insert(&a1, "$y", 6, 1)]))
+        .unwrap();
+    s.commit(tx("m5", 4, vec![insert(&a1, "$z", 7, 1)]))
+        .unwrap();
+    assert_eq!(s.head(MAIN), 5);
+    assert_eq!(crate::partial::scans(), before);
+}
+
+/// Fourth review of batch 1 (finding 8): on a project with nothing above this model version,
+/// the partial mark (compaction's `.fsnap` check, a diffs fill, a fork during an import) is
+/// two index probes and one snapshot row's JSON: no head is built, no row of `txs` is read.
+#[test]
+fn the_mark_of_an_ordinary_branch_builds_nothing() {
+    let (_tmp, mut s) = store();
+    let a1 = tg(&s, "a1");
+    s.commit(tx("m3", 2, vec![insert(&a1, "$x", 5, 1)]))
+        .unwrap();
+    let (before, replays) = (crate::partial::scans(), crate::db::replays_for_test());
+    for seq in [1, 3] {
+        assert_eq!(crate::partial::mark_at(&s.conn, MAIN, seq).unwrap(), None);
+    }
+    assert_eq!(crate::partial::scans(), before, "no head built");
+    assert_eq!(crate::db::replays_for_test(), replays, "no state built");
+    let plan: Vec<String> = s
+        .conn
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::partial::NEWER_PROBE
+        ))
+        .unwrap()
+        .query_map(rusqlite::params![MAIN, 0, i64::MAX, 9], |r| {
+            r.get::<_, String>(3)
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        plan.iter()
+            .any(|p| p.contains("USING COVERING INDEX txs_newer")),
+        "{plan:?}"
+    );
+}
+
+/// Fifth review of batch 1 (O1, O2): whether a snapshot row is plain is read from its kind
+/// columns through `snapshots_kind`, never its JSON: every row the store writes has them, a
+/// row whose JSON is updated in place has them cleared (and is read from its JSON again).
+#[test]
+fn a_snapshot_rows_kind_is_read_from_the_index() {
+    let (_tmp, s) = store();
+    let kind = |seq: i64| -> (Option<i64>, Option<i64>) {
+        s.conn
+            .query_row(
+                "SELECT model_version, partial FROM snapshots WHERE branch = ?1 AND seq = ?2",
+                rusqlite::params![MAIN, seq],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        kind(0),
+        (Some(i64::from(fin_core::SCHEMA_VERSION)), Some(0))
+    );
+    for sql in [
+        crate::basis::unplain_probe(),
+        format!(
+            "SELECT seq, {} FROM snapshots WHERE branch = ?1 AND seq >= ?2 AND seq <= ?3",
+            crate::db::PLAIN_SNAPSHOT
+        ),
+    ] {
+        let plan: Vec<String> = s
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(rusqlite::params![MAIN, 0, i64::MAX, 9], |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            plan.iter().any(|p| p.contains("INDEX snapshots_kind")),
+            "{plan:?}"
+        );
+    }
+    s.conn
+        .execute(
+            "UPDATE snapshots SET json = json WHERE branch = ?1 AND seq = 0",
+            [MAIN],
+        )
+        .unwrap();
+    assert_eq!(kind(0), (None, None));
 }

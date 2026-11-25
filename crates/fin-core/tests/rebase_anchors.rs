@@ -73,6 +73,7 @@ fn commit(p: &Project, ops: Vec<Op>) -> (Project, fin_core::CommittedTx) {
     t.tx_id = "tx-a".into();
     let a = fin_core::apply_tx(p, &t, &mut MemIds::after(p)).unwrap();
     let c = fin_core::CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,
@@ -233,7 +234,7 @@ fn undo_of_ripple_delete_goes_back_after_its_left_neighbour() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c3", "t1", secs(30), InsertMode::Ripple)],
     );
     log.undo("main", "alice", "u1").unwrap();
@@ -261,7 +262,7 @@ fn undo_of_ripple_move_goes_back_after_its_left_neighbour() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c3", "t1", secs(40), InsertMode::Ripple)],
     );
     log.undo("main", "alice", "u1").unwrap();
@@ -283,7 +284,7 @@ fn merged_insert_follows_its_moved_anchor() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c3", "t1", secs(40), InsertMode::Ripple)],
     );
     let plan = log.merge("br", "main", "alice", "m1", false).unwrap();
@@ -354,7 +355,7 @@ fn merge_keeps_the_source_order_past_an_earlier_copy() {
     log.commit(
         "main",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c1", "t1", secs(20), InsertMode::Ripple)],
     );
     let plan = log.merge("br", "main", "alice", "m1", false).unwrap();
@@ -386,10 +387,10 @@ fn merged_move_goes_after_the_item_it_followed() {
     log.commit(
         "br",
         "b1",
-        "bob",
+        BOB,
         vec![move_to("c3", "t1", secs(0), InsertMode::Ripple)],
     );
-    let plan = log.merge("main", "br", "bob", "m1", false).unwrap();
+    let plan = log.merge("main", "br", BOB, "m1", false).unwrap();
     assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
     let order: Vec<String> = starts(&log.state("br"), 0)
         .into_iter()

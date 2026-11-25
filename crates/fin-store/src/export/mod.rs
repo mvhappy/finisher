@@ -68,14 +68,14 @@ mod restore;
 mod rows;
 mod step;
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use fin_core::CoreError;
 use serde_json::json;
 
-use crate::reserved::no_links;
+use crate::folder::{FolderKey, SegmentStore, What};
 use crate::segment;
 use crate::tick::StoreAccess;
 use crate::{Store, StoreError};
@@ -95,27 +95,33 @@ pub(crate) const READBACK_DELAY: std::time::Duration = std::time::Duration::from
 /// A file under our name that will not verify this many times is given up (another name).
 pub(crate) const MAX_FAILED_READS: u32 = 3;
 
-pub(crate) fn segments_root(project_dir: &Path) -> PathBuf {
+#[cfg(test)]
+pub(crate) fn segments_root(project_dir: &Path) -> std::path::PathBuf {
     project_dir.join(".finisher").join("segments")
 }
 
 /// The directories temp files are written in: `segments/*`, `snapshots/*` and
 /// `compaction/` by the holder, and `segments/` itself by a listing refresh
 /// (`scan::refresh_listing`, macOS network shares). None reached through a link.
-fn temp_dirs(project_dir: &Path) -> Vec<PathBuf> {
-    let dot = project_dir.join(".finisher");
-    let mut dirs = vec![dot.join("compaction"), dot.join("segments")];
-    for sub in ["segments", "snapshots"] {
-        if no_links(&dot.join(sub)).is_err() {
+fn temp_dirs(folder: &dyn SegmentStore) -> Vec<FolderKey> {
+    let mut dirs = vec![FolderKey::compaction(), FolderKey::segments_root()];
+    for sub in [FolderKey::segments_root(), FolderKey::snapshots_root()] {
+        if folder.validate(std::slice::from_ref(&sub)).is_err() {
             continue;
         }
-        for d in fs::read_dir(dot.join(sub)).into_iter().flatten().flatten() {
-            if d.file_type().is_ok_and(|t| t.is_dir()) {
-                dirs.push(d.path());
+        for d in folder
+            .list_names(&sub, true)
+            .into_iter()
+            .flat_map(|l| l.entries)
+        {
+            if d.what.is_some_and(|w| w.is_ok_and(|w| w == What::Dir))
+                && let Some(key) = d.key
+            {
+                dirs.push(key);
             }
         }
     }
-    dirs.retain(|d| no_links(d).is_ok());
+    dirs.retain(|d| folder.validate(std::slice::from_ref(d)).is_ok());
     dirs
 }
 
@@ -255,7 +261,7 @@ pub(crate) fn export_with<A: StoreAccess>(
     };
     let swept = sweep.map(|mut t| {
         let fenced = || fence.quick_check().is_ok() && !twin.marked();
-        t.sweep(&temp_dirs(&dirs_of), now, &fenced);
+        t.sweep(dirs_of.as_ref(), &temp_dirs(dirs_of.as_ref()), now, &fenced);
         t
     });
     let Some(branches) = access.with(|s| after_sweep(s, now, force, swept)) else {
@@ -311,7 +317,10 @@ pub(crate) fn export_with<A: StoreAccess>(
 }
 
 /// Under the lock: whether this server may export now (in memory), and the temp sweep if due.
-fn begin(store: &mut Store, now: Instant) -> Option<(Fence, Option<TempSweep>, PathBuf)> {
+fn begin(
+    store: &mut Store,
+    now: Instant,
+) -> Option<(Fence, Option<TempSweep>, Arc<dyn SegmentStore>)> {
     if store.read_only().is_some() || store.export.lease.quick_check().is_err() {
         return None;
     }
@@ -320,7 +329,7 @@ fn begin(store: &mut Store, now: Instant) -> Option<(Fence, Option<TempSweep>, P
         .last_sweep
         .is_none_or(|t| now.saturating_duration_since(t) >= SWEEP_EVERY);
     let sweep = due.then(|| std::mem::take(&mut store.export.temps));
-    Some((store.export.lease.fence(), sweep, store.project_dir.clone()))
+    Some((store.export.lease.fence(), sweep, store.folder.clone()))
 }
 
 /// Under the lock, after the sweep: the branches to export now, each with its last pending
@@ -399,7 +408,8 @@ fn plan_step(store: &mut Store, branch: &str, last: u64) -> Result<Planned, Stor
         prep: Prep::of(store, branch, first)?,
         rows,
         prev,
-        dir: segments_root(&store.project_dir).join(branch),
+        folder: store.folder.clone(),
+        dir: FolderKey::segments(branch)?,
         retry,
         fence: store.export.lease.fence(),
         twin: store.twin_mark(),

@@ -176,6 +176,12 @@ describe("the claude variant", () => {
     expect(claudeCodeHarness({ model: "opus" }).startFields(FORMAT)).toEqual({ harness: "claudeCode", model: "opus" });
   }, 120_000);
 
+  it("plans a model the eval tag takes but the old stored pattern refused (#621)", async () => {
+    const r = await evalCli("plan", [FORMAT], ORACLE, { args: ["--model", "sonnet[1m]"] });
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    expect(r.lines[0]).toBe("eval plan: 1 tasks x 1 CLIs (claude=claudeCode:sonnet[1m])");
+  }, 120_000);
+
   it("cost_basis_subscription_recorded: a plan sign-in's session records costBasis subscription, and the run goes on", async () => {
     const r = await happyRun();
     expect(r.code, r.errs.join("\n")).toBe(0);

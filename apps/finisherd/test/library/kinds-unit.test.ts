@@ -129,12 +129,13 @@ describe("host calls", () => {
     expect(lines.args).toEqual(["L1", { fileIds: [7], hydrate: false }]);
     const onCall = s.registry.family("library")!.onCall!;
     const ctx: CallCtx = { job: view, role: "worker", owner: view.owner };
-    const probe = { kind: "image", fingerprint: "fp1:ab", size: 10, image: { width: 4, height: 3 } };
+    const fp = `fp2:${"ab".repeat(32)}`;
+    const probe = { kind: "image", fingerprint: fp, size: 10, image: { width: 4, height: 3 } };
     const v = libraryProbeVersion();
-    await Effect.runPromise(onCall(ctx, "library.probed", { results: [{ file: 7, fingerprint: "fp1:ab", probe, probeVersion: v, state: "present" }] }));
+    await Effect.runPromise(onCall(ctx, "library.probed", { results: [{ file: 7, fingerprint: fp, probe, probeVersion: v, state: "present" }] }));
     const applied = s.rec.calls.find((c) => c.method === "applyProbed")!;
     expect(applied.args[1]).toEqual([
-      { fileId: 7, size: 10, mtimeNs: "5", fp: "fp1:ab", probe, probeVersion: v, state: "present", code: null, kind: "image", durationMs: null, width: 4, height: 3 },
+      { fileId: 7, size: 10, mtimeNs: "5", fp, probe, probeVersion: v, state: "present", code: null, kind: "image", durationMs: null, width: 4, height: 3 },
     ]);
     // A changed file is never stored: its directory is rescanned.
     await Effect.runPromise(onCall(ctx, "library.probed", { results: [{ file: 7, probeVersion: v, state: "changed", code: "FILE_CHANGED" }] }));
@@ -145,6 +146,10 @@ describe("host calls", () => {
     // A worker cannot claim another probe version (a higher one would keep the file from being probed again).
     for (const probeVersion of [libraryProbeVersion() + 1, libraryProbeVersion() - 1, 1_000_000]) {
       expect(await failCode(onCall(ctx, "library.probed", { results: [{ file: 7, probeVersion, state: "present" }] }))).toBe("INVALID_REQUEST");
+    }
+    // The catalog holds `fp2` only (arch D40): a worker's `fp1`, or a malformed `fp2`, is refused.
+    for (const fingerprint of [`fp1:${"ab".repeat(32)}`, "fp2:ab", `fp2:${"AB".repeat(32)}`, `blake3:${"ab".repeat(32)}`]) {
+      expect(await failCode(onCall(ctx, "library.probed", { results: [{ file: 7, fingerprint, probeVersion: v, state: "present" }] })), fingerprint).toBe("INVALID_REQUEST");
     }
     const many = Array.from({ length: 33 }, () => ({ file: 7, probeVersion: v, state: "present" }));
     expect(await failCode(onCall(ctx, "library.probed", { results: many }))).toBe("INVALID_REQUEST");
@@ -224,8 +229,8 @@ describe("outcomes", () => {
   const o = (state: string, more: Partial<ProbeOutcome> = {}): ProbeOutcome => ({ file: 1, probeVersion: 1, state, ...more });
 
   test("states_map_to_rows_or_rescans", () => {
-    expect(planProbed([o("unreadable", { code: "ASSET_UNREADABLE", fingerprint: "fp1:x" })], expected).rows[0]).toMatchObject({
-      state: "probeFailed", code: "ASSET_UNREADABLE", fp: "fp1:x", probe: null,
+    expect(planProbed([o("unreadable", { code: "ASSET_UNREADABLE", fingerprint: "fp2:x" })], expected).rows[0]).toMatchObject({
+      state: "probeFailed", code: "ASSET_UNREADABLE", fp: "fp2:x", probe: null,
     });
     expect(planProbed([o("skipped", { code: "KIND_FILTER" })], expected).rows[0]).toMatchObject({ state: "skipped", code: "KIND_FILTER" });
     for (const s of ["changed", "missing", "cloudOnly"]) {

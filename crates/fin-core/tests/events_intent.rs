@@ -30,8 +30,14 @@ fn raw_tx() -> Tx {
         "branch": "feature-secret", "baseRev": 3, "schemaVersion": 2,
         "argsHash": args_hash(),
         "ops": [
-            { "op": "asset.add", "id": "$a", "path": "/home/alice/Secret Project/Clip.MP4",
+            { "op": "asset.add", "id": "$a",
+              "location": { "root": { "kind": "legacy" },
+                            "path": "/home/alice/Secret Project/Clip.MP4" },
               "fingerprint": "f1", "duration": "10" },
+            { "op": "asset.update", "id": "a1", "kind": "media",
+              "location": { "root": { "kind": "library", "id": "01jd8x3k5q7r9t1v3w5y7z9a2b" },
+                            "path": "Secret Project/Clip 2.mov" },
+              "fingerprint": "f2", "duration": "10" },
             { "op": "item.trim", "item": "c1", "edge": "start", "delta": "1", "mode": "ripple" },
         ],
     }))
@@ -76,12 +82,31 @@ fn intent_never_keeps_author_tx_id_args_hash_or_path() {
     let fin_core::Op::AssetAdd(add) = &intent.ops()[0] else {
         panic!()
     };
-    let token = PathRef::from_token(&add.path).expect("a path token");
+    // A `legacy` location is its schema-8 path, absolute: `other`.
+    let token = PathRef::from_token(&add.location.path).expect("a path token");
     assert_eq!(token.root, PathRoot::Other);
     assert_eq!(token.ext.map(|e| e.as_str()), Some("mp4"));
     assert_eq!(token.hash, Hashed::keyed(path.as_bytes(), &key));
-    assert_eq!(token.token(), add.path);
-    assert_eq!(intent.ops()[1].name(), "item.trim");
+    assert_eq!(token.token(), add.location.path);
+    assert_eq!(add.location.root, fin_core::AssetRoot::Legacy);
+    // An update's location is keyed too, under its root; the library id stays.
+    let fin_core::Op::AssetUpdate(update) = &intent.ops()[1] else {
+        panic!()
+    };
+    let token = PathRef::from_token(&update.location.path).expect("a path token");
+    assert_eq!(token.root, PathRoot::Library);
+    assert_eq!(token.ext.map(|e| e.as_str()), Some("mov"));
+    assert_eq!(
+        token.hash,
+        Hashed::keyed(b"Secret Project/Clip 2.mov", &key)
+    );
+    assert_eq!(
+        update.location.root,
+        fin_core::AssetRoot::Library {
+            id: "01jd8x3k5q7r9t1v3w5y7z9a2b".into()
+        }
+    );
+    assert_eq!(intent.ops()[2].name(), "item.trim");
     // A canonical ULID txId and a branch id are kept as they are.
     let kept = IntentTx::from_tx(trims(1), &key);
     assert_eq!(kept.tx_id().as_str(), ULID_TX);
@@ -132,9 +157,12 @@ fn intent_decode_refuses_a_raw_path() {
     let back: IntentTx = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(back, intent);
     assert_eq!(back.bytes(), intent.bytes());
-    v["ops"][0]["path"] = json!("/home/alice/a.mp4");
+    let mut update = v.clone();
+    update["ops"][1]["location"]["path"] = json!("Secret/a.mp4");
+    assert!(serde_json::from_value::<IntentTx>(update).is_err());
+    v["ops"][0]["location"]["path"] = json!("/home/alice/a.mp4");
     assert!(serde_json::from_value::<IntentTx>(v.clone()).is_err());
-    let spec = kind("log.commit", 2).unwrap();
+    let spec = kind("log.commit", 3).unwrap();
     let payload = json!({ "record": "edit", "outcome": "accepted", "micros": 1, "intent": [v] });
     assert_eq!(
         decode_payload(spec, &payload).unwrap_err().code,
@@ -307,5 +335,115 @@ fn every_kind_fin_sends_has_a_wire_form() {
             "agent.approval",
             "review.verdict"
         ]
+    );
+}
+
+// `seenRev` and `stack` (#645; arch §21.1) -----------------------------------------------------
+
+/// A rollback's record as the store keeps it: the window its author read, the agent session's
+/// stack it acts on, and a `subject` (reserved: nothing writes one yet).
+fn seen_tx() -> Tx {
+    tx_from(json!({
+        "txId": ULID_TX, "author": "Someone Real", "branch": "br12", "baseRev": 4,
+        "schemaVersion": 2, "seenRev": 3, "stack": "agent:editor:s1", "subject": "owner",
+        "ops": [{ "op": "item.trim", "item": "c1", "edge": "end", "delta": "1/2", "mode": "ripple" }],
+    }))
+}
+
+#[test]
+fn intent_keeps_seen_rev_and_a_keyed_stack() {
+    let intent = IntentTx::from_tx(seen_tx(), &key);
+    assert_eq!(intent.seen_rev(), Some(3));
+    let stack = intent.stack().expect("a stack");
+    assert_eq!(stack, &Hashed::keyed(b"agent:editor:s1", &key));
+    // The same keyed hash as that stack's author: a rollback joins the session's own records.
+    let theirs = tx_from(json!({
+        "txId": ULID_TX, "author": "agent:editor:s1", "branch": "br12", "baseRev": 1,
+        "schemaVersion": 2, "ops": [],
+    }));
+    assert_eq!(IntentTx::from_tx(theirs, &key).author(), stack);
+    let text = serde_json::to_string(&intent).unwrap();
+    assert!(text.contains(r#""seenRev":3"#), "{text}");
+    assert!(!text.contains("agent:editor"), "{text}");
+    let back: IntentTx = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, intent);
+    assert_eq!((back.bytes(), intent.bytes()), (text.len(), text.len()));
+    // Absent: neither member is written.
+    let bare = serde_json::to_string(&IntentTx::from_tx(trims(1), &key)).unwrap();
+    assert!(
+        !bare.contains("seenRev") && !bare.contains("stack"),
+        "{bare}"
+    );
+}
+
+#[test]
+fn no_subject_in_any_intent() {
+    let text = serde_json::to_string(&TxIntent::from_txs([seen_tx(), raw_tx()], &key)).unwrap();
+    assert!(
+        !text.contains("subject") && !text.contains("owner"),
+        "{text}"
+    );
+    let schema = (kind("log.commit", 3).unwrap().schema)();
+    let props = &schema["$defs"]["IntentTx"]["properties"];
+    assert!(props.get("subject").is_none(), "{props}");
+    let stack = &props["stack"];
+    let r = stack.get("$ref").unwrap_or(&stack["allOf"][0]["$ref"]);
+    assert_eq!(r, &json!("#/$defs/Hashed"), "{stack}");
+    assert!(props.get("seenRev").is_some(), "{props}");
+    // A stored intent naming one reads without it.
+    let mut v = serde_json::to_value(IntentTx::from_tx(seen_tx(), &key)).unwrap();
+    v["subject"] = json!("owner");
+    let read: IntentTx = serde_json::from_value(v).unwrap();
+    assert!(!serde_json::to_string(&read).unwrap().contains("subject"));
+}
+
+/// A refused write's intent is the request's normalised tx (`fin-node` `commit_log`), with the
+/// `seenRev` it was judged at.
+#[test]
+fn refused_write_intent_keeps_seen_rev() {
+    let normal = fin_core::normalize(seen_tx()).unwrap();
+    let intent = TxIntent::from_txs([normal], &key);
+    assert_eq!(intent.0[0].seen_rev(), Some(3));
+    let mut c = LogCommit {
+        outcome: CommitOutcome::Conflict,
+        ..commit()
+    };
+    assert!(c.attach_intent(intent, 0));
+    let v = serde_json::to_value(AnyPayload::from(c)).unwrap();
+    assert_eq!(v["intent"][0]["seenRev"], json!(3));
+}
+
+/// `log.commit` v2 (before #645) is a v3 payload without `seenRev` and `stack`: a stored line
+/// reads as v3, redacts by v3's schema and re-serialises byte-equal; it is never received.
+#[test]
+fn log_commit_v2_reads_as_v3() {
+    let text = include_str!("events_golden/log_commit_v2.json").trim_end();
+    let v3 = kind("log.commit", 3).unwrap();
+    let v2 = kind("log.commit", 2).expect("v2 lines stay readable");
+    assert!(
+        !kinds().iter().any(|k| std::ptr::eq(k, v2)),
+        "v2 is not current"
+    );
+    assert!(!v2.training_only && !v2.reserved);
+    assert_eq!((v2.schema)(), (v3.schema)());
+    let stored: Value = serde_json::from_str(text).unwrap();
+    let p = decode_payload(v2, &stored).unwrap();
+    assert!(std::ptr::eq(p.kind(), v3));
+    assert_eq!(
+        serde_json::to_string(&serde_json::to_value(&p).unwrap()).unwrap(),
+        text
+    );
+    let mut kept = stored.clone();
+    redact(v2, &mut kept, Purposes::ALL);
+    assert_eq!(serde_json::to_string(&kept).unwrap(), text);
+    let mut meta = stored.clone();
+    redact(v2, &mut meta, Purposes::DIAGNOSTICS);
+    assert!(meta.get("intent").is_none() && meta["micros"] == json!(812));
+    assert!(blob_refs(v2, &stored).is_empty());
+    assert_eq!(
+        validate_payload(v2, &stored, &key, &ScrubCtx::default())
+            .unwrap_err()
+            .code,
+        "EVENT_KIND_UNKNOWN"
     );
 }

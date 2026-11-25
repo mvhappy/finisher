@@ -81,7 +81,14 @@ fn fp(op: &Op, a: &fin_core::Applied) -> fin_core::rebase::Footprint {
 }
 
 fn font_asset() -> Op {
-    let mut a = AssetAdd::media("$f", "/fonts/test.ttf", secs(1), None, None, "fp");
+    let mut a = AssetAdd::media(
+        "$f",
+        fin_core::AssetLocation::project("fonts/test.ttf"),
+        secs(1),
+        None,
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     a.kind = AssetKind::Font;
     a.duration = None;
     a.font = Some(FontFile {
@@ -379,6 +386,8 @@ fn unpin_in_use_refused() {
         name: "S".into(),
         from: None,
         set: BTreeMap::new(),
+        safe_area: None,
+        origin: None,
     };
     let q = apply(&p, vec![add.into()]).project;
     let e = try_apply(&q, vec![unpin(INTER)]).unwrap_err();
@@ -428,6 +437,8 @@ fn undo_of_a_planned_pin_skips_the_use_check() {
         name: "S".into(),
         from: None,
         set: BTreeMap::new(),
+        safe_area: None,
+        origin: None,
     };
     let before = apply(&with_caption_track(), vec![style.into()]).project;
     let import = apply(

@@ -66,6 +66,13 @@ export function rootsDir(): string {
 }
 
 /** Writes a tree under `root`: `files[dir] = names` (each file `size` bytes, PNGs for `.png`). */
+/**
+ * A PNG of one pixel whose bytes are `name`'s own (trailing bytes after `IEND`, which a probe
+ * ignores): fp2 reads no mtime (arch D40), so files that need distinct fingerprints need
+ * distinct bytes.
+ */
+export const distinctPng = (name: string): Buffer => Buffer.concat([PNG_1X1, Buffer.from(name)]);
+
 export function tree(root: string, files: Readonly<Record<string, ReadonlyArray<string>>>, size = 16): void {
   for (const [dir, names] of Object.entries(files)) {
     const d = join(root, dir);

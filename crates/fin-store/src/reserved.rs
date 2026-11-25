@@ -84,11 +84,6 @@ pub(crate) fn subdirs(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// `.finisher` of `project_dir` is a real directory (not missing, not a link, not a file).
-pub(crate) fn dot_is_dir(project_dir: &Path) -> bool {
-    std::fs::symlink_metadata(project_dir.join(DOT)).is_ok_and(|m| m.is_dir())
-}
-
 #[cfg(any(test, feature = "test-hooks"))]
 fn failing_set() -> &'static std::sync::Mutex<std::collections::HashSet<PathBuf>> {
     static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
@@ -135,7 +130,6 @@ mod tests {
         let dot = project.join(DOT);
         std::fs::create_dir_all(dot.join("segments")).unwrap();
         assert!(no_links(&dot.join("segments/main")).is_ok());
-        assert!(dot_is_dir(&project));
         let real = outside.path().join("elsewhere");
         std::fs::create_dir(&real).unwrap();
         std::os::unix::fs::symlink(&real, dot.join("segments/main")).unwrap();

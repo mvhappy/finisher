@@ -202,6 +202,8 @@ fn run_long<T>(
     if let Some((job, outcome)) = crate::auto::stop_backup(inner) {
         store.finish_backup(&job, &outcome);
     }
+    // A long call cancels the in-session seed rebuild (#578): it is due again afterwards.
+    crate::auto::stop_seed_rebuild(inner);
     let result = catch_unwind(AssertUnwindSafe(|| {
         #[cfg(feature = "test-hooks")]
         inner.hooks.long_call_delay();
@@ -254,6 +256,7 @@ pub(crate) fn close_now(inner: &Shared) -> Result<()> {
     }
     // Maintenance has stopped, so no backup starts after this one.
     drop(crate::auto::stop_backup(inner));
+    crate::auto::stop_seed_rebuild(inner);
     let store = {
         let mut g = lock(&inner.state);
         match std::mem::replace(&mut *g, State::Closed) {

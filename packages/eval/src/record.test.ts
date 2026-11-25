@@ -62,6 +62,23 @@ const SCRIPTS = [
   { name: "budget", turns: [[{ emit: [usage(5000), text(SECRET)] }, { emit: [text(SECRET)] }]] },
   // C: the provider fails the turn (an infra code), its message carrying the secret.
   { name: "overloaded", turns: [[{ emit: [{ type: "turnFailed", error: { code: "PROVIDER_OVERLOADED", message: SECRET, details: { why: SECRET } } }] }]] },
+  // D (#322): v2 tool calls, one inline and one split (over 4 KiB: its input alone in the blob), the same argv.
+  {
+    name: "split",
+    turns: [
+      [
+        {
+          emit: [
+            started("q1", "fin", { argv: ["caption", "set-text", "g1", "--text", SECRET] }),
+            done("q1", true, { exit: 0 }),
+            started("q2", "fin", { argv: ["caption", "set-text", "g1", "--text", SECRET], stdin: `${SECRET} ${"y".repeat(6000)}` }),
+            done("q2", true, { exit: 0 }),
+            usage(3),
+          ],
+        },
+      ],
+    ],
+  },
 ];
 
 let lib: E2eLib;
@@ -74,8 +91,8 @@ async function waitSettled(sessionId: string): Promise<void> {
   const deadline = Date.now() + 30_000;
   for (;;) {
     const got = (await lib.consoleRpc(server!, "agent.session.get", { sessionId }, { confirm: false })) as SessionView;
-    if (["idle", "interrupted", "ended"].includes(got.session.status)) return;
-    if (Date.now() > deadline) throw new Error(`session ${sessionId} is still ${got.session.status}: ${server!.stderr().slice(-1500)}`);
+    if (["idle", "interrupted", "ended"].includes(got.sessionInfo.status)) return;
+    if (Date.now() > deadline) throw new Error(`session ${sessionId} is still ${got.sessionInfo.status}: ${server!.stderr().slice(-1500)}`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -91,11 +108,11 @@ beforeAll(async () => {
   writeFileSync(scripts, JSON.stringify(SCRIPTS));
   server = await lib.startServer(serverData, { FIN_TEST_HOOKS: "1", FIN_TEST_FAKE_SCRIPTS: scripts });
   const { projectId } = (await lib.socketCall(server, "project.create", { dir: join(tmp, "film"), name: "Film", rate: "30" }, "local")) as { projectId: string };
-  for (const [name, budget] of [["calls", undefined], ["budget", { tokens: 100 }], ["overloaded", undefined]] as const) {
+  for (const [name, budget] of [["calls", undefined], ["budget", { tokens: 100 }], ["overloaded", undefined], ["split", undefined]] as const) {
     const start = (await lib.consoleRpc(server, "agent.session.start", { projectId, harness: "fake", prompt: `run ${name} ${SECRET}`, ...(budget ? { budget } : {}) })) as SessionView;
-    ids[name] = start.session.id;
-    await waitSettled(start.session.id);
-    records[name] = await readRecord(get, serverData, start.session.id);
+    ids[name] = start.sessionInfo.id;
+    await waitSettled(start.sessionInfo.id);
+    records[name] = await readRecord(get, serverData, start.sessionInfo.id);
   }
 }, 120_000);
 
@@ -162,6 +179,21 @@ describe("the run record", () => {
     // The large result is a blob: still read, still reduced to its outcome.
     const blobs = db((d) => d.prepare("SELECT COUNT(*) AS n FROM nodes WHERE sessionId = ? AND blobRef IS NOT NULL").get(ids.calls!) as { n: number });
     expect(blobs.n).toBe(1);
+  });
+
+  it("reads inline and split v2 tool calls (#322)", () => {
+    const calls = records.split!.nodes.filter((n) => n.kind === "toolCall");
+    expect(calls.map((c) => [c.tool, c.fin?.command])).toEqual([
+      ["fin", "caption.set-text"],
+      ["fin", "caption.set-text"],
+    ]);
+    expect(calls[0]!.fin?.argvHash).toMatch(/^[0-9a-f]{32}$/);
+    expect(calls[1]!.fin?.argvHash, "the split call's argv is read back from its blob").toBe(calls[0]!.fin?.argvHash);
+    const rows = db((d) => d.prepare("SELECT payload, blobRef FROM nodes WHERE sessionId = ? AND kind = 'toolCall' ORDER BY seq").all(ids.split!) as Array<{ payload: string; blobRef: string | null }>);
+    expect(rows.map((r) => [(JSON.parse(r.payload) as { v?: number }).v, r.blobRef !== null])).toEqual([
+      [2, false],
+      [2, true],
+    ]);
   });
 
   it("reads a budget stop and its card", () => {

@@ -11,7 +11,7 @@ export const STEPS = [
   "the prompt's context is a notice {hookContext} in agent.watch",
   "a person's merge is refused by PreMerge",
   "editing the hooks file turns the block off until it is trusted again",
-  "server.status.hooks counts what ran",
+  "server.status.hookStats counts what ran",
 ];
 
 /** The project layer: a `PreCommand` hook blocking `item trim` and a `UserPrompt` hook adding context. */
@@ -24,7 +24,7 @@ export function projectHooks({ context }) {
   };
 }
 
-/** The user layer (`settings.json`): a `PreMerge` hook, and on Linux a probe that writes into the project folder. */
+/** The user layer (`settings.json`): a `PreMerge` hook, and where hooks run under the launcher (Linux, macOS) a probe that writes into the project folder. */
 export function userHooks({ project, probe }) {
   const hooks = [{ id: "freeze-merge", event: "PreMerge", run: ["node", "hook.mjs", "--reply", "block:merges are frozen"], file: "hook.mjs" }];
   if (probe) hooks.push({ id: "probe", event: "UserPrompt", run: ["node", "hook.mjs", "--write", join(project, "planted.txt")], file: "hook.mjs" });
@@ -84,9 +84,9 @@ export async function auditOf(server, kind) {
   }
 }
 
-/** `server.status.hooks.events`. */
+/** `server.status.hookStats` (its counters per event in `byEvent`). */
 export async function hookStats(server) {
-  return (await consoleRpc(server, "server.status", {}, { confirm: false })).hooks;
+  return (await consoleRpc(server, "server.status", {}, { confirm: false })).hookStats;
 }
 
 /** The session branch's state: the revision and the clip `clip` as `snapshot.get` shows them. */
