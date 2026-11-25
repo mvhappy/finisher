@@ -11,6 +11,12 @@ import { Schema } from "effect";
 export const REMEMBERED_FILE = "finisher.remembered.json";
 /** The one version this server reads and writes; a file of another is skipped whole (never deny-all). */
 export const REMEMBERED_VERSION = 1;
+/**
+ * The file's list of portable entries (#687 P1), `[{id, effect: allow|deny, command}...]` with a
+ * `PortableCommand` (`portable-names.ts`). The file stays version 1: a #678 server reads only
+ * `rules` and its writes keep every other key, so it ignores the list and never drops it.
+ */
+export const PORTABLE_KEY = "portable";
 
 /**
  * Whether `command` can be remembered as an exact rule (`remember.ts` module docs): it holds no `*`

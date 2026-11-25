@@ -44,14 +44,20 @@
 //   revocation that sticks is `finisherd agent rules rm <id>` on the server that remembered it. A
 //   record of the rules file (a remember before #678) is proven only by that file and kept at
 //   trust while it holds it, as before.
+// - **Portable entries** (#687 P1): the file's `portable` list holds `{id, effect, command}` with a
+//   `PortableCommand` (`tool:<Tool>(${project}/<relative>)`, `portable-names.ts`), read as more
+//   remembered rules under the same terms (exact, `allow` or `deny`, ids unique across both lists);
+//   a bad entry is skipped and listed, a `portable` that is no list too (`{id: "portable"}`), never
+//   the whole file. Their allows lift by their portable name only (`rules.ts`), their denies apply
+//   expanded to this server's project folder (`expandPortable`). The file stays version 1.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
+import { PortableCommand, type Rule, RuleCommand, RuleEffect, type RuleLayer, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
 import { CONFIG_FILE_MAX, firstLine, hashOf, RACY_MS, type Read as FileRead, readCached } from "./file-cache.ts";
-import { exactlyRememberable, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
+import { exactlyRememberable, PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import type { ProjectTrust, RuleStore } from "./rule-store.ts";
 
 export { hashOf, RACY_MS };
@@ -172,6 +178,7 @@ function readProject(dir: string): Read {
 
 type Remembered = Pick<RememberedRules, "rules" | "skipped">;
 const decodeEntry = Schema.decodeUnknownOption(FileRule);
+const decodePortable = Schema.decodeUnknownOption(Schema.Struct({ ...FileRule.fields, command: PortableCommand }));
 const fileSkipped = (reason: RememberedSkip): Remembered => ({ rules: [], skipped: [{ reason }] });
 
 /** The remembered file's entries: the exact ones as rules, the rest skipped (module docs). */
@@ -181,15 +188,21 @@ function parseRemembered(j: unknown): Remembered {
   const rules: Rule[] = [];
   const skipped: Array<{ id?: string; reason: RememberedSkip }> = [];
   const seen = new Set<string>();
-  j.rules.forEach((entry, i) => {
-    const id = isObject(entry) && typeof entry.id === "string" ? entry.id.slice(0, 128) : `#${i}`;
-    const d = decodeEntry(entry);
-    if (d._tag === "None" || seen.has(d.value.id)) return void skipped.push({ id, reason: "invalid" });
-    const r = d.value;
-    if (r.effect === "ask" || r.where !== undefined || !exactlyRememberable(r.command)) return void skipped.push({ id, reason: "notExact" });
-    seen.add(r.id);
-    rules.push({ id: r.id, effect: r.effect, command: r.command, layer: "project", source: REMEMBERED_FILE, createdAt: 0 });
-  });
+  const take = (list: readonly unknown[], decode: typeof decodeEntry, exact: (command: string) => boolean, unnamed: string) =>
+    list.forEach((entry, i) => {
+      const id = isObject(entry) && typeof entry.id === "string" ? entry.id.slice(0, 128) : `${unnamed}${i}`;
+      const d = decode(entry);
+      if (d._tag === "None" || seen.has(d.value.id)) return void skipped.push({ id, reason: "invalid" });
+      const r = d.value;
+      if (r.effect === "ask" || r.where !== undefined || !exact(r.command)) return void skipped.push({ id, reason: "notExact" });
+      seen.add(r.id);
+      rules.push({ id: r.id, effect: r.effect, command: r.command, layer: "project", source: REMEMBERED_FILE, createdAt: 0 });
+    });
+  take(j.rules, decodeEntry, exactlyRememberable, "#");
+  // The portable list (module docs): its own entries; one that is no list is skipped whole, never the file.
+  const portable = j[PORTABLE_KEY];
+  if (Array.isArray(portable)) take(portable, decodePortable, (c) => !c.includes("*"), `${PORTABLE_KEY}#`);
+  else if (portable !== undefined) skipped.push({ id: PORTABLE_KEY, reason: "invalid" });
   return { rules, skipped };
 }
 

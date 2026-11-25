@@ -7,7 +7,7 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
-import { REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
+import { PORTABLE_KEY, REMEMBERED_FILE, REMEMBERED_VERSION } from "./remembered-file.ts";
 import { RULES_FILE, RULES_FILE_MAX } from "./trust.ts";
 
 /** Who writes, for its errors: the request field, and a fix's alternative (`, or remember with projectLocal`). */
@@ -91,16 +91,32 @@ export function replaceFile(path: string, bytes: Buffer, mode: number): void {
 export const NEW_MODE = 0o644;
 
 /**
- * `finisher.remembered.json`'s bytes with `entries` appended (`remembered-file.ts`): a new file is
- * `{"version": 1, "rules": [...]}`; one that is not rules, or of another version (a newer server's:
- * `INVALID_REQUEST {reason: unknownVersion}`), is never overwritten.
+ * `finisher.remembered.json`'s bytes with `entries` appended to its `rules` and `portable` to its
+ * `portable` list (`remembered-file.ts`; #687 P1), every other key kept: a new file is
+ * `{"version": 1, "rules": [...]}` (with `portable` when it has some); one that is not rules, or of
+ * another version (a newer server's: `INVALID_REQUEST {reason: unknownVersion}`) is never
+ * overwritten, nor, for a portable entry, one whose `portable` is no list (`invalidRules`).
  */
-export function withRemembered(bytes: Buffer | undefined, entries: readonly Record<string, unknown>[], u: RulesFileUse): Buffer {
-  if (bytes === undefined) return encodeRules({ version: REMEMBERED_VERSION, rules: [...entries] });
+export function withRemembered(bytes: Buffer | undefined, entries: readonly Record<string, unknown>[], u: RulesFileUse, portable: readonly Record<string, unknown>[] = []): Buffer {
+  const more = portable.length === 0 ? {} : { [PORTABLE_KEY]: [...portable] };
+  if (bytes === undefined) return encodeRules({ version: REMEMBERED_VERSION, rules: [...entries], ...more });
   const j = parsedRules(bytes);
   if (j === undefined) throw notRules(u);
   if (j.version !== REMEMBERED_VERSION) {
     throw finError("INVALID_REQUEST", `${REMEMBERED_FILE} is not version ${REMEMBERED_VERSION} (a newer server wrote it?)`, { field: u.field, reason: "unknownVersion" }, `remember on a newer server, or fix ${REMEMBERED_FILE}${u.instead}`);
   }
-  return encodeRules({ ...j, rules: [...j.rules, ...entries] });
+  const held = j[PORTABLE_KEY];
+  // A `portable` that is no list is never written over (a rules entry still goes in, the key kept as it is).
+  if (portable.length > 0 && held !== undefined && !Array.isArray(held)) throw notRules(u);
+  return encodeRules({ ...j, rules: [...j.rules, ...entries], ...(portable.length === 0 ? {} : { [PORTABLE_KEY]: [...((held as unknown[] | undefined) ?? []), ...portable] }) });
+}
+
+/** A remembered file's JSON without the entry `id` in `rules` or `portable` (every other key kept), or undefined: it holds none. */
+export function withoutEntry(j: Record<string, unknown> & { rules: unknown[] }, id: string): Record<string, unknown> | undefined {
+  const drop = (list: unknown[]) => list.filter((r) => !(isObject(r) && r.id === id));
+  const rules = drop(j.rules);
+  const held = j[PORTABLE_KEY];
+  const portable = Array.isArray(held) ? drop(held) : undefined;
+  if (rules.length === j.rules.length && (portable === undefined || portable.length === (held as unknown[]).length)) return undefined;
+  return { ...j, rules, ...(portable === undefined ? {} : { [PORTABLE_KEY]: portable }) };
 }

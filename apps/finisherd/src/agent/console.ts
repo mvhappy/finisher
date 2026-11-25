@@ -402,7 +402,10 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
       decision === "deny"
         ? `This denies approval ${id} (${found.kind}) of session ${found.sessionId}.`
         : `This allows approval ${id} (${found.kind}) of session ${found.sessionId}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
-    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String((found.subject as { command?: unknown } | null)?.command ?? found.kind))} ${remember === "session" ? "for this session" : remember === "project" ? "in the project's shared finisher.remembered.json" : "for this project, on this server only"}.`;
+    // At project, a portable card's rule is its portable name (#687 P1), what the file gets.
+    const named = found.subject as { command?: unknown; portable?: unknown } | null;
+    const ruleText = remember === "project" && typeof named?.portable === "string" ? named.portable : (named?.command ?? found.kind);
+    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String(ruleText))} ${remember === "session" ? "for this session" : remember === "project" ? "in the project's shared finisher.remembered.json" : "for this project, on this server only"}.`;
     return confirmed<{ approval: Approval; rule?: { id: string; layer: string }; notice?: string }>(c, ctx.prompt, `${what}${remembered}`, proceed, "agent.approval.answer", {
       id,
       decision,

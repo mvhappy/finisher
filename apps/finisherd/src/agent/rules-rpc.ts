@@ -20,6 +20,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import { type CommandNaming, NAMING } from "./command-of.ts";
 import { hostPathFlag, localize } from "./localize.ts";
+import { originOf } from "./portable-names.ts";
 import { removeRemembered } from "./remember.ts";
 import type { Clock } from "./clock.ts";
 import type { LayeredRules } from "./rules.ts";
@@ -115,7 +116,8 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         };
         return {
           rules: [
-            ...layered.rules.map((r) => flagged(r, listed(r, true, layered.lifts?.remembered.has(r) === true))),
+            // A remembered portable deny as its file holds it, not as expanded here (#687 P1).
+            ...layered.rules.map((r) => flagged(originOf(r), listed(originOf(r), true, layered.lifts?.remembered.has(r) === true))),
             ...[...(file?.ignored ?? []), ...(file?.remembered.applies === false ? file.remembered.rules : [])].map((r) => flagged(r, listed(r, false))),
           ],
           ...(file === undefined ? {} : { projectRules: file.status }),
