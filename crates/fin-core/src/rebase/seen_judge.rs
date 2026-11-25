@@ -16,10 +16,10 @@
 //!
 //! Before the base, `(w, baseRev]`, everything is compared; after it, `(baseRev, head]`, the
 //! entities and the neighbours of what a trim, slide or merge writes, not the positions, list
-//! slots or her-frame neighbours' lengths (`seen_reads::lengths`): positions there are the
+//! slots or her-frame neighbours' lengths (`seen_frame::lengths`): positions there are the
 //! engine's and [`super::remap_conflict`]'s. So an append raced by another author's append
-//! after the base, which the engine carries past it,
-//! is refused by the identity rule (decided, plan Task 3): it costs a re-read and a retry.
+//! after the base, which the engine carries past it, is refused by the identity rule
+//! (decided, plan Task 3): it costs a re-read and a retry.
 //! Before the base an append after an append passes (plan Task 2 point 3).
 //!
 //! A record of our own author is never compared: our positions are mapped back through its
@@ -50,10 +50,10 @@ use super::footprint::{Footprint, committed_footprints, footprint};
 use super::map::{Assoc, Unmapped};
 use super::seen::{Hit, SEEN_WINDOW_MAX, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
-use super::seen_frame::{earlier, own_record, span_end};
+use super::seen_frame::{earlier, follow, neighbours_differ, own_record, span_end};
 use super::seen_legs::{groups, legs, unshift};
 use super::seen_pos::{back, back_as, exempt, geometry, slot_changes};
-use super::seen_reads::{Plan, Reads, Role, kinds, neighbours_differ};
+use super::seen_reads::{Plan, Reads, Role, kinds};
 
 #[cfg(feature = "test-hooks")]
 thread_local! {
@@ -269,6 +269,7 @@ impl<'a> Judge<'a> {
             }
             // A span keeps its length through another author's record.
             let plan = &mut self.plans[k];
+            follow(plan, &b, &a);
             let ends = plan.spans.iter_mut();
             for (((t, p), end), old) in plan.positions.iter_mut().zip(ends).zip(&exempt) {
                 let len = end.map(|e| e.checked_sub(*p)).transpose()?;
@@ -367,11 +368,14 @@ impl<'a> Judge<'a> {
                 .collect();
             out.push(hit(reason, changes, shifts));
         }
+        let above = |n: usize| plan.above.get(n).copied().unwrap_or_default();
         let nb = plan
             .neighbours
             .iter()
             .zip(b.neighbours.iter().zip(&a.neighbours));
-        if let Some((item, _)) = nb.into_iter().find(|(_, (x, y))| neighbours_differ(x, y)) {
+        let mut nb = nb.enumerate();
+        if let Some((_, (item, _))) = nb.find(|(n, (_, (x, y)))| neighbours_differ(x, y, above(*n)))
+        {
             let track = [b, a]
                 .iter()
                 .flat_map(|r| r.entities.iter().zip(&plan.entities))

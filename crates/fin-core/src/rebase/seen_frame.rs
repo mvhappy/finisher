@@ -21,12 +21,13 @@ use crate::apply::{Applier, ApplyEnv, ApplyMode};
 use crate::error::CoreError;
 use crate::ids::MemIds;
 use crate::model::{Item, Project};
+use crate::ops::Op;
 use crate::ops::util::find_item;
 use crate::time::Rational;
 use crate::tx::{Change, ChangeKind, CommittedTx, Diff, EntityKind, Tx};
 
 use super::map::{Assoc, Mapping};
-use super::seen_reads::{Plan, Sides, around};
+use super::seen_reads::{Around, Plan, Reads, Sides, around};
 
 /// The items `changes` take out of their place: removed, or moved (`updated`, path `start`).
 fn taken(changes: &[Change]) -> BTreeSet<&str> {
@@ -89,8 +90,20 @@ fn beside(
 /// on the other side in a lower state is either her-frame neighbour on that side, which
 /// [`around`] never passes over, or not, and then passing over it there matches her frame;
 /// what lies beyond it is still read, and a her-frame neighbour elsewhere is read by its
-/// length (`seen_reads::lengths`).
-fn pass(plan: &mut Plan, changes: &[Change], before: &Project) {
+/// length ([`lengths`]).
+///
+/// It also notes each her-frame neighbour that one of `ops` moves by name (`item.move`): her
+/// move set its start ([`lengths`]). A put-back, a slide or a linked member's move shifts it.
+fn pass(plan: &mut Plan, (changes, ops): (&[Change], &[Op]), before: &Project) {
+    plan.moved.resize(plan.neighbours.len(), (false, false));
+    let named = |x: &Option<String>| {
+        ops.iter()
+            .any(|o| matches!(o, Op::ItemMove(m) if Some(m.item.as_str()) == x.as_deref()))
+    };
+    for (n, (prev, next)) in plan.beside.iter().enumerate().take(plan.neighbours.len()) {
+        plan.moved[n].0 |= named(prev);
+        plan.moved[n].1 |= named(next);
+    }
     let taken = taken(changes);
     if taken.is_empty() {
         return;
@@ -159,7 +172,7 @@ pub(super) fn earlier(
         }
         plan.beside = beside(&states[k], plan, run.bound());
         for j in (0..k).rev() {
-            pass(plan, &own[j].changes, &states[j]);
+            pass(plan, (&own[j].changes, &tx.ops[j..=j]), &states[j]);
         }
     }
     Ok(())
@@ -167,9 +180,69 @@ pub(super) fn earlier(
 
 /// Steps a record `c` of ours' author before the base (`before`: the state before it): each
 /// plan that reads neighbours passes over what it took ([`pass`]).
+/// Her record may change her-frame neighbours' lengths itself: what was read above it is no
+/// reference below it ([`follow`]).
 pub(super) fn own_record(c: &CommittedTx, before: &Project, plans: &mut [Plan]) {
     for plan in plans.iter_mut().filter(|p| !p.neighbours.is_empty()) {
-        pass(plan, &c.diff.changes, before);
+        pass(plan, (&c.diff.changes, &c.tx.ops), before);
+        plan.above.clear();
+    }
+}
+
+/// The lengths of an item's neighbours in ours' author's frame, before it and after it; `None`
+/// for one that does not exist or that the read by position meets on that side.
+pub(super) type Lengths = (Option<Rational>, Option<Rational>);
+
+/// The [`Lengths`] of `beside` (an item's neighbours' ids in ours' author's frame) in
+/// `project`, where the item exists: a neighbour she moved beside the item, from its other side
+/// or from further away, is read below her records though the read by position never meets it,
+/// and its length is what her move carries to the item's side (#723). Where the read by
+/// position meets it, that read covers it, so a change to its far edge refuses nothing, except
+/// on the prev side when her `item.move` named it (`moved`), even within its place: there her
+/// move set its start, and its facing end is its start plus its length. On the next side her
+/// move sets its facing start. Where the item does not exist (below the record that made it),
+/// ours meets nothing there.
+pub(super) fn lengths(
+    project: &Project,
+    beside: &(Option<String>, Option<String>),
+    near: Option<&Around>,
+    moved: (bool, bool),
+) -> Lengths {
+    let Some((prev, next)) = near.cloned() else {
+        return Lengths::default();
+    };
+    let of = |x: &Option<String>, met: Option<(String, Rational)>, moved: bool| {
+        let x = x.as_deref()?;
+        if !moved && met.is_some_and(|(id, _)| id == x) {
+            return None;
+        }
+        let (at, k) = find_item(project, x)?;
+        Some(at.get(project).items[k].duration)
+    };
+    (of(&beside.0, prev, moved.0), of(&beside.1, next, false))
+}
+
+/// Whether an item's neighbours read before a record (`b`) and after it (`a`) differ: its
+/// neighbours by position, or the length of a her-frame neighbour, compared where it exists
+/// before the record with the nearest state above where it was read (`above`, [`follow`]).
+/// One that only appears there is no length her move carries (an item another author made,
+/// beside ours' item only in her frame); one removed and put back with another length is.
+pub(super) fn neighbours_differ(
+    b: &(Option<Around>, Lengths),
+    a: &(Option<Around>, Lengths),
+    above: Lengths,
+) -> bool {
+    let differ = |x: Option<Rational>, y: Option<Rational>| x.zip(y).is_some_and(|(x, y)| x != y);
+    b.0 != a.0 || differ(b.1.0, a.1.0.or(above.0)) || differ(b.1.1, a.1.1.or(above.1))
+}
+
+/// After a record of another author (`b`, `a`: `plan` read before and after it), the lengths
+/// read nearest above the next record down ([`neighbours_differ`]).
+pub(super) fn follow(plan: &mut Plan, b: &Reads, a: &Reads) {
+    plan.above.resize(plan.neighbours.len(), Lengths::default());
+    for ((above, (_, b)), (_, a)) in plan.above.iter_mut().zip(&b.neighbours).zip(&a.neighbours) {
+        above.0 = b.0.or(a.0).or(above.0);
+        above.1 = b.1.or(a.1).or(above.1);
     }
 }
 

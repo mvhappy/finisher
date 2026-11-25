@@ -18,7 +18,7 @@
 //!   slot reads the list's members ([`list`]). A trim, slide or caption merge reads the
 //!   neighbours of the items it writes ([`around`]), which its edit meets, in every state, and,
 //!   before the base, the lengths of their neighbours in its author's frame where that read
-//!   does not meet them ([`lengths`], compared by [`neighbours_differ`]); a style made from
+//!   does not meet them (`seen_frame::lengths`, `neighbours_differ`); a style made from
 //!   another reads that one's value.
 //! - **Item-relative values** (a time-form key's time, a split's offset, a caption's words, a
 //!   mask's keys) count from an item the op writes, so no address of their own is read: the
@@ -37,6 +37,8 @@ use crate::model::{Item, Project, Timeline, Track};
 use crate::ops::Op;
 use crate::ops::util::{find_item, tracks};
 use crate::time::Rational;
+
+use super::seen_frame::{Lengths, lengths};
 
 /// How an op reads an entity it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -178,6 +180,12 @@ pub(super) struct Plan {
     /// Per item of `neighbours`, its neighbours' ids in ours' author's frame: never passed
     /// over on that side.
     pub beside: Vec<(Option<String>, Option<String>)>,
+    /// Per item of `neighbours`, whether a record or earlier op of ours' author moved its
+    /// her-frame neighbour on each side by name, `item.move` (`seen_frame`).
+    pub moved: Vec<(bool, bool)>,
+    /// Per item of `neighbours`, its her-frame neighbours' lengths in the nearest state above
+    /// where they were read (`seen_frame::follow`).
+    pub above: Vec<Lengths>,
 }
 
 /// An entity as an op reads it ([`entity`]).
@@ -213,7 +221,7 @@ pub(super) struct Reads {
     pub slot: Option<Option<Vec<String>>>,
     /// Per item whose neighbours it reads: its neighbours on its track, and, before the base,
     /// the lengths of its neighbours in ours' author's frame where that read does not meet
-    /// them ([`lengths`]).
+    /// them (`seen_frame::lengths`).
     pub neighbours: Vec<(Option<Around>, Lengths)>,
 }
 
@@ -253,7 +261,8 @@ impl Reads {
                     let skip = plan.skip.get(n).cloned().unwrap_or_default();
                     let near = around(project, i, &skip, &beside);
                     let far = if addresses {
-                        lengths(project, &beside, near.as_ref())
+                        let moved = plan.moved.get(n).copied().unwrap_or_default();
+                        lengths(project, &beside, near.as_ref(), moved)
                     } else {
                         Lengths::default()
                     };
@@ -514,49 +523,6 @@ pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Optio
         .filter(|x| !b.items.iter().any(|i| i.id == x.id))
         .collect();
     (kept && !new.is_empty() && new.iter().all(|x| x.start >= old)).then_some(old)
-}
-
-/// The lengths of an item's neighbours in ours' author's frame, before it and after it; `None`
-/// for one that does not exist or that the read by position meets on that side.
-pub(super) type Lengths = (Option<Rational>, Option<Rational>);
-
-/// The [`Lengths`] of `beside` (an item's neighbours' ids in ours' author's frame) in
-/// `project`, where the item exists and `near` (its neighbours by position there) does not
-/// already return it on that side: a neighbour she moved beside the item, from its other side
-/// or from further away, is read below her records though the read by position never meets it,
-/// and its length is what her move carries to the item's side (#723). Where the read by
-/// position meets it, that read covers it, so a change to its far edge refuses nothing; where
-/// the item does not exist (below the record that made it), ours meets nothing there.
-fn lengths(
-    project: &Project,
-    beside: &(Option<String>, Option<String>),
-    near: Option<&Around>,
-) -> Lengths {
-    let Some((prev, next)) = near.cloned() else {
-        return Lengths::default();
-    };
-    let of = |x: &Option<String>, met: Option<(String, Rational)>| {
-        let x = x.as_deref()?;
-        if met.is_some_and(|(id, _)| id == x) {
-            return None;
-        }
-        let (at, k) = find_item(project, x)?;
-        Some(at.get(project).items[k].duration)
-    };
-    (of(&beside.0, prev), of(&beside.1, next))
-}
-
-/// Whether an item's neighbours read before a record (`b`) and after it (`a`) differ: its
-/// neighbours by position, or the length of a her-frame neighbour that exists on both sides
-/// of the record. One that appears or goes there is no length her move carries (an item
-/// another author made or removed, beside ours' item only in her frame), and the read by
-/// position meets it where it lies beside the item.
-pub(super) fn neighbours_differ(
-    b: &(Option<Around>, Lengths),
-    a: &(Option<Around>, Lengths),
-) -> bool {
-    let both = |x: Option<Rational>, y: Option<Rational>| x.zip(y).is_some_and(|(x, y)| x != y);
-    b.0 != a.0 || both(b.1.0, a.1.0) || both(b.1.1, a.1.1)
 }
 
 /// Items on each side of an item: before it, after it.

@@ -808,26 +808,33 @@ fn a_change_to_a_neighbours_far_edge_refuses_nothing() {
 
 /// An item ours' earlier op makes is a her-frame neighbour by its placeholder, never by the id
 /// its replay at the base takes, which an item of a lower state may hold. `t2`: `c1|c2|c3|c4`.
-/// Alice lifts `c1`; bob lifts `c4`, the highest id, so a new item at the base takes `c4`
-/// again. Ours puts `$n` in the gap at 0, then trims `c2`'s start: `$n` is `c2`'s prev
-/// neighbour in her frame, and bob's `c4`, at the far end, is nothing ours meets. It passes.
+/// Alice lifts `c1`; bob trims `c4`'s end, then lifts `c4`, the highest id, so a new item at
+/// the base takes `c4` again. Ours puts `$n` in the gap at 0, then trims `c2`'s start: `$n` is
+/// `c2`'s prev neighbour in her frame, and bob's `c4`, at the far end, is nothing ours meets
+/// (named `c4`, its trim would read as a length change of `$n`). It passes.
 #[test]
 fn a_new_item_of_ours_is_no_older_item_by_its_id() {
     let log = log_of(
         row(1, 4),
-        vec![("alice", vec![lift("c1")]), ("bob", vec![lift("c4")])],
+        vec![
+            ("alice", vec![lift("c1")]),
+            ("bob", vec![trim("c4", Edge::End, -3)]),
+            ("bob", vec![lift("c4")]),
+        ],
     );
     let ours = vec![
         put_as("$n", "t2", "0", "1/15", InsertMode::Overwrite),
         trim("c2", Edge::Start, -1),
     ];
-    let got = passed(&log, (1, 2), ours);
+    let got = passed(&log, (1, 3), ours);
     assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
 }
 
 /// Below the record of alice's that made ours' item, the item does not exist, so ours meets
-/// no neighbour there. `t2`: `c1|c2|c3`. Bob puts `$b` in a gap alice lifted; alice then puts
-/// `$a` right after it. Ours trims `$a`'s start, away from `$b`: it passes.
+/// no neighbour there. `t2`: `c1|c2|c3`. Bob puts `$b` in a gap alice lifted and trims its
+/// start; alice then puts `$a` right after it. Ours trims `$a`'s start, away from `$b`: the
+/// judge passes it, though `$b`'s length changed below her record (her `$a` does not commute
+/// with his trim: the oracle skips it).
 #[test]
 fn below_the_record_that_made_ours_item_no_neighbour_is_read() {
     let mut log = log_of(row(1, 3), vec![("alice", vec![lift("c2")])]);
@@ -836,13 +843,15 @@ fn below_the_record_that_made_ours_item_no_neighbour_is_read() {
         "b1",
         vec![put_as("$b", "t2", "2/5", "1/5", InsertMode::Overwrite)],
     );
+    let b = log.records[1].bindings["$b"].clone();
+    log.commit("bob", "b2", vec![trim(&b, Edge::Start, 1)]);
     log.commit(
         "alice",
         "a2",
         vec![put_as("$a", "t2", "3/5", "1/5", InsertMode::Overwrite)],
     );
-    let new = log.records[2].bindings["$a"].clone();
-    let got = passed(&log, (1, 3), vec![trim(&new, Edge::Start, 2)]);
+    let new = log.records[3].bindings["$a"].clone();
+    let got = passed(&log, (1, 4), vec![trim(&new, Edge::Start, 2)]);
     assert!(got.is_ok(), "{got:?}");
 }
 
@@ -865,4 +874,138 @@ fn a_neighbour_another_author_made_is_no_length_change() {
     );
     let got = passed(&log, (0, 2), vec![trim("c3", Edge::Start, 1)]);
     assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+}
+
+/// A neighbour alice moved, even back within its own place, carries another author's length
+/// change on the prev side, where its facing end is its start plus its length. `t2`:
+/// `c1|c2|c3`. Bob trims `c1`'s start; alice moves `c1` to 0, its own place, so in her frame
+/// it is `[0, 2/5)` and ours' trim of `c2`'s start cuts into it; at the base it cuts nothing.
+/// Below her record `c1` is still `c2`'s prev neighbour by position, but her move carried it:
+/// its length is read, and bob's trim refuses ours. (The oracle skips it.)
+#[test]
+fn an_own_move_of_a_neighbour_in_its_place_carries_its_length() {
+    let log = log_of(
+        row(1, 3),
+        vec![
+            ("bob", vec![trim("c1", Edge::Start, 3)]),
+            ("alice", vec![mv("c1", "t2", "0", InsertMode::Overwrite)]),
+        ],
+    );
+    assert_eq!(
+        one(log.judge(0, 2, vec![trim("c2", Edge::Start, -3)])),
+        (0, reasons::CHANGED_SINCE_SEEN.into(), Some("r0".into()))
+    );
+}
+
+/// The next-side mirror: bob trims `c3`'s end; alice moves `c3` to 9/10, a frame right of its
+/// place. Her move sets its facing start, so bob's change to its length is nothing ours
+/// meets: ours' trim of `c2`'s end passes.
+#[test]
+fn an_own_move_of_a_next_neighbour_carries_no_length() {
+    let log = log_of(
+        row(1, 3),
+        vec![
+            ("bob", vec![trim("c3", Edge::End, -3)]),
+            ("alice", vec![mv("c3", "t2", "9/10", InsertMode::Overwrite)]),
+        ],
+    );
+    assert_eq!(log.judge(0, 2, vec![trim("c2", Edge::End, 3)]), None);
+}
+
+/// A remove and put-back of another author's, the put-back shorter, is a length change of the
+/// her-frame neighbour though no one record has it on both sides. `t2`: `c1|c2|c3|c4`. Alice
+/// lifts `c1`; bob lifts `c4` and restores it at 3/10 long; alice moves `c4` to 0, before
+/// `c2`. Ours trims `c2`'s start into it: refused.
+#[test]
+fn a_shorter_put_back_of_the_neighbour_is_a_length_change() {
+    let mut log = log_of(
+        row(1, 4),
+        vec![("alice", vec![lift("c1")]), ("bob", vec![lift("c4")])],
+    );
+    let mut c4 = log.states[0].timelines[0]
+        .tracks
+        .iter()
+        .flat_map(|t| &t.items)
+        .find(|i| i.id == "c4")
+        .unwrap()
+        .clone();
+    c4.duration = r("3/10");
+    log.commit(
+        "bob",
+        "r2",
+        vec![
+            fin_core::ItemRestore {
+                item: c4,
+                track: "t2".into(),
+                mode: DeleteMode::Lift,
+            }
+            .into(),
+        ],
+    );
+    log.commit(
+        "alice",
+        "r3",
+        vec![mv("c4", "t2", "0", InsertMode::Overwrite)],
+    );
+    assert!(
+        log.judge(1, 4, vec![trim("c2", Edge::Start, -3)]).is_some(),
+        "the judge passed it"
+    );
+}
+
+/// The her-frame neighbours' lengths are read before the base only: after it the engine
+/// rebases ours. `t2`: `c1|c2|c3|c4`; bob trims `c4`'s end after the base. Ours moves `c2`
+/// after `c4`, then trims `c2`'s start, away from it: it passes.
+#[test]
+fn after_the_base_no_neighbour_length_is_read() {
+    let log = log_of(row(1, 4), vec![("bob", vec![trim("c4", Edge::End, -3)])]);
+    let ours = vec![
+        mv("c2", "t2", "8/5", InsertMode::Overwrite),
+        trim("c2", Edge::Start, 1),
+    ];
+    assert_eq!(log.judge(0, 0, ours), None);
+}
+
+/// An item ours makes and then moves beside ours' item is named by its placeholder: bob's trim
+/// of `c3`, `c2`'s next neighbour, at its far edge refuses nothing. `t2`: `c1|c2|c3|c4`.
+#[test]
+fn a_new_item_of_ours_moved_beside_the_item_is_its_placeholder() {
+    let log = log_of(
+        row(1, 4),
+        vec![
+            ("alice", vec![lift("c1")]),
+            ("bob", vec![trim("c3", Edge::End, -3)]),
+        ],
+    );
+    let ours = vec![
+        put_as("$n", "t2", "8/5", "1/15", InsertMode::Overwrite),
+        mv("$n", "t2", "0", InsertMode::Overwrite),
+        trim("c2", Edge::Start, -1),
+    ];
+    let got = passed(&log, (1, 2), ours);
+    assert!(matches!(got, Ok(Case::Checked)), "{got:?}");
+}
+
+/// Only her `item.move` naming the neighbour sets its start; a lift and undo, or a slide, puts
+/// it back or shifts it, so its facing end is where the read by position meets it, and
+/// another author's change to its far edge refuses nothing. `t2`: `c1|c2|c3`. Bob trims `c2`'s
+/// start; alice lifts `c2` and undoes it, or slides it left a frame. Ours trims `c3`'s start,
+/// away from `c2`: it passes.
+#[test]
+fn a_neighbour_she_put_back_or_slid_carries_no_length() {
+    for theirs in [vec![lift("c2")], vec![slide("c2", -1)]] {
+        let mut log = log_of(
+            row(1, 3),
+            vec![
+                ("bob", vec![trim("c2", Edge::Start, 3)]),
+                ("alice", theirs.clone()),
+            ],
+        );
+        if theirs.len() == 1 && matches!(theirs[0], Op::ItemDelete(_)) {
+            undo_of(&mut log, 1, "u2");
+        }
+        let n = log.records.len();
+        let got = passed(&log, (0, n), vec![trim("c3", Edge::Start, 1)]);
+        assert!(got.is_ok(), "{theirs:?}: {got:?}");
+    }
 }
