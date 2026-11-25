@@ -59,6 +59,7 @@ pub mod schema;
 pub mod schema_registry;
 pub mod search;
 pub mod seen_flag;
+pub mod server;
 pub mod style;
 pub mod timeline;
 pub mod track;

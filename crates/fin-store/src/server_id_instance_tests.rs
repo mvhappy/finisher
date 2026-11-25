@@ -421,3 +421,34 @@ fn without_a_birth_time_the_device_and_inode_decide() {
     let next = server_identity(&data).unwrap();
     assert_eq!(next.renewed_reason, Some("otherDirectory"));
 }
+
+/// `fin server reset-id` (spec 4 §4.9.7 check 4): the current id is marked for renewal, and the
+/// next open has a new id (`reset`), so a new device hash in every project; once only. A
+/// server data without an id has nothing to reset.
+#[test]
+fn a_reset_id_is_renewed_once_at_the_next_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fresh = tmp.path().join("fresh");
+    assert_eq!(mark_reset(&fresh).unwrap(), None);
+    assert!(!fresh.join(SERVER_ID_FILE).exists(), "no id minted");
+    let data = tmp.path().join("data");
+    let first = server_identity(&data).unwrap();
+    assert_eq!(mark_reset(&data).unwrap().as_deref(), Some(first.id.as_str()));
+    let next = server_identity(&data).unwrap();
+    assert_ne!(next.id, first.id);
+    assert_eq!(next.renewed_reason, Some("reset"));
+    assert!(next.renewed.unwrap().contains("reset"));
+    let p = "01jbcdefghjkmnpqrstvwxyz00";
+    assert_ne!(
+        crate::devices::device_hash(p, &first.id),
+        crate::devices::device_hash(p, &next.id)
+    );
+    let again = server_identity(&data).unwrap();
+    assert_eq!((again.id.as_str(), again.renewed), (next.id.as_str(), None));
+    // Twice before an open: one renewal.
+    mark_reset(&data).unwrap();
+    mark_reset(&data).unwrap();
+    let third = server_identity(&data).unwrap();
+    assert_eq!(third.renewed_reason, Some("reset"));
+    assert_eq!(server_identity(&data).unwrap().renewed, None);
+}

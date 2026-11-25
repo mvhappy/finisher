@@ -820,6 +820,10 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
 /// server's answers to a person (the console).
 const UNRUN: &[(&str, &str)] = &[
     (
+        "server.reset-id",
+        "offline only: SERVER_RUNNING while a finisherd holds the server data; cli_server.rs runs it, switch on",
+    ),
+    (
         "cache.gc",
         "human-only (settings.admin): the server refuses fin with HUMAN_ONLY; the owner runs finisherd cache gc",
     ),

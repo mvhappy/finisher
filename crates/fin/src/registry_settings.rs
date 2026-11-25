@@ -4,7 +4,7 @@
 use crate::commands::caption::out as s;
 use crate::commands::edit::out::WriteOutput;
 use crate::commands::{
-    cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, style, track,
+    cache, caption, diagnostics, effect, eval, fonts, keyframe, mask, project, server, style, track,
 };
 use crate::registry::{Command, one_of, schema_of};
 use crate::registry_output::{Output, lines_of, output_of, read_output_of, read_output_with_rev};
@@ -242,6 +242,16 @@ pub const SETTINGS_COMMANDS: &[Command] = &[
             "[--to <GiB>]",
             "evict unpinned media cache entries down to the cap or lower (human-only: the server refuses fin, HUMAN_ONLY exit 7)",
             || schema_of::<cache::GcArgs>("cache.gc"),
+        )
+    },
+    Command {
+        output: output_of::<server::out::ResetIdOutput>(),
+        ..act(
+            "server.reset-id",
+            "server",
+            "",
+            "renew this server data's id at the next start, a new device hash in every project (offline; SERVER_RUNNING exit 5 while finisherd runs)",
+            || schema_of::<project::NoArgs>("server.reset-id"),
         )
     },
     Command {

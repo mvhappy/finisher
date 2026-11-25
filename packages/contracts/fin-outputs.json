@@ -37481,6 +37481,44 @@
       "title": "search",
       "type": "object"
     },
+    "server.reset-id": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin server reset-id`: whether an id was marked for renewal at the next start, and which\n(absent when the server data has no id yet: nothing to reset).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "serverId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reset"
+      ],
+      "title": "server.reset-id",
+      "type": "object"
+    },
     "status": {
       "$defs": {
         "BranchRef": {

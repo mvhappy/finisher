@@ -216,6 +216,7 @@ pub const ROWS: &[Row] = &[
     row!("media.caps", rpc!("media.capabilities"), NONE),
     row!("cache.status", rpc!("media.cache.status"), NONE),
     row!("cache.gc", rpc!("media.cache.gc"), &["toGiB"]),
+    row!("server.reset-id", rpc!(), NONE),
     row!(
         "media.probe",
         rpc!("media.probeDeep"),

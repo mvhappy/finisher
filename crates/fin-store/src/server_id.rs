@@ -94,8 +94,8 @@ pub struct ServerIdentity {
     pub id: String,
     /// Why the id was just renewed (the server data is a copy, or moved machines).
     pub renewed: Option<String>,
-    /// The same as a closed word (`otherMachine`, `otherInstance`, `otherDirectory` or
-    /// `sharedId`), for audit rows.
+    /// The same as a closed word (`otherMachine`, `otherInstance`, `otherDirectory`,
+    /// `sharedId` or `reset`), for audit rows.
     pub renewed_reason: Option<&'static str>,
     /// A clone would have been detected: the directory identity and machine id are known.
     pub shortcut_ok: bool,
@@ -104,6 +104,8 @@ pub struct ServerIdentity {
 const ORIGIN_FILE: &str = "server-id.origin";
 /// The twin marker ([`mark_shared`]): the id found shared, renewed at the next open.
 const SHARED_FILE: &str = "server-id.shared";
+/// The reset marker ([`mark_reset`]): the id the user reset, renewed at the next open.
+const RESET_FILE: &str = "server-id.reset";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,6 +139,7 @@ fn renewal_message(reason: &str) -> &'static str {
         "sharedId" => {
             "another live server was found using this server id (a clone running at the same time): this is a new server"
         }
+        "reset" => "the server id was reset (fin server reset-id): this is a new server",
         _ => {
             "the server data directory is not the one this server id was made in (a copy, or moved to another disk): this is a new server"
         }
@@ -208,7 +211,11 @@ pub fn server_identity(server_data: &Path) -> Result<ServerIdentity, StoreError>
             None
         }
     });
-    let renewed_reason = clone.or((shared == Some(true)).then_some("sharedId"));
+    let reset = fs::read_to_string(server_data.join(RESET_FILE))
+        .is_ok_and(|s| s.lines().any(|l| l.trim() == id));
+    let renewed_reason = clone
+        .or((shared == Some(true)).then_some("sharedId"))
+        .or(reset.then_some("reset"));
     if renewed_reason.is_some() {
         id = ulid::Ulid::new().to_string().to_ascii_lowercase();
         let path = server_data.join(SERVER_ID_FILE);
@@ -294,6 +301,31 @@ pub(crate) fn mark_shared(server_data: &Path, id: &str) -> Result<(), StoreError
     }
     ids.push_str(&format!("{id}\n"));
     crate::paths::write_atomic(&marker, ids.as_bytes()).map_err(StoreError::io(&marker))
+}
+
+/// Marks this server data's current id for renewal at the next open (`fin server reset-id`,
+/// spec 4 §4.9.7 check 4): the next [`server_identity`] mints a new id (`reset`), so every
+/// project sees a new device hash. Like [`mark_shared`]'s, the marker lists ids, one per line,
+/// under the `server-id.lock`; an id it lists is renewed once, a fresh one is not in it. The
+/// caller makes sure no server runs on this server data. No id file yet: nothing to reset
+/// (`None`); otherwise the id marked.
+pub fn mark_reset(server_data: &Path) -> Result<Option<String>, StoreError> {
+    if !server_data.join(SERVER_ID_FILE).exists() {
+        return Ok(None);
+    }
+    let _lock = lock(server_data)?;
+    let path = server_data.join(SERVER_ID_FILE);
+    let id = read(&path).map_err(StoreError::io(&path))?;
+    let marker = server_data.join(RESET_FILE);
+    let mut ids = fs::read_to_string(&marker).unwrap_or_default();
+    if !ids.lines().any(|l| l.trim() == id) {
+        if !ids.is_empty() && !ids.ends_with('\n') {
+            ids.push('\n');
+        }
+        ids.push_str(&format!("{id}\n"));
+        crate::paths::write_atomic(&marker, ids.as_bytes()).map_err(StoreError::io(&marker))?;
+    }
+    Ok(Some(id))
 }
 
 /// Whether [`mark_shared`] listed `id`: a twin's other projects, and a database rebuilt

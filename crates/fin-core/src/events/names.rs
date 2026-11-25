@@ -205,6 +205,7 @@ pub static CLI_COMMANDS: NameTable = NameTable::new(
         "schema",
         "schema.param",
         "search",
+        "server.reset-id",
         "status",
         "style.add",
         "style.ls",
