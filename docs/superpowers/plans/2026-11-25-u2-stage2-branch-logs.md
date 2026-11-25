@@ -1,29 +1,31 @@
-# U2 stage 2: per-branch logs, the orphan rule, subtree scope, format 4 (#215) — Implementation Plan
+# U2 stage 2: per-branch logs, the orphan rule, subtree scope, branch authority, one format 4 (#215) — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking. **Every task is test-first: write the failing tests, run them and see them fail for the stated reason, then implement.**
 
-*Written 2026-11-25 (CET) against integration `sp4c-edit-breadth` at `8f8a84380` (schema 10, seen-rev D41 built, the `SegmentStore` seam of arch D55 built). Issue: Gitea #215 (SYNC-1). Design: sub-project 4 spec `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` §4.9.2 (per-branch logs), §4.9.5 (stage 2's row), §4.9.6 (stage 2's tests and done), §4.9.7 (owner check). Related: #326 (arch D55; its Tasks 6–8 wait for this stage's merge), #216 (stage 3).*
+*Written 2026-11-25 (CET) against integration `sp4c-edit-breadth` at `8f8a84380` (schema 10, seen-rev D41 built, the `SegmentStore` seam of arch D55 built). Issue: Gitea #215 (SYNC-1). Design: sub-project 4 spec `docs/specs/2026-11-04-sub-project-4-core-breadth-design.md` §4.9.2 (per-branch logs, the format-4 fields, one format, seen-rev, generations, sessions, sync positions, shallow pull, privacy), §4.9.4 (exported revs, branch authority), §4.9.5 (stage 2's row and wire effect), §4.9.6 (stage 2's tests and done), §4.9.7 (owner checks 1 and 4), §3.6.2 and §3.7 marks; as amended by the owner's review of 2026-11-25 (merge `24634fdb8`). Related: #326 (arch D55; its Tasks 6–8 wait for this stage's merge), #216 (stage 3).*
 
-**Status.** Plan only. No store code is written until the owner approves §4.9 (a Fable judge is reviewing it, 2026-11-25). The plan names line numbers at `8f8a84380`; re-check them when the stage starts.
+**Status.** §4.9 approved by the owner (2026-11-25) with changes, written into the spec by merge `24634fdb8`; this revision folds them in. Ready to build. The plan names line numbers at `8f8a84380`; re-check them when each task starts.
 
-**Scope.** One issue, ten tasks (0–9) in three review batches, on one branch `u2-stage2` cut from `sp4c-edit-breadth`, with its `.work/u2-stage2.md` handoff (§4.9.6: each stage is its own branch, a fresh review, and the full set on Linux, macOS and Windows before it merges).
+**Scope.** One issue, twelve tasks (0–11) in three review batches, on one branch `u2-stage2` cut from `sp4c-edit-breadth`, with its `.work/u2-stage2.md` handoff (§4.9.6: each stage is its own branch, a fresh review, and the full set on Linux, macOS and Windows before it merges).
 
 | Task | What | Batch |
 |---|---|---|
 | 0 | The `u2s1` fixture: a folder written by today's build, before anything changes | A |
-| 1 | fin-core: record format 4 for `branch`/`branchSet`; the index fold reads them on the branch's own log (format 4) and on the parent's (format 2, old folders) | A |
-| 2 | fin-store write side: create and `branchSet` write on the branch's own log; segment 4/4, `READER_VERSION` 4 | A |
+| 1 | fin-core: one record format 4; `branch` gains `parent`, `appender`; `branchSet` the transfer and foreign-archive fields; `merge` gains `sourceAt`; the index fold reads format 4 on the branch's own log and format 2 on the parent's (old folders) | A |
+| 2 | fin-store write side: create and `branchSet` on the branch's own log; every segment written 4/4; `READER_VERSION` 4; `fin try`'s retry | A |
 | 3 | fin-store export: the first segment's `branchRecord`, parents-first export | A |
 | 4 | fin-store import: classify by the directory's own first segment; wait for the parent's `forkSeq` | A |
-| 5 | The orphan rule replaces the cascade (`ORPHANED`) | B |
-| 6 | Subtree scope for `CHAIN_FORK` and branch conflict copies; `branches[].readOnly` | B |
-| 7 | Derived state, verify, compaction and recovery on per-branch logs | B |
-| 8 | Project file 3/3, database 13/13 (`m0013`), `OLD_LAYOUT`, re-blessed fixtures and contracts | C |
-| 9 | Properties, e2e, spec "as built", the full set on three OSes | C |
+| 5 | The orphan rule replaces the cascade (`ORPHANED`); generations; sessions | B |
+| 6 | Subtree scope for `CHAIN_FORK` and branch conflict copies; `branches[].readOnly`; read-only precedence | B |
+| 7 | Branch authority: effective appender, transfers (`TRANSFERRED`), foreign archives, `replicaOf`, `REMOTE_OWNER` | B |
+| 8 | Privacy: the device hash in `writerId`, packs, snapshots, manifests and `recovered-*` names; own-records test across renewals | B |
+| 9 | Derived state, verify, compaction and recovery on per-branch logs | B |
+| 10 | Project file 3/3 (`replicaOf`), database 13/13 (`m0013`), `OLD_LAYOUT`, re-blessed fixtures and contracts; `fin server reset-id` | C |
+| 11 | Properties, e2e, spec "as built", the full set on three OSes | C |
 
-**Decided, not reopened here.** §4.9's decisions (owner, 2026-11-16 and 2026-11-18): every device tags; per-branch logs; the orphan rule; subtree scope; format **4** (3 is `drop`'s); no upcaster, no conversion: older folders open read-only `OLD_LAYOUT` (U2-c (a), Owner check 3); stage 2's migration is **`m0013`**, version only (owner, 2026-11-23, #298 D1 question 2); stage 2 is written against `&dyn SegmentStore` (arch D55, #326 built).
+**Decided, not reopened here.** §4.9's decisions (owner, 2026-11-16 and 2026-11-18): every device tags; per-branch logs; the orphan rule; subtree scope; format **4** for everything stage 2 writes, later evolution by arch D39 schema floors only (owner review 2026-11-25, decision C; 3 is `drop`'s); branch authority, privacy and exported-revs transport as §4.9.2/§4.9.4 now read (owner review 2026-11-25); no upcaster, no conversion: older folders open read-only `OLD_LAYOUT` (U2-c (a), Owner check 3); stage 2's migration is **`m0013`**, version only (owner, 2026-11-23, #298 D1 question 2); stage 2 is written against `&dyn SegmentStore` (arch D55, #326 built).
 
-**Out of scope.** Per-branch leases, the shared beat and `leases/` (stage 3, #216). The `LeaseAuthority` trait (arch D55 Tasks 6–7, after this merges). Any conversion of old folders. Changing `SCHEMA_VERSION` (stage 2 changes the record *format* of two kinds, not the model schema: §4.9.5's row has no schema step).
+**Out of scope.** Per-branch leases, the shared beat and `leases/` (stage 3, #216). The `LeaseAuthority` trait (arch D55 Tasks 6–7, after this merges). Any conversion of old folders. Changing `SCHEMA_VERSION` or `MIN_READER_SCHEMA` (stage 2 changes the folder's format, not the model schema: §4.9.5's wire-effect paragraph). Sub-project 12's takeover and handover commands, push checks, writing `replicaOf` and archive-after-merge. Stage 3's lease-file privacy (beat, probe, lease record), `relayFor` and the lifted single writer (§4.9.7 check 1). Shallow pull (§4.9.2: not supported, kept).
 
 **Global constraints.**
 - `AGENTS.md`: non-test source ≤ 600 lines, tests ≤ 1500; primitive ops only in `fin-core`; generated TS never hand-written (`pnpm regen`; `pnpm regen --merge` during a conflicted merge); no host names or absolute paths in tracked files.
@@ -58,7 +60,7 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 
 **Other readers of branch records on the parent.** `derived.rs:57` `compute` (parents first, `:318` `Link::Branch`), `merged_branches` `:201`; `verify/branches.rs`; `compact/supersede.rs:285` `first_branch_record`; `recover/{groups,rows,run,marks}.rs` (`--create` through `plan_create_with`, `recover/run.rs:293`, `recover/rows.rs:293`; `branchSet` via `no_op_record(&parent, …)` `rows.rs:354`; groups `recover/groups.rs:148,174`); `export/rows.rs:25-45` (parents-first justified by the parent's record). Not affected: history, pick and undo filter on `is_content`/`has_ops` (`fin-core/src/record/mod.rs:60-80`); `fin-core/src/history/merged.rs:50-70` already reads a child's rows as seq > `fork_seq`.
 
-**Seen-rev (arch D41).** `branch/seen.rs`, `seen_window.rs` have no kind filter, so today other agents' `branch`/`branchSet` records on `main` count in `SEEN_WINDOW_MAX` and show as seen notices. Stage 2 removes them from `main`; no seen-rev code changes, but its tests that count `main`'s records after a `branch new` are re-blessed (Task 9).
+**Seen-rev (arch D41).** `branch/seen.rs`, `seen_window.rs` have no kind filter, so today other agents' `branch`/`branchSet` records on `main` count in `SEEN_WINDOW_MAX` and show as seen notices. Stage 2 removes them from `main`; no seen-rev code changes, but its tests that count `main`'s records after a `branch new` are re-blessed (Task 11).
 
 ---
 
@@ -66,27 +68,30 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 
 **Files:** `crates/fin-store/tests/fixtures/u2s1/` (new), `crates/fin-store/tests/fixtures_u2s1.rs` (new), the fixture's writer (an example or test-only helper beside the existing fixture writers).
 
-- [ ] Before any other task, with the unchanged code: write a folder with `main`, a branch, a grandchild, a renamed and an archived branch, a `drop` and an import-made quarantine row; commit the folder and its `expected.json` (the state `snapshot.get`, `branch_index`, `verify` give). Task 8 needs this layout's bytes and only the pre-stage-2 build writes them.
-- [ ] Its test opens it writable and matches `expected.json` now; Task 8 turns it into the `OLD_LAYOUT` test.
+- [ ] Before any other task, with the unchanged code: write a folder with `main`, a branch, a grandchild, a renamed and an archived branch, a `drop` and an import-made quarantine row; commit the folder and its `expected.json` (the state `snapshot.get`, `branch_index`, `verify` give). Task 10 needs this layout's bytes and only the pre-stage-2 build writes them.
+- [ ] Its test opens it writable and matches `expected.json` now; Task 10 turns it into the `OLD_LAYOUT` test.
 
-## Task 1: record format 4; the index fold on the branch's own log (fin-core)
+## Task 1: one record format 4, the new fields, the index fold on the branch's own log (fin-core)
 
-**Files:** `crates/fin-core/src/record/mod.rs`, `crates/fin-core/src/branch/mod.rs` (480: if it passes 600, move the fold to `branch/fold.rs`), `crates/fin-core/tests/record.rs`, `crates/fin-core/tests/branch_index.rs` (or the existing fold tests).
+**Files:** `crates/fin-core/src/record/mod.rs` (351), `crates/fin-core/src/record/link.rs` (`Link::Branch` `:66-75`, `Link::Merge` `:37-41`, the link mapping `:216`, `:343`, `:388`), `crates/fin-core/src/branch/mod.rs` (480: if it passes 600, move the fold to `branch/fold.rs`), `crates/fin-core/tests/record.rs`, the fold tests. **Coordinate with lane C (model owner) before merging:** the record fields below are record-format, not model-schema, changes, but lane C owns the record types.
 
-- [ ] **Failing tests.** `record_format(Branch)` and `record_format(BranchSet)` are (4,4) (`record.rs:644-647` extended); `RECORD_FORMAT`/`MIN_READER` stay 2 for every other kind and `Drop` stays (3,3). The fold accepts a `branch` record that is the **first record of its own branch** (`seq = forkSeq + 1`, `parentHash = forkHash`, `forkHash` absent exactly when `forkSeq = 0`), and refuses one on another branch's log; a `branchSet` is accepted only on the branch it names (`info.branch == branch`), not on its parent. A `branchSet` on an archived branch is accepted; a content record is not (fold-level only; the store's refusal is Task 2).
+- [ ] **Failing tests.**
+  - **One format** (§4.9.2, decision C): every record written is format 4 (`RECORD_FORMAT` 4, `MIN_READER` 4, `record_format(kind)` (4,4) for every kind; `record.rs:644-647` re-blessed); decode still reads 1–3 (old folders).
+  - **Fields** (§4.9.2): a format-4 `branch` record requires `parent` and `appender` (64 lowercase hex); a format-4 `merge` requires `sourceAt {seq, hash}`; a `branchSet` takes optional `appender`, `from` (required with `appender`; on `main` with no earlier transfer the literal `"home"`) and `at {seq, hash}` (required with `appender` and on a foreign archive). Decode refuses a format-4 `branch` without `parent` or `appender`, a transfer without `from` or `at`, and a format-4 `merge` without `sourceAt` (§4.9.6). Format-2 records keep decoding without them. The fold accepts a `branch` record that is the **first record of its own branch** (`seq = forkSeq + 1`, `parentHash = forkHash`, `forkHash` absent exactly when `forkSeq = 0`), and refuses one on another branch's log; a `branchSet` is accepted only on the branch it names (`info.branch == branch`), not on its parent. A `branchSet` on an archived branch is accepted; a content record is not (fold-level only; the store's refusal is Task 2).
   - **Old folders keep the old rule.** A `branch`/`branchSet` record at record format 2 (every folder written before this stage: the 4B and 4C fixtures, `u2s1`, every project made by today's build) is folded with today's rule (on the parent's log, `fork_seq < seq`, `branchSet` on the parent); one at format 4 with the new rule; a format-2 branch record on a child's own log, or a format-4 one on a parent's, is refused (`MALFORMED`). §4.9.5 keeps reads, verify, `tx.get` and the recovery listing working on `OLD_LAYOUT` folders, which still hold parent-log records.
 - [ ] **Implement.** `record_format` gains the two kinds. The fold dispatches on the record's format: format 4 wants the first record of the child, format 2 today's placement. Parents-first order (`parents_first` `:471`) is unchanged: it orders by the fork relation, not by which log holds the record.
 - [ ] **Done:** `cargo test -p fin-core`, clippy.
 
-## Task 2: create and `branchSet` on the branch's own log; segment versions (fin-store write side)
+## Task 2: create and `branchSet` on the branch's own log; one segment format (fin-store write side)
 
-**Files:** `src/branch/create.rs` (435), `src/write.rs` (428), `src/commit.rs` (`same_scope`), `src/import/cascade.rs` (the join only), `crates/fin/src/commands/try_cmd.rs`, `apps/finisherd/src/history.ts` (if the generation check needs it), `src/segment.rs` (473: if it passes 600, move the version table to `segment/version.rs`), `tests/branches.rs` (1076: new cases go to `tests/branch_logs.rs`), `tests/format_v4.rs` (new; beside `format_v2.rs`, `format_v3.rs`).
+**Files:** `src/branch/create.rs` (435), `src/write.rs` (428), `src/commit.rs` (`same_scope`), `src/history_ops/merge.rs` (`sourceAt`), `src/compact/pack.rs` (`:222`, the pack version), `src/export/prepare.rs` (`:74,149`), `src/import/cascade.rs` (the join only), `crates/fin/src/commands/try_cmd.rs`, `apps/finisherd/src/history.ts` (if the generation check needs it), `src/segment.rs` (473: if it passes 600, move the version table to `segment/version.rs`), `tests/branches.rs` (1076: new cases go to `tests/branch_logs.rs`), `tests/format_v4.rs` (new; beside `format_v2.rs`, `format_v3.rs`).
 
 - [ ] **Failing tests** (`tests/branch_logs.rs`, `tests/format_v4.rs`):
   - create writes the child's first record at `forkSeq + 1` with `parentHash = forkHash`; the parent's head and generation do not move; the child's head is `forkSeq + 1` and its first edit lands at `forkSeq + 2` (§4.9.6 "create records the child's first record and leaves the parent's head alone");
   - rename, archive and restore write `branchSet` on the branch's own log; an archived branch takes its own `branchSet` and refuses content with `BRANCH_ARCHIVED` (§4.9.6);
   - a deduped create retry (same txId) answers the same branch: the retry's scope is checked against the **child's parent** from `branch_index`, since `existing.tx.branch` is now the child (`create.rs:116-122`, `:160`);
-  - `version_for`: a segment holding a `branch` or `branchSet` record is 4/4; one holding a `drop` is 3/3 (4/4 if it holds both); other non-`main` segments 2/2; `main` without either as today; decoding a 4/4 file under `READER_VERSION 3` is `NEWER_FORMAT`; a `branch` record in a file below 4 is corrupt (as `drop` below 3 is, `segment.rs:226-244`).
+  - **one format:** every segment and pack written is 4/4, `main` included (`version_for`/`version_for_branch` return 4; `EDIT_ONLY_VERSION` and `DROP_VERSION` stay for decoding only); decoding a 4/4 file under `READER_VERSION 3` is `NEWER_FORMAT`; a format-4 record in a file below 4 is corrupt (as `drop` below 3 is, `segment.rs:226-244`);
+  - a create writes `parent` and `appender` (this server's `device_hash(projectId, serverId)`, `devices/mod.rs:62`); a merge writes `sourceAt` (the source head it merged: the request's `sourceUpTo` resolved, `history_ops/merge.rs:133`).
   - **the create's order:** the child's `branch_index` row (head `forkSeq`) and its fork snapshot at `forkSeq` are staged in the transaction **before** the first record is appended, so `metadata_draft(ctx, &child, …)` finds the child's head (today `ctx.head` of an unknown branch is `BRANCH_NOT_FOUND`: the row appears only in `append`, and the snapshot is inserted after it, `create.rs:359-362`, `write.rs:128-160`); a dry run stages and rolls back the same way;
   - **a fork below the head with partial state:** the child is marked partial, and its first record (metadata, no content) is still appended: the `branch` record is exempt from `append_placed`'s partial refusal (`write.rs:~195`), the child's content writes stay refused while partial. One test each: a fork at the head, a fork below the head of a partial parent;
   - **`created_seq`** keeps meaning "the seq of the branch's `branch` record", now `forkSeq + 1` on the child. The cascade's join `t.branch = b.parent AND t.seq = b.created_seq` (`import/cascade.rs:101-102`) is rewritten in this task to the fork point, `t.branch = b.parent AND t.seq = b.fork_seq` (with `fork_hash` compared), which is the trigger Task 5's orphan rule uses; `tests/cascade.rs` stays green through Batch A;
@@ -113,7 +118,7 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 
 ## Task 5: the orphan rule replaces the cascade
 
-**Files:** `src/import/cascade.rs` (202, replaced by `src/import/orphan.rs`), `src/import/rewind.rs` (464), `src/import/apply.rs` (315), `src/import/branches.rs`, `src/import/quarantine.rs`, `src/import/aside.rs`, `src/verify/branches.rs`; tests `tests/cascade.rs` → `tests/orphan.rs`, `tests/integration_rewind.rs`, `tests/branch_collide.rs` (1218: new cases to `tests/orphan_collide.rs`).
+**Files:** `src/import/cascade.rs` (202, replaced by `src/import/orphaned.rs`: `fin_store::orphans` is the crashed-create sweep, so the name differs), `src/import/rewind.rs` (464), `src/import/apply.rs` (315), `src/import/branches.rs`, `src/import/quarantine.rs`, `src/import/aside.rs`, `src/verify/branches.rs`; tests `tests/cascade.rs` → `tests/orphan.rs`, `tests/integration_rewind.rs`, `tests/branch_collide.rs` (1218: new cases to `tests/orphan_collide.rs`).
 
 - [ ] **Failing tests** (§4.9.2 "The orphan rule", §4.9.6):
   - a child is orphaned when its parent's resolved chain holds a record at `forkSeq` other than `forkHash`, or when the `forkHash` record is a current quarantine row; every exported record of the child is quarantined `ORPHANED` with detail `fork <hash12> at seq N set aside` (origin by §3.6.2 step 6a rule 1), its unexported records `DIVERGED_TAIL`; descendants follow, parents first;
@@ -121,8 +126,11 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
   - an orphan comes back when the parent's line does (a lying pack; a winner set aside later): `ORPHANED` rows' `current` follows the verdicts like `SUPERSEDED`;
   - a child whose fork point lies beyond an unsettled `CHAIN_FORK` on its parent is `pending`, not orphaned;
   - the stale-epoch, diverged-tail, id-collision and malformed-ancestor triggers each orphan a child (one case each);
+  - **generations** (§4.9.2): orphaning records one generation for the child and each descendant from `forkSeq + 1`, coming back records exactly one more; a stale `sourceGeneration` merge from the orphaned child is refused;
+  - **sessions** (§4.9.2): an op-stream subscriber on the child ends `HISTORY_REWOUND`; a write on the orphaned child is `BRANCH_NOT_FOUND` with `details.reason: orphaned` and the `fin project recover` fix; after it comes back, writes work again once the writer re-reads;
+  - a `recovered-*` branch made from the orphan stays beside it when the orphan comes back (nothing merges or removes it);
   - Decision 33 (a `br<n>` made twice) still holds: two first records for one branch id are held by `(epoch desc, txHash asc)`, the loser inert with its subtree `ID_COLLISION` (re-bless `reused_id_converges_in_every_arrival_order`, `same_id_on_different_parents_converges_in_every_order`, `winner_record_later_superseded_gives_the_id_back`, `branch_set_after_a_lost_collision_is_inert`).
-- [ ] **Implement.** `ORPHANED` joins the reasons (`quarantine.rs:50-61`, `aside.rs:33`, `verify/branches.rs:23`) as a verdict-following reason in `upsert`/`flag_current`. The verdict is a function of the parent's resolution and the set of segments only (no arrival-order state): computed after each pass from `branch_index` and the parent's resolved chain at `forkSeq`. The step 6a (d) path (`rewind.rs:33-39,172,194-208`, `branchBase.<b>`) and `cascade::lost_children` go; `apply.rs:130,182-183`'s diverged-tail cascade becomes the orphan verdict. Recovery still offers orphans as `recovered-*` (Task 7).
+- [ ] **Implement.** `ORPHANED` joins the reasons (`quarantine.rs:50-61`, `aside.rs:33`, `verify/branches.rs:23`) as a verdict-following reason in `upsert`/`flag_current`. The verdict is a function of the parent's resolution and the set of segments only (no arrival-order state): computed after each pass from `branch_index` and the parent's resolved chain at `forkSeq`. The step 6a (d) path (`rewind.rs:33-39,172,194-208`, `branchBase.<b>`) and `cascade::lost_children` go; `apply.rs:130,182-183`'s diverged-tail cascade becomes the orphan verdict. Recovery still offers orphans as `recovered-*` (Task 9). The write refusal on an orphaned child and its `details.reason` are in `write.rs`; finisherd needs no change for streams (`engine-events.ts` already ends them on `Rewound`).
 
 ## Task 6: subtree scope for `CHAIN_FORK` and branch conflict copies; `branches[].readOnly`
 
@@ -133,10 +141,36 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
   - a conflict copy maps to a branch when its name, without the provider's marker, is one of that branch's files (a segment, a snapshot, the branch directory, its compaction manifest); it scopes like a fork;
   - any other conflict copy (a Finisher file under a name not its own) keeps project-wide `CONFLICT_COPY`; copies of per-device files (claims, claim sets) are listed only;
   - `NEWER_FORMAT`, `OLD_LAYOUT` and `IMPORT_ERROR` stay per project;
-  - `project.status` lists `branches[].readOnly` (reason, and the branch whose fork or copy caused it) for exactly the affected subtree; `fin status` shows it.
-- [ ] **Implement.** `ReadOnlyReason` gains a per-branch form; `report.fork` becomes per branch; `Store::read_only(branch)` answers per branch and the project-wide answer is the project reasons only; `write.rs` checks the branch's scope; export skips scoped branches and continues for the rest. Contracts: `BranchStatus.readOnly` optional (additive), regenerated with `pnpm regen`. The manual recovery of §4.5 then moves only that branch's files (Task 7).
+  - `project.status` lists `branches[].readOnly` (reason, and the branch whose fork or copy caused it) for exactly the affected subtree; `fin status` shows it;
+  - precedence (§3.7 amendment, §4.9.3): a write's reason is the project's, else its subtree's, else `REMOTE_OWNER` (Task 7), else the lease's;
+  - lease files keep project-wide `CONFLICT_COPY` (§4.9.2 fix 5: only `SegmentStore` files scope).
+- [ ] **Implement.** `ReadOnlyReason` gains a per-branch form; `report.fork` becomes per branch; `Store::read_only(branch)` answers per branch and the project-wide answer is the project reasons only; `write.rs` checks the branch's scope; export skips scoped branches and continues for the rest. Contracts: `BranchStatus.readOnly` optional (additive), regenerated with `pnpm regen`. The manual recovery of §4.5 then moves only that branch's files (Task 9).
 
-## Task 7: derived state, verify, compaction and recovery on per-branch logs
+## Task 7: branch authority (§4.9.4)
+
+**Files:** `src/branch/authority.rs` (new: effective appender, transfer and foreign-archive validity), `src/branch/index.rs` (`branches.parent`, `branches.appender`), `src/import/orphaned.rs` and `src/import/quarantine.rs` (`TRANSFERRED`), `src/write.rs` (`REMOTE_OWNER`), `src/project_file.rs` (`replicaOf` read), `src/devices/*` (claimed hashes, claim-set failure); tests `tests/branch_authority.rs` (new), `tests/props_devices.rs`.
+
+- [ ] **Failing tests** (§4.9.4 "Branch authority", §4.9.6):
+  - a branch's effective appender is its `branch` record's `appender`, else its latest valid transfer; a folder appends only when that hash is claimed in its `devices/`; otherwise the write is `PROJECT_READ_ONLY` reason `REMOTE_OWNER` with the fork-a-child fix;
+  - `main`: a folder without `replicaOf` is home and appends; one with `replicaOf` refuses `main` with `REMOTE_OWNER`; a copied home folder stays writable; a transfer of `main` (`from: "home"`) moves it, and any other `from` on an untransferred `main` is `MALFORMED`;
+  - transfers: at one seq a valid transfer beats a non-transfer sibling; among transfers the lowest `txHash` wins; a lower-seq transfer beats a higher one; a wrong `from` is `MALFORMED`; the old appender's later records are `TRANSFERRED` (unexported `DIVERGED_TAIL`), children forked from them `ORPHANED`, all recoverable; the order is Decision 33, then transfers, then the epoch rule, and a transfer sibling is never `CHAIN_FORK`; every arrival order converges (with `props_devices`);
+  - foreign archive: `branchSet {archived, at}` on the writer's log is effective while `B`'s head is `at.hash` and the writer's chain holds a merge of `B` whose `sourceAt` is `at`; a later record on `B` voids it; without the merge it is inert; renaming or restoring a foreign branch is `REMOTE_OWNER`;
+  - a merge whose source records later turn `TRANSFERRED` stays; `merged` is re-derived;
+  - a claim set that fails to decode leaves the folder's branches `REMOTE_OWNER` (fail closed).
+- [ ] **Implement.** Resolution is a pure function of the record set (like the orphan rule), run in the import pass between Decision 33 and step 6. Stage 2 has no command that writes a transfer: tests write the records directly (sub-project 12 builds the commands, §4.9.4 "Build split").
+
+## Task 8: privacy, the device hash in folder bytes and names (§4.9.2 "Privacy")
+
+**Files:** `src/export/prepare.rs:82,155`, `src/snapfile.rs:40`, `src/compact/{pack,snapshot,manifest}.rs` (`pack.rs:52,228,398`, `snapshot.rs:164`, `manifest.rs:5,29`), `src/import/records.rs:296,317-318`, `src/import/rewind.rs:44,322-353`, `src/history.rs:148-181`, `src/compact/cleanup.rs:339,354`, `src/export/restore.rs:234-236`, `src/tick.rs:433`, `src/recover/naming.rs:40,70,78-89`, `src/status/warnings.rs:381-414`; tests `tests/privacy.rs` (new).
+
+- [ ] **Failing tests:**
+  - no raw server id in any `SegmentStore` file (segments, snapshots, packs, manifests) or branch name after a session of commits, branches, compaction and a recovery (a byte scan for the server id); lease files are stage 3's;
+  - `writerId` is `device_hash(projectId, serverId)`; import marks this server's segments `exported` by hash, including segments written before a server-id renewal (`meta serverIds` → their hashes): a deliberate widening from today's current-id test;
+  - rewind's own-records rule, compaction cleanup, export restore and `meta segmentWriters` use hashes; status's rewind warnings name hashes (first 8);
+  - `recovered-<dev8>-<YYYYMMDD-HHMMSS>` takes the device hash's first 8 hex.
+- [ ] **Implement** one helper (`devices::own_hashes(project, meta)`) the readers share.
+
+## Task 9: derived state, verify, compaction and recovery on per-branch logs
 
 **Files:** `src/derived.rs` (598: split first, e.g. `derived/branches.rs`), `src/verify/branches.rs` (315), `src/verify/folder.rs:156-165`, `src/compact/view.rs:230`, `src/branch/lineage.rs:529` (`branchRecord`/`fork_hash` readers), `src/compact/supersede.rs` (437), `src/rebuild/*`, `src/recover/{mod,run,rows,groups,marks,naming}.rs` (`recover/mod.rs` 546: new code to `recover/branch_logs.rs`); tests `tests/branch_collide.rs` (`compaction_never_packs_across_branch_records`, `rebuild_seeds_below_the_first_branch_record`), `tests/recover*.rs`, `tests/rebuild*.rs`.
 
@@ -148,18 +182,19 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
   - recovery groups (`recover/groups.rs:148,174`) read a branch's rows from its own log.
 - [ ] **Implement** in that order: split `derived.rs`; `derived::compute` folds each branch's first record from its own log, parents first; then verify, compaction, recovery.
 
-## Task 8: project file 3/3, database 13/13, `OLD_LAYOUT`, re-blessed fixtures
+## Task 10: project file 3/3, database 13/13, `OLD_LAYOUT`, re-blessed fixtures; `fin server reset-id`
 
-**Files:** `src/project_file.rs` (529), `src/migrations/m0013_branch_logs.rs` (new), `src/migrations/mod.rs`, `tests/old_layout.rs`, `tests/fixtures_v9.rs`, `tests/fixture_4b.rs`, `crates/fin/tests/fixtures/rpc/{branch-create,branch-set,branch-list,project-status,project-recover*,history-*}.*`.
+**Files:** `src/project_file.rs` (529), `src/server_id.rs` (`reset`), `crates/fin/src/commands/server.rs` (new), `src/migrations/m0013_branch_logs.rs` (new), `src/migrations/mod.rs`, `tests/old_layout.rs`, `tests/fixtures_v9.rs`, `tests/fixture_4b.rs`, `crates/fin/tests/fixtures/rpc/{branch-create,branch-set,branch-list,project-status,project-recover*,history-*}.*`.
 
 - [ ] **Failing tests:**
-  - new projects write `finisher.project.json` 3/3 (`new_projects_write_format_2` → `_3`); a folder at 2 opens read-only `OLD_LAYOUT` with reads, verify, `tx.get` and `recover --import`'s listing working (§4.9.5); a folder above 3 is `NEWER_FORMAT` and never takes the lease;
+  - new projects write `finisher.project.json` 3/3 (`FORMAT_VERSION` 2 → 3, `new_projects_write_format_2` → `_3`), with `replicaOf` optional and read (Task 7; sub-project 12 writes it); a folder at 2 opens read-only `OLD_LAYOUT` with reads, verify, `tx.get` and `recover --import`'s listing working (§4.9.5); a folder above 3 is `NEWER_FORMAT` and never takes the lease;
+  - **`fin server reset-id`** (§4.9.7 check 4): marks the server id for renewal at the next open (`renewed_reason` `reset`, as `server_id::mark_shared` does with `sharedId`); the next open has a new id and device hash; a command in its own feature module (`crates/fin/src/commands/server.rs`, new; no generated index edited), offline, refusing while this server data's finisherd runs;
   - the `u2s1` fixture (Task 0: project file 2, made by today's code) opens `OLD_LAYOUT` with its state intact (Task 0's test turned into the `OLD_LAYOUT` test);
   - each old fixture (SP2, 4A, 4B, 4C) keeps its one `OLD_LAYOUT` test with the identical state (`old_fixtures_open_old_layout_with_their_v9_goldens`): unchanged, since those folders already open `OLD_LAYOUT`;
   - `DB_VERSION` 13, `MIN_READER_VERSION` 13 (`migrations/mod.rs:425-452`); `m0013` is a frozen version-only step modelled on `m0003_version.rs`, registered `breaking(12, None, m0013_branch_logs::run)`; a 13 database refuses an older reader with `DB_TOO_NEW`.
 - [ ] **Implement**, then re-bless the RPC fixtures whose values change (`branch-create.response.ndjson`: `tx.branch` becomes the child, `record.rev` and the branch head `forkSeq + 1`; `main`'s rev in `history-*` and `project-status` after a `branch new`), each with its reason in the commit.
 
-## Task 9: properties, e2e, spec as built, the full set
+## Task 11: properties, e2e, spec as built, the full set
 
 **Files:** `tests/props_replay.rs`, `tests/props_devices.rs`, seen-rev tests that count `main`'s records after a `branch new`; `scripts/e2e/history.mjs`, `history-extra.mjs`, `auth.mjs`, `diagnostics.mjs` (revs read after `branch new`); sub-project 4 spec §3.4, §3.6, §3.6.2, §3.7, §3.8, §4.1, §4.5, §4.6, §4.9.2 and §4.9.6 ("as built" marks); arch spec rows that cite branch records on the parent (search `branch record`).
 
@@ -174,12 +209,12 @@ Line numbers at `8f8a84380`, under `crates/fin-store/src/` unless stated.
 ## Batches and review
 
 - **Batch A (Tasks 0–4): where the records live.** Mergeable into the stage branch on its own: create, `branchSet`, export and import on per-branch logs, with the cascade still in place. The cascade's SQL keys on `created_seq` (`import/cascade.rs:102,113,143`); Task 2 decides what `created_seq` holds once the record is the child's first (the parent's `forkSeq` or the child's `forkSeq + 1`) and keeps the cascade tests green until Task 5 replaces it. Review: a fresh reviewer.
-- **Batch B (Tasks 5–7): what happens when a parent's line is set aside.** The orphan rule, scope, derived state. Review, fresh; the arrival-order tests are the review's focus.
-- **Batch C (Tasks 8–9): versions and the full set.** The record and segment formats (4) and `READER_VERSION` 4 come with Task 1–2, where the records move; the project-file and database versions (which make today's folders `OLD_LAYOUT`) come last, in Task 8, so Batches A and B test against today's folders and Task 8 re-blesses in one place.
+- **Batch B (Tasks 5–9): what happens when a line is set aside, and who may append.** The orphan rule, scope, authority, privacy, derived state. Review, fresh; the arrival-order tests are the review's focus.
+- **Batch C (Tasks 10–11): versions and the full set.** The record and segment formats (4) and `READER_VERSION` 4 come with Task 1–2, where the records move; the project-file and database versions (which make today's folders `OLD_LAYOUT`) come last, in Task 10, so Batches A and B test against today's folders and Task 10 re-blesses in one place.
 
 ## Dependencies
 
-- **Waits for:** the owner's approval of §4.9 (Fable judge reviewing, 2026-11-25).
+- **Waits for:** nothing (§4.9 approved 2026-11-25, merge `24634fdb8`). **Coordinates with:** lane C (model owner) on Task 1's record fields and the seen-rev window change (§4.9.2 "Seen-rev").
 - **Does not wait for:** stage 3 (#216); arch D55 Tasks 6–8 (they wait for this).
 - **Blocks:** arch D55 Tasks 6–7 (`tick.rs`, `export/{mod,policy}.rs`, `status/mod.rs`, `newer.rs`), then Task 8; stage 3 (#216).
 
@@ -196,5 +231,6 @@ No open branch touches `branch/`, `import/`, `segment.rs`, `derived.rs`, `recove
 
 ## Reminders for the owner (decided; listed because they reach users)
 
-1. **Folders made before this stage turn read-only.** Every project made by today's build (project file 2) opens `OLD_LAYOUT` once stage 2 merges, dogfood projects included. Decided: no conversion (U2-c (a), §4.9.5, Owner check 3). If dogfood projects should survive, the "re-export history into a new project" command is extra scope to ask for before the merge.
-2. **A create's answer names the new branch as its log.** `CommittedTx.branch` names the log a record is on; for `branch.create` and `branchSet` that is now the branch itself. `fin try`'s retry (Task 2) is the one known reader that took it as the parent; any external script doing the same changes too.
+1. **Folders made before this stage turn read-only.** Every project made by today's build (project file 2) opens `OLD_LAYOUT` once stage 2 merges, dogfood projects included. Decided: no conversion (U2-c (a), §4.9.5, Owner check 3).
+2. **A create's answer names the new branch as its log.** `CommittedTx.branch` names the log a record is on; for `branch.create` and `branchSet` that is now the branch itself (§4.9.5 wire effect). `fin try`'s retry (Task 2) is the one known reader that took it as the parent.
+3. **Branch authority is enforced locally from stage 2** (`REMOTE_OWNER`), but nothing can transfer a branch until sub-project 12's commands: a folder made by a pull (`replicaOf`) cannot write `main` or another device's branch until then, by design.
