@@ -85,9 +85,10 @@ pub fn busy_track() -> Track {
     t.transitions.push(Transition {
         id: "tr1".into(),
         between: ["c2".into(), "c3".into()],
-        kind: TransitionKind::Dissolve,
+        kind: TransitionKind::Dissolve.into(),
         duration: r(1),
         curve: Curve::Linear,
+        params: Default::default(),
     });
     t
 }
@@ -118,7 +119,14 @@ pub fn busy_timeline() -> Timeline {
 
 fn every_variant() -> Vec<Op> {
     let r = Rational::from_int;
-    let mut add = AssetAdd::media("$a", "a1.mov", r(2), None, None, "c9");
+    let mut add = AssetAdd::media(
+        "$a",
+        fin_core::AssetLocation::project("a1.mov"),
+        r(2),
+        None,
+        None,
+        "fp2:95144b44f2a5ff5aa796af152bc61f599db54b2d1b7ecbc5c593ed4aeb47ba13",
+    );
     add.bin = Some("b1".into());
     let ops: Vec<Op> = vec![
         add.into(),
@@ -185,9 +193,10 @@ fn every_variant() -> Vec<Op> {
             id: "$tr".into(),
             track: "t1".into(),
             between: ["c1".into(), "$c".into()],
-            kind: TransitionKind::Dissolve,
+            kind: TransitionKind::Dissolve.into(),
             duration: r(1),
             curve: fin_core::Curve::EqualPower,
+            params: Default::default(),
         }
         .into(),
         TransitionRemove {
@@ -291,8 +300,10 @@ fn every_variant() -> Vec<Op> {
         fin_core::AssetUpdate {
             id: "a1".into(),
             kind: fin_core::AssetKind::Media,
-            path: "/media/v2.mov".into(),
-            fingerprint: "fp2".into(),
+            location: fin_core::AssetLocation::project("media/v2.mov"),
+            fingerprint: "fp2:30bab95953620a6938ca0114f3bdb71410839b0ca0bb66dcf304369dcb3cb7e6"
+                .into(),
+            content_hash: None,
             duration: Some(r(10)),
             video: Some(fin_core::VideoInfo::coded(1280, 720, r(25))),
             audio: None,
@@ -301,6 +312,12 @@ fn every_variant() -> Vec<Op> {
             font: None,
             lut: None,
             pins: std::collections::BTreeMap::new(),
+        }
+        .into(),
+        fin_core::AssetHash {
+            id: "a1".into(),
+            fingerprint: common::fp('0'),
+            content_hash: Some(common::blake3('e')),
         }
         .into(),
         TrackRestore {
@@ -440,6 +457,14 @@ fn every_variant() -> Vec<Op> {
         .into(),
     );
     ops.push(fin_core::MaskRemove { item: "c1".into() }.into());
+    // The test-only synthetic op (#317).
+    #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+    ops.push(
+        fin_core::ops::SkewProbeOp {
+            value: Some(fin_core::SkewProbe::Seen),
+        }
+        .into(),
+    );
     // Adding a variant breaks this match, so the list above cannot silently fall behind.
     for op in &ops {
         match op {
@@ -471,6 +496,7 @@ fn every_variant() -> Vec<Op> {
             | Op::AssetMove(_)
             | Op::AssetReprobe(_)
             | Op::AssetUpdate(_)
+            | Op::AssetHash(_)
             | Op::TrackRestore(_)
             | Op::TimelineRestore(_)
             | Op::AssetRemove { .. }
@@ -490,6 +516,7 @@ fn every_variant() -> Vec<Op> {
             | Op::StyleAdd(_)
             | Op::StyleSet(_)
             | Op::StyleRemove(_)
+            | Op::StyleSetSafeArea(_)
             | Op::FontPin(_)
             | Op::FontUnpin(_)
             | Op::FontRepin(_)
@@ -500,6 +527,8 @@ fn every_variant() -> Vec<Op> {
             | Op::CaptionSetStyle(_)
             | Op::MaskSet(_)
             | Op::MaskRemove(_) => {}
+            #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
+            Op::SkewProbe(_) => {}
         }
     }
     ops
@@ -528,6 +557,8 @@ fn styles_and_fonts() -> Vec<Op> {
             name: "Big".into(),
             from: Some("st2".into()),
             set: [("text.size".to_string(), ParamValue::Number(80.0))].into(),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         StyleSet {
@@ -538,6 +569,19 @@ fn styles_and_fonts() -> Vec<Op> {
         .into(),
         StyleRemove {
             style: "st2".into(),
+        }
+        .into(),
+        fin_core::StyleSetSafeArea {
+            style: "st2".into(),
+            area: Some(fin_core::SafeArea {
+                zone: Some("tiktok".into()),
+                width: 720,
+                height: 1280,
+                top: 160,
+                bottom: 440,
+                left: 80,
+                right: 80,
+            }),
         }
         .into(),
         FontPinOp {

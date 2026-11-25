@@ -8,6 +8,10 @@
 //! `add` and `update` pre-check the file's size against `limits.json` (`ASSET_TOO_LARGE` with no
 //! round trip) and ask the server to place a workspace file into `assets/` (`asset.probe
 //! {place}`: the asset records the placed copy); a file the user owns is linked where it lies.
+//! Arch D40 (plan arch-schema9): `hash` has the server hash an asset's file whole now (Task 11:
+//! its `media.hash` job commits `asset.hash`; `--wait` has the server wait for the hash to be
+//! recorded, so no access to its job is needed), `relink` has it convert a `legacy` asset
+//! (schema 8's path) to a root (Task 15: one `asset.update`).
 
 use clap::{Args, Subcommand};
 use fin_core::{AssetMove, CoreError, Op};
@@ -28,6 +32,8 @@ pub enum AssetCmd {
     Move(MoveArgs),
     Remove(RemoveArgs),
     Reprobe(ReprobeArgs),
+    Hash(HashArgs),
+    Relink(RelinkArgs),
     Ls(super::inspect::AssetLsArgs),
 }
 
@@ -102,7 +108,7 @@ pub struct AddArgs {
 pub fn plan_add(b: &mut Builder<'_>, a: &AddArgs, placeholder: &str) -> Result<Value, CoreError> {
     let probed = probe_file(b, &a.path, a.matte)?;
     let resolved = resolved_of(&probed);
-    b.push(probed.into_asset_add(placeholder.to_string()).into())?;
+    b.push(probed.into_asset_add(placeholder.to_string())?.into())?;
     Ok(resolved)
 }
 
@@ -121,9 +127,14 @@ pub(super) fn probe_file(
     b.backend.probe_on(&path, matte, b.branch())
 }
 
-/// The echo of a probe: the path the asset records, its kind and length, and `placed`.
-pub(super) fn resolved_of(probed: &crate::probed::Probed) -> Value {
+/// The echo of a probe: the file's path (the placed copy's, relative to the project folder, for
+/// a placed one), its kind, length and `location` (the root and path the record names, schema
+/// 9), and `placed`.
+pub(crate) fn resolved_of(probed: &crate::probed::Probed) -> Value {
     let mut resolved = json!({ "path": probed.path, "kind": probed.kind });
+    if let Some(l) = &probed.location {
+        resolved["location"] = json!(l);
+    }
     if let Some(d) = probed.duration {
         resolved["duration"] = json!(d);
     }
@@ -133,11 +144,12 @@ pub(super) fn resolved_of(probed: &crate::probed::Probed) -> Value {
     resolved
 }
 
-/// `asset.add`'s command input for `argsHash` (`commands::input`): the file the path names,
-/// canonical when it exists (the same words from another directory name another file).
+/// `asset.add`'s command input for `argsHash` (`commands::input`): the file the path names
+/// (`paths::named_file`: canonical, the same once the file is gone; the same words from
+/// another directory name another file).
+/// It binds the path, not the file's bytes (sub-project 4 §3.11, #610).
 pub(super) fn add_input(a: &AddArgs) -> Value {
-    let path = paths::resolve_str(&a.path);
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let path = paths::named_file(&a.path);
     let mut args = json!({ "path": path.display().to_string() });
     if a.matte {
         args["matte"] = json!(true);
@@ -188,8 +200,81 @@ pub fn reprobe(backend: &dyn Backend, g: &Globals, a: &ReprobeArgs) -> Result<Va
         },
     )?;
     let mut doc = r;
-    if dry {
+    // The outcome's tag (#571): the plan, the head left as it was, or the commit.
+    let kind = if dry {
         doc["dryRun"] = json!(true);
+        "planned"
+    } else if doc["unchanged"] == json!(true) {
+        "unchanged"
+    } else {
+        "committed"
+    };
+    if let Some(m) = doc.as_object_mut() {
+        m.insert("kind".into(), json!(kind));
     }
     Ok(doc)
+}
+
+/// Hash an asset's file whole now (the server's `media.hash` job commits it as `asset.hash`):
+/// what a bundle export or a cloud upload waits for (`ASSET_HASH_MISSING`).
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HashArgs {
+    #[arg(value_name = "aN")]
+    pub asset: String,
+    /// Wait for the hash to be recorded (at most fin's wait; run it again to wait longer).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
+}
+
+/// `fin asset hash`: `{asset, job}` (the job hashing it), or `{asset, contentHash, unchanged:
+/// true}` when the record already holds the hash; with `--wait`, `{asset, contentHash, job?}` once
+/// the server recorded it (the server waits: its job is its own, review B2), or why it did not.
+pub fn hash(backend: &dyn Backend, g: &Globals, a: &HashArgs) -> Result<Value, CoreError> {
+    if backend.dry_run_only() {
+        return Err(
+            unavailable(json!({ "mode": "offline", "operation": "asset.hash" }))
+                .with_fix("the server hashes asset files: start finisherd and run it again"),
+        );
+    }
+    let branch = target_branch(backend, g)?;
+    let req = json!({ "branch": branch, "asset": a.asset });
+    if !a.wait {
+        return backend.project_call("asset.hash", req);
+    }
+    super::bounded::waiting(backend, "asset.hash", req).map_err(|mut e| {
+        if e.code == "WAIT_TIMEOUT" {
+            e.fix = Some(format!(
+                "the hash keeps being read: fin asset hash {} --wait again waits for the same job",
+                crate::follow::quote(&a.asset)
+            ));
+        }
+        e
+    })
+}
+
+/// Convert a `legacy` asset (a schema-8 project's path) to a root the server chooses, as the
+/// server does at open: the file must be where it was, unchanged.
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelinkArgs {
+    #[arg(value_name = "aN")]
+    pub asset: String,
+}
+
+/// `fin asset relink`: `{asset, relinked: true, location, fingerprint, rev, txId}`, or `{asset,
+/// unchanged: true}` for an asset that is not `legacy`.
+pub fn relink(backend: &dyn Backend, g: &Globals, a: &RelinkArgs) -> Result<Value, CoreError> {
+    if backend.dry_run_only() {
+        return Err(
+            unavailable(json!({ "mode": "offline", "operation": "asset.relink" }))
+                .with_fix("the server relinks assets: start finisherd and run it again"),
+        );
+    }
+    let branch = target_branch(backend, g)?;
+    backend.project_call(
+        "asset.relink",
+        json!({ "branch": branch, "asset": a.asset }),
+    )
 }

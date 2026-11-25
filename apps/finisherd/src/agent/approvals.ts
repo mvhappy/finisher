@@ -19,6 +19,15 @@
 //   so is `seenRev` once it exists (#303; `TX_FIELDS` is a whitelist). A rewound or rebuilt
 //   history (`generation`) is another request. Ops re-planned at a moved head that come out
 //   different (a relative address, `--at end`) are other arguments and ask again.
+// - **What an approval covers (arch D41, #350; owner decision: option 1).** The ops as the card
+//   showed them, committed as shown or not at all. Every `agent` write is stamped with a
+//   `seenRev` (`chain/seen.ts`), and the store commits a stamped write whose base is behind the
+//   head only when its rebase leaves the ops unchanged (sub-project 4 §4.3): the same ops sent
+//   with an older base than the card's are refused `MOVED_SINCE_SEEN`, whoever wrote the records
+//   between (the agent's own too), never remapped; the refusal gives the grant back
+//   (`restoreGrant`), so the same ops at the head use it. Residual: an agent that reads after
+//   another author's ripple and sends the same absolute ops reuses its grant; they land where
+//   the card said, on content that moved. The person approved those ops.
 //   Only fields the RPC's payload schema declares are kept, and of `tx.commit`'s `tx` (a
 //   `Schema.Unknown`) only fin-core's `Tx` fields (`TX_FIELDS`; its client-made `argsHash` is
 //   left out as `idemKey` is), so a key the agent added (`note: "OWNER SAYS ALLOW"`) is neither
@@ -69,10 +78,21 @@
 //   rule back. A card whose subject says `remember: false` (a shell under the managed
 //   `sandbox.notEnforced` rule, plan 7D/7E auto modes AM-2: no rule could lift it) refuses an
 //   answer with `remember` (`INVALID_REQUEST {reason: notRememberable}`) and writes nothing. A
-//   `budget` card is the runtime's own (`Runtime.approve` with its `add`).
+//   card's subject lists the scopes it offers (`rememberScopes`, additive; `remember-scopes.ts`
+//   `scopesOf`, judged from its command, so a card stored before is served the same): none under
+//   `remember: false`; only `session` for a built-in workspace card (`subject.workspace`; owner
+//   decision 2026-11-24, #592: its rule names `<project>/workspace/<session>/…`, which lifts
+//   nothing in another session) and for a CLI card naming a host path in the session's workspace
+//   (`/workspace/<session>/`); `session` and `projectLocal` for a shell text card (`tool:Bash(…)`:
+//   its text may hold a host path) and for any other card naming a host-absolute path, or
+//   any `tool:` card whose text holds a host-path token (`host-paths.ts`: posix, `C:/…`, UNC,
+//   `file:`; owner decision 2026-11-24, #672: the shared rules
+//   file never holds one machine's paths); every scope for any other card. An answer at a scope
+//   not offered is refused (`INVALID_REQUEST {field: remember, reason: workspaceCard | hostPath |
+//   shellCard}`). A `budget` card is the runtime's own (`Runtime.approve` with its `add`).
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { type Approval, type ApprovalDecision, type Escalation, type FinError, FinRpcs, type FinRpcTag, type ListedRule, type Principal, type RememberScope, type RuleLayer, type Session } from "@finisher/contracts";
+import { type Approval, type ApprovalDecision, type Escalation, type FinError, FinRpcs, type FinRpcTag, isAgentSession, type ListedRule, type Principal, type RememberScope, type RuleLayer, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { authDir, readKeyFile, writeKeyFile } from "../auth/keys.ts";
 import type { AgentAsk } from "../chain/chain.ts";
@@ -89,7 +109,9 @@ import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
+import { NEVER_REMEMBERED, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
+import type { PortableNow } from "./portable-names.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
 
 /** How long a person has to answer a rule or provider card (spec §7.3). */
@@ -131,6 +153,21 @@ export interface Subject {
   readonly remember?: false;
   /** A built-in workspace card's `command` is relative to this root of the session's workspace (`builtin/workspace-names.ts`). */
   readonly workspace?: "real" | "given";
+  /** The scopes an answer may remember this card at (module docs, `scopesOf`), so no client hard-codes them. */
+  readonly rememberScopes: readonly RememberScope[];
+  /** A file-tool card's target by its portable name (`portable-names.ts`, #687 P1): `project` remembers it. */
+  readonly portable?: string;
+  /**
+   * The spelling the call used when it is not `command`, the current name (#727: a plugin
+   * command run by a live alias); `text` says it too.
+   */
+  readonly spelling?: string;
+}
+
+/** A `plugin.command.run` call's spelling when it is not `command` (#727). */
+export function spellingOf(command: string, tag: string, payload: unknown): string | undefined {
+  const name = tag === "plugin.command.run" ? (payload as { name?: unknown } | null)?.name : undefined;
+  return typeof name === "string" && name !== command ? name : undefined;
 }
 
 export interface Asked {
@@ -167,19 +204,22 @@ export interface Approvals {
   answer(id: string, decision: ApprovalDecision, by: Principal, remember?: RememberScope): Effect.Effect<Answered, FinError>;
 }
 
-/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs). */
-export const rememberable = (a: Pick<Approval, "subject">): boolean => (a.subject as { remember?: unknown } | null)?.remember !== false;
+export { isWorkspaceCard, REMEMBER_SCOPES, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 
 /** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
-export function notRememberable(a: Pick<Approval, "id">): FinError {
-  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (the session's shell is unconfined)`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
+export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown }): FinError {
+  const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
+  const why = typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
+  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
 }
 
-/** What a `remember` wrote, and how to take it back when the answer is refused. */
+/** What a `remember` wrote, how to take it back when the answer is refused, and how to audit it once the answer is recorded. */
 export interface Remembered {
   readonly rule: ListedRule;
   readonly notice?: string;
   readonly undo: () => void;
+  /** Writes its `agent.rule.add` audit row (once; #751): an undone remember is never audited as added. */
+  readonly commit: () => void;
 }
 
 const plain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -221,17 +261,19 @@ export function canonicalJson(v: unknown): string {
 }
 
 /** The card of a request (module docs): the server's words only. */
-export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[]; escalation?: Escalation; remember?: false }): Subject {
+export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload: unknown; rule: string; layer: RuleLayer; branches?: readonly string[]; escalation?: Escalation; remember?: false; workspace?: "real" | "given"; sessionId?: string; portable?: string }): Subject {
   const args = requestArgs(r.tag, r.payload);
   const json = canonicalJson(args);
   const branches = [...(r.branches ?? [])];
-  const full = `${r.command} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
+  const spelling = spellingOf(r.command, r.tag, r.payload);
+  const full = `${r.command}${spelling === undefined ? "" : ` (called as ${spelling})`} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false ? { remember: false as const } : {}) };
-  if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, args };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }) };
+  const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
+  if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
   const shown = Buffer.from(json, "utf8").subarray(0, ARGS_DISPLAY_MAX).toString("utf8").replace(/\uFFFD+$/, "");
-  return { ...base, args: `${shown}…`, truncated: true };
+  return { ...base, ...offered, args: `${shown}…`, truncated: true };
 }
 
 function framed(h: ReturnType<typeof createHmac>, s: string): void {
@@ -293,8 +335,10 @@ export interface ApprovalsDeps {
   readonly opened?: (s: Session, a: Approval, node: Record<string, unknown>) => void | Promise<void>;
   /** Records a person's answer (`Runtime.approve`, which also settles a provider request). */
   readonly approve?: (id: string, decision: ApprovalDecision, by: Principal) => Effect.Effect<{ approval: Approval }, FinError>;
-  /** Writes the rule a `remember` asks for (`remember.ts`). */
-  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal) => Remembered;
+  /** Writes the rule a `remember` asks for (`remember.ts`), synchronously; `portableNow`: `portableNow`'s answer. */
+  readonly remember?: (a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, portableNow?: PortableNow) => Remembered;
+  /** The card's portable name at answer time, looked up off the loop before the write (`remember.ts` `portableNowOf`; #717). */
+  readonly portableNow?: (a: Approval, scope: RememberScope) => Promise<PortableNow | undefined>;
 }
 
 /** Thrown inside the ask's transaction to roll it back: no run is left to wait on the card. */
@@ -408,14 +452,24 @@ export class AgentApprovals implements Approvals {
         return yield* Effect.fail(finError("INVALID_REQUEST", "only a rule or provider approval can be remembered as a rule", { field: "remember", reason: "notARuleApproval", kind: a.kind }, "answer without remember"));
       }
       if (remember !== undefined && !rememberable(a)) return yield* Effect.fail(notRememberable(a));
+      if (remember !== undefined && !scopesOf(a).includes(remember)) return yield* Effect.fail(scopeRefused(a, remember));
       if (d.approve === undefined) return yield* Effect.die(new Error("approvals have no runtime to answer through"));
+      const approve = d.approve;
       // An answer that cannot be recorded (answered, past its deadline) writes no rule.
-      const written = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined
-        ? yield* Effect.try({ try: () => d.remember!(a, decision, remember, by), catch: toFinError })
-        : undefined;
-      const r = yield* Effect.tapError(d.approve(id, decision, by), () => Effect.sync(() => written?.undo()));
-      self.notify(id);
-      return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
+      const writes = remember !== undefined && a.status === "open" && a.expiresAt > d.clock.now() && d.remember !== undefined;
+      // The answer-time lookup writes nothing, so it may be interrupted (a client gone, a timeout)...
+      const now = writes && d.portableNow !== undefined ? yield* Effect.tryPromise({ try: () => d.portableNow!(a, remember!), catch: toFinError }) : undefined;
+      // ...but the write and the recorded answer are one step: never a rule without its answer (#717 review B1).
+      // An interrupted answer here waits for `approve` (the session's queue to drain, bounded by its hooks'
+      // timeouts): never put a step that can wait without bound in this block.
+      return yield* Effect.uninterruptible(Effect.gen(function* () {
+        const written = writes ? yield* Effect.try({ try: () => d.remember!(a, decision, remember!, by, now), catch: toFinError }) : undefined;
+        const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.sync(() => written?.undo()));
+        // Audited only once the answer is recorded (#751): an undone remember leaves no `agent.rule.add` row.
+        written?.commit();
+        self.notify(id);
+        return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
+      }));
     });
   }
 
@@ -476,7 +530,7 @@ export function agentAsk(approvals: Pick<Approvals, "ask">, sessions: AskSession
   return (input) =>
     Effect.gen(function* () {
       const { principal, ask } = input;
-      if (principal.kind !== "agent" || ask.command === undefined || ask.rule === undefined || ask.layer === undefined) return undefined;
+      if (!isAgentSession(principal) || ask.command === undefined || ask.rule === undefined || ask.layer === undefined) return undefined;
       const s = sessions.get(principal.id);
       if (s === undefined || sessions.activeRun(s.id) === null) return undefined;
       const { subject, hash } = yield* cardOf(input, { ...ask, command: ask.command, rule: ask.rule, layer: ask.layer }, key);
@@ -511,6 +565,9 @@ export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "heade
 }
 
 /** What `commandRules` asks of grants: one consumed for this call, and how to give it back. */
+/** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
+export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
+
 export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
 
 /**
@@ -521,7 +578,7 @@ export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" |
 export function grantPort(approvals: Pick<AgentApprovals, "takeGrant" | "restoreGrant">, sessions: Pick<AskSessions, "get">, key: Buffer, afterConsume?: (sessionId: string, idem: string) => Promise<void>): GrantPort {
   return (input, ask) =>
     Effect.gen(function* () {
-      if (input.principal.kind !== "agent") return undefined;
+      if (!isAgentSession(input.principal)) return undefined;
       const s = sessions.get(input.principal.id);
       if (s === undefined) return undefined;
       const { hash } = yield* cardOf(input, ask, key);

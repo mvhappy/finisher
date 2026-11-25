@@ -29,6 +29,7 @@ import { AgentServer } from "./support/agent-server.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { commit, generationOf, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 
 const u32 = (n: number) => {
   const b = Buffer.alloc(4);
@@ -160,8 +161,9 @@ describe("placing a workspace file", () => {
     expect(a.image).toEqual({ width: 64, height: 48 });
     expect(a.placed!.blake3).toBe(blake3(placed));
     expect(a.placed!.path).toBe(`assets/swap-${blake3(placed).slice(0, 16)}.png`);
-    expect(placed.subarray(0, MIB)).toEqual(before.subarray(0, MIB));
-    expect(readFileSync(src)).toEqual(after);
+    // Compared by hash: a deep toEqual of MiB buffers takes seconds (#644).
+    expect(blake3(placed.subarray(0, MIB))).toBe(blake3(before.subarray(0, MIB)));
+    expect(blake3(readFileSync(src))).toBe(blake3(after));
     expect(a.fingerprint).toBe((JSON.parse(await fileProbe(join(projectDir, a.placed!.path))) as { fingerprint: string }).fingerprint);
   });
 
@@ -169,8 +171,8 @@ describe("placing a workspace file", () => {
     const outside = mkdtempSync(join(work, "outside-"));
     writeFileSync(join(outside, "secret.png"), png(4, 4));
     // The file a link, and a folder on its path a link.
-    symlinkSync(join(outside, "secret.png"), ws("s1", "x.png"));
-    symlinkSync(outside, ws("s1", "d"));
+    symlinkOrSkip(join(outside, "secret.png"), ws("s1", "x.png"), false);
+    symlinkSync(outside, ws("s1", "d"), DIR_LINK);
     for (const p of [ws("s1", "x.png"), ws("s1", "d", "secret.png")]) {
       const e = await fail(p);
       expect([e.code, (e.details as { reason?: string }).reason], p).toEqual(["PATH_NOT_ALLOWED", "symlink"]);
@@ -257,13 +259,31 @@ describe("placing: names, sessions, races", () => {
   });
 });
 
+const FP = `fp2:${"0".repeat(64)}`;
+
 describe("placingCommit", () => {
-  const ops = (path: string) => ({ ops: [{ op: "asset.add", id: "$a", kind: "image", path, fingerprint: "fp", image: { width: 1, height: 1 } }] });
+  const ops = (path: string) => ({ ops: [{ op: "asset.add", id: "$a", kind: "image", location: { root: { kind: "project" }, path }, fingerprint: FP, image: { width: 1, height: 1 } }] });
   test("a_project_whose_folder_is_unknown_fails_closed", async () => {
     let ran = false;
     const deps: PlaceDeps = { ...placing(), dirOf: () => undefined };
     const e = await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("assets/x.png"), Effect.sync(() => (ran = true)))));
     expect([e.code, ran]).toEqual(["PROJECT_NOT_FOUND", false]);
+  });
+
+  // #503: the index's folder (a project not open here) counts only while it still names the project.
+  test("an_indexed_folder_that_no_longer_names_the_project_fails_closed", async () => {
+    let ran = false;
+    const deps: PlaceDeps = { ...placing(), dirOf: () => undefined, indexedDirOf: () => projectDir };
+    const e = await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("assets/x.png"), Effect.sync(() => (ran = true)))));
+    expect([e.code, ran]).toEqual(["PROJECT_NOT_FOUND", false]);
+    writeFileSync(join(projectDir, "finisher.project.json"), JSON.stringify({ id: "p2", name: "n", schemaVersion: 1 }));
+    expect((await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("assets/x.png"), Effect.void)))).code).toBe("PROJECT_NOT_FOUND");
+    // Named, it is the folder: the workspace rule is checked there.
+    writeFileSync(join(projectDir, "finisher.project.json"), JSON.stringify({ id: "p1", name: "n", schemaVersion: 1 }));
+    const w = await Effect.runPromise(Effect.flip(placingCommit(deps, "p1", ops("workspace/s1/x.png"), Effect.void)));
+    expect((w.details as { reason?: string }).reason).toBe("workspaceAsset");
+    await Effect.runPromise(placingCommit(deps, "p1", ops("assets/x.png"), Effect.sync(() => (ran = true))));
+    expect(ran).toBe(true);
   });
 
   test("the_folder_is_read_after_the_project_is_ensured", async () => {
@@ -396,19 +416,22 @@ describe("the commit handler", () => {
     await server.stop();
     rmSync(tmp, { recursive: true, force: true });
   });
-  const image = (id: string, path: string, op = "asset.add") => ({ op, id, kind: "image", path, fingerprint: `fp-${path}`, image: { width: 2, height: 2 } });
+  /** An image op naming `path` below the project folder (arch D40: the workspace rule reads the location). */
+  const image = (id: string, path: string, op = "asset.add") => ({ op, id, kind: "image", location: { root: { kind: "project" }, path }, fingerprint: `fp2:${blake3Hex(Buffer.from(path))}`, image: { width: 2, height: 2 } });
+  /** The `asset.add` of a placed copy: the location its probe answered. */
+  const placedAdd = (probed: AssetProbeAnswer) => ({ op: "asset.add", id: "$a", kind: "image", location: probed.location, fingerprint: probed.fingerprint, image: probed.image });
   const refusal = (r: unknown) => (r as { error?: FinError }).error;
 
   test("commit_refuses_workspace_path", async () => {
     const abs = join(dir, "workspace", "s1", "x.png");
     writeFileSync(abs, png(2, 2));
-    for (const path of [abs, "workspace/s1/x.png", join(dir, "media", "..", "workspace", "s1", "x.png")]) {
+    for (const path of ["workspace/s1/x.png", "workspace/shared/y.png"]) {
       const e = refusal(await commit(local, projectId, tx(`01WSA${String(path.length).padStart(3, "0")}000000000000000000`, 0, [image("$a", path)])));
       expect([e?.code, (e?.details as { reason?: string })?.reason], path).toEqual(["PATH_NOT_ALLOWED", "workspaceAsset"]);
     }
     // `asset.update` too, of an asset that exists.
-    ok(await commit(local, projectId, tx("01WSB00000000000000000000A", 0, [image("$a", join(dir, "media", "a.png"))])));
-    const e = refusal(await commit(local, projectId, { ...tx("01WSB00000000000000000000B", 1, [image("a1", abs, "asset.update")]), schemaVersion: 8 }));
+    const added = ok<{ bindings: Record<string, string> }>(await commit(local, projectId, tx("01WSB00000000000000000000A", 0, [image("$a", "media/a.png")])));
+    const e = refusal(await commit(local, projectId, tx("01WSB00000000000000000000B", 1, [image(added.bindings.$a!, "workspace/s1/x.png", "asset.update")])));
     expect([e?.code, (e?.details as { reason?: string })?.reason]).toEqual(["PATH_NOT_ALLOWED", "workspaceAsset"]);
   });
 
@@ -418,19 +441,24 @@ describe("the commit handler", () => {
     const at = probed.placed!.path;
     const placements = server.core.store.placements;
     expect(placements.get(projectId, at)?.committedAt).toBeUndefined();
-    ok(await commit(local, projectId, tx("01WSC00000000000000000000A", 0, [{ op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image }])));
+    expect(probed.location).toEqual({ root: { kind: "project" }, path: at });
+    // Arch D40: the answer carries the file's whole hash over the wire (a file of at most 256 MiB).
+    expect(probed.contentHash).toBe(`blake3:${blake3(png(4, 4))}`);
+    ok(await commit(local, projectId, tx("01WSC00000000000000000000A", 0, [placedAdd(probed)])));
     expect(placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
     // `s1` is a folder, not one of this server's sessions: no session is recorded.
     expect(placements.get(projectId, at)?.sessionId).toBeUndefined();
   });
 
-  test("a placement named through an alias of the project folder is marked", async () => {
-    writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
-    const probed = ok<AssetProbeAnswer>(await local.call("asset.probe", { projectId, path: join(dir, "workspace", "s1", "logo.png"), place: true }));
+  test("a placement probed through an alias of the project folder is marked", async () => {
+    // Arch D40: the location names the copy below the project folder, however the probe spelled it.
     const alias = join(tmp, "alias");
-    symlinkSync(dir, alias);
+    symlinkSync(dir, alias, DIR_LINK);
+    writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
+    const probed = ok<AssetProbeAnswer>(await local.call("asset.probe", { projectId, path: join(alias, "workspace", "s1", "logo.png"), place: true }));
     const at = probed.placed!.path;
-    ok(await commit(local, projectId, tx("01WSF00000000000000000000A", 0, [{ op: "asset.add", id: "$a", kind: "image", path: join(alias, at), fingerprint: probed.fingerprint, image: probed.image }])));
+    expect(probed.location).toEqual({ root: { kind: "project" }, path: at });
+    ok(await commit(local, projectId, tx("01WSF00000000000000000000A", 0, [placedAdd(probed)])));
     expect(server.core.store.placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
   });
 
@@ -439,7 +467,7 @@ describe("the commit handler", () => {
     const probe = () => local.call("asset.probe", { projectId, path: join(dir, "workspace", "s1", "logo.png"), place: true });
     const probed = ok<AssetProbeAnswer>(await probe());
     const at = probed.placed!.path;
-    const add = { op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image };
+    const add = placedAdd(probed);
     const [committed, again] = await Promise.all([commit(local, projectId, tx("01WSG00000000000000000000A", 0, [add])), probe(), probe()]);
     ok(committed);
     expect(ok<AssetProbeAnswer>(again).placed).toEqual({ ...probed.placed, copied: false });
@@ -461,21 +489,20 @@ describe("the commit handler", () => {
     };
     const e = refusal(await restarted(tx("01WSE00000000000000000000A", 0, [image("$a", "workspace/s1/logo.png")])));
     expect([e?.code, (e?.details as { reason?: string })?.reason]).toEqual(["PATH_NOT_ALLOWED", "workspaceAsset"]);
-    ok(await restarted(tx("01WSE00000000000000000000B", 0, [{ op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image }])));
+    ok(await restarted(tx("01WSE00000000000000000000B", 0, [placedAdd(probed)])));
     expect(server.core.store.placements.get(projectId, at)?.committedAt).toBeTypeOf("number");
   }, 120_000); // two restarts
 
   test("dry_run_refuses_workspace_path_and_marks_nothing", async () => {
-    const abs = join(dir, "workspace", "s1", "x.png");
-    writeFileSync(abs, png(2, 2));
+    writeFileSync(join(dir, "workspace", "s1", "x.png"), png(2, 2));
     const dry = async (t: Record<string, unknown>) => local.call("tx.commit", { projectId, tx: t, generation: await generationOf(local, projectId), dryRun: true });
-    const e = refusal(await dry(tx("01WSD00000000000000000000A", 0, [image("$a", abs)])));
+    const e = refusal(await dry(tx("01WSD00000000000000000000A", 0, [image("$a", "workspace/s1/x.png")])));
     expect([e?.code, (e?.details as { reason?: string })?.reason]).toEqual(["PATH_NOT_ALLOWED", "workspaceAsset"]);
     // A plan naming a placement keeps nothing: no `committedAt`.
     writeFileSync(join(dir, "workspace", "s1", "logo.png"), png(4, 4));
     const probed = ok<AssetProbeAnswer>(await local.call("asset.probe", { projectId, path: join(dir, "workspace", "s1", "logo.png"), place: true }));
     const at = probed.placed!.path;
-    ok(await dry(tx("01WSD00000000000000000000B", 0, [{ op: "asset.add", id: "$a", kind: "image", path: at, fingerprint: probed.fingerprint, image: probed.image }])));
+    ok(await dry(tx("01WSD00000000000000000000B", 0, [placedAdd(probed)])));
     expect(server.core.store.placements.get(projectId, at)?.committedAt).toBeUndefined();
   });
 });

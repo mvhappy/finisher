@@ -100,7 +100,7 @@ describe("plugin commands on a server", () => {
     expect(dry).toMatchObject({ outcome: "data", dryRun: true, rev: 2 });
     const done = ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut(ops)));
     expect(done).toMatchObject({ outcome: "accepted", rev: 3 });
-    const got = ok<{ tx: { via?: unknown; author: string } }>(await local.call("tx.get", { projectId, txId: done.txId }));
+    const got = ok<{ kind: string; record: { tx: { via?: unknown; author: string } } }>(await local.call("tx.get", { projectId, txId: done.txId })).record;
     expect(got.tx.via).toEqual({ plugin: "@test/probe@1.0.0", command: "edit" });
     // A person's command keeps the author it always had (#339: `stampedAuthor` names none for local).
     expect(got.tx.author).toMatch(/^local:/);
@@ -123,7 +123,7 @@ describe("plugin commands on a server", () => {
     expect(mine.outcome).toBe("accepted");
     // The command's record carries the author `auth.whoami` names for the session (D3, #339).
     const stamped = ok<{ author?: string }>(await a.call("auth.whoami", {})).author;
-    const record = ok<{ tx: { author: string } }>(await local.call("tx.get", { projectId, txId: mine.txId }));
+    const record = ok<{ kind: string; record: { tx: { author: string } } }>(await local.call("tx.get", { projectId, txId: mine.txId })).record;
     expect(stamped).toBe(record.tx.author);
     expect(stamped).toBe(`agent:editor:${opened.session.id}`);
     // Refused before its snapshot is read or a job runs (#532), a dry run and an empty transaction alike.
@@ -162,7 +162,7 @@ describe("plugin commands on a server", () => {
   test("plan_session_runs_read_plugin_command (#21): a read-only command reads the plan session's base branch, and only it", async () => {
     const { local, projectId } = await setUp();
     // A base other than `main`: the session's reach is that branch, not the default one.
-    const base = ok<{ branch: { id: string; head: number } }>(await local.call("branch.create", { projectId, txId: "b-base", author: "ann", name: "base", from: "main" })).branch;
+    const base = ok<{ branchInfo: { id: string; head: number } }>(await local.call("branch.create", { projectId, txId: "b-base", author: "ann", name: "base", from: "main" })).branchInfo;
     const opened = await open(server.core, local, projectId, { mode: "plan", base: base.id });
     const a = await server.agent(opened.credentialPath);
     // The host's plugin.command job passes the mode (`via`), and its rights reach the base read-only.
@@ -186,7 +186,7 @@ describe("plugin commands on a server", () => {
     // Its own branch: the command runs.
     expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: root }, { read: true })).outcome).toBe("data");
     // A branch inside its subtree (made from its root): the command runs there too.
-    const child = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-child", author: "ann", name: "child", from: root })).branch;
+    const child = ok<{ branchInfo: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-child", author: "ann", name: "child", from: root })).branchInfo;
     expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: child.id }, { read: true })).outcome).toBe("data");
     // `main` (outside its subtree), named or by default: refused in read words, and no plugin.command job is submitted.
     const before = await commandJobs(local);
@@ -252,5 +252,43 @@ describe("plugin commands on a server", () => {
     // The plugin is named by its PluginRef, the command by its keyed hash: no raw id anywhere.
     expect(JSON.stringify(got)).not.toMatch(/@test|probe|nope/);
     expect(refused.payload["command"]).not.toEqual(commit.payload["command"]);
+  });
+
+  test("an agent's command commits under the cursor read at invoke (arch D41, #303): its first write seeds the cursor at its own record (#634), a person's command keeps none", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId);
+    const root = opened.session.rootBranch!;
+    const a = await server.agent(opened.credentialPath);
+    const author = `agent:editor:${opened.session.id}`;
+    const pin = ok<{ rev: number }>(await a.call("snapshot.get", { projectId, branch: root })).rev;
+    expect(server.core.store.cursors.get(author, projectId, root)).toBeUndefined();
+    // The payload's `seenRev` is not an agent's to choose: ignored, and the write is blind.
+    ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5, asset)]), { branch: root, seenRev: pin + 50 }));
+    expect(server.core.store.cursors.get(author, projectId, root)?.rev).toBe(pin + 1);
+    // A person's command is taken with the `seenRev` it sent, and the agent's cursor stays.
+    expect(ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut([insert(10, 5, asset)]), { seenRev: 1 })).outcome).toBe("accepted");
+    expect(server.core.store.cursors.ofAuthor(author)).toEqual([expect.objectContaining({ projectId, branch: root, rev: pin + 1 })]);
+  });
+
+  test("an agent's dry run is planned and judged by the store through the real handler (#634): a change since its cursor is a conflict with details, nothing committed", async () => {
+    const { local, projectId } = await setUp();
+    const opened = await open(server.core, local, projectId);
+    const root = opened.session.rootBranch!;
+    const a = await server.agent(opened.credentialPath);
+    const author = `agent:editor:${opened.session.id}`;
+    const snap = ok<{ rev: number; generation: { incarnation: string; n: number } }>(await a.call("snapshot.get", { projectId, branch: root }));
+    server.core.store.cursors.seed(author, projectId, root, { rev: snap.rev, generation: snap.generation });
+    // A person puts a clip where the command will, after the agent's read.
+    ok(await commit(local, projectId, { ...tx("01T00000000000000000000003", snap.rev, [insert(5, 2, asset)]), branch: root }));
+    const dry = ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/edit", txOut([insert(5, 5, asset)]), { branch: root, dryRun: true }));
+    expect(dry).toMatchObject({ outcome: "conflict", rev: snap.rev + 1, details: { seen: { seenRev: snap.rev, head: snap.rev + 1 } } });
+    const since = (dry.details as { conflicts: Array<{ details: { since: { author: string } } }> }).conflicts[0]!.details.since;
+    expect(since.author).toBe("test");
+    const headOf = async () => ok<{ branches: Array<{ id: string; head: number }> }>(await local.call("branch.list", { projectId, all: true })).branches.find((b) => b.id === root)!.head;
+    expect(await headOf()).toBe(snap.rev + 1);
+    expect(server.core.store.cursors.get(author, projectId, root)?.rev).toBe(snap.rev);
+    // A dry run that plans clean (a person's, unjudged) is data, and the handler planned it: nothing committed.
+    expect(ok<PluginCommandRunResult>(await run(local, projectId, "plugin:@test/probe/edit", txOut([insert(20, 1, asset)]), { branch: root, dryRun: true }))).toMatchObject({ outcome: "data", dryRun: true, rev: snap.rev + 1 });
+    expect(await headOf()).toBe(snap.rev + 1);
   });
 });

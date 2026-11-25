@@ -1,6 +1,7 @@
-//! `every_composable_command_round_trips` (plan 7G Task 2): each composable command's example,
-//! planned through a line and through the shell words, sends the same ops and `argsHash`; and
-//! each placeholder kind a line allocates is one `echo_owner` knows its command makes.
+//! `every_composable_command_round_trips` (plan 7G Task 2): each composable command's examples
+//! (its row's [`registry::Example`]s), planned through a line and through the shell words, send
+//! the same ops and `argsHash`; and each placeholder kind a line allocates is one `echo_owner`
+//! knows its command makes.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -8,12 +9,36 @@ use std::path::Path;
 use fin_core::{CommittedTx, CoreError, Rational, Tx};
 use serde_json::{Value, json};
 
-use super::examples::examples;
 use super::{line_of, shell_call, shell_write};
 use crate::backend::{Backend, Probed, Snapshot, TxLookup};
 use crate::commands::lines::{Line, plan, properties};
 use crate::commands::{Builder, Globals};
 use crate::registry;
+
+/// Every composable row's examples, `{words}` and `{srt}` (in an argument's value or a shell
+/// word) standing for the test's files: `(command, line args, shell words)`.
+fn examples(words: &str, srt: &str) -> Vec<(&'static str, Value, Vec<String>)> {
+    let fill = |s: &str| s.replace("{words}", words).replace("{srt}", srt);
+    let mut out = Vec::new();
+    for c in registry::commands() {
+        for e in c.examples {
+            let mut args: Value = serde_json::from_str(e.args)
+                .unwrap_or_else(|err| panic!("{}: example args {}: {err}", c.name, e.args));
+            for v in args
+                .as_object_mut()
+                .into_iter()
+                .flat_map(|o| o.values_mut())
+            {
+                if let Some(s) = v.as_str() {
+                    *v = Value::String(fill(s));
+                }
+            }
+            out.push((c.name, args, e.shell.split('|').map(fill).collect()));
+        }
+    }
+    out
+}
+
 /// Plans every write against one snapshot and records the transaction it sends.
 pub(super) struct Recording {
     snapshot: Snapshot,
@@ -45,7 +70,11 @@ impl Backend for Recording {
     fn probe(&self, path: &Path) -> Result<Probed, CoreError> {
         Ok(serde_json::from_value(json!({
             "path": path.display().to_string(), "kind": "media", "duration": "60",
-            "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": "new",
+            "video": { "width": 1920, "height": 1080, "rate": "30" },
+            "fingerprint": format!("fp2:{}", "0".repeat(64)),
+            // The server roots a file outside the project in a linked folder (arch D40).
+            "location": { "root": { "kind": "folder", "id": "01hzzzzzzzzzzzzzzzzzzzzzzz" },
+                          "path": path.file_name().unwrap().to_str().unwrap() },
         }))
         .unwrap())
     }
@@ -78,7 +107,7 @@ fn base() -> Value {
     let mut c5 = clip("c5", "0", "a2", None);
     c5["duration"] = json!("2");
     let media = |id: &str, audio: bool| {
-        let mut a = json!({ "id": id, "kind": "media", "path": format!("/m/{id}.mp4"), "duration": "60",
+        let mut a = json!({ "id": id, "kind": "media", "location": { "root": { "kind": "legacy" }, "path": format!("/m/{id}.mp4") }, "duration": "60",
                             "video": { "width": 1920, "height": 1080, "rate": "30" }, "fingerprint": id });
         if audio {
             a["audio"] = json!({ "sampleRate": 48000, "channels": 2 });
@@ -109,9 +138,9 @@ fn base() -> Value {
         "bins": { "b1": { "id": "b1", "name": "Footage" }, "b2": { "id": "b2", "name": "Sub", "parent": "b1" } },
         "assets": {
             "a1": media("a1", true), "a2": media("a2", false),
-            "a3": { "id": "a3", "kind": "image", "path": "/m/a3.png", "fingerprint": "a3",
+            "a3": { "id": "a3", "kind": "image", "location": { "root": { "kind": "legacy" }, "path": "/m/a3.png" }, "fingerprint": "a3",
                     "image": { "width": 640, "height": 480 } },
-            "a4": { "id": "a4", "kind": "lottieTemplate", "path": "/m/a4.json", "fingerprint": "a4", "duration": "3",
+            "a4": { "id": "a4", "kind": "lottieTemplate", "location": { "root": { "kind": "legacy" }, "path": "/m/a4.json" }, "fingerprint": "a4", "duration": "3",
                     "lottie": { "width": 1080, "height": 1920, "rate": "30", "duration": "3",
                                 "slots": [{ "id": "title", "kind": "text" }, { "id": "tint", "kind": "color" }] } },
             "a5": media("a5", false),
@@ -122,6 +151,13 @@ fn base() -> Value {
 /// [`base`] after the setup commands (captions, an effect, a keyframe, a style), planned
 /// through the shell path; `words` is the caption import's file.
 impl Recording {
+    /// [`base`] with `edit` made to its project.
+    pub(super) fn edited(edit: impl FnOnce(&mut fin_core::Project)) -> Recording {
+        let mut r = Recording::blank();
+        edit(&mut r.snapshot.project);
+        r
+    }
+
     /// [`base`], as it is.
     pub(super) fn blank() -> Recording {
         Recording {
@@ -336,5 +372,75 @@ fn batch_bindings_for_every_create() {
     ];
     for c in creates {
         assert!(binds.contains(c), "no example line binds a {c}: {binds:?}");
+    }
+}
+
+/// A batch of shell lines planned in one builder (`fin batch` numbers them from 1), and the
+/// ops it sends.
+fn batch_ops(backend: &Recording, lines: &[&[&str]]) -> Vec<fin_core::Op> {
+    backend.sent.borrow_mut().clear();
+    let globals = Globals::default();
+    let mut b = Builder::new(backend, &globals).unwrap();
+    for (i, words) in lines.iter().enumerate() {
+        let step = shell_write(words).unwrap();
+        crate::commands::plan(&mut b, &step, Some(i + 1))
+            .unwrap_or_else(|e| panic!("{words:?}: {e:?}"));
+    }
+    let _ = b.finish(&globals, Value::Null);
+    let sent = backend.sent.borrow();
+    sent.first().expect("a transaction was sent").ops.clone()
+}
+
+/// The style each `caption.setStyle` of `ops` names.
+fn restyled(ops: &[fin_core::Op]) -> Vec<String> {
+    ops.iter()
+        .filter_map(|op| match op {
+            fin_core::Op::CaptionSetStyle(s) => Some(s.style.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #316 review: a preset's copy made by an earlier line of the batch is named by its
+/// placeholder, never by the working id the builder's `MemIds` guessed (it must not reach a
+/// record). Two `caption style` lines with one preset, and an import then a `caption style`.
+#[test]
+fn a_batch_names_an_earlier_lines_preset_copy_by_its_placeholder() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("words.json");
+    let words = r#"[{"text":"one","start":"0","end":"1"},{"text":"two","start":"3","end":"4"}]"#;
+    std::fs::write(&file, words).unwrap();
+    let w = file.display().to_string();
+    let import = |style: &'static str| -> Vec<&str> {
+        vec![
+            "caption", "import", "--track", "t7", "--words", &w, "--style", style,
+        ]
+    };
+    let backend = Recording::blank();
+    let clean = import("preset:clean");
+    let ops = batch_ops(
+        &backend,
+        &[
+            &clean,
+            &["caption", "style", "$cap1_1", "preset:bold"],
+            &["caption", "style", "$cap2_1", "preset:bold"],
+        ],
+    );
+    assert_eq!(restyled(&ops), ["$copy2", "$copy2"], "{ops:#?}");
+    let adds = ops.iter().filter(|op| op.name() == "style.add").count();
+    assert_eq!(adds, 2, "one copy of each preset");
+
+    let bold = import("preset:bold");
+    let ops = batch_ops(
+        &backend,
+        &[&bold, &["caption", "style", "$cap1_1", "preset:bold"]],
+    );
+    assert_eq!(restyled(&ops), ["$copy1"], "{ops:#?}");
+    for op in &ops {
+        if let fin_core::Op::ItemInsert(i) = op
+            && let fin_core::ItemBody::Caption { block } = &i.body
+        {
+            assert_eq!(block.style, "$copy1");
+        }
     }
 }

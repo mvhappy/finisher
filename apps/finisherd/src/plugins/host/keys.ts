@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { JobOwner, JobView } from "@finisher/contracts";
+import { isAgentSession, type JobOwner, type JobView } from "@finisher/contracts";
 import type { ControlStore } from "../../control/db.ts";
 import { finError } from "../../errors.ts";
 import { projectOfJob } from "../../jobs/kinds.ts";
@@ -31,9 +31,10 @@ export type RootSessionOf = (credentialId: string) => string | undefined;
  * process. A job's rights carry the same class (checked at submit, `pluginFamily.checkRights`).
  */
 export function principalClass(owner: JobOwner, rootSessionOf: RootSessionOf = () => undefined): string {
+  // kind-classifier: job owner → plugin process class
   if (PERSON_KINDS.has(owner.kind)) return "person";
   if (owner.kind === "system") return "system";
-  if (owner.kind === "agent") return `agent:${rootSessionOf(owner.id) ?? owner.id}`;
+  if (isAgentSession(owner)) return `agent:${rootSessionOf(owner.id) ?? owner.id}`;
   return `${owner.kind}:${owner.id}`;
 }
 

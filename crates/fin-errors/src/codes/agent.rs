@@ -1,8 +1,11 @@
 //! The agent feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details `Open` until typed (errors plan Task 4).
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::Class::*;
-use crate::Entry;
+use crate::{Details, Entry};
 
 const F: &str = "agent";
 
@@ -87,6 +90,8 @@ pub const CODES: &[Entry] = &[
     // replies (`server.status`, a session's start), never the error a command exits with.
     Entry::open(F, "SANDBOX_DISABLED", Unavailable),
     Entry::open(F, "PLUGINS_UNCONFINED", Unavailable),
+    // Windows: the no-network firewall filter is not installed (#441): a warning too.
+    Entry::typed::<SandboxNetworkUnfiltered>(F, Unavailable),
     // The launcher cannot hide Unix sockets on this host (plan 7C Decision 26): a warning too.
     Entry::open(F, "SANDBOX_SOCKETS_EXPOSED", Unavailable),
     Entry::open(F, "TOOL_TIMEOUT", Unavailable),
@@ -96,4 +101,69 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PROJECT_HOOKS_UNTRUSTED", Unavailable),
     Entry::open(F, "SECRET_STORE_BUSY", Unavailable),
     Entry::open(F, "SECRET_STORE_UNAVAILABLE", Unavailable),
+    Entry::typed::<SandboxEnv>(F, Internal),
+    // A rollback's transactions are undone but a write after them failed twice (the
+    // conversation's, the notice's): a warning in the answer, never the error it exits with.
+    Entry::typed::<RollbackIncomplete>(F, Unavailable),
 ];
+
+/// `ROLLBACK_INCOMPLETE` (#571): an `agent rollback` undid the session's transactions, but
+/// what follows them failed after a retry; a warning in the rollback's answer.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackIncomplete {
+    /// The session rolled back.
+    pub session: String,
+    /// Each write that failed, with its error.
+    pub failed: Vec<String>,
+}
+
+impl Details for RollbackIncomplete {
+    const CODE: &'static str = "ROLLBACK_INCOMPLETE";
+}
+
+/// `SANDBOX_ENV` (7C): the environment a session's process or a probe would run with is wrong
+/// (a variable that never passes, a wrong value, a missing `HOME` or `TMPDIR`): a bug, refused
+/// before the process starts.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SandboxEnv {
+    /// The variable.
+    pub name: String,
+    /// The session, when one is starting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// What is wrong with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Details for SandboxEnv {
+    const CODE: &'static str = "SANDBOX_ENV";
+}
+
+/// `SANDBOX_NETWORK_UNFILTERED` (#441): on Windows the no-network firewall filter is missing (or
+/// its state cannot be read), so a sandboxed container without network can tell an open port of
+/// the host from a closed one. A warning; the fix is `finisherd sandbox network install`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxNetworkUnfiltered {
+    /// The host's OS (`windows`).
+    pub os: String,
+    pub reason: NetworkUnfilteredReason,
+    /// The engine's error, for `statusUnreadable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Why `SANDBOX_NETWORK_UNFILTERED` was raised.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum NetworkUnfilteredReason {
+    FilterMissing,
+    StatusUnreadable,
+}
+
+impl Details for SandboxNetworkUnfiltered {
+    const CODE: &'static str = "SANDBOX_NETWORK_UNFILTERED";
+}

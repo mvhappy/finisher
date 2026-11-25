@@ -60,9 +60,16 @@ fn the_output_of_an_untyped_command_says_so() {
     let s = ok(fin(
         dir.path(),
         dir.path(),
-        &["schema", "schema", "--output"],
+        &["schema", "schema.param", "--output"],
     ));
     assert_eq!(s["x-untyped"], true, "{s}");
+    // `fin schema <cmd>` answers the named command's JSON Schema (#571 item 1).
+    let s = ok(fin(
+        dir.path(),
+        dir.path(),
+        &["schema", "schema", "--output"],
+    ));
+    assert_eq!(s["x-dynamic"], true, "{s}");
 }
 
 #[test]
@@ -183,11 +190,20 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("context", By::Session, &["context"]),
     ("budget", By::Person, &["budget"]),
     ("budget", By::Session, &["budget"]),
+    ("workspace.ls", By::Session, &["workspace", "ls"]),
+    ("workspace.ls", By::Person, &["workspace", "ls", "--all"]),
+    (
+        "workspace.gc",
+        By::Person,
+        &["workspace", "gc", "--dry-run"],
+    ),
+    ("workspace.gc", By::Person, &["workspace", "gc"]),
     // meta
     ("whoami", By::Person, &["whoami"]),
     ("help", By::Person, &["help"]),
     ("help", By::Person, &["help", "review"]),
     // project
+    ("project.list", By::Person, &["project", "list"]),
     ("project.status", By::Person, &["project", "status"]),
     ("project.verify", By::Person, &["project", "verify"]),
     ("project.compact", By::Person, &["project", "compact"]),
@@ -207,6 +223,9 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ),
     // read (`render --check` needs a source this machine decodes: `cli_render.rs` has one)
     ("render", By::Person, &["render", "--list-templates"]),
+    // A write after `project rebuild` is judged from a read since (arch D41: the cursor read
+    // before it names a history the rebuilt database may not hold, `HISTORY_REWOUND`).
+    ("status", By::Person, &["status"]),
     ("clip.insert", By::Setup, insert!("--idem-key", "e1")),
     ("view", By::Person, &["view"]),
     ("look", By::Person, &["look", "--at", "0s"]),
@@ -263,16 +282,20 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         By::Person,
         &["--branch", "r1", "review", "request", "--title", "R1"],
     ),
-    ("review.show", By::Person, &["review", "show", "@/item/id"]),
+    (
+        "review.show",
+        By::Person,
+        &["review", "show", "@/review/id"],
+    ),
     (
         "review.refresh",
         By::Person,
-        &["review", "refresh", "@/item/id"],
+        &["review", "refresh", "@/review/id"],
     ),
     (
         "review.comment",
         By::Person,
-        &["review", "comment", "@/item/id", "looks good"],
+        &["review", "comment", "@/review/id", "looks good"],
     ),
     (
         "review.decide",
@@ -282,7 +305,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     (
         "review.merge",
         By::Person,
-        &["review", "merge", "@/item/id"],
+        &["review", "merge", "@/review/id"],
     ),
     ("review.ls", By::Person, &["review", "ls"]),
     ("branch.new", By::Person, &["branch", "new", "r2"]),
@@ -299,7 +322,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     (
         "review.close",
         By::Person,
-        &["review", "close", "@/item/id", "--dismissed"],
+        &["review", "close", "@/review/id", "--dismissed"],
     ),
     // edits (`asset` … `style`): a write answers its delta, the command's part in `resolved`
     ("asset.add", By::Person, &["asset", "add", "logo.png"]),
@@ -353,6 +376,13 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
         &["asset", "update", "$a1", "clip2.mp4"],
     ),
     ("asset.reprobe", By::Person, &["asset", "reprobe", "$a1"]),
+    // Arch D40: the server hashes and relinks as its system author.
+    (
+        "asset.hash",
+        By::Person,
+        &["asset", "hash", "$a1", "--wait"],
+    ),
+    ("asset.relink", By::Person, &["asset", "relink", "$a1"]),
     (
         "track.add",
         By::Person,
@@ -610,7 +640,7 @@ const EXERCISED: &[(&str, By, &[&str])] = &[
     ("job.pause", By::Person, &["job", "pause", "@/id"]),
     ("job.ls", By::Person, &["job", "ls", "--state", "paused"]),
     ("job.resume", By::Person, &["job", "resume", "@/jobs/0/id"]),
-    ("job.cancel", By::Person, &["job", "cancel", "@/job/id"]),
+    ("job.cancel", By::Person, &["job", "cancel", "@/jobs/0/id"]),
     ("job.resume", By::Person, &["job", "resume", "--all"]),
     (
         "media.wave",
@@ -954,12 +984,25 @@ fn exercised_invocations_pass_their_check() {
                 continue;
             }
         };
+        if *id == "look"
+            && run.code != 0
+            && run.json["error"]["code"] == "GPU_UNAVAILABLE"
+            && !gpu_required()
+        {
+            eprintln!("SKIPPED look: no GPU adapter here (set FIN_REQUIRE_GPU=1 to fail)");
+            continue;
+        }
         assert_eq!(run.code, 0, "{id} {args:?}: {}", run.stdout);
         if let Some(b) = run.json.get("bindings").and_then(Value::as_object) {
             bound.extend(b.clone());
         }
         last = run.json;
     }
+}
+
+/// Whether a host without a GPU fails the `look` row instead of skipping it (as `cli_render`).
+fn gpu_required() -> bool {
+    std::env::var("FIN_REQUIRE_GPU").is_ok_and(|v| v == "1")
 }
 
 /// The files the media rows add: a VP9 clip (a conformance vector) and 1 s of 48 kHz stereo
@@ -998,7 +1041,7 @@ fn add_library(host: &AgentHost) {
         "library.add",
         json!({ "root": root.to_str().unwrap(), "name": "Raw" }),
     );
-    let job = added["job"]["id"].as_str().unwrap();
+    let job = added["jobView"]["id"].as_str().unwrap();
     let waited = ok(host.fin(&host.server.root, &["wait", job, "--timeout", "120"]));
     assert_eq!(waited["jobs"][0]["state"], "succeeded", "{waited}");
 }
@@ -1060,7 +1103,8 @@ fn edit_files(dir: &std::path::Path, a1: &str) {
     fin_probe::fixtures::write_png(&dir.join("logo2.png"), 32, 18);
     let lottie = fin_probe::fixtures::sample_lottie();
     fin_probe::fixtures::write_dotlottie(&dir.join("title.lottie"), &lottie, true);
-    support::media(&dir.join("clip2.mp4"), 10);
+    // Other bytes than `$a1`'s: fp2 reads no mtime (arch D40), so a copy is `sameContent`.
+    support::media(&dir.join("clip2.mp4"), 12);
     support::media(&dir.join("matte.mp4"), 10);
     let words = json!([
         { "text": "Hello", "start": 0, "end": 0.5 },

@@ -1,10 +1,10 @@
 // `media.look` and `media.capabilities` (6A plan Task 13): the handlers over a real project
 // engine and a real job engine with a real `fin-workers media` (lavapipe with
 // `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the rendering tests skip unless `FIN_REQUIRE_GPU=1`).
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { FinError, JobView } from "@finisher/contracts";
+import type { FinError } from "@finisher/contracts";
 // v1 until the worker answers v2 (6B-1 Task 8).
 import type { LookResult, MediaCapabilities } from "@finisher/core-types";
 import type { Engine } from "@finisher/fin-node";
@@ -25,7 +25,9 @@ const engines: Engine[] = [];
 
 beforeAll(() => {
   if (process.platform === "linux") process.env.FIN_GPU ??= "software";
-  work = mkdtempSync(join(tmpdir(), "fin-media-rpc-"));
+  // Resolved, as finisherd resolves its server data (macOS: `/tmp` and `/var` are links, and a
+  // worker's outputs refuse a path through a link, SHM_REFUSED).
+  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-media-rpc-")));
   media = join(work, "clip.mp4");
   makeAv1Fixture(media);
 }, 600_000);
@@ -53,6 +55,14 @@ interface Setup {
   look(over?: Partial<LookRequest>): Effect.Effect<unknown, FinError>;
 }
 
+/**
+ * The sandbox the worker reports here (6B-1 Task 18, #737): `none` unless the host enforces the
+ * worker profile; then `landlock` (Linux, Windows) or `worker` (macOS Seatbelt), as
+ * `fin-workers` `media/caps.rs` `sandbox` answers.
+ */
+const workerSandbox = (s: Setup): string =>
+  s.t.engine.workers().caps.profiles.worker !== "enforced" ? "none" : process.platform === "darwin" ? "worker" : "landlock";
+
 async function setup(engineOpts: Partial<JobEngineOptions> = {}): Promise<Setup> {
   const serverData = mkdtempSync(join(work, "sd-"));
   const p = await lookProject(serverData, mkdtempSync(join(work, "proj-")) + "/p", media);
@@ -66,6 +76,7 @@ async function setup(engineOpts: Partial<JobEngineOptions> = {}): Promise<Setup>
             catch: toFinError,
           }),
     dirOf: (projectId: string) => (projectId === p.engine.projectId ? p.dir : undefined),
+    rootsOf: (projectId: string) => (projectId === p.engine.projectId ? p.roots : undefined),
   };
   const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects }), ...engineOpts });
   const deps: MediaRpcDeps = {
@@ -88,10 +99,13 @@ const noGpu = (e: FinError): boolean => {
   return false;
 };
 
-/** The look's result, or `undefined` where there is no GPU. */
-async function rendered(s: Setup, over: Partial<LookRequest> = {}): Promise<LookResult | undefined> {
+/** `media.look`'s answer: the job's `LookResult`, its `frames` as `stills` (#571). */
+type LookAnswer = Omit<LookResult, "frames"> & { stills: LookResult["frames"] };
+
+/** The look's answer, or `undefined` where there is no GPU. */
+async function rendered(s: Setup, over: Partial<LookRequest> = {}): Promise<LookAnswer | undefined> {
   const exit = await Effect.runPromiseExit(s.look(over));
-  if (Exit.isSuccess(exit)) return exit.value as LookResult;
+  if (Exit.isSuccess(exit)) return exit.value as LookAnswer;
   const e = (exit.cause.reasons.find((r) => r._tag === "Fail") as { error: FinError } | undefined)?.error;
   if (e !== undefined && noGpu(e)) return undefined;
   throw new Error(`look failed: ${JSON.stringify(e ?? exit.cause)}`);
@@ -102,14 +116,14 @@ describe("media.look", () => {
     const s = await setup();
     const r = await rendered(s, { at: ["0", "1/10", "7/10"], size: { width: 80, height: 45 } });
     if (r === undefined) return;
-    expect(r.frames.map((f) => f.at)).toEqual(["0", "1/10", "7/10"]);
+    expect(r.stills.map((f) => f.at)).toEqual(["0", "1/10", "7/10"]);
     const dest = join(s.p.dir, "workspace", "shared", "look");
-    for (const f of r.frames) {
+    for (const f of r.stills) {
       expect(dirname(f.file)).toBe(dest);
       expect([f.width, f.height]).toEqual([80, 45]);
       expect(f.plan).toMatch(/^[0-9a-f]{64}$/);
     }
-    expect(readdirSync(dest).sort()).toEqual(r.frames.map((f) => basename(f.file)).sort());
+    expect(readdirSync(dest).sort()).toEqual(r.stills.map((f) => basename(f.file)).sort());
     expect(r.adapter.backend).not.toBe("");
     // The second clip's file is missing (a2): its frame is drawn and what it left out is reported.
     expect(r.skipped.map((k) => k.code)).toContain("ORIGINALS_MISSING");
@@ -145,11 +159,11 @@ describe("media.look", () => {
 
   test("times are sent on in lowest terms, so equal looks coalesce", async () => {
     const s = await setup();
-    const a = (await Effect.runPromise(s.look({ at: ["2/4", "0/5"], wait: false }))) as { job: JobView };
-    expect((a.job.params as { at: string[] }).at).toEqual(["1/2", "0"]);
-    const b = (await Effect.runPromise(s.look({ at: ["1/2", "0"], wait: false }))) as { job: JobView };
-    expect(b.job.id).toBe(a.job.id);
-    await s.t.wait(a.job.id);
+    const a = (await Effect.runPromise(s.look({ at: ["2/4", "0/5"], wait: false }))) as { job: string };
+    expect(((await Effect.runPromise(s.t.engine.get(a.job))).params as { at: string[] }).at).toEqual(["1/2", "0"]);
+    const b = (await Effect.runPromise(s.look({ at: ["1/2", "0"], wait: false }))) as { job: string };
+    expect(b.job).toBe(a.job);
+    await s.t.wait(a.job);
   });
 
   test("an out folder inside assets/ is EXPORT_DESTINATION and writes nothing", async () => {
@@ -162,23 +176,24 @@ describe("media.look", () => {
     expect(existsSync(join(s.p.dir, "assets", "looks"))).toBe(false);
   });
 
-  test("wait: false answers {job} at once and the job ends with the same result", async () => {
+  test("wait: false answers {job} (its id, #571 item 4) at once and the job ends with the same result", async () => {
     const s = await setup();
-    const answer = (await Effect.runPromise(s.look({ at: ["0", "1/10"], size: { width: 40, height: 24 }, wait: false }))) as { job: JobView };
-    expect(answer.job).toMatchObject({ kind: "media.look", family: "media", project: s.p.engine.projectId });
-    const done = await s.t.wait(answer.job.id);
+    const answer = (await Effect.runPromise(s.look({ at: ["0", "1/10"], size: { width: 40, height: 24 }, wait: false }))) as { job: string };
+    expect(Object.keys(answer)).toEqual(["job"]);
+    expect(await Effect.runPromise(s.t.engine.get(answer.job))).toMatchObject({ kind: "media.look", family: "media", project: s.p.engine.projectId });
+    const done = await s.t.wait(answer.job);
     if (done.state === "failed" && done.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;
     expect(done.state).toBe("succeeded");
     // The same look again, waiting, is the same files (equal looks share their names).
     const again = (await rendered(s, { at: ["0", "1/10"], size: { width: 40, height: 24 } }))!;
-    expect(again.frames.map((f) => f.file)).toEqual((done.result as LookResult).frames.map((f) => f.file));
+    expect(again.stills.map((f) => f.file)).toEqual((done.result as LookResult).frames.map((f) => f.file));
   });
 
   test("the job carries the head it read, as ids", async () => {
     const s = await setup();
-    const answer = (await Effect.runPromise(s.look({ wait: false }))) as { job: JobView };
-    expect(answer.job.params).toMatchObject({ projectId: s.p.engine.projectId, branch: "main", rev: 1, timeline: "tl1", at: ["0"], outName: "look" });
-    await s.t.wait(answer.job.id);
+    const answer = (await Effect.runPromise(s.look({ wait: false }))) as { job: string };
+    expect((await Effect.runPromise(s.t.engine.get(answer.job))).params).toMatchObject({ projectId: s.p.engine.projectId, branch: "main", rev: 1, timeline: "tl1", at: ["0"], outName: "look" });
+    await s.t.wait(answer.job);
   });
 });
 
@@ -236,8 +251,8 @@ describe("media.capabilities", () => {
       expect(vt).toMatchObject({ hw: true, class: "os" });
       expect(vt?.sessionLimit).toBeGreaterThanOrEqual(1);
     }
-    // No profile is applied here (the worker profile is not ready by default): `none` (6B-1 Task 18).
-    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: "none", shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/), qualityCheck: 2 });
+    // The host's worker profile decides it (a Landlock host applies it since #424; #737).
+    expect(c.worker).toEqual({ version: expect.stringMatching(/^\d+\.\d+\.\d+/), renderVersion: 4, sandbox: workerSandbox(s), shaderDigest: expect.stringMatching(/^[0-9a-f]{16}$/), qualityCheck: 2 });
     expect(c.gpu === null || typeof c.gpu?.vendor === "number").toBe(true);
     const jobs = s.t.engine.list({}).jobs.filter((j) => j.kind === "media.capabilities").length;
     expect(await Effect.runPromise(caps(OWNER))).toEqual(first);
@@ -299,7 +314,7 @@ describe("media diagnostics (Task 14)", () => {
     await Effect.runPromise(caps(OWNER));
     expect(s.t.sink.forwarded.filter((f) => f.kind === "media.capabilities")).toHaveLength(1);
     const event = sent[0]?.payload as { gpu?: Record<string, unknown>; sandbox: string; copyPath: string };
-    expect(event).toMatchObject({ sandbox: "none", copyPath: "copy" });
+    expect(event).toMatchObject({ sandbox: workerSandbox(s), copyPath: "copy" });
     // v2 (6B-1 Task 19): rows per codec, profile and bit depth; the encoders; the audio rows.
     expect(event).toMatchObject({
       codecs: expect.arrayContaining([expect.objectContaining({ codec: "av1", profile: "main", bitDepth: 10, decode: expect.stringMatching(/^(sw|hw)$/) })]),

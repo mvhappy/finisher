@@ -175,7 +175,9 @@ fn rel(backend: &dyn Backend, lib: &str, path: &str) -> Result<String, CoreError
         return Ok(path.to_string());
     }
     let status = backend.server_call("library.status", json!({ "id": lib }))?;
-    let root = status["library"]["root"].as_str().unwrap_or_default();
+    let root = status["libraryView"]["rootPath"]
+        .as_str()
+        .unwrap_or_default();
     below_root(root, path).ok_or_else(|| {
         CoreError::new("INVALID_PATH", "the path is not inside the library's root")
             .with_details(json!({ "path": path }))

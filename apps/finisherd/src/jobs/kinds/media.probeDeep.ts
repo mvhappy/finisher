@@ -25,6 +25,7 @@ import { jobDirs } from "../files.ts";
 import { mkdirSafe } from "../fsafe.ts";
 import type { KindSpec } from "../kinds.ts";
 import { mediaJournal } from "./media.journal.ts";
+import { bindInputs, INPUT_FILES } from "../materialiser.ts";
 
 export const MEDIA_PROBE_DEEP = "media.probeDeep";
 
@@ -41,7 +42,8 @@ export interface ProbeDeepKindDeps {
 interface AssetJobPrepared {
   readonly rev: number;
   readonly fingerprint: string;
-  readonly sources: ReadonlyArray<string>;
+  /** The asset's stored string when its location is `legacy` (for the materialiser). */
+  readonly legacy: Readonly<Record<string, string>>;
 }
 
 const invalid = (field: string, why: string): FinError =>
@@ -59,23 +61,7 @@ export function probeDeepDedupe(p: ProbeDeepParams): string | undefined {
 }
 
 /** The original's path, resolved (a missing one is left out: the worker reports it missing). */
-async function canonical(paths: ReadonlyArray<string>): Promise<string[]> {
-  const out: string[] = [];
-  for (const p of paths) {
-    if (!isAbsolute(p)) continue;
-    try {
-      out.push(await realpath(p));
-    } catch {
-      // Missing or unreadable: not granted.
-    }
-  }
-  return out.sort();
-}
 
-function readsOf(extra: unknown): ReadonlyArray<string> {
-  const reads = (extra as { reads?: unknown } | null | undefined)?.reads;
-  return Array.isArray(reads) ? reads.filter((r): r is string => typeof r === "string") : [];
-}
 
 /** `media.probeDeep` v1. */
 export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepParams, ProbeDeepResult> {
@@ -93,7 +79,7 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
     timeoutS: 120,
     stallS: 60,
     maxAttempts: 2,
-    files: [{ name: "in/manifest.json", mode: "read" }],
+    files: [{ name: "in/manifest.json", mode: "read" }, ...INPUT_FILES],
     memory: (p) => mediaBatchMemory(p.display ?? undefined),
     dedupe: probeDeepDedupe,
     journal: mediaJournal,
@@ -103,8 +89,10 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
         if (p.projectId == null) return yield* Effect.fail(invalid("projectId", "required"));
         const dirs = jobDirs(root, ctx.job.id);
         yield* Effect.tryPromise({ try: () => mkdirSafe(dirs.job, "in"), catch: toFinError });
-        const done = yield* deps.projects.onBranch<AssetJobPrepared>(p.projectId, p.branch ?? "main", (engine, branch) =>
-          engine.prepareAssetJob(branch, p.asset, join(dirs.job, "in")),
+        // The roots the prepare resolved under, for the materialiser (#327).
+        let roots: string | undefined;
+        const done = yield* deps.projects.onBranch<AssetJobPrepared>(p.projectId, p.branch ?? "main", (engine, branch, r) =>
+          ((roots = r), engine.prepareAssetJob(branch, p.asset, join(dirs.job, "in"))),
         );
         if (done.fingerprint !== p.fingerprint) {
           return yield* Effect.fail(
@@ -116,9 +104,8 @@ export function mediaProbeDeepKind(deps: ProbeDeepKindDeps): KindSpec<ProbeDeepP
             ),
           );
         }
-        const reads = yield* Effect.promise(() => canonical(done.sources));
-        return { extra: { rev: done.rev, reads, ...avoidExtra(deps.report?.()) } };
+        yield* bindInputs(ctx, { projectId: p.projectId, ...(roots === undefined ? {} : { roots }), legacy: done.legacy });
+        return { extra: { rev: done.rev, ...avoidExtra(deps.report?.()) } };
       }),
-    reads: readsOf,
   };
 }

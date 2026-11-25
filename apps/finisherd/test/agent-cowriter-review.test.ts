@@ -9,7 +9,8 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ReviewItem, ReviewView, Session } from "@finisher/contracts";
+import type { ReviewItem, Session } from "@finisher/contracts";
+import type { WireReviewView } from "./support/review-wire.ts";
 import type { BranchView, MergeReport, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -21,7 +22,7 @@ import { LOCAL } from "../src/principal.ts";
 import { SESSION_AUTHOR } from "../src/reviews/plan.ts";
 import { rpcBranchOps } from "./support/agent-open.ts";
 import { AgentServer } from "./support/agent-server.ts";
-import { addAsset, commit, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, commitAtHead, confirmed, type Exit, insert, minted, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 /** The asset `boot` added, as minted (ids carry the device tag). */
 let asset = "";
@@ -97,7 +98,7 @@ async function until<A>(f: () => A | undefined | false, what: string, ms = 8000)
 
 /** A session `by` started (a person: `local`; a parent: its own client); its credential's client. */
 async function start(by: NdjsonClient, projectId: string, more: Record<string, unknown> = {}) {
-  const { session } = ok<{ session: Session }>(await by.call("agent.session.start", { projectId, harness: "fake", prompt: "go", ...more }));
+  const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await by.call("agent.session.start", { projectId, harness: "fake", prompt: "go", ...more }));
   await until(() => get(session.id).status === "running", `${session.id} running`);
   return { session, client: await server.agent(credentialPath(server.core.store.root, session.id)) };
 }
@@ -113,19 +114,19 @@ async function writers(b: Booted) {
 /** A commit on `on` as `c`; its txId. */
 async function edit(c: NdjsonClient, projectId: string, on: string, at = 0): Promise<string> {
   const txId = id();
-  ok(await commit(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
+  ok(await commitAtHead(c, projectId, { ...tx(txId, 1, [insert(at, 1, asset)]), branch: on }));
   return txId;
 }
 
 /** `c`'s review request of `source`, once the link has run. */
-async function request(c: NdjsonClient, projectId: string, source: string, more: object = {}): Promise<{ item: ReviewItem; existing: boolean }> {
-  const r = ok<{ item: ReviewItem; existing: boolean }>(await c.call("review.request", { projectId, source, title: "Ready", ...more }));
+async function request(c: NdjsonClient, projectId: string, source: string, more: object = {}): Promise<{ review: ReviewItem; existing: boolean }> {
+  const r = ok<{ review: ReviewItem; existing: boolean }>(await c.call("review.request", { projectId, source, title: "Ready", ...more }));
   await server.core.reviewLink.settled();
   return r;
 }
 
-const viewOf = async (local: NdjsonClient, itemId: string) => ok<ReviewView & { plan: ReviewPlan }>(await local.call("review.get", { itemId }));
-const statuses = (plan: ReviewPlan) => Object.fromEntries(plan.entries.filter((e) => e.branch === plan.source.branch).map((e) => [e.txId, e.status]));
+const viewOf = async (local: NdjsonClient, itemId: string) => ok<WireReviewView & { plan: ReviewPlan }>(await local.call("review.get", { itemId }));
+const statuses = (plan: ReviewPlan) => Object.fromEntries(plan.entries.filter((e) => e.branch === plan.sourceHead.branch).map((e) => [e.txId, e.status]));
 const branchOf = async (c: NdjsonClient, projectId: string, branch: string) => ok<{ branches: BranchView[] }>(await c.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === branch)!;
 
 describe("per-author items of a shared root", () => {
@@ -136,24 +137,24 @@ describe("per-author items of a shared root", () => {
     const c1 = await edit(co.client, b.projectId, root, 2);
     const mine = await request(parent.client, b.projectId, root);
     const theirs = await request(co.client, b.projectId, root);
-    expect(mine.item.author).toBe(sessionAuthor(parent.session));
-    expect(theirs.item.author).toBe(sessionAuthor(co.session));
-    expect(mine.item.id).not.toBe(theirs.item.id);
+    expect(mine.review.author).toBe(sessionAuthor(parent.session));
+    expect(theirs.review.author).toBe(sessionAuthor(co.session));
+    expect(mine.review.id).not.toBe(theirs.review.id);
     // The author is the shape the records carry.
     for (const s of [parent.session, co.session]) expect(SESSION_AUTHOR.test(sessionAuthor(s))).toBe(true);
-    const listed = await viewOf(b.local, mine.item.id);
-    expect(listed.plan.entries.find((e) => e.txId === p1)?.author).toBe(mine.item.author);
+    const listed = await viewOf(b.local, mine.review.id);
+    expect(listed.plan.entries.find((e) => e.txId === p1)?.author).toBe(mine.review.author);
     expect(statuses(listed.plan)).toEqual({ [p1]: "willMerge", [c1]: "excluded" });
-    expect(statuses((await viewOf(b.local, theirs.item.id)).plan)).toEqual({ [p1]: "excluded", [c1]: "willMerge" });
+    expect(statuses((await viewOf(b.local, theirs.review.id)).plan)).toEqual({ [p1]: "excluded", [c1]: "willMerge" });
     // Asked again, each answers its own; a person's request is the whole branch.
-    expect((await request(co.client, b.projectId, root)).item.id).toBe(theirs.item.id);
-    expect((await request(parent.client, b.projectId, root)).item.id).toBe(mine.item.id);
+    expect((await request(co.client, b.projectId, root)).review.id).toBe(theirs.review.id);
+    expect((await request(parent.client, b.projectId, root)).review.id).toBe(mine.review.id);
     const whole = await request(b.local, b.projectId, root);
-    expect(whole.item.author).toBeUndefined();
-    expect(statuses((await viewOf(b.local, whole.item.id)).plan)).toEqual({ [p1]: "willMerge", [c1]: "willMerge" });
+    expect(whole.review.author).toBeUndefined();
+    expect(statuses((await viewOf(b.local, whole.review.id)).plan)).toEqual({ [p1]: "willMerge", [c1]: "willMerge" });
     // Each request was linked to its own session.
-    expect(b.ready.filter((e) => e.reviewId === mine.item.id).map((e) => e.sessionId)).toEqual([parent.session.id, parent.session.id]);
-    expect(b.ready.filter((e) => e.reviewId === theirs.item.id).map((e) => e.sessionId)).toEqual([co.session.id, co.session.id]);
+    expect(b.ready.filter((e) => e.reviewId === mine.review.id).map((e) => e.sessionId)).toEqual([parent.session.id, parent.session.id]);
+    expect(b.ready.filter((e) => e.reviewId === theirs.review.id).map((e) => e.sessionId)).toEqual([co.session.id, co.session.id]);
   });
 
   test("a payload's author is ignored: never the item's", async () => {
@@ -166,9 +167,9 @@ describe("per-author items of a shared root", () => {
     const asPerson = await b.local.call("review.request", { projectId: b.projectId, source: root, title: "Ready", ...forged });
     await server.core.reviewLink.settled();
     // The schema drops the field: the parent gets its own item, the person the whole branch's.
-    expect(ok<{ item: ReviewItem }>(asParent).item.author).toBe(sessionAuthor(parent.session));
-    expect(ok<{ item: ReviewItem }>(asPerson).item.author).toBeUndefined();
-    const items = ok<{ items: ReviewItem[] }>(await b.local.call("review.list", { projectId: b.projectId, kind: "branchReview" })).items;
+    expect(ok<{ review: ReviewItem }>(asParent).review.author).toBe(sessionAuthor(parent.session));
+    expect(ok<{ review: ReviewItem }>(asPerson).review.author).toBeUndefined();
+    const items = ok<{ reviews: ReviewItem[] }>(await b.local.call("review.list", { projectId: b.projectId, kind: "branchReview" })).reviews;
     expect(items.some((i) => i.author === sessionAuthor(co.session))).toBe(false);
   });
 
@@ -179,15 +180,15 @@ describe("per-author items of a shared root", () => {
     const s1 = await edit(solo.client, b.projectId, root);
     const p1 = id();
     ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(3, 1, asset)]), branch: root, author: "ann" }));
-    const { item } = await request(solo.client, b.projectId, root);
+    const { review: item } = await request(solo.client, b.projectId, root);
     expect(item.author).toBe(sessionAuthor(solo.session));
     expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [s1]: "willMerge", [p1]: "willMerge" });
     // A try of its own: not its root, so the whole try.
-    const made = ok<{ branch: BranchView }>(await solo.client.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", name: "try-1", from: root }));
-    await edit(solo.client, b.projectId, made.branch.id, 4);
-    const onTry = await request(solo.client, b.projectId, made.branch.id);
-    expect(onTry.item.author).toBeUndefined();
-    expect(onTry.item.source).toBe(made.branch.id);
+    const made = ok<{ branchInfo: BranchView }>(await solo.client.call("branch.create", { projectId: b.projectId, txId: id(), author: "x", name: "try-1", from: root }));
+    await edit(solo.client, b.projectId, made.branchInfo.id, 4);
+    const onTry = await request(solo.client, b.projectId, made.branchInfo.id);
+    expect(onTry.review.author).toBeUndefined();
+    expect(onTry.review.source).toBe(made.branchInfo.id);
   });
 });
 
@@ -216,13 +217,13 @@ describe("archive with a writer live (arch D42)", () => {
     const b = await boot();
     const { parent, root } = await writers(b);
     await edit(parent.client, b.projectId, root);
-    const { item } = await request(parent.client, b.projectId, root);
-    const r = ok<{ item: ReviewItem; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
-    expect(r.item.state).toBe("merged");
+    const { review: item } = await request(parent.client, b.projectId, root);
+    const r = ok<{ review: ReviewItem; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+    expect(r.review.state).toBe("merged");
     expect(r.archived).toBe(false);
     expect((await branchOf(b.local, b.projectId, root)).state).not.toBe("archived");
     // Not a person's branch (which is never archived): only the live co-writer keeps it.
-    expect((await branchOf(b.local, b.projectId, root)).createdBy).toMatch(/^(agent|mcp):/);
+    expect((await branchOf(b.local, b.projectId, root)).author).toMatch(/^(agent|mcp):/);
   });
 });
 
@@ -232,22 +233,22 @@ describe("a co-writer's records hidden from the plan (#307 review)", () => {
     const { parent, co, root } = await writers(b);
     await edit(co.client, b.projectId, root);
     // A person's fork of the root after the co-writer's record: that record is common history.
-    const fork = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "fork", from: root })).branch;
+    const fork = ok<{ branchInfo: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "fork", from: root })).branchInfo;
     ok(await b.local.call("agent.session.end", { sessionId: co.session.id }));
     await server.core.reviewLink.settled();
     const a1 = await edit(parent.client, b.projectId, root, 2);
     const p1 = id();
     ok(await commit(b.local, b.projectId, { ...tx(p1, 1, [insert(4, 1, asset)]), branch: root, author: "ann" }));
-    const { item } = await request(parent.client, b.projectId, root, { into: fork.id });
+    const { review: item } = await request(parent.client, b.projectId, root, { into: fork.id });
     expect(item).toMatchObject({ author: sessionAuthor(parent.session), target: fork.id });
     expect(statuses((await viewOf(b.local, item.id)).plan)).toEqual({ [a1]: "willMerge", [p1]: "excluded" });
-    const merged = ok<{ item: ReviewItem; merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+    const merged = ok<{ review: ReviewItem; merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
     expect(merged.merge.merged).toEqual([a1]);
     expect(merged.archived).toBe(false);
     // The person's edit reaches the fork through the whole branch's item; the parent is live, so the root stays.
     const whole = await request(b.local, b.projectId, root, { into: fork.id });
-    expect(whole.item.author).toBeUndefined();
-    const last = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: whole.item.id, expect: whole.item.snapshot, idemKey: id(), acceptPending: true }));
+    expect(whole.review.author).toBeUndefined();
+    const last = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: whole.review.id, expect: whole.review.snapshot, idemKey: id(), acceptPending: true }));
     expect(last.merge.merged).toEqual([p1]);
     expect(last.archived).toBe(false);
     expect((await branchOf(b.local, b.projectId, root)).state).not.toBe("archived");
@@ -308,7 +309,7 @@ describe("archive at the last writer's end (#352)", () => {
 
   /** A person's merge of `item` with its pending records. */
   const reviewMerge = async (b: Booted, item: ReviewItem) =>
-    ok<{ item: ReviewItem; merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
+    ok<{ review: ReviewItem; merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: item.snapshot, idemKey: id(), acceptPending: true }));
 
   /** Waits until each of `ids` has ended and its end's checks (the review link's) are done. */
   async function endsChecked(b: Booted, ...ids: string[]): Promise<void> {
@@ -324,7 +325,7 @@ describe("archive at the last writer's end (#352)", () => {
   }
 
   const conflicts = async (b: Booted, root: string) =>
-    ok<{ items: ReviewItem[] }>(await b.local.call("review.list", { projectId: b.projectId, kind: "mergeConflict" })).items.filter((i) => i.source === root);
+    ok<{ reviews: ReviewItem[] }>(await b.local.call("review.list", { projectId: b.projectId, kind: "mergeConflict" })).reviews.filter((i) => i.source === root);
   const stateOf = async (b: Booted, root: string) => (await branchOf(b.local, b.projectId, root)).state;
   const end = async (b: Booted, s: Session) => ok(await b.local.call("agent.session.end", { sessionId: s.id }));
   const remove = async (s: Session) => ok(await confirmed(await server.console(), "agent.session.delete", { sessionId: s.id }));
@@ -334,8 +335,8 @@ describe("archive at the last writer's end (#352)", () => {
     const w = await writers(b);
     await edit(w.parent.client, b.projectId, w.root);
     await edit(w.co.client, b.projectId, w.root, 2);
-    expect((await reviewMerge(b, (await request(w.parent.client, b.projectId, w.root)).item)).archived).toBe(false);
-    expect((await reviewMerge(b, (await request(b.local, b.projectId, w.root)).item)).archived).toBe(false);
+    expect((await reviewMerge(b, (await request(w.parent.client, b.projectId, w.root)).review)).archived).toBe(false);
+    expect((await reviewMerge(b, (await request(b.local, b.projectId, w.root)).review)).archived).toBe(false);
     return w;
   }
 
@@ -359,18 +360,18 @@ describe("archive at the last writer's end (#352)", () => {
     const c1 = id();
     ok(await commit(co.client, b.projectId, { ...tx(c1, (await branchOf(b.local, b.projectId, root)).head, [DEL_C1]), branch: root }));
     // Another branch deletes the same clip: merging the root into it conflicts.
-    const other = ok<{ branch: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "other", from: "main" })).branch;
+    const other = ok<{ branchInfo: BranchView }>(await b.local.call("branch.create", { projectId: b.projectId, txId: id(), author: "ann", name: "other", from: "main" })).branchInfo;
     ok(await commit(b.local, b.projectId, { ...tx(id(), other.head, [DEL_C1]), branch: other.id }));
     expect(code(await b.local.call("history.merge", { projectId: b.projectId, txId: id(), author: "ann", from: root, into: other.id }))).toBe("CONFLICT");
     expect(await conflicts(b, root)).toMatchObject([{ state: "open", target: other.id }]);
     // The parent's item merges with the co-writer live: the root stays (#307).
-    const first = await reviewMerge(b, (await request(parent.client, b.projectId, root)).item);
+    const first = await reviewMerge(b, (await request(parent.client, b.projectId, root)).review);
     expect(first.merge.merged).toEqual([p1]);
     expect(first.archived).toBe(false);
     // The co-writer's record through the whole branch's item, both live: it stays.
     const whole = await request(b.local, b.projectId, root);
-    expect(whole.item.author).toBeUndefined();
-    const second = await reviewMerge(b, whole.item);
+    expect(whole.review.author).toBeUndefined();
+    const second = await reviewMerge(b, whole.review);
     expect(second.merge.merged).toEqual([c1]);
     expect(second.archived).toBe(false);
     expect(await stateOf(b, root)).not.toBe("archived");
@@ -390,7 +391,7 @@ describe("archive at the last writer's end (#352)", () => {
     const { parent, co, root } = await writers(b);
     await edit(parent.client, b.projectId, root);
     await edit(co.client, b.projectId, root, 2);
-    for (const c of [parent.client, co.client]) expect((await reviewMerge(b, (await request(c, b.projectId, root)).item)).archived).toBe(false);
+    for (const c of [parent.client, co.client]) expect((await reviewMerge(b, (await request(c, b.projectId, root)).review)).archived).toBe(false);
     // Both ends take the link's early return for branchReady (a review of the root recorded).
     for (const s of [parent.session, co.session]) expect(server.core.store.reviews.of(s.id)).toHaveLength(1);
     await end(b, parent.session);
@@ -404,14 +405,14 @@ describe("archive at the last writer's end (#352)", () => {
     const { parent, co, root } = await writers(b);
     await edit(parent.client, b.projectId, root);
     await edit(co.client, b.projectId, root, 2);
-    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).item)).archived).toBe(false);
+    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).review)).archived).toBe(false);
     // The co-writer's own item stays open; the whole branch's item merges its record.
     const theirs = await request(co.client, b.projectId, root);
-    expect((await reviewMerge(b, (await request(b.local, b.projectId, root)).item)).archived).toBe(false);
+    expect((await reviewMerge(b, (await request(b.local, b.projectId, root)).review)).archived).toBe(false);
     await end(b, parent.session);
     await endsChecked(b, parent.session.id, co.session.id);
     expect(server.core.store.get(co.session.id)?.status).toBe("ended");
-    expect(ok<ReviewView>(await b.local.call("review.get", { itemId: theirs.item.id })).item.state).toBe("open");
+    expect(ok<WireReviewView>(await b.local.call("review.get", { itemId: theirs.review.id })).review.state).toBe("open");
     expect(await stateOf(b, root)).not.toBe("archived");
     expect(await archives(b, root)).toEqual([]);
   });
@@ -421,7 +422,7 @@ describe("archive at the last writer's end (#352)", () => {
     const { parent, co, root } = await writers(b);
     await edit(parent.client, b.projectId, root);
     await edit(co.client, b.projectId, root, 2);
-    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).item)).archived).toBe(false);
+    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).review)).archived).toBe(false);
     await end(b, parent.session);
     await endsChecked(b, parent.session.id, co.session.id);
     expect(await stateOf(b, root)).not.toBe("archived");
@@ -459,7 +460,7 @@ describe("archive at the last writer's end (#352)", () => {
     const { parent, co, root } = await writers(b);
     await edit(parent.client, b.projectId, root);
     await edit(co.client, b.projectId, root, 2);
-    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).item)).archived).toBe(false);
+    expect((await reviewMerge(b, (await request(parent.client, b.projectId, root)).review)).archived).toBe(false);
     await remove(parent.session);
     await endsChecked(b, parent.session.id);
     await until(() => get(co.session.id).status === "interrupted", "the co-writer interrupted");
@@ -502,9 +503,9 @@ describe("archive at the last writer's end (#352)", () => {
     const root = solo.session.rootBranch!;
     const s1 = await edit(solo.client, b.projectId, root);
     const s2 = await edit(solo.client, b.projectId, root, 2);
-    const { item } = await request(solo.client, b.projectId, root);
-    const decided = ok<ReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: s1, decision: "accept" }] }));
-    const merged = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: id() }));
+    const { review: item } = await request(solo.client, b.projectId, root);
+    const decided = ok<WireReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: s1, decision: "accept" }] }));
+    const merged = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: id() }));
     expect(merged.merge.merged).toEqual([s1]);
     expect(merged.archived).toBe(false);
     ok(await b.local.call("history.drop", { projectId: b.projectId, txId: id(), author: "ann", from: root, into: "main", drops: [s2] }));

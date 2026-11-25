@@ -5,6 +5,7 @@
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { CliHomeRule } from "../src/agent/cli-home.ts";
 import type { PathEnv } from "../src/agent/cli-paths.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";
 import { answered, PROBE_STUCK_MAX, PROBE_WAIT_MS, useProbeClock } from "../src/agent/path-probe.ts";
@@ -85,6 +86,25 @@ describe("probes in flight are capped (#289 F2, controlled clock)", () => {
     expect(calls.inFlight).toBe(0);
     // A later request probes afresh.
     expect(await answered(["/ok/a"], env)).toBe(true);
+  });
+
+  test("a request probe past its wait: the card names the request's text, never lifted, and the decision says it was late (macOS run, harness-ask)", async () => {
+    const { env, release } = hungMount();
+    const S = { id: "S1", projectId: "P1", mode: "draft", role: "editor", harness: "codex" } as unknown as Session;
+    const text = "/hung/l/../x";
+    const remembered: Rule = { id: "rem", effect: "allow", command: `tool:Read(${text})`, layer: "local", source: "approval:A", createdAt: 0 };
+    const bare: Rule = { id: "bare", effect: "ask", command: "tool:Read", layer: "local", source: "test", createdAt: 0 };
+    const rules = { layers: () => ({ rules: [bare, remembered], projects: new Map(), lifts: { remembered: new Map([[remembered, { projectId: "P1" }]]), projectIds: ["P1"] } }) };
+    const decided = watch(Effect.runPromise(providerPermissions({ rules, dirOf: () => "/ok", home: "/ok/home", platform: env }).explain(S, { tool: "Read", input: { file_path: text } })));
+    // Its probes asked, then their wait passes with the mount still hung.
+    for (let i = 0; i < 5; i++) await flush();
+    await advance(PROBE_WAIT_MS);
+    for (let i = 0; i < 5 && decided() === undefined; i++) await flush();
+    // The established fail-closed fallback (`path-rules.ts` "Fail closed"): the text, no remember,
+    // no lift by a remembered allow of that text; `late` says why (a decision taken again refuses it).
+    expect(decided()).toMatchObject({ decision: "ask", rule: "bare", command: `tool:Read(${text})`, remember: false, late: { what: "path" } });
+    release();
+    await flush();
   });
 
   test("once PROBE_STUCK_MAX probes are stuck, a new probe fails at once and is never started", async () => {
@@ -264,5 +284,30 @@ describe("what spell refuses unread is never probed (#289 nit)", () => {
     const { env, asked } = spied(virtualFs("win32", { "C:\\p\\workspace\\S1\\a": "file", "C:\\h\\x": "file" }));
     expect(await decide(env, "C:\\p", "C:\\h", "C:foo")).toBe("deny");
     expect(asked.filter((p) => /foo/i.test(p))).toEqual([]);
+  });
+});
+
+describe("a deny a check gives on its own is never late (#676 review)", () => {
+  test.each([
+    ["the CLI-home guard's unknown workspace", "Read", "draft", { decision: "deny", reason: "cliHome", rule: "cliHome.unresolvable" }],
+    ["plan mode's write check with no workspace", "Write", "plan", { decision: "deny", reason: "mode" }],
+  ] as const)("an ask rule on a hung mount, then a deny %s gives on its own: never reported late", async (_what, tool, mode, deny) => {
+    const { env, release } = hungMount();
+    const S = { id: "S1", projectId: "P1", mode, role: "editor", harness: "codex" } as unknown as Session;
+    // An ask rule whose folder never answers (`markLate`), on a call outside it.
+    const text = "/ok/a";
+    const hung: Rule = { id: "hung", effect: "ask", command: `tool:${tool}(/hung/*)`, layer: "local", source: "test", createdAt: 0 };
+    const rules = { layers: () => ({ rules: [hung], projects: new Map(), lifts: { remembered: new Map(), projectIds: ["P1"] } }) };
+    // The project folder resolves before the path rules' wait and is gone after it (#374).
+    let n = 0;
+    const dirOf = () => (n++ === 0 ? "/ok" : undefined);
+    const input = tool === "Write" ? { file_path: text, content: "x" } : { file_path: text };
+    const cliHome = tool === "Read" ? { cliHome: {} as CliHomeRule } : {};
+    // The rule's folder waits `RESOLVE_WAIT_MS` (real time) and never answers.
+    const x = await Effect.runPromise(providerPermissions({ rules, dirOf, home: "/ok/home", platform: env }).explain(S, { tool, input, ...cliHome }));
+    expect(x).toMatchObject(deny);
+    expect(x).not.toHaveProperty("late");
+    release();
+    await flush();
   });
 });

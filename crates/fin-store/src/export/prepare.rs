@@ -1,13 +1,11 @@
 //! Preparing the next segment of a branch: encoding it, or adopting one a crash left.
 
-use std::fs;
-use std::path::Path;
-
 use super::rows::broken;
 use super::{Attempt, Row};
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::names::{self, SegmentName};
 use crate::segment::{self, Header};
-use crate::{Store, StoreError, fsio};
+use crate::{Store, StoreError};
 
 /// What encoding a branch's next segment needs from the store and the database, read under
 /// the store lock ([`Prep::of`]); [`Prep::encode`] runs without it.
@@ -208,22 +206,27 @@ impl Prep {
 /// A segment already in `dir` that holds exactly our next records from the same predecessor:
 /// left by a crash between the rename and the marking. The longest one wins.
 pub(super) fn adoptable(
+    folder: &dyn SegmentStore,
     project_id: &str,
     branch: &str,
-    dir: &Path,
+    dir: &FolderKey,
     rows: &[Row],
     prev: Option<&str>,
 ) -> Option<Attempt> {
     let first = rows[0].seq;
     let last = rows[rows.len() - 1].seq;
-    let mut candidates: Vec<SegmentName> = fs::read_dir(dir)
+    let mut candidates: Vec<SegmentName> = folder
+        .list_names(dir, false)
         .ok()?
-        .filter_map(|e| SegmentName::parse(e.ok()?.file_name().to_str()?))
+        .entries
+        .into_iter()
+        .filter_map(|e| SegmentName::parse(e.key?.name()?))
         .filter(|n| n.first_seq() == first && n.last_seq() <= last)
         .collect();
     candidates.sort_by_key(|n| std::cmp::Reverse(n.last_seq()));
     candidates.into_iter().find_map(|name| {
-        let bytes = fsio::read_uncached(&dir.join(name.to_string())).ok()?;
+        let key = dir.child(&name.to_string()).ok()?;
+        let bytes = folder.read(&key, ReadHow::Uncached).ok()?;
         let seg = segment::decode(&bytes).ok()?;
         let h = &seg.header;
         let same = h.branch == branch

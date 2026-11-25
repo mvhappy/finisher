@@ -23,7 +23,8 @@ export interface ExpectedFile {
 const STORED = new Set(["present", "probeFailed", "skipped"]);
 const RESCAN = new Set(["changed", "missing", "cloudOnly"]);
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const FP = /^[A-Za-z0-9:+/=_-]{1,256}$/;
+/** The probe's fingerprint, the only one the catalog holds (arch D40, plan arch-schema9 Task 12). */
+const FP = /^fp2:[0-9a-f]{64}$/;
 const RATIONAL = /^(-?\d{1,18})(?:\/(\d{1,18}))?$/;
 
 const invalid = (why: string, at: string): FinError =>

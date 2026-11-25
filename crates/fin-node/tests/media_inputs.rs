@@ -1,5 +1,10 @@
 //! The pure parts of a media job's inputs (`src/media/inputs.rs`). The crate is a napi `cdylib`
 //! with nothing to link natively, so this includes the napi-free module, as `meta.rs` does.
+//!
+//! Schema 8's stored paths are the cases of a `legacy` location (plan arch-schema9 step 9.1: a
+//! `legacy` asset resolves exactly as its schema-8 fixture did): the helpers below hand them over
+//! as `AssetLocation::legacy` under the project folder alone. `media_inputs_roots.rs` holds the
+//! cases of the other roots.
 
 #![allow(dead_code)]
 // Tests build and inspect temporary trees by path; none is a library reader.
@@ -7,16 +12,22 @@
 
 #[path = "../src/media/inputs.rs"]
 mod inputs;
+mod inputs_view;
 #[path = "../src/media/locate.rs"]
 mod locate;
+#[path = "../src/media/materialise.rs"]
+mod materialise;
+#[path = "../src/media/roots.rs"]
+mod roots;
 
 mod tests {
 
     use super::inputs::*;
-    use fin_core::Rational;
+    use super::roots::Roots;
     use fin_core::eval::{EffectPlan, FramePlan, GraphicPlan, Layer, PlanValue};
     use fin_core::eval::{PlanCrop, PlanTransform, SourceRef};
     use fin_core::model::BlendMode;
+    use fin_core::{AssetLocation, Rational};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;
@@ -47,6 +58,47 @@ mod tests {
             nested: None,
             children: None,
         }
+    }
+
+    use super::inputs_view::{Manifest, source_files, view};
+
+    /// [`super::materialise::original_here`] of schema 8's stored path (a `legacy` location),
+    /// as `(file, refusal)`.
+    fn manifest_original(
+        dir: &std::path::Path,
+        stored: &str,
+        fingerprint: &str,
+    ) -> (Option<fin_media::jobs::BoundFile>, Option<String>) {
+        let roots = Roots::project_only(dir);
+        let loc = AssetLocation::legacy(stored);
+        match super::materialise::original_here(&roots, &loc, fingerprint) {
+            Ok(f) => (Some(f), None),
+            Err(why) => (None, why.map(str::to_owned)),
+        }
+    }
+
+    /// [`super::inputs::build_manifest`], bound with the project folder alone mapped.
+    fn build_manifest(
+        p: &fin_core::Project,
+        dir: &std::path::Path,
+        plans: &[FramePlan],
+        font_cache: Option<&std::path::Path>,
+    ) -> Manifest {
+        let built = super::inputs::build_manifest(p, plans, font_cache.is_some()).unwrap();
+        view(&built, &Roots::project_only(dir), font_cache)
+    }
+
+    /// [`super::inputs::build_manifest_for`], bound with the project folder alone mapped.
+    fn build_manifest_for(
+        p: &fin_core::Project,
+        dir: &std::path::Path,
+        assets: &std::collections::BTreeSet<String>,
+        fonts: &std::collections::BTreeSet<String>,
+        font_cache: Option<&std::path::Path>,
+    ) -> Manifest {
+        let built =
+            super::inputs::build_manifest_for(p, assets, fonts, font_cache.is_some()).unwrap();
+        view(&built, &Roots::project_only(dir), font_cache)
     }
 
     fn plan(layers: Vec<Layer>) -> FramePlan {
@@ -120,7 +172,8 @@ mod tests {
         }
         let asset = |id: &str, kind: &str| -> fin_core::Asset {
             serde_json::from_value(json!({
-                "id": id, "kind": kind, "path": format!("{id}.mp4"), "fingerprint": format!("fp-{id}"),
+                "id": id, "kind": kind, "location": { "root": { "kind": "legacy" }, "path": format!("{id}.mp4") },
+                "fingerprint": format!("fp-{id}"),
                 "duration": "1", "video": { "width": 16, "height": 9, "rate": "30" }
             }))
             .unwrap()
@@ -149,34 +202,36 @@ mod tests {
 
     #[test]
     fn writes_are_atomic_and_replace_a_link() {
-        let dir = tempfile::tempdir().unwrap();
-        write_json(dir.path(), "x.json", &json!({ "a": 1 })).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        // Its real path: a temp dir under a link (macOS `/tmp`) is refused as a link segment.
+        let dir = dunce::canonicalize(tmp.path()).unwrap();
+        write_json(dir.as_path(), "x.json", &json!({ "a": 1 })).unwrap();
         assert_eq!(
-            fs::read_to_string(dir.path().join("x.json")).unwrap(),
+            fs::read_to_string(dir.as_path().join("x.json")).unwrap(),
             r#"{"a":1}"#
         );
         // A leftover temporary and a changed value.
-        fs::write(dir.path().join("x.json.tmp"), "junk").unwrap();
-        write_json(dir.path(), "x.json", &json!({ "a": 2 })).unwrap();
+        fs::write(dir.as_path().join("x.json.tmp"), "junk").unwrap();
+        write_json(dir.as_path(), "x.json", &json!({ "a": 2 })).unwrap();
         assert_eq!(
-            fs::read_to_string(dir.path().join("x.json")).unwrap(),
+            fs::read_to_string(dir.as_path().join("x.json")).unwrap(),
             r#"{"a":2}"#
         );
-        assert!(!dir.path().join("x.json.tmp").exists());
+        assert!(!dir.as_path().join("x.json.tmp").exists());
         #[cfg(unix)]
         {
-            let outside = dir.path().join("outside");
+            let outside = dir.as_path().join("outside");
             fs::write(&outside, "keep").unwrap();
-            fs::remove_file(dir.path().join("x.json")).unwrap();
-            std::os::unix::fs::symlink(&outside, dir.path().join("x.json")).unwrap();
-            write_json(dir.path(), "x.json", &json!({ "a": 3 })).unwrap();
+            fs::remove_file(dir.as_path().join("x.json")).unwrap();
+            std::os::unix::fs::symlink(&outside, dir.as_path().join("x.json")).unwrap();
+            write_json(dir.as_path(), "x.json", &json!({ "a": 3 })).unwrap();
             assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
             assert_eq!(
-                fs::read_to_string(dir.path().join("x.json")).unwrap(),
+                fs::read_to_string(dir.as_path().join("x.json")).unwrap(),
                 r#"{"a":3}"#
             );
         }
-        let missing = dir.path().join("nope");
+        let missing = dir.as_path().join("nope");
         assert_eq!(
             write_json(&missing, "x.json", &json!({})).unwrap_err().code,
             "SHM_REFUSED"
@@ -212,8 +267,9 @@ mod tests {
         fin_core::Asset {
             id: id.into(),
             kind: fin_core::AssetKind::Font,
-            path: path.into(),
+            location: AssetLocation::legacy(path),
             fingerprint: format!("fp1:{id}"),
+            content_hash: None,
             bin: None,
             duration: None,
             video: None,
@@ -353,19 +409,19 @@ mod tests {
     }
 
     /// `(asset, granted, refused)` of each asset a manifest lists.
-    fn verdicts(m: &fin_media::jobs::RenderManifest) -> Vec<(String, bool, Option<String>)> {
+    fn verdicts(m: &Manifest) -> Vec<(String, bool, Option<String>)> {
         m.assets
             .iter()
             .map(|a| (a.asset.clone(), a.original.is_some(), a.refused.clone()))
             .collect()
     }
 
-    fn look(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+    fn look(p: &fin_core::Project, dir: &std::path::Path) -> Manifest {
         let layers = p.assets.keys().map(|id| layer(Some(id))).collect();
         build_manifest(p, dir, &[plan(layers)], None)
     }
 
-    fn render(p: &fin_core::Project, dir: &std::path::Path) -> fin_media::jobs::RenderManifest {
+    fn render(p: &fin_core::Project, dir: &std::path::Path) -> Manifest {
         let ids = p.assets.keys().cloned().collect();
         let fonts = p
             .assets

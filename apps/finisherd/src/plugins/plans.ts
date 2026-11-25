@@ -9,6 +9,7 @@ import type { InstallPlan, InstalledPlugin, Permission, PluginInfo } from "@fini
 import type { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attempt, attemptJson, finError } from "../errors.ts";
+import { commandNamesOf } from "./command-names.ts";
 import type { Asker } from "./registries.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
 
@@ -37,8 +38,11 @@ export function baseOf(tables: PluginTables, id: string): string | null {
   return canonical({ version: row.version, grants: [...tables.grants(id)].sort() });
 }
 
-/** fin-registry's `InstalledPlugin` for a plan's `installed`: the row and its grants. */
-export function installedPlugin(row: InstalledFull, grants: ReadonlyArray<string>): InstalledPlugin {
+/**
+ * fin-registry's `InstalledPlugin` for a plan's `installed`: the row, its grants and the command
+ * spellings it runs (#550: the plan warns `commandsRemoved` for those the planned version lacks).
+ */
+export function installedPlugin(row: InstalledFull, grants: ReadonlyArray<string>, commands: ReadonlyArray<string> = []): InstalledPlugin {
   return {
     id: row.id,
     version: row.version,
@@ -49,6 +53,7 @@ export function installedPlugin(row: InstalledFull, grants: ReadonlyArray<string
     treeHash: row.treeHash,
     ...(row.targetSha256 === undefined ? {} : { targetSha256: row.targetSha256 }),
     dir: row.dir,
+    ...(commands.length === 0 ? {} : { commands: [...commands] }),
   };
 }
 
@@ -60,7 +65,7 @@ export interface PlanDeps {
   readonly testAgentFacing?: (id: string) => boolean;
 }
 
-/** How many plans one principal may have open at once (review M2). */
+/** How many plans one principal may have open at once, a person present and not apart (review M2, #579). */
 export const MAX_OPEN_PLANS = 4;
 
 /**
@@ -149,8 +154,10 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
       source: { kind: "registry", registry, ...(req.version === undefined ? {} : { version: req.version }) },
       update: req.update === true,
       allowDowngrade: req.allowDowngrade === true,
-      ...(installed === undefined ? {} : { installed: installedPlugin(installed, tables.grants(req.id)) }),
+      ...(installed === undefined ? {} : { installed: installedPlugin(installed, tables.grants(req.id), commandNamesOf(tables.store).running(req.id)) }),
       knownIds: known,
+      // The host's record of the plugin's command names, kept after an uninstall (#727): the plan refuses re-pointing.
+      commandSets: commandNamesOf(tables.store).sets(req.id),
       ...(registryChanged(deps, installed, registry) ? { registryChanged: true } : {}),
       ...(deps.testAgentFacing?.(req.id) === true ? { testAgentFacing: true } : {}),
     };

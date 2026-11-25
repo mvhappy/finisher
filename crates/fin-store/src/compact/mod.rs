@@ -10,7 +10,9 @@
 //! Only while this server holds the lease, the project is writable (`read_only()` is `None`:
 //! not `CATCHING_UP` after an acquisition, no fork, no conflict copy, no newer format, no
 //! import error), and a full lease check passes. Followers never compact. Losing the lease
-//! forgets every grace period observed.
+//! forgets every grace period observed. A branch whose state, or an ancestor's, rests on a
+//! seed not yet compared or found to differ (`crate::diffs::rests_on_seed`) waits in both
+//! phases (`waiting`, reason `seed`, #577); [`supersede`] is a step of the run too.
 //!
 //! # Phase 1 (per branch, [`pack`])
 //!
@@ -40,7 +42,8 @@
 //!    the genesis hash. Packs are never re-packed.
 //! 4. **Write**, each step behind a full lease check, write-once (temp → fsync → no-replace
 //!    rename → dir fsync) and read back uncached: the snapshot at the branch's exported head
-//!    (or a verified one already there), each pack (then its `segments` row, state
+//!    (unless a present one there holds the database's state; one that differs is left,
+//!    [`snapshot`]), each pack (then its `segments` row, state
 //!    `imported`: a pack carries other writers' records), then the manifest
 //!    (`compaction/<ulid>.json`, [`manifest`]). Its grace period starts now.
 //!
@@ -131,16 +134,18 @@ mod manifest;
 mod pack;
 mod phased;
 mod planned;
+mod snapshot;
 mod state;
+mod supersede;
 mod view;
 
 use std::io;
-use std::path::Path;
 use std::time::Duration;
 
+use crate::folder::{FolderKey, ReadHow, SegmentStore};
 use crate::storage_kind::StorageKind;
 use crate::tick::Direct;
-use crate::{Store, StoreError, fsio};
+use crate::{Store, StoreError};
 pub(crate) use phased::{due_with, run_with};
 pub(crate) use state::CompactState;
 pub use state::{CompactReport, CompactionStatus, PendingCompaction};
@@ -216,23 +221,32 @@ pub(super) fn fence_at(checked: Result<u64, fin_core::CoreError>, min_epoch: u64
     }
 }
 
-/// `write_once` of `dir/name`, then an uncached read-back that `check` must accept (also
+/// `put_once` of `dir/name`, then an uncached read-back that `check` must accept (also
 /// when the name already existed: identical content is adopted, anything else is refused).
+/// Never through a link: `dir` validated before and after it is made.
 pub(super) fn fsio_write(
-    dir: &Path,
+    folder: &dyn SegmentStore,
+    dir: &FolderKey,
     name: &str,
     bytes: &[u8],
     check: &dyn Fn(&[u8]) -> bool,
 ) -> Result<(), String> {
-    let no_links = || crate::reserved::no_links(dir).map_err(|e| e.to_string());
+    let key = dir.child(name).map_err(|e| e.to_string())?;
+    let no_links = || {
+        folder
+            .validate(std::slice::from_ref(dir))
+            .map_err(|e| e.to_string())
+    };
     no_links()?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    folder
+        .make_dir(dir)
+        .map_err(|e| format!("cannot create {}: {e}", folder.describe(dir).display()))?;
     no_links()?;
-    let written = fsio::write_once(dir, name, bytes);
-    let path = dir.join(name);
+    let written = folder.put_once(&key, bytes);
+    let path = folder.describe(&key);
     let mut left = crate::export::READBACK_RETRIES;
     let read = loop {
-        match fsio::read_uncached(&path) {
+        match folder.read(&key, ReadHow::Uncached) {
             Err(e) if e.kind() == io::ErrorKind::NotFound && left > 0 => {
                 left -= 1;
                 std::thread::sleep(crate::export::READBACK_DELAY);
@@ -276,3 +290,7 @@ pub(crate) fn run(
     // `Direct` always has the store: the run goes to its end.
     Ok(run_with(&mut Direct(store), now_ms, force, usize::MAX)?.unwrap_or_default())
 }
+
+#[cfg(test)]
+#[path = "skew_tests.rs"]
+mod skew_tests;

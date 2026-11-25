@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probe as fileProbe } from "@finisher/fin-node";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { AgentServer } from "./support/agent-server.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 import { commit, ok, tx } from "./support/ndjson-client.ts";
@@ -37,7 +37,7 @@ test("server_gates_tx_commit: an unprobed crashing template is TEMPLATE_INVALID,
   writeDotLottie(path, lottieTemplate("fin-test:templateCheck:crash"));
   // Probed here, in the test's process: the server has no verdict for it.
   const probed = JSON.parse(await fileProbe(path)) as { fingerprint: string; duration: unknown; lottie: unknown };
-  const op = { op: "asset.add", id: "$t", kind: "lottieTemplate", path, fingerprint: probed.fingerprint, duration: probed.duration, lottie: probed.lottie };
+  const op = { op: "asset.add", id: "$t", kind: "lottieTemplate", location: { root: { kind: "project" }, path: "crash.lottie" }, fingerprint: probed.fingerprint, duration: probed.duration, lottie: probed.lottie };
   const exit = await commit(local, projectId, tx("01T00000000000000000000001", 0, [op]));
   if (exit.ok) throw new Error(`committed: ${JSON.stringify(exit)}`);
   const { error } = exit;

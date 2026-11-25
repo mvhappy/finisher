@@ -1,3 +1,8 @@
 {
-  "breaks": []
+  "breaks": [
+    { "code": "FONT_UNPINNED", "from": "uncatalogued", "to": "untyped", "issue": "#323" },
+    { "code": "IO_ERROR", "from": "uncatalogued", "to": "untyped", "issue": "#323" },
+    { "code": "JOB_INPUT_INVALID", "from": "uncatalogued", "to": "untyped", "issue": "#323" },
+    { "code": "PROTOCOL_MISMATCH", "from": "uncatalogued", "to": "untyped", "issue": "#323" }
+  ]
 }

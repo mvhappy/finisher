@@ -107,7 +107,8 @@ fn connect() -> Result<Client, CoreError> {
         .map(Client::without_deadline)
 }
 
-/// The job's result, or its own error (its code gives the exit code).
+/// The job's result, or its own error (its code, or for a code `fin` does not know the class the
+/// server stamped on it, gives the exit code).
 fn ended(view: &Value) -> Result<Followed, CoreError> {
     if view["state"] == "succeeded" {
         return Ok(Followed::Report(view["result"].clone()));
@@ -130,6 +131,7 @@ fn ended(view: &Value) -> Result<Followed, CoreError> {
         message,
         details: Value::Object(details),
         fix: Some(fix),
+        class: crate::output::wire_class(e),
     })
 }
 
@@ -156,6 +158,7 @@ fn cancelled(id: &str) -> CoreError {
                 ),
                 details: Value::Object(details),
                 fix: Some(format!("cancel it with fin job cancel {id}")),
+                class: e.class,
             }
         }
     }
@@ -236,7 +239,7 @@ fn watch(id: &str, out: &mut Progress<'_>, until: Instant) -> Result<Step, CoreE
             "jobs.watch",
             json!({ "ids": [id] }),
             |ev| {
-                let view = &ev["job"];
+                let view = &ev["jobView"];
                 // A member fin does not know is skipped (arch D39), not taken for a state.
                 match ev["type"].as_str() {
                     Some("progress") if view.is_object() => out.progress(&view["progress"]),
@@ -278,5 +281,29 @@ fn watch(id: &str, out: &mut Progress<'_>, until: Instant) -> Result<Step, CoreE
         if Instant::now() >= until {
             return Ok(Step::TimedOut);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_export_exits_by_its_error_and_a_code_fin_does_not_know_by_its_class() {
+        // #323 Task 3b: the job's error keeps the class the server stamped on it.
+        let view = json!({ "id": "01j", "state": "failed", "error": { "code": "A_NEWER_CODE", "message": "m", "details": {}, "class": "unavailable" } });
+        let Err(e) = ended(&view) else {
+            panic!("a failed job is an error")
+        };
+        assert_eq!(
+            (e.class.as_deref(), e.details["job"].as_str()),
+            (Some("unavailable"), Some("01j"))
+        );
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
+        let view = json!({ "id": "01j", "state": "failed", "error": { "code": "A_NEWER_CODE", "message": "m", "details": {} } });
+        let Err(e) = ended(&view) else {
+            panic!("a failed job is an error")
+        };
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 6);
     }
 }

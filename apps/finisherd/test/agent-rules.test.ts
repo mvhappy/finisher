@@ -13,7 +13,8 @@ import { builtinTools } from "../src/agent/builtin/tools.ts";
 import { commandNaming, commandsOf } from "../src/agent/command-of.ts";
 import { globMatch } from "../src/agent/glob.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
-import { commandRules, harnessLift, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
+import { commandRules } from "../src/agent/command-rules.ts";
+import { harnessLift, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
 import { settingsRules } from "../src/agent/trust.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
@@ -132,6 +133,17 @@ describe("units", () => {
     }
   });
 
+  test("a remembered allow of workspace.gc never lifts its ask (#668: a record written before its card stopped offering remember)", () => {
+    for (const command of ["workspace.gc", "rpc:workspace.gc"]) {
+      const lift = rule("local", "allow", command, undefined, `remembered.${command}`);
+      const set = new RuleSet([lift, rule("role", "ask", "workspace.gc"), rule("role", "ask", "render")], { remembered: new Map([[lift, { projectId: "01P" }]]), projectIds: ["01P"] });
+      expect(set.decide(["workspace.gc", "rpc:workspace.gc"], SESSION, NOTHING_RESOLVED), command).toMatchObject({ effect: "ask", layer: "role" });
+    }
+    // Any other command's remembered allow still lifts.
+    const render = rule("local", "allow", "render", undefined, "remembered.render");
+    expect(new RuleSet([render, rule("role", "ask", "render")], { remembered: new Map([[render, { projectId: "01P" }]]), projectIds: ["01P"] }).decide(["render"], SESSION, NOTHING_RESOLVED).effect).toBe("allow");
+  });
+
   test("remembered_allow_lifts_ask: an exact remembered allow lifts asks below managed, never a deny or a managed ask", () => {
     // `remembered` is the set of allows whose record proves a person's `remember` wrote them.
     const lift = rule("local", "allow", "render", undefined, "remembered");
@@ -209,7 +221,8 @@ describe("units", () => {
   test("bundled_role_defaults_are_the_role_layer", () => {
     const editor = BUNDLED_ROLES.get("editor")!;
     expect(effect(editor.rules, "plugin.install")).toBe("deny");
-    expect(effect(editor.rules, "workspace.gc")).toBe("ask");
+    // The role carries no gc rule (#731): the built-in managed ask asks (`agent-rules-gc.test.ts`).
+    expect(effect(editor.rules, "workspace.gc")).toBe("allow");
     // No rule on asset.add (7G OD2 removed `default.asset-add`).
     expect(effect(editor.rules, "asset.add")).toBe("allow");
     // `ask render` holds over 10 minutes in draft only.
@@ -346,6 +359,56 @@ describe("the policy", () => {
     expect(asked).toEqual([]);
     // A call whose RPC declares no default (`project.list`, `snapshot.get` without its branch) resolves nothing (#342).
     expect(await run([rule("user", "deny", "**", { branch: "main" })], "project.list", {})).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
+  test("branch_fields_are_read (#533): a review request is held on its source and its into, main when it omits it", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>) =>
+      Effect.runPromise(commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) })({ ...policyInput("review.request", payload), projects: counting }));
+    const onMain = [rule("user", "deny", "rpc:review.request", { branch: "main" })];
+    const req = { projectId: "01P", title: "t" };
+    // `into` omitted is `main` (the handler's default), named or as the source.
+    expect(await run(onMain, { ...req, source: "br1" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "br1", into: "main" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "main", into: "br2" })).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...req, source: "br1", into: "br2" })).toBeUndefined();
+    // Any reference holds on the source.
+    expect(await run([rule("user", "deny", "rpc:review.request", { branch: "review" })], { ...req, source: "br2", into: "br1" })).toMatchObject({ deny: {} });
+    // A rule that cannot decide the call resolves nothing (#342).
+    asked.length = 0;
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "main" })], { ...req, source: "br1" })).toBeUndefined();
+    expect(await run([rule("user", "allow", "**", { branch: "main" })], { ...req, source: "br1" })).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
+  test("kind_branch_fields_are_read (#534): a submitted job is held on its params' branch, its kind's default when it omits it", async () => {
+    const asked: string[] = [];
+    const counting: ChainProjects = { ...PROJECTS, resolveBranch: (p, ref) => (asked.push(ref), PROJECTS.resolveBranch(p, ref)) };
+    const withDefault = [{ field: "branch", default: "main" as const }];
+    const run = (rules: readonly Rule[], payload: Record<string, unknown>, kindBranchFields?: readonly { field: string; default?: "main" }[]) =>
+      Effect.runPromise(
+        commandRules(source(rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) })({ ...policyInput("jobs.submit", payload), projects: counting, ...(kindBranchFields === undefined ? {} : { facts: { kindBranchFields } }) }),
+      );
+    const onMain = [rule("user", "deny", "rpc:jobs.submit", { branch: "main" })];
+    const job = { kind: "test.kind", project: "01P" };
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    // The kind's default, as its handler reads it.
+    expect(await run(onMain, { ...job, params: {} }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    expect(await run(onMain, { ...job, params: { branch: "br1" } }, withDefault)).toBeUndefined();
+    // A non-string value is the default too, as the handler's `?? "main"` reads `null`.
+    expect(await run(onMain, { ...job, params: { branch: null } }, withDefault)).toMatchObject({ deny: { code: "RULE_DENIED" } });
+    // No default without the job's project; a required field with no default holds only when named.
+    expect(await run(onMain, { kind: "test.kind", params: {} }, withDefault)).toBeUndefined();
+    expect(await run(onMain, { ...job, params: {} }, [{ field: "branch" }])).toBeUndefined();
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, [{ field: "branch" }])).toMatchObject({ deny: {} });
+    // A kind that declares none (or no kind facts at all) reads no branch.
+    expect(await run(onMain, { ...job, params: { branch: "main" } }, [])).toBeUndefined();
+    expect(await run(onMain, { ...job, params: { branch: "main" } })).toBeUndefined();
+    // A rule that cannot decide the call resolves nothing (#342).
+    asked.length = 0;
+    expect(await run([rule("user", "deny", "checkpoint", { branch: "main" })], { ...job, params: { branch: "main" } }, withDefault)).toBeUndefined();
     expect(asked).toEqual([]);
   });
 
@@ -645,8 +708,8 @@ describe("rules on a server", () => {
   test("agent.rules.list for a session: its role's rules with the others", async () => {
     const { owner, session } = await setUp();
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", sessionId: session.id }));
-    const { rules } = ok<{ rules: Array<Rule & { applies: boolean; sessionId?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
+    const { rules } = ok<{ rules: Array<Rule & { applies: boolean; session?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
     expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.render-long-draft"]));
-    expect(rules.find((r) => r.layer === "local")).toMatchObject({ sessionId: session.id, applies: true });
+    expect(rules.find((r) => r.layer === "local")).toMatchObject({ session: session.id, applies: true });
   });
 });

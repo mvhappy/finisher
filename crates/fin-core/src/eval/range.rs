@@ -14,6 +14,9 @@
 //!   value holds between keyframes, so the value at the range's start and at each keyframe
 //!   inside it are all it takes); the mask's matte when the matte names an asset of the
 //!   project (6D Task 4 adds `AssetKind::Matte`; before it a matte may be an artifact).
+//! - A drawn track's transition whose window meets the range brings the assets its params
+//!   name (arch D47): in `assets`, not in an item's row. So does a sounding audio track's
+//!   (the audio evaluator's range, mute and solo rules, through nested timelines).
 //! - A caption block brings the faces its request names (`fonts`, sha256s) and is measured
 //!   once with `m` (its request does not depend on the time); one that does not measure is in
 //!   `unmeasured` with the reason and keys `eval_frame` would give (`noMeasurer` with no `m`).
@@ -23,6 +26,10 @@
 //!
 //! `items` lists each item once, in the order met (drawn first, then sounded), with the
 //! assets it reaches itself (a nested item's are its own effects', not its timeline's).
+//! `transitions` lists each transition of a kind this build does not draw or mix (a pack's,
+//! arch D47) whose window meets the range, once: a drawn track's, then a sounding audio
+//! track's (the audio evaluator's range, mute and solo rules, through nested timelines), so an
+//! export preflight refuses it before the worker would skip or cut its sides.
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -33,14 +40,17 @@ use serde_json::json;
 
 use crate::captions::{caption_request, measure_caption};
 use crate::error::CoreError;
-use crate::eval::audio::{AudioPlan, eval_audio};
+use crate::eval::audio::{AudioPlan, sounded};
 use crate::eval::frame::{MAX_NESTING, kind_of, nested_cycle};
 use crate::eval::plan::{ItemKind, PlanValue, Unmeasured, UnmeasuredReason};
 use crate::eval::resolve::Resolver;
 use crate::eval::timeline_of;
-use crate::eval::transition::{TrackIndex, extent};
+use crate::eval::transition::{TrackIndex, Window, extent};
 use crate::layout::TextMeasurer;
-use crate::model::{CaptionBlock, Item, ItemBody, Project, Resolution, Timeline, TrackKind};
+use crate::model::{
+    CaptionBlock, Item, ItemBody, ParamValue, Project, Resolution, Timeline, TrackKind,
+    TransitionKindName,
+};
 use crate::time::Rational;
 
 /// How many items a range may meet inside nested timelines, at every level, in all: a timeline
@@ -58,6 +68,22 @@ pub struct RangeRefs {
     /// The caption blocks in the range that do not measure, in the order met.
     pub unmeasured: Vec<UnmeasuredCaption>,
     pub items: Vec<RangeItem>,
+    /// The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
+    /// 8H) whose window meets the range on a drawn or a sounding track, through nested
+    /// timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a
+    /// range without one keeps its bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<RangeTransition>,
+}
+
+/// A transition in the range that this build does not draw: its id, kind and cut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RangeTransition {
+    pub id: String,
+    pub kind: TransitionKindName,
+    /// The outgoing item, then the incoming one.
+    pub between: [String; 2],
 }
 
 /// A caption block in the range without a layout: why, and the font keys concerned.
@@ -103,7 +129,14 @@ pub fn references(
         refs: RangeRefs::default(),
     };
     w.walk(tl, from, to)?;
-    w.sounded(&eval_audio(p, timeline, from, to)?);
+    let (plan, found) = sounded(p, timeline, from, to)?;
+    w.sounded(&plan);
+    w.refs.assets.extend(found.assets);
+    for t in found.transitions {
+        if !w.refs.transitions.iter().any(|x| x.id == t.id) {
+            w.refs.transitions.push(t);
+        }
+    }
     Ok(w.refs)
 }
 
@@ -131,15 +164,19 @@ fn value_asset(v: &PlanValue, out: &mut BTreeSet<String>) {
     }
 }
 
-/// The local times at which `item`'s effect and slot values can differ within `[la, lb)`:
-/// `la`, and every effect or slot keyframe strictly inside. Asset values step, so between two
-/// of these times each holds.
+/// The local times at which `item`'s effect, slot and generator param values can differ
+/// within `[la, lb)`: `la`, and every effect, slot or generator param keyframe strictly
+/// inside. Asset values step, so between two of these times each holds.
 fn param_times(item: &Item, la: Rational, lb: Rational) -> BTreeSet<Rational> {
     let mut out: BTreeSet<Rational> = item
         .common
         .keyframes
         .iter()
-        .filter(|(path, _)| path.starts_with("effects.") || path.starts_with("slots."))
+        .filter(|(path, _)| {
+            ["effects.", "slots.", "params."]
+                .iter()
+                .any(|p| path.starts_with(p))
+        })
         .flat_map(|(_, kfs)| kfs.iter().map(|k| k.at))
         .filter(|at| la < *at && *at < lb)
         .collect();
@@ -190,6 +227,9 @@ impl<'a> Walk<'a> {
             for i in index.candidates(lo, hi, false) {
                 let item = &index.track.items[i];
                 let (into, out) = index.roles(i);
+                for w in [into, out].into_iter().flatten() {
+                    self.transition(index, w, lo, hi);
+                }
                 let (start, end) = extent(item, into, out)?;
                 let (a, b) = (start.max(lo), end.min(hi));
                 if a >= b {
@@ -232,6 +272,12 @@ impl<'a> Walk<'a> {
                 let slots = r.slots(slots, template);
                 slots.values().for_each(|v| value_asset(v, &mut assets));
             }
+            // A generator reads no asset of its own; its asset-typed params (8H), stored or
+            // keyframed, are inputs.
+            if let ItemBody::Generator { params, .. } = &item.body {
+                let params = r.generator_params(params);
+                params.values().for_each(|v| value_asset(v, &mut assets));
+            }
         }
         if let Some(mask) = &item.common.mask
             && self.project.assets.contains_key(&mask.matte)
@@ -244,7 +290,10 @@ impl<'a> Walk<'a> {
             | ItemBody::Graphic { asset, .. } => {
                 assets.insert(asset.clone());
             }
-            ItemBody::Caption { .. } | ItemBody::Adjustment {} | ItemBody::Nested { .. } => {}
+            ItemBody::Caption { .. }
+            | ItemBody::Adjustment {}
+            | ItemBody::Nested { .. }
+            | ItemBody::Generator { .. } => {}
         }
         self.record(&item.id, kind_of(&item.body), assets);
         match &item.body {
@@ -305,6 +354,26 @@ impl<'a> Walk<'a> {
             }
             self.record(&a.item, ItemKind::Clip, assets);
         }
+    }
+
+    /// A transition window of `index`'s track that meets `[lo, hi)`: the assets its params
+    /// name are the range's, and it is listed once when this build does not draw its kind.
+    fn transition(&mut self, index: &TrackIndex<'a>, w: &Window, lo: Rational, hi: Rational) {
+        if w.end <= lo || hi <= w.start {
+            return;
+        }
+        let assets = w.params.values().filter_map(ParamValue::asset);
+        self.refs.assets.extend(assets.map(str::to_string));
+        let listed = self.refs.transitions.iter().any(|t| t.id == w.id);
+        if w.kind.builtin().is_some() || listed {
+            return;
+        }
+        let items = &index.track.items;
+        self.refs.transitions.push(RangeTransition {
+            id: w.id.clone(),
+            kind: w.kind.clone(),
+            between: [items[w.out].id.clone(), items[w.into].id.clone()],
+        });
     }
 
     /// `id` reaches `assets`: added to the range's, and to the item's row (made on first sight).

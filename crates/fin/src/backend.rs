@@ -24,6 +24,9 @@ use hooks::commit_gate;
 #[cfg(test)]
 use hooks::read_hook;
 pub use hooks::test_hook;
+#[path = "backend_plan.rs"]
+mod plan;
+pub use plan::{DEDUPED_CAPABILITY, DRY_RUN_CAPABILITY, ServerPlan};
 
 const PROJECT_FILE: &str = "finisher.project.json";
 
@@ -39,10 +42,12 @@ pub struct Snapshot {
 }
 
 /// How a commit is sent, beyond the tx: `expect_rev`, the branch head the edits were written
-/// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// against (`tx.commit`'s `expectRev`; `fin apply`'s `expect.rev`); `seen_generation`, the
+/// generation `tx.seenRev` was read at (`seenGeneration`, arch D41, `seen::write`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommitOpts {
     pub expect_rev: Option<u64>,
+    pub seen_generation: Option<Value>,
 }
 
 /// What became of a tx id (`tx.get`).
@@ -86,15 +91,16 @@ pub trait Backend {
     /// What became of `tx_id`.
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError>;
     /// The server's plan of `tx` (`tx.commit {dryRun: true}`, spec 4 §4.9.7 question 10): the
-    /// commit it would make, with the ids it would mint. `None` when no server plans (offline,
-    /// or one that does not announce `tx.commit.dryRun`): the caller plans locally.
+    /// commit it would make, with the ids it would mint, or the commit its txId made (marked
+    /// by a server that marks it, #617). `None` when no server plans (offline, or one that does
+    /// not announce `tx.commit.dryRun`): the caller plans locally.
     /// `opts` as [`Backend::commit`]'s: with `expect_rev`, the plan refuses a moved head too.
     fn plan_commit(
         &self,
         _tx: &Tx,
         _generation: Option<&Value>,
         _opts: &CommitOpts,
-    ) -> Result<Option<CommittedTx>, CoreError> {
+    ) -> Result<Option<ServerPlan>, CoreError> {
         Ok(None)
     }
     /// A project-scoped RPC (`project.status`, …): `payload` gains the project's id.
@@ -158,6 +164,10 @@ pub trait Backend {
     /// The project's id on the server (`fonts.fetch {pinned}`).
     fn project_id(&self) -> Result<String, CoreError> {
         Err(offline_only("project.open"))
+    }
+    /// Whether the server announced `feature` in `server.hello` (`tx.seenRev`, arch D41).
+    fn has_feature(&self, _feature: &str) -> bool {
+        false
     }
     /// `fonts.fetch`: blocks until done, with progress on stderr (`client_fonts`).
     fn fonts_fetch(&self, _payload: Value) -> Result<Value, CoreError> {
@@ -240,10 +250,6 @@ impl Backend for Offline {
         true
     }
 }
-
-/// The `server.hello` feature of a server that plans `tx.commit {dryRun: true}`
-/// (`@finisher/contracts` `TX_COMMIT_DRY_RUN_CAPABILITY`).
-pub const DRY_RUN_CAPABILITY: &str = "tx.commit.dryRun";
 
 fn no_project() -> CoreError {
     let cwd = std::env::current_dir()
@@ -394,17 +400,11 @@ impl Backend for Online {
         generation: Option<&Value>,
         opts: &CommitOpts,
     ) -> Result<CommittedTx, CoreError> {
-        let project_id = self.project_ref()?;
+        let payload = plan::commit_payload(&self.project_ref()?, tx, generation, opts);
         commit_gate()?;
         crate::diag::note_tx(&tx.tx_id);
-        let mut payload = json!({ "projectId": project_id, "tx": tx });
-        if let Some(g) = generation {
-            payload["generation"] = g.clone();
-        }
-        if let Some(rev) = opts.expect_rev {
-            payload["expectRev"] = json!(rev);
-        }
         let value = self.with_client(|c| c.commit(payload, &tx.tx_id))?;
+        crate::seen::write::answered(&tx.tx_id, &value);
         serde_json::from_value(value.clone()).map_err(|e| unexpected("tx.commit", e, &value))
     }
 
@@ -413,38 +413,32 @@ impl Backend for Online {
         tx: &Tx,
         generation: Option<&Value>,
         opts: &CommitOpts,
-    ) -> Result<Option<CommittedTx>, CoreError> {
+    ) -> Result<Option<ServerPlan>, CoreError> {
         commit_gate()?;
-        let project_id = self.project_ref()?;
-        let mut payload = json!({ "projectId": project_id, "tx": tx, "dryRun": true });
-        if let Some(g) = generation {
-            payload["generation"] = g.clone();
-        }
-        if let Some(rev) = opts.expect_rev {
-            payload["expectRev"] = json!(rev);
-        }
+        let mut payload = plan::commit_payload(&self.project_ref()?, tx, generation, opts);
+        payload["dryRun"] = json!(true);
         // Sent only to a server that announces it: an older one would commit for real.
-        let value = self.with_client(|c| {
+        let answer = self.with_client(|c| {
+            let marks = c.has_capability(DEDUPED_CAPABILITY);
             (c.has_capability(DRY_RUN_CAPABILITY))
-                .then(|| c.call("tx.commit", payload))
+                .then(|| c.call("tx.commit", payload).map(|v| (v, marks)))
                 .transpose()
         })?;
-        value
-            .map(|v| serde_json::from_value(v.clone()).map_err(|e| unexpected("tx.commit", e, &v)))
+        answer
+            .map(|(v, marks)| ServerPlan::read(v, marks))
             .transpose()
     }
 
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
+        // Tagged (#571): `{kind: committed, record} | {kind: setAside, setAside} | {kind: unseen}`.
         let value = self.project_call("tx.get", json!({ "txId": tx_id }))?;
-        if value.is_null() {
-            return Ok(TxLookup::Unknown);
+        match value["kind"].as_str() {
+            Some("unseen") => Ok(TxLookup::Unknown),
+            Some("setAside") => Ok(TxLookup::SetAside(value["setAside"].clone())),
+            _ => serde_json::from_value(value["record"].clone())
+                .map(|c| TxLookup::Committed(Box::new(c)))
+                .map_err(|e| unexpected("tx.get", e, &value)),
         }
-        if let Some(aside) = value.get("setAside") {
-            return Ok(TxLookup::SetAside(aside.clone()));
-        }
-        serde_json::from_value(value.clone())
-            .map(|c| TxLookup::Committed(Box::new(c)))
-            .map_err(|e| unexpected("tx.get", e, &value))
     }
 
     fn project_call(&self, tag: &str, mut payload: Value) -> Result<Value, CoreError> {
@@ -526,6 +520,11 @@ impl Backend for Online {
 
     fn project_id(&self) -> Result<String, CoreError> {
         self.project_ref()
+    }
+
+    fn has_feature(&self, feature: &str) -> bool {
+        self.with_client(|c| Ok(c.has_capability(feature)))
+            .unwrap_or(false)
     }
 
     fn fonts_fetch(&self, payload: Value) -> Result<Value, CoreError> {

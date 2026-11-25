@@ -25,6 +25,10 @@ pub struct PluginCommandInfo {
     pub writes: bool,
     /// Its timeout in seconds (the manifest's, 10 when absent, at most 60).
     pub timeout_s: u16,
+    /// The manifest's old names of the command (#550), bare: a live one runs it with a
+    /// `deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<crate::manifest::CommandAlias>,
 }
 
 /// `plugin.commands`: `digest` is the BLAKE3 of the canonical JSON of `commands`, so a client
@@ -51,6 +55,25 @@ pub struct PluginCommandRunRequest {
     /// Validate the returned transaction against the snapshot the plugin saw; commit nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
+    /// The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;
+    /// for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_rev: Option<u64>,
+    /// The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`
+    /// sends its file cursor's own; without one the server takes the pinned snapshot's. Ignored
+    /// with an `agent` or `mcp` invoker's `seenRev`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_generation: Option<SeenGeneration>,
+}
+
+/// A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+/// incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+/// key it does not know is left out).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenGeneration {
+    pub incarnation: String,
+    pub n: u64,
 }
 
 /// What became of a command run.
@@ -88,4 +111,25 @@ pub struct PluginCommandRunResult {
     /// A dry run: nothing was committed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
+    /// A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
+    /// judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),
+    /// so `fin plugin run` names the other author as an edit's refusal does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+    /// The host's notice when the call named the command by a live alias (#727, arch D54, as
+    /// `fin`'s own answers say it): the spelling used and the current name. Never the plugin's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<CommandDeprecated>,
+}
+
+/// A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full
+/// spelling the call used, `use` the command's current full name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CommandDeprecated {
+    /// The spelling the call used.
+    pub command: String,
+    /// The command's current name.
+    #[serde(rename = "use")]
+    pub use_name: String,
 }

@@ -58,7 +58,7 @@ const view = (id: string, name: string, head: number, parent: string | null, cre
   head,
   forkSeq: head,
   parent,
-  createdBy,
+  author: createdBy,
   state: "active",
 });
 
@@ -92,8 +92,8 @@ export class FakeRegistry implements BranchRegistry {
       }
       const b = view(`br${bs.length}`, p.name as string, (p.at as { seq: number }).seq, p.from as string, p.author as string);
       bs.push(b);
-      this.created.push({ projectId, name: b.name, from: b.parent!, author: b.createdBy, meta });
-      return { branch: b, dryRun: false, record: {} };
+      this.created.push({ projectId, name: b.name, from: b.parent!, author: b.author, meta });
+      return { branchInfo: b, dryRun: false, record: {} };
     });
   }
 }
@@ -123,7 +123,7 @@ export function journal(): RuntimeJournal & { readonly entries: { kind: string; 
     },
     turn: (r: { runId: string; usage: unknown }) => void entries.push({ kind: "turn", runId: r.runId, usage: r.usage }),
     capture: (r: { runId: string }) => void entries.push({ kind: "capture", runId: r.runId }),
-    toolCall: (r: { callId: string; tool: string }) => void entries.push({ kind: "toolCall", callId: r.callId, tool: r.tool }),
+    toolCall: (r: { callId: string; call: { kind: string } }) => void entries.push({ kind: "toolCall", callId: r.callId, tool: r.call.kind }),
     toolResult: (r: { callId: string; synthetic: boolean }) => void entries.push({ kind: "toolResult", callId: r.callId, synthetic: r.synthetic }),
     approval: (r: { approval: { id: string } }) => void entries.push({ kind: "approval", id: r.approval.id }),
   };

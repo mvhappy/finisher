@@ -6,17 +6,17 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
-use std::path::Path;
 
 use super::manifest::{self, Manifest};
 use super::planned::{Planned, Point};
 use super::view::{self, Scanned, View};
 use super::{Fence, Step, hit};
 use crate::chain::{ForkSide, Known, Resolution, SegRef, resolve};
+use crate::folder::FolderKey;
 use crate::names::ManifestName;
 use crate::snapfile::Snapshot;
 use crate::storage_kind::StorageKind;
-use crate::{Store, StoreAccess, StoreError, fsio};
+use crate::{Store, StoreAccess, StoreError};
 
 /// What checking a manifest against the folder decided.
 enum Checked {
@@ -40,17 +40,25 @@ pub(super) fn run<A: StoreAccess>(
     m: &Manifest,
     deleted: &mut u32,
 ) -> Result<Option<Step<()>>, StoreError> {
-    let (vplan, dir) = with!(access, |s| -> Result<_, StoreError> {
-        let dir = s.project_dir.join(".finisher").join("compaction");
-        Ok((view::plan(s, &m.branch)?, dir))
-    })?;
+    // Nothing checked against a state that rests on a seed not yet compared or found to
+    // differ (#577): wait.
+    let (vplan, folder) = match with!(access, |s| -> Result<_, StoreError> {
+        if crate::diffs::rests_on_seed(&s.conn, &m.branch)? {
+            return Ok(None);
+        }
+        Ok(Some((view::plan(s, &m.branch)?, s.folder.clone())))
+    })? {
+        Some(p) => p,
+        None => return Ok(Some(Step::Wait(crate::diffs::SEED_WAIT.into()))),
+    };
+    let dir = FolderKey::compaction();
     // Without the store: the fence (a manifest written at an epoch above ours: someone holds
     // a newer lease), the manifest again, the branch afresh, the snapshot it names.
     if let Fence::Lost(why) = planned.check(m.epoch) {
         return Ok(Some(Step::Stopped(why)));
     }
-    let path = dir.join(name.to_string());
-    match manifest::read(&path) {
+    let key = dir.child(&name.to_string())?;
+    match manifest::read(folder.as_ref(), &key) {
         manifest::Read::Ok(again) if again == *m => {}
         manifest::Read::Ok(_) => return Ok(Some(Step::Abandon("the manifest changed".into()))),
         manifest::Read::Gone => return Ok(Some(Step::Gone)),
@@ -64,7 +72,7 @@ pub(super) fn run<A: StoreAccess>(
         .snapshot
         .as_ref()
         .and_then(|n| scanned.snap(n))
-        .map(|s| super::pack::read_snapshot(&s.path));
+        .map(|s| super::pack::read_snapshot(folder.as_ref(), &s.key));
     planned.at(Point::CompactRead);
     // With it: the read checked against the database as it is now.
     let (v, files, kind, ours) = match with!(access, |s| check_now(s, planned, m, scanned, snap))? {
@@ -82,9 +90,9 @@ pub(super) fn run<A: StoreAccess>(
         if let Fence::Lost(why) = planned.check(m.epoch) {
             return Ok(Some(Step::Stopped(why)));
         }
-        let path = v.seg_dir.join(file);
+        let file = v.seg_dir.child(file)?;
         match with!(access, |s| delete_now(
-            s, planned, m.epoch, &v.seg_dir, &path, true
+            s, planned, m.epoch, &v.seg_dir, &file, true
         ))? {
             Ok(true) => *deleted += 1,
             Ok(false) => {}
@@ -92,11 +100,11 @@ pub(super) fn run<A: StoreAccess>(
         }
     }
     if *deleted > 0
-        && let Err(e) = fsio::sync_dir(&v.seg_dir)
+        && let Err(e) = folder.sync_dir(&v.seg_dir)
     {
         return Ok(Some(Step::Wait(format!(
             "cannot sync {}: {e}",
-            v.seg_dir.display()
+            folder.describe(&v.seg_dir).display()
         ))));
     }
     with!(access, |s| hit(s, super::CompactFail::BeforeManifestDelete))?;
@@ -104,11 +112,11 @@ pub(super) fn run<A: StoreAccess>(
         return Ok(Some(Step::Stopped(why)));
     }
     if let Err(step) = with!(access, |s| delete_now(
-        s, planned, m.epoch, &dir, &path, false
+        s, planned, m.epoch, &dir, &key, false
     ))? {
         return Ok(Some(step));
     }
-    let _ = fsio::sync_dir(&dir);
+    let _ = folder.sync_dir(&dir);
     Ok(Some(Step::Done(())))
 }
 
@@ -147,33 +155,34 @@ pub(super) fn delete_now(
     store: &mut Store,
     planned: &Planned,
     min_epoch: u64,
-    dir: &Path,
-    path: &Path,
+    dir: &FolderKey,
+    key: &FolderKey,
     replaced: bool,
 ) -> Result<Result<bool, Step<()>>, StoreError> {
+    let folder = store.folder.clone();
     if !planned.fresh(store) {
         return Ok(Err(Step::Overtaken));
     }
     if let Fence::Lost(why) = planned.held(store, min_epoch) {
         return Ok(Err(Step::Stopped(why)));
     }
-    if let Err(e) = crate::reserved::no_links(dir) {
+    if let Err(e) = folder.validate(std::slice::from_ref(dir)) {
         return Ok(Err(Step::Wait(e.to_string())));
     }
-    let gone = match std::fs::remove_file(path) {
+    let gone = match folder.remove(key) {
         Ok(()) => true,
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => {
             return Ok(Err(Step::Wait(format!(
                 "cannot delete {}: {e}",
-                path.display()
+                folder.describe(key).display()
             ))));
         }
     };
     if replaced {
         #[cfg(any(test, feature = "test-hooks"))]
         if let Some(f) = store.compact.on_delete.as_mut() {
-            f(path);
+            f(&folder.describe(key));
         }
         hit(store, super::CompactFail::AfterDelete)?;
     }

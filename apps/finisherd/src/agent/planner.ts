@@ -21,11 +21,11 @@
 //   parent's and the role's ceiling (`MODE_INVALID`; the default is the role's, lowered to the
 //   parent's); its harness and preset the parent's unless given. An agent's child runs on the
 //   same harness and provider as its parent (readiness audit AGENT-6, `childReach`, against the
-//   plan's provider: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person's may name
-//   any. Its budget here is the role's, lowered by the request; the runtime carves it from the
-//   parent's (Task 7, `carve.ts`).
+//   plan's provider: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person present
+//   at the call (`options.personPresent`, #624) may name any. Its budget here is the role's,
+//   lowered by the request; the runtime carves it from the parent's (Task 7, `carve.ts`).
 import type { Harness, Mode, Principal, Session, Weights } from "@finisher/contracts";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import type { Catalogue } from "./catalogue/catalogue.ts";
 import { OPENROUTER_ID } from "./catalogue/prices.ts";
 import { accountChanged } from "./cli/account.ts";
@@ -68,7 +68,7 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   return {
-    async plan(req: StartRequest, by: Principal, parent?: Session): Promise<SessionPlan> {
+    async plan(req: StartRequest, _by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
       const roleName = req.role ?? (parent === undefined ? "editor" : "");
       if (parent !== undefined) childRole(deps.roles, parent, roleName);
       const role = deps.roles.get(roleName) ?? roleUnknown(roleName, deps.roles);
@@ -83,7 +83,8 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       // The plan's provider, decided once: the plan below and a child's check both use it.
       const provider = harness === "claudeCode" ? "anthropic" : harness === "codex" ? "openai" : harness === "fake" || (req.provider ?? (parent?.provider === "local" ? "local" : "openrouter")) === "local" ? "local" : "openrouter";
       // A child's reach first: whether another harness is installed is no business of an agent's child.
-      if (parent !== undefined && by.human !== true) childReach(parent, harness, provider);
+      // A person present may choose another (#624: never the principal's kind alone).
+      if (parent !== undefined && options?.personPresent !== true) childReach(parent, harness, provider);
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       const budget = budgetFor(role, req.budget);
       const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
@@ -179,7 +180,7 @@ async function codexModel(deps: PlannerDeps, named: string | undefined): Promise
     throw finError("PROVIDER_VERSION", `Codex${version === undefined ? "" : ` ${version}`} is not the version this Finisher bundles`, { harness: "codex", ...(version === undefined ? {} : { version }) }, "reinstall Finisher to restore the bundled Codex");
   }
   if ("accountChanged" in access) throw accountChanged(access.accountChanged.accountHash, "codex");
-  if ("refused" in access) throw finError(access.refused.code as never, access.refused.message, { harness: "codex" }, access.refused.fix);
+  if ("refused" in access) throw finErrorRaw(access.refused.code, access.refused.message, { harness: "codex" }, access.refused.fix);
   if ("signedOut" in access) {
     throw finError("PROVIDER_AUTH", "Codex is not signed in (or its account could not be read), so no session can start", { harness: "codex", reason: "signedOut" }, "sign in with the commands `finisherd provider signin codex` prints");
   }

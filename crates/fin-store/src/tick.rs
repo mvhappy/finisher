@@ -286,7 +286,7 @@ impl Store {
             return Err(e);
         }
         if !self.holding() {
-            if !crate::reserved::dot_is_dir(&self.project_dir) {
+            if !self.folder.dot_is_dir() {
                 return Err(CoreError::new(
                     "LEASE_TAKEOVER_REFUSED",
                     "the project folder cannot be reached",
@@ -381,7 +381,7 @@ impl Store {
         if self.follow_if_newer() || self.shared_refusal().is_some() {
             return false;
         }
-        if !crate::reserved::dot_is_dir(&self.project_dir) {
+        if !self.folder.dot_is_dir() {
             self.ctl.seen = LeaseState::Lost {
                 reason: format!("{} cannot be reached", self.project_dir.display()),
             };
@@ -427,7 +427,7 @@ impl Store {
         match self
             .import
             .scanner
-            .scan_for(&self.project_dir, self.storage_kind())
+            .scan_folder_for(self.folder.as_ref(), self.storage_kind())
         {
             Ok(entries) => entries.iter().any(|e| {
                 matches!(e, crate::scan::Entry::Segment { seg, .. }
@@ -496,7 +496,7 @@ impl Store {
     ///
     /// [`ProjectFile::is_newer`]: crate::ProjectFile::is_newer
     fn reread_project_file(&mut self) {
-        if let Ok(f) = crate::project_file::read_project_file_once(&self.project_dir) {
+        if let Ok(f) = crate::project_file::read_once_in(self.folder.as_ref()) {
             self.observe_project_file(&f);
         }
     }

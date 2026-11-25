@@ -14,6 +14,7 @@ import { type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
 import type { RunnerEnv } from "./runner.ts";
 import type { JobRow } from "./store.ts";
+import { materialiseJobOf } from "./materialiser.ts";
 
 export const DEFAULT_HOOK_TIMEOUT_S = 60;
 
@@ -117,6 +118,13 @@ export async function runOnSucceeded(
     await checkTree(dirs.job, files);
   } catch (e) {
     return { ok: false, error: toFinError(e) };
+  }
+  // `out/` back on this host before the hook reads it (#327: the local materialiser's is nothing).
+  const m = env.registry.family(kind.family)?.materialiser;
+  if (m !== undefined) {
+    const job = materialiseJobOf(row, kind, dirs);
+    const collected = await runHook(env, "onSucceeded", Effect.suspend(() => m.collect(job)), hookTimeoutOf(kind, row.params));
+    if (!collected.ok) return collected;
   }
   const ctx = { ...hookCtx(row, dirs, files, row.attempts), result: result as never, items: env.store.items(row.id), rerun, extra: row.extra };
   const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params));

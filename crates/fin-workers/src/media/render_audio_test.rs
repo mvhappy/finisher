@@ -27,7 +27,7 @@ use fin_media::export::severity::{self, Severity};
 use fin_media::export::template::{FormatTemplate, LoudnessTarget, find};
 use fin_media::jobs::render::audio_sample_at;
 use fin_media::jobs::{
-    MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, OriginalFile, PcmLayout,
+    BoundFile, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, PcmLayout,
     PcmRecipe, RenderManifest, pcm_key_input,
 };
 use serde_json::Value;
@@ -1017,7 +1017,7 @@ fn aac_export_priming_exact() {
 
 /// `name` in `dir` holding `bytes`, as the manifest's original (the facts the library's native
 /// source lists).
-fn original_file(dir: &Path, name: &str, bytes: &[u8]) -> OriginalFile {
+fn original_file(dir: &Path, name: &str, bytes: &[u8]) -> BoundFile {
     let dir = std::fs::canonicalize(dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
@@ -1035,7 +1035,7 @@ fn original_file(dir: &Path, name: &str, bytes: &[u8]) -> OriginalFile {
         dev: None,
     };
     let wire = serde_json::to_value(&expect).unwrap();
-    OriginalFile {
+    BoundFile {
         path: path.to_str().unwrap().into(),
         size: wire["size"].as_u64().unwrap(),
         mtime_ns: wire["mtimeNs"].as_str().unwrap().into(),
@@ -1057,24 +1057,37 @@ fn tone_wav() -> Vec<u8> {
     wav(&pcm, 2, 48_000, WavFormat::Pcm16, None)
 }
 
-fn manifest(o: OriginalFile, pcm: Option<ManifestPcm>) -> RenderManifest {
-    RenderManifest {
-        version: MANIFEST_VERSION,
-        assets: vec![ManifestAsset {
-            asset: "a1".into(),
-            kind: fin_core::AssetKind::Media,
-            fingerprint: "fp".into(),
-            original: Some(o),
-            proxies: Vec::new(),
-            refused: None,
-        }],
-        fonts: ManifestFonts::default(),
-        pcm: pcm.into_iter().map(|p| ("a1".to_string(), p)).collect(),
+/// The manifest of `a1` (its original `o`, its `pcm48` entry and that entry's directory), and
+/// its inputs.
+fn manifest(
+    o: BoundFile,
+    pcm: Option<(ManifestPcm, std::path::PathBuf)>,
+) -> (RenderManifest, crate::media::bound::Inputs) {
+    let a = ManifestAsset {
+        asset: "a1".into(),
+        kind: fin_core::AssetKind::Media,
+        fingerprint: "fp".into(),
+        input: InputName::asset("a1").unwrap(),
+        proxies: Vec::new(),
+    };
+    let mut inputs = crate::media::bound::inputs_for(&[(a.clone(), Some(o))]);
+    if let Some((p, dir)) = &pcm {
+        inputs = inputs.with_dir(&p.input, dir);
     }
+    let m = RenderManifest {
+        version: MANIFEST_VERSION,
+        assets: vec![a],
+        fonts: ManifestFonts::default(),
+        pcm: pcm
+            .into_iter()
+            .map(|(p, _)| ("a1".to_string(), p))
+            .collect(),
+    };
+    (m, inputs)
 }
 
 /// A valid `pcm48` entry of `a1` (fingerprint `fp`) holding silence, in `dir/entry`.
-fn silent_entry(dir: &Path, frames: usize) -> ManifestPcm {
+fn silent_entry(dir: &Path, frames: usize) -> (ManifestPcm, std::path::PathBuf) {
     use fin_media::backend::VendorClass;
     use fin_media::cache::{CacheKey, EntryFile, EntryMeta, META_FILE};
     use fin_media::jobs::{CHUNK_BYTES, chunk_name};
@@ -1112,10 +1125,12 @@ fn silent_entry(dir: &Path, frames: usize) -> ManifestPcm {
         created_at: 0,
     };
     std::fs::write(entry.join(META_FILE), serde_json::to_vec(&meta).unwrap()).unwrap();
-    ManifestPcm {
-        key: CacheKey::compute(&input).to_string(),
-        dir: entry.to_str().unwrap().into(),
-    }
+    let key = CacheKey::compute(&input).to_string();
+    let pcm = ManifestPcm {
+        input: InputName::cache(&key).unwrap(),
+        key,
+    };
+    (pcm, entry)
 }
 
 #[test]
@@ -1123,14 +1138,14 @@ fn render_mode_reads_no_cache() {
     let tmp = tempfile::tempdir().unwrap();
     let o = original_file(tmp.path(), "tone.wav", &tone_wav());
     let path = o.path.clone();
-    let m = manifest(o, Some(silent_entry(tmp.path(), 6 * 48_000)));
+    let (m, inputs) = manifest(o, Some(silent_entry(tmp.path(), 6 * 48_000)));
     let p = one(s(0), s(5));
     // A listen reads the (silent) entry: the fixture is a valid one.
-    let mut listen = Opener::new(&m, None, Mode::Listen);
+    let mut listen = Opener::new(&m, &inputs, Mode::Listen);
     listen.sources(&p).unwrap();
     assert_eq!((listen.count(true), listen.count(false)), (1, 0));
     // An export ignores it and decodes the original.
-    let mut render = Opener::new(&m, None, Mode::Render);
+    let mut render = Opener::new(&m, &inputs, Mode::Render);
     let t = with_loudness(template("av1-web"), None);
     let (_j, out) = ok(&p, &t, &mut render);
     assert!(
@@ -1140,7 +1155,7 @@ fn render_mode_reads_no_cache() {
     assert_eq!((render.count(true), render.count(false)), (0, 1));
     // With the original gone the export fails, naming it, although the entry is still there.
     std::fs::remove_file(&path).unwrap();
-    let mut render = Opener::new(&m, None, Mode::Render);
+    let mut render = Opener::new(&m, &inputs, Mode::Render);
     let rg = range(p.from, p.to);
     let (_j, e) = export(&p, &rg, &t, &mut render, &mut Ctl::default());
     let e = e.unwrap_err();
@@ -1151,7 +1166,7 @@ fn render_mode_reads_no_cache() {
         "Global Constraints' shape, no stray top-level asset"
     );
     // `sources` answers the error in an export too, never a silent mix.
-    let mut render = Opener::new(&m, None, Mode::Render);
+    let mut render = Opener::new(&m, &inputs, Mode::Render);
     let e = render.sources(&p).err().expect("an error");
     assert_eq!(e.code, "ORIGINALS_MISSING");
 }
@@ -1180,7 +1195,7 @@ fn decoder_failing_mid_mix_names_asset() {
     let tmp = tempfile::tempdir().unwrap();
     let o = original_file(tmp.path(), "tone.wav", &tone_wav());
     let path = std::path::PathBuf::from(&o.path);
-    let m = manifest(o, None);
+    let (m, inputs) = manifest(o, None);
     let p = one(s(0), s(2));
     let rg = range(p.from, p.to);
     let damage = || {
@@ -1192,7 +1207,7 @@ fn decoder_failing_mid_mix_names_asset() {
         f.set_modified(mtime).unwrap();
     };
     let mut src = Then {
-        inner: Opener::new(&m, None, Mode::Render),
+        inner: Opener::new(&m, &inputs, Mode::Render),
         then: damage,
     };
     let (j, e) = export(&p, &rg, &template("av1-web"), &mut src, &mut Ctl::default());
@@ -1221,17 +1236,17 @@ fn undecodable_audio_refuses() {
     }
     let bytes = w.finish().unwrap().into_inner();
     let tmp = tempfile::tempdir().unwrap();
-    let m = manifest(original_file(tmp.path(), "a.m4a", &bytes), None);
+    let (m, inputs) = manifest(original_file(tmp.path(), "a.m4a", &bytes), None);
     let p = one(s(0), s(1));
     // A listen plays it silent and notes it.
-    let mut listen = Opener::new(&m, None, Mode::Listen);
+    let mut listen = Opener::new(&m, &inputs, Mode::Listen);
     listen.sources(&p).unwrap();
     assert_eq!(
         listen.missing().get("a1").map(String::as_str),
         Some("CODEC_UNAVAILABLE")
     );
     // An export refuses.
-    let mut render = Opener::new(&m, None, Mode::Render);
+    let mut render = Opener::new(&m, &inputs, Mode::Render);
     let rg = range(p.from, p.to);
     let (j, e) = export(
         &p,

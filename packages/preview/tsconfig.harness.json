@@ -1,12 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": false,
-    "rootDir": ".",
-    "rewriteRelativeImportExtensions": true,
-    "declaration": false,
-    "sourceMap": false,
-    "types": []
+    "rootDirs": ["harness", "src"]
   },
-  "include": ["harness/harness.ts"]
+  "include": ["harness/*.ts", "harness/specs"]
 }

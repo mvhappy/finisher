@@ -13,6 +13,11 @@ use fin_core::{
     apply_internal, apply_tx, new_project,
 };
 
+/// The other author of the history tests: an agent session, since every person author shares
+/// the owner's undo stack (arch D44, #309). Tests that need two authors with their own stacks
+/// write one of them as this.
+pub const BOB: &str = "agent:editor:bob";
+
 /// A proptest config with `default` cases; `PROPTEST_CASES` overrides it (plan 4B Global
 /// Constraints: every block sets its cases and honours the override).
 pub fn prop_config(default: u32) -> proptest::test_runner::Config {
@@ -48,14 +53,36 @@ pub fn tx(ops: Vec<Op>) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops,
     }
+}
+
+/// A schema-9 sampled fingerprint: `fp2:` and 64 times `c`.
+pub fn fp(c: char) -> String {
+    format!("fp2:{}", c.to_string().repeat(64))
+}
+
+/// A schema-9 fingerprint named by `s`: `fp2:` and the 64-hex form of a hash of `s` (distinct
+/// strings give distinct fingerprints).
+pub fn fp_of(s: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    format!("fp2:{:064x}", h.finish())
+}
+
+/// A whole-file hash: `blake3:` and 64 times `c`.
+pub fn blake3(c: char) -> String {
+    format!("blake3:{}", c.to_string().repeat(64))
 }
 
 fn asset(id: &str, duration: Rational, video: bool, audio: bool) -> Op {
     AssetAdd::media(
         id,
-        format!("/media/{}.mov", id.trim_start_matches('$')),
+        fin_core::AssetLocation::project(format!("media/{}.mov", id.trim_start_matches('$'))),
         duration,
         video.then(|| VideoInfo {
             width: 1920,
@@ -69,7 +96,7 @@ fn asset(id: &str, duration: Rational, video: bool, audio: bool) -> Op {
             sample_rate: 48_000,
             channels: 2,
         }),
-        "fp",
+        fp('0'),
     )
     .into()
 }
@@ -291,4 +318,27 @@ pub fn with_sourced(clips: &[(i64, i64)]) -> Project {
         at += d;
     }
     apply(&project(), ops).project
+}
+
+/// `item.insert` of generator item `id` (arch D47, #314): kind `@acme/fx:noise`, one param,
+/// `sourceIn` 1 and seed 7. Built from JSON, as a client or a record carries it.
+pub fn generator_insert(
+    id: &str,
+    track: &str,
+    at: Rational,
+    duration: Rational,
+    mode: InsertMode,
+) -> Op {
+    serde_json::from_value(serde_json::json!({
+        "op": "item.insert", "id": id, "track": track, "at": at, "duration": duration,
+        "mode": mode, "kind": "generator", "generator": "@acme/fx:noise",
+        "params": { "scale": 2.5 }, "sourceIn": "1", "seed": 7
+    }))
+    .expect("a generator item.insert decodes")
+}
+
+/// Applies `ops` as an internal transaction: generator inserts are refused from clients until
+/// 8H (`INVALID_OP {reason: notYet}`), so tests place them this way.
+pub fn apply_inside(p: &Project, ops: Vec<Op>) -> Applied {
+    apply_internal(p, &tx(ops), &mut MemIds::after(p)).unwrap()
 }

@@ -16,6 +16,12 @@ export interface ChainHooks {
   /** Stage 4, after reach and before the escalations: a refusal of its own for this principal. */
   readonly authorize?: (tag: FinRpcTag, principal: Principal, resolved: Resolved) => Effect.Effect<void, FinError>;
   /**
+   * Stage 4, after every scope check and before the paths and the policy stage: a refusal of the
+   * payload itself (7G Task 11: a `workspace.gc` list the server does not keep), so a caller
+   * without the scopes learns nothing of it and a rule never asks about it.
+   */
+  readonly validate?: (tag: FinRpcTag, payload: unknown) => FinError | undefined;
+  /**
    * Before the handler: the author a credential principal's writes carry, whatever it sent
    * (`undefined`: the chain's default, `<kind>:<id>`).
    */

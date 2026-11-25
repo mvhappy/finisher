@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
-import type { EntryMeta, FeedGpu, FramesParams, FramesPlan, GpuAdapter } from "@finisher/core-types";
+import { type EntryMeta, type FeedGpu, type FramesParams, type FramesPlan, type GpuAdapter, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, mediaFeedGpu, mediaFramesPlan, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
@@ -19,7 +19,7 @@ import { mediaCapabilities } from "../src/media/caps.ts";
 import { checkFeedEntry, decodeFeedIndex } from "../src/media/frames-entry.ts";
 import { type FramesServiceDeps, capabilityReprobe, makeFramesService } from "../src/media/frames.ts";
 import { closeTestEngines, testEngine } from "./support/jobs.ts";
-import { inProject, makeAv1Fixture } from "./support/media.ts";
+import { fakeFp2, inProject, makeAv1Fixture, projectLocation, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
@@ -83,6 +83,25 @@ const MEDIA_INFO = {
 
 const REPORT = (gpu: unknown = ADAPTER) => ({ gpu, codecs: [{ codec: "av1", bitDepth: 8, backends: [{ name: "dav1d", direction: "decode", hw: false }] }] });
 
+/**
+ * A capability answer that lets the fake re-probe end only once `n` requests have asked for it
+ * (#596): a request asks right before it joins or starts the re-probe, with no wait between, so
+ * every request is in before any probe ends, however slow the machine.
+ */
+function gate(n: number, report: unknown) {
+  let asked = 0;
+  let open!: () => void;
+  const opened = new Promise<void>((r) => (open = r));
+  return {
+    capabilities: () =>
+      Effect.sync(() => {
+        if (++asked === n) open();
+        return report;
+      }),
+    in: opened,
+  };
+}
+
 /** A service over fakes: one project `p1` with video asset `a1` (fingerprint `fp`), the report `report`, jobs answered by `answer`. */
 function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: FramesParams, n: number) => Partial<JobView>; wait?: (id: string) => Partial<JobView> | "timeout"; hits?: Set<string> } = {}) {
   const dir = mkdtempSync(join(work, "fake-"));
@@ -96,7 +115,7 @@ function fakes(opts: { report?: unknown; reprobed?: unknown; answer?: (params: F
       resolveBranch: (_: string, b: string) => Effect.succeed(b),
       // `p2` holds a video asset of its own, `b1`, which `p1` cannot reach.
       snapshot: (projectId: string) =>
-        Effect.succeed({ rev: 1, project: { assets: { [projectId === "p2" ? "b1" : "a1"]: { kind: "media", path: "clip.mp4", fingerprint: "fp", video: { width: 160, height: 90 } } } }, generation: { incarnation: "i", n: 1 } }),
+        Effect.succeed({ rev: 1, project: { assets: { [projectId === "p2" ? "b1" : "a1"]: { kind: "media", location: projectLocation("clip.mp4"), fingerprint: "fp", video: { width: 160, height: 90 } } } }, generation: { incarnation: "i", n: 1 } }),
       dirOf: () => dir,
     } as never,
     engine: {
@@ -156,7 +175,7 @@ describe("the kind", () => {
     expect(k.dedupe!(params())).toBe(framesDedupe(params()));
     expect(k.dedupe!(params())).toBe(JSON.stringify([MEDIA_FRAMES, params().key]));
     const files = k.files as (p: FramesParams) => ReadonlyArray<{ name: string }>;
-    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "out/"]);
+    expect(files(params()).map((f) => f.name)).toEqual(["in/manifest.json", "in/inputs.json", "in/inputs.local.json", "out/"]);
   });
 
   test("params are fin-media's FramesParams: sizes, counts, chunks and the key are checked", () => {
@@ -374,12 +393,14 @@ describe("the GPU identity", () => {
     const { driverId: _, ...old } = ADAPTER;
     let reprobes = 0;
     const f = fakes({ report: REPORT(old) });
+    const three = gate(3, REPORT(old));
     const svc = makeFramesService({
       ...f.deps,
+      capabilities: three.capabilities,
       reprobe: () =>
         Effect.promise(async () => {
           reprobes++;
-          await new Promise((r) => setTimeout(r, 50));
+          await three.in;
           return REPORT();
         }),
     });
@@ -389,10 +410,11 @@ describe("the GPU identity", () => {
     // A failed shared probe fails each waiter and is not kept.
     let n = 0;
     const g = fakes({ report: REPORT(old) });
+    const two = gate(2, REPORT(old));
     const failing = makeFramesService({
       ...g.deps,
-      reprobe: () =>
-        Effect.promise(() => new Promise((r) => setTimeout(r, 50))).pipe(Effect.andThen(() => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())))),
+      capabilities: two.capabilities,
+      reprobe: () => Effect.promise(() => two.in).pipe(Effect.andThen(() => (++n === 1 ? Effect.fail(finError("WAIT_TIMEOUT", "still running", { job: "c1" })) : Effect.succeed(REPORT())))),
     });
     const both = await Promise.all([fail(failing.request(OWNER, REQ)), fail(failing.request(OWNER, { ...REQ, maxSide: 48 }))]);
     expect(both.map((e) => e.code)).toEqual(["WAIT_TIMEOUT", "WAIT_TIMEOUT"]);
@@ -404,10 +426,12 @@ describe("the GPU identity", () => {
     const { driverId: _, ...old } = ADAPTER;
     const owners: string[] = [];
     const f = fakes({ report: REPORT(old) });
+    const both = gate(2, REPORT(old));
     const svc = makeFramesService({
       ...f.deps,
+      capabilities: both.capabilities,
       reprobe: (owner) =>
-        Effect.promise(() => new Promise((r) => setTimeout(r, 50))).pipe(
+        Effect.promise(() => both.in).pipe(
           Effect.andThen(() => {
             owners.push(`${owner.kind}:${owner.id}`);
             return owner.kind === "agent" ? Effect.fail(finError("MODE_FORBIDS", "plan mode", { mode: "plan" })) : Effect.succeed(REPORT());
@@ -726,7 +750,7 @@ describe("reach and the entry", () => {
   });
 });
 
-const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: 2, ops });
+const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 /** A real engine with the media kinds, the cache and the frames service over one project with asset `a1` on the clip (`asset`: its id as minted, with the device tag). */
 async function setup() {
@@ -736,13 +760,13 @@ async function setup() {
   const engine = await Engine.create(serverData, dir, "Frames", "30");
   engines.push(engine);
   const a1 = inProject(dir, media);
-  const added = JSON.parse(await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", path: a1, duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: "fp-a1" }]))) as { bindings: Record<string, string> };
+  const added = JSON.parse(await engine.commit(tx("t1", 0, [{ op: "asset.add", id: "$a1", location: projectLocation(a1), duration: "2/5", video: { width: 160, height: 90, rate: "30" }, fingerprint: fakeFp2("a1") }]))) as { bindings: Record<string, string> };
   const asset = added.bindings["$a1"]!;
   const cache = await openCache(serverData);
   let caps: ReturnType<typeof mediaCapabilities> | undefined;
   const projects = {
-    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string) => Promise<string>) =>
-      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch)) as A, catch: toFinError }),
+    onBranch: <A>(projectId: string, branch: string, f: (e: Engine, b: string, roots: string) => Promise<string>) =>
+      projectId !== engine.projectId ? Effect.fail(toFinError(new Error("unknown project"))) : Effect.tryPromise({ try: async () => JSON.parse(await f(engine, branch, JSON.stringify(testRoots(dir)))) as A, catch: toFinError }),
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: (projectId: string) => (projectId === engine.projectId ? dir : undefined),
   };
@@ -776,7 +800,7 @@ describe("the job and the RPC", () => {
     expect(a).toMatchObject({ state: "ready", result: { width: 64, height: 36, chunks: 1, decoder: { backend: expect.any(String) } } });
     expect(a.job).toBeDefined();
     const meta = (await cache.lookup(a.key)) as EntryMeta;
-    expect(meta).toMatchObject({ recipe: "frames", fingerprint: "fp-a1" });
+    expect(meta).toMatchObject({ recipe: "frames", fingerprint: fakeFp2("a1") });
     expect(meta.files.map((f) => f.name).sort()).toEqual(["feed.json", "frames-0.bin", "index.bin"]);
     expect(await cache.projectsOf(a.key)).toEqual([pid]);
     // Asked again: from the cache, no job.

@@ -54,10 +54,12 @@ pub struct Policy {
     pub layout: Layout,
 }
 
-/// A warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`.
+/// A warning in `fin`'s one warning shape `{code, message, details}` (#571), e.g.
+/// `REGISTRY_STALE {days, maxStaleDays, role}`.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct Warning {
     pub code: &'static str,
+    pub message: String,
     pub details: Map<String, Value>,
 }
 

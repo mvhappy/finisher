@@ -4,13 +4,15 @@
 // LS) rooted at or inside the rule's folder (never above it); a rule with no folder part
 // (`password*`, `**/.env`) meets every search in the workspace (owner, 2026-11-19, #284). A
 // remembered deny is a rule like any other.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
+import { foldFor, ruleFoldFor } from "../src/agent/cli-kernel.ts";
+import { relativeName } from "../src/agent/builtin/workspace-names.ts";
 import { manualClock } from "../src/agent/clock.ts";
 import { providerPermissions } from "../src/agent/permissions.ts";
 import { exactlyRememberable, remember } from "../src/agent/remember.ts";
@@ -19,6 +21,11 @@ import { cardPath } from "./support/card-path.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+const probeClock = holdProbeClock();
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -350,11 +357,56 @@ describe("AGENT-5: case, where the file system folds it", () => {
     }
   });
 
-  test("Linux: case is a different file", async () => {
+  test("Linux: deny and ask rules fold case whatever the volume, an over-match only (#589 gap 2)", async () => {
     // Over Linux's file system whatever the host's (a case-insensitive APFS folds `DIR` into `dir`, #261).
-    const env = virtualFs("linux", { "/data/dir/x.txt": "file", "/data/DIR/x.txt": "file", "/p/workspace/S1/n.txt": "file" });
-    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/DIR/x.txt" }, { platform: env, dirOf: "/p" })).toBe("allow");
-    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/dir/x.txt" }, { platform: env, dirOf: "/p" })).toBe("deny");
+    const env = virtualFs("linux", { "/data/dir/x.txt": "file", "/data/DIR/x.txt": "file", "/p/workspace/S1/A.KEY": "file", "/p/workspace/S1/a.key": "file", "/p/workspace/S1/n.txt": "file" });
+    const o = { platform: env, dirOf: "/p" } as const;
+    // Two files on a case-sensitive volume: the rule meets both (on a casefold mount they are one).
+    for (const file_path of ["/data/dir/x.txt", "/data/DIR/x.txt"]) expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Read", { file_path }, o), file_path).toBe("deny");
+    for (const file_path of ["a.key", "A.KEY", "/p/workspace/S1/A.KEY"]) expect(await decide([rule("keys", "deny", "tool:Read(*.key)")], "Read", { file_path }, o), file_path).toBe("deny");
+    expect(await decide([rule("KEYS", "deny", "tool:Write(*.KEY)")], "Write", { file_path: "a.key", content: "x" }, o)).toBe("deny");
+    // A search rooted inside a folder spelled in another case meets it too.
+    expect(await decide([rule("dir", "deny", "tool:Read(/data/dir/*)")], "Grep", { pattern: "x", path: "/data/DIR" }, o)).toBe("deny");
+    expect(await decide([rule("dir", "ask", "tool:Read(/data/dir/*)")], "Read", { file_path: "/data/DIR/x.txt" }, o)).toEqual({ ask: "dir" });
+    // Elsewhere stays allowed.
+    expect(await decide([rule("keys", "deny", "tool:Read(*.key)")], "Read", { file_path: "n.txt" }, o)).toBe("allow");
+  });
+
+  test("Linux: both Unicode forms of a name meet the rule (NFC, as ext4 casefold folds them; review O1)", async () => {
+    const nfc = "/data/caf\u00e9";
+    const nfd = "/data/cafe\u0301";
+    const env = virtualFs("linux", { [`${nfc}/x.txt`]: "file", [`${nfd}/y.txt`]: "file", "/p/workspace/S1/n.txt": "file" });
+    const o = { platform: env, dirOf: "/p" } as const;
+    for (const [written, file_path] of [[nfc, `${nfd}/y.txt`], [nfd, `${nfc}/x.txt`], [nfc, `${nfc}/x.txt`], [nfc.toUpperCase(), `${nfd}/y.txt`]] as const) {
+      expect(await decide([rule("cafe", "deny", `tool:Read(${written}/*)`)], "Read", { file_path }, o), `${written} ${file_path}`).toBe("deny");
+    }
+    expect(ruleFoldFor("linux")("CAFE\u0301")).toBe("caf\u00e9");
+  });
+
+  test("Linux: an allow stays exact, a remembered one lifts its own spelling only; the card names the file as resolved (#589 gap 2)", async () => {
+    const env = virtualFs("linux", { "/p/workspace/S1/a.txt": "file", "/p/workspace/S1/A.TXT": "file" });
+    const ASK = [rule("txt", "ask", "tool:Read(*.txt)")];
+    const withLifts = (remembered: readonly string[]): RuleSource => {
+      const allows = remembered.map((command, i): Rule => ({ id: `rem${i}`, effect: "allow", command, layer: "local", source: "approval:A", createdAt: 0 }));
+      return { layers: () => ({ rules: [...ASK, ...allows], projects: new Map(), lifts: { remembered: new Map(allows.map((a) => [a, { projectId: "P1" }])), projectIds: ["P1"] } }) };
+    };
+    const explain = (rules: RuleSource, file_path: string) => Effect.runPromise(providerPermissions({ rules, dirOf: () => "/p", home: "/home/u", platform: env }).explain(session(), { tool: "Read", input: { file_path } }));
+    // The ask meets the other case, and its card keeps the file's own spelling (never folded).
+    expect(await explain(withLifts([]), "A.TXT")).toMatchObject({ decision: "ask", rule: "txt", command: "tool:Read(/p/workspace/S1/A.TXT)" });
+    expect(await explain(withLifts(["tool:Read(/p/workspace/S1/a.txt)"]), "a.txt")).toMatchObject({ decision: "allow" });
+    // The remembered allow of `a.txt` lifts nothing of `A.TXT` (another file on Linux).
+    expect(await explain(withLifts(["tool:Read(/p/workspace/S1/a.txt)"]), "A.TXT")).toMatchObject({ decision: "ask", rule: "txt", command: "tool:Read(/p/workspace/S1/A.TXT)" });
+    // A plain allow rule is no path rule: it never folds either, and lifts no ask.
+    const plain: RuleSource = { layers: () => ({ rules: [...ASK, rule("ok", "allow", "tool:Read(/p/workspace/S1/a.txt)")], projects: new Map() }) };
+    expect(await explain(plain, "A.TXT")).toMatchObject({ decision: "ask", rule: "txt" });
+  });
+
+  test("Linux: workspace naming keeps case (the rules' fold is theirs alone)", () => {
+    expect(relativeName("tool:workspace_read(/P/WORKSPACE/S1/a.txt)", "/p/workspace/S1", "/p/workspace/S1", "linux")).toBeUndefined();
+    expect(relativeName("tool:workspace_read(/p/workspace/S1/A.txt)", "/p/workspace/S1", "/p/workspace/S1", "linux")).toEqual({ command: "tool:workspace_read(./A.txt)", workspace: "real" });
+    expect(foldFor("linux")("A.KEY")).toBe("A.KEY");
+    expect(ruleFoldFor("linux")("A.KEY")).toBe("a.key");
+    expect(ruleFoldFor("darwin")("/System/Volumes/Data/Users/A")).toBe(foldFor("darwin")("/System/Volumes/Data/Users/A"));
   });
 });
 
@@ -488,6 +540,8 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
         expect(alive.calls.sync, "the walk ran on the mount").toBeGreaterThan(0);
         // Hung: the probe does not answer, so the request fails closed (even an unrelated rule
         // denies) before any synchronous call on the mount.
+        // Its timeout is what is tested, on the wall clock.
+        probeClock.wall();
         const hung = mounted(c.fs, c.mount, true);
         expect(await decideOn(c, hung.env, c.unrelated), "hung, unrelated").toBe("deny");
         expect(hung.calls.sync, "no synchronous call on the hung mount").toBe(0);
@@ -496,6 +550,8 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
   });
 
   test("a rule folder on a mount that never answers does not hold the decision, and its rule holds for every request (#289 review)", async () => {
+    // A request path under the folder never answers either: its timeout is tested, on the wall clock.
+    probeClock.wall();
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
     // The rule's folder never answers (a request path whose probe never answers fails closed
     // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).
@@ -512,5 +568,22 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
     // Its match is uncertain (the folder may be a link anywhere): it holds for a workspace file too.
     expect(await run("/p/workspace/S1/n.txt")).toBe("deny");
     expect(performance.now() - t0).toBeLessThan(50);
+  });
+});
+
+describe("#589: path rules match names, not identities (a stated residual, spec 7 §7.4)", () => {
+  test("a hard link to a denied file under another name is another path: the rule does not hold for it", async () => {
+    // Pinned on purpose: closing this residual (an identity check for user rules) must change it.
+    const dir = join(root, "hard");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "a.key"), "secret");
+    try {
+      linkSync(join(dir, "a.key"), join(dir, "h.txt"));
+    } catch {
+      return; // a temp dir whose file system makes no hard links (exFAT, some network mounts)
+    }
+    const rules = [rule("keys", "deny", `tool:Read(${root}/hard/*.key)`)];
+    expect(await decide(rules, "Read", { file_path: `${dir}/a.key` })).toBe("deny");
+    expect(await decide(rules, "Read", { file_path: `${dir}/h.txt` })).toBe("allow");
   });
 });

@@ -17,7 +17,7 @@
 //!   no copy (skipped, excluded) stays an unmirrored inverse: what depends on it conflicts.
 //! - **Copies** keep the source's entity ids: the re-run binds the source record's bindings
 //!   ([`BoundIds`]), in `Client` mode for client ops, `Internal` for inverses and their
-//!   copies at any hop, by origin root ([`rerun_mode`]). A `DUPLICATE_ID` there is
+//!   copies at any hop, by origin root ([`super::rerun::rerun_mode`]). A `DUPLICATE_ID` there is
 //!   `ALREADY_PRESENT` when both paths have the id from the same origin root, or neither binds
 //!   it (a literal id older than C: a restore of the same entity), else `ID_COLLISION`
 //!   ([`Binders`]; Decisions 18, 33). The copy is a `merge` record `<mergeId>-<n>` with
@@ -43,7 +43,6 @@ use super::limits::MergeLimits;
 use super::origin::Roots;
 use super::review::ReviewEntry;
 use super::{Lineage, LogRec, LogView, Planned};
-use crate::apply::ApplyMode;
 use crate::error::CoreError;
 use crate::rebase::{
     Conflict, Conflicts, Mirrored, Prepared, PreparedRebase, Step, committed_footprints, reasons,
@@ -105,8 +104,12 @@ pub(super) struct Paths<T = Step> {
     /// The target path's steps, mirrors relative to this list.
     target: Vec<T>,
     /// `(target step, source index)`: a target record and a source record of the same origin
-    /// root.
+    /// root, or of the same file edit once the source record is left out as already present
+    /// ([`Paths::adopt`]).
     cross: Vec<(usize, usize)>,
+    /// Per source record, the target step that made the same file edit
+    /// ([`super::same_file::same_edits`]).
+    same: Vec<Option<usize>>,
 }
 
 impl Paths<Step> {
@@ -116,6 +119,7 @@ impl Paths<Step> {
             inv: self.inv.iter().map(Prepared::new).collect(),
             target: self.target.iter().map(Prepared::new).collect(),
             cross: self.cross.clone(),
+            same: self.same.clone(),
         }
     }
 
@@ -173,15 +177,27 @@ impl Paths<Step> {
                 cross.push((q, j));
             }
         }
+        let same = super::same_file::same_edits(&inv, &target_steps);
         Ok(Paths {
             inv,
             target: target_steps,
             cross,
+            same,
         })
     }
 }
 
 impl<T: Mirrored> Paths<T> {
+    /// Source record `j`, left out because the target holds its file edit
+    /// ([`super::same_file`]), stands for the target step that made the same edit, if any.
+    pub(super) fn adopt(&mut self, j: usize) {
+        if let Some(q) = self.same[j]
+            && !self.cross.iter().any(|&(t, _)| t == q)
+        {
+            self.cross.push((q, j));
+        }
+    }
+
     /// The steps of source candidate `i`, with `planned` (source index, copy step) so far.
     pub(super) fn steps(&self, i: usize, planned: &[(usize, T)]) -> Vec<T> {
         let at = |j: usize| i - 1 - j;
@@ -244,6 +260,8 @@ pub fn candidate_steps(
 /// candidates that conflict (each skipped; empty unless `skip_conflicting`), the source
 /// records left out as `DROPPED` or `UNDOES_TARGET_RECORDS` (not conflicts), and the origin
 /// roots of the candidates the merge's limits leave out ([`MergeLimits`], oldest first).
+/// Its copies carry no reader floor (`min_schema_version: None`): they reach a client only
+/// through the store's write, which serves the floor it stored (#637), never straight from here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MergePlan {
     pub merge_id: String,
@@ -252,6 +270,9 @@ pub struct MergePlan {
     pub conflicts: Vec<Conflict>,
     pub excluded: Vec<Conflict>,
     pub not_included: Vec<String>,
+    /// The source txIds left out as already present because the target's assets hold the
+    /// values their `asset.hash` and `asset.update` ops set ([`super::same_file`]).
+    pub present: Vec<String>,
     /// One per item the copies put back with a ripple restore or move, each with its copy's
     /// txId, plus the `conflict` placements of skipped candidates (`rebase::placement`).
     pub placements: Vec<crate::rebase::placement::Placement>,
@@ -321,7 +342,7 @@ pub fn plan_merge_limited(
     let dropped = super::dropped_for(log, &target_l)?;
     let mut cands = candidates(&source, &roots, &dropped);
     let left = super::limits::apply(&mut cands, &source, &roots, from, &limits);
-    let paths = Paths::new(&source, &target, &roots)?.prepared();
+    let mut paths = Paths::new(&source, &target, &roots)?.prepared();
     let binders = Binders::new(&source, &roots.source, &target, &roots.target);
     let (mut seq, mut head) = log.head(into)?;
 
@@ -336,6 +357,7 @@ pub fn plan_merge_limited(
             .map(|&(i, reason)| Conflict::new(&source[i].record.tx_id, 0, reason, None))
             .collect(),
         not_included: super::limits::roots_of(&left, &roots),
+        present: Vec::new(),
         placements: Vec::new(),
     };
     let mut copies: Vec<(usize, Prepared)> = Vec::new();
@@ -351,10 +373,20 @@ pub fn plan_merge_limited(
         .map(|&(i, _)| source[i].record.tx_id.as_str())
         .chain(left.iter().map(|&i| source[i].record.tx_id.as_str()))
         .collect();
-    let mut frames = super::SourceFrames::default();
+    // Records left out as present (`same_file`), and the undos, redos and reverts tied to them.
+    let mut held: HashSet<&str> = HashSet::new();
     for &i in &cands.picks {
         let src = &source[i];
         let r = &src.record;
+        // An undo, redo or revert of a record left out as present would undo or redo the
+        // target's own edit of the same values: excluded, as one of a target record is.
+        if unit_record_in(&source[..i], r, |t| held.contains(t)).is_some() {
+            let c = Conflict::new(&r.tx_id, 0, reasons::UNDOES_TARGET_RECORDS, None);
+            plan.excluded.push(c);
+            held.insert(&r.tx_id);
+            skipped.insert(&r.tx_id);
+            continue;
+        }
         // An undo, redo or revert of a unit this merge does not copy would apply an inverse
         // the target never had the original of (a clip the target deleted comes back).
         if let Some(dep) = unit_record_in(&source[..i], r, |t| skipped.contains(t)) {
@@ -367,16 +399,23 @@ pub fn plan_merge_limited(
             skipped.insert(&r.tx_id);
             continue;
         }
+        // The target's assets hold its file edit already: present, nothing copied.
+        if super::same_file::held_by(&head, &r.intent.ops) {
+            paths.adopt(i);
+            plan.present.push(r.tx_id.clone());
+            held.insert(&r.tx_id);
+            continue;
+        }
         let steps = paths.steps(i, &copies);
         let same_origin = binders.same_origin(&src.committed()?)?;
-        let tx = Tx {
-            tx_id: r.tx_id.clone(),
-            ..r.intent.clone()
-        };
-        let mode = rerun_mode(r, roots.root_kind[i]);
+        let tx = super::copied_intent(log, src, &r.tx_id)?;
+        let mode = super::rerun::rerun_mode(r, roots.root_kind[i], roots.root_schema8[i]);
         let absorbs = super::absorbs::of_ops(log, src)?;
-        let prev = i.checked_sub(1).map(|j| &source[j]);
-        let reads = frames.reads(log, src, prev, &tx, mode)?;
+        // Each frame as the log builds it (`LogView::state_at`), never carried across the
+        // candidates: a carried frame would not restart at a snapshot the log restarts at,
+        // so it would depend on which candidates the merge includes (arch D39). The log
+        // walks forward in seq order, so a run of candidates is replayed once.
+        let reads = super::source_frame(log, src, &tx)?;
         let rebase = PreparedRebase {
             tx: &tx,
             own: &src.diff,
@@ -394,6 +433,9 @@ pub fn plan_merge_limited(
         let rebased = match rerun {
             Ok(rebased) => rebased,
             Err(c) => {
+                if let Some(e) = super::newer_refusal(src, &c) {
+                    return Err(e);
+                }
                 let c = authors.fill_conflict(c);
                 plan.placements.extend(conflict_placement(&c));
                 plan.conflicts.push(on_skipped(c, &skipped));
@@ -421,6 +463,8 @@ pub fn plan_merge_limited(
             diff: rebased.applied.diff.clone(),
             bindings: rebased.applied.bindings.clone(),
             link: Some(Box::new(link.clone())),
+            // Planned, not served: the store's write echoes the floor it stores.
+            min_schema_version: None,
         };
         copies.push((i, Prepared::new(&Step::from_committed(&copy)?)));
         head = rebased.applied.project.clone();
@@ -488,24 +532,6 @@ pub(super) fn on_skipped(c: Conflict, skipped: &HashSet<&str>) -> Conflict {
             c.against_tx,
         ),
         _ => c,
-    }
-}
-
-/// The mode a copy of `r` re-runs in, by `root`, the kind of its origin root when the log
-/// holds the root ([`Roots::root_kind`]): `Client` for an edit (full client policy);
-/// `Internal` for an undo, redo or revert, or a copy of one however many times copied
-/// (inverses may remove and restore, name the ids they bring back, and carry inverse-only
-/// fields). A copy whose root the log does not hold is `Client` unless one of its ops is
-/// internal.
-pub(super) fn rerun_mode(r: &Record, root: Option<RecordKind>) -> ApplyMode {
-    match root.unwrap_or(r.kind) {
-        RecordKind::Edit => ApplyMode::Client,
-        RecordKind::CherryPick | RecordKind::Merge
-            if !r.intent.ops.iter().any(|o| o.is_internal()) =>
-        {
-            ApplyMode::Client
-        }
-        _ => ApplyMode::Internal,
     }
 }
 

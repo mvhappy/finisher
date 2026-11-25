@@ -5,10 +5,12 @@
 // the epoch; ids are ULIDs; sizes and counts are non-negative integers.
 import { Schema } from "effect";
 import { BUDGETS } from "./budgets.ts";
-import { BudgetSpec, ContentBlock, Harness, Mode, NodeKind, SessionStatus } from "./agent-events.ts";
+import { BudgetSpec, ContentBlock, Harness, KnownNodeKind, Mode, NodeKind, SessionStatus } from "./agent-events.ts";
+import { anyObject, open, otherTyped } from "./agent-nodes.ts";
 import { ChallengeField, PrincipalKind } from "./auth.ts";
 import { ListedRule, ProjectRulesStatus } from "./rules.ts";
 import { ClientContext } from "./client-context.ts";
+import { WorkspaceGcSuccess } from "./workspace.ts";
 
 const Count = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
 const Id = Schema.String;
@@ -47,16 +49,28 @@ export const Usage = Schema.Struct({
 });
 export type Usage = typeof Usage.Type;
 
-/** What one run or session may still spend: the limit and what is used, per kind. */
+/**
+ * What one run or session may still spend: the limit and what is used, per kind. On the wire
+ * each is `<kind>Use` (#571: `tokens`, `moneyMicros` and `wallMs` are a budget's numbers).
+ */
 export const BudgetState = Schema.Struct({
   tokens: Schema.Struct({ limit: Count, used: Count }),
   moneyMicros: Schema.Struct({ limit: Count, used: Count }),
   wallMs: Schema.Struct({ limit: Count, used: Count }),
-});
+}).pipe(Schema.encodeKeys({ tokens: "tokensUse", moneyMicros: "moneyMicrosUse", wallMs: "wallMsUse" }));
 export type BudgetState = typeof BudgetState.Type;
 
-/** An eval session's tag (plan 7H Decision 12): ids and the variant only, never text (`console`/`local` set it). */
-export const EvalTag = Schema.Struct({ runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)), taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)), variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][\x21-\x7e]{0,127}$/)) });
+/**
+ * An eval session's tag (plan 7H Decision 12; `console`/`local` set it): three bounded tokens
+ * without whitespace, control (C0, DEL, C1), zero-width or bidi characters, not identifiers only. `runId` and `taskId` are
+ * `packages/eval`'s ids; `variant` is `<harness>:<model>[+fin=<hash>]`, whose model is any id
+ * the planner takes (a local model's: up to 200 characters, not only ASCII), so ≤ 256.
+ */
+export const EvalTag = Schema.Struct({
+  runId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)),
+  taskId: Schema.String.check(Schema.isPattern(/^[a-z0-9-]{1,64}$/)),
+  variant: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][^\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]{0,255}$/)),
+});
 export type EvalTag = typeof EvalTag.Type;
 
 /** Who started a session: the principal, and the actor it acted for (a device, a person), if known. */
@@ -65,7 +79,7 @@ export const SessionCreator = Schema.Struct({
   actor: Schema.optionalKey(Schema.Struct({ kind: Schema.String, id: Id })),
 });
 
-export const Session = Schema.Struct({
+const sessionFields = {
   id: Id,
   projectId: Id,
   harness: Harness,
@@ -100,8 +114,15 @@ export const Session = Schema.Struct({
   /** `savedPrompt` when started from one (7B Task 10), `eval` with an eval tag (7H Task 6); absent otherwise. */
   trigger: Schema.optionalKey(Schema.Literals(["savedPrompt", "eval"])),
   eval: Schema.optionalKey(EvalTag),
-});
-export type Session = typeof Session.Type;
+};
+/**
+ * A session; its `harness` is open in results (D39), closed in requests (`AgentSessionStartPayload`).
+ * Its stored `createdBy` is `creator` on the wire (#571: `createdBy` is a principal's `kind:id`).
+ */
+export const Session = Schema.Struct({ ...sessionFields, harness: open(Harness) }).pipe(Schema.encodeKeys({ createdBy: "creator" }));
+/** What the server writes: `harness` is one this build knows. A decoded result's is open (`typeof Session.Type`). */
+export type Session = typeof KnownSession.Type;
+const KnownSession = Schema.Struct(sessionFields);
 
 export const RunTrigger = Schema.Literals(["prompt", "steer", "subagentResult", "reviewFeedback", "hook", "eval"]);
 export type RunTrigger = typeof RunTrigger.Type;
@@ -109,7 +130,7 @@ export type RunTrigger = typeof RunTrigger.Type;
 export const RunStatus = Schema.Literals(["running", "completed", "interrupted", "failed"]);
 export type RunStatus = typeof RunStatus.Type;
 
-export const Run = Schema.Struct({
+const runFields = {
   id: Id,
   sessionId: Id,
   seq: Count,
@@ -121,20 +142,29 @@ export const Run = Schema.Struct({
   headAtStart: Schema.optionalKey(Count),
   stopReason: Schema.optionalKey(Schema.String),
   usage: Usage,
-});
-export type Run = typeof Run.Type;
+};
+/**
+ * A run; its `trigger` is open in results (D39). Stored with `sessionId`; on the wire its session
+ * is `session` (#571: a session id's key, renamed at the edge, as `Node`'s and `Approval`'s).
+ */
+export const Run = Schema.Struct({ ...runFields, trigger: open(RunTrigger) }).pipe(Schema.encodeKeys({ sessionId: "session" }));
+/** What the server writes: `trigger` is one this build knows. A decoded result's is open (`typeof Run.Type`). */
+export type Run = typeof KnownRun.Type;
+const KnownRun = Schema.Struct(runFields);
 
 /**
  * One item of the conversation. Small payloads are inline (`payload`); larger ones are kept
  * beside the session and named by `blobRef` (a BLAKE3 hex), readable through the same call.
- * `callId` is the Finisher call id of a `toolCall` node (`FIN_CALL`).
+ * `callId` is the Finisher call id of a `toolCall` node (`FIN_CALL`). A `toolCall`'s payload is
+ * always the neutral v2 (`ToolCallPayload`, #322); a large one keeps its neutral part inline and
+ * `raw.input` alone in the blob (`payload` and `blobRef` both set). `kind` is open (D39).
  */
-export const Node = Schema.Struct({
+const nodeFields = {
   id: Id,
   runId: Id,
   sessionId: Id,
   seq: Count,
-  kind: NodeKind,
+  kind: KnownNodeKind,
   providerId: Schema.optionalKey(Schema.String),
   callId: Schema.optionalKey(Id),
   payload: Schema.optionalKey(Schema.Unknown),
@@ -142,8 +172,12 @@ export const Node = Schema.Struct({
   createdAt: Count,
   /** Its run was rolled back (7B Decision 23): kept for display and audit, out of the model's next request. */
   rolledBack: Schema.optionalKey(Schema.Boolean),
-});
-export type Node = typeof Node.Type;
+};
+/** A node; its `kind` is open in results (D39); its session is `session` on the wire (#571). */
+export const Node = Schema.Struct({ ...nodeFields, kind: NodeKind }).pipe(Schema.encodeKeys({ sessionId: "session" }));
+/** What the server writes: `kind` is one this build knows. A decoded result's is open (`typeof Node.Type`). */
+export type Node = typeof KnownNode.Type;
+const KnownNode = Schema.Struct(nodeFields);
 
 export const ApprovalKind = Schema.Literals(["rule", "budget", "provider", "plugin"]);
 export type ApprovalKind = typeof ApprovalKind.Type;
@@ -158,19 +192,20 @@ export type ApprovalStatus = typeof ApprovalStatus.Type;
 /**
  * What an answer may add as a rule (spec §7.3; plan 7B Decision 12): `session` (the user's
  * `local` layer, for this session), `projectLocal` (the `local` layer, for the project; never
- * travels) or `project` (the shared `finisher.rules.json`, which travels with the project).
+ * travels) or `project` (the project's shared `finisher.remembered.json`, which travels with the
+ * project and applies with any trust of it on a server; #678, never `finisher.rules.json`).
  */
 export const RememberScope = Schema.Literals(["session", "project", "projectLocal"]);
 export type RememberScope = typeof RememberScope.Type;
 
 /** An `ask` waiting for a person (spec §7.3). The subject is written by the server, never by the agent. */
-export const Approval = Schema.Struct({
+const approvalFields = {
   id: Id,
   sessionId: Id,
   kind: ApprovalKind,
   status: ApprovalStatus,
-  /** The command and its resolved arguments, or the budget kind and amount: what the card shows. */
-  subject: Schema.Unknown,
+  /** The command and its resolved arguments, or the budget kind and amount: what the card shows (an object). */
+  subject: anyObject,
   argsHash: Schema.String,
   requestedAt: Count,
   expiresAt: Count,
@@ -179,36 +214,51 @@ export const Approval = Schema.Struct({
   by: Schema.optionalKey(Schema.String),
   answeredAt: Schema.optionalKey(Count),
   consumedAt: Schema.optionalKey(Count),
-});
-export type Approval = typeof Approval.Type;
+};
+/** An approval; its `kind` is open in results (D39); its session is `session` on the wire (#571). */
+export const Approval = Schema.Struct({ ...approvalFields, kind: open(ApprovalKind) }).pipe(Schema.encodeKeys({ sessionId: "session" }));
+/** What the server writes: `kind` is one this build knows. A decoded result's is open (`typeof Approval.Type`). */
+export type Approval = typeof KnownApproval.Type;
+const KnownApproval = Schema.Struct(approvalFields);
 
 // The watch stream (`agent.watch`): nodes, deltas, status, usage and approvals. Partial deltas
 // are streamed, not stored; the completed node is (spec §3.5).
 const item = <T extends string, F extends Schema.Struct.Fields>(type: T, fields: F) =>
   Schema.Struct({ type: Schema.Literal(type), ...fields });
 
-export const NodeAdded = item("nodeAdded", { node: Node });
 export const DeltaKind = Schema.Literals(["message", "reasoning", "toolOutput"]);
-export const Delta = item("delta", {
+const deltaFields = {
   runId: Id,
-  kind: DeltaKind,
   text: Schema.String,
   /** The tool call a `toolOutput` delta belongs to. */
   callId: Schema.optionalKey(Id),
-});
+};
+/** A delta as the server writes it: `kind` is one this build knows. */
+export const Delta = item("delta", { ...deltaFields, kind: DeltaKind });
+/** A delta as results decode it: `kind` is open (D39, #611). */
+const OpenDelta = item("delta", { ...deltaFields, kind: open(DeltaKind) });
 export const StatusChanged = item("statusChanged", {
   status: SessionStatus,
   reason: Schema.optionalKey(Schema.String),
   runId: Schema.optionalKey(Id),
 });
-export const UsageUpdated = item("usageUpdated", { runId: Schema.optionalKey(Id), usage: Usage, session: Usage, budget: BudgetState });
-export const ApprovalOpened = item("approvalOpened", { approval: Approval });
+/** The run's usage and the session's (`sessionUsage` on the wire, #571: `session` is a session id). */
+export const UsageUpdated = item("usageUpdated", { runId: Schema.optionalKey(Id), usage: Usage, session: Usage, budget: BudgetState }).pipe(Schema.encodeKeys({ session: "sessionUsage" }));
+/** The items, over a node and an approval schema: the known ones (what the server writes) or the open ones (results). */
+const watchItems = <N extends Schema.Top, D extends Schema.Top, A extends Schema.Top>(node: N, delta: D, approval: A) =>
+  // `nodeInfo` on the wire (#571: `node` is a node's id elsewhere).
+  [item("nodeAdded", { node }).pipe(Schema.encodeKeys({ node: "nodeInfo" })), delta, StatusChanged, UsageUpdated, item("approvalOpened", { approval })] as const;
 
-export const WatchItem = Schema.Union([NodeAdded, Delta, StatusChanged, UsageUpdated, ApprovalOpened]);
-export type WatchItem = typeof WatchItem.Type;
+/** The items this build writes. */
+export const KnownWatchItem = Schema.Union(watchItems(KnownNode, Delta, KnownApproval));
+/** A known item: what the server writes and what a reader switches on. */
+export type WatchItem = typeof KnownWatchItem.Type;
 
 /** Every `WatchItem` type, in union order. */
 export const WATCH_ITEM_TYPES = ["nodeAdded", "delta", "statusChanged", "usageUpdated", "approvalOpened"] as const satisfies readonly WatchItem["type"][];
+
+/** The watch stream's items as results decode them (D39): the known ones, then an item of any other `type` kept whole. */
+export const WatchItem = Schema.Union([...watchItems(Node, OpenDelta, Approval), otherTyped(WATCH_ITEM_TYPES)]);
 
 // Payloads and answers, one per RPC (spec §3.5). `challenge` is the console's challenge code on the
 // human-only calls (5A Decision 30).
@@ -264,7 +314,9 @@ export const AgentWarning = Schema.Struct({
 });
 export type AgentWarning = typeof AgentWarning.Type;
 
-export const AgentSessionStartSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run), warnings: Schema.optionalKey(Schema.Array(AgentWarning)) });
+/** On the wire the session record is `sessionInfo` (#571: `session` is a session's id), in every answer that returns one. */
+/** Likewise a run record is `runInfo` (#571: `run` is a run's id, as `fin agent resume` answers it). */
+export const AgentSessionStartSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run), warnings: Schema.optionalKey(Schema.Array(AgentWarning)) }).pipe(Schema.encodeKeys({ session: "sessionInfo", run: "runInfo" }));
 
 /** `agent.session.prompt`: starts a run; `SESSION_BUSY` while one runs (use `steer`). */
 export const AgentSessionPromptPayload = Schema.Struct({
@@ -274,7 +326,7 @@ export const AgentSessionPromptPayload = Schema.Struct({
   /** The editor's state (#319): the provider gets it as a `<client-context>` block after the prompt's text; the node stores it apart. */
   context: Schema.optionalKey(ClientContext),
 });
-export const AgentSessionPromptSuccess = Schema.Struct({ run: Run });
+export const AgentSessionPromptSuccess = Schema.Struct({ run: Run }).pipe(Schema.encodeKeys({ run: "runInfo" }));
 
 /** `agent.session.steer`: into the running turn where the provider supports it, else queued. */
 export const AgentSessionSteerPayload = Schema.Struct({ sessionId: Id, text: Text, context: Schema.optionalKey(ClientContext) });
@@ -282,7 +334,7 @@ export const AgentSessionSteerSuccess = Schema.Struct({ queued: Schema.Boolean }
 
 /** `agent.session.interrupt|resume|end`: the session after the change. Interrupting keeps the branch. */
 export const AgentSessionControlPayload = SessionIdPayload;
-export const AgentSessionControlSuccess = Schema.Struct({ session: Session });
+export const AgentSessionControlSuccess = Schema.Struct({ session: Session }).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
 /**
  * `agent.session.resume`, with `prompt` a run started on it at once (one call: e.g. the texts of a
@@ -291,7 +343,7 @@ export const AgentSessionControlSuccess = Schema.Struct({ session: Session });
  * An agent resumes only its own child, and only after its own interrupt (7B Decision 16 amended).
  */
 export const AgentSessionResumePayload = Schema.Struct({ sessionId: Id, prompt: Schema.optionalKey(Text), resendReturned: Schema.optionalKey(Schema.Boolean), context: Schema.optionalKey(ClientContext) });
-export const AgentSessionResumeSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run) });
+export const AgentSessionResumeSuccess = Schema.Struct({ session: Session, run: Schema.optionalKey(Run) }).pipe(Schema.encodeKeys({ session: "sessionInfo", run: "runInfo" }));
 
 /** `agent.session.list`: newest first; `cursor` is a page's `next`; `limit` 1–200 (default 50). */
 export const AgentSessionListPayload = Schema.Struct({
@@ -312,11 +364,21 @@ export const AgentSessionGetSuccess = Schema.Struct({
   /** Whether the project's `finisher.rules.json` applies (7B): `untrusted` and `changed` mean it is ignored. */
   projectRules: Schema.optionalKey(ProjectRulesStatus),
   warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
-});
+}).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
-/** `agent.session.delete` (owner, challenge code): removes the session's product state at once. */
-export const AgentSessionDeletePayload = Schema.Struct({ sessionId: Id, challenge: ChallengeField });
-export const AgentSessionDeleteSuccess = Schema.Struct({ deleted: Schema.Literal(true) });
+/**
+ * `agent.session.delete` (owner, challenge code): removes the session's product state at once.
+ * `gcWorkspace` (#731): then collects the session's folder `workspace/<session>/` as `workspace gc
+ * --session` would, listing and deleting in this call (`gc`); the session is deleted whatever the
+ * gc does, and a gc that fails is `gcError`, as `{code, message, fix?}` (an embedded error, as
+ * `ProviderInfo`'s; its folder stays tombstoned for a later gc).
+ */
+export const AgentSessionDeletePayload = Schema.Struct({ sessionId: Id, challenge: ChallengeField, gcWorkspace: Schema.optionalKey(Schema.Boolean) });
+export const AgentSessionDeleteSuccess = Schema.Struct({
+  deleted: Schema.Literal(true),
+  gc: Schema.optionalKey(WorkspaceGcSuccess),
+  gcError: Schema.optionalKey(Schema.Struct({ code: Schema.String, message: Schema.String, fix: Schema.optionalKey(Schema.String) })),
+});
 
 /** `agent.watch` (stream): the nodes after `fromNode` (a node id; default: all), then live items. */
 export const AgentWatchPayload = Schema.Struct({ sessionId: Id, fromNode: Schema.optionalKey(Id) });
@@ -397,7 +459,8 @@ export const AgentSessionWaitPayload = Schema.Struct({
   timeoutMs: Count.check(Schema.isLessThanOrEqualTo(SESSION_WAIT_MAX_MS)),
 });
 export type AgentSessionWaitPayload = typeof AgentSessionWaitPayload.Type;
-export const AgentSessionWaitSuccess = Schema.Struct({ children: Schema.Array(ChildResult) });
+/** On the wire a child's id is `session` (#571); the `subagent` node's stored payload keeps `child`. */
+export const AgentSessionWaitSuccess = Schema.Struct({ children: Schema.Array(ChildResult.pipe(Schema.encodeKeys({ child: "session" }))) });
 
 /**
  * `agent.session.rollback {sessionId, toRun}` (7B Decision 23; `fin agent rollback`, console
@@ -414,8 +477,9 @@ export type AgentSessionRollbackPayload = typeof AgentSessionRollbackPayload.Typ
  * `branches`: the branches written (one undo record each, or the redos of its later undos);
  * `conversation`: `rolledBack` (the provider, or the built-in loop's next request) or `kept` (a
  * provider without the capability: its history stays, a `notice` says so). `restored`: the
- * session's later undo records redone (what they took back is back); `archived`: branches with
- * later-run transactions left as they were; `warning`: what failed after the undos landed.
+ * session's later undo records redone (what they took back is back); `archivedBranches`: branches with
+ * later-run transactions left as they were; `warnings`: what failed after the undos landed
+ * (`ROLLBACK_INCOMPLETE {session, failed}`, the one warning shape, #571).
  */
 export const AgentSessionRollbackSuccess = Schema.Struct({
   session: Session,
@@ -423,11 +487,15 @@ export const AgentSessionRollbackSuccess = Schema.Struct({
   branches: Schema.Array(Id),
   conversation: Schema.Literals(["rolledBack", "kept"]),
   restored: Schema.optionalKey(Schema.Array(Id)),
-  archived: Schema.optionalKey(Schema.Array(Id)),
-  warning: Schema.optionalKey(Schema.String),
-});
+  archivedBranches: Schema.optionalKey(Schema.Array(Id)),
+  warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
+}).pipe(Schema.encodeKeys({ session: "sessionInfo" }));
 
-/** What an adapter can do (spec §4.1). */
+/**
+ * What an adapter can do (spec §4.1). A provider's are `harnessCapabilities` on the wire (#571:
+ * `capabilities` is a list of names elsewhere), `reasoning` there `reasoningSupported`
+ * (`reasoning` is a usage's token count).
+ */
 export const Capabilities = Schema.Struct({
   steer: Schema.Boolean,
   rollback: Schema.Boolean,
@@ -440,6 +508,8 @@ export const Capabilities = Schema.Struct({
   nativeSubagents: Schema.Boolean,
 });
 export type Capabilities = typeof Capabilities.Type;
+/** `Capabilities` as an answer shows them. */
+const CapabilitiesOut = Capabilities.pipe(Schema.encodeKeys({ reasoning: "reasoningSupported" }));
 
 /**
  * A harness as detection finds it: whether it is installed, its version, whether the version is
@@ -452,7 +522,7 @@ export const ProviderInfo = Schema.Struct({
   supported: Schema.optionalKey(Schema.Boolean),
   signedIn: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   account: Schema.optionalKey(Schema.String),
-  capabilities: Capabilities,
+  capabilities: CapabilitiesOut,
   /** The lowest CLI version this Finisher supports (plan 7D Decision 9), when it has one. */
   floor: Schema.optionalKey(Schema.String),
   /** How the CLI says it is signed in (`claude.ai`, `console`, …): a word, never a label or token. */
@@ -465,9 +535,9 @@ export const ProviderInfo = Schema.Struct({
   warnings: Schema.optionalKey(Schema.Array(AgentWarning)),
   /** Whether sessions may start on the harness (`agents.<harness>.enabled`, on by default since the owner's 2026-11-16 "ship"; only an explicit `false` turns it off). */
   enabled: Schema.optionalKey(Schema.Boolean),
-  /** Why detection failed, as `{code, message, details, fix?}`. */
+  /** Why detection failed, as `{code, message, details, fix?}`; `error` on the wire (#571: a plugin's `problem` is a code). */
   problem: Schema.optionalKey(Schema.Struct({ code: Schema.String, message: Schema.String, fix: Schema.optionalKey(Schema.String) })),
-});
+}).pipe(Schema.encodeKeys({ capabilities: "harnessCapabilities", problem: "error" }));
 export type ProviderInfo = typeof ProviderInfo.Type;
 
 /** The local endpoint's preset: shown, never its address (no record holds its host or port). */
@@ -501,7 +571,7 @@ export const SessionTry = Schema.Struct({ branch: Schema.String, previousDefault
  * branch and try list, which `fin` uses in place of `fin-config.json`.
  */
 export const AgentSelfSuccess = Schema.Struct({
-  sessionId: Id,
+  session: Id,
   projectId: Id,
   rootBranch: Schema.optionalKey(Schema.String),
   defaultBranch: Schema.String,

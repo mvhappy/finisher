@@ -4,12 +4,12 @@ import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { BUSY_RETRY_DELAYS_MS, retryBusy } from "../src/busy-retry.ts";
-import { finError } from "../src/errors.ts";
+import { finError, finErrorRaw } from "../src/errors.ts";
 
 /** An engine read that answers `code` for its first `n` calls, then `ok`. */
 function flaky(n: number, code = "ENGINE_BUSY") {
   let calls = 0;
-  const read = Effect.suspend(() => (++calls <= n ? Effect.fail(finError(code, code)) : Effect.succeed("ok")));
+  const read = Effect.suspend(() => (++calls <= n ? Effect.fail(finErrorRaw(code, code)) : Effect.succeed("ok")));
   return { read, calls: () => calls };
 }
 

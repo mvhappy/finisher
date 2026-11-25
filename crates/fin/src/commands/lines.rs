@@ -27,9 +27,9 @@ use crate::output::{internal, usage};
 use crate::registry;
 use crate::registry_alias::{self, Resolved};
 
-/// The outer call's flags (`--project`, `--branch`, `--idem-key`, `--dry-run`): they belong to
-/// the whole transaction, so a line refuses them.
-pub const GLOBAL_KEYS: &[&str] = &["project", "branch", "idemKey", "dryRun"];
+/// The outer call's flags (`--project`, `--branch`, `--idem-key`, `--dry-run`, `--seen-rev`):
+/// they belong to the whole transaction, so a line refuses them.
+pub const GLOBAL_KEYS: &[&str] = &["project", "branch", "idemKey", "dryRun", "seenRev"];
 
 /// The one global a line may give: the timeline it acts on (unless the command has its own
 /// argument of that name, `timeline remove <tl>`).
@@ -206,7 +206,8 @@ pub fn parse(
         .map_err(at_line)?;
     // Never set: no global but `--timeline` is ever written.
     let g = &cli.globals;
-    if g.project.is_some() || g.idem_key.is_some() || g.dry_run || g.branch.is_some() {
+    let seen = cli.seen.seen_rev.is_some();
+    if g.project.is_some() || g.idem_key.is_some() || g.dry_run || g.branch.is_some() || seen {
         return Err(internal(
             "a line set a global flag",
             json!({ "line": line, "cmd": cmd }),

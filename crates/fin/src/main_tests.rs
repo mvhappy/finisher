@@ -9,14 +9,10 @@ fn args(s: &str) -> Vec<OsString> {
         .collect()
 }
 
-/// One sample command line per registry command, in registry order
-/// (`tests/fixtures/registry-samples.txt`, which `tests/cli_idem_guard.rs` runs too).
-static SAMPLES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
-    include_str!("../tests/fixtures/registry-samples.txt")
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect()
-});
+/// Each registry command's sample command line, in registry order (its row's
+/// [`registry::Command::sample`], which `tests/cli_idem_guard.rs` runs too).
+static SAMPLES: std::sync::LazyLock<Vec<&'static str>> =
+    std::sync::LazyLock::new(|| registry::commands().map(|c| c.sample).collect());
 
 #[test]
 fn every_registry_command_parses() {
@@ -29,11 +25,14 @@ fn every_registry_command_parses() {
             "{sample} vs {}",
             command.name
         );
-        // The name `FIN_CALL`'s default keys on is the registry's (`schema param`, a
-        // read, is `schema` with an argument).
-        let (_, name) = parse_named(args(sample)).unwrap_or_else(|e| panic!("{sample}: {e:?}"));
+        // The name `FIN_CALL`'s default and the flag guard key on is the registry's (`schema
+        // param`, a read, is `schema` with an argument).
+        let (_, name, id) = parse_named(args(sample)).unwrap_or_else(|e| panic!("{sample}: {e:?}"));
         let want = command.name.strip_suffix(".param").unwrap_or(command.name);
         assert_eq!(name.as_deref(), Some(want), "{sample}");
+        // The output check and the journal name each command by its own row (#571):
+        // `schema param` is `schema.param`.
+        assert_eq!(id.as_deref(), Some(command.name), "{sample}");
     }
 }
 
@@ -127,7 +126,7 @@ fn every_command_refuses_the_global_flags_it_cannot_honour() {
                 format!("--dry-run {sample}"),
                 !command.write
                     && command.mutates
-                    && !flag_guard::PLANS_DRY_RUN.contains(&command.name),
+                    && !command.has(crate::registry::Mark::PlansDryRun),
             ),
             (
                 "idem-key",
@@ -135,7 +134,8 @@ fn every_command_refuses_the_global_flags_it_cannot_honour() {
                 !flag_guard::honours_idem_key(command),
             ),
         ] {
-            let (cli, name) = parse_named(args(&line)).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+            let (cli, name, _) =
+                parse_named(args(&line)).unwrap_or_else(|e| panic!("{line}: {e:?}"));
             match flag_guard::check(&cli.globals, name.as_deref()) {
                 Ok(()) => assert!(!refused, "{line} must be refused"),
                 Err(e) => {
@@ -164,7 +164,7 @@ fn every_command_refuses_the_global_flags_it_cannot_honour() {
         }
     }
     // `fin render` plans a dry run itself (its preflight); a key it cannot honour.
-    let (cli, name) = parse_named(args("--dry-run render")).unwrap();
+    let (cli, name, _) = parse_named(args("--dry-run render")).unwrap();
     assert!(flag_guard::check(&cli.globals, name.as_deref()).is_ok());
     let e = run(args("--idem-key k1 render")).expect_err("render takes no key");
     assert_eq!(e.code, "USAGE");
@@ -181,7 +181,7 @@ fn every_command_refuses_the_global_flags_it_cannot_honour() {
         assert_eq!(e.code, "USAGE", "{line}: {e:?}");
         assert_eq!(e.details["flag"], "idem-key", "{line}");
     }
-    let (cli, name) = parse_named(args("--idem-key k1 review merge r1")).unwrap();
+    let (cli, name, _) = parse_named(args("--idem-key k1 review merge r1")).unwrap();
     assert!(flag_guard::check(&cli.globals, name.as_deref()).is_ok());
 }
 

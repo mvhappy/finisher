@@ -1,8 +1,8 @@
 //! Probing one catalogued file (plan 5D Decisions 34, 35 and 20): the file is opened once,
-//! through [`open_for_read`] with its catalogued raw path and `expect`, and `fp1` and the
-//! shallow probe are both computed from that handle (`fin_probe::probe_reader`, the
-//! fingerprint first), read through the library's [`Throttle`]. A file whose probe fails keeps
-//! its fingerprint.
+//! through [`open_for_read`] with its catalogued raw path and `expect`, and `fp2` (arch D40:
+//! size and samples, no mtime) and the shallow probe are both computed from that handle
+//! (`fin_probe::probe_reader`, the fingerprint first), read through the library's
+//! [`Throttle`]. A file whose probe fails keeps its fingerprint.
 //!
 //! The outcome is what `library.probed` carries to the catalog. Its `state` is a file state
 //! of the catalog (`present`, `missing`, `cloudOnly`, `unreadable`, `probeFailed`) or
@@ -60,7 +60,7 @@ impl FileRef<'_> {
 #[serde(rename_all = "camelCase")]
 pub struct ProbeOutcome {
     pub file: i64,
-    /// `fp1`, whenever the file could be read that far, even if the probe failed.
+    /// `fp2`, whenever the file could be read that far, even if the probe failed.
     pub fingerprint: Option<String>,
     pub probe: Option<Probe>,
     pub probe_version: u32,

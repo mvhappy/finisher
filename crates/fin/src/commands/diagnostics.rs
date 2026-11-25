@@ -168,12 +168,9 @@ pub fn run(backend: &dyn Backend, g: &Globals, cmd: &DiagnosticsCmd) -> Result<V
 // ---- show -------------------------------------------------------------------------------
 
 fn show(backend: &dyn Backend, _: &ShowArgs) -> Result<Value, CoreError> {
-    let mut report = backend.server_call("diagnostics.status", json!({}))?;
+    let report = backend.server_call("diagnostics.status", json!({}))?;
     if report["state"] == "suspended" {
         return Err(suspended(&report));
-    }
-    if let Some(env) = report.pointer("/consent/env").cloned() {
-        report["env"] = env;
     }
     Ok(report)
 }
@@ -226,13 +223,25 @@ fn export(backend: &dyn Backend, g: &Globals, a: &ExportArgs) -> Result<Value, C
             .map(Vec::as_slice)
             .unwrap_or_default()
         {
-            output::stream_line(line);
+            output::stream_line(&renamed_ctx(line));
         }
         match page["next"].as_str() {
             Some(next) => cursor = Some(next.to_string()),
             None => return Ok(Value::Null),
         }
     }
+}
+
+/// A stored entry as `fin` prints it: its `ctx.project` (the journal keeps the stored name) is
+/// `ctx.projectId`, as a project id is everywhere else (#571: `project` is a project's view).
+fn renamed_ctx(line: &Value) -> Value {
+    let mut out = line.clone();
+    if let Some(ctx) = out.get_mut("ctx").and_then(Value::as_object_mut)
+        && let Some(p) = ctx.remove("project")
+    {
+        ctx.insert("projectId".into(), p);
+    }
+    out
 }
 
 // ---- purge, project, consent --------------------------------------------------------------
@@ -283,13 +292,17 @@ fn project(backend: &dyn Backend, g: &Globals, a: &ProjectArgs) -> Result<Value,
 
 /// The journal is suspended: `JOURNAL_UNAVAILABLE`, its `fix` naming the reason (`report.code`).
 fn suspended(report: &Value) -> CoreError {
-    let code = report["code"].as_str().unwrap_or("IO");
+    let code = report["code"].as_str().unwrap_or("JOURNAL_IO");
     let fix = match code {
         "JOURNAL_UNWRITABLE" => {
             "make <server-data>/events a writable directory (and not a file), then restart finisherd"
         }
-        "DISK_FULL" => "free disk space where the server data lives; the journal retries by itself",
-        "PANIC" => "restart finisherd; the journal's writer stopped after an internal error",
+        "JOURNAL_DISK_FULL" => {
+            "free disk space where the server data lives; the journal retries by itself"
+        }
+        "JOURNAL_PANIC" => {
+            "restart finisherd; the journal's writer stopped after an internal error"
+        }
         _ => "check that <server-data>/events can be written, then restart finisherd",
     };
     CoreError::new(
@@ -474,6 +487,23 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    /// Each reason the journal's writer suspends with (`fin-journal` `disk.rs`) gets its own
+    /// fix text; only an unknown reason falls back to the generic one (#590).
+    #[test]
+    fn each_journal_reason_names_its_own_fix() {
+        let fix = |code: &str| {
+            let e = suspended(&json!({ "state": "suspended", "code": code }));
+            assert_eq!(e.code, "JOURNAL_UNAVAILABLE");
+            assert_eq!(e.details["reason"], code);
+            e.fix.unwrap()
+        };
+        let generic = fix("SOMETHING_ELSE");
+        assert!(fix("JOURNAL_DISK_FULL").starts_with("free disk space"));
+        assert!(fix("JOURNAL_PANIC").starts_with("restart finisherd"));
+        assert!(fix("JOURNAL_UNWRITABLE").starts_with("make <server-data>/events"));
+        assert_eq!(fix("JOURNAL_IO"), generic);
     }
 
     #[test]

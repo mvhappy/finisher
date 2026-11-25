@@ -29,6 +29,7 @@ import { createInterface } from "node:readline/promises";
 import { join, resolve } from "node:path";
 import { blake3Of, findBinary, loadTasks, newRunId, readPlan, type RunPlan, writePlan } from "./attempts.ts";
 import { type DriveResult, drive, type Harness, type LoadedTask, MET_NEEDS } from "./drive.ts";
+import { finSuffix, RUN_ID, variantProblem } from "./eval-tag.ts";
 import { claudeCodeHarness } from "./harness/claude-code.ts";
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, stopDeadRunServer, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
@@ -52,7 +53,7 @@ export interface Terminal {
 
 const CAP_OPTS = "[--max-sessions <n>] [--allow-more-sessions] [--max-day-sessions <n>]";
 const CLI_OPTS = "--cli fake[:null]|local:<model>|claude[:<model>] [--cli …] [--model <model>] [--claude-path <path>]";
-const PLAN_USAGE = `usage: pnpm eval plan ${CLI_OPTS} [--only <task> …] [--tasks <dir>] ${CAP_OPTS} [--local-endpoint <url>] [--root <checkout>]`;
+const PLAN_USAGE = `usage: pnpm eval plan ${CLI_OPTS} [--only <task> …] [--tasks <dir>] [--fin <path>] ${CAP_OPTS} [--local-endpoint <url>] [--root <checkout>]`;
 const RUN_USAGE = `usage: pnpm eval run ${CLI_OPTS} [--only <task> …] [--tasks <dir>] [--fin <path>] [--run-id <id>] ${CAP_OPTS} [--yes] [--local-endpoint <url>] [--root <checkout>]`;
 const RESUME_USAGE = "usage: pnpm eval resume <runId> [--abandon-running] [--claude-path <path>] [--local-endpoint <url>] [--root <checkout>]";
 const CLEAN_USAGE = "usage: pnpm eval clean <runId> [--root <checkout>]";
@@ -78,7 +79,7 @@ function options(args: readonly string[], valued: readonly string[], flags: read
     const a = args[i]!;
     if (valued.includes(a)) {
       const v = args[++i];
-      if (v === undefined || v.startsWith("--")) throw new UsageError(`${a} needs a value`);
+      if (v === undefined || v.startsWith("-")) throw new UsageError(`${a} needs a value`); // any `-` token is an option (#587)
       values.set(a, [...(values.get(a) ?? []), v]);
     } else if (flags.includes(a)) set.add(a);
     else if (a.startsWith("--")) throw new UsageError(`unknown option ${a}`);
@@ -163,9 +164,12 @@ async function readProviders(root: string, harnesses: readonly Harness[], fin: s
       // `archive/`, linked from `<dir>/server`: that folder goes too, also after a failed start.
       await removeServerData(dir);
     } catch (cleanup) {
-      // The cleanup's failure never hides why the preflight failed: it is added to that error.
+      // The cleanup's failure never hides why the preflight failed: it is added to that error (a
+      // thrown value that is not an Error becomes one, with both: #587).
       if (failed === undefined) throw cleanup;
-      if (failed.e instanceof Error) failed.e.message += `\n(the preflight server's cleanup failed too: ${cleanup instanceof Error ? cleanup.message : String(cleanup)})`;
+      const too = `\n(the preflight server's cleanup failed too: ${cleanup instanceof Error ? cleanup.message : String(cleanup)})`;
+      if (!(failed.e instanceof Error)) throw new Error(String(failed.e) + too, { cause: failed.e });
+      failed.e.message += too;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -186,11 +190,21 @@ interface Prepared {
 }
 
 /** Everything a run needs checked before it starts, and the preflight it prints. */
-async function prepare(o: { root: string; clis: readonly string[]; endpoint?: string | undefined; claudePath?: string | undefined; tasksDir: string; only: readonly string[]; fin?: string | undefined; caps: Caps; runDir: string }): Promise<Prepared> {
+async function prepare(o: { root: string; clis: readonly string[]; endpoint?: string | undefined; claudePath?: string | undefined; tasksDir: string; only: readonly string[]; fin?: string | undefined; caps: Caps; runDir: string; resuming?: string }): Promise<Prepared> {
   // First, before any child starts: no eval process ever sees an API key.
   const removed = scrubEnv(process.env);
   const harnesses = await Promise.all(o.clis.map((c) => harnessOf(c, { endpoint: o.endpoint, claudePath: o.claudePath })));
   if (new Set(harnesses.map((h) => h.cli)).size !== harnesses.length) throw new UsageError("a CLI is named twice");
+  // The variant each session's eval tag carries, checked before anything starts (#581).
+  const suffix = o.fin === undefined ? "" : finSuffix("0".repeat(64));
+  harnesses.forEach((h, i) => {
+    const why = variantProblem(`${h.variant}${suffix}`);
+    if (why === undefined) return;
+    const withFin = suffix === "" ? "" : ` (with the candidate's +fin=<hash>)`;
+    // A resumed run's variants are its run.json's: no option to fix, so no usage, but a new run.
+    if (o.resuming !== undefined) throw new Error(`run ${o.resuming}'s variant cannot run: ${why}${withFin}; start a new run`);
+    throw new UsageError(`--cli ${o.clis[i]}: ${why}${withFin}`);
+  });
   const finEval = findBinary("fin-eval", o.root);
   const fin = o.fin ?? findBinary("fin", o.root);
   const tasks = loadTasks(o.tasksDir, finEval, o.only).map((t) => ({ ...t, task: { ...t.task, budget: clampBudget(t.task.budget) } }));
@@ -262,14 +276,16 @@ async function guarded(out: CliOut, usage: string, f: () => Promise<number>): Pr
 /** `pnpm eval plan`: the preflight only. Exit 1 when a run would be refused. */
 export function evalPlan(args: readonly string[], out: CliOut, defaultRoot: string): Promise<number> {
   return guarded(out, PLAN_USAGE, async () => {
-    const o = options(args, ["--cli", "--model", "--claude-path", "--only", "--tasks", "--local-endpoint", "--root", "--max-sessions", "--max-day-sessions"], ["--allow-more-sessions"]);
+    const o = options(args, ["--cli", "--model", "--claude-path", "--only", "--tasks", "--fin", "--local-endpoint", "--root", "--max-sessions", "--max-day-sessions"], ["--allow-more-sessions"]);
     if (o.rest.length > 0) throw new UsageError(`unexpected argument ${o.rest[0]}`);
     const clis = withModel(o.values.get("--cli") ?? [], o.values.get("--model")?.[0]);
     if (clis.length === 0) throw new UsageError("name at least one --cli");
     const root = resolve(o.values.get("--root")?.[0] ?? defaultRoot);
     const caps = capsOfArgs(o);
     const runDir = runDirOf(root, berlinDate(), newRunId());
-    const p = await prepare({ root, clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], tasksDir: resolve(o.values.get("--tasks")?.[0] ?? join(root, "evals", "tasks")), only: o.values.get("--only") ?? [], caps, runDir });
+    // `--fin` as `run` takes it: the candidate's `+fin=<hash>` lengthens every variant.
+    const candidate = o.values.get("--fin")?.[0];
+    const p = await prepare({ root, clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], tasksDir: resolve(o.values.get("--tasks")?.[0] ?? join(root, "evals", "tasks")), only: o.values.get("--only") ?? [], fin: candidate === undefined ? undefined : resolve(candidate), caps, runDir });
     for (const l of p.lines) out.log(l);
     for (const r of p.refused) out.error(`eval: ${r}`);
     return p.refused.length > 0 ? 1 : 0;
@@ -303,7 +319,7 @@ export function evalRun(args: readonly string[], out: CliOut, defaultRoot: strin
     if (clis.length === 0) throw new UsageError("name at least one --cli");
     const root = resolve(o.values.get("--root")?.[0] ?? defaultRoot);
     const runId = o.values.get("--run-id")?.[0] ?? newRunId();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(runId)) throw new UsageError(`--run-id ${runId} is not a plain name`);
+    if (!RUN_ID.test(runId)) throw new UsageError(`--run-id ${runId} is not a plain name`);
     const used = runIdUse(root, runId);
     if (used !== undefined) throw new UsageError(`run id ${runId} is used already (${used}): resume that run (pnpm eval resume ${runId}) or pick another --run-id`);
     const caps = capsOfArgs(o);
@@ -379,7 +395,7 @@ export function evalResume(args: readonly string[], out: CliOut, defaultRoot: st
     } catch {
       caps = capsOf({}); // a run from before the guard: the defaults
     }
-    const p = await prepare({ root, clis: plan.clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], tasksDir: plan.tasksDir, only: plan.tasks, fin: plan.fin?.path, caps, runDir });
+    const p = await prepare({ root, clis: plan.clis, endpoint: o.values.get("--local-endpoint")?.[0], claudePath: o.values.get("--claude-path")?.[0], tasksDir: plan.tasksDir, only: plan.tasks, fin: plan.fin?.path, caps, runDir, resuming: runId });
     if (plan.fin !== undefined && (await blake3Of(p.fin)) !== plan.fin.blake3) throw new Error(`the candidate fin ${p.fin} changed since the run started: start a new run`);
     for (const l of p.lines) out.log(l);
     if (p.refused.length > 0) {

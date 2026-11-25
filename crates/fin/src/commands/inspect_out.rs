@@ -21,6 +21,8 @@ macro_rules! page {
                 pub $key: Vec<$row>,
                 pub total: usize,
                 pub offset: usize,
+                #[serde(deserialize_with = "crate::registry_output::nullable")]
+                #[schemars(required, transform = crate::registry_output::or_null)]
                 pub next: Option<String>,
                 pub rev: u64,
                 $($(#[$xdoc])* pub $extra: $xty,)?
@@ -54,7 +56,7 @@ resolved! {
         pub kind: String,
         pub timeline: String,
         pub index: usize,
-        pub items: usize,
+        pub items_total: usize,
         pub end: Rational,
         pub mute: bool,
         pub solo: bool,
@@ -62,12 +64,19 @@ resolved! {
         pub gain: f64,
     }
 
-    /// One asset: its path, bin and length.
+    /// One asset: its path, `location` (the root and path the record names, schema 9, arch
+    /// D40: `fin_core`'s `AssetLocation`), bin and length.
     AssetRow {
         pub id: String,
         pub kind: AssetKind,
         pub path: String,
+        #[serde(default)]
+        pub location: Option<crate::registry_output::Object>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub bin: Option<String>,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub duration: Option<Rational>,
     }
 
@@ -75,11 +84,13 @@ resolved! {
     BinRow {
         pub id: String,
         pub name: String,
+        #[serde(deserialize_with = "crate::registry_output::nullable")]
+        #[schemars(required, transform = crate::registry_output::or_null)]
         pub parent: Option<String>,
         pub path: String,
         pub depth: usize,
-        pub bins: usize,
-        pub assets: usize,
+        pub bins_total: usize,
+        pub assets_total: usize,
     }
 
     /// One stored effect: `params` are `fin_core`'s `ParamValue`s; `animated`, the params

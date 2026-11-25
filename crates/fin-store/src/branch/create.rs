@@ -265,6 +265,9 @@ pub(crate) fn metadata_draft(
             ops: vec![],
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
         },
         inverse: vec![],
         bindings: BTreeMap::new(),
@@ -288,6 +291,10 @@ pub(crate) fn plan_create_with(
     crate::history_ops::merge_id_taken(txn, &r.tx_id)?;
     // The parent is only read (the fork): not a target of the guard (`crate::guard`).
     let parent = writable(txn, &r.from)?.id;
+    // Its `branch` record goes on the parent's log: a write to the parent, and a fork source
+    // (#578).
+    ctx.refuse_catching_up(&parent)?;
+    ctx.refuse_partial(&parent)?;
     let head = ctx.head(&parent)?;
     let head_rev = head.rev;
     let fork_seq = match &r.at {
@@ -304,11 +311,15 @@ pub(crate) fn plan_create_with(
         .with_fix(format!("fork at a seq from 0 to {head_rev}"))
         .into());
     }
-    let fork_state = if fork_seq == head_rev {
-        head.project.clone()
+    // The parent's head is not partial (refused above), but the state at a lower fork seq
+    // may be: built from another snapshot basis (arch D39, `crate::partial::mark_at`). Its fork
+    // snapshot is then marked, as an import marks it, and the new branch is read-only here.
+    let (fork_state, partial) = if fork_seq == head_rev {
+        (head.project.clone(), None)
     } else {
         let project = head.project.clone();
-        lineage::state_near_head(txn, &parent, fork_seq, head_rev, &project)?
+        let state = lineage::state_near_head(txn, &parent, fork_seq, head_rev, &project)?;
+        (state, crate::partial::mark_at(txn, &parent, fork_seq)?)
     };
     let fork_hash = lineage::hash_at(txn, &parent, fork_seq)?;
     let mut ids = Counters::load(txn)?;
@@ -350,7 +361,7 @@ pub(crate) fn plan_create_with(
     let mut draft = metadata_draft(ctx, &parent, &r.tx_id, &r.author, link)?;
     draft.intent.args_hash = r.args_hash.clone();
     let record = ctx.append(draft)?;
-    db::insert_snapshot(txn, &id, fork_seq, &fork_state)?;
+    db::insert_snapshot_marked(txn, &id, fork_seq, &fork_state, partial)?;
     let ix = index::load(txn)?;
     let info = ix.get(&id).ok_or_else(|| index::missing(&id))?;
     Ok(BranchCreated {

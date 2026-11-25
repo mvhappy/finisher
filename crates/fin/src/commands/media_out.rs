@@ -1,13 +1,13 @@
 //! The `media` group's answers (arch D54 outputs, #325 Task 4c), as the server's media
 //! services send them: [`super::run`] forwards each answer as it is, `fin media caps` adds its
 //! `guidance` lines. A cached kind (`proxy`, `thumbs`, `pcm`, `wave`) answers one shape, its
-//! entry `ready` (`cached`: it was in the cache before the call) or `making` (`job`: the job
-//! making it, absent when the server's own background job does). A job's result is the worker's
+//! entry `ready` or `making`, `cached` whether it was in the cache before the call and `job` the
+//! job making it (`null` for a hit or when the server's own background job does, #571 item 19). A job's result is the worker's
 //! (`fin-media`'s `ProxyResult`, `PcmResult`, `WaveResult`, `ProbeDeepResult`), whose top
 //! level is spelled out here; `fin` does not depend on `fin-media`, so a part of one that takes
 //! unknown keys there stays `Value`, named in its field's documentation.
 
-use fin_core::events::payloads::JobMedia;
+use fin_core::events::payloads::JobEncoder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,12 +19,13 @@ use crate::commands::media_proxy::{CodecArg, TierArg};
 /// hardware encoder's `exportQuality` added by the server), `requalifying` (`--requalify`: the
 /// check's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,
 /// `AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its
-/// `GpuAdapter` and `worker` its `WorkerInfo`: none of them refuses unknown keys.
+/// `GpuAdapter` and `workerInfo` its `WorkerInfo` (the report's `worker`; #571: `worker` is a
+/// sandbox profile's state elsewhere): none of them refuses unknown keys.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapsOutput {
     pub codecs: Vec<Value>,
-    pub audio: Vec<Value>,
+    pub audio_codecs: Vec<Value>,
     pub encoders: Vec<Value>,
     /// Hardware encoders that failed their test clip (absent when none did).
     #[serde(default)]
@@ -36,8 +37,10 @@ pub struct CapsOutput {
     #[serde(default)]
     pub provisional: Option<bool>,
     /// `null`: no adapter can be opened, so nothing renders.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub gpu: Option<Value>,
-    pub worker: Value,
+    pub worker_info: crate::registry_output::Object,
     /// `--requalify`: the job checking the hardware encoders' export quality again.
     #[serde(default)]
     pub requalifying: Option<String>,
@@ -66,7 +69,7 @@ pub struct ProbeOutput {
     /// The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`, which takes
     /// unknown keys).
     #[serde(default)]
-    pub hdr: Option<Value>,
+    pub hdr: Option<crate::registry_output::Object>,
     /// `container`, `sei` or `containerAndSei`.
     #[serde(default)]
     pub hdr_source: Option<String>,
@@ -76,7 +79,26 @@ pub struct ProbeOutput {
     pub failure: Option<ProbeFailure>,
     /// The job's `job.done` `media` object, when diagnostics were on at the worker.
     #[serde(default)]
-    pub media: Option<JobMedia>,
+    pub media: Option<ProbeMedia>,
+}
+
+/// The probe job's worker diagnostics: `fin_core`'s `JobMedia` (the `job.done` `media`
+/// object) as the answer names it, its `resolution` bucket as `resolutionClass`.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProbeMedia {
+    pub codec: String,
+    pub backend: String,
+    pub hw: bool,
+    /// The largest frame's class (`sd`, `hd720`, `hd1080`, `qhd`, `uhd4k`, `uhd8k`).
+    pub resolution_class: String,
+    pub frames: u32,
+    pub rt_factor_milli: u32,
+    pub cache_hit: bool,
+    /// `copy` or `zeroCopy`.
+    pub copy_path: String,
+    #[serde(default)]
+    pub encoder: Option<JobEncoder>,
 }
 
 /// The first decoded picture (`fin-media`'s `FirstFrame`).
@@ -97,7 +119,10 @@ pub struct ProbeFailure {
     pub message: String,
     /// The decoder error's details (a `Value` in `ProbeFailure` too).
     #[serde(default)]
-    pub details: Option<Value>,
+    pub details: Option<crate::registry_output::Object>,
+    /// The class the server stamps on the wire from its catalogue (`FinError.class`, #323 Task 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
 }
 
 /// A cached entry's state: in the cache, or a job making it.
@@ -118,9 +143,11 @@ pub struct ProxyOutput {
     pub codec: CodecArg,
     pub key: String,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<ProxyResult>,
@@ -138,11 +165,11 @@ pub struct ProxyResult {
     /// Its vendor class (`fin-media`'s `VendorClass`).
     pub class: String,
     /// The decoder's backend.
-    pub decoder: String,
+    pub decoder_name: String,
     pub frames: u64,
     pub bytes: u64,
     /// The proxy's coded size.
-    pub size: FrameSize,
+    pub dimensions: FrameSize,
     /// How an HDR source was brought to SDR: `os` or `shader`.
     #[serde(default)]
     pub tone_mapped: Option<String>,
@@ -225,7 +252,7 @@ pub enum TierState {
     None,
 }
 
-/// `fin media thumbs`: the entry; `files` (each file's name and bytes) when it is ready.
+/// `fin media thumbs`: the entry; `result.files` (each file's name and bytes) when it is ready.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThumbsOutput {
@@ -233,12 +260,21 @@ pub struct ThumbsOutput {
     pub mode: ThumbsMode,
     pub key: String,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
-    pub files: Option<Vec<EntryFile>>,
+    pub result: Option<ThumbsResult>,
+}
+
+/// The thumbnails' entry once ready: its files (`result`, as the other kinds', #571 item 20).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThumbsResult {
+    pub files: Vec<EntryFile>,
 }
 
 /// `--at` (`thumbs`) or `--strip`.
@@ -265,9 +301,11 @@ pub struct PcmOutput {
     pub recipe: RecipeArg,
     pub key: String,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<PcmResult>,
@@ -306,21 +344,23 @@ pub struct WaveOutput {
     pub key: String,
     pub levels: Vec<u32>,
     pub state: EntryState,
-    #[serde(default)]
-    pub cached: Option<bool>,
-    #[serde(default)]
+    /// It was in the cache before the call (#571 item 19).
+    pub cached: bool,
+    /// The job making it; `null` for a cache hit or the server's own job.
+    #[serde(deserialize_with = "crate::registry_output::nullable")]
+    #[schemars(required, transform = crate::registry_output::or_null)]
     pub job: Option<String>,
     #[serde(default)]
     pub result: Option<WaveResult>,
 }
 
-/// The job's result for the asset (`fin-media`'s `WaveResult`): `levels` how many, `frames`
+/// The job's result for the asset (`fin-media`'s `WaveResult`): `levelsTotal` how many, `frames`
 /// of the 48 kHz signal, `from` `pcm48` or `decode`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaveResult {
     pub key: String,
-    pub levels: u32,
+    pub levels_total: u32,
     pub frames: u64,
     pub bytes: u64,
     pub from: String,

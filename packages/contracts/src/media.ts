@@ -2,6 +2,7 @@
 import type { AudioPlan, FontCatalog, FontsPlan, FontsStatus, FramePlan } from "@finisher/core-types";
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
+import { AssetLocationSchema } from "./generated/schemas.ts";
 
 /**
  * Plan 4C Decisions 40–43: evaluation runs on the server. `branch` defaults to `main` (an id,
@@ -51,13 +52,13 @@ export const MediaLookPayload = Schema.Struct({
   wait: Schema.optional(Schema.Boolean),
   originals: Schema.optional(Schema.Boolean),
 });
-/** The generated `LookResult` (`wait`), or `{job}` (the job's view: `wait: false`). */
+/** The generated `LookResult` (`wait`) with its `frames` as `stills` (#571), or `{job}` (the job's id: `wait: false`, #571 item 4). */
 export const MediaLookSuccess = Schema.Unknown;
-/** The generated `MediaCapabilities` (v2): `{codecs, audio, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
+/** The generated `MediaCapabilities` (v2), its `audio` rows as `audioCodecs` (#571): `{codecs, audioCodecs, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
 export const MediaCapabilitiesSuccess = Schema.Unknown;
 /**
  * 6B-1 Task 13: the media cache (spec §7.2). `media.cache.status` (`server.read`) answers the
- * generated `CacheStatus` (`{bytes, entries, capBytes, pinned, byRecipe}`); `media.cache.gc`
+ * generated `CacheStatus` (`{bytes, entriesTotal, capBytes, pinnedTotal, byRecipe}`); `media.cache.gc`
  * (`settings.admin`, the owner's) evicts unpinned entries, least recently used first, down to
  * the cap (`media.cacheMaxGiB` in `settings.json`, default `min(50 GiB, 15 % of the volume)`)
  * or to `toGiB` when lower, and answers the generated `CacheGcResult` (`{evicted, freedBytes,
@@ -105,6 +106,52 @@ export const AssetReprobePayload = Schema.Struct({
  */
 export const AssetReprobeSuccess = Schema.Unknown;
 /**
+ * Arch D40 (plan arch-schema9 Task 11): `asset.hash` asks the server to hash asset `asset`'s file
+ * whole now (a `media.hash` job; its hash is committed as `asset.hash` by the system author).
+ * `wait`: the call waits for the hash to be recorded (at most `timeoutMs`, default 60 s, at most
+ * 600 s; past it `WAIT_TIMEOUT {jobs, timeoutMs}`, the job running on) and answers it, or the
+ * job's or the recording's error; no `jobs.*` scope or ownership of the server's job is needed.
+ */
+export const AssetHashPayload = Schema.Struct({
+  projectId: Schema.String,
+  asset: Schema.String,
+  branch: Schema.String,
+  wait: Schema.optional(Schema.Boolean),
+  timeoutMs: Schema.optional(Schema.Number),
+});
+export type AssetHashRequest = typeof AssetHashPayload.Type;
+/**
+ * `{asset, contentHash, unchanged: true}` when the record already holds the hash; `{asset, job}`
+ * without `wait` (the job hashing it); `{asset, contentHash, job?}` once the hash was recorded
+ * (waited for, or from a read this server already made of the same file).
+ */
+export const AssetHashSuccess = Schema.Struct({
+  asset: Schema.String,
+  contentHash: Schema.optional(Schema.String),
+  unchanged: Schema.optional(Schema.Literal(true)),
+  job: Schema.optional(Schema.String),
+});
+export type AssetHashResult = typeof AssetHashSuccess.Type;
+/**
+ * Arch D40 (plan arch-schema9 Task 15): `asset.relink` converts a `legacy` asset (schema 8's
+ * path) to a root by the server's rule, committing one `asset.update` by the system author.
+ */
+export const AssetRelinkPayload = Schema.Struct({ projectId: Schema.String, asset: Schema.String, branch: Schema.String });
+/**
+ * `{asset, relinked: true, location, fingerprint, rev, txId}`, or `{asset, unchanged: true}` for
+ * an asset that is not `legacy` (also one another relink converted meanwhile).
+ */
+export const AssetRelinkSuccess = Schema.Struct({
+  asset: Schema.String,
+  relinked: Schema.optional(Schema.Literal(true)),
+  unchanged: Schema.optional(Schema.Literal(true)),
+  location: Schema.optional(AssetLocationSchema),
+  fingerprint: Schema.optional(Schema.String),
+  rev: Schema.optional(Schema.Number),
+  txId: Schema.optional(Schema.String),
+});
+export type AssetRelinkResult = typeof AssetRelinkSuccess.Type;
+/**
  * 6D Task 17: `media.matte.encode` makes a `matte` asset for video asset `source`: a matte
  * producer's alpha frames (test-hooks builds: `media.testMatteProducer`; sub-project 8's plugins
  * later), encoded by `media.matteEncode` at the source's sample table and committed as one
@@ -130,7 +177,7 @@ export const FontCatalogSchema = Schema.Unknown;
 export type FontCatalogPayload = FontCatalog;
 /**
  * fin-fonts' `FontsStatus`: every font file's state in this server (`cached | missing |
- * queued | fetching {bytes, total} | failed {reason, retryAtMs}`), `autoFetch` and
+ * queued | fetching {bytes, total} | failed {reason, retryAt}`), `autoFetch` and
  * `damaged`. A project's own font summary is in `project.status` (`fonts {missing, fetching,
  * failed}`, warnings `FONT_MISSING`, `FONT_FETCH_FAILED`, `FONTS_DAMAGED`).
  */
@@ -302,3 +349,20 @@ export const MediaSvgVerdictSuccess = Schema.Struct({
   raster: Schema.optional(Schema.Struct({ width: Schema.Number, height: Schema.Number })),
   code: Schema.optional(Schema.String),
 });
+
+/**
+ * `media.folder.map` (arch D40, plan arch-schema9 Task 7): maps a linked folder, by the id the
+ * records name it with, to a folder on this server, or moves a known one there (every asset
+ * under it follows). The id is a ULID in either case, kept lower-case; the root an existing
+ * folder, stored canonical. A linked folder is not scanned or indexed and grants nothing.
+ * `library.admin` (human-only), the root checked as `library.add`'s.
+ */
+export const MediaFolderMapPayload = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  root: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096)),
+  challenge: ChallengeField,
+});
+export type MediaFolderMapRequest = typeof MediaFolderMapPayload.Type;
+/** The mapped folder; its path is `rootPath` on the wire (#571: `root` is an asset location's root object). */
+export const MediaFolderMapSuccess = Schema.Struct({ folder: Schema.Struct({ id: Schema.String, root: Schema.String }).pipe(Schema.encodeKeys({ root: "rootPath" })) });
+export type MediaFolderMapResult = typeof MediaFolderMapSuccess.Type;

@@ -6,7 +6,8 @@
 // 8 characters typed back to delete one. Text for people, `--json` for scripts; errors as the console prints them.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Approval, Node, Run, Session, WatchItem } from "@finisher/contracts";
+import type { AgentWarning } from "@finisher/contracts";
+import type { WireApproval as Approval, WireNode as Node, WireRun as Run, WireSession as Session, WireWatchItem as WatchItem } from "./console-wire.ts";
 import { projectIdIn } from "../chain/resolve.ts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { parseDuration } from "../console/commands/agent.ts";
@@ -14,6 +15,10 @@ import { type CommandContext, withConnection } from "../console/commands/context
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
 import { all, type Args, has, one, onlyFlags, usage } from "../console/format.ts";
 import { safe } from "../console/safe.ts";
+import { notRememberable } from "./approvals.ts";
+import { rememberable, scopeRefused } from "./remember-scopes.ts";
+import { rawOf } from "./tool-call.ts";
+import { rootReach, workspaceReach } from "./workspace-wording.ts";
 
 export const SESSION_COMMANDS = new Set(["start", "ls", "list", "show", "prompt", "steer", "interrupt", "resume", "end", "rollback", "watch", "approve", "delete", "providers"]);
 
@@ -128,12 +133,12 @@ async function start(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<
     ...(prompt === undefined || prompt.trim() === "" ? {} : { prompt }),
     ...(Object.keys(budget).length === 0 ? {} : { budget }),
   };
-  const r = await withConnection(ctx, (c) => call<{ session: Session; run?: Run; warnings?: { code: string; message: string; fix?: string }[] }>(c, "agent.session.start", payload));
+  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; runInfo?: Run; warnings?: { code: string; message: string; fix?: string }[] }>(c, "agent.session.start", payload));
   warn(ctx, r.warnings);
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
   else {
-    ctx.output.out(`Started agent session ${r.session.id}: ${sessionLine(r.session)}`);
-    ctx.output.out(r.run === undefined ? `Give it work with: finisherd agent prompt ${r.session.id} <text>` : `Run ${r.run.id} started. Follow it with: finisherd agent watch ${r.session.id}`);
+    ctx.output.out(`Started agent session ${r.sessionInfo.id}: ${sessionLine(r.sessionInfo)}`);
+    ctx.output.out(r.runInfo === undefined ? `Give it work with: finisherd agent prompt ${r.sessionInfo.id} <text>` : `Run ${r.runInfo.id} started. Follow it with: finisherd agent watch ${r.sessionInfo.id}`);
   }
   return 0;
 }
@@ -161,14 +166,18 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
 }
 
 /** One node as a line for a person (`agent watch`, `agent show --nodes`). */
-export function nodeLine(n: Node): string {
+export function nodeLine(n: Omit<Node, "session">): string {
   const p = (n.payload ?? {}) as Record<string, unknown>;
   const text = (v: unknown, max = 500) => {
     const s = typeof v === "string" ? v : JSON.stringify(v ?? null);
     return safe(s.length > max ? `${s.slice(0, max)}…` : s);
   };
+  const large = n.blobRef === undefined ? undefined : `(large: ${n.blobRef.slice(0, 12)}…)`;
   const body = (() => {
-    if (n.blobRef !== undefined) return `(large: ${n.blobRef.slice(0, 12)}…)`;
+    // A tool call: the provider's form (`raw`); a large one's input is in its blob (#322).
+    const raw = n.kind === "toolCall" ? rawOf(n.payload) : undefined;
+    if (raw !== undefined) return `${text(raw.tool, 64)} ${raw.input === undefined && large !== undefined ? large : text(raw.input, 300)}`;
+    if (large !== undefined) return large;
     switch (n.kind) {
       case "userMessage":
         return `${p.trigger === "steer" ? "steer" : "you"}: ${text(p.text)}`;
@@ -179,8 +188,6 @@ export function nodeLine(n: Node): string {
       }
       case "reasoning":
         return text(p.text ?? p.summary ?? "(reasoning)");
-      case "toolCall":
-        return `${text(p.tool, 64)} ${text(p.input, 300)}`;
       case "toolResult":
         return `${p.ok === true ? "ok" : "failed"} ${text(p.output, 300)}`;
       case "error":
@@ -201,13 +208,13 @@ export function nodeLine(n: Node): string {
  */
 export function answerHint(a: Approval): string {
   const daily = a.kind === "budget" && (a.subject as { kind?: unknown } | null)?.kind === "dailyMoney";
-  return daily ? `the server's daily money budget is used up; it clears at 00:00 UTC, then finisherd agent resume ${a.sessionId}` : `finisherd agent approve ${a.id} allow|deny`;
+  return daily ? `the server's daily money budget is used up; it clears at 00:00 UTC, then finisherd agent resume ${a.session}` : `finisherd agent approve ${a.id} allow|deny`;
 }
 
 export function itemLine(i: WatchItem): string | undefined {
   switch (i.type) {
     case "nodeAdded":
-      return nodeLine(i.node);
+      return nodeLine(i.nodeInfo);
     case "statusChanged":
       return `-- ${i.status}${i.reason === undefined ? "" : ` (${safe(i.reason)})`}`;
     case "approvalOpened":
@@ -221,7 +228,7 @@ async function show(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   onlyFlags(ctx.args, "agent show", ["nodes", "json"]);
   const id = idOf("show", rest);
   const r = await withConnection(ctx, async (c) => {
-    const got = await call<{ session: Session; runs: Run[]; approvals: Approval[] }>(c, "agent.session.get", { sessionId: id });
+    const got = await call<{ sessionInfo: Session; runs: Run[]; approvals: Approval[] }>(c, "agent.session.get", { sessionId: id });
     if (!has(ctx.args, "nodes")) return { ...got, nodes: undefined };
     // The stored nodes come first on a watch, then the status: stop at the status.
     const nodes: Node[] = [];
@@ -230,7 +237,7 @@ async function show(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
     const s = c.stream("agent.watch", { sessionId: id }, (v) => {
       const item = v as WatchItem;
       if (stopped) return;
-      if (item.type === "nodeAdded") nodes.push(item.node);
+      if (item.type === "nodeAdded") nodes.push(item.nodeInfo);
       else if (item.type === "statusChanged") {
         stopped = true;
         stop();
@@ -243,10 +250,10 @@ async function show(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
     return { ...got, nodes };
   });
   if (has(ctx.args, "json")) {
-    ctx.output.out(JSON.stringify(r.nodes === undefined ? { session: r.session, runs: r.runs, approvals: r.approvals } : r));
+    ctx.output.out(JSON.stringify(r.nodes === undefined ? { sessionInfo: r.sessionInfo, runs: r.runs, approvals: r.approvals } : r));
     return 0;
   }
-  const s = r.session;
+  const s = r.sessionInfo;
   ctx.output.out(sessionLine(s));
   if (s.statusReason !== undefined) ctx.output.out(`reason: ${safe(s.statusReason)}`);
   ctx.output.out(`usage: ${s.usage.input} in, ${s.usage.output} out, ${(s.usage.moneyMicros / 1_000_000).toFixed(4)} USD${s.usage.costBasis === undefined ? "" : ` (${s.usage.costBasis})`}`);
@@ -261,9 +268,9 @@ async function send(ctx: CommandContext, verb: "prompt" | "steer", rest: Readonl
   const id = idOf(verb, rest, true);
   const text = rest.slice(1).join(" ");
   if (text.trim() === "") usage(`agent ${verb} needs the text after the session id`);
-  const r = await withConnection(ctx, (c) => call<{ run?: Run; queued?: boolean }>(c, `agent.session.${verb}`, { sessionId: id, text }));
+  const r = await withConnection(ctx, (c) => call<{ runInfo?: Run; queued?: boolean }>(c, `agent.session.${verb}`, { sessionId: id, text }));
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
-  else if (verb === "prompt") ctx.output.out(`Run ${r.run!.id} started. Follow it with: finisherd agent watch ${id}`);
+  else if (verb === "prompt") ctx.output.out(`Run ${r.runInfo!.id} started. Follow it with: finisherd agent watch ${id}`);
   else ctx.output.out(r.queued ? "Queued for the next run." : "Sent to the running turn.");
   return 0;
 }
@@ -276,9 +283,9 @@ async function control(ctx: CommandContext, verb: "interrupt" | "resume" | "end"
   const prompt = verb === "resume" ? rest.slice(1).join("\n\n") : "";
   const resend = verb === "resume" && has(ctx.args, "resend-returned") ? { resendReturned: true } : {};
   const id = idOf(verb, prompt === "" ? rest : rest.slice(0, 1));
-  const r = await withConnection(ctx, (c) => call<{ session: Session; run?: Run }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
-  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.run === undefined ? { session: r.session } : r));
-  else ctx.output.out(`${sessionLine(r.session)}${verb === "end" && r.session.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.run === undefined ? "" : `\nRun ${r.run.id} started. Follow it with: finisherd agent watch ${id}`}`);
+  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; runInfo?: Run }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
+  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.runInfo === undefined ? { sessionInfo: r.sessionInfo } : r));
+  else ctx.output.out(`${sessionLine(r.sessionInfo)}${verb === "end" && r.sessionInfo.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.runInfo === undefined ? "" : `\nRun ${r.runInfo.id} started. Follow it with: finisherd agent watch ${id}`}`);
   return 0;
 }
 
@@ -288,7 +295,7 @@ async function rollback(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   const id = idOf("rollback", rest);
   const to = one(ctx.args, "to-run");
   if (to === undefined || !/^\d+$/.test(to)) usage("agent rollback needs --to-run <seq>, a run's number (0: before the first)", "List the runs with `finisherd agent show <id>`.");
-  type Answer = { session: Session; undone: string[]; branches: string[]; conversation: "rolledBack" | "kept"; restored?: string[]; archived?: string[]; warning?: string };
+  type Answer = { sessionInfo: Session; undone: string[]; branches: string[]; conversation: "rolledBack" | "kept"; restored?: string[]; archivedBranches?: string[]; warnings?: AgentWarning[] };
   const r = await withConnection(ctx, (c) => call<Answer>(c, "agent.session.rollback", { sessionId: id, toRun: Number(to) }));
   if (has(ctx.args, "json")) {
     ctx.output.out(JSON.stringify(r));
@@ -296,10 +303,10 @@ async function rollback(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   }
   ctx.output.out(`Rolled ${id} back to run ${to}: ${r.undone.length} transaction(s) undone on ${r.branches.length} branch(es).`);
   if ((r.restored ?? []).length > 0) ctx.output.out(`Redid ${r.restored!.length} of its later undo(s): what they took back is back.`);
-  if ((r.archived ?? []).length > 0) ctx.output.out(`Left archived branch(es) as they were: ${safe(r.archived!.join(", "))}.`);
+  if ((r.archivedBranches ?? []).length > 0) ctx.output.out(`Left archived branch(es) as they were: ${safe(r.archivedBranches!.join(", "))}.`);
   if (r.conversation === "kept") ctx.output.out("Its provider keeps the later runs in its own history (it cannot roll back); the session goes on from there.");
-  if (r.warning !== undefined) ctx.output.err(`finisherd: warning: ${safe(r.warning)}`);
-  ctx.output.out(sessionLine(r.session));
+  for (const w of r.warnings ?? []) ctx.output.err(`finisherd: warning: ${safe(w.code)}: ${safe(w.message)}`);
+  ctx.output.out(sessionLine(r.sessionInfo));
   return 0;
 }
 
@@ -383,14 +390,25 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
     if (found === undefined) throw consoleError("APPROVAL_NOT_FOUND", "no open approval with that id", { id }, "list them with `finisherd agent show <session>`");
     const subject = (found.subject ?? {}) as { kind?: unknown; used?: unknown; limit?: unknown };
     if (pairs.length > 0 && found.kind !== "budget") usage(`--add raises a budget approval; this one is ${found.kind}`);
+    // A scope the card does not offer (its `rememberScopes`, #672) is refused before the question, as the server would.
+    const offered = (found.subject as { rememberScopes?: unknown } | null)?.rememberScopes;
+    if (remember !== undefined && Array.isArray(offered) && !offered.includes(remember)) {
+      // As the server answers (`approvals.ts`): `notRememberable` under `remember: false`, else the
+      // scope's refusal, none offered included (a command no rule can hold: `notExact`, #756).
+      const e = !rememberable(found) ? notRememberable(found) : scopeRefused(found, remember);
+      throw consoleError(e.code, `${e.message} (${String((e.details as { reason?: unknown } | undefined)?.reason)})`, e.details as Record<string, unknown>, e.fix);
+    }
     const raised = pairs.map(([k, v]) => [k ?? String(subject.kind), v] as const);
     const raise = raised.length === 0 ? undefined : Object.assign({}, ...raised.map(([k, v]) => addFor(k, v))) as Record<string, number>;
     const by = raised.map(([k, v]) => `its ${k} budget by ${v}`).join(" and ");
     const what =
       decision === "deny"
-        ? `This denies approval ${id} (${found.kind}) of session ${found.sessionId}.`
-        : `This allows approval ${id} (${found.kind}) of session ${found.sessionId}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
-    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String((found.subject as { command?: unknown } | null)?.command ?? found.kind))} ${remember === "session" ? "for this session" : remember === "project" ? "in the project's shared finisher.rules.json" : "for this project, on this server only"}.`;
+        ? `This denies approval ${id} (${found.kind}) of session ${found.session}.`
+        : `This allows approval ${id} (${found.kind}) of session ${found.session}${raise === undefined ? "" : `, raising ${by}`}${found.kind === "budget" ? ", and resumes the session" : ""}.`;
+    // At project, a portable card's rule is its portable name (#687 P1), what the file gets.
+    const named = found.subject as { command?: unknown; portable?: unknown } | null;
+    const ruleText = remember === "project" && typeof named?.portable === "string" ? named.portable : (named?.command ?? found.kind);
+    const remembered = remember === undefined ? "" : ` It also adds a rule: ${decision} ${safe(String(ruleText))} ${remember === "session" ? "for this session" : remember === "project" ? `in the project's shared finisher.remembered.json${workspaceReach(decision, String(ruleText))}${rootReach(decision, String(ruleText), String(named?.command))}` : "for this project, on this server only"}.`;
     return confirmed<{ approval: Approval; rule?: { id: string; layer: string }; notice?: string }>(c, ctx.prompt, `${what}${remembered}`, proceed, "agent.approval.answer", {
       id,
       decision,
@@ -402,7 +420,7 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
   else {
     ctx.output.out(`Approval ${approval.id}: ${approval.status}${approval.decision === undefined ? "" : ` (${approval.decision})`}.`);
     if (rule !== undefined) {
-      const how = rule.layer === "project" ? "edit the project's finisher.rules.json" : `\`finisherd agent rules rm ${rule.id}\``;
+      const how = rule.layer === "project" ? `\`finisherd agent rules rm ${rule.id}\` on this server (a hand edit of finisher.remembered.json is seen only at this server's next read of the project's rules)` : `\`finisherd agent rules rm ${rule.id}\``;
       ctx.output.out(`Rule ${rule.id} added (${rule.layer} layer); to remove it, ${how}.`);
     }
     if (notice !== undefined) ctx.output.out(safe(notice));
@@ -411,21 +429,25 @@ async function approve(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
 }
 
 async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
-  onlyFlags(ctx.args, "agent delete", []);
+  onlyFlags(ctx.args, "agent delete", ["gc-workspace"]);
   const id = idOf("delete", rest);
+  const gc = has(ctx.args, "gc-workspace");
   requireTty(ctx.prompt, "agent delete");
-  await withConnection(ctx, async (c) => {
-    const { session } = await call<{ session: Session }>(c, "agent.session.get", { sessionId: id });
-    return confirmed(
+  const r = await withConnection(ctx, async (c) => {
+    const { sessionInfo: session } = await call<{ sessionInfo: Session }>(c, "agent.session.get", { sessionId: id });
+    return confirmed<{ gc?: { deletedFiles: readonly string[]; bytes: number; skipped: readonly unknown[]; more?: true }; gcError?: { code: string; message: string; fix?: string } }>(
       c,
       ctx.prompt,
-      `This deletes agent session ${id} (${session.role}, ${session.status}): it ends now and its conversation, runs and approvals are removed. ${session.rootBranch === undefined ? "" : `Its branch ${session.rootBranch} stays. `}What the journal recorded under your consent stays too.`,
+      `This deletes agent session ${id} (${session.role}, ${session.status}): it ends now and its conversation, runs and approvals are removed. ${session.rootBranch === undefined ? "" : `Its branch ${session.rootBranch} stays. `}${gc ? `Its unregistered files in workspace/${id}/, and the copies it placed in assets/ that no commit ever named and that are 24 h old or more, are deleted too. ` : ""}What the journal recorded under your consent stays too.`,
       typeName("session id's first 8 characters", id.slice(0, 8)),
       "agent.session.delete",
-      { sessionId: id },
+      { sessionId: id, ...(gc ? { gcWorkspace: true } : {}) },
     );
   });
   ctx.output.out(`Deleted agent session ${id}.`);
+  // #731: the folder's files went with it; one the gc could not reach stays for `workspace gc`.
+  if (r.gc !== undefined) ctx.output.out(`Deleted ${r.gc.deletedFiles.length} workspace files (${r.gc.bytes} bytes)${r.gc.skipped.length > 0 ? `, ${r.gc.skipped.length} skipped` : ""}${r.gc.more === true ? "; more remain: run finisherd workspace gc" : ""}.`);
+  if (r.gcError !== undefined) ctx.output.err(`The workspace files stay (${r.gcError.code}: ${r.gcError.message}); finisherd workspace gc collects them later.`);
   return 0;
 }
 
@@ -439,7 +461,7 @@ export interface ProviderLine {
   readonly planType?: string;
   readonly enabled?: boolean;
   readonly warnings?: ReadonlyArray<{ readonly code: string; readonly message: string; readonly fix?: string }>;
-  readonly problem?: { readonly code: string; readonly message: string };
+  readonly error?: { readonly code: string; readonly message: string };
 }
 
 /**
@@ -451,7 +473,7 @@ export function providerLine(p: ProviderLine): string[] {
   const how = [p.authMethod, p.planType === undefined ? undefined : `plan ${p.planType}`].filter((x) => x !== undefined).map((x) => safe(x));
   const signed = p.harness === "builtin" || p.signedIn === undefined || p.signedIn === null ? "" : p.signedIn ? `  signed in${how.length === 0 ? "" : ` (${how.join(", ")})`}` : "  not signed in";
   return [
-    `${p.harness}  ${p.detected ? "available" : "not available"}${p.version === undefined ? "" : `  ${safe(p.version)}`}${signed}${p.enabled === false ? "  off" : ""}${p.problem === undefined ? "" : `  ${p.problem.code}: ${safe(p.problem.message)}`}`,
+    `${p.harness}  ${p.detected ? "available" : "not available"}${p.version === undefined ? "" : `  ${safe(p.version)}`}${signed}${p.enabled === false ? "  off" : ""}${p.error === undefined ? "" : `  ${p.error.code}: ${safe(p.error.message)}`}`,
     ...(p.warnings ?? []).flatMap((w) => [`  warning: ${safe(w.code)}: ${safe(w.message)}`, ...(w.fix === undefined ? [] : [`  fix: ${safe(w.fix)}`])]),
   ];
 }

@@ -38,6 +38,8 @@ pub fn json_schema_with(extra: impl Fn(&mut SchemaGenerator)) -> Value {
         "title": "FinCore",
         // The model's schema version, which TypeScript exports as `SCHEMA_VERSION` (CORE-3).
         "x-schemaVersion": crate::model::SCHEMA_VERSION,
+        // The oldest model schema that reads what this one writes (arch D39).
+        "x-minReaderSchema": crate::model::MIN_READER_SCHEMA,
         "$defs": defs,
     })
 }

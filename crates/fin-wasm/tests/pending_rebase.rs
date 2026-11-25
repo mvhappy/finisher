@@ -206,12 +206,19 @@ fn queued_send_form_has_real_ids_and_new_base() {
     let mut s = server();
     let mut sess = session(&s);
     let a1 = s.id("a1");
-    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 4, 1))]))
-        .unwrap();
+    let p1 = [
+        op(clip(&a1, "$c", 4, 1)),
+        json!({"op": "effect.add", "item": "$c", "id": "$f", "kind": "blur"}),
+    ];
+    sess.propose(&proposal("p1", &p1)).unwrap();
     let form = sess.mark_sent("p1").unwrap();
+    let mut radius = json!({"op": "param.set", "item": "x", "value": 5.0,
+        "path": {"pending": "p1", "placeholder": "$f", "param": "radius"}});
+    radius["item"] = json!({"pending": "p1", "placeholder": "$c"});
     let p2 = [
         naming(op(trim("x", 1)), "item", "p1", "$c"),
         op(clip(&a1, "$d", 6, 1)),
+        radius,
     ];
     sess.propose(&proposal("p2", &p2)).unwrap();
     s.foreign("f1", vec![clip(&a1, "$x", 0, 1)]);
@@ -225,7 +232,48 @@ fn queued_send_form_has_real_ids_and_new_base() {
     assert_eq!(ops[0]["item"], json!(c.bindings["$c"]), "the real id");
     assert_eq!(ops[1]["id"], "$d", "its own placeholders are kept");
     assert_eq!(ops[1]["at"], "7", "mapped past f1");
+    assert_eq!(ops[2]["item"], json!(c.bindings["$c"]));
+    let path = format!("effects.{}.radius", c.bindings["$f"]);
+    assert_eq!(
+        ops[2]["path"],
+        json!(path),
+        "the path names the real effect id"
+    );
     drain(&mut sess, &mut s);
+}
+
+/// The concat names an earlier tx's effect in a later tx's path by its namespaced placeholder
+/// (`effects.$q0_f.radius`, #572): the queue is predicted as the store commits it, over a
+/// foreign record and with the sent tx's own record between.
+#[test]
+fn concat_path_ref_predicts_store_commit() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let add = json!({"op": "effect.add", "item": c2, "id": "$f", "kind": "blur"});
+    sess.propose(&proposal("p1", &[add])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    let path = json!({"pending": "p1", "placeholder": "$f", "param": "radius"});
+    let p2 = [
+        json!({"op": "param.set", "item": c2, "path": path, "value": 5.0}),
+        json!({"op": "keyframe.set", "item": c2, "path": path, "at": "1", "value": 2.0,
+            "interp": {"type": "linear"}}),
+    ];
+    sess.propose(&proposal("p2", &p2)).unwrap();
+    s.foreign("f1", vec![clip(&a1, "$x", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    let c = s.store.commit(form.tx).unwrap();
+    let p = sess.sent_prediction().expect("predicted");
+    assert_same(p.project, p.bindings, &s.head(), &c.bindings, "p1");
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "resolved"), ["p1"]);
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new());
+    drain(&mut sess, &mut s);
+    let head = serde_json::to_value(s.head()).unwrap();
+    let key = format!("effects.{}.radius", c.bindings["$f"]);
+    assert!(head.to_string().contains(&key), "{key} keyed in the head");
 }
 
 #[test]
@@ -327,15 +375,30 @@ fn pending_full() {
 
     // 1 MiB of op JSON, across the queue.
     let mut sess = session(&s);
-    let big = |n: usize| -> Value {
-        let path = format!("/media/{}.mov", "x".repeat(n));
+    // A location's path holds at most 4 KiB (arch D40): `n` bytes are spread over many adds.
+    let big = |n: usize| -> Vec<Value> {
         let video = VideoInfo::coded(64, 64, secs(30));
-        op(AssetAdd::media("$a", &path, secs(10), Some(video), None, "fp").into())
+        (0..=n / 4000)
+            .map(|i| {
+                let path = format!("media/{i}/{}.mov", "x".repeat(4000));
+                let at = fin_core::AssetLocation::project(path);
+                let fp = format!("fp2:{}", "0".repeat(64));
+                op(AssetAdd::media(
+                    format!("$a{i}"),
+                    at,
+                    secs(10),
+                    Some(video.clone()),
+                    None,
+                    fp,
+                )
+                .into())
+            })
+            .collect()
     };
-    sess.propose(&proposal("b1", &[big(PENDING_MAX_BYTES / 2)]))
+    sess.propose(&proposal("b1", &big(PENDING_MAX_BYTES / 2)))
         .unwrap();
     let e = sess
-        .propose(&proposal("b2", &[big(PENDING_MAX_BYTES / 2)]))
+        .propose(&proposal("b2", &big(PENDING_MAX_BYTES / 2)))
         .unwrap_err();
     assert_eq!(e.code, "PENDING_FULL", "{e:?}");
     assert_eq!(e.details["limit"], PENDING_MAX_BYTES);
@@ -412,13 +475,350 @@ fn server_only_refusal_drops() {
     drain(&mut sess, &mut s);
 }
 
-/// D41 follow-up (seen-rev plan Tasks 1–3): once the server refuses a position another author
-/// moved since the proposing rev (`MOVED_SINCE_SEEN`), the core runs the same judgment on every
-/// foreign record and drops such a tx before it is sent.
+/// What a judging session and its twin that does not judge (both stamped `test`) make of `ops`
+/// proposed as `p1` at the head once `foreign` was committed by `author`: the client's drop of
+/// `p1` (its error), and the store's answer to the twin's send of it (which drops it on a
+/// refusal). Both sessions have caught up.
+fn judged(
+    ops: impl Fn(&Server) -> Vec<Value>,
+    author: &str,
+    foreign: impl Fn(&Server) -> Vec<fin_core::Op>,
+) -> (
+    Server,
+    Session,
+    Option<Value>,
+    Result<fin_core::CommittedTx, CoreError>,
+) {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let mut twin = stamped(&s);
+    twin.set_seen_judgment(false);
+    let ops = ops(&s);
+    for x in [&mut sess, &mut twin] {
+        x.propose(&proposal("p1", &ops)).unwrap();
+    }
+    let f = foreign(&s);
+    s.try_foreign_as(author, "f1", f).unwrap();
+    catch_up(&mut sess, &s);
+    catch_up(&mut twin, &s);
+    let ev = events(&mut sess);
+    let dropped = ev
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "dropped" && e["txId"] == "p1")
+        .map(|e| e["error"].clone());
+    let sent = try_send(&mut twin, &mut s, "p1");
+    if let Err(e) = &sent {
+        twin.reject("p1", e.clone()).unwrap();
+    }
+    (s, sess, dropped, sent)
+}
+
+/// The reason of a seen-rev refusal's first conflict.
+fn reason(e: &Value) -> &Value {
+    &e["details"]["conflicts"][0]["reason"]
+}
+
+/// D41 (#599 item 2): under the stamp, another author's ripple moved where the queued insert and
+/// trim were written at their proposing rev. The client drops it before it is sent, with the
+/// refusal the store gives the same tx sent unjudged (`MOVED_SINCE_SEEN`), not the mapped edit of
+/// `foreign_ripple_moves_queued_trim`.
 #[test]
-#[ignore = "seen-rev judgment (seen-rev plan Tasks 1–3)"]
 fn foreign_ripple_drops_when_stamped() {
-    unimplemented!("drop a queued tx whose position a stamped foreign record moved");
+    let (s, sess, dropped, sent) = judged(
+        |s| vec![op(clip(&s.id("a1"), "$d", 14, 1)), op(trim("$d", 1))],
+        "other",
+        |s| vec![clip(&s.id("a1"), "$x", 0, 1)],
+    );
+    let dropped = dropped.expect("dropped by the client");
+    let refused = serde_json::to_value(sent.expect_err("refused by the store")).unwrap();
+    assert_eq!(dropped["code"], "CONFLICT", "{dropped}");
+    assert_eq!(reason(&dropped), "MOVED_SINCE_SEEN", "{dropped}");
+    assert_eq!(reason(&dropped), reason(&refused), "{refused}");
+    assert_eq!(states(&sess), json!([]));
+    assert_eq!(sess.speculative(), sess.project(), "nothing is drawn");
+    assert_eq!(sess.rev(), s.rev());
+}
+
+/// The same ripple by the user's own second device (the stamped author): never judged, the
+/// queued tx is mapped past it and the store commits it.
+#[test]
+fn own_device_ripple_keeps_queued_trim_when_stamped() {
+    let (s, sess, dropped, sent) = judged(
+        |s| vec![op(clip(&s.id("a1"), "$d", 14, 1)), op(trim("$d", 1))],
+        "test",
+        |s| vec![clip(&s.id("a1"), "$x", 0, 1)],
+    );
+    assert_eq!(dropped, None);
+    sent.expect("committed by the store");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+    assert_eq!(pending_span(&sess, "p1", "$d"), span("15", "2"));
+    let mut sess = sess;
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+}
+
+/// Another author's trim of the item a queued effect is added to: the rebase maps it, the
+/// seen-rev judgment refuses it (`CHANGED_SINCE_SEEN`), client and store alike.
+#[test]
+fn foreign_change_drops_when_stamped() {
+    let add = |s: &Server| {
+        vec![json!({"op": "effect.add", "item": s.id("c2"), "id": "$f", "kind": "blur"})]
+    };
+    let (_, sess, dropped, sent) = judged(add, "other", |s| vec![trim(&s.id("c2"), -1)]);
+    let dropped = dropped.expect("dropped by the client");
+    let refused = serde_json::to_value(sent.expect_err("refused by the store")).unwrap();
+    assert_eq!(reason(&dropped), "CHANGED_SINCE_SEEN", "{dropped}");
+    assert_eq!(reason(&dropped), reason(&refused), "{refused}");
+    assert_eq!(states(&sess), json!([]));
+}
+
+/// A stamped session sends `seenRev`, the rev each tx was proposed at, for its whole life (also
+/// once an earlier own edit resolving advanced its `baseRev`), with the generation it was read
+/// at; an unstamped one sends neither.
+#[test]
+fn seen_rev_is_the_proposing_rev() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 0, 1))]))
+        .unwrap();
+    send(&mut sess, &mut s, "p1");
+    catch_up(&mut sess, &s);
+    let form = sess.mark_sent("p2").unwrap();
+    assert_eq!((form.tx.base_rev, form.tx.seen_rev), (3, Some(2)));
+    let g = s.store.generation_token(fin_store::MAIN);
+    let sg = form.seen_generation.clone().expect("seenGeneration");
+    assert_eq!((sg.incarnation, sg.n), (g.incarnation, g.n));
+    let wire = serde_json::to_value(&form).unwrap();
+    assert_eq!(wire["tx"]["seenRev"], 2, "{wire}");
+    assert_eq!(wire["seenGeneration"]["n"], g.n, "{wire}");
+    commit_form(&mut s, form).unwrap();
+    catch_up(&mut sess, &s);
+    assert_converged(&sess, &s);
+
+    let mut plain = session(&s);
+    plain
+        .propose(&proposal("p3", &[op(clip(&a1, "$e", 0, 1))]))
+        .unwrap();
+    let form = plain.mark_sent("p3").unwrap();
+    assert_eq!((form.tx.seen_rev, form.seen_generation), (None, None));
+}
+
+/// The stamp needs the snapshot's generation: `seenRev` is never sent without it.
+#[test]
+fn stamp_needs_a_generation() {
+    let s = server();
+    let (rev, project) = s.store.snapshot(fin_store::MAIN).unwrap();
+    let json = serde_json::to_string(&project).unwrap();
+    let mut sess = Session::from_snapshot(&json, rev, None).unwrap();
+    let e = sess.set_author(Some("test")).unwrap_err();
+    assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
+    sess.set_author(None).unwrap();
+}
+
+/// Past the records the session holds (the window), a tx is not judged: it is sent as it is and
+/// the server decides.
+#[test]
+fn unheld_window_sends_as_is() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    sess.set_prediction_window(1);
+    let a1 = s.id("a1");
+    sess.propose(&proposal(
+        "p1",
+        &[op(clip(&a1, "$d", 14, 1)), op(trim("$d", 1))],
+    ))
+    .unwrap();
+    // The user's second device first (nothing to judge), then another author: the window of
+    // one record no longer holds the first.
+    s.try_foreign_as("test", "f1", vec![clip(&a1, "$x", 0, 1)])
+        .unwrap();
+    s.foreign("f2", vec![clip(&a1, "$y", 0, 1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(of_type(&events(&mut sess), "dropped"), Vec::<String>::new());
+    let e = try_send(&mut sess, &mut s, "p1").unwrap_err();
+    let refused = serde_json::to_value(&e).unwrap();
+    assert_eq!(reason(&refused), "MOVED_SINCE_SEEN", "{refused}");
+    sess.reject("p1", e).unwrap();
+    assert_eq!(of_type(&events(&mut sess), "dropped"), ["p1"]);
+}
+
+/// The `dropped` events of `ev`: `(txId, reason of its first conflict, because)`.
+fn drops_of(ev: &Value) -> Vec<(String, Value, Value)> {
+    ev.as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == "dropped")
+        .map(|e| {
+            let id = e["txId"].as_str().unwrap().to_string();
+            (id, reason(&e["error"]).clone(), e["because"].clone())
+        })
+        .collect()
+}
+
+/// An effect added to `item` as `$f`.
+fn blur(item: &str) -> Value {
+    json!({"op": "effect.add", "item": item, "id": "$f", "kind": "blur"})
+}
+
+/// Review fix (#599): a queued tx is not judged while the sent tx is in flight, as the judgment
+/// counts it committed. Here the sent move of c2 to 14 and the queued insert at 14 meet another
+/// author's trim of c2: with the move committed the insert would be refused, but the store
+/// refuses the move, and the insert, judged again without it, is committed.
+#[test]
+fn in_flight_sent_premise_drops_nothing() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (a1, c2) = (s.id("a1"), s.id("c2"));
+    let moved = op(move_to(&c2, "t1", 14, InsertMode::Overwrite));
+    sess.propose(&proposal("p1", &[moved])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$n", 14, 1))]))
+        .unwrap();
+    s.foreign("f1", vec![trim(&c2, -1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(drops_of(&events(&mut sess)), []);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    let e = commit_form(&mut s, form).expect_err("the store refuses the move");
+    assert!(
+        serde_json::to_value(&e).unwrap()["details"]["seen"].is_object(),
+        "{e:?}"
+    );
+    sess.reject("p1", e).unwrap();
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1"], "{ev}");
+    assert_eq!(states(&sess), json!([["p2", "queued"]]));
+    drain(&mut sess, &mut s);
+    assert_converged(&sess, &s);
+}
+
+/// Review fix (#599): the queued tx behind an in-flight sent one is judged once the sent tx
+/// resolves; another author's trim of c3 refuses the effect queued on it then, not before.
+#[test]
+fn judged_once_the_sent_tx_resolves() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (c1, c3) = (s.id("c1"), s.id("c3"));
+    sess.propose(&proposal("p1", &[blur(&c1)])).unwrap();
+    let form = sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[blur(&c3)])).unwrap();
+    s.foreign("f1", vec![trim(&c3, -1)]);
+    catch_up(&mut sess, &s);
+    assert_eq!(drops_of(&events(&mut sess)), []);
+    commit_form(&mut s, form).expect("the store commits p1");
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let changed = json!("CHANGED_SINCE_SEEN");
+    assert_eq!(drops_of(&ev), [("p2".into(), changed, Value::Null)], "{ev}");
+    assert_eq!(states(&sess), json!([]));
+    assert_converged(&sess, &s);
+}
+
+/// Review fix (#599): a judged drop of the head is answered as the server's refusal of it sent
+/// now (frame moved to the head, the rest rebased past it), not removed in the frame (as a
+/// withdrawal is): there p3's overwrite at 13 meets p0's extension of c3 to 13 and is dropped,
+/// though the store commits it. (`judges_as_the_store`'s shrunk case.)
+#[test]
+fn judged_head_drop_keeps_what_the_store_commits() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (a1, c1, c3) = (s.id("a1"), s.id("c1"), s.id("c3"));
+    let mut extend = op(trim(&c3, 1));
+    extend["mode"] = "overwrite".into();
+    sess.propose(&proposal("p0", &[extend])).unwrap();
+    let moved = op(move_to(&c1, "t1", 14, InsertMode::Overwrite));
+    sess.propose(&proposal("p1", &[moved])).unwrap();
+    s.try_foreign_as("test", "f2", vec![split(&c1, 1, "$r")])
+        .unwrap();
+    catch_up(&mut sess, &s);
+    let over = clip_on(&a1, "$n", "t1", 13, 1, InsertMode::Overwrite);
+    sess.propose(&proposal("p3", &[op(over)])).unwrap();
+    s.foreign("f4", vec![clip(&a1, "$x", 13, 1)]);
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let drops = drops_of(&ev);
+    assert_eq!(drops.len(), 1, "{ev}");
+    assert_eq!(drops[0].0, "p0", "{ev}");
+    assert_eq!(states(&sess), json!([["p1", "queued"], ["p3", "queued"]]));
+    drain(&mut sess, &mut s);
+    assert_converged(&sess, &s);
+    let records = s.store.ops_since(fin_store::MAIN, 4).unwrap();
+    let ids: Vec<String> = records.into_iter().map(|c| c.tx.tx_id).collect();
+    assert_eq!(ids, ["p1", "p3"]);
+}
+
+/// Review fix (#599): a judged drop of a queued tx behind the head takes what names its
+/// entities with it (`because` it); the head stays and the store commits it.
+#[test]
+fn judged_drop_takes_its_dependants() {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let (c1, c3) = (s.id("c1"), s.id("c3"));
+    sess.propose(&proposal("p1", &[blur(&c1)])).unwrap();
+    sess.propose(&proposal("p2", &[blur(&c3)])).unwrap();
+    let path = json!({"pending": "p2", "placeholder": "$f", "param": "radius"});
+    let set = json!({"op": "param.set", "item": c3, "path": path, "value": 5.0});
+    sess.propose(&proposal("p3", &[set])).unwrap();
+    s.foreign("f1", vec![trim(&c3, -1)]);
+    catch_up(&mut sess, &s);
+    let ev = events(&mut sess);
+    let changed = json!("CHANGED_SINCE_SEEN");
+    let expect = [
+        ("p2".to_string(), changed, Value::Null),
+        ("p3".to_string(), Value::Null, json!("p2")),
+    ];
+    assert_eq!(drops_of(&ev), expect, "{ev}");
+    assert_eq!(states(&sess), json!([["p1", "queued"]]));
+    drain(&mut sess, &mut s);
+    assert_converged(&sess, &s);
+}
+
+/// Review fix (#599): a window longer than `SEEN_WINDOW_MAX` records is refused `SEEN_TOO_OLD`
+/// by the store whoever wrote them, the user's own second device too; the client drops it alike
+/// (and not one record earlier).
+#[test]
+fn too_old_window_drops_as_the_store() {
+    use fin_core::rebase::SEEN_WINDOW_MAX;
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let mut twin = stamped(&s);
+    twin.set_seen_judgment(false);
+    let (c1, c3) = (s.id("c1"), s.id("c3"));
+    for x in [&mut sess, &mut twin] {
+        x.propose(&proposal("p1", &[blur(&c1)])).unwrap();
+    }
+    for n in 0..SEEN_WINDOW_MAX {
+        let by = if n % 2 == 0 { 1 } else { -1 };
+        s.try_foreign_as("test", &format!("f{n}"), vec![trim(&c3, by)])
+            .unwrap();
+    }
+    catch_up(&mut sess, &s);
+    assert_eq!(drops_of(&events(&mut sess)), []);
+    s.try_foreign_as("test", "last", vec![trim(&c3, 1)])
+        .unwrap();
+    catch_up(&mut sess, &s);
+    catch_up(&mut twin, &s);
+    let ev = events(&mut sess);
+    let old = json!("SEEN_TOO_OLD");
+    assert_eq!(
+        drops_of(&ev),
+        [("p1".into(), old.clone(), Value::Null)],
+        "{ev}"
+    );
+    let e = try_send(&mut twin, &mut s, "p1").expect_err("refused by the store");
+    let refused = serde_json::to_value(&e).unwrap();
+    assert_eq!(reason(&refused), &old, "{refused}");
+    let dropped = &ev
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "dropped")
+        .unwrap()["error"];
+    assert_eq!(dropped["details"]["seen"], refused["details"]["seen"]);
 }
 
 /// A sent caption that fits, a queued clip, then another author's size change that makes the
@@ -478,6 +878,26 @@ fn own_record_after_failed_prediction_resolves() {
     // The held clip is released and drawn.
     assert_eq!(states(&sess), json!([["p2", "queued"]]));
     assert_eq!(pending_span(&sess, "p2", "$c"), span("12", "1"));
+    drain(&mut sess, &mut s);
+}
+
+/// #599: a held queue (the sent tx's prediction failed under the measurer) that a new measurer
+/// predicts again is drawn again, each tx reported `rebased` once; its record then resolves it.
+/// Beyond `new_measurer_recomputes_the_queue`: the events (each `rebased` once, none dropped),
+/// the successor's drawn span, and the resolve after.
+#[test]
+fn remeasure_releases_a_held_queue() {
+    let (mut s, mut sess, _) = held();
+    sess.take_events();
+    sess.set_measurer(None);
+    assert_eq!(states(&sess), json!([["p1", "sent"], ["p2", "queued"]]));
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "rebased"), ["p1", "p2"], "{ev}");
+    assert_eq!(of_type(&ev, "dropped"), Vec::<String>::new(), "{ev}");
+    assert!(sess.sent_prediction().is_some());
+    assert_eq!(pending_span(&sess, "p2", "$c"), span("12", "1"));
+    catch_up(&mut sess, &s);
+    assert_eq!(of_type(&events(&mut sess), "resolved"), ["p1"]);
     drain(&mut sess, &mut s);
 }
 
@@ -612,6 +1032,9 @@ fn later_own_record_counts_toward_the_window() {
             schema_version: fin_core::SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![clip(&a1, "$d", 0, 1)],
         })
         .unwrap();
@@ -697,6 +1120,55 @@ fn new_measurer_recomputes_the_queue() {
     assert!(sess.sent_prediction().is_some());
 }
 
+/// #599: a new measurer that changes nothing drawn reports nothing.
+#[test]
+fn remeasure_without_change_reports_nothing() {
+    let mut s = server();
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    sess.propose(&proposal("p1", &[op(clip(&a1, "$c", 12, 2))]))
+        .unwrap();
+    sess.mark_sent("p1").unwrap();
+    sess.propose(&proposal("p2", &[op(clip(&a1, "$d", 14, 1))]))
+        .unwrap();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    assert_eq!(events(&mut sess), json!([]));
+    sess.set_measurer(None);
+    assert_eq!(events(&mut sess), json!([]));
+    drain(&mut sess, &mut s);
+}
+
+/// #599: a new measurer reports `rebased` only for the txs whose drawn part changed: the
+/// overflowing caption is dropped, the caption after it is drawn with another id, and the clip
+/// after both is drawn as it was.
+#[test]
+fn remeasure_reports_only_the_changed() {
+    let mut s = server();
+    with_captions(&mut s);
+    let mut sess = session(&s);
+    let a1 = s.id("a1");
+    let long = caption(
+        &s,
+        "$k",
+        0,
+        "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+    );
+    sess.propose(&proposal("p1", &[op(long)])).unwrap();
+    sess.propose(&proposal("p2", &[op(caption(&s, "$k", 4, "abcdefghijkl"))]))
+        .unwrap();
+    sess.propose(&proposal("p3", &[op(clip(&a1, "$c", 12, 1))]))
+        .unwrap();
+    let before = sess.pending_bindings("p2").unwrap().clone();
+    sess.take_events();
+    sess.set_measurer(Some(Box::new(measurer())));
+    let ev = events(&mut sess);
+    assert_eq!(of_type(&ev, "dropped"), ["p1"], "{ev}");
+    assert_ne!(sess.pending_bindings("p2").unwrap(), &before);
+    assert_eq!(of_type(&ev, "rebased"), ["p2"], "{ev}");
+    drain(&mut sess, &mut s);
+}
+
 /// #574: a schema-1 proposal is normalized as the store commits it (its `clip.*` aliases
 /// become `item.*` ops, schema current) before it is applied; one holding a later op kind is
 /// `SCHEMA_VERSION`, as the store refuses it.
@@ -724,4 +1196,178 @@ fn schema_one_proposal_is_normalized() {
     let e = sess.propose(&p2.to_string()).unwrap_err();
     assert_eq!(e.code, "SCHEMA_VERSION", "{e:?}");
     drain(&mut sess, &mut s);
+}
+
+/// What happens between T1 (a pending insert of a key at 1 s) and T2 (a later time-form set or
+/// remove at 1 s), #623.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Then {
+    /// T1 commits as predicted.
+    Commits,
+    /// Once T1 committed, another author edits, moves or removes its key before T2 lands.
+    Edits,
+    Moves,
+    Removes,
+}
+
+/// The radius path of the blur committed on `c2`.
+fn radius(s: &Server) -> String {
+    let fx = s.head().timelines[0].tracks[0].items[1].common.effects[0]
+        .id
+        .clone();
+    format!("effects.{fx}.radius")
+}
+
+/// A server whose `c2` has a committed blur.
+fn blurred() -> Server {
+    let mut s = server();
+    let add = json!({"op": "effect.add", "item": s.id("c2"), "id": "$f", "kind": "blur"});
+    s.foreign("f0", vec![serde_json::from_value(add).unwrap()]);
+    s
+}
+
+fn t1(s: &Server) -> Value {
+    json!({"op": "keyframe.set", "item": s.id("c2"), "path": radius(s), "at": "1",
+        "value": 2.0, "interp": {"type": "linear"}})
+}
+
+/// T2: a time-form set (`remove`: a remove) of the key at 1 s.
+fn t2(s: &Server, remove: bool) -> Value {
+    if remove {
+        json!({"op": "keyframe.remove", "item": s.id("c2"), "path": radius(s), "at": "1"})
+    } else {
+        json!({"op": "keyframe.set", "item": s.id("c2"), "path": radius(s), "at": "1",
+            "value": 7.0, "interp": {"type": "linear"}})
+    }
+}
+
+/// Another author's edit of the key `key` (T1's, committed).
+fn foreign_on(s: &mut Server, then: Then, key: &str) {
+    let (item, path) = (s.id("c2"), radius(s));
+    let o = match then {
+        Then::Commits => return,
+        Then::Edits => json!({"op": "keyframe.set", "item": item, "path": path, "key": key,
+            "value": 3.0, "interp": {"type": "linear"}}),
+        Then::Moves => json!({"op": "keyframe.set", "item": item, "path": path, "key": key,
+            "at": "2", "value": 2.0, "interp": {"type": "linear"}}),
+        Then::Removes => json!({"op": "keyframe.remove", "item": item, "path": path, "key": key}),
+    };
+    s.foreign("g1", vec![serde_json::from_value(o).unwrap()]);
+}
+
+/// Sends what is pending, in order, until nothing is: a refusal is rejected. The drops, as
+/// `of_type` gives them, with their error codes.
+fn settle(sess: &mut Session, s: &mut Server) -> Vec<(String, String)> {
+    let mut dropped = Vec::new();
+    let mut take = |sess: &mut Session| {
+        let ev = events(sess);
+        for e in ev
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "dropped")
+        {
+            let mut who = e["txId"].as_str().unwrap().to_string();
+            if let Some(b) = e["because"].as_str() {
+                who = format!("{who}<{b}");
+            }
+            dropped.push((who, e["error"]["code"].as_str().unwrap().to_string()));
+        }
+    };
+    catch_up(sess, s);
+    take(sess);
+    while let Some(row) = sess.pending().first().cloned() {
+        if let Err(e) = try_send(sess, s, &row.tx_id) {
+            sess.reject(&row.tx_id, e).unwrap();
+        }
+        catch_up(sess, s);
+        take(sess);
+    }
+    assert_converged(sess, s);
+    dropped
+}
+
+/// The head, its store-minted ids made comparable across servers.
+fn shape(s: &Server) -> String {
+    let mut head = s.head();
+    head.id = String::new();
+    serde_json::to_string(&head).unwrap().replace(&s.tag, "TAG")
+}
+
+/// T1 then T2 under `then`; with `queued`, T2 is proposed while T1 is pending, else once T1
+/// committed (the control). The head and the drops.
+fn bind_once(remove: bool, then: Then, queued: bool) -> (String, Vec<(String, String)>) {
+    let mut s = blurred();
+    let mut sess = session(&s);
+    sess.propose(&proposal("p1", &[t1(&s)])).unwrap();
+    if queued {
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+    }
+    let c = send(&mut sess, &mut s, "p1");
+    if !queued {
+        catch_up(&mut sess, &s);
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+    }
+    foreign_on(&mut s, then, &c.bindings["$kf0"]);
+    let dropped = settle(&mut sess, &mut s);
+    (shape(&s), dropped)
+}
+
+/// A time-form op is bound once, in the frame its author wrote it over (#623): T2 proposed
+/// over T1 pending ends as T2 proposed over T1 committed, whatever happens to T1's key.
+#[test]
+fn time_form_binds_once_over_pending_key() {
+    for remove in [false, true] {
+        for then in [Then::Commits, Then::Edits, Then::Moves, Then::Removes] {
+            let control = bind_once(remove, then, false);
+            let queued = bind_once(remove, then, true);
+            assert_eq!(queued, control, "remove: {remove}, {then:?}");
+            let refused = control.1.iter().any(|(_, code)| code == "KEYFRAME_EXISTS");
+            assert!(!refused, "remove: {remove}, {then:?}: {:?}", control.1);
+            if then == Then::Commits {
+                assert_eq!(control.1, Vec::<(String, String)>::new());
+            }
+        }
+    }
+}
+
+/// When T1 is lost (refused by the server, or withdrawn), T2 bound to its key is dropped
+/// because of it, never refused as a second insert at the time (#623).
+#[test]
+fn time_form_bound_to_lost_key_drops_because() {
+    for remove in [false, true] {
+        // Refused: another author keyed 1 s first.
+        let mut s = blurred();
+        let mut sess = session(&s);
+        sess.propose(&proposal("p1", &[t1(&s)])).unwrap();
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+        let form = sess.mark_sent("p1").unwrap();
+        let mut theirs = t1(&s);
+        theirs["value"] = 9.0.into();
+        s.foreign("g1", vec![serde_json::from_value(theirs).unwrap()]);
+        let before = shape(&s);
+        let e = s.store.commit(form.tx).map_err(core).unwrap_err();
+        assert_eq!(e.code, "CONFLICT", "{e:?}");
+        sess.reject("p1", e).unwrap();
+        let dropped = settle(&mut sess, &mut s);
+        let who: Vec<&str> = dropped.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(who, ["p1", "p2<p1"], "remove: {remove}: {dropped:?}");
+        assert_eq!(dropped[1].1, "NOT_FOUND", "remove: {remove}");
+        assert_eq!(shape(&s), before, "their key stands as they set it");
+
+        // Withdrawn before it was sent.
+        let mut s = blurred();
+        let mut sess = session(&s);
+        let before = shape(&s);
+        sess.propose(&proposal("p1", &[t1(&s)])).unwrap();
+        sess.propose(&proposal("p2", &[t2(&s, remove)])).unwrap();
+        sess.withdraw("p1").unwrap();
+        let dropped = settle(&mut sess, &mut s);
+        assert_eq!(
+            dropped,
+            [("p2<p1".to_string(), "NOT_FOUND".to_string())],
+            "remove: {remove}"
+        );
+        assert_eq!(shape(&s), before);
+    }
 }

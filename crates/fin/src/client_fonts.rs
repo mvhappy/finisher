@@ -23,15 +23,15 @@ fn in_progress(status: &Value) -> Vec<Value> {
     let files = status["files"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     files
         .iter()
-        .filter(|f| matches!(f["state"]["state"].as_str(), Some("queued" | "fetching")))
+        .filter(|f| matches!(f["cache"]["kind"].as_str(), Some("queued" | "fetching")))
         .map(|f| {
             json!({
                 "entry": f.get("entry"),
                 "style": f.get("style"),
                 "sha256": f["sha256"],
-                "state": f["state"]["state"],
-                "bytes": f["state"].get("bytes"),
-                "total": f["state"].get("total").or(f.get("size")),
+                "state": f["cache"]["kind"],
+                "bytes": f["cache"].get("bytes"),
+                "total": f["cache"].get("total").or(f.get("size")),
             })
         })
         .collect()
@@ -78,9 +78,9 @@ mod tests {
     #[test]
     fn progress_lists_queued_and_fetching_files_only() {
         let status = json!({ "files": [
-            { "sha256": "a", "size": 10, "entry": "e", "style": "regular", "state": { "state": "cached" } },
-            { "sha256": "b", "size": 20, "state": { "state": "fetching", "bytes": 5, "total": 20 } },
-            { "sha256": "c", "size": 30, "state": { "state": "queued" } },
+            { "sha256": "a", "size": 10, "entry": "e", "style": "regular", "cache": { "kind": "cached" } },
+            { "sha256": "b", "size": 20, "cache": { "kind": "fetching", "bytes": 5, "total": 20 } },
+            { "sha256": "c", "size": 30, "cache": { "kind": "queued" } },
         ] });
         let p = in_progress(&status);
         assert_eq!(p.len(), 2);

@@ -51,7 +51,8 @@ fn full_editing_flow() {
     assert_eq!(added["bindings"], json!({ "$asset": a1 }));
     assert_eq!(
         added["resolved"],
-        json!({ "path": s(&dir.join("clip.mp4")), "kind": "media", "duration": "10" })
+        json!({ "path": s(&dir.join("clip.mp4")), "kind": "media", "duration": "10",
+                "location": { "root": { "kind": "project" }, "path": "clip.mp4" } })
     );
 
     let first = run(&[
@@ -220,7 +221,8 @@ fn every_asset_kind_is_probed_and_added() {
             t.id(&format!("a{}", n + 1)),
             "{name}"
         );
-        let mut resolved = json!({ "path": s(&path), "kind": kind });
+        // Arch D40: the echo names the location the record holds, too.
+        let mut resolved = json!({ "path": s(&path), "kind": kind, "location": { "root": { "kind": "project" }, "path": name } });
         if let Some(d) = duration {
             resolved["duration"] = json!(d);
         }
@@ -249,7 +251,8 @@ fn asset_add_matte_then_mask_set() {
     assert_eq!(added["bindings"], json!({ "$asset": a2 }));
     assert_eq!(
         added["resolved"],
-        json!({ "path": s(&dir.join("matte.mp4")), "kind": "matte", "duration": "10" })
+        json!({ "path": s(&dir.join("matte.mp4")), "kind": "matte", "duration": "10",
+                "location": { "root": { "kind": "project" }, "path": "matte.mp4" } })
     );
     let plain = run(&["asset", "add", "matte.mp4"]);
     assert_eq!(plain["resolved"]["kind"], "media");
@@ -709,7 +712,7 @@ fn project_status_prints_json() {
     let run = |args: &[&str]| fin(&server.sd, &dir, args);
     ok(run(&["asset", "add", "clip.mp4"]));
     let status = ok(run(&["project", "status"]));
-    let st = &status["status"];
+    let st = &status["projectStatus"];
     assert_eq!(st["lease"]["state"], "held", "{status}");
     assert_eq!(st["readOnly"], Value::Null);
     assert_eq!(st["busy"], Value::Null);
@@ -722,10 +725,10 @@ fn project_status_prints_json() {
         &server.root,
         &["project", "status", "--project", "film"],
     ));
-    assert_eq!(outside["status"]["projectId"], st["projectId"]);
+    assert_eq!(outside["projectStatus"]["projectId"], st["projectId"]);
 
     let held = ok(run(&["project", "takeover"]));
-    assert_eq!(held["status"]["lease"]["state"], "held");
+    assert_eq!(held["projectStatus"]["lease"]["state"], "held");
     let verify = ok(run(&["project", "verify"]));
     assert_eq!(verify["report"]["ok"], true, "{verify}");
     assert!(ok(run(&["project", "compact"]))["report"].is_object());
@@ -757,10 +760,10 @@ fn read_only_commit_exits_4() {
     let run = |args: &[&str]| fin(&follower.sd, &dir, args);
     let status = ok(run(&["project", "status"]));
     assert_eq!(
-        status["status"]["lease"]["state"], "heldElsewhere",
+        status["projectStatus"]["lease"]["state"], "heldElsewhere",
         "{status}"
     );
-    assert_eq!(status["status"]["readOnly"]["reason"], "LEASE_HELD");
+    assert_eq!(status["projectStatus"]["readOnly"]["reason"], "LEASE_HELD");
     // It imports the writer's edit once exported (2 s), then refuses edits of its own.
     let deadline = Instant::now() + Duration::from_secs(20);
     while ok(run(&["status"]))["assets"] != json!([a1]) {
@@ -787,7 +790,7 @@ fn read_only_commit_exits_4() {
     assert_eq!(human.json["error"]["details"]["scope"], "project.confirm");
     // ...and the console, a person, is refused too while the holder is alive (with the typed
     // code; without it the server asks for one first).
-    let id = status["status"]["projectId"]
+    let id = status["projectStatus"]["projectId"]
         .as_str()
         .or_else(|| status["projectId"].as_str())
         .expect("the status names the project")
@@ -891,7 +894,7 @@ fn offline_rebuild_exports_unexported_commits_first() {
     let rebuilt = ok(fin(&server.sd, &dir, &["project", "rebuild"]));
     assert_eq!(rebuilt["offline"], true, "{rebuilt}");
     assert_eq!(rebuilt["report"]["salvaged"], 0, "{rebuilt}");
-    assert_eq!(rebuilt["report"]["records"], 1, "{rebuilt}");
+    assert_eq!(rebuilt["report"]["recordsTotal"], 1, "{rebuilt}");
 
     server.restart();
     assert_eq!(ok(fin(&server.sd, &dir, &["status"]))["rev"], 1);

@@ -1,4 +1,10 @@
 //! Commit records: byte-stable encoding, placeholder resolution, upcasting.
+// Some tests here pin the real schema's bytes and are off in the test-only skew builds (#317),
+// which leaves their helpers unused there.
+#![cfg_attr(
+    any(feature = "test-skew-additive", feature = "test-skew-breaking"),
+    allow(unused_imports, dead_code)
+)]
 
 mod common;
 
@@ -588,6 +594,7 @@ fn link_fields_must_match_kind() {
 /// A `drop` record (plan 5E Decisions 1 and 4): its fields after `recovers` in the order
 /// `…, recovers, drops, undrops`, each list sorted and deduplicated by the constructor, no ops,
 /// written at record format 3 with min reader 3.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn drop_record_golden() {
     let link = Link::new_drop(
@@ -612,9 +619,9 @@ fn drop_record_golden() {
         bytes,
         concat!(
             r#"{"txId":"tx-test","seq":7,"kind":"drop","from":"br2","drops":["o1","o2"],"#,
-            r#""undrops":["o3"],"schemaVersion":8,"parentHash":null,"author":"test","#,
+            r#""undrops":["o3"],"schemaVersion":10,"minSchemaVersion":9,"parentHash":null,"author":"test","#,
             r#""committedAt":1700000000000,"intent":{"txId":"tx-test","author":"test","#,
-            r#""branch":"main","baseRev":0,"schemaVersion":8,"ops":[]},"resolved":[],"#,
+            r#""branch":"main","baseRev":0,"schemaVersion":10,"ops":[]},"resolved":[],"#,
             r#""inverse":[],"bindings":{}}"#
         )
     );
@@ -645,12 +652,28 @@ fn drop_record_golden() {
 /// Every other kind encodes exactly as 4B wrote it: the checked-in lines were captured from
 /// the 4B build before `drop` existed. Only the op schema version differs (model v3, the
 /// stable-keyframe-ids bump), so the lines are compared at the current one.
+#[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn other_kinds_byte_identical() {
-    let golden = include_str!("fixtures/record_kinds_4b.jsonl").replace(
-        r#""schemaVersion":2"#,
-        &format!(r#""schemaVersion":{SCHEMA_VERSION}"#),
-    );
+    // Schema 9 names the asset's file by location (arch D40): the lines' `asset.add` is
+    // compared in that shape, with the fixtures' project-relative path and fingerprint.
+    // Since the additive 9 → 10 (#316) a record carries its floor after the version.
+    let golden = include_str!("fixtures/record_kinds_4b.jsonl")
+        .replace(
+            r#""schemaVersion":2,"parentHash""#,
+            &format!(r#""schemaVersion":{SCHEMA_VERSION},"minSchemaVersion":9,"parentHash""#),
+        )
+        .replace(
+            r#""schemaVersion":2"#,
+            &format!(r#""schemaVersion":{SCHEMA_VERSION}"#),
+        )
+        .replace(
+            r#""path":"/media/a.mov","fingerprint":"fp""#,
+            &format!(
+                r#""location":{{"root":{{"kind":"project"}},"path":"media/a.mov"}},"fingerprint":"{}""#,
+                fp('0')
+            ),
+        );
     let want: Vec<&str> = golden.lines().filter(|l| !l.is_empty()).collect();
     let got: Vec<String> = every_link()
         .iter()
@@ -772,6 +795,7 @@ fn id_in_both_lists_invalid() {
 #[test]
 fn committed_tx_link_omitted_for_edits() {
     let mut c = CommittedTx {
+        min_schema_version: None,
         rev: 3,
         tx: sample().intent,
         diff: Diff::default(),

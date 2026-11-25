@@ -1,7 +1,7 @@
 // Frames as image tool results for the built-in loop (arch D52; agent spec §4.4, media spec §3.3).
 //
 // - **Which results:** an `ok` result of the `fin` tool whose stdout parsed as JSON (not cut)
-//   and names frames: `frames` (`fin look`), `result.frames` (`fin job show` of a look job) or
+//   and names frames: `stills` (`fin look`), `result.frames` (`fin job show` of a look job) or
 //   `jobs[].result.frames` (`fin wait`), each `{file, width, height, at?}`. No command list: the
 //   reader's confinement is the boundary.
 // - **Reading** (`FrameReader`; the local one reads the project folder): a file under the
@@ -143,9 +143,9 @@ export function framesIn(answer: { readonly ok: boolean; readonly output: unknow
   if (!answer.ok) return undefined;
   const out = answer.output as { stdout?: unknown; stdoutTruncated?: unknown } | null;
   if (out === null || typeof out !== "object" || out.stdoutTruncated === true) return undefined;
-  const stdout = out.stdout as { frames?: unknown; result?: { frames?: unknown }; jobs?: unknown } | null;
+  const stdout = out.stdout as { stills?: unknown; result?: { frames?: unknown }; jobs?: unknown } | null;
   if (stdout === null || typeof stdout !== "object" || Array.isArray(stdout)) return undefined;
-  const lists: unknown[] = [stdout.frames, stdout.result?.frames, ...(Array.isArray(stdout.jobs) ? stdout.jobs.map((j) => (j as { result?: { frames?: unknown } } | null)?.result?.frames) : [])];
+  const lists: unknown[] = [stdout.stills, stdout.result?.frames, ...(Array.isArray(stdout.jobs) ? stdout.jobs.map((j) => (j as { result?: { frames?: unknown } } | null)?.result?.frames) : [])];
   const named: Named[] = [];
   for (const l of lists) {
     if (!Array.isArray(l)) continue;

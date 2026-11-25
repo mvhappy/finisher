@@ -51,7 +51,6 @@ const INPUT_ONLY: &[&str] = &[
     "track.move",
     "track.set",
     "caption.split",
-    "caption.style",
     "style.remove",
     "item.link",
     "transition.remove",
@@ -238,23 +237,12 @@ impl<'a> Ctx<'a> {
         match cmd {
             "clip.insert" => self.insert(map, cmd, args["noAudio"] != true),
             "image.insert" | "graphic.insert" | "item.insert" => self.insert(map, cmd, false),
-            "caption.import" => {
-                let at = (0..self.ops.len())
-                    .filter(|&i| self.mine(i))
-                    .filter_map(|i| match &self.committed.tx.ops[i] {
-                        Op::ItemInsert(i) if matches!(i.body, ItemBody::Caption { .. }) => {
-                            Some(i.at)
-                        }
-                        _ => None,
-                    })
-                    .min();
-                set(map, "at", at.map(|a| json!(a)));
-            }
+            "caption.import" => self.caption_import(map),
             "item.split" => self.split(map, args),
             "track.add" => self.track_add(map),
             "track.remove" => {
                 let i = self.find("track.remove", &[]);
-                set(map, "items", i.map(|i| json!(self.removed(i).len())));
+                set(map, "itemsTotal", i.map(|i| json!(self.removed(i).len())));
             }
             "caption.set-text" | "caption.merge" => {
                 let item = args["item"].as_str().unwrap_or_default();
@@ -274,15 +262,23 @@ impl<'a> Ctx<'a> {
                 set(map, "words", words);
             }
             "transition.set" => self.transitions(map),
+            // The style the commit gave the caption: a preset's copy (#316) is the commit's.
+            "caption.style" => {
+                let i = self.find("caption.setStyle", &[("item", &args["item"])]);
+                set(map, "style", i.map(|i| self.ops[i]["style"].clone()));
+            }
             "style.add" | "style.set" => {
                 let style = map.get("style").and_then(Value::as_str).unwrap_or_default();
-                let font = self.after(None).and_then(|p| {
-                    fin_core::captions::style_of(p, self.id(style)).map(|s| json!(style_key(s)))
-                });
-                set(map, "font", font);
+                let after = self
+                    .after(None)
+                    .and_then(|p| fin_core::captions::style_of(p, self.id(style)));
+                set(map, "font", after.map(|s| json!(style_key(s))));
+                // The style's copied area after the commit (#316), as its font key: `null` when
+                // the commit cannot tell.
+                set(map, "safeArea", after.map(|s| json!(s.safe_area)));
             }
             "keyframe.set" | "keyframe.remove" => self.keyframe(map, cmd, args),
-            "fonts.repin" => set(map, "from", None),
+            "fonts.repin" => set(map, "before", None),
             _ if op_of(cmd).is_some() => self.item_op(map, cmd),
             _ if INPUT_ONLY.contains(&cmd) => {}
             // No rule: only what the input says survives.
@@ -353,7 +349,37 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// The step's `item.split` ops as the plan echoes them: `{item, offset, id}`.
+    /// `caption import`: the caption inserts the step owns, as committed (#385), not the retry's
+    /// import of a transcript or style that may have changed since: where the first lands, how
+    /// many blocks, their placeholders (the commit's `bindings` keys), their words and the style
+    /// they name (a preset's copy, #316). SRT `warnings` are the retry's reading of the file, so
+    /// unknown. All `null` when the step owns no caption insert.
+    fn caption_import(&mut self, map: &mut Map<String, Value>) {
+        let mut caps = Vec::new();
+        let mut style = None;
+        for i in 0..self.ops.len() {
+            if let Op::ItemInsert(ins) = &self.committed.tx.ops[i]
+                && let ItemBody::Caption { block } = &ins.body
+                && self.mine(i)
+            {
+                self.used[i] = true;
+                caps.push((ins.at, ins.id.clone(), block.words.len()));
+                style.get_or_insert_with(|| block.style.clone());
+            }
+        }
+        set(map, "style", style.map(|s| json!(s)));
+        let owned = (!caps.is_empty()).then_some(&caps);
+        let at = owned.and_then(|c| c.iter().map(|(at, _, _)| *at).min());
+        set(map, "at", at.map(|a| json!(a)));
+        set(map, "blocks", owned.map(|c| json!(c.len())));
+        let ids: Option<Vec<&String>> = owned.map(|c| c.iter().map(|(_, id, _)| id).collect());
+        set(map, "items", ids.map(|ids| json!(ids)));
+        let words = owned.map(|c| c.iter().map(|(_, _, n)| n).sum::<usize>());
+        set(map, "words", words.map(|n| json!(n)));
+        set(map, "warnings", None);
+    }
+
+    /// The step's `item.split` ops as the plan echoes them: `{item, cutOffset, id}`.
     fn splits(&mut self) -> Vec<Value> {
         let mut out = Vec::new();
         for (i, op) in self.committed.tx.ops.iter().enumerate() {
@@ -361,7 +387,7 @@ impl<'a> Ctx<'a> {
                 && self.mine(i)
             {
                 self.used[i] = true;
-                out.push(json!({ "item": s.item, "offset": s.offset, "id": s.id }));
+                out.push(json!({ "item": s.item, "cutOffset": s.offset, "id": s.id }));
             }
         }
         out
@@ -375,7 +401,7 @@ impl<'a> Ctx<'a> {
         let at = self.after(None).and_then(|p| {
             let (_, _, it) = addr::item(p, self.id(item)).ok()?;
             let offset: fin_core::Rational =
-                serde_json::from_value(splits.first()?["offset"].clone()).ok()?;
+                serde_json::from_value(splits.first()?["cutOffset"].clone()).ok()?;
             it.start.checked_add(offset).ok()
         });
         map.insert("at".into(), at.map_or(Value::Null, |a| json!(a)));
@@ -464,7 +490,7 @@ impl<'a> Ctx<'a> {
             }
         }
         let Some(item) = target.as_str() else {
-            for k in ["edgeAt", "start", "sourceIn", "items"] {
+            for k in ["edgePosition", "start", "sourceIn", "items"] {
                 set(map, k, None);
             }
             return;
@@ -483,7 +509,7 @@ impl<'a> Ctx<'a> {
         let edge =
             index.and_then(|i| serde_json::from_value::<Edge>(self.ops[i]["edge"].clone()).ok());
         let edge_v = |e: Edge| after.and_then(|p| edge_at(p, &id, e).ok());
-        set(map, "edgeAt", edge.and_then(edge_v));
+        set(map, "edgePosition", edge.and_then(edge_v));
         set(map, "start", edge_v(Edge::Start));
         set(map, "sourceIn", after.and_then(|p| source_in(p, &id)));
         set(map, "items", after.and_then(|p| members(p, &id)));
@@ -515,6 +541,7 @@ fn source_in(project: &Project, item: &str) -> Option<Value> {
     match &it.body {
         ItemBody::Clip { source_in, .. }
         | ItemBody::Graphic { source_in, .. }
+        | ItemBody::Generator { source_in, .. }
         | ItemBody::Nested { source_in, .. } => Some(json!(source_in)),
         _ => None,
     }

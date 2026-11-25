@@ -170,6 +170,7 @@ impl Script {
         HistoryReq {
             tx_id,
             author: self.author().into(),
+            stack: None,
             branch: b.into(),
             dry_run: false,
             args_hash: None,
@@ -199,6 +200,9 @@ impl Script {
             schema_version: SCHEMA_VERSION,
             args_hash: None,
             via: None,
+            seen_rev: None,
+            stack: None,
+            subject: None,
             ops: vec![op.clone()],
         };
         // Skipped when it would not apply to the head.
@@ -379,7 +383,14 @@ pub fn font_file(c: char) -> fin_core::FontFile {
 }
 
 pub fn font_asset_op(path: &str, c: char) -> Op {
-    let mut a = fin_core::AssetAdd::media("$f", path, secs(1), None, None, "fp");
+    let mut a = fin_core::AssetAdd::media(
+        "$f",
+        fin_core::AssetLocation::project(path.trim_start_matches('/')),
+        secs(1),
+        None,
+        None,
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
+    );
     a.kind = AssetKind::Font;
     a.duration = None;
     a.font = Some(font_file(c));
@@ -622,9 +633,10 @@ pub fn realise(p: &Project, what: u8, k: usize, k2: usize, n: i64, tag: usize) -
                 id: "$tr".into(),
                 track: t.id.clone(),
                 between: [t.items[i].id.clone(), t.items[i + 1].id.clone()],
-                kind: fin_core::TransitionKind::Dissolve,
+                kind: fin_core::TransitionKind::Dissolve.into(),
                 duration: ["1/2", "1", "3/2"][k2 % 3].parse().unwrap(),
                 curve: fin_core::Curve::Linear,
+                params: Default::default(),
             }
             .into()
         }
@@ -762,6 +774,8 @@ pub fn realise(p: &Project, what: u8, k: usize, k2: usize, n: i64, tag: usize) -
             name: format!("Style {tag}"),
             from: None,
             set: Default::default(),
+            safe_area: None,
+            origin: None,
         }
         .into(),
         36 => fin_core::StyleSet {
@@ -866,6 +880,8 @@ pub fn setup(e: &is::Env) -> Store {
                 name: "Base".into(),
                 from: None,
                 set: Default::default(),
+                safe_area: None,
+                origin: None,
             }
             .into(),
             fin_core::EffectAdd {

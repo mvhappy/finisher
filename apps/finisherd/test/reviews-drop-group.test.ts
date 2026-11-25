@@ -109,8 +109,8 @@ function setup(n: number, refuse: (i: number) => FinError | undefined = () => un
       Effect.sync((): ReviewPlan => {
         plans++;
         return {
-          source: { branch: "s", seq: n, hash: "h", generation: { incarnation: "inc", n: plans } },
-          target: { branch: "main", seq: target(), hash: "t", generation: { incarnation: "inc", n: 0 } },
+          sourceHead: { branch: "s", seq: n, hash: "h", branchGeneration: { incarnation: "inc", n: plans } },
+          targetHead: { branch: "main", seq: target(), hash: "t", branchGeneration: { incarnation: "inc", n: 0 } },
           entries: Array.from({ length: n }, (_, i) => entry(i)),
           conflicts: [],
           truncated: false,

@@ -13,11 +13,11 @@ use std::io::Write;
 
 use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, StartJob};
-use fin_media::jobs::{JobSnapshot, MANIFEST_VERSION, RenderManifest, RenderParams};
+use fin_media::jobs::{JobSnapshot, RenderParams};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
+use super::inputs::{self, SNAPSHOT_CAP};
 use super::render_video::RenderFrames;
 use super::{Warm, job_error};
 
@@ -44,12 +44,9 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     p.render.check().map_err(job_error)?;
     let dir = inputs::job_dir(ctx)?;
     let snapshot: JobSnapshot = inputs::read_json(ctx, &dir, "in/snapshot.json", SNAPSHOT_CAP)?;
-    let manifest: RenderManifest = inputs::read_json(ctx, &dir, "in/manifest.json", MANIFEST_CAP)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(JobError::new("JOB_INPUT_INVALID", "manifest version"));
-    }
+    let manifest = super::bound::manifest_and_inputs(ctx, &dir, warm)?;
     inputs::out_dir(ctx, &dir)?;
-    warm.fonts.set(&manifest.fonts);
+    warm.fonts.set(&manifest.fonts, warm.sources.inputs());
     warm.sources.forget_failures();
     let samples = p.render.plan_samples.clone();
     let mut frames = if p.check_manifest {

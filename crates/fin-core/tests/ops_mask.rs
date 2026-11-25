@@ -21,11 +21,11 @@ fn matte_add(id: &str) -> Op {
         kind: AssetKind::Matte,
         ..AssetAdd::media(
             id,
-            "/media/matte.mp4",
+            fin_core::AssetLocation::project("media/matte.mp4"),
             secs(100),
             Some(VideoInfo::coded(1920, 1080, secs(30))),
             None,
-            "fp-matte",
+            "fp2:b5eb50603c46184f9aea1f23e02d2bf8e1701705b08a16d671e841efa1118fd4",
         )
     }
     .into()
@@ -360,6 +360,7 @@ fn commit(p: &Project, ops: Vec<Op>, rev: u64, tx_id: &str) -> (Project, Committ
     (
         a.project,
         CommittedTx {
+            min_schema_version: None,
             rev,
             tx: t,
             diff: a.diff,

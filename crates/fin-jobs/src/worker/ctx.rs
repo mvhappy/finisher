@@ -3,7 +3,7 @@
 //! a [`Reporter`] for other threads and the read budget.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use serde_json::Value;
 
@@ -16,8 +16,12 @@ use crate::plugin_wire::PluginFile;
 use crate::worker::io::Shared;
 
 /// Set by the host's `cancel` (or, for a helper, `shutdown`). `Clone + Send`.
+///
+/// Its second flag, [`CancelToken::cancel_flag`], is what a decoder reads (`fin-codecs` knows no
+/// job: `FrameReader::set_cancel`, #555). Only a cancel sets it: a pause ends at a checkpoint, and
+/// a set flag ends a hardware decoder's session for good.
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicU8>);
+pub struct CancelToken(Arc<AtomicU8>, Arc<AtomicBool>);
 
 const NONE: u8 = 0;
 const CANCEL: u8 = 1;
@@ -32,7 +36,10 @@ impl CancelToken {
     /// out, then a cancel, ends as a cancel), and a later `pause` never downgrades it.
     pub fn cancel(&self, reason: CancelReason) {
         match reason {
-            CancelReason::Cancel => self.0.store(CANCEL, Ordering::Release),
+            CancelReason::Cancel => {
+                self.0.store(CANCEL, Ordering::Release);
+                self.1.store(true, Ordering::Release);
+            }
             CancelReason::Pause => {
                 let _ = self
                     .0
@@ -51,6 +58,12 @@ impl CancelToken {
 
     pub fn is_cancelled(&self) -> bool {
         self.reason().is_some()
+    }
+
+    /// The flag a decoder reads (`FrameReader::set_cancel`): set once the job is cancelled,
+    /// never by a pause, never cleared.
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.1)
     }
 }
 

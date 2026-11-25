@@ -19,10 +19,20 @@ export function controlDb(serverData, f) {
 }
 
 /** The session's nodes, oldest first: `{ seq, kind, callId, payload }` (payload parsed when inline). */
+/**
+ * A stored `toolCall`'s provider input (#322): inline in `raw`, or, for a node over the inline
+ * limit, alone in its blob beside the session.
+ */
+export function toolInputOf(serverData, sessionId, node) {
+  const inline = node.payload?.raw?.input;
+  if (inline !== undefined || node.blobRef === null) return inline;
+  return JSON.parse(readFileSync(join(serverData, "agents", sessionId, "blobs", node.blobRef), "utf8"));
+}
+
 export function nodesOf(serverData, sessionId) {
   return controlDb(serverData, (db) =>
     db
-      .prepare("SELECT seq, kind, callId, payload FROM nodes WHERE sessionId = ? ORDER BY seq")
+      .prepare("SELECT seq, kind, callId, payload, blobRef FROM nodes WHERE sessionId = ? ORDER BY seq")
       .all(sessionId)
       .map((n) => ({ ...n, payload: n.payload === null ? null : JSON.parse(n.payload) })),
   );
@@ -37,7 +47,7 @@ export const outcomesOf = (serverData, sessionId) =>
   controlDb(serverData, (db) => db.prepare("SELECT txId, via, verdict, by FROM session_tx_outcomes WHERE sessionId = ? ORDER BY seq").all(sessionId));
 
 /** The session as `agent.session.get` answers it (a read: no challenge code). */
-export const getSession = async (server, sessionId) => (await consoleRpc(server, "agent.session.get", { sessionId }, { confirm: false })).session;
+export const getSession = async (server, sessionId) => (await consoleRpc(server, "agent.session.get", { sessionId }, { confirm: false })).sessionInfo;
 
 /** Waits until the session's status is one of `statuses`; returns the session. */
 export async function waitSession(server, sessionId, statuses, timeoutMs = 60_000) {

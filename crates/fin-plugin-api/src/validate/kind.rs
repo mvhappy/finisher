@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use semver::{Op, VersionReq};
-use serde_json::json;
 
 use super::{Invalid, SourceClass, ValidateCtx};
 use crate::manifest::{Manifest, PluginKind, Runtime};
@@ -218,13 +217,13 @@ fn compatibility(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
         let details = serde_json::to_value(&x).expect("details serialise");
         out.push(Invalid::new("PLUGIN_PLATFORM", x.message(), details));
     }
-    if let (Some(Runtime::Node { node, .. }), Some(v)) = (&m.runtime, &ctx.node)
-        && !node.matches(v)
-    {
-        out.push(Invalid::new(
-            "PLUGIN_NODE_VERSION",
-            format!("the plugin needs Node {node}; this host runs {v}"),
-            json!({ "range": node.to_string(), "node": v.to_string() }),
-        ));
+    // The same check as registry search's `nodeExcluded` (#535).
+    let range = match &m.runtime {
+        Some(Runtime::Node { node, .. }) => Some(node),
+        _ => None,
+    };
+    if let Some(x) = super::compat::node_excluded(range, ctx.node.as_ref()) {
+        let details = serde_json::to_value(&x).expect("details serialise");
+        out.push(Invalid::new("PLUGIN_NODE_VERSION", x.message(), details));
     }
 }

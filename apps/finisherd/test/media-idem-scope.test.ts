@@ -58,7 +58,7 @@ describe("a key's scope in the server's replays", () => {
   });
 
   test("matteFromLog: the author, then the kind, before the command's own shape; the record's branch for the caller", () => {
-    const op = { op: "asset.add", kind: "matte", path: `assets/matte-${"a".repeat(64)}.mp4` };
+    const op = { op: "asset.add", kind: "matte", location: { root: { kind: "project" }, path: `assets/matte-${"a".repeat(64)}.mp4` } };
     const matte = (over: Record<string, unknown> = {}) => record({ tx: { txId: "k", author: "ann", branch: "br2", ops: [op] }, diff: { changes: [] }, ...over });
     const theirs = matteFromLog(matte(), "k", "bob");
     expect(theirs !== undefined && "error" in theirs && theirs.error.details).toMatchObject({ author: "ann", requestedAuthor: "bob" });
@@ -75,8 +75,8 @@ describe("a key's scope in the server's replays", () => {
     const work = mkdtempSync(join(tmpdir(), "fin-idem-scope-"));
     const engine = await Engine.create(join(work, "sd"), join(work, "p"), "P", "25");
     try {
-      const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "ann", name: "feature", from: "main" }))) as { branch: { id: string } };
-      const id = made.branch.id;
+      const made = JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b1", author: "ann", name: "feature", from: "main" }))) as { branchInfo: { id: string } };
+      const id = made.branchInfo.id;
       await engine.branchSet(JSON.stringify({ txId: "s1", author: "ann", branch: id, archived: true }));
       const resolve = (r: string) => attemptJson<string>(() => engine.resolveBranch(r));
       const byId = await Effect.runPromise(anotherBranch("k", 1, "main", id, resolve));

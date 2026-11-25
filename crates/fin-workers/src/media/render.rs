@@ -45,8 +45,7 @@ use fin_media::jobs::render::{
     ExportFile, ExportReport, RenderResult, ReportDigests, ReportRange, ReportVideo,
 };
 use fin_media::jobs::{
-    JobSnapshot, MANIFEST_VERSION, PlanSample, QualityWorst, RenderManifest, RenderParams,
-    audio_plan_hash,
+    JobSnapshot, PlanSample, QualityWorst, RenderManifest, RenderParams, audio_plan_hash,
 };
 use fin_media::{AUDIO_VERSION, RENDER_VERSION, VideoCodec};
 use fin_shm::JobDir;
@@ -54,7 +53,7 @@ use serde_json::{Value, json};
 
 use super::diag::{self, RenderBook, RenderFacts};
 use super::encode_pipeline::{Track, timing};
-use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
+use super::inputs::{self, SNAPSHOT_CAP};
 use super::mix_sources::{Mode, Opener};
 use super::render_audio::{self, AudioCtl, AudioOut, AudioPhase, ExportAudio, export_audio};
 use super::render_encode::{self, ExportMux, export_config};
@@ -95,6 +94,10 @@ struct VerifyJob<'c, 'a>(&'c mut JobCtx<'a>);
 impl VerifyCtl for VerifyJob<'_, '_> {
     fn cancelled(&mut self) -> bool {
         self.0.cancelled().is_some()
+    }
+
+    fn decoder_cancel(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        Some(self.0.cancel_token().cancel_flag())
     }
 
     fn progress(&mut self, unit: VerifyUnit, done: u64, total: u64) {
@@ -196,22 +199,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let faults = super::test_faults::Faults::set(job.extra.as_ref())?;
     let dir = inputs::job_dir(ctx)?;
     let snapshot: JobSnapshot = inputs::read_json(ctx, &dir, "in/snapshot.json", SNAPSHOT_CAP)?;
-    let manifest: RenderManifest = inputs::read_json(ctx, &dir, "in/manifest.json", MANIFEST_CAP)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(JobError::new(
-            "JOB_INPUT_INVALID",
-            format!(
-                "manifest version {} (this worker reads {MANIFEST_VERSION})",
-                manifest.version
-            ),
-        )
-        .with_details(json!({ "file": "in/manifest.json", "version": manifest.version })));
-    }
+    let manifest = super::bound::manifest_and_inputs(ctx, &dir, warm)?;
     inputs::out_dir(ctx, &dir)?;
     if warm.replay {
         refuse_leftovers(&dir, &[&p.out_name, render_audio::SCRATCH])?;
     }
-    warm.fonts.set(&manifest.fonts);
+    warm.fonts.set(&manifest.fonts, warm.sources.inputs());
     warm.sources.forget_failures();
     let out = render(&p, &snapshot, &manifest, &dir, ctx, warm);
     if out.is_err() {
@@ -466,7 +459,8 @@ fn mix(
     warm: &mut Warm,
 ) -> Result<AudioOut, JobError> {
     let diagnostics = ctx.diagnostics();
-    let mut sources = Opener::new(manifest, warm.sources.confined(), Mode::Render);
+    let inputs = warm.sources.inputs().clone();
+    let mut sources = Opener::new(manifest, &inputs, Mode::Render);
     let a = ExportAudio {
         plan,
         range: &frames.range,

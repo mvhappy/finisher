@@ -13,7 +13,7 @@ use fin_core::eval::{CaptionPlan, PaintBox, PaintStroke, WordPlan, eval_frame};
 use fin_core::layout::testing::FakeMeasurer;
 use fin_core::{
     Anchor, CaptionBox, CaptionStyle, CoreError, FontFormat, FontPin, FontSource, ItemBody,
-    Measured, ParamValue, Project, Stroke, TextMeasurer, TextRequest, TrackKind,
+    Measured, ParamValue, Project, SafeArea, Stroke, TextMeasurer, TextRequest, TrackKind,
 };
 
 static FAKE: FakeMeasurer = FakeMeasurer {
@@ -379,4 +379,67 @@ fn every_frame_of_a_caption_asks_the_same_request() {
         assert_eq!(asked.len(), 5);
         assert!(asked.iter().all(|r| *r == asked[0]), "{asked:?}");
     }
+}
+
+/// The wrap width the measurer is asked for and the origin of `st1` (anchored top, offset 0,
+/// no box) on the 1080×1920 timeline.
+fn box_of(st1: CaptionStyle) -> (Option<f64>, [f64; 2]) {
+    let mut st1 = st1;
+    st1.position.anchor = Anchor::Top;
+    st1.position.offset = 0.0;
+    let m = Recording(Mutex::new(Vec::new()));
+    let c = plan_with(&project("st1", &[], st1), "1", &m);
+    let wrap = m.0.lock().unwrap()[0];
+    (wrap, c.paint.origin)
+}
+
+/// #316 (arch D48): a style's copied area is what eval lays out with, whatever its name says.
+#[test]
+fn safe_area_wins_over_the_name() {
+    // At 1080×1920, insets 100 top, 200 right, 300 bottom, 400 left: [400, 100, 480, 1520].
+    let area = SafeArea {
+        zone: Some("custom".into()),
+        width: 1080,
+        height: 1920,
+        top: 100,
+        bottom: 300,
+        left: 400,
+        right: 200,
+    };
+    for zone in ["generic-9x16", "tiktok"] {
+        let st1 = CaptionStyle {
+            safe_zone: zone.into(),
+            safe_area: Some(area.clone()),
+            ..CaptionStyle::default()
+        };
+        assert_eq!(box_of(st1), (Some(480.0), [400.0, 100.0]), "{zone}");
+    }
+    // At another reference size it scales by axis: 540×960 with the same insets is twice.
+    let half = SafeArea {
+        width: 540,
+        height: 960,
+        top: 50,
+        bottom: 150,
+        left: 200,
+        right: 100,
+        ..area
+    };
+    let st1 = CaptionStyle {
+        safe_area: Some(half),
+        ..CaptionStyle::default()
+    };
+    assert_eq!(box_of(st1), (Some(480.0), [400.0, 100.0]));
+}
+
+/// #316: without an area the style's `safeZone` name reads the frozen v1 table.
+#[test]
+fn absent_area_reads_the_frozen_zone() {
+    // generic-9x16 at 1080×1920: [54, 96, 972, 1728]; tiktok (720×1280, 160/440/80/80):
+    // [120, 240, 840, 1080].
+    assert_eq!(box_of(CaptionStyle::default()), (Some(972.0), [54.0, 96.0]));
+    let tiktok = CaptionStyle {
+        safe_zone: "tiktok".into(),
+        ..CaptionStyle::default()
+    };
+    assert_eq!(box_of(tiktok), (Some(840.0), [120.0, 240.0]));
 }

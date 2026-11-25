@@ -2,8 +2,9 @@
 //! [`crate::params::validate`] is the caller's. A value of the wrong variant is `PARAM_TYPE`,
 //! a path the item does not have `PARAM_UNKNOWN`.
 //!
-//! `None` means nothing is stored: an effect param or slot left at its default, or the audio
-//! params of an item without any. Setting `None` resets: the field takes its default, a sparse
+//! `None` means nothing is stored: an effect param, slot or generator param (`params.<name>`,
+//! any value, no spec until 8H) left at its default, or the audio params of an item without
+//! any. Setting `None` resets: the field takes its default, a sparse
 //! entry is removed, and audio params that are then all default are dropped. Setting a value
 //! never drops anything, so the old value [`set`] returns is always an exact inverse.
 
@@ -78,6 +79,11 @@ pub fn get(item: &Item, path: &str) -> Result<Option<ParamValue>, CoreError> {
                 }
                 return Ok(e.params.get(param).cloned());
             }
+            if let (ItemBody::Generator { params, .. }, Some(name)) =
+                (&item.body, p.strip_prefix("params."))
+            {
+                return Ok(params.get(name).cloned());
+            }
             return slots(item, path).map(|s| s.get(path_slot(path)).cloned());
         }
     };
@@ -150,10 +156,13 @@ pub fn set(
                 }
                 return Ok(old);
             }
-            let ItemBody::Graphic { slots, .. } = &mut item.body else {
-                return Err(unknown(&id, path));
-            };
-            put(slots, path_slot(path), value);
+            match (&mut item.body, p.strip_prefix("params.")) {
+                (ItemBody::Generator { params, .. }, Some(name)) => put(params, name, value),
+                (ItemBody::Graphic { slots, .. }, _) if p.starts_with("slots.") => {
+                    put(slots, path_slot(path), value)
+                }
+                _ => return Err(unknown(&id, path)),
+            }
         }
     }
     Ok(old)

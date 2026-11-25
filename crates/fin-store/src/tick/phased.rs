@@ -41,10 +41,31 @@ pub(crate) struct Phase {
     pub(crate) io_gen: u64,
     /// A tick is running: one at a time ([`TickGuard`]).
     ticking: Arc<AtomicBool>,
-    /// The last background replay step failed: the next runs at a poll, not every tick.
-    replay_failed: bool,
+    /// Why the last background replay step failed: the next runs at a poll, not every tick,
+    /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
+    /// The branch it replayed and the error code.
+    pub(crate) replay_failed: Option<(String, String)>,
+    /// The in-session seed rebuild waits until then (`crate::rebuild::live`; on the lease
+    /// clock).
+    pub(crate) seed_rebuild_wait: Option<Instant>,
+    /// In-session seed rebuilds discarded because the database changed while they built,
+    /// since the last swap (status `SEED_DIFFERS` `details.discarded`).
+    pub(crate) seed_rebuild_discarded: u32,
+    /// Rows this store's connection changed in committed transactions
+    /// (`crate::rebuild::watch_commits`).
+    pub(crate) commits: Arc<crate::rebuild::Commits>,
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) hooks: super::hooks::TickHooks,
+}
+
+impl Phase {
+    /// A fresh state whose connection's commits are counted into `commits`.
+    pub(crate) fn counting(commits: Arc<crate::rebuild::Commits>) -> Phase {
+        Phase {
+            commits,
+            ..Phase::default()
+        }
+    }
 }
 
 /// Held while a tick runs; dropping it lets the next one start, also when the store is gone.
@@ -323,7 +344,7 @@ impl Store {
     /// whole inside this tick). A failed step is retried at the next poll; a read below the
     /// seed meets the error itself.
     fn replay_step(&mut self, poll: bool) {
-        if self.phase.replay_failed && !poll {
+        if self.phase.replay_failed.is_some() && !poll {
             return;
         }
         let Ok(pending) = crate::diffs::pending_all(&self.conn) else {
@@ -352,7 +373,9 @@ impl Store {
         else {
             return;
         };
-        self.phase.replay_failed = crate::diffs::step(&self.conn, branch).is_err();
+        self.phase.replay_failed = crate::diffs::step(&self.conn, branch)
+            .err()
+            .map(|e| (branch.clone(), fin_core::CoreError::from(e).code));
     }
 
     /// Queues [`crate::StoreEvent::Status`] if the status changed (lease ages ignored).

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentJournal } from "../src/agent/journal.ts";
 import { AgentStore } from "../src/agent/store.ts";
+import { contextOf, neutralOf } from "../src/agent/tool-call.ts";
 import { openControlStore } from "../src/control/db.ts";
 import { makeDiagnostics } from "../src/diagnostics.ts";
 import { AgentServer, open } from "./support/agent-server.ts";
@@ -71,7 +72,9 @@ describe("on a server", () => {
 
   const write = async (a: NdjsonClient, projectId: string, branch: string, headers: ReadonlyArray<[string, string]>) => {
     const txId = id();
-    ok(await a.call("tx.commit", { projectId, tx: { ...tx(txId, 1, [insert(0, 1, asset)]), branch }, generation: await generation(a, projectId, branch) }, headers));
+    // At the head, as `fin` plans a write (an agent's older base is refused, arch D41).
+    const head = ok<{ rev: number }>(await a.call("snapshot.get", { projectId, branch })).rev;
+    ok(await a.call("tx.commit", { projectId, tx: { ...tx(txId, head, [insert(0, 1, asset)]), branch }, generation: await generation(a, projectId, branch) }, headers));
     return txId;
   };
 
@@ -81,7 +84,7 @@ describe("on a server", () => {
     const runId = server.core.ids.ulid();
     const callId = server.core.ids.ulid();
     const s = server.core.store.get(s1.id)!;
-    server.core.journal.toolCall({ session: s, runId, callId, providerId: "call_1", tool: "fin", input: { argv: ["item", "trim"] } });
+    server.core.journal.toolCall({ session: s, runId, callId, providerId: "call_1", call: neutralOf("fin", { argv: ["item", "trim"] }, contextOf("builtin")) });
     const inCall = [await write(a, projectId, root, [["fin-actor-call", callId]]), await write(a, projectId, root, [["fin-actor-call", callId]])];
     const outside = await write(a, projectId, root, []);
     server.core.journal.toolResult({ sessionId: s1.id, runId, callId, ok: true, output: { txIds: inCall }, synthetic: false });
@@ -184,7 +187,7 @@ test("purge_and_export_do_not_touch_conversations: diagnostics purge --all and c
       expect(page.lines.length).toBeGreaterThan(0);
     }
     const report = await Effect.runPromise(diagnostics.purge("all"));
-    expect(report.removed).toBeGreaterThan(0);
+    expect(report.removedTotal).toBeGreaterThan(0);
     expect(agentEntries(serverData, "events")).toEqual([]);
     expect(agentEntries(serverData, "agent-traces")).toEqual([]);
     expect(conversations(serverData)).toBe(before);

@@ -261,11 +261,12 @@ export function pngsBelow(dir) {
 
 /**
  * Copies a running look's job directory aside as soon as its `in/` holds `files` (by default
- * the snapshot, the manifest and the params: the files `--replay` and `reference_render` read;
+ * the snapshot, the manifest, the params and the inputs with their binding, written last (#327):
+ * the files `--replay` and `reference_render` read;
  * the layers scenario adds the SVG and template checks): `dest/in/…`. Resolves with the job
  * directory's path, or `undefined` when none showed up before `stop()`.
  */
-export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json", "manifest.json", "params.json"]) {
+export async function copyJobAside(jobsRoot, dest, stop, files = ["snapshot.json", "manifest.json", "params.json", "inputs.json", "inputs.local.json"]) {
   while (!stop()) {
     for (const name of safeList(jobsRoot)) {
       const inDir = join(jobsRoot, name, "in");

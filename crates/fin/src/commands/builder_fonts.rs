@@ -1,8 +1,35 @@
-//! `Builder`'s font echoes (plan 4C Decision 35): which txs are sent to `fonts.plan`, and
-//! where `resolved.fonts` goes in the answer.
+//! `Builder`'s font planning and echoes (plan 4C Decision 35): which txs are sent to
+//! `fonts.plan`, and where `resolved.fonts` goes in the answer.
 
-use fin_core::{ItemBody, Op};
+use fin_core::{CoreError, ItemBody, Op};
 use serde_json::{Value, json};
+
+use super::Builder;
+
+impl Builder<'_> {
+    /// The `font.pin` ops the server plans for this tx (Decision 35), and what
+    /// `resolved.fonts` says. Nothing for a tx without caption text or styles, or for a
+    /// lenient build that already failed locally (a retry: its commit holds its pins);
+    /// offline, nothing is planned and `measured` is false.
+    pub(super) fn plan_fonts(&self) -> Result<(Vec<Op>, Option<Value>), CoreError> {
+        let failed = self.deferred.is_some() || self.unplanned.is_some();
+        if !needs_fonts(&self.ops) || failed || self.replay.is_some() {
+            return Ok((Vec::new(), None));
+        }
+        if self.backend.dry_run_only() {
+            return Ok((
+                Vec::new(),
+                Some(json!({ "planned": [], "measured": false })),
+            ));
+        }
+        let plan = self.backend.fonts_plan(&self.branch, &self.ops)?;
+        let planned: Vec<Value> = plan.ops.iter().map(pin_echo).collect();
+        Ok((
+            plan.ops,
+            Some(json!({ "planned": planned, "notes": plan.notes })),
+        ))
+    }
+}
 
 /// Whether `ops` may need font pins (plan 4C Decision 35): caption text or styles. Other ops
 /// add no face and no script, so they are not sent to `fonts.plan`.
@@ -22,7 +49,7 @@ pub(super) fn needs_fonts(ops: &[Op]) -> bool {
 /// What `resolved.fonts` says about one planned pin: its op, key and source.
 pub(super) fn pin_echo(op: &Op) -> Value {
     let v = serde_json::to_value(op).unwrap_or(Value::Null);
-    json!({ "op": op.name(), "key": v.get("key"), "source": v.pointer("/pin/source") })
+    json!({ "op": op.name(), "key": v.get("key"), "fontSource": v.pointer("/pin/source") })
 }
 
 /// `resolved.fonts` on a single command's echo (an object).
@@ -33,11 +60,15 @@ pub(super) fn with_fonts(mut resolved: Value, fonts: &Option<Value>) -> Value {
     resolved
 }
 
-/// A batch's echo is a list of steps: its fonts go on the document.
-pub(super) fn batch_fonts(doc: &mut Value, fonts: Option<Value>) {
-    if let Some(f) = fonts
-        && doc["resolved"].is_array()
-    {
-        doc["fonts"] = f;
+/// Puts the echo on the document: a single command's part as `resolved`; a batch's list of
+/// steps as `steps` (#571: `resolved` is one command's object), its fonts on the document.
+pub(super) fn put_echo(doc: &mut Value, resolved: Value, fonts: Option<Value>) {
+    if resolved.is_array() {
+        doc["steps"] = resolved;
+        if let Some(f) = fonts {
+            doc["fonts"] = f;
+        }
+    } else {
+        doc["resolved"] = resolved;
     }
 }

@@ -47,6 +47,7 @@ fn commit(p: &Project, ops: Vec<Op>, tx_id: &str) -> (Project, CommittedTx) {
     t.tx_id = tx_id.into();
     let a = apply_tx(p, &t, &mut MemIds::after(p)).unwrap_or_else(|e| panic!("{tx_id}: {e}"));
     let c = CommittedTx {
+        min_schema_version: None,
         rev: 1,
         tx: t,
         diff: a.diff,

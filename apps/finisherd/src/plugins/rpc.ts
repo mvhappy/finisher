@@ -32,6 +32,7 @@ import { ANONYMOUS, personPresent } from "../principal.ts";
 import { scrubError, scrubParts } from "./scrub.ts";
 import type { Installed, Revoked } from "./lifecycle.ts";
 import { type Asker, isVerifyFailure, type PluginsShape } from "./registries.ts";
+import type { HandlerCtx } from "../handler-ctx.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown };
@@ -46,10 +47,11 @@ export interface PluginRpcDeps {
 /**
  * Who a handler serves (the chain's principal; `anonymous` outside the chain: fail closed), and
  * whether a person is present: not from an agent session's process or a peer not cleared (#242).
- * `present` is read lazily, once: only the planner, approval and automatic updates ask it, so a
- * registry read or the error scrubber never looks at the peer's process (#242 review).
+ * `present` is read lazily, once: only the calls that act for a person ask it (planning, approval,
+ * a refresh and its automatic updates, the plan cap, a person's plan's discard), so a registry
+ * read or the error scrubber never looks at the peer's process (#242 review, #579).
  */
-const askerOf = (options: object): Asker => {
+export const askerOf = (options: object): Asker => {
   const c = chainOf(options);
   const p = c?.principal ?? ANONYMOUS;
   let present: boolean | undefined;
@@ -66,6 +68,7 @@ const askerOf = (options: object): Asker => {
 };
 
 /** Whether `by` may see where a registry lives, or where an error happened: a person. */
+// person-check: display: where a registry lives is shown to the owner's key (#579)
 export const seesPaths = (by: Asker): boolean => by.human;
 
 function withoutPath<T extends { readonly path?: string }>(e: T): Omit<T, "path"> {
@@ -91,7 +94,7 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
     );
 
   const verifyFailures = (by: Asker, results: ReadonlyArray<RegistryRefreshResult["results"][number]>): void => {
-    for (const r of results) if (!r.ok && isVerifyFailure(r.error.code)) record(by, "registry.verifyFail", "failed", { registryId: r.id }, r.error.code);
+    for (const r of results) if (r.kind === "failed" && isVerifyFailure(r.error.code)) record(by, "registry.verifyFail", "failed", { registryId: r.id }, r.error.code);
   };
 
   const revocations = (by: Asker, revoked: ReadonlyArray<Revoked>, registryId: string | undefined): void => {
@@ -170,13 +173,13 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
           Effect.tap((r) =>
             Effect.sync(() => {
               verifyFailures(by, r.results);
-              revocations(by, r.applied.revoked, undefined);
+              revocations(by, r.applied.revocations, undefined);
               for (const u of r.updates) installs(by, u, true);
             }),
           ),
           Effect.map(({ updates: _updates, ...r }) => ({
             ...r,
-            results: r.results.map((x) => (x.ok ? { ...x, status: entryFor(by, x.status) } : seesPaths(by) ? x : { ...x, error: scrubParts(x.error) })),
+            results: r.results.map((x) => (x.kind === "refreshed" ? { ...x, registryView: entryFor(by, x.registryView) } : seesPaths(by) ? x : { ...x, error: scrubParts(x.error) })),
           })),
         ),
       );
@@ -241,3 +244,6 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
   );
   return scrubbed as unknown as typeof handlers;
 }
+
+/** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
+export const rpcHandlers = (ctx: HandlerCtx) => pluginHandlers({ plugins: ctx.plugins, audit: ctx.audit, guard: ctx.guard });

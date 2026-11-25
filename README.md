@@ -24,7 +24,16 @@ addon into `packages/fin-node/test/native/` first and points `FIN_NODE_BINARY_DI
 per-package run or a config of your own must set `FIN_NODE_BINARY_DIR=packages/fin-node/test/native/`
 (after `pnpm --filter @finisher/fin-node build:test`), or it loads whatever older
 `packages/fin-node/fin-node.*.node` is lying around (a stale one fails, for example, the
-`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh.
+`media-svg-check` tests: it still parsed SVGs in-process). CI builds both fresh. The same setup
+also builds (in debug, under `CARGO_TARGET_DIR` or `target/`) any of `fin`, `fin-eval` and the agent
+fakes the tests run that is built nowhere yet, and rebuilds the copy the tests would run otherwise
+(`apps/finisherd/test/support/fresh-bins.ts`), so a fresh checkout needs no build first.
+
+`cargo test`: fin's server tests run against a real `finisherd`, which cargo cannot build from
+inside its tests. Build the JS side once first, from the repository root:
+`pnpm install && pnpm --filter @finisher/fin-node build && pnpm --filter @finisher/fin-node build:test`
+(a `pnpm test` run makes only the second binary); without it each fin server-test binary fails with
+that command, unless `FIN_SKIP_SERVER_TESTS=1` skips the server tests on purpose.
 
 Lints: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, and also
 with `--all-features`; both are clean. Every build of the workspace compiles SVT-AV1 (`fin-svt-sys`,
@@ -676,8 +685,8 @@ their work into its own branch.
 ```bash
 finisherd agent rules ls [--project <dir|id>] [--session <id>]
 finisherd agent rules add ask asset.add --project <dir|id> [--branch …] [--mode …] [--bytes-over …]
-finisherd agent rules rm <rule>                  # type the rule id's first 8 characters
-finisherd project trust <dir|id>                 # shows its rules and saved prompts, then trusts them
+finisherd agent rules rm <rule> [--project <dir|id>] # type the rule id's first 8 characters
+finisherd project trust <dir|id>                 # shows its rules, the remembered allows it adopts and saved prompts, then trusts them
 finisherd agent approve <approval> allow|deny [--remember session|project|projectLocal]
 finisherd agent prompts [--project <dir|id>]     # saved prompts, such as make-shorts
 finisherd agent run make-shorts --project <dir|id> --param count=3
@@ -685,8 +694,13 @@ finisherd agent rollback <session> --to-run <seq> # undo the edits of its later 
 ```
 
 - `--remember session` keeps the rule for that session, `projectLocal` for the project on this
-  server only, and `project` writes it into the project's shared `finisher.rules.json`. When a
+  server only, and `project` writes it into the project's shared `finisher.remembered.json`. When a
   project's rules or saved-prompt files change, they stop applying until you trust it again.
+- A remembered allow lifts its ask only on the server that remembered it, until you adopt it on
+  yours: `project trust` lists every allow other people remembered that it will adopt (not those
+  naming host paths or shell text), and adopts them all with the trust. `agent rules rm <id>`
+  takes back an adopted one on this server only (the line stays for others); with `--project` it
+  removes the line for everyone.
 - Agents use `fin agent spawn|wait|ls|send|stop|rollback` for their own children and
   `fin approval wait|ls` for their own cards. A command waiting for your answer exits 8 ("wait,
   then repeat"); a denied one exits 7. Children go at most 3 deep, with 8 live per root session

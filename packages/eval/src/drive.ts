@@ -21,15 +21,17 @@
 //
 // **The guard** (`guard.ts`, Task 8): `RunGuard.beforeSession` runs right before every
 // `agent.session.start` (never for a resumed session), with a CLI's sign-in read from the run's
-// server just then (`agent.providers`), `afterSession` after the result of every
-// session that started, and after a refused start or a crash during the start (the guard counted
-// it: its stop rules apply as to a session that ended infra, so a signed-out CLI stops); either
-// may stop the CLI or the run. Infra before the start (setup, a crash) never reaches `afterSession`. `pnpm eval run|resume`
-// (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the driver's own tests.
+// server just then (`agent.providers`), `afterSession` after the result of every session that
+// started, and after a refused start or a crash during the start (the guard counted it: its stop
+// rules apply as to a session that ended infra, so a signed-out CLI stops); either may stop the
+// CLI or the run. Infra before the start (setup, a crash) never reaches `afterSession`.
+// `pnpm eval run|resume` (`run.ts`) drive with the subscription guard; `NO_GUARD` is for the
+// driver's own tests.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
+import { finSuffix } from "./eval-tag.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
 import { checkSignIn, GuardError, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
@@ -37,6 +39,7 @@ import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, w
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
 import { type AgentCli, type EvalServer, armNoChildren, attachServer, checkRunDir, consoleCall, localCall, portablePath, resolvePortable, startServer, stopServer } from "./server.ts";
+import { listSessions } from "./session-list.ts";
 import { FixtureMissing, SetupError, buildReplays, makeProject, projectName, runSetup, taskFixtures } from "./setup.ts";
 import { resolveTask, usesTag } from "./tag.ts";
 
@@ -182,7 +185,7 @@ class Driver {
     this.resultsFile = join(o.runDir, "runs.jsonl");
     this.guard = o.guard ?? NO_GUARD;
     this.log = o.log ?? (() => {});
-    const tag = o.finBlake3 === undefined ? "" : `+fin=${o.finBlake3.slice(0, 12)}`;
+    const tag = o.finBlake3 === undefined ? "" : finSuffix(o.finBlake3);
     this.plans = o.tasks.flatMap((t) => o.harnesses.map((h) => ({ h, t, variant: `${h.variant}${tag}` })));
   }
 
@@ -394,8 +397,7 @@ class Driver {
     try {
       if (sessionId === undefined) {
         // A session started before its `started` line was written is found here, not started again.
-        const listed = await consoleCall<{ sessions: Array<{ id: string; parent?: string }> }>(server, "agent.session.list", { projectId }, false);
-        sessionId = listed.sessions.find((s) => s.parent === undefined)?.id; // newest first; never a child
+        sessionId = (await listSessions(server, projectId)).find((s) => s.parent === undefined)?.id; // newest first; never a child
         if (sessionId !== undefined) {
           resumed = true;
           this.log(`eval: ${key} found its session ${sessionId} (started before the runner stopped)`);
@@ -435,8 +437,7 @@ class Driver {
    */
   async noChildren(key: string, projectId: string, sessionId: string): Promise<void> {
     const server = this.server!;
-    const { sessions } = await consoleCall<{ sessions: Array<{ id: string; parent?: string }> }>(server, "agent.session.list", { projectId }, false);
-    const children = sessions.filter((s) => s.parent !== undefined).map((s) => s.id);
+    const children = (await listSessions(server, projectId)).filter((s) => s.parent !== undefined).map((s) => s.id);
     if (children.length === 0) return;
     await consoleCall(server, "agent.session.end", { sessionId }).catch(() => undefined);
     throw new GuardError("EVAL_CHILD_SESSION", `${key}: the server reports child sessions of the eval session (${children.join(", ")}) that no guard counted: the run stops`);
@@ -485,16 +486,16 @@ class Driver {
       // The tag goes on the start payload (Decision 12, Task 6).
       ...(EVAL_TAG_SUPPORTED ? { eval: { runId: this.o.runId, taskId: t.id, variant: p.variant } } : {}),
     };
-    let started: { session: { id: string } };
+    let started: { sessionInfo: { id: string } };
     try {
-      started = await consoleCall<{ session: { id: string } }>(server, "agent.session.start", payload);
+      started = await consoleCall<{ sessionInfo: { id: string } }>(server, "agent.session.start", payload);
     } catch (e) {
       const code = errCode(e);
       if (code !== undefined && START_INFRA_CODES.has(code) && !server.dead()) return { refused: code };
       throw e;
     }
     crashPoint("afterStart");
-    return started.session.id;
+    return started.sessionInfo.id;
   }
 
   /**
@@ -513,7 +514,7 @@ class Driver {
     };
     if (resumed && this.o.abandonRunning === true) {
       const got = await consoleCall<SessionView>(server, "agent.session.get", { sessionId }, false);
-      if (!["idle", "interrupted", "ended"].includes(got.session.status)) {
+      if (!["idle", "interrupted", "ended"].includes(got.sessionInfo.status)) {
         this.log(`eval: ending the running session of ${task.id} (--abandon-running)`);
         await end();
       }
@@ -544,9 +545,9 @@ class Driver {
   /** Reads the final state and the inputs, scores them with `fin-eval` and appends the result. */
   async score(p: KeyPlan, attempt: number, k: { server: EvalServer; sessionId: string; projectId: string; projectDir: string; keyDir: string; dir: string; words: string | undefined }): Promise<Outcome> {
     const { server, sessionId, keyDir } = k;
-    const get = (id: string) => consoleCall<SessionView & { session: { rootBranch?: string } }>(server, "agent.session.get", { sessionId: id }, false);
+    const get = (id: string) => consoleCall<SessionView & { sessionInfo: { rootBranch?: string } }>(server, "agent.session.get", { sessionId: id }, false);
     const view = await get(sessionId);
-    const branch = view.session.rootBranch ?? "main";
+    const branch = view.sessionInfo.rootBranch ?? "main";
     const snap = await localCall<{ project: unknown }>(server, "snapshot.get", { projectId: k.projectId, branch });
     const fin = { fin: this.o.fin, server, projectDir: k.projectDir };
     const files = {
@@ -570,7 +571,7 @@ class Driver {
     const record = JSON.parse(readFileSync(files.record, "utf8")) as RunRecord;
     const entry = this.append(p, attempt, score, record);
     try {
-      if (view.session.status !== "ended") await consoleCall(server, "agent.session.end", { sessionId });
+      if (view.sessionInfo.status !== "ended") await consoleCall(server, "agent.session.end", { sessionId });
     } catch {
       // The session stays idle: nothing more runs in it.
     }

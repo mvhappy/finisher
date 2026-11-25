@@ -38,7 +38,7 @@ import type { AgentRuntimeParts } from "../../src/agent/wiring.ts";
 import type { AgentListener } from "../../src/agent/listener.ts";
 import { toFinError } from "../../src/errors.ts";
 import { serve, StderrLogger } from "../../src/main.ts";
-import { open } from "./agent-open.ts";
+import { open, useRegistry } from "./agent-open.ts";
 import { connectProved, type NdjsonClient, type ServerInfo } from "./ndjson-client.ts";
 
 const { values } = parseArgs({ options: { "server-data": { type: "string" }, requests: { type: "string" }, "fake-scripts": { type: "string" } } });
@@ -63,6 +63,8 @@ type Request =
   | { op: "expireAll" }
   | { op: "listener" }
   | { op: "interrupt"; sessionId: string; by?: string }
+  | { op: "end"; sessionId: string }
+  | { op: "delete"; sessionId: string }
   | { op: "waitNode"; sessionId: string; kind: string }
   | { op: "seed"; sessionId: string; approvals: number; children: number; tries: number; notes?: number };
 
@@ -108,6 +110,17 @@ async function handle(r: Request): Promise<unknown> {
       const agent = { kind: "agent", id: r.by ?? "", scopes: ["agent.run"], projects: "*", branches: "*", human: false } as const;
       const s = await Effect.runPromise(agents!.runtime.interrupt(r.sessionId, r.by === undefined ? person : agent));
       return { statusReason: s.statusReason };
+    }
+    case "end": {
+      const person = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true } as const;
+      const s = await Effect.runPromise(agents!.runtime.end(r.sessionId, person));
+      return { status: s.status };
+    }
+    case "delete": {
+      // Removes the session as its owner (`agent.session.delete`; #731: its folder is tombstoned for gc).
+      const person = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true } as const;
+      await Effect.runPromise(agents!.runtime.delete(r.sessionId, person));
+      return {};
     }
     case "waitNode": {
       for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 20))) {
@@ -186,7 +199,10 @@ await Effect.runPromise(
     serverData,
     onAgentCore: (c) => (core = c),
     ...(fakeScripts === undefined ? {} : { agents: { fakeScripts } }),
-    onAgentRuntime: (a) => (agents = a),
+    onAgentRuntime: (a) => {
+      agents = a;
+      if (core !== undefined) useRegistry(core, a);
+    },
     onAgentListener: (l) => (listener = l),
     onReady: (i) => (info = i as ServerInfo),
   }).pipe(Effect.provide(StderrLogger)),

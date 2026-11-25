@@ -103,12 +103,20 @@ export function outOfReach(projectId: string | undefined): FinError {
   );
 }
 
-export function pathNotAllowed(tag: string, path: string): FinError {
+/**
+ * `PATH_NOT_ALLOWED` for a path outside the caller's folders, named as sent (#503: never where a
+ * link leads). `linked`: the path is inside one of them by name, but a link on the way leads out
+ * (#620): said so, without naming where. `agent`: an agent session is also told to copy the file
+ * itself into its workspace, as the workspace-link refusal tells it.
+ */
+export function pathNotAllowed(tag: string, path: string, o: { readonly linked?: boolean; readonly agent?: boolean } = {}): FinError {
+  const copy = o.agent === true ? " To use the file, copy the file itself into the session's workspace and use that copy." : "";
   return finError(
     "PATH_NOT_ALLOWED",
-    `${tag}: ${path} is outside the folders this credential may use`,
-    { tag, path },
-    "This credential may only use the folders of its own projects. Use a file inside one of them, or ask the owner of this Finisher server for wider access.",
+    o.linked === true ? `${tag}: ${path} leads outside the folders this credential may use: a link on the way leads outside` : `${tag}: ${path} is outside the folders this credential may use`,
+    o.linked === true ? { tag, path, reason: "linkOutside" } : { tag, path },
+    (o.linked === true ? "This credential may only use the folders of its own projects, reached without a link that leads out of them." : "This credential may only use the folders of its own projects.") +
+      (copy === "" ? " Use a file inside one of them, or ask the owner of this Finisher server for wider access." : `${copy} Or ask the owner of this Finisher server for wider access.`),
   );
 }
 
@@ -194,4 +202,20 @@ export function projectIdUnknown(projectId: string): FinError {
 /** `project.open {projectId}` whose recorded folder now holds another project, or none (#318); no path is named. */
 export function projectIdMoved(projectId: string): FinError {
   return finError("PROJECT_NOT_FOUND", `project ${projectId} is no longer in the folder recorded for it`, { projectId, reason: "changed" }, BY_ID_FIX);
+}
+
+/**
+ * `INVALID_REQUEST {field: author, reason: reservedAuthor}` (arch D44, design point 6): a person's
+ * principal, whose author is not stamped (`local`, `console`), sent an author of a kind the
+ * server keeps for non-persons (`agent:`, `mcp:`, `plugin:`, `policy:`, `system:`). Such an
+ * author is its own undo stack, so a label must not reach a session's stack.
+ */
+export function reservedAuthor(tag: string, author: string, principal: Principal): FinError {
+  return finError(
+    "INVALID_REQUEST",
+    `${tag}: a ${principal.kind} principal cannot write as ${author}: that kind of author is kept for agents, tools and the server`,
+    { field: "author", reason: "reservedAuthor", author, principal: principal.kind },
+    "Your edits are recorded under your own name; choose an author name that does not start with agent, mcp, plugin, policy or system and a colon. " +
+      "A program that needs its own undo history runs under an agent or MCP credential.",
+  );
 }

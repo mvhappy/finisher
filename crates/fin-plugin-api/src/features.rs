@@ -147,10 +147,25 @@ pub const ANALYZER_QUALIFIED_KIND: Feature = Feature::Field("analyzers[].artifac
 /// An analyzer's `artifactSchema`, the format of the pack kind it makes (#451). Added after the
 /// freeze: no legacy row.
 pub const ANALYZER_ARTIFACT_SCHEMA: Feature = Feature::Field("analyzers[].artifactSchema");
+/// A command's `aliases`, its old names (arch D54 for `plugin:` names, #550): an older host
+/// refuses the pack rather than drop them. Added after the freeze: no legacy row.
+pub const COMMAND_ALIASES: Feature = Feature::Field("commands[].aliases");
+
+/// The `field:` ids validation derives from a manifest (`featureUndeclared`, `validate::host_api`):
+/// a manifest setting one must `require` it. A field id is only enforced from this list, so every
+/// `field:` id naming a manifest field or value is here (`tests/manifest_freeze.rs`, #742), and
+/// each has its use test in `validate::host_api::uses_field`.
+pub const DERIVED_FIELDS: &[Feature] = &[
+    HOOK_ON_TIMEOUT,
+    TEMPLATE_ENCODER,
+    ANALYZER_QUALIFIED_KIND,
+    ANALYZER_ARTIFACT_SCHEMA,
+    COMMAND_ALIASES,
+];
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
-/// kinds it consumes, the four fields, the five methods it serves and the model step of host API
-/// 1.5 (`asset.update`, model schema 8, 7G Task 9). It is the one availability set: what a
+/// kinds it consumes, the five fields, the five methods it serves, the model step of host API
+/// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
 /// here in the commit that makes it consumable or serves it.
@@ -165,12 +180,28 @@ pub const HOST_FEATURES: &[Feature] = &[
     TEMPLATE_ENCODER,
     ANALYZER_QUALIFIED_KIND,
     ANALYZER_ARTIFACT_SCHEMA,
+    COMMAND_ALIASES,
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),
     Feature::Call(HostMethod::NetRead),
     Feature::Call(HostMethod::Log),
     Feature::Model("asset.update"),
+    // Model schema 9 (arch D40, D47): an asset's `location` (`AssetLocation`, `AssetRoot`) in
+    // place of `path` on `asset.add` and `asset.update`, its `contentHash`, the `asset.hash`
+    // op, the `generator` item kind (#314; creating one is refused until 8H), and a
+    // transition's `params` and qualified pack `kind` (#314; setting one is refused until 8H).
+    Feature::Model("asset.location"),
+    Feature::Model("asset.contentHash"),
+    Feature::Model("asset.hash"),
+    Feature::Model("item.generator"),
+    Feature::Model("transition.params"),
+    Feature::Model("transition.kind.qualified"),
+    // Model schema 10 (arch D48, #316; additive): a caption style's copied `safeArea` and its
+    // `origin` (also on `style.add`), and the `style.setSafeArea` op.
+    Feature::Model("captionstyle.safeArea"),
+    Feature::Model("captionstyle.origin"),
+    Feature::Model("style.setSafeArea"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

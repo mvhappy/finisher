@@ -33,6 +33,7 @@
  * a render in flight, and wasm-bindgen's finalizer reclaims it.
  */
 import type { CommittedTx } from "@finisher/core-types";
+import { ERROR_CLASS } from "../generated/error-class.ts";
 import { finError, isFinError, type FinErrorLike, type PreviewRpc } from "./rpc.ts";
 
 /** What the session needs of `fin-wasm`'s `Session` (which satisfies it). */
@@ -116,8 +117,12 @@ function reasonOf(e: unknown): ResyncReason {
   return "reconnect";
 }
 
-/** A transport error (no `code`) or a code a new snapshot may cure. */
-const retryable = (e: unknown): boolean => !isFinError(e) || RETRYABLE.has(e.code);
+/**
+ * A transport error (no `code`) or a code a new snapshot may cure. A code this page's catalogue
+ * does not know (a newer server's) is retried when the server stamped it `unavailable`, and is
+ * final otherwise (#323 Task 3b); a known code's rules are `RETRYABLE`'s alone.
+ */
+const retryable = (e: unknown): boolean => !isFinError(e) || RETRYABLE.has(e.code) || (!Object.hasOwn(ERROR_CLASS, e.code) && e.class === "unavailable");
 
 export class PreviewSession<S extends SessionHandle = SessionHandle> {
   /** Resolves with the first snapshot taken; rejects with the final error when it was refused. */

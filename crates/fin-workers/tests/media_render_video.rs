@@ -226,7 +226,10 @@ fn missing_original_fails_not_skips() {
     // `null` in the manifest.
     let mut manifest = fx.manifest();
     manifest.assets.retain(|a| a.asset != fx.h264_id);
-    manifest.assets[0].original = None;
+    fx.bind(
+        fin_media::jobs::InputName::asset(&fx.av1_id).unwrap(),
+        fin_media::jobs::Bound::absent(None),
+    );
     let job = fx.job(Some(&manifest));
     let e = run(&job, &params).error().clone();
     assert_eq!(e.code, "ORIGINALS_MISSING", "{e:?}");
@@ -249,6 +252,10 @@ fn missing_original_fails_not_skips() {
     assert_eq!(e.code, "ORIGINALS_MISSING");
     assert_eq!(e.details["assets"][0]["reason"], "notInManifest");
     // Gone from its path after the manifest was made.
+    fx.bind(
+        fin_media::jobs::InputName::asset(&fx.av1_id).unwrap(),
+        support::bound_file(&fx.av1),
+    );
     let job = fx.job(None);
     std::fs::remove_file(&fx.av1).unwrap();
     let e = run(&job, &params).error().clone();

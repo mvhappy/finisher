@@ -14,7 +14,7 @@ fn a_pack_reference_must_be_whole() {
     ] {
         let e = check_template(bad).unwrap_err();
         assert_eq!(e.code, "USAGE", "{bad}");
-        assert_eq!(crate::output::exit_code(&e.code), 2);
+        assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 2);
         assert_eq!(e.details["template"], bad);
         assert!(e.details["reason"].is_string(), "{bad}: {}", e.details);
     }
@@ -62,6 +62,24 @@ fn a_check_with_refusals_fails_with_the_first_code() {
 }
 
 #[test]
+fn a_refusal_fin_does_not_know_exits_by_the_class_the_server_stamped() {
+    // #323 Task 3b: the first refusal's class goes with its code to the exit.
+    let answer = |class: Value| {
+        json!({ "preflight": { "refusals": [
+        { "code": "A_NEWER_REFUSAL", "message": "m", "details": {}, "class": class },
+    ], "warnings": [] } })
+    };
+    let e = checked(answer(json!("unavailable"))).unwrap_err();
+    assert_eq!(e.class.as_deref(), Some("unavailable"));
+    assert_eq!(crate::output::exit_code(&e.code, e.class.as_deref()), 5);
+    let e = checked(answer(Value::Null)).unwrap_err();
+    assert_eq!(
+        (e.class.as_deref(), crate::output::exit_code(&e.code, None)),
+        (None, 6)
+    );
+}
+
+#[test]
 fn the_report_as_lines() {
     let report = json!({
         "file": { "external": false, "path": "workspace/shared/exports/tl1-av1-web.mp4" },
@@ -91,9 +109,9 @@ fn the_report_as_lines() {
 #[test]
 fn templates_say_whether_they_are_supported_here() {
     let answer = json!({ "templates": [
-        { "name": "social-9x16-1080p", "title": "Social 9:16", "version": 1, "video": "h264", "audio": "aac",
+        { "name": "social-9x16-1080p", "title": "Social 9:16", "templateVersion": 1, "videoCodec": "h264", "audioCodec": "aac",
           "supported": false, "note": "needs the codec plugin; try av1-web" },
-        { "name": "@acme/pack:reel", "title": "Reel", "version": 2, "video": "av1", "audio": "opus",
+        { "name": "@acme/pack:reel", "title": "Reel", "templateVersion": 2, "videoCodec": "av1", "audioCodec": "opus",
           "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
     ] });
     assert_eq!(
@@ -109,9 +127,9 @@ fn templates_say_whether_they_are_supported_here() {
 fn templates_show_a_software_encoder() {
     // 6E Task 32: a template that forces a software encoder says so; `auto` says nothing.
     let answer = json!({ "templates": [
-        { "name": "@acme/pack:same", "title": "Same everywhere", "version": 1, "video": "av1", "audio": "opus",
+        { "name": "@acme/pack:same", "title": "Same everywhere", "templateVersion": 1, "videoCodec": "av1", "audioCodec": "opus",
           "encoder": "software", "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
-        { "name": "av1-web", "title": "AV1 web", "version": 1, "video": "av1", "audio": "opus", "supported": true },
+        { "name": "av1-web", "title": "AV1 web", "templateVersion": 1, "videoCodec": "av1", "audioCodec": "opus", "supported": true },
     ] });
     assert_eq!(
         template_lines(&answer),

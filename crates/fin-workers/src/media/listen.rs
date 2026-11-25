@@ -35,12 +35,12 @@ use fin_jobs::worker::JobCtx;
 use fin_jobs::{JobError, Progress, ProgressUnit, StartJob};
 use fin_media::jobs::{
     JobSnapshot, ListenJobStats, ListenNote, ListenParams, ListenResult, ListenTrack,
-    MANIFEST_VERSION, RenderManifest, audio_plan_hash, listen_windows,
+    RenderManifest, audio_plan_hash, listen_windows,
 };
 use serde_json::{Value, json};
 
 use super::diag::{AudioFacts, audio_media};
-use super::inputs::{self, MANIFEST_CAP, SNAPSHOT_CAP};
+use super::inputs::{self, SNAPSHOT_CAP};
 #[cfg(test)]
 use super::mix_sources::Verdict;
 use super::mix_sources::{Mode, Opener};
@@ -116,17 +116,17 @@ fn tracks_of(project: &Project, timeline: &str, plan: &AudioPlan) -> Vec<String>
     out
 }
 
-/// Test builds only, after each block: an asset whose fingerprint starts `test-slow-` makes the
-/// worker wait 300 ms, `test-crash-` aborts it (a listen that runs long enough to cancel, and one
-/// that fails: the pins' release on every end).
+/// Test builds only, after each block: an asset whose fingerprint names `Slow` (`fp_faults`)
+/// makes the worker wait 300 ms, `Crash` aborts it (a listen that runs long enough to cancel,
+/// and one that fails: the pins' release on every end).
 #[cfg(feature = "test-hooks")]
 fn test_block(manifest: &RenderManifest) {
+    use super::fp_faults::{FpFault, fault_of};
     for a in &manifest.assets {
-        if a.fingerprint.starts_with("test-slow-") {
-            std::thread::sleep(std::time::Duration::from_millis(300));
-        }
-        if a.fingerprint.starts_with("test-crash-") {
-            std::process::abort();
+        match fault_of(&a.fingerprint) {
+            Some(FpFault::Slow) => std::thread::sleep(std::time::Duration::from_millis(300)),
+            Some(FpFault::Crash) => std::process::abort(),
+            _ => {}
         }
     }
 }
@@ -185,22 +185,13 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     }
     let dir = inputs::job_dir(ctx)?;
     let snapshot: JobSnapshot = inputs::read_json(ctx, &dir, "in/snapshot.json", SNAPSHOT_CAP)?;
-    let manifest: RenderManifest = inputs::read_json(ctx, &dir, "in/manifest.json", MANIFEST_CAP)?;
-    if manifest.version != MANIFEST_VERSION {
-        return Err(JobError::new(
-            "JOB_INPUT_INVALID",
-            format!(
-                "manifest version {} (this worker reads {MANIFEST_VERSION})",
-                manifest.version
-            ),
-        )
-        .with_details(json!({ "file": "in/manifest.json", "version": manifest.version })));
-    }
+    let manifest = super::bound::manifest_and_inputs(ctx, &dir, warm)?;
     let project = &snapshot.project;
     check_samples(project, &p)?;
     let plan = eval_audio(project, &p.timeline, p.from, p.to).map_err(job_error)?;
     let tracks = tracks_of(project, &p.timeline, &plan);
-    let mut opener = Opener::new(&manifest, warm.sources.confined(), Mode::Listen);
+    let inputs = warm.sources.inputs().clone();
+    let mut opener = Opener::new(&manifest, &inputs, Mode::Listen);
     let (mix_plan, mix_sources) = opener.sources(&plan).map_err(job_error)?;
     let mut mix = Pass::new(&mix_plan, mix_sources).map_err(job_error)?;
     let mut passes = Vec::with_capacity(tracks.len());

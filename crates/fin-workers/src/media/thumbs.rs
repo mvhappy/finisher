@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 use super::diag::{self, RunFacts};
 use super::pixels;
 use super::proxy::{Fail, entry_file, item, manifest_asset, now_ms, open_asset, write_file};
+use super::proxy_source::Refusal;
 use super::sources::micros_since;
 use super::thumbs_source::{Origin, Source};
 use super::{Warm, inputs, job_error, look, scale};
@@ -71,10 +72,11 @@ fn open(
     warm: &Warm,
 ) -> Result<(Source, Option<String>), Fail> {
     // The asset must still be this content, whichever file is read.
-    let asset = manifest_asset(ctx, dir, &p.asset, &p.fingerprint)?;
+    let (asset, bound) = manifest_asset(ctx, dir, warm, &p.asset, &p.fingerprint)?;
     let mut proxy_failed = None;
     if let Some(px) = asset.proxy(ProxyTier::Preview) {
-        match Source::proxy(px, &p.fingerprint, warm) {
+        let entry = bound.dir(&px.input).ok_or(Refusal::Missing);
+        match entry.and_then(|d| Source::proxy(px, d.path(), &p.fingerprint, warm)) {
             Ok(s) => return Ok((s, None)),
             Err(r) => proxy_failed = Some(r.reason().to_string()),
         }
@@ -276,6 +278,7 @@ impl Maker<'_> {
             message: e.message,
             details: e.details,
             fix: None,
+            class: None,
         })?;
         let started = Instant::now();
         let rgba = g
@@ -444,11 +447,11 @@ impl Maker<'_> {
     }
 }
 
-/// Test builds only: a fingerprint starting `test-crash-` aborts the worker when it opens the
-/// source (the engine's isolation then poisons the item).
+/// Test builds only: a fingerprint naming `Crash` (`fp_faults`) aborts the worker when it opens
+/// the source (the engine's isolation then poisons the item).
 #[cfg(feature = "test-hooks")]
 fn test_crash(fp: &str) {
-    if fp.starts_with("test-crash-") && !fp.starts_with("test-crash-after-") {
+    if super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::Crash) {
         std::process::abort();
     }
 }
@@ -456,15 +459,13 @@ fn test_crash(fp: &str) {
 #[cfg(not(feature = "test-hooks"))]
 fn test_crash(_: &str) {}
 
-/// Test builds only: `test-crash-after-<n>-…` aborts the worker once `n` items of a run that
-/// makes every item are acknowledged (what a retry must not repeat).
+/// Test builds only: `CrashAfter(n)` (`fp_faults`) aborts the worker once `n` items of a run
+/// that makes every item are acknowledged (what a retry must not repeat).
 #[cfg(feature = "test-hooks")]
 fn test_crash_after(fp: &str, first_run: bool, made: u32) {
-    let n = fp
-        .strip_prefix("test-crash-after-")
-        .and_then(|r| r.split('-').next())
-        .and_then(|n| n.parse::<u32>().ok());
-    if first_run && n == Some(made) {
+    if first_run
+        && super::fp_faults::fault_of(fp) == Some(super::fp_faults::FpFault::CrashAfter(made))
+    {
         std::process::abort();
     }
 }

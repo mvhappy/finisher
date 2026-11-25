@@ -50,6 +50,25 @@ pub struct SandboxStatus {
     pub hook: Mechanism,
     pub worker: Mechanism,
     pub plugin: Mechanism,
+    /// Windows: whether the no-network WFP filter is there (#441).
+    pub network: NetworkFilter,
+}
+
+/// Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without
+/// it a container without `internetClient` is still refused every connection, but can tell an
+/// open port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[schemars(rename = "SandboxNetworkFilter")]
+pub enum NetworkFilter {
+    Installed,
+    Missing,
+    /// The engine would not say (`reason`: its error).
+    Unreadable {
+        reason: String,
+    },
+    /// Not Windows.
+    NotApplicable,
 }
 
 /// Whether `fin-sandbox-exec` can hide Unix sockets from `agent` and `hook` processes in a user
@@ -95,16 +114,25 @@ pub struct LauncherProbe {
 ///   the launcher (64.2 ms; the namespace path is #547). Hooks are mandatory (owner, 2026-11-23,
 ///   #425). `agent` waits for O11 (#236, #551): a confined agent process cannot run a toolchain
 ///   installed under the home (mise, nvm, `~/.cargo`).
+/// - `hook` on macOS: `pnpm sandbox:suite` 22 observed denials, 0 uncontrolled or failed, 7F Task
+///   13's launcher cases (`FIN_REQUIRE_SANDBOX=1`), a `fin` hook under Seatbelt and the e2e hooks
+///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
+///   of the macOS 26 minimum (2026-11-22, #189); a blocking hook starts within #190's p95 of
+///   100 ms under the launcher (53.0 ms once it stopped walking a million descriptors).
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
     (Profile::Plugin, Os::Windows),
     (Profile::Worker, Os::Linux),
     (Profile::Hook, Os::Linux),
+    (Profile::Hook, Os::Macos),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).
 pub const TEST_ENV: &str = "FIN_TEST_SANDBOX_STATUS";
+/// The test hook that replaces [`network`]'s answer (`test-hooks` builds only):
+/// `FIN_TEST_SANDBOX_NETWORK=installed|missing`.
+pub const TEST_NETWORK_ENV: &str = "FIN_TEST_SANDBOX_NETWORK";
 /// The test hook that adds rows to [`READY`] for this OS (`test-hooks` builds only):
 /// `FIN_TEST_SANDBOX_READY=worker,plugin`.
 pub const TEST_READY_ENV: &str = "FIN_TEST_SANDBOX_READY";
@@ -247,7 +275,28 @@ pub fn all() -> SandboxStatus {
         hook: s(Profile::Hook),
         worker: s(Profile::Worker),
         plugin: s(Profile::Plugin),
+        network: network(),
     }
+}
+
+/// [`NetworkFilter`] on this host (one engine read on Windows).
+pub fn network() -> NetworkFilter {
+    #[cfg(feature = "test-hooks")]
+    match std::env::var(TEST_NETWORK_ENV).as_deref() {
+        Ok("installed") => return NetworkFilter::Installed,
+        Ok("missing") => return NetworkFilter::Missing,
+        _ => {}
+    }
+    #[cfg(windows)]
+    return match crate::windows::wfp::installed() {
+        Ok(true) => NetworkFilter::Installed,
+        Ok(false) => NetworkFilter::Missing,
+        Err(e) => NetworkFilter::Unreadable {
+            reason: e.to_string(),
+        },
+    };
+    #[cfg(not(windows))]
+    NetworkFilter::NotApplicable
 }
 
 impl From<Profile> for SandboxProfileName {

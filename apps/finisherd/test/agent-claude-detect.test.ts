@@ -413,7 +413,8 @@ describe("detection", () => {
     const admin = new AgentAdmin({ serverData: d.sandbox.serverData, secrets: undefined, localPresets: {}, audit: () => undefined, claudeCode: () => claudeProviderInfo(d) });
     const answer = await Effect.runPromise(admin.providers(new Map(), () => true));
     // What the RPC sends, through its schema.
-    const wire = JSON.stringify(Schema.encodeUnknownSync(AgentProvidersSuccess)(answer));
+    const encoded = Schema.encodeUnknownSync(AgentProvidersSuccess)(answer);
+    const wire = JSON.stringify(encoded);
     for (const s of [label, "Label Org 7c1", token, "example.invalid"]) expect(wire, s).not.toContain(s);
     const line = answer.providers.find((p) => p.harness === "claudeCode") as ProviderInfo;
     expect(line).toMatchObject({ detected: true, version: "2.1.321", supported: true, signedIn: true, authMethod: "claude.ai", floor: CLAUDE_FLOOR, enabled: true });
@@ -423,8 +424,10 @@ describe("detection", () => {
     // `warnings`: the documented residuals (7D Task 20 item 11), never a label or token.
     expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "floor", "harness", "signedIn", "supported", "version", "warnings"]);
     // The schema holds `accountHash` to 8 hex characters.
-    expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...answer, providers: [{ ...line, accountHash: label }] })).toThrow();
-    expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...answer, providers: [{ ...line, accountHash: "0a1b2c3d" }] })).not.toThrow();
+    // (Decoded from the wire's form: `harnessCapabilities` there, #571.)
+    const wireLine = encoded.providers.find((p) => p.harness === "claudeCode")!;
+    expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...encoded, providers: [{ ...wireLine, accountHash: label }] })).toThrow();
+    expect(() => Schema.decodeUnknownSync(AgentProvidersSuccess)({ ...encoded, providers: [{ ...wireLine, accountHash: "0a1b2c3d" }] })).not.toThrow();
   });
 
   test("enabled_by_default_explicit_false_turns_it_off", async () => {

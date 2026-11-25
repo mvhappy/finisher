@@ -38,6 +38,9 @@ fn tx(id: &str, base_rev: u64) -> Tx {
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![asset()],
     }
 }
@@ -53,11 +56,11 @@ fn asset() -> Op {
     };
     fin_core::AssetAdd::media(
         "$a",
-        "/media/a.mov",
+        fin_core::AssetLocation::project("media/a.mov"),
         Rational::from_int(60),
         Some(video),
         None,
-        "fp",
+        "fp2:5aef96240bca5582e6fd0468879a26863d81d1c1fb602def55926ef33ec8bb1f",
     )
     .into()
 }
@@ -65,6 +68,7 @@ fn asset() -> Op {
 fn expecting(rev: u64) -> CommitOpts {
     CommitOpts {
         expect_rev: Some(rev),
+        ..CommitOpts::default()
     }
 }
 

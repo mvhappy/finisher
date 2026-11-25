@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -22,6 +22,25 @@ export function fixtureRoot(files) {
   }
   return root;
 }
+
+/**
+ * Whether this process can make symbolic links: not on Windows without the symlink privilege or
+ * Developer Mode (#689). Tests that need a link take `{ skip: NO_LINKS }`.
+ */
+function canLink() {
+  const dir = mkdtempSync(join(tmpdir(), "fin-gate-link-"));
+  try {
+    writeFileSync(join(dir, "t"), "");
+    symlinkSync(join(dir, "t"), join(dir, "l"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+/** `false`, or why a test that makes symbolic links is skipped here. */
+export const NO_LINKS = canLink() ? false : "symbolic links need the symlink privilege or Developer Mode here";
 
 export function lines(n) {
   return Array.from({ length: n }, (_, i) => `// line ${i + 1}`).join("\n") + "\n";

@@ -7,8 +7,11 @@
 //!
 //! Names are `domain.verb`, lower camel case within a segment. Version 0 marks a reserved kind
 //! (its payload may change without a bump until it gets an emitter, which sets version 1); a
-//! changed payload is `kv + 1`, and there are no upcasters (the journal is not canonical
-//! state).
+//! changed payload is `kv + 1`. The journal is not canonical state, so as a rule an older
+//! version is not read once a kind moves on. Two exceptions ([`LEGACY_KINDS`]), so that a new
+//! shape does not cost the training data recorded before it: `agent.toolCall` v1 (#322), whose
+//! entries [`decode_payload`] upcasts to the D51 shape of v2, and `log.commit` v2 (#645), a v3
+//! payload without the intent's `seenRev` and `stack`, decoded as v3 directly.
 
 use std::borrow::Cow;
 
@@ -20,7 +23,7 @@ use serde_json::{Value, json};
 
 use super::Source;
 use super::approx::ApproxBytes;
-use super::class::{BlobRef, ScrubCtx};
+use super::class::{BlobRef, ScrubCtx, stored_read};
 use super::payloads::{self as p, body_blobs};
 use super::wire::{self as w, WireForm};
 use super::wire_agent as wa;
@@ -194,7 +197,7 @@ registry! {
     SessionUnclean(p::SessionUnclean) = "session.unclean" v 1 [Finisherd, FinNode];
     ConsentChanged(p::ConsentChanged) = "consent.changed" v 1 [FinNode];
     JournalDropped(p::JournalDropped) = "journal.dropped" v 1 [FinNode];
-    LogCommit(p::LogCommit) = "log.commit" v 2 [FinNode];
+    LogCommit(p::LogCommit) = "log.commit" v 3 [FinNode];
     CliCommand(p::CliCommand) = "cli.command" v 1 via w::CliCommandIn [Fin, Mcp];
     RpcStats(p::RpcStats) = "rpc.stats" v 1 [Finisherd];
     EvalStats(p::EvalStats) = "eval.stats" v 1 [FinNode];
@@ -204,6 +207,9 @@ registry! {
     RegistryRefresh(p::RegistryRefresh) = "registry.refresh" v 1 [FinNode];
     PluginStats(p::PluginStats) = "plugin.stats" v 1 [Finisherd];
     PluginExit(p::PluginExit) = "plugin.exit" v 1 [Finisherd];
+    // `plugin.command` names the current command only. A `calledAs` (a keyed hash of the
+    // spelling a call used, plugins §3.8 item 6) joins it only when the kind next gets a schema
+    // bump for another reason (owner ruling on #747): the approval records carry the spelling.
     PluginCommand(p::PluginCommand) = "plugin.command" v 1 [Finisherd];
     ErrorInternal(p::ErrorInternal) = "error.internal" v 1 [FinNode, Finisherd];
     ErrorPanic(p::ErrorPanic) = "error.panic" v 1 via w::ErrorPanicIn [Fin, Mcp, Finisherd, FinNode];
@@ -214,7 +220,7 @@ registry! {
     AuthPair(p::AuthPair) = "auth.pair" v 1 [Finisherd];
     AgentSession(p::AgentSession) = "agent.session" v 1 via wa::AgentSessionIn [Agent];
     AgentTurn(p::AgentTurn) = "agent.turn" v 1 training_only true via wa::AgentTurnIn [Agent];
-    AgentToolCall(p::AgentToolCall) = "agent.toolCall" v 1 training_only true via wa::AgentToolCallIn [Agent];
+    AgentToolCall(p::AgentToolCall) = "agent.toolCall" v 2 training_only true via wa::AgentToolCallIn [Agent];
     AgentToolResult(p::AgentToolResult) = "agent.toolResult" v 1 training_only true via wa::AgentToolResultIn [Agent];
     AgentApproval(p::AgentApproval) = "agent.approval" v 1 via wa::AgentApprovalIn [Agent];
     UiAction(p::UiAction) = "ui.action" v 0 [Ui];
@@ -342,11 +348,76 @@ pub fn kinds() -> &'static [KindSpec] {
     KINDS
 }
 
-/// The kind `name` at payload version `version`, if the registry has it.
+/// Older versions still read (module docs): stored lines of these are kept, redacted and listed
+/// by their own schema, and [`decode_payload`] reads them as their kind's current version. No
+/// writer emits one and [`validate_payload`] refuses one.
+pub static LEGACY_KINDS: &[KindSpec] = &[
+    KindSpec {
+        name: "agent.toolCall",
+        version: 1,
+        reserved: false,
+        training_only: true,
+        sources: &[Source::Agent],
+        schema: schema_of::<p::AgentToolCallV1>,
+    },
+    // A v3 payload without the intent's `seenRev` and `stack` (#645): v3's schema and type.
+    KindSpec {
+        name: "log.commit",
+        version: 2,
+        reserved: false,
+        training_only: false,
+        sources: &[Source::FinNode],
+        schema: schema_of::<p::LogCommit>,
+    },
+];
+
+/// The kind `name` at payload version `version`, if the registry has it, current or read-only
+/// ([`LEGACY_KINDS`]).
 pub fn kind(name: &str, version: u16) -> Option<&'static KindSpec> {
     KINDS
         .iter()
+        .chain(LEGACY_KINDS)
         .find(|k| k.name == name && k.version == version)
+}
+
+fn is_legacy(spec: &KindSpec) -> bool {
+    LEGACY_KINDS
+        .iter()
+        .any(|k| k.name == spec.name && k.version == spec.version)
+}
+
+/// A read-only version's payload, read as its kind's current version.
+fn decode_legacy(
+    spec: &KindSpec,
+    payload: &Value,
+) -> Option<Result<AnyPayload, serde_json::Error>> {
+    match (spec.name, spec.version) {
+        ("agent.toolCall", 1) => Some(
+            <p::AgentToolCallV1 as serde::Deserialize>::deserialize(payload)
+                .map(|v1| AnyPayload::from(v1.upcast())),
+        ),
+        ("log.commit", 2) => {
+            Some(<p::LogCommit as serde::Deserialize>::deserialize(payload).map(AnyPayload::from))
+        }
+        _ => None,
+    }
+}
+
+/// `spec` unless it is a read-only version ([`LEGACY_KINDS`]): one is read from stored lines,
+/// never received or recorded, so it is `EVENT_KIND_UNKNOWN` (exit 3) here.
+pub fn require_current(spec: &KindSpec) -> Result<(), CoreError> {
+    if !is_legacy(spec) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "EVENT_KIND_UNKNOWN",
+        format!(
+            "{} v{} is read from old entries, never received",
+            spec.name, spec.version
+        ),
+    )
+    .with_details(json!({ "kind": spec.name, "kv": spec.version }))
+    .with_fix("send a kind and version from fin-core's event registry"))
 }
 
 /// [`kind`], or `EVENT_KIND_UNKNOWN` (exit 3).
@@ -375,12 +446,15 @@ fn invalid(spec: &KindSpec, e: serde_json::Error) -> CoreError {
     .with_details(json!({ "kind": spec.name, "kv": spec.version }))
 }
 
-/// Decodes a stored payload (a line read back from disk) as `spec`'s type. A typed decode (no
-/// schema engine): the class types check their patterns, a `Name` reads through its table,
-/// unknown fields are dropped. `EVENT_KIND_UNKNOWN` when `spec` is not a registry kind,
-/// `EVENT_INVALID` when the payload does not decode.
+/// Decodes a stored payload (a line read back from disk) as `spec`'s type: **the stored-entry
+/// deserialiser** (the read edge, plan `2026-11-23-arch-errors.md` step 6.1). A typed decode (no
+/// schema engine): the class types check their patterns, a `Name` reads through its table, a
+/// [`super::class::StoredName`] keeps a name its table lacks (the only place one is built),
+/// unknown fields are dropped; a read-only version ([`LEGACY_KINDS`]) is read as its kind's
+/// current one. `EVENT_KIND_UNKNOWN` when `spec` is not a registry kind, `EVENT_INVALID` when
+/// the payload does not decode.
 pub fn decode_payload(spec: &KindSpec, payload: &Value) -> Result<AnyPayload, CoreError> {
-    decode(spec, payload)
+    stored_read(|| decode_legacy(spec, payload).or_else(|| decode(spec, payload)))
         .ok_or_else(|| unknown(spec))?
         .map_err(|e| invalid(spec, e))
 }
@@ -397,6 +471,7 @@ pub fn validate_payload(
     key: &dyn Fn(&[u8]) -> [u8; 16],
     ctx: &ScrubCtx,
 ) -> Result<AnyPayload, CoreError> {
+    require_current(spec)?;
     decode_received(spec, payload, key, ctx)
         .ok_or_else(|| unknown(spec))?
         .map_err(|e| invalid(spec, e))

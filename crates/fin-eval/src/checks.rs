@@ -273,13 +273,14 @@ impl<'a> Cx<'a> {
 // ---- shared helpers ----
 
 /// The item kinds a predicate may name.
-pub(crate) const ITEM_KINDS: [&str; 6] = [
+pub(crate) const ITEM_KINDS: [&str; 7] = [
     "clip",
     "caption",
     "graphic",
     "image",
     "adjustment",
     "nested",
+    "generator",
 ];
 
 /// `Err` (a task error) unless `kind` is an item kind (or, with `transition`, that too).
@@ -519,7 +520,12 @@ impl Cx<'_> {
                 };
                 let got = tr.duration.checked_div(fd).map_err(core)?.to_f64();
                 if tr.kind != want_kind || got.round() != f64::from(frames) {
-                    wrong.push(format!("{at}: {:?} of {got:.2} frames", tr.kind));
+                    // A built-in as before (`Dissolve`); any other kind by its name.
+                    let kind = tr
+                        .kind
+                        .builtin()
+                        .map_or_else(|| tr.kind.to_string(), |k| format!("{k:?}"));
+                    wrong.push(format!("{at}: {kind} of {got:.2} frames"));
                 }
             }
         }

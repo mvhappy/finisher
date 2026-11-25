@@ -42,7 +42,7 @@
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { MediaCapabilities } from "@finisher/core-types";
 import { Cause, Effect, Exit, Option } from "effect";
-import { finError } from "../errors.ts";
+import { finError, finErrorRaw } from "../errors.ts";
 import { MEDIA_CAPABILITIES } from "../jobs/kinds/media.capabilities.ts";
 import { MEDIA_FAMILY } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
@@ -148,6 +148,12 @@ export type CapabilitiesCache = ((owner: JobOwner) => Effect.Effect<MediaCapabil
   readonly checking: (codec: string) => ReadonlyArray<string>;
 };
 
+/** The report as `media.capabilities` answers it: its audio rows as `audioCodecs` (#571). */
+export function capsAnswer<T extends { readonly audio: unknown }>(report: T): Omit<T, "audio"> & { audioCodecs: T["audio"] } {
+  const { audio, ...rest } = report;
+  return { ...rest, audioCodecs: audio };
+}
+
 /** A probe: its number (in start order) and the wait on its job that its callers share now. */
 interface Flight {
   readonly seq: number;
@@ -197,7 +203,7 @@ export function mediaCapabilities(deps: {
       const [done] = yield* deps.engine.wait([id], { timeoutMs: WAIT_MS });
       if (done?.state !== "succeeded") {
         const e = done?.error;
-        return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: id }) : finError(e.code, e.message, e.details, e.fix));
+        return yield* Effect.fail(e === undefined ? finError("JOB_FAILED", `media.capabilities ended ${done?.state ?? "unknown"}`, { job: id }) : finErrorRaw(e.code, e.message, e.details, e.fix));
       }
       return done.result as MediaCapabilities;
     });

@@ -2,7 +2,8 @@
 // `workspace_read|write|list` call is decided by the same engine as a CLI's request
 // (`providerPermissions`) before it runs: a deny is a tool error naming the rule, an ask a
 // `provider` card the call waits on, an allow runs it.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,17 +12,23 @@ import { Effect, Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Audit } from "../src/control/audit.ts";
 import { finError } from "../src/errors.ts";
-import { AgentApprovals, type WaitOutcome } from "../src/agent/approvals.ts";
+import { AgentApprovals, scopesOf, subjectOf, type WaitOutcome } from "../src/agent/approvals.ts";
 import type { ModelClient, ModelResult, ModelStreamEvent } from "../src/agent/builtin/compat.ts";
 import { BuiltinAdapter } from "../src/agent/builtin/loop.ts";
 import type { ModelRequest, ToolCall as ModelToolCall } from "../src/agent/builtin/request.ts";
 import { waitingOnApprovals } from "../src/agent/builtin/approval-wait.ts";
 import { decidedName, relativeName } from "../src/agent/builtin/workspace-names.ts";
 import { builtinExecutor, ruledWorkspaceTools, storedOutcome } from "../src/agent/builtin/workspace-rules.ts";
+import { builtinTools } from "../src/agent/builtin/tools.ts";
+import { workspaceTool } from "../src/agent/builtin/workspace-tools.ts";
+import { hostEnv } from "../src/agent/cli-kernel.ts";
+import { decidedOf, identity } from "../src/agent/path-identity.ts";
+import { DIR_LINK, symlinkOrSkip } from "./support/link-or-skip.ts";
 import { Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
-import { providerPermissions } from "../src/agent/permissions.ts";
-import { remember } from "../src/agent/remember.ts";
+import { type Explained, providerPermissions } from "../src/agent/permissions.ts";
+import { portableNowOf, remember } from "../src/agent/remember.ts";
+import { NO_FILE } from "../src/agent/trust.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules, type RuleSource } from "../src/agent/rules.ts";
 import { cataloguePricing, type ToolCall, type ToolExecutor } from "../src/agent/runtime-deps.ts";
@@ -30,6 +37,11 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+holdProbeClock();
 
 const KEY = Buffer.alloc(32, 3);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
@@ -111,7 +123,7 @@ function expectNoLeak(text: string): void {
 }
 
 /** A built-in session whose model makes `calls` in one turn (or answers `replies`), its tools built as `wiring.ts` builds them. */
-async function builtinRun(rules: Rule[] | RuleSource, calls: Array<[string, string, unknown]>, replies?: ModelResult[]) {
+async function builtinRun(rules: Rule[] | RuleSource, calls: Array<[string, string, unknown]>, replies?: ModelResult[], setup?: (ws: string) => void) {
   const client = scripted(replies ?? [result(calls), result([])]);
   const permissions = providerPermissions({ rules: Array.isArray(rules) ? source(rules) : rules, dirOf: () => proj });
   const ruleStore = new RuleStore(control.db);
@@ -136,6 +148,7 @@ async function builtinRun(rules: Rule[] | RuleSource, calls: Array<[string, stri
         writeFileSync(join(ws, "sub", "a.key"), SECRET);
         writeFileSync(join(ws, "notes.txt"), "plain notes");
         for (let i = 1; i <= 6; i++) writeFileSync(join(ws, `f${i}.txt`), `file ${i}`);
+        setup?.(ws);
         return { system: "You are the editor.", cwd: ws, env: { FIN_SESSION: s.id } };
       },
     },
@@ -147,7 +160,8 @@ async function builtinRun(rules: Rule[] | RuleSource, calls: Array<[string, stri
     clock,
     opened: (s, a, node) => h.runtime.approvalOpened(s, a, node),
     approve: (id, d, by) => h.runtime.approve(id, d, {}, by),
-    remember: (a, d, scope, by) => remember({ ruleStore, sessions: store, dirOf: () => proj, audit, clock }, a, d, scope, by),
+    remember: (a, d, scope, by, now) => remember({ ruleStore, sessions: store, dirOf: () => proj, audit, clock }, a, d, scope, by, now),
+    portableNow: (a, scope) => portableNowOf({ ruleStore, sessions: store, dirOf: () => proj, audit, clock }, a, scope),
   });
   cleanups.push(() => h.runtime.close());
   await h.runtime.boot();
@@ -279,7 +293,8 @@ describe("built-in workspace tools under the path rules", () => {
     // The run's close expired the card (`session.ts`), not the call's withdraw.
     expect(store.approval(card.id)!.status).toBe("expired");
     await until(() => resultOf(h.s, "c1") !== undefined, "the call's result");
-    expect(h.withdrawn).toEqual([]);
+    // Withdrawing it too is harmless (only an open row changes): the row stays the close's.
+    expect(store.approval(card.id)!.status).toBe("expired");
     // The interrupt's own result for the call (the instance no longer hears the wrapper's, which
     // is `SESSION_INTERRUPTED` too: the unit test below).
     expect(resultOf(h.s, "c1")).toMatchObject({ ok: false, code: "SESSION_INTERRUPTED", synthetic: true });
@@ -304,6 +319,70 @@ describe("built-in workspace tools under the path rules", () => {
     const decided = join(realpathSync.native(workspaceOf(h.s)), "f1.txt");
     expect(remembered.command).toBe(`tool:workspace_read(${process.platform === "win32" ? decided.replaceAll("\\", "/") : decided})`);
   });
+  test("a workspace card offers session and project, its ${workspace} name, never projectLocal (#687 P4; #592 item 5)", async () => {
+    const ruleStore = new RuleStore(control.db);
+    ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
+    const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    const read = (id: string) => result([[id, "workspace_read", { path: "f1.txt" }]]);
+    const h = await builtinRun(rules, [], [read("c1"), read("c2"), result([])]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    expect(card.subject).toMatchObject({ command: "tool:workspace_read(./f1.txt)", workspace: "real", portable: "tool:workspace_read(${workspace}/f1.txt)", rememberScopes: ["session", "project"] });
+    // No host path, and no session id, in what the session can read of its card.
+    expectNoLeak(JSON.stringify(card.subject));
+    expect(JSON.stringify((card.subject as { portable: string }).portable)).not.toContain(h.s.id);
+    const e = await Effect.runPromise(Effect.flip(h.approvals.answer(card.id, "allow", PERSON, "projectLocal")));
+    expect(e).toMatchObject({ code: "INVALID_REQUEST", message: `approval ${card.id} names a file of this session's workspace: it can be remembered for session or project only, not projectLocal`, details: { field: "remember", reason: "workspaceCard", scope: "projectLocal" } });
+    expect(store.approval(card.id)!.status).toBe("open");
+    // `remember` refuses it too when called directly (the answer's check is not the only one).
+    const deps = { ruleStore, sessions: store, dirOf: () => proj, audit: { append: () => {} } as unknown as Audit, clock };
+    expect(() => remember(deps, card, "allow", "projectLocal", PERSON)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "workspaceCard" }) }));
+    await Effect.runPromise(h.approvals.answer(card.id, "allow", PERSON, "session"));
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    expect(resultOf(h.s, "c2")).toMatchObject({ ok: true });
+    expect(store.approvals(h.s.id)).toHaveLength(1);
+  });
+
+  test("remembered at project, a workspace card's answer lifts the same relative path in another session's workspace; not another tool's (#687 P4)", async () => {
+    const ruleStore = new RuleStore(control.db);
+    ruleStore.add({ id: "txt", effect: "ask", command: "tool:Read(*.txt)", source: "test", createdAt: 0 });
+    ruleStore.trust("P1", NO_FILE, "console:owner", 1);
+    const rules = new LayeredRules({ serverData: dir, store: ruleStore, roles: new Map(), dirOf: () => proj });
+    const read = (id: string) => result([[id, "workspace_read", { path: "f1.txt" }]]);
+    const h = await builtinRun(rules, [], [read("c1"), result([])]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const card = store.approvals(h.s.id)[0]!;
+    await Effect.runPromise(h.approvals.answer(card.id, "allow", PERSON, "project"));
+    await h.done();
+    expect(resultOf(h.s, "c1")).toMatchObject({ ok: true });
+    const file = JSON.parse(readFileSync(join(proj, "finisher.remembered.json"), "utf8")) as { portable: { command: string }[] };
+    expect(file.portable.map((e) => e.command)).toEqual(["tool:workspace_read(${workspace}/f1.txt)"]);
+    expectNoLeak(readFileSync(join(proj, "finisher.remembered.json"), "utf8"));
+    // Another session of the project: its own f1.txt is lifted; a CLI Read of it is another tool's name.
+    const other = { ...store.get(h.s.id)!, id: "OTHER" } as Session;
+    mkdirSync(join(proj, "workspace", "OTHER"), { recursive: true });
+    writeFileSync(join(proj, "workspace", "OTHER", "f1.txt"), "x");
+    const at = join(proj, "workspace", "OTHER", "f1.txt");
+    expect(await Effect.runPromise(h.permissions.explain(other, { tool: "workspace_read", input: { path: at } }))).toMatchObject({ decision: "allow" });
+    expect(await Effect.runPromise(h.permissions.explain(other, { tool: "Read", input: { file_path: at } }))).toMatchObject({ decision: "ask", rule: "txt" });
+    expect(await Effect.runPromise(h.permissions.explain(other, { tool: "workspace_read", input: { path: join(proj, "workspace", "OTHER", "f2.txt") } }))).toMatchObject({ decision: "ask", rule: "txt" });
+  });
+
+  test("other cards offer their scopes (a host path no project, #672); a card no rule could lift offers none (#592 item 5)", () => {
+    const base = { tag: "provider.request", payload: { file_path: "/p/a.txt" }, rule: "r", layer: "local" as const };
+    expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)" }).rememberScopes).toEqual(["session", "projectLocal"]);
+    expect(subjectOf({ ...base, command: "tool:Read(a.txt)" }).rememberScopes).toEqual(["session", "projectLocal", "project"]);
+    expect(subjectOf({ ...base, command: "tool:Read(/p/a.txt)", remember: false }).rememberScopes).toEqual([]);
+    expect(subjectOf({ ...base, command: "tool:workspace_read(./a.txt)", workspace: "given" })).toMatchObject({ workspace: "given", rememberScopes: ["session"] });
+    // An older stored card (no `rememberScopes`) is judged by what the server wrote.
+    expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "real" } })).toEqual(["session"]);
+    // A workspace card with its ${workspace} name (#687 P4); a `given` card stays session-only whatever it carries.
+    expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "real", portable: "tool:workspace_read(${workspace}/a.txt)" } })).toEqual(["session", "project"]);
+    expect(scopesOf({ subject: { command: "tool:workspace_read(./a.txt)", workspace: "given", portable: "tool:workspace_read(${workspace}/a.txt)" } })).toEqual(["session"]);
+    expect(scopesOf({ subject: { command: "tool:Read(/p/a.txt)" } })).toEqual(["session", "projectLocal"]);
+  });
+
   test("a path meets the rules as the tool opens it: backslashes and `.` segments are no way around them", async () => {
     const rules = [rule("subkeys", "deny", "tool:Read(sub/*.key)"), rule("akey", "deny", "tool:Read(a.key)"), rule("subwrites", "deny", "tool:Write(sub/*)")];
     const calls: Array<[string, string, unknown]> = [
@@ -437,27 +516,107 @@ describe("built-in workspace tools under the path rules", () => {
   });
 });
 
+describe("decided again after a card's allow (#589 gap 3)", () => {
+  test("a deny rule added while the card waits wins: the allowed call is RULE_DENIED and never runs", async () => {
+    const rules = [rule("drafts", "ask", "tool:Write(drafts/*)")];
+    const h = await builtinRun(rules, [["c1", "workspace_write", { path: "drafts/cut.md", content: "the cut" }]]);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    rules.push(rule("nodrafts", "deny", "tool:Write(drafts/*)"));
+    await Effect.runPromise(h.approvals.answer(store.approvals(h.s.id)[0]!.id, "allow", PERSON));
+    await h.done();
+    expect(h.results()[0]).toMatchObject({ ok: false, output: { exit: 7, error: { code: "RULE_DENIED", details: { rule: "nodrafts", layer: "local" } } } });
+    expect(existsSync(join(workspaceOf(h.s), "drafts", "cut.md"))).toBe(false);
+  });
+
+  test("a link retargeted while the card waits is refused, retryable, and the retry's card names the file it reaches now", async () => {
+    const setup = (ws: string) => {
+      for (const d of ["docs", "keys"]) {
+        mkdirSync(join(ws, d));
+        writeFileSync(join(ws, d, "x.txt"), `${d} text`);
+      }
+      symlinkSync(join(ws, "docs"), join(ws, "l"), DIR_LINK);
+    };
+    const read = (id: string) => result([[id, "workspace_read", { path: "l/x.txt" }]]);
+    const h = await builtinRun([rule("txt", "ask", "tool:Read(*.txt)")], [], [read("c1"), read("c2"), result([])], setup);
+    await until(() => store.approvals(h.s.id).length === 1, "the card");
+    const first = store.approvals(h.s.id)[0]!;
+    expect(first.subject).toMatchObject({ command: "tool:workspace_read(./docs/x.txt)" });
+    const ws = workspaceOf(h.s);
+    unlinkSync(join(ws, "l"));
+    symlinkSync(join(ws, "keys"), join(ws, "l"), DIR_LINK);
+    await Effect.runPromise(h.approvals.answer(first.id, "allow", PERSON));
+    // The retry asks about the file the link reaches now.
+    await until(() => store.approvals(h.s.id).length === 2, "the retry's card");
+    const r1 = resultOf(h.s, "c1")!;
+    expect(r1).toMatchObject({ ok: false, output: { error: { code: "CONFLICT", details: { reason: "targetMoved" }, fix: expect.stringMatching(/retry/i) } } });
+    expect(JSON.stringify(r1)).not.toMatch(/do not retry/i);
+    expect(JSON.stringify(r1)).not.toContain("keys text");
+    expectNoLeak(JSON.stringify(r1));
+    const second = store.approvals(h.s.id).find((a) => a.id !== first.id)!;
+    expect(second.subject).toMatchObject({ command: "tool:workspace_read(./keys/x.txt)" });
+    await Effect.runPromise(h.approvals.answer(second.id, "allow", PERSON));
+    await h.done();
+    expect(JSON.stringify(resultOf(h.s, "c2"))).toContain("keys text");
+  });
+});
+
 describe("ruledWorkspaceTools waiting on a card", () => {
   const S = { id: "S1", projectId: "P1", mode: "draft", role: "editor" } as unknown as Session;
   const CALL: ToolCall = { sessionId: "S1", projectId: "P1", runId: "R1", callId: "C1", providerId: "p1", tool: "workspace_read", input: { path: "f.txt" }, cwd: "/w", env: {} };
   const LIMIT = () => finError("APPROVAL_LIMIT", "too many", { limit: 4 }, "wait");
 
-  function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome }) {
+  function rig(o: { wait?: () => Effect.Effect<WaitOutcome, FinError>; ask?: () => Effect.Effect<undefined | { id: string; approval: Approval; reused: boolean }, FinError>; status?: () => WaitOutcome; session?: Session; platform?: NodeJS.Platform; command?: string; first?: Partial<Explained>; again?: Partial<Explained> }) {
     const ran: ToolCall[] = [];
     const withdrawn: string[] = [];
+    const subjects: unknown[] = [];
+    let explained = 0;
     const exec: ToolExecutor = { run: async (c) => (ran.push(c), { ok: true, output: {} }) };
+    const ask = o.ask ?? (() => Effect.succeed({ id: "A1", approval: {} as Approval, reused: false }));
     const tools = ruledWorkspaceTools(exec, {
-      permissions: { explain: () => Effect.succeed({ decision: "ask" as const, reason: "rule" as const, rule: "r", layer: "local" as const, command: "tool:workspace_read(f.txt)" }) },
-      approvals: () => ({ ask: o.ask ?? (() => Effect.succeed({ id: "A1", approval: {} as Approval, reused: false })), wait: o.wait ?? (() => Effect.succeed("pending")) }),
-      session: () => S,
+      permissions: {
+        explain: () => {
+          const first: Explained = { decision: "ask", reason: "rule", rule: "r", layer: "local", command: o.command ?? "tool:workspace_read(f.txt)", ...o.first };
+          // The second decision (after the card's allow) is `again` over the first.
+          return Effect.succeed(explained++ === 0 ? first : { ...first, ...o.again });
+        },
+      },
+      approvals: () => ({ ask: (_s: Session, _k: string, subject: unknown) => (subjects.push(subject), ask()), wait: o.wait ?? (() => Effect.succeed("pending")) }),
+      session: () => o.session ?? S,
+      ...(o.platform === undefined ? {} : { platform: o.platform }),
       key: KEY,
       consume: () => {},
       withdraw: (id) => void withdrawn.push(id),
       status: o.status ?? (() => "pending"),
       slice: 10,
     });
-    return { tools, ran, withdrawn };
+    return { tools, ran, withdrawn, subjects };
   }
+
+  test("a card the run's close finds expired by its time is withdrawn too, and the call is SESSION_INTERRUPTED (#592)", async () => {
+    // Expired by its time while the run closed: its row is still open, so it is withdrawn now
+    // (only an open row changes), not left to the hourly sweep.
+    const r = rig({ wait: () => Effect.succeed("expired" as const), session: { ...S, status: "interrupted" } as unknown as Session });
+    const out = await r.tools.run(CALL, new AbortController().signal);
+    expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
+    expect(r.withdrawn).toEqual(["A1"]);
+    expect(r.ran).toHaveLength(0);
+  });
+
+  test("on Windows a stream name (`:` in a segment) is PATH_NOT_ALLOWED before any rule; elsewhere `:` is a plain name (#592)", async () => {
+    for (const path of ["x.key::$DATA", "sub::$INDEX_ALLOCATION/x.txt", "ab:c", "d/e:f.txt"]) {
+      const r = rig({ platform: "win32", wait: () => Effect.succeed("allow" as const) });
+      await expect(r.tools.run({ ...CALL, input: { path } }, new AbortController().signal)).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED", details: { reason: "stream" } });
+      expect(r.subjects).toHaveLength(0);
+    }
+    const posix = rig({ platform: "linux", wait: () => Effect.succeed("allow" as const) });
+    expect(await posix.tools.run({ ...CALL, input: { path: "12:30.txt" } }, new AbortController().signal)).toMatchObject({ ok: true });
+  });
+
+  test("the card is named by the injected platform: a Windows decided name is relative to the workspace on any host (#592)", async () => {
+    const r = rig({ platform: "win32", command: "tool:workspace_read(C:/w/S1/f.txt)", wait: () => Effect.succeed("allow" as const) });
+    await r.tools.run({ ...CALL, cwd: "C:\\w\\S1" }, new AbortController().signal);
+    expect(r.subjects[0]).toMatchObject({ command: "tool:workspace_read(./f.txt)", workspace: "real" });
+  });
 
   test("an abort during the wait is SESSION_INTERRUPTED: the card is withdrawn and the call never runs", async () => {
     const r = rig({ wait: () => Effect.promise(() => new Promise<WaitOutcome>((res) => setTimeout(() => res("pending"), 10))) });
@@ -476,6 +635,59 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     expect(out).toMatchObject({ ok: true });
     expect(r.ran).toHaveLength(1);
     expect(r.withdrawn).toEqual([]);
+  });
+
+  test("decided again after the allow (#589 gap 3): the same file runs, bound to what the decision resolved", async () => {
+    const r = rig({ wait: () => Effect.succeed("allow" as const), again: { opened: [{ path: "/w/f.txt", id: "1:2" }] } });
+    expect(await r.tools.run(CALL, new AbortController().signal)).toMatchObject({ ok: true });
+    expect(r.ran).toEqual([expect.objectContaining({ tool: "workspace_read", opened: { path: "/w/f.txt", id: "1:2" } })]);
+    // A fresh allow runs too.
+    const allowed = rig({ wait: () => Effect.succeed("allow" as const), again: { decision: "allow", reason: "sandbox" } });
+    expect(await allowed.tools.run(CALL, new AbortController().signal)).toMatchObject({ ok: true });
+  });
+
+  test("decided again: a deny is RULE_DENIED, another file is targetMoved, a late decision is decisionLate; none runs", async () => {
+    const cases: Array<[Partial<Explained>, object]> = [
+      [{ decision: "deny", rule: "late-deny" }, { exit: 7, error: { code: "RULE_DENIED", details: { rule: "late-deny" } } }],
+      [{ command: "tool:workspace_read(g.txt)" }, { error: { code: "CONFLICT", details: { reason: "targetMoved" } } }],
+      [{ decision: "deny", late: { what: "path" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "path" } } }],
+      [{ late: { what: "pathWorker" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "pathWorker" } } }],
+      // What was late is named for the person, by the rule's id, never by its folder (a host path).
+      [{ late: { what: "ruleFolder", rule: "r9", folder: "/mnt/offline/keys" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "ruleFolder", rule: "r9" }, fix: expect.stringMatching(/rule r9.*mount/) } }],
+    ];
+    for (const [again, error] of cases) {
+      const r = rig({ wait: () => Effect.succeed("allow" as const), again });
+      const out = await r.tools.run(CALL, new AbortController().signal);
+      expect(out, JSON.stringify(again)).toMatchObject({ ok: false, output: error });
+      if (again.decision !== "deny" || again.late !== undefined) expect(JSON.stringify(out)).not.toMatch(/do not retry/i);
+      expect(JSON.stringify(out)).not.toContain("/mnt/offline");
+      expect(r.ran).toHaveLength(0);
+    }
+  });
+
+  test("the first decision (#676): a deny only for want of time is a retryable decisionLate; a certain deny stays RULE_DENIED; no card, nothing runs", async () => {
+    const cases: Array<[Partial<Explained>, object]> = [
+      [{ decision: "deny", reason: "rule", rule: "keys", late: { what: "path" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "path" } } }],
+      [{ decision: "deny", reason: "mode", late: { what: "pathWorker" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "pathWorker" } } }],
+      // What was late is named by the rule's id, never by its folder (a host path).
+      [{ decision: "deny", reason: "rule", rule: "r9", late: { what: "ruleFolder", rule: "r9", folder: "/mnt/offline/keys" } }, { error: { code: "CONFLICT", details: { reason: "decisionLate", late: "ruleFolder", rule: "r9" }, fix: expect.stringMatching(/rule r9.*mount/) } }],
+      // A deny a rule matched for certain carries no `late` (`permissions.ts` drops it even while
+      // something else was late): it stays the do-not-retry RULE_DENIED.
+      [{ decision: "deny", reason: "rule", rule: "keys", layer: "local" }, { exit: 7, error: { code: "RULE_DENIED", details: { rule: "keys" }, fix: expect.stringMatching(/do not retry/i) } }],
+    ];
+    for (const [first, error] of cases) {
+      const r = rig({ wait: () => Effect.succeed("allow" as const), first });
+      const out = await r.tools.run(CALL, new AbortController().signal);
+      expect(out, JSON.stringify(first)).toMatchObject({ ok: false, output: error });
+      if (first.late !== undefined) {
+        expect(JSON.stringify(out)).not.toMatch(/do not retry/i);
+        expect((out.output as { exit: number }).exit).not.toBe(7);
+        expect(JSON.stringify(out)).not.toMatch(/decided again/);
+      }
+      expect(JSON.stringify(out)).not.toContain("/mnt/offline");
+      expect(r.subjects).toHaveLength(0);
+      expect(r.ran).toHaveLength(0);
+    }
   });
 
   test("a wait that fails for good withdraws its card, and the answer says the call may be retried", async () => {
@@ -644,7 +856,8 @@ describe("ruledWorkspaceTools waiting on a card", () => {
     const tool = waitingOnApprovals(fin, () => ({ wait: () => Effect.sync(() => (ac.abort(), "expired" as const)) }), 10, { withdraw: (id) => void withdrawn.push(id) });
     const out = await tool.run({ ...CALL, tool: "fin", input: { argv: ["checkpoint"] } }, ac.signal);
     expect(out).toMatchObject({ ok: false, output: { error: { code: "SESSION_INTERRUPTED" } } });
-    expect(withdrawn).toEqual([]);
+    // Withdrawn as every expired card is (#592; only an open row changes).
+    expect(withdrawn).toEqual(["A1"]);
     expect(runs).toHaveLength(1);
   });
 });
@@ -689,5 +902,150 @@ describe("workspace card names", () => {
     // The given (8.3) root names the card too, and its remembered rule keeps that root's spelling.
     expect(relativeName("tool:workspace_write(C:/Users/RUNNER~1/proj/workspace/S1/drafts/cut.md)", given, real, "win32")).toEqual({ command: "tool:workspace_write(./drafts/cut.md)", workspace: "given" });
     expect(decidedName("tool:workspace_write(./drafts/cut.md)", "given", given, "win32", real)).toBe("tool:workspace_write(C:/Users/RUNNER~1/proj/workspace/S1/drafts/cut.md)");
+    // Remembered for the session (an allow of exactly that command, proven a remember's), it lifts
+    // the next identical call (#592).
+    const kept = { ...rule("kept", "allow", back!), sessionId: "S1", projectId: "P1" };
+    const asked = rule("drafts", "ask", "tool:Write(./drafts/*)");
+    const lifted: RuleSource = { layers: () => ({ rules: [asked, kept], projects: new Map(), lifts: { remembered: new Map([[kept, { projectId: "P1", sessionId: "S1" }]]), projectOf: new Map([[kept, "P1"]]), projectIds: ["P1"] } }) };
+    const remembered = providerPermissions({ rules: lifted, dirOf: () => "C:\\Users\\RUNNER~1\\proj", home: "C:\\Users\\runneradmin", platform: env });
+    const again = await Effect.runPromise(remembered.explain(S1, { tool: "workspace_write", input: { path: "./drafts/cut.md", content: "x" } }));
+    expect(again).toMatchObject({ decision: "allow" });
   });
 });
+
+describe("a built-in tool opens the file the rules decided on (#589 gap 3)", () => {
+  test("a read, a write and a listing run on the decided file, and are refused targetChanged on another", async () => {
+    const ws = join(dir, "ws");
+    mkdirSync(join(ws, "sub"), { recursive: true });
+    mkdirSync(join(ws, "other"), { recursive: true });
+    writeFileSync(join(ws, "a.txt"), "a");
+    writeFileSync(join(ws, "b.txt"), "b");
+    const real = realpathSync.native(ws);
+    // What a decision takes as it spells the path (`path-identity.ts`).
+    const at = (...p: string[]) => decidedOf(join(real, ...p), hostEnv());
+    expect(await workspaceTool("workspace_read", { path: "a.txt" }, ws, { opened: at("a.txt") })).toMatchObject({ ok: true, output: { content: "a" } });
+    // Another file (a link swapped after the decision, as the tool would open it now): refused, never read.
+    await expect(workspaceTool("workspace_read", { path: "a.txt" }, ws, { opened: at("b.txt") })).rejects.toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    await expect(workspaceTool("workspace_read", { path: "a.txt" }, ws, { opened: at("gone.txt") })).rejects.toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    // A write lands by name in the decided folder.
+    expect(await workspaceTool("workspace_write", { path: "sub/n.txt", content: "n" }, ws, { opened: at("sub", "n.txt") })).toMatchObject({ ok: true });
+    await expect(workspaceTool("workspace_write", { path: "sub/m.txt", content: "m" }, ws, { opened: at("other", "m.txt") })).rejects.toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    await expect(workspaceTool("workspace_write", { path: "sub/m.txt", content: "m" }, ws, { opened: at("sub", "o.txt") })).rejects.toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    expect(existsSync(join(ws, "sub", "m.txt"))).toBe(false);
+    // A new folder the write makes is the decided one too.
+    expect(await workspaceTool("workspace_write", { path: "new/q.txt", content: "q" }, ws, { opened: at("new", "q.txt") })).toMatchObject({ ok: true });
+    expect(await workspaceTool("workspace_list", { path: "sub" }, ws, { opened: at("sub") })).toMatchObject({ ok: true });
+    await expect(workspaceTool("workspace_list", { path: "sub" }, ws, { opened: at("other") })).rejects.toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+  });
+
+  test("an identity of 0 or all ones (a volume with no file ids, review O2) cannot be compared: none is taken", () => {
+    expect(identity({ dev: 3n, ino: 7n })).toBe("3:7");
+    expect(identity({ dev: 3n, ino: 0n })).toBeUndefined();
+    expect(identity({ dev: 3n, ino: 0xffff_ffff_ffff_ffffn })).toBeUndefined();
+    expect(identity({})).toBeUndefined();
+  });
+
+  test("a link swapped between the decision and the open is refused at the open (the built-in executor end to end)", async () => {
+    const ws = join(dir, "ws2");
+    mkdirSync(join(ws, "docs"), { recursive: true });
+    mkdirSync(join(ws, "keys"), { recursive: true });
+    writeFileSync(join(ws, "docs", "x.txt"), "docs text");
+    writeFileSync(join(ws, "keys", "x.txt"), SECRET);
+    symlinkSync(join(ws, "docs"), join(ws, "l"), DIR_LINK);
+    const S = { id: "S9", projectId: "P1", mode: "draft", role: "editor" } as unknown as Session;
+    const permissions = providerPermissions({ rules: source([rule("keys", "deny", "tool:Read(keys/*)")]), dirOf: () => proj });
+    // The project's workspace is `ws2`, reached by `<proj>/workspace/S9`.
+    mkdirSync(join(proj, "workspace"), { recursive: true });
+    symlinkSync(ws, join(proj, "workspace", "S9"), DIR_LINK);
+    // The tool runs after the decision: the link is swapped in between.
+    const swapping: ToolExecutor = {
+      run: async (c, signal) => {
+        unlinkSync(join(ws, "l"));
+        symlinkSync(join(ws, "keys"), join(ws, "l"), DIR_LINK);
+        return builtinTools({ finPath: "/x" }).run(c, signal);
+      },
+    };
+    const tools = ruledWorkspaceTools(swapping, { permissions, approvals: () => undefined, session: () => S, key: KEY, consume: () => {}, withdraw: () => {}, status: () => "pending" });
+    const call: ToolCall = { sessionId: "S9", projectId: "P1", runId: "R1", callId: "C1", providerId: "p1", tool: "workspace_read", input: { path: "l/x.txt" }, cwd: join(proj, "workspace", "S9"), env: {} };
+    // The tool's error, which the loop turns into the call's result (`tools.ts`).
+    const e = await tools.run(call, new AbortController().signal).then(() => undefined, (x: unknown) => x);
+    expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" }, fix: expect.stringMatching(/retry/i) });
+    expect(JSON.stringify(e)).not.toContain(SECRET);
+  });
+
+  /**
+   * One call through the built-in executor with `rules`, in a fresh workspace holding
+   * `docs/f.txt` and `keys/secret.key`; `swap` runs after the decision, before the tool.
+   */
+  async function swapped(name: string, rules: Rule[], tool: string, input: unknown, swap: (ws: string) => void) {
+    const ws = join(dir, name);
+    mkdirSync(join(ws, "docs"), { recursive: true });
+    mkdirSync(join(ws, "keys"), { recursive: true });
+    writeFileSync(join(ws, "docs", "f.txt"), "docs text");
+    writeFileSync(join(ws, "keys", "secret.key"), SECRET);
+    const S = { id: name, projectId: "P1", mode: "draft", role: "editor" } as unknown as Session;
+    mkdirSync(join(proj, "workspace"), { recursive: true });
+    symlinkSync(ws, join(proj, "workspace", name), DIR_LINK);
+    const permissions = providerPermissions({ rules: source(rules), dirOf: () => proj });
+    const exec: ToolExecutor = { run: async (c, signal) => (swap(ws), builtinTools({ finPath: "/x" }).run(c, signal)) };
+    const tools = ruledWorkspaceTools(exec, { permissions, approvals: () => undefined, session: () => S, key: KEY, consume: () => {}, withdraw: () => {}, status: () => "pending" });
+    const call: ToolCall = { sessionId: name, projectId: "P1", runId: "R1", callId: "C1", providerId: "p1", tool, input, cwd: join(proj, "workspace", name), env: {} };
+    const e = await tools.run(call, new AbortController().signal).then((o) => o, (x: unknown) => x);
+    return { ws, e };
+  }
+
+  test("the decided file replaced by a link to a denied file inside the workspace is refused, never read (review B1)", async () => {
+    const { e } = await swapped("swapLink", [rule("keys", "deny", "tool:Read(keys/*)")], "workspace_read", { path: "docs/f.txt" }, (ws) => {
+      unlinkSync(join(ws, "docs", "f.txt"));
+      symlinkOrSkip(join(ws, "keys", "secret.key"), join(ws, "docs", "f.txt"), false);
+    });
+    expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    expect(JSON.stringify(e)).not.toContain(SECRET);
+  });
+
+  test("a hard link put at the decided path is refused, never read (review B1)", async () => {
+    const { e } = await swapped("swapHard", [rule("keys", "deny", "tool:Read(keys/*)")], "workspace_read", { path: "docs/f.txt" }, (ws) => {
+      unlinkSync(join(ws, "docs", "f.txt"));
+      linkSync(join(ws, "keys", "secret.key"), join(ws, "docs", "f.txt"));
+    });
+    expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    expect(JSON.stringify(e)).not.toContain(SECRET);
+  });
+
+  test("the decided folder replaced by a link to a denied folder: the write is refused and lands nowhere (review B1)", async () => {
+    const { ws, e } = await swapped("swapDir", [rule("keys", "deny", "tool:Write(keys/*)")], "workspace_write", { path: "docs/new.txt", content: "planted" }, (w) => {
+      renameSync(join(w, "docs"), join(w, "docs.old"));
+      symlinkSync(join(w, "keys"), join(w, "docs"), DIR_LINK);
+    });
+    expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    expect(existsSync(join(ws, "keys", "new.txt"))).toBe(false);
+  });
+
+  test("the decided folder replaced by another real folder of the same name: the write is refused (review B1)", async () => {
+    const { ws, e } = await swapped("swapReal", [rule("keys", "deny", "tool:Write(keys/*)")], "workspace_write", { path: "docs/new.txt", content: "planted" }, (w) => {
+      renameSync(join(w, "docs"), join(w, "docs.old"));
+      renameSync(join(w, "keys"), join(w, "docs"));
+    });
+    expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    expect(existsSync(join(ws, "docs", "new.txt"))).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")("an append whose decided file became something else than a file is refused, never an overwrite (re-check O1)", async () => {
+    const rules = [rule("keys", "deny", "tool:Read(keys/*)"), rule("wkeys", "deny", "tool:Write(keys/*)")];
+    const { ws, e } = await swapped("swapFifo", rules, "workspace_write", { path: "docs/f.txt", content: "+", mode: "append" }, (w) => {
+      unlinkSync(join(w, "docs", "f.txt"));
+      execFileSync("mkfifo", [join(w, "docs", "f.txt")]);
+    });
+    expect(e).toMatchObject({ code: "CONFLICT", details: { reason: "targetChanged" } });
+    expect(lstatSync(join(ws, "docs", "f.txt")).isFIFO()).toBe(true);
+  });
+
+  test("with nothing swapped the bound read, write and listing run (review B1)", async () => {
+    const rules = [rule("keys", "deny", "tool:Read(keys/*)"), rule("wkeys", "deny", "tool:Write(keys/*)")];
+    expect((await swapped("plainR", rules, "workspace_read", { path: "docs/f.txt" }, () => {})).e).toMatchObject({ ok: true, output: { content: "docs text" } });
+    expect((await swapped("plainW", rules, "workspace_write", { path: "docs/sub/n.txt", content: "n" }, () => {})).e).toMatchObject({ ok: true });
+    expect((await swapped("plainA", rules, "workspace_write", { path: "docs/f.txt", content: "+", mode: "append" }, () => {})).e).toMatchObject({ ok: true });
+    expect((await swapped("plainL", rules, "workspace_list", { path: "docs" }, () => {})).e).toMatchObject({ ok: true });
+  });
+});
+

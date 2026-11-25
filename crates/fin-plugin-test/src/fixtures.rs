@@ -32,8 +32,9 @@ fn t(n: i64) -> Rational {
 impl Snapshot {
     fn of(project: Project, rev: u64, source: &'static str) -> Snapshot {
         let seen = fin_core::plugin_paths::redact_for_plugin(&project);
-        // Keys sorted through a `Value`, as the host's `pluginRedactProject` writes them.
-        let bytes = serde_json::to_value(&seen)
+        // Keys sorted through a `Value`, with the reader floor, as the host's
+        // `pluginRedactProject` writes them (#725, #730).
+        let bytes = fin_core::upgrade::served_project(&seen)
             .and_then(|v| serde_json::to_vec(&v))
             .expect("a project serialises");
         Snapshot {
@@ -274,6 +275,23 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_carries_the_reader_floor_the_host_serves() {
+        // #730: the fake host serves `project.snapshot` as the real one does (#725), with the
+        // floor under `minModelSchemaVersion` after an additive step (a build one additive
+        // step ahead, arch D49, shows it present).
+        let s = Snapshot::builtin();
+        let v: Value = serde_json::from_slice(&s.bytes).unwrap();
+        let floor = fin_core::upgrade::floor_for(s.project.schema_version);
+        assert_eq!(
+            v.get(fin_core::upgrade::SNAPSHOT_FLOOR_KEY)
+                .and_then(Value::as_u64),
+            floor.map(u64::from),
+            "{v}"
+        );
+        assert_eq!(v, fin_core::upgrade::served_project(&s.seen).unwrap());
+    }
+
+    #[test]
     fn a_plugin_reads_absolute_asset_paths_as_file_names() {
         // #439 leak 2: the fake host serves what the host serves.
         let mut p = Snapshot::builtin().project;
@@ -281,8 +299,10 @@ mod tests {
         let asset = fin_core::Asset {
             id: "a1".into(),
             kind: fin_core::AssetKind::Image,
-            path: real.into(),
-            fingerprint: "fp".into(),
+            // Since schema 9 only a `legacy` location can name a host path (arch D40).
+            location: fin_core::AssetLocation::legacy(real),
+            fingerprint: "fp1:0".into(),
+            content_hash: None,
             bin: None,
             duration: None,
             video: None,
@@ -302,8 +322,8 @@ mod tests {
             !text.contains("Secret") && text.contains("\"clip.png\""),
             "{text}"
         );
-        assert_eq!(s.seen.assets["a1"].path, "clip.png");
+        assert_eq!(s.seen.assets["a1"].location.path, "clip.png");
         // The judge applies to the real project.
-        assert_eq!(s.project.assets["a1"].path, real);
+        assert_eq!(s.project.assets["a1"].location.path, real);
     }
 }

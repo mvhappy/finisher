@@ -19,7 +19,8 @@
 //!   it was) or at the end; a split shortens the clip and inserts the right part after it;
 //! - per branch and clip, the end trims in effect (each by the edit whose effect it is: a copy
 //!   keeps it, an undo takes it back); a split moves its clip's end edge, so it counts as one;
-//! - per author and branch, undo and redo stacks of unit ids (Decisions 22–23);
+//! - per stack and branch, undo and redo stacks of unit ids (Decisions 22–23): every person
+//!   author shares the owner's stack, each agent author has its own ([`stack_of`], arch D44);
 //! - per record, the list operations it made, so a unit's inverse is a list of list
 //!   operations (a removal records the successor it had, and its inverse reinserts before it).
 //!   A move inverts to a removal and a reinsertion before the successor it had, with the
@@ -119,7 +120,22 @@ use fin_core::{Project, Rational};
 
 use crate::common::{apply, av_asset, insert, project, secs};
 
-pub const AUTHORS: [&str; 4] = ["alice", "bob", "carol", "dave"];
+/// Two person authors and two agents, so a script of two authors already has an agent and
+/// one of three has two persons on one stack (arch D44).
+pub const AUTHORS: [&str; 4] = [
+    "alice",
+    "agent:editor:bob",
+    "device:d1",
+    "agent:editor:dave",
+];
+
+/// The stack author `a` acts on, as the first author index with the same stack key.
+pub fn stack_of(a: usize) -> usize {
+    let key = fin_core::history::stack_key(AUTHORS[a]);
+    (0..=a)
+        .find(|&i| fin_core::history::stack_key(AUTHORS[i]) == key)
+        .unwrap_or(a)
+}
 pub const BR: [&str; 2] = ["main", "br1"];
 pub const TRACKS: [&str; 2] = ["t1", "t2"];
 pub const MAIN: usize = 0;

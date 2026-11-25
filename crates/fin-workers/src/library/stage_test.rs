@@ -48,10 +48,12 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
             std::process::abort();
         }
         if let Some(code) = p.fail_items.get(item) {
-            ctx.item_failed(
-                item,
-                JobError::new(code.clone(), "test.stage: the item fails as asked"),
-            );
+            let e = JobError::new(code.clone(), "test.stage: the item fails as asked");
+            let e = match &p.fail_details {
+                Some(d) => e.with_details(d.clone()),
+                None => e,
+            };
+            ctx.item_failed(item, e);
             continue;
         }
         let Some(f) = p.files.iter().find(|f| &f.fp == item) else {

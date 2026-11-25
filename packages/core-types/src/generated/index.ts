@@ -81,17 +81,12 @@ export type DecidedBy = "user" | "policy";
  */
 export type ApprovalDecision = "allow" | "deny" | "expired";
 /**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ApprovalKind".
- */
-export type ApprovalKind = "rule" | "budget" | "provider" | "plugin";
-/**
- * What runs the agent.
+ * A name from a static table (fin-core events::names), or one a newer build wrote that this build's table lacks (kept when a stored entry is read; arch D51, D39).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Harness".
+ * via the `definition` "StoredName".
  */
-export type Harness = "builtin" | "claudeCode" | "codex" | "fake" | "plugin";
+export type StoredName = string;
 /**
  * A name from code or a static table (fin-core events::names); "other" for a value not in the table.
  *
@@ -104,13 +99,6 @@ export type Name = string;
  * via the `definition` "Hashed".
  */
 export type Hashed = string;
-/**
- * The model's weights class, from the catalogue at the time (§12.7).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Weights".
- */
-export type Weights = "open" | "closed" | "unknown";
 /**
  * Large or structured content (the agent kinds): inline JSON, or a [`BlobRef`] when
  * it would not fit an entry (Decision 20).
@@ -149,6 +137,13 @@ export type FinEndpoint =
       kind: "pipe";
     };
 /**
+ * What runs the agent.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Harness".
+ */
+export type Harness = "builtin" | "claudeCode" | "codex" | "fake" | "plugin";
+/**
  * The session's mode (§6.1).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -172,13 +167,6 @@ export type Code = string;
  * via the `definition` "SignIn".
  */
 export type SignIn = "plan" | "key" | "unknown";
-/**
- * What started the session.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "SessionTrigger".
- */
-export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
 /**
  * How a tool result's txIds were joined to its call (§12.3).
  *
@@ -483,6 +471,9 @@ export type Op =
   | (AssetUpdate & {
       op: "asset.update";
     })
+  | (AssetHash & {
+      op: "asset.hash";
+    })
   | (TrackRestore & {
       op: "track.restore";
     })
@@ -531,6 +522,9 @@ export type Op =
     })
   | (StyleRemove & {
       op: "style.remove";
+    })
+  | (StyleSetSafeArea & {
+      op: "style.setSafeArea";
     })
   | (FontPinOp & {
       op: "font.pin";
@@ -595,6 +589,28 @@ export type Rational = string;
  * via the `definition` "FontFormat".
  */
 export type FontFormat = "ttf" | "otf" | "ttc";
+/**
+ * The folder an asset's path is relative to, by kind. A library or linked-folder id is a
+ * lower-case ULID, checked by shape only; the server maps it to a folder.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetRoot".
+ */
+export type AssetRoot =
+  | {
+      kind: "project";
+    }
+  | {
+      id: string;
+      kind: "library";
+    }
+  | {
+      id: string;
+      kind: "folder";
+    }
+  | {
+      kind: "legacy";
+    };
 /**
  * Clockwise display rotation in degrees, from the track matrix.
  *
@@ -662,6 +678,15 @@ export type ItemInsert1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
+    }
+  | {
+      generator: KindName;
+      kind: "generator";
+      params?: {
+        [k: string]: ParamValue;
+      };
+      seed?: number;
+      sourceIn?: Rational;
     };
 /**
  * A parameter value: finite numbers round-trip bit for bit through stored JSON (serde_json's
@@ -680,6 +705,13 @@ export type ParamValue =
   | {
       asset: string;
     };
+/**
+ * A kind name: a built-in's bare name or a pack's `@<publisher>/<name>:<kind>`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KindName".
+ */
+export type KindName = string;
 /**
  * Which edge of an item a trim moves.
  *
@@ -712,14 +744,12 @@ export type DeleteMode = "ripple" | "lift";
  */
 export type Curve = "linear" | "equalPower";
 /**
- * How a transition mixes its two items (sub-project 6 spec §4.3): video mixes by an ease of
- * `progress` (`linear`: `p`, `equalPower`: `3p² − 2p³`), audio by `curve(progress)`; the two
- * kinds differ in the space they mix in.
+ * A transition's kind: a built-in (`crossfade`, `dissolve`) or a pack's `@<publisher>/<name>:<kind>`; any other bare name is a later release's built-in, kept.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "TransitionKind".
+ * via the `definition` "TransitionKindName".
  */
-export type TransitionKind = "crossfade" | "dissolve";
+export type TransitionKindName = string;
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TrackKind".
@@ -869,6 +899,15 @@ export type Item1 =
       kind: "nested";
       sourceIn: Rational;
       timeline: string;
+    }
+  | {
+      generator: KindName;
+      kind: "generator";
+      params?: {
+        [k: string]: ParamValue;
+      };
+      seed?: number;
+      sourceIn?: Rational;
     };
 /**
  * An edit intent (content `txIntent`): the transactions as committed (an edit's one tx, or a
@@ -1320,6 +1359,36 @@ export type ShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
  */
 export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
 /**
+ * Where one input is, here.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Bound".
+ */
+export type Bound =
+  | (BoundFile & {
+      type: "present";
+    })
+  | {
+      dir: string;
+      type: "presentDir";
+    }
+  | {
+      /**
+       * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.
+       */
+      expect: unknown;
+      /**
+       * The library hydrates cloud-only files when read.
+       */
+      hydrate?: boolean;
+      root: string;
+      type: "libraryFile";
+    }
+  | {
+      reason?: string;
+      type: "absent";
+    };
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchState".
  */
@@ -1397,6 +1466,13 @@ export type Link =
  */
 export type BuiltinArtifactKind =
   "transcript" | "scenes" | "loudness" | "audioClasses" | "beats" | "tracks" | "cropPath";
+/**
+ * A media-cache entry's recipe family.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CacheEntry".
+ */
+export type CacheEntry = "proxy" | "pcm48";
 /**
  * Why a `cancel` was sent.
  *
@@ -1487,6 +1563,15 @@ export type Range = "full" | "limited";
  * via the `definition` "Transfer".
  */
 export type Transfer = ("srgb" | "linear" | "unknown") | "bt709" | "pq" | "hlg";
+/**
+ * Whether a command's old name still runs (arch D54 for `plugin:` names, #550), as `fin`'s
+ * own registry aliases: `live` stands for the command, `retired` names it for rules that only
+ * tighten and lifts nothing.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAliasState".
+ */
+export type CommandAliasState = "live" | "retired";
 /**
  * What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host
  * under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
@@ -1834,11 +1919,6 @@ export type EntryType = "file" | "dir" | "symlink" | "other";
  */
 export type Ulid = string;
 /**
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "KindName".
- */
-export type KindName = string;
-/**
  * Which program emitted an entry. The server sets it from the connection's principal (5A
  * Decision 27: `local` and `agent` → `fin`, `mcp` → `mcp`, `console` → `console`, `device` →
  * `ui`), never from the payload. `console`, a person at the server, sends no events of its
@@ -1880,7 +1960,7 @@ export type EventPayload =
     }
   | {
       kind: "log.commit";
-      kv: 2;
+      kv: 3;
       payload: LogCommit;
     }
   | {
@@ -1980,7 +2060,7 @@ export type EventPayload =
     }
   | {
       kind: "agent.toolCall";
-      kv: 1;
+      kv: 2;
       payload: AgentToolCall;
     }
   | {
@@ -2064,30 +2144,34 @@ export type FeedFormat = "rgb8" | "gray8";
  */
 export type Handle = string;
 /**
- * A catalog file's state in this server (Decision 34).
+ * A catalog file's state in this server (Decision 34); `kind` says which.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FileState".
  */
 export type FileState =
   | {
-      state: "cached";
+      kind: "cached";
     }
   | {
-      state: "missing";
+      kind: "missing";
     }
   | {
-      state: "queued";
+      kind: "queued";
     }
   | {
       bytes: number;
-      state: "fetching";
+      kind: "fetching";
       total: number;
     }
   | {
+      kind: "failed";
       reason: string;
-      retryAtMs: number;
-      state: "failed";
+      /**
+       * When the next fetch may start, ms since the Unix epoch (`retryAt`: the output
+       * conventions, #571).
+       */
+      retryAt: number;
     };
 /**
  * A decoded picture's memory layout.
@@ -2097,6 +2181,15 @@ export type FileState =
  */
 export type PixelFormat =
   ("rgba8" | "rgba16f") | "nv12" | "p010" | "i420" | "i420p10" | "i422" | "i422p10" | "i444" | "i444p10";
+/**
+ * An input's name: `<scheme>:<id>`, or `fonts` (module docs). The id is non-empty and holds no
+ * `/`, `\`, NUL or control character (the path rules `fin-jobs` states for plugin handles);
+ * the whole name is at most [`INPUT_NAME_MAX`] bytes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputName".
+ */
+export type InputName = string;
 /**
  * Rate control: a VBR target (100 kb/s – 400 Mb/s), or one from the output's pixels a second
  * (`bppMilli / 1000 × width × height × rate`) clamped to `[minBps, maxBps]`.
@@ -2138,7 +2231,7 @@ export type SizeRule =
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ItemKind".
  */
-export type ItemKind = "clip" | "caption" | "graphic" | "image" | "adjustment" | "nested";
+export type ItemKind = ("clip" | "caption" | "graphic" | "image" | "adjustment" | "nested") | "generator";
 /**
  * Which side of a transition a layer is.
  *
@@ -2309,6 +2402,54 @@ export type Retry = "never" | "backoff" | "fresh";
  * via the `definition` "HttpMethod".
  */
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+/**
+ * A file or a directory.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputKind".
+ */
+export type InputKind = "file" | "dir";
+/**
+ * Where the server takes an input from. An asset's location is given for the `project`,
+ * `library` and `folder` roots; a `legacy` asset says only `legacy` (its stored schema-8 string,
+ * often absolute, stays in the host's model, which the host looks up).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputSource".
+ */
+export type InputSource =
+  | {
+      asset: string;
+      legacy?: boolean;
+      location?: AssetLocation;
+      type: "asset";
+    }
+  | {
+      asset: string;
+      legacy?: boolean;
+      location?: AssetLocation;
+      /**
+       * The SHA-256 the font asset pins.
+       */
+      sha256: string;
+      type: "font";
+    }
+  | {
+      entry: CacheEntry;
+      key: string;
+      type: "cache";
+    }
+  | {
+      library: string;
+      /**
+       * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
+       */
+      rel: unknown;
+      type: "library";
+    }
+  | {
+      type: "fonts";
+    };
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanAction".
@@ -2788,7 +2929,7 @@ export type ModelState = "fetching" | "verifying" | "ready" | "failed";
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "OriginalState".
  */
-export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io";
+export type OriginalState = "ok" | "missing" | "link" | "cloudOnly" | "escapes" | "changed" | "io" | "unmapped";
 /**
  * An OS a build targets: what a build has code for differs by OS (6E plan Task 3).
  *
@@ -3089,12 +3230,41 @@ export type SandboxMechanism =
       need: string;
     };
 /**
+ * Whether the no-network WFP filter (#441, `windows::wfp`) is installed on this host. Without
+ * it a container without `internetClient` is still refused every connection, but can tell an
+ * open port of the host from a closed one: `finisherd` warns `SANDBOX_NETWORK_UNFILTERED`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SandboxNetworkFilter".
+ */
+export type SandboxNetworkFilter =
+  | {
+      kind: "installed";
+    }
+  | {
+      kind: "missing";
+    }
+  | {
+      kind: "unreadable";
+      reason: string;
+    }
+  | {
+      kind: "notApplicable";
+    };
+/**
  * The four profiles (spec §8.10). `SandboxProfile` in TypeScript.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SandboxProfile".
  */
 export type SandboxProfile = "agent" | "hook" | "worker" | "plugin";
+/**
+ * What started the session.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SessionTrigger".
+ */
+export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
 /**
  * Where an undo takes a unit's inverse from ([`UnitEntry::source`]).
  *
@@ -3316,7 +3486,7 @@ export interface AgentApproval {
   approvalId: IdRef;
   by: DecidedBy;
   decision: ApprovalDecision;
-  kind: ApprovalKind;
+  kind: StoredName;
   latencyMs: number;
   provenance?: Provenance;
   sessionId: IdRef;
@@ -3330,11 +3500,11 @@ export interface AgentApproval {
  * via the `definition` "Provenance".
  */
 export interface Provenance {
-  harness: Harness;
+  harness: StoredName;
   model: Name;
   modelHash?: Hashed;
   provider: Name;
-  weights: Weights;
+  weights: StoredName;
 }
 /**
  * Large content, stored as a blob (Decision 20): its content address, its length and its
@@ -3405,7 +3575,7 @@ export interface AgentInput {
  * via the `definition` "AgentSession".
  */
 export interface AgentSession {
-  harness: Harness;
+  harness: StoredName;
   mode: AgentMode;
   model: Name;
   modelHash?: Hashed;
@@ -3417,8 +3587,8 @@ export interface AgentSession {
   sessionId: IdRef;
   signIn?: SignIn;
   totals?: SessionTotals;
-  trigger: SessionTrigger;
-  weights: Weights;
+  trigger: StoredName;
+  weights: StoredName;
 }
 /**
  * A session's totals at `ended`.
@@ -3436,8 +3606,8 @@ export interface SessionTotals {
   wallS: number;
 }
 /**
- * `agent.toolCall`: the agent called a tool. `callId` is the `FIN_CALL` its `fin` run
- * carries; `command` names the `fin` command when the tool ran `fin`.
+ * `agent.toolCall` (v2): the agent called a tool. `callId` is the `FIN_CALL` its `fin` run
+ * carries.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AgentToolCall".
@@ -3446,9 +3616,10 @@ export interface AgentToolCall {
   args?: Body;
   argsHash: Hashed;
   callId: IdRef;
-  command?: Name;
+  commands?: StoredName[];
+  opaque?: boolean;
   provenance?: Provenance;
-  tool: Name;
+  tool: StoredName;
   turnId: IdRef;
 }
 /**
@@ -3488,7 +3659,7 @@ export interface AgentTurn {
   capture: Capture;
   costBasis: CostBasis;
   costMicros?: number;
-  harness: Harness;
+  harness: StoredName;
   inputTokens: number;
   latencyMs: number;
   messagesDelta?: Body;
@@ -3511,7 +3682,7 @@ export interface AgentTurn {
   turnId: IdRef;
   upstream?: Name;
   upstreamHash?: Hashed;
-  weights: Weights;
+  weights: StoredName;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4032,7 +4203,7 @@ export interface LogCommit {
 }
 /**
  * One transaction of an intent. Built only by [`IntentTx::from_tx`] (or decoded, which
- * refuses a raw `asset.add` path); its fields are read through accessors.
+ * refuses a raw `asset.add` or `asset.update` path); its fields are read through accessors.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "IntentTx".
@@ -4043,17 +4214,29 @@ export interface IntentTx {
   baseRev: number;
   branch?: BranchId;
   /**
-   * The ops, each `asset.add` path a keyed path token ([`PathRef::token`]).
+   * The ops, each `asset.add` and `asset.update` `location.path` a keyed path token
+   * ([`PathRef::token`]).
    */
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
+   * is. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes
+   * as that author does; the owner's stack hashes as its name, `owner`.
+   */
+  stack?: Hashed;
   txId: IdRef;
 }
 /**
  * `asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own
  * fields and none of the others': `media` a positive `duration` and its `video`/`audio`
  * streams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;
- * `font` a `font` (with its whole-file SHA-256); `lut` a `lut`.
+ * `font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by
+ * `location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetAdd".
@@ -4061,7 +4244,15 @@ export interface IntentTx {
 export interface AssetAdd {
   audio?: AudioInfo;
   bin?: string;
+  /**
+   * The whole file's BLAKE3, `blake3:` and 64 lowercase hex.
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * From a client `fp2:` or `blake3:` and 64 lowercase hex; `fp1:` from replay and
+   * internal applies only.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
@@ -4070,9 +4261,9 @@ export interface AssetAdd {
    * `media` when absent: a sub-project 4B (schema 1) `asset.add` names no kind.
    */
   kind?: "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut" | "matte";
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   video?: VideoInfo;
 }
 /**
@@ -4118,6 +4309,20 @@ export interface FontFace {
 export interface ImageInfo {
   height: number;
   width: number;
+}
+/**
+ * An asset file's location: `path` below `root`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetLocation".
+ */
+export interface AssetLocation {
+  /**
+   * Relative to the root: `/`-separated, as given (no Unicode normalisation). For a
+   * `legacy` root, schema 8's `path` string verbatim (absolute or relative).
+   */
+  path: string;
+  root: AssetRoot;
 }
 /**
  * A dotLottie template: its canvas, timing, replaceable slots and the font families it names.
@@ -4330,7 +4535,8 @@ export interface ItemUnlink {
  * `transition.set`: the transition at the cut between `between[0]` (outgoing) and
  * `between[1]` (incoming), touching items of `track`, centred on the cut. `id` is a `$name`
  * placeholder to create one, or the literal id of the one to update (a literal id naming no
- * transition restores it: internal only).
+ * transition restores it: internal only). `kind` and `params` as the transition's (schema 9,
+ * arch D47): an update sets them whole.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionSet".
@@ -4344,7 +4550,10 @@ export interface TransitionSet {
   curve?: Curve;
   duration: Rational;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
   track: string;
 }
 /**
@@ -4528,14 +4737,21 @@ export interface AssetReprobe {
   video?: VideoInfo;
 }
 /**
- * `asset.update`: asset `id` now points at `path` with what probing it found.
+ * `asset.update`: asset `id` now points at `location` with what probing it found.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AssetUpdate".
  */
 export interface AssetUpdate {
   audio?: AudioInfo;
+  /**
+   * The new file's whole BLAKE3, `blake3:` and 64 lowercase hex; absent clears it.
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * As `asset.add`'s: from a client `fp2:` or `blake3:`, `fp1:` from internal applies.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
@@ -4544,9 +4760,9 @@ export interface AssetUpdate {
    * What the new file probed as; it must be the asset's kind (`kindChanged`).
    */
   kind: AssetKind;
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   /**
    * Internal (an inverse's): the font pins to put back as they were, by key.
    */
@@ -4580,6 +4796,24 @@ export interface FontPin {
   size: number;
   source: FontSource;
   weight: number;
+}
+/**
+ * `asset.hash`: asset `id`, whose fingerprint is `fingerprint`, has the whole-file hash
+ * `contentHash`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AssetHash".
+ */
+export interface AssetHash {
+  /**
+   * `blake3:` and 64 lowercase hex; absent only in an inverse (the asset had none).
+   */
+  contentHash?: string;
+  /**
+   * The asset's fingerprint the hash was computed for (`ASSET_CHANGED` otherwise).
+   */
+  fingerprint: string;
+  id: string;
 }
 /**
  * `track.restore` (internal): puts `track` back on `timeline` at `index`.
@@ -4717,6 +4951,12 @@ export interface Transform {
 }
 /**
  * A transition at the cut between two touching items of one track, centred on the cut.
+ * Schema 9 (arch D47, #314): `kind` is a kind name ([`TransitionKindName`]: a built-in, a
+ * pack's qualified kind, or a later release's bare one) and `params` its sparse parameter
+ * values, omitted when empty (policy-only until 8H; structurally at most
+ * [`MAX_TRANSITION_PARAMS_STRUCTURAL`](crate::model::MAX_TRANSITION_PARAMS_STRUCTURAL)). No
+ * keyframes: a
+ * transition's only time axis is its `progress`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Transition".
@@ -4732,7 +4972,10 @@ export interface Transition {
   curve?: Curve;
   duration: Rational;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
 }
 /**
  * `timeline.restore` (internal): puts `timeline` back at `index` of the project's timelines.
@@ -4902,7 +5145,8 @@ export interface EffectRestore {
   };
 }
 /**
- * `style.add`: a project style named `name`, from `from`, with `set` applied.
+ * `style.add`: a project style named `name`, from `from`, with `set` applied, then the copied
+ * `safeArea` and the `origin`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "StyleAdd".
@@ -4911,9 +5155,33 @@ export interface StyleAdd {
   from?: string;
   id: string;
   name: string;
+  origin?: string;
+  safeArea?: SafeArea;
   set?: {
     [k: string]: ParamValue;
   };
+}
+/**
+ * A safe zone copied into a style (schema 10, arch D48, #316): insets from each edge in px at
+ * the reference size `width × height`, scaled to the timeline by axis as a named zone is
+ * (`captions::area_box`). `zone` is the catalogue name it was copied from, provenance only.
+ *
+ * Structural bounds ([`SafeArea::check`], shared by `style.add`, `style.setSafeArea` and a
+ * pack's style file): `width`, `height` 1 to [`MAX_SAFE_AREA_PX`], each inset at most that,
+ * `left + right < width`, `top + bottom < height`, `zone` at most
+ * [`MAX_SAFE_AREA_ZONE_BYTES`] bytes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SafeArea".
+ */
+export interface SafeArea {
+  bottom: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+  zone?: string;
 }
 /**
  * `style.set`: sets `path` of `style` to `value`; no `value` resets it to the default
@@ -4934,6 +5202,16 @@ export interface StyleSet {
  * via the `definition` "StyleRemove".
  */
 export interface StyleRemove {
+  style: string;
+}
+/**
+ * `style.setSafeArea`: `style` takes `area`; no `area` clears it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StyleSetSafeArea".
+ */
+export interface StyleSetSafeArea {
+  area?: SafeArea;
   style: string;
 }
 /**
@@ -5839,15 +6117,24 @@ export interface Project {
 export interface Asset {
   audio?: AudioInfo;
   bin?: string;
+  /**
+   * The whole file's BLAKE3, `blake3:` and 64 lowercase hex, once hashed (schema 9).
+   */
+  contentHash?: string;
   duration?: Rational;
+  /**
+   * What the file is: `fp2:` and 64 hex (the sampled fingerprint), `blake3:` and 64 hex
+   * (the whole-file hash, after a sampled collision), or `fp1:` (a `legacy` asset). Cache
+   * keys and artifact ids name it.
+   */
   fingerprint: string;
   font?: FontFile;
   id: string;
   image?: ImageInfo;
   kind: AssetKind;
+  location: AssetLocation;
   lottie?: LottieInfo;
   lut?: LutInfo;
-  path: string;
   video?: VideoInfo;
 }
 /**
@@ -5882,11 +6169,15 @@ export interface Fonts {
  * - `text` names the face (**family, weight, italic**: it resolves to a font pin, Decision
  *   29) and how lines are set;
  * - `stroke`, `background` and `highlight` (the spoken word's colour) are optional;
- * - `position` places the block inside the safe zone `safeZone` (a v1 name, read from
+ * - `position` places the block inside its safe zone: `safeArea` when the style has one (a
+ *   copied zone, arch D48, #316), else the v1 zone `safeZone` names (read from
  *   `fin_core::captions::frozen_v1::zones`);
  * - `maxChars` (per line), `maxLines`, `gap` (a pause at least this long starts a new block;
  *   0 never does) and `maxDuration` are the block-splitting rule (`captions::blocks`);
- * - `animation` (schema 7) is the words' animation preset; absent is `none`.
+ * - `animation` (schema 7) is the words' animation preset; absent is `none`;
+ * - `origin` (schema 10) is provenance only: the built-in (`preset:<name>`) or pack style
+ *   (`@publisher/pack:<name>`) the style was copied from. Eval, replay and validation never
+ *   read it, and an edit keeps it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionStyle".
@@ -5902,7 +6193,9 @@ export interface CaptionStyle {
   maxDuration?: Rational;
   maxLines: number;
   name: string;
+  origin?: string;
   position: CaptionPosition;
+  safeArea?: SafeArea;
   safeZone: string;
   stroke?: Stroke;
   text: TextStyle;
@@ -6369,15 +6662,40 @@ export interface BackendRef {
   codec: VideoCodec;
 }
 /**
+ * A file a worker opens, with what it looked like when it was bound.
+ *
+ * `path` may be absolute anywhere on the machine (a `legacy` asset's stored path) and the
+ * directories above the file may be links: **by design** only the file itself is opened
+ * no-follow and checked against these facts. The binding is the host's, written from the
+ * project's own model, never from anything a worker or a client sent in the job; `--replay`
+ * never trusts it (it binds from the job directory). The worker opens it through
+ * `fin-library`'s no-follow opener, which refuses it once its size, mtime or file id changed
+ * (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are encoded as
+ * `fin-library`'s `Expect` encodes them (a decimal string; standard base64).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BoundFile".
+ */
+export interface BoundFile {
+  fileId?: string;
+  mtimeNs: string;
+  /**
+   * Absolute.
+   */
+  path: string;
+  size: number;
+}
+/**
  * The answer of [`Store::create_branch`](crate::Store::create_branch): the new branch and
  * its `branch` record on the parent. `dry_run`: planned and rolled back, nothing kept (a
- * retry of a committed create answers with that create, `dry_run` false).
+ * retry of a committed create answers with that create, `dry_run` false). The new branch is
+ * `branchInfo` on the wire (#571: `branch` names a branch by reference).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchCreated".
  */
 export interface BranchCreated {
-  branch: BranchView;
+  branchInfo: BranchView;
   dryRun: boolean;
   record: CommittedTx;
 }
@@ -6385,13 +6703,14 @@ export interface BranchCreated {
  * A branch as listings show it ([`Store::branches`](crate::Store::branches), `branch.list`):
  * `display` is the reference that names it (its name, or `<name>#<id>` for an archived
  * branch or the second holder of a duplicate name); `head` its head seq (its fork seq until
- * its first record).
+ * its first record). `created_by` (`author` on the wire, #571: `createdBy` is an agent
+ * session's creator object) is the author of the record that made it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "BranchView".
  */
 export interface BranchView {
-  createdBy: string;
+  author: string;
   display: string;
   forkSeq: number;
   head: number;
@@ -6416,6 +6735,13 @@ export interface CommittedTx {
    * link would double the size of every `CommittedTx`.
    */
   link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
   rev: number;
   tx: Tx;
 }
@@ -6438,6 +6764,27 @@ export interface Tx {
   branch: string;
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read on `branch` (arch D41, #303); `baseRev` stays the
+   * head the tx was applied to. Stored as stamped. A write that carries it is to be judged
+   * over `(min(seenRev, baseRev), head]` against other authors' records and never remapped
+   * (until that judgment lands, nothing reads it). A rebase keeps it (the same write); a
+   * record a history planner makes (undo, redo, rollback, merge, pick, revert) has none.
+   * Absent: not written, so records keep their bytes.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack an `undo` or `redo` record acts on (`agent:<role>:<session>`), only when
+   * it differs from its author's own stack key: a rollback recorded as the person acting
+   * (arch D44, #309). Only the server sets it. Absent: not written.
+   */
+  stack?: string;
+  /**
+   * Reserved for the identity seam (arch D44, D53): the person the record was written by, a
+   * subject id (`fin_core::subject_id_ok`). Absent means the owner, before and after. The
+   * open core never writes it.
+   */
+  subject?: string;
   txId: string;
   via?: Via;
 }
@@ -6470,10 +6817,6 @@ export interface BranchStatus {
    * The parent's seq it forks at (0 for `main`).
    */
   forkSeq: number;
-  /**
-   * Bumped whenever an import takes records out of this branch's history (a rewind).
-   */
-  generation: number;
   head: number;
   /**
    * Its display name (`main` for `main`; a branch without an index row: its id).
@@ -6483,6 +6826,12 @@ export interface BranchStatus {
    * The parent's id (`None` for `main`).
    */
   parent?: string | null;
+  /**
+   * Bumped whenever an import takes records out of this branch's history (a rewind): the
+   * generation's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a
+   * client reads a branch at).
+   */
+  rewinds: number;
   state: BranchState;
 }
 /**
@@ -6530,11 +6879,11 @@ export interface CacheStatus {
    * Eviction keeps `bytes` at or below this (Decision 12).
    */
   capBytes: number;
-  entries: number;
+  entriesTotal: number;
   /**
    * Entries with at least one pin (never evicted).
    */
-  pinned: number;
+  pinnedTotal: number;
 }
 /**
  * One recipe's share of the cache.
@@ -6544,7 +6893,7 @@ export interface CacheStatus {
  */
 export interface RecipeUsage {
   bytes: number;
-  entries: number;
+  entriesTotal: number;
 }
 /**
  * The limits of this job's calls and results.
@@ -6913,7 +7262,9 @@ export interface Cause {
  * via the `definition` "Check".
  */
 export interface Check {
-  details: unknown;
+  details: {
+    [k: string]: unknown;
+  };
   name: string;
   ok: boolean;
 }
@@ -6967,6 +7318,20 @@ export interface ColourTags {
   transfer: Transfer;
 }
 /**
+ * A command's old name (#550): the registry's alias shape, no dates. A deny or ask written for
+ * it holds whatever its state; a remembered allow of it lifts only while it is `live`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAlias".
+ */
+export interface CommandAlias {
+  /**
+   * The command grammar, owned by no other name or alias of the plugin.
+   */
+  name: string;
+  state: CommandAliasState;
+}
+/**
  * A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a
  * `plugin.command` job.
  *
@@ -6974,6 +7339,10 @@ export interface ColourTags {
  * via the `definition` "CommandContribution".
  */
 export interface CommandContribution {
+  /**
+   * Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
+   */
+  aliases?: CommandAlias[];
   args: SchemaSubset;
   /**
    * `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
@@ -6991,6 +7360,23 @@ export interface CommandContribution {
    * Whether the command returns a transaction (`project.write` for the invoker).
    */
   writes?: boolean;
+}
+/**
+ * A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full
+ * spelling the call used, `use` the command's current full name.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandDeprecated".
+ */
+export interface CommandDeprecated {
+  /**
+   * The spelling the call used.
+   */
+  command: string;
+  /**
+   * The command's current name.
+   */
+  use: string;
 }
 /**
  * A command run: the host has checked `args` against the command's schema and pinned `rev`
@@ -7016,6 +7402,45 @@ export interface CommandRun {
   snapshot?: string;
 }
 /**
+ * `tx.commit`'s answer as fin-node serves it: the [`CommittedTx`], and on a plan (`dryRun:
+ * true`) whose txId is already committed `deduped: true`: the answer is that commit, not a
+ * plan (the store notes [`crate::WriteOutcome::Deduped`]; spec 4 §4.9.7 question 10, #617).
+ * Absent otherwise, so a commit's answer is the bare `CommittedTx`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommitAnswer".
+ */
+export interface CommitAnswer {
+  bindings: {
+    [k: string]: string;
+  };
+  deduped?: boolean;
+  diff: Diff;
+  /**
+   * The record's kind and links; omitted for an `edit`. Boxed: most txs are edits, and a
+   * link would double the size of every `CommittedTx`.
+   */
+  link?: Link;
+  /**
+   * The oldest model schema that reads this value (arch D39, #637), as storage writes it:
+   * absent when it equals `tx.schemaVersion`. A newer record is served as stored, with its
+   * stored floor; any other is served at this version, with this version's floor. So a
+   * client tells an additive step from a breaking one.
+   */
+  minSchemaVersion?: number;
+  rev: number;
+  /**
+   * A committed tx with `seenRev` (arch D41, #634, the own-records rule): the largest rev `t`
+   * in `[seenRev, rev]` with no other author's record in `(seenRev, t]`, the rev the author's
+   * cursor may move to by the ack rule ([`crate::Store::take_seen_through`]), capped below
+   * the first rev rewound since `seenGeneration` (a cursor past that rewind would refuse the
+   * next write `HISTORY_REWOUND`). Absent for a plan, a refusal, a retry of a committed txId
+   * and a tx without `seenRev`.
+   */
+  seenThrough?: number;
+  tx: Tx;
+}
+/**
  * What one compaction run did (serialised camelCase; `waiting` and `abandoned` as
  * `[name, why]` pairs).
  *
@@ -7027,9 +7452,12 @@ export interface CompactReport {
    * `(manifest, why)`: abandoned this run.
    */
   abandoned: [string, string][];
-  deleted: number;
   /**
-   * Manifests finished (phase 2) and the segment files deleted.
+   * Segment files deleted, a count (`deletedTotal` on the wire, #571).
+   */
+  deletedTotal: number;
+  /**
+   * Manifests finished (phase 2).
    */
   finished: string[];
   /**
@@ -7042,9 +7470,10 @@ export interface CompactReport {
    */
   replaced: number;
   /**
-   * Why nothing ran (not holding the lease, read-only).
+   * Why nothing ran (not holding the lease, read-only); `skipReason` on the wire (#571:
+   * `skipped` is a list everywhere else).
    */
-  skipped?: string | null;
+  skipReason?: string | null;
   /**
    * `(manifest or branch, why)`: steps that wait and are retried.
    */
@@ -7101,7 +7530,9 @@ export interface Conflict {
   /**
    * Boxed: rarely present, and it keeps `Result<_, Conflict>` small.
    */
-  details?: unknown;
+  details?: {
+    [k: string]: unknown;
+  };
   fix: string;
   opIndex: number;
   reason: string;
@@ -7129,7 +7560,7 @@ export interface ConsentState {
   basis: Basis;
   diagnostics: Switch;
   doNotTrack: boolean;
-  env: Purposes;
+  envPurposes: Purposes;
   /**
    * The consent revision: monotonic, persisted in `events/state.json`.
    */
@@ -7209,8 +7640,19 @@ export interface HookContribution {
  * via the `definition` "CoreError".
  */
 export interface CoreError {
+  /**
+   * The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
+   * so `fin` can exit by it for a code it does not know; its own row wins for a known one.
+   * An open string: a class name this reader does not know reads as `internal`.
+   */
+  class?: string;
   code: string;
-  details: unknown;
+  /**
+   * An object (arch §19; the output conventions type it so, #571).
+   */
+  details: {
+    [k: string]: unknown;
+  };
   fix?: string;
   message: string;
 }
@@ -7301,33 +7743,36 @@ export interface DiagnosticsReport {
    */
   blobs: number;
   /**
+   * Entries stored per kind (`byKind`).
+   */
+  byKind: {
+    [k: string]: number;
+  };
+  /**
+   * Every project this server was told about, with its flag now (`byProject`).
+   */
+  byProject: {
+    [k: string]: ProjectPolicy;
+  };
+  /**
    * The `j-*` files' bytes (blobs not included).
    */
   bytes: number;
   code?: string;
   consent: ConsentState;
   /**
-   * Entries dropped since the journal opened.
+   * Entries dropped since the journal opened (`droppedTotal`).
    */
-  dropped: number;
-  files: number;
+  droppedTotal: number;
   /**
-   * Entries stored per kind.
+   * The `j-*` files (`filesTotal`).
    */
-  kinds: {
-    [k: string]: number;
-  };
-  newest?: number;
+  filesTotal: number;
+  newestAt?: number;
   /**
-   * The oldest entry's `ts` and the newest's (ms since the epoch).
+   * The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.
    */
-  oldest?: number;
-  /**
-   * Every project this server was told about, with its flag now.
-   */
-  projects: {
-    [k: string]: ProjectPolicy;
-  };
+  oldestAt?: number;
   /**
    * Entries not written since the journal opened because their project's flag was not
    * known (not open here): not drops, but a sign a caller forgot to open a project.
@@ -7798,7 +8243,9 @@ export interface ReadOnly {
  */
 export interface StatusWarning {
   code: string;
-  details?: unknown;
+  details?: {
+    [k: string]: unknown;
+  };
   fix?: string;
   message: string;
 }
@@ -8474,55 +8921,32 @@ export interface FontCatalog {
   fallback: string[];
 }
 /**
- * A project font asset's file and the SHA-256 its asset pins.
+ * A project font asset's file (`font:<assetId>`) and the SHA-256 its asset pins. Several assets
+ * may pin one SHA: each is listed, and the worker tries them in order.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FontFileRef".
  */
 export interface FontFileRef {
-  original: OriginalFile;
+  input: InputName;
   sha256: string;
 }
 /**
- * A file a worker opens, with what it looked like when the manifest was written.
- *
- * `path` may be absolute anywhere on the machine (the model stores the path the user gave:
- * plan 6A Decision 5) and the directories above the file may be links: **by design** only the
- * file itself is opened no-follow and checked against these facts. The manifest is the host's,
- * written from the project's own model, never from anything a worker or a client sent in the
- * job; `--replay` of a directory that is not the caller's own is the exception, and confines
- * originals to the directory (`--originals-anywhere` lifts that). The worker
- * opens it through `fin-library`'s no-follow opener, which refuses it once its size, mtime or
- * file id changed (`ORIGINALS_MISSING {reason: changed}`); `mtimeNs` and `fileId` are
- * encoded as `fin-library`'s `Expect` encodes them (a decimal string; standard base64).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "OriginalFile".
- */
-export interface OriginalFile {
-  fileId?: string;
-  mtimeNs: string;
-  /**
-   * Absolute.
-   */
-  path: string;
-  size: number;
-}
-/**
  * One font file. `entry` and `style` name its catalog style, when the catalog lists it;
- * `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as.
+ * `keys` are the font keys (`<family>|<weight>|<normal|italic>`) open projects pin it as;
+ * `cache` its state in the font cache.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FontFileStatus".
  */
 export interface FontFileStatus {
+  cache: FileState;
   entry?: string;
   family: string;
   italic: boolean;
   keys: string[];
   sha256: string;
   size: number;
-  state: FileState;
   style?: string;
   weight: number;
 }
@@ -8555,8 +8979,19 @@ export interface FontsStatus {
    * fetched, and only font assets measure.
    */
   damaged: {
+    /**
+     * The class the server stamped from its catalogue row (#323 Task 3b), kept from the frame
+     * so `fin` can exit by it for a code it does not know; its own row wins for a known one.
+     * An open string: a class name this reader does not know reads as `internal`.
+     */
+    class?: string;
     code: string;
-    details: unknown;
+    /**
+     * An object (arch §19; the output conventions type it so, #571).
+     */
+    details: {
+      [k: string]: unknown;
+    };
     fix?: string;
     message: string;
   };
@@ -8848,7 +9283,8 @@ export interface PlanTransform {
  * `s` (incoming), which always sum to 1, so opaque clips never dip. `s` is the curve's ease of
  * `progress`: `linear` is `p`; `equalPower` is, for video, the smoothstep ease `3p² − 2p³`
  * (true equal power, `√p`, is audio's only). `crossfade` mixes display-encoded values,
- * `dissolve` linear light.
+ * `dissolve` linear light. A pack's kind (arch D47, #314) carries its parameters, omitted when
+ * empty; until 8H draws it, a compositor cuts at the window's midpoint and reports the layers.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TransitionState".
@@ -8856,7 +9292,10 @@ export interface PlanTransform {
 export interface TransitionState {
   curve: Curve;
   id: string;
-  kind: TransitionKind;
+  kind: TransitionKindName;
+  params?: {
+    [k: string]: ParamValue;
+  };
   progress: number;
   role: Role;
 }
@@ -9479,9 +9918,41 @@ export interface Incompatible {
    */
   missing?: string[];
   /**
-   * The package's `hostApi` range.
+   * The package's `hostApi` range: the host API it wants.
    */
-  range: string;
+  wanted: string;
+}
+/**
+ * `in/inputs.local.json` (module docs): each name's place where the worker runs.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputBinding".
+ */
+export interface InputBinding {
+  inputs: {
+    [k: string]: Bound;
+  };
+  /**
+   * [`BINDING_VERSION`].
+   */
+  version: number;
+}
+/**
+ * What a file input must be.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InputIdentity".
+ */
+export interface InputIdentity {
+  /**
+   * The whole file's BLAKE3 (`blake3:<hex>`), once the asset is hashed (schema 9).
+   */
+  contentHash?: string;
+  /**
+   * The asset's fingerprint in the model.
+   */
+  fingerprint: string;
+  size?: number;
 }
 /**
  * What a person approves: made by [`super::make_plan`], kept in `staging/<planId>/plan.json`
@@ -9631,7 +10102,9 @@ export interface PlanSource {
  * A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the
  * registry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,
  * `modelLicence {model, license}` (a model off pl §18.2's list),
- * `registryStale {days}`.
+ * `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
+ * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
+ * {names}` (one the planned version lists as a retired alias: it stops running).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -9650,6 +10123,13 @@ export interface PlanWarning {
  * via the `definition` "InstalledPlugin".
  */
 export interface InstalledPlugin {
+  /**
+   * The installed version's command spellings that run today, its current names and live
+   * aliases (#550), bare (`tidy`, not `plugin:<id>/tidy`): a plan's `commandsRemoved` names
+   * those the planned version lacks and `commandsRetired` those it retires. Empty in what a commit
+   * returns.
+   */
+  commands?: string[];
   /**
    * The package directory, relative to `<server-data>/plugins` (`/`-separated).
    */
@@ -9808,6 +10288,37 @@ export interface JobHostTiming {
   hungMs?: number;
   killWaitMs?: number;
   rssSampleMs?: number;
+}
+/**
+ * One input of a job.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobInput".
+ */
+export interface JobInput {
+  /**
+   * What the file must be, for the two file sources.
+   */
+  identity?: InputIdentity;
+  kind: InputKind;
+  name: InputName;
+  source: InputSource;
+}
+/**
+ * `in/inputs.json` (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "JobInputs".
+ */
+export interface JobInputs {
+  /**
+   * Once each, in name order.
+   */
+  inputs: JobInput[];
+  /**
+   * [`INPUTS_VERSION`].
+   */
+  version: number;
 }
 /**
  * A group memory rule (Decision 20).
@@ -10003,15 +10514,18 @@ export interface JournalStatus {
   bytes: number;
   code?: string;
   /**
-   * Entries dropped since the journal opened.
+   * Entries dropped since the journal opened (`droppedTotal`).
    */
-  dropped: number;
-  files: number;
-  newest?: number;
+  droppedTotal: number;
   /**
-   * The oldest entry's `ts` and the newest's (ms since the epoch).
+   * The `j-*` files (`filesTotal`).
    */
-  oldest?: number;
+  filesTotal: number;
+  newestAt?: number;
+  /**
+   * The oldest entry's `ts` and the newest's (ms since the epoch): `oldestAt`, `newestAt`.
+   */
+  oldestAt?: number;
   /**
    * Entries not written since the journal opened because their project's flag was not
    * known (not open here): not drops, but a sign a caller forgot to open a project.
@@ -10215,7 +10729,7 @@ export interface ProbeOutcome {
   code?: string | null;
   file: number;
   /**
-   * `fp1`, whenever the file could be read that far, even if the probe failed.
+   * `fp2`, whenever the file could be read that far, even if the probe failed.
    */
   fingerprint?: string | null;
   probe?: Probe | null;
@@ -10233,6 +10747,13 @@ export interface ProbeOutcome {
  */
 export interface Probe {
   audio?: AudioInfo;
+  /**
+   * `blake3:` + 64 hex of the whole file, read through the probe's own handle: filled by
+   * `asset.probe`'s entries ([`probe_svg`], [`probe_with_svg`] with a `hash_max`) for a file
+   * of at most [`CONTENT_HASH_MAX_BYTES`] (arch D40, plan arch-schema9 Task 9; a larger file
+   * is hashed later, Task 11). `asset.add` carries it as the asset's `contentHash`.
+   */
+  contentHash?: string;
   /**
    * Seconds: `media` and `lottieTemplate` only.
    */
@@ -10521,9 +11042,19 @@ export interface Listing {
    * would not. Nothing is hidden for it (#428).
    */
   incompatible?: Incompatible;
-  kind: PluginKind;
+  kind: PluginKind | string;
   latest: string;
   license: string;
+  /**
+   * Why this host cannot use `latest` at all (#652): install refuses it
+   * `PLUGIN_HOST_TOO_OLD` with these keys. Nothing is hidden for it.
+   */
+  needsNewerHost?: NeedsNewerHost;
+  /**
+   * Why this host's Node would refuse `latest` (`PLUGIN_NODE_VERSION`'s details, #535); absent
+   * when it would not, or when this host's Node is unknown.
+   */
+  nodeExcluded?: NodeExcluded;
   /**
    * Why this host's platform would refuse `latest` (`PLUGIN_PLATFORM`'s details, #481);
    * absent when it would not. A listing may carry both marks.
@@ -10534,6 +11065,33 @@ export interface Listing {
    * Versions offered to new installs (not yanked), oldest first.
    */
   versions: string[];
+}
+/**
+ * Why this host cannot use a version: the signed `custom` keys it does not understand
+ * (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652), sorted; `kind` for a kind it does not know,
+ * `platforms` for a platform it does not know.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "NeedsNewerHost".
+ */
+export interface NeedsNewerHost {
+  keys: string[];
+}
+/**
+ * Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "NodeExcluded".
+ */
+export interface NodeExcluded {
+  /**
+   * The Node this host runs plugins on.
+   */
+  node: string;
+  /**
+   * The plugin's Node range (`runtime.node`), as `VersionReq` prints it: the Node it wants.
+   */
+  wanted: string;
 }
 /**
  * Why this host's platform would refuse a package: exactly `PLUGIN_PLATFORM`'s plan-time details.
@@ -10547,9 +11105,10 @@ export interface PlatformExcluded {
    */
   platform: Platform;
   /**
-   * The package's platforms, sorted by spelling, once each.
+   * The package's platforms, sorted by spelling, once each; a registry's may hold one this
+   * host does not know (#652).
    */
-  platforms: Platform[];
+  platforms: (Platform | string)[];
 }
 /**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never
@@ -10862,12 +11421,13 @@ export interface Publisher {
 export interface ManifestAsset {
   asset: string;
   fingerprint: string;
-  kind: AssetKind;
   /**
-   * The file on this machine (plan 6A Decision 5: the model's stored path), `null` when it
-   * is missing or may not be granted.
+   * The original (`asset:<id>`). The binding says where it is, or why it is absent (6A's
+   * refusals: `escapes`, `link`, `changed`, … which the worker's `ORIGINALS_MISSING {reason}`
+   * says; none: `notFound`).
    */
-  original?: OriginalFile | null;
+  input: InputName;
+  kind: AssetKind;
   /**
    * The proxies the media cache holds for this asset's fingerprint when the manifest was
    * written (spec §4.2 "from 6B"; plan 6B-1 Task 16), pinned for the job's life by the host.
@@ -10875,12 +11435,6 @@ export interface ManifestAsset {
    * does not ask for originals; [`ManifestAsset::proxy_for`]).
    */
   proxies?: ManifestProxy[];
-  /**
-   * Why `original` is `null` when the host refused it rather than found nothing there: 6A's
-   * reason (`escapes`: a stored relative path that leaves the project folder, never granted
-   * to a worker). The worker's `ORIGINALS_MISSING {reason}` says it; absent, `missing`.
-   */
-  refused?: string;
 }
 /**
  * One proxy entry of the media cache (`cache/media/<key[0..2]>/<key>/`): `proxy.mp4`,
@@ -10892,9 +11446,9 @@ export interface ManifestAsset {
 export interface ManifestProxy {
   codec: ProxyCodec;
   /**
-   * The entry's directory on this machine, absolute.
+   * The entry's directory (`cache:<key>`).
    */
-  dir: string;
+  input: InputName;
   /**
    * The entry's cache key.
    */
@@ -10910,9 +11464,9 @@ export interface ManifestProxy {
  */
 export interface ManifestFonts {
   /**
-   * `<server-data>/fonts`.
+   * `<server-data>/fonts` (`fonts`).
    */
-  cache?: string;
+  cacheInput?: InputName;
   files?: FontFileRef[];
 }
 /**
@@ -10925,9 +11479,9 @@ export interface ManifestFonts {
  */
 export interface ManifestPcm {
   /**
-   * The entry's directory on this machine, absolute.
+   * The entry's directory (`cache:<key>`).
    */
-  dir: string;
+  input: InputName;
   /**
    * The entry's cache key.
    */
@@ -11444,31 +11998,53 @@ export interface PcmParams {
   recipe: PcmRecipe;
 }
 /**
- * A library file the `proxy540` stage hands the worker (5D Decision 39): the library's
- * canonical root, the file's raw chain below it and the `Expect` the opener checks, in
- * `fin-library`'s wire forms (`RawRel`, `Expect`), which the worker decodes.
+ * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
+ * library's root by name (`library:<library>`, #327: the binding holds the root here and the
+ * facts the opener checks), and the file's raw chain below it in `fin-library`'s wire form
+ * (`RawRel`), which the worker decodes. `root`, `expect` and `hydrate` are what the host binds
+ * from its registry and catalogue: host only, the worker reads the binding's and its params
+ * carry none of them (`workerParams`, #327, #654).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyLibraryFile".
  */
 export interface ProxyLibraryFile {
   /**
-   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`.
+   * `fin-library`'s `Expect`: `{size, mtimeNs, fileId?, dev?}`. Host only: the submitted
+   * params must carry it (`validateJobParams`), the materialiser binds it, and the worker's
+   * params leave it out (#654).
    */
-  expect: unknown;
+  expect?: unknown;
   /**
-   * The library hydrates cloud-only files when read.
+   * The library hydrates cloud-only files when read. Host only, as `expect`.
    */
   hydrate?: boolean;
+  /**
+   * `library:<library>`.
+   */
+  input: InputName;
   library: string;
   /**
    * `fin-library`'s `RawRel`: `{components: [<base64>]}`.
    */
   rel: unknown;
   /**
-   * The library's canonical root (absolute).
+   * The library's canonical root (absolute). Host only: the materialiser binds it, and the
+   * worker's params never carry it (`workerParams`, #327).
    */
-  root: string;
+  root?: string;
+}
+/**
+ * `in/pcm.json`: the `pcm48` entry `pcmKey` names, as an input (`cache:<key>`) the binding
+ * places. Written when the host found the entry when the job was asked for; an entry gone since
+ * is bound absent (the worker decodes).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PcmRef".
+ */
+export interface PcmRef {
+  input: InputName;
+  key: string;
 }
 /**
  * What `media.pcm` v1 answers for its item (the fingerprint).
@@ -11500,6 +12076,11 @@ export interface PcmResult {
  * via the `definition` "PluginCommandInfo".
  */
 export interface PluginCommandInfo {
+  /**
+   * The manifest's old names of the command (#550), bare: a live one runs it with a
+   * `deprecated` notice, a retired one answers `COMMAND_RETIRED` (#727). Omitted when none.
+   */
+  aliases?: CommandAlias[];
   args: SchemaSubset;
   /**
    * The command's name in its manifest.
@@ -11558,6 +12139,29 @@ export interface PluginCommandRunRequest {
    */
   name: string;
   projectId: string;
+  /**
+   * The generation `seenRev` was read at (#690), judged as a `tx.commit`'s: a person's `fin`
+   * sends its file cursor's own; without one the server takes the pinned snapshot's. Ignored
+   * with an `agent` or `mcp` invoker's `seenRev`.
+   */
+  seenGeneration?: SeenGeneration;
+  /**
+   * The rev the invoker last read on the branch (arch D41): a person's `fin` sends its own;
+   * for an `agent` or `mcp` invoker the server uses the cursor it keeps and ignores this.
+   */
+  seenRev?: number;
+}
+/**
+ * A branch generation as `plugin.command.run`'s `seenGeneration` carries it: the database's
+ * incarnation and the branch's rewind count in it (fin-store's `Generation`, read alike: a
+ * key it does not know is left out).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SeenGeneration".
+ */
+export interface SeenGeneration {
+  incarnation: string;
+  n: number;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -11568,6 +12172,17 @@ export interface PluginCommandRunResult {
    * A data command's value as the plugin returned it.
    */
   data?: unknown;
+  /**
+   * The host's notice when the call named the command by a live alias (#727, arch D54, as
+   * `fin`'s own answers say it): the spelling used and the current name. Never the plugin's.
+   */
+  deprecated?: CommandDeprecated;
+  /**
+   * A conflict's `CONFLICT` details as fin-store gave them (arch D41, #634): `seen` for a write
+   * judged from its `seenRev`, `conflicts` each naming the record that refused it (`since`),
+   * so `fin plugin run` names the other author as an edit's refusal does.
+   */
+  details?: unknown;
   /**
    * A dry run: nothing was committed.
    */
@@ -11712,7 +12327,8 @@ export interface PluginInfo {
   versions: VersionInfo[];
 }
 /**
- * An advisory with the role that signed it.
+ * An advisory with the role that signed it. It answers as [`AdvisoryAnswer`]: the signed
+ * file's `versions` range is `versionRange` there (#571).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SignedAdvisory".
@@ -11734,7 +12350,7 @@ export interface SignedAdvisory {
   /**
    * A semver range of affected versions.
    */
-  versions: string;
+  versionRange: string;
 }
 /**
  * One published version.
@@ -11745,12 +12361,20 @@ export interface SignedAdvisory {
 export interface VersionInfo {
   bytesUnpacked: number;
   hostApi: string;
-  kind: PluginKind;
+  kind: PluginKind | string;
   length: number;
   license: string;
   manifestSha256: string;
+  /**
+   * Set when this host cannot use the version (#652); install refuses it.
+   */
+  needsNewerHost?: NeedsNewerHost;
+  /**
+   * The signed Node range of a node plugin, absent for any other runtime (#535).
+   */
+  node?: string;
   permissionsDigest: string;
-  platforms: Platform[];
+  platforms: (Platform | string)[];
   /**
    * The signed `requires` (sorted), absent for a legacy package (#428).
    */
@@ -11927,6 +12551,13 @@ export interface RangeRefs {
   fonts: string[];
   items: RangeItem[];
   /**
+   * The transitions of a kind this build does not draw or mix (a pack's, arch D47, until
+   * 8H) whose window meets the range on a drawn or a sounding track, through nested
+   * timelines, once each, in the order met; built-ins are left out. Omitted when empty, so a
+   * range without one keeps its bytes.
+   */
+  transitions?: RangeTransition[];
+  /**
    * The caption blocks in the range that do not measure, in the order met.
    */
   unmeasured: UnmeasuredCaption[];
@@ -11941,6 +12572,23 @@ export interface RangeItem {
   assets: string[];
   item: string;
   kind: ItemKind;
+}
+/**
+ * A transition in the range that this build does not draw: its id, kind and cut.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RangeTransition".
+ */
+export interface RangeTransition {
+  /**
+   * The outgoing item, then the incoming one.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  between: [string, string];
+  id: string;
+  kind: TransitionKindName;
 }
 /**
  * A caption block in the range without a layout: why, and the font keys concerned.
@@ -12409,7 +13057,9 @@ export interface ProxyParams {
   tier: ProxyTier;
 }
 /**
- * What `media.proxy` v1 answers for its item (the fingerprint).
+ * What `media.proxy` v1 answers for its item (the fingerprint), as the job row stores it. The
+ * stored shape never changes (#571): the wire names `decoder` `decoderName` and `size`
+ * `dimensions` as a job view or a media answer leaves the server.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProxyResult".
@@ -12492,13 +13142,13 @@ export interface ProxyTierStatus {
 export interface PurgeReport {
   blobs: number;
   /**
-   * Files deleted or rewritten.
+   * Files deleted or rewritten (`filesTotal`).
    */
-  files: number;
+  filesTotal: number;
   /**
-   * Entries.
+   * Entries (`removedTotal`).
    */
-  removed: number;
+  removedTotal: number;
 }
 /**
  * The GPU a qualified encoder's check ran on, by PCI ids.
@@ -12570,9 +13220,9 @@ export interface RebuildReport {
    */
   rebuiltThrough: number;
   /**
-   * Records in the new database.
+   * Records in the new database (`recordsTotal` on the wire, #571).
    */
-  records: number;
+  recordsTotal: number;
   /**
    * Everything in the old databases could be read.
    */
@@ -12618,8 +13268,10 @@ export interface VerifyReport {
  *   and its record; or, with `fork_group`, the branch that group makes (`branch` its name,
  *   `fork_hash` absent: its record is written then); none for a group that cannot be made
  *   for want of a fork (`NO_COMMON_HISTORY`);
- * - `records`, `reasons`: how many, and per quarantine reason; `origin`: the first row's;
- * - `server`: the writer's server id (`unknown` when it cannot be told);
+ * - `records` (`recordsTotal` on the wire), `reasons`: how many, and per quarantine reason;
+ *   `origin`: the first row's;
+ * - `server` (`serverId` on the wire): the writer's server id (`unknown` when it cannot be
+ *   told);
  * - `first_committed_at`: unix ms; `name`: the branch `create` makes (empty for a group
  *   that makes none: it has neither records with ops nor checkpoints, and its child groups
  *   fork where it does);
@@ -12635,6 +13287,9 @@ export interface VerifyReport {
 export interface RecoverGroup {
   branch: string;
   children: string[];
+  /**
+   * Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+   */
   firstCommittedAt: number;
   forkGroup?: string | null;
   forkHash?: string | null;
@@ -12647,10 +13302,10 @@ export interface RecoverGroup {
   reasons: {
     [k: string]: number;
   };
-  records: number;
   recordsBranch: string;
+  recordsTotal: number;
   recoverable: boolean;
-  server: string;
+  serverId: string;
 }
 /**
  * [`Store::recover`](crate::Store::recover)'s answer: the groups as found (before `create`),
@@ -12710,7 +13365,8 @@ export interface RefreshReport {
   warnings: Warning[];
 }
 /**
- * A warning `{code, details}`, e.g. `REGISTRY_STALE {days, maxStaleDays, role}`.
+ * A warning in `fin`'s one warning shape `{code, message, details}` (#571), e.g.
+ * `REGISTRY_STALE {days, maxStaleDays, role}`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Warning".
@@ -12720,6 +13376,7 @@ export interface Warning {
   details: {
     [k: string]: unknown;
   };
+  message: string;
 }
 /**
  * `registry.list`'s answer.
@@ -12753,7 +13410,7 @@ export interface RegistryStatus {
   /**
    * Advisories in scope of the trusted set.
    */
-  advisories: number;
+  advisoriesTotal: number;
   /**
    * `trust.freshness`: `relaxed` for local folders unless set to `strict`.
    */
@@ -12764,7 +13421,8 @@ export interface RegistryStatus {
    */
   kind: string;
   /**
-   * Seconds since the epoch of the last successful refresh, `None` before the first.
+   * Milliseconds since the epoch of the last successful refresh, `None` before the first
+   * (`state.json` keeps seconds; converted here, the output conventions, #571).
    */
   lastRefreshAt?: number;
   /**
@@ -12775,7 +13433,7 @@ export interface RegistryStatus {
   /**
    * Plugins listed (with at least one version), yanked-only ones included.
    */
-  plugins: number;
+  pluginsTotal: number;
   /**
    * The root this registry is trusted through (also the name of its trust directory).
    */
@@ -12793,10 +13451,10 @@ export interface RegistryStatus {
  * via the `definition` "TrustedVersions".
  */
 export interface TrustedVersions {
-  root: number;
-  snapshot?: number;
-  targets?: number;
-  timestamp?: number;
+  rootVersion: number;
+  snapshotVersion?: number;
+  targetsVersion?: number;
+  timestampVersion?: number;
 }
 /**
  * `in/manifest.json` (spec §4.2): built by `fin-node` from the snapshot's asset table,
@@ -12830,9 +13488,9 @@ export interface RenderManifest {
  */
 export interface ManifestFonts1 {
   /**
-   * `<server-data>/fonts`.
+   * `<server-data>/fonts` (`fonts`).
    */
-  cache?: string;
+  cacheInput?: InputName;
   files?: FontFileRef[];
 }
 /**
@@ -12945,22 +13603,33 @@ export interface RenderResult {
  * intent ops and commit time (unix ms), and what the merge does with it. `reason`: the
  * conflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the
  * record a conflict is blamed on, when there is one. `actor`: the agent actor the server
- * knows for the record (sub-project 7A's tracker), never set by the planner.
+ * knows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the
+ * undo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not
+ * its author's own (a rollback by a person or a parent session, arch D44, #309): review scope
+ * follows it, so such a record stays with the session whose stack it is.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ReviewEntry".
  */
 export interface ReviewEntry {
-  actor?: unknown;
+  /**
+   * The journal's [`Actor`](crate::events::Actor) shape (#571: typed on the wire; kept a
+   * `Value` here, as the server fills it).
+   */
+  actor?: Actor;
   author: string;
   blame?: string;
   branch: string;
+  /**
+   * Milliseconds since the Unix epoch (`fin`'s output conventions, #571).
+   */
   committedAt: number;
   kind: RecordKind;
   opsCount: number;
   origin: string;
   reason?: string;
   seq: number;
+  stack?: string;
   status: EntryStatus;
   txId: string;
 }
@@ -12976,7 +13645,10 @@ export interface ReviewEntry {
  */
 export interface ReviewHead {
   branch: string;
-  generation?: Generation;
+  /**
+   * `branchGeneration` on the wire (#571: `generation` is a policy generation, a number).
+   */
+  branchGeneration?: Generation;
   hash?: string;
   seq: number;
 }
@@ -12994,8 +13666,11 @@ export interface ReviewHead {
 export interface ReviewPlan {
   conflicts: Conflict[];
   entries: ReviewEntry[];
-  source: ReviewHead;
-  target: ReviewHead;
+  /**
+   * `sourceHead` and `targetHead` on the wire (#571: `source` and `target` name branches).
+   */
+  sourceHead: ReviewHead;
+  targetHead: ReviewHead;
   truncated: boolean;
 }
 /**
@@ -13016,6 +13691,10 @@ export interface SandboxLauncherProbe {
 export interface SandboxStatus {
   agent: SandboxMechanism;
   hook: SandboxMechanism;
+  /**
+   * Windows: whether the no-network WFP filter is there (#441).
+   */
+  network: SandboxNetworkFilter;
   os: SandboxOs;
   plugin: SandboxMechanism;
   worker: SandboxMechanism;
@@ -13147,7 +13826,7 @@ export interface ShaderCacheResult {
   workerVersion: string;
 }
 /**
- * An author's undo and redo stacks on a branch, bottom first (the top is the last entry).
+ * A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Stacks".
@@ -13349,25 +14028,47 @@ export interface SvgChecks {
 /**
  * A package target's signed custom metadata (`custom` in its publisher's delegated role): one
  * type for the editor that signs it, the TUF client that reads it and the plan that checks it.
+ * The reader is tolerant (#652): a key this host does not know is ignored unless `critical`
+ * lists it, and a `kind` or platform it does not know is kept by its spelling.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TargetCustom".
  */
 export interface TargetCustom {
   bytesUnpacked: number;
+  /**
+   * The keys a host must understand to use this version (#652; JWS `crit`): a listed key
+   * this host does not know, present in the map, marks the version `needsNewerHost` and
+   * install refuses it `PLUGIN_HOST_TOO_OLD`. Never lists a `BASELINE_KEYS` key. Anything
+   * but a list of strings is not valid metadata.
+   */
+  critical?: string[];
   hostApi: string;
   id: string;
-  kind: PluginKind;
+  /**
+   * An unknown kind reads as needing a newer host ([`TargetCustom::needs_newer_host`]).
+   */
+  kind: PluginKind | string;
   license: string;
   /**
    * Lowercase hex SHA-256 of `finisher-plugin.json`.
    */
   manifestSha256: string;
   /**
+   * A node plugin's Node range (the manifest's `runtime.node`) as `VersionReq` prints it, as
+   * `hostApi` is; absent for any other runtime (#535). Search marks from it a range this
+   * host's Node misses; the plan checks it against the manifest. Present means a string: a
+   * signed `null` does not parse.
+   */
+  node?: string;
+  /**
    * [`permissions_digest`] of the manifest's permissions.
    */
   permissionsDigest: string;
-  platforms?: Platform[];
+  /**
+   * An unknown platform matches no host and needs a newer host.
+   */
+  platforms?: (Platform | string)[];
   /**
    * The manifest's `requires` (host-API feature ids, arch D39), sorted and once each;
    * absent for a legacy manifest, present even when empty (#428). Search says from it what
@@ -14083,7 +14784,7 @@ export interface WaveParams {
    */
   key: string;
   /**
-   * The source's `pcm48` entry the host found (its directory is in `in/pcm.json`).
+   * The source's `pcm48` entry the host found (its input is in `in/pcm.json`).
    */
   pcmKey?: string;
   /**
@@ -14092,7 +14793,9 @@ export interface WaveParams {
   projectId?: string;
 }
 /**
- * What `media.waveform` v1 answers for its item (the fingerprint).
+ * What `media.waveform` v1 answers for its item (the fingerprint), as the job row stores it. The
+ * stored shape never changes (#571): the wire names `levels` `levelsTotal` as a job view or a
+ * media answer leaves the server (the answer's `levels` lists them).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "WaveResult".
@@ -14198,4 +14901,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 10;

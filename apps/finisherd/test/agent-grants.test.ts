@@ -4,6 +4,7 @@
 // crash between the two loses the grant and never doubles a write; `agent.approval.wait` waits at
 // most 90 s (exit 0 allow, 7 deny or expiry, 8 still pending); `remember` adds a visible,
 // revocable rule; no agent answers or remembers.
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,14 +15,15 @@ import { AgentApprovals, agentAsk, grantPort, idemOf, MAX_WAITS_PER_SESSION, WAI
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { remember } from "../src/agent/remember.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
-import { commandRules, type RuleSource } from "../src/agent/rules.ts";
+import { commandRules } from "../src/agent/command-rules.ts";
+import type { RuleSource } from "../src/agent/rules.ts";
 import { hashOf, NO_FILE } from "../src/agent/trust.ts";
 import { Audit } from "../src/control/audit.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { withChain } from "../src/chain/chain.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { Connections } from "../src/connections.ts";
-import { exitCodeOf } from "../src/console/exit-codes.ts";
+import { exitCodeOf } from "@finisher/contracts/errors";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
@@ -243,7 +245,7 @@ describe("grants in the chain", () => {
 
 // --- remember: project, in process ---------------------------------------------------------
 
-describe("remember into finisher.rules.json", () => {
+describe("remember into finisher.remembered.json (#678)", () => {
   let control: ControlStore;
   let ruleStore: RuleStore;
   let projectDir: string;
@@ -264,57 +266,77 @@ describe("remember into finisher.rules.json", () => {
 
   const deps = () => ({ ruleStore, sessions: { get: () => session }, dirOf: () => projectDir, audit: new Audit(control, () => clock.now()), clock });
   const card = (id: string, command: string) => ({ id, sessionId: "S1", kind: "rule", status: "open", subject: { command }, argsHash: "h", requestedAt: 0, expiresAt: 1 }) as unknown as Approval;
-  const file = () => join(projectDir, "finisher.rules.json");
+  const file = () => join(projectDir, "finisher.remembered.json");
+  const rulesFile = () => join(projectDir, "finisher.rules.json");
   const ids = () => (JSON.parse(readFileSync(file(), "utf8")) as { rules: Array<{ id: string }> }).rules.map((r) => r.id);
 
-  test("a failed answer's undo takes out only its own rule: A writes, B writes, A's approve fails, B's rule stays (trust follows)", () => {
-    writeFileSync(file(), `${JSON.stringify({ rules: [{ id: "base", effect: "deny", command: "render" }] })}\n`);
-    ruleStore.trust("P1", hashOf(readFileSync(file())), "console:owner", 5);
+  test("a project remember appends to the remembered file (version 1) and never touches finisher.rules.json or the trust", () => {
+    const shared = `${JSON.stringify({ rules: [{ id: "base", effect: "deny", command: "render" }] })}\n`;
+    writeFileSync(rulesFile(), shared);
+    const trust = ruleStore.trust("P1", hashOf(Buffer.from(shared)), "console:owner", 5);
+    const a = remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
+    expect(a.rule).toMatchObject({ layer: "project", source: "finisher.remembered.json", applies: true });
+    expect(a.notice).toBeUndefined();
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ version: 1, rules: [{ id: a.rule.id, effect: "deny", command: "checkpoint" }], portable: [] });
+    expect(readFileSync(rulesFile(), "utf8")).toBe(shared);
+    expect(ruleStore.trustOf("P1")).toEqual(trust);
+  });
+
+  test("a failed answer's undo takes out only its own rule: A writes, B writes, A's approve fails, B's rule stays", () => {
+    writeFileSync(file(), `${JSON.stringify({ version: 1, rules: [{ id: "base", effect: "deny", command: "render" }] })}\n`);
+    ruleStore.trust("P1", NO_FILE, "console:owner", 5);
     const a = remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
     const b = remember(deps(), card("B", "export"), "deny", "project", PERSON);
-    expect(ids()).toEqual(["base", a.rule.id, b.rule.id]);
-    // B refreshed the trust to the file holding both: it still covers what remains without A.
-    expect(ruleStore.trustOf("P1")!.rulesHash).toBe(hashOf(readFileSync(file())));
+    // Ordered by sha256(id) (#687 Q9), so compared as sets.
+    expect(ids().sort()).toEqual(["base", a.rule.id, b.rule.id].sort());
     a.undo();
-    expect(ids()).toEqual(["base", b.rule.id]);
-    expect(ruleStore.trustOf("P1")).toMatchObject({ rulesHash: hashOf(readFileSync(file())), by: "console:owner" });
+    expect(ids().sort()).toEqual(["base", b.rule.id].sort());
+    expect(ruleStore.trustOf("P1")).toMatchObject({ rulesHash: NO_FILE, trustedAt: 5 });
+    expect(existsSync(rulesFile())).toBe(false);
     expect(readdirSync(projectDir).filter((x) => x.endsWith(".tmp"))).toEqual([]);
   });
 
-  test("an undo with nothing in between restores the file and the trust exactly; edited by hand since, the trust goes back to what it covered", () => {
-    const original = `${JSON.stringify({ rules: [], note: "kept" })}\n`;
+  test("an undo with nothing in between restores the file exactly; edited by hand since, the hand edit stays; no file before, none after", () => {
+    const original = `${JSON.stringify({ version: 1, rules: [], note: "kept" })}\n`;
     writeFileSync(file(), original);
-    ruleStore.trust("P1", hashOf(Buffer.from(original)), "console:owner", 5);
-    remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON).undo();
+    remember(deps(), card("A", "checkpoint"), "allow", "project", PERSON).undo();
     expect(readFileSync(file(), "utf8")).toBe(original);
-    expect(ruleStore.trustOf("P1")).toMatchObject({ rulesHash: hashOf(Buffer.from(original)), trustedAt: 5, by: "console:owner" });
-    // Changed by hand after the answer wrote: the rule leaves, the hand edit stays, and the trust is
-    // what it was before (it never covered the hand edit).
+    // The undone allow's record went with it.
     const c = remember(deps(), card("C", "checkpoint"), "deny", "project", PERSON);
     const edited = JSON.parse(readFileSync(file(), "utf8")) as { rules: unknown[] };
-    writeFileSync(file(), JSON.stringify({ ...edited, rules: [...edited.rules, { id: "hand", effect: "allow", command: "render" }] }));
+    writeFileSync(file(), JSON.stringify({ ...edited, rules: [...edited.rules, { id: "hand", effect: "deny", command: "render" }] }));
     c.undo();
     expect(ids()).toEqual(["hand"]);
-    expect(ruleStore.trustOf("P1")!.rulesHash).toBe(hashOf(Buffer.from(original)));
-    // No file before, none after.
     rmSync(file());
-    ruleStore.trust("P1", NO_FILE, "console:owner", 6);
-    remember(deps(), card("D", "checkpoint"), "deny", "project", PERSON).undo();
+    const d = remember(deps(), card("D", "checkpoint"), "allow", "project", PERSON);
+    expect(ruleStore.proves({ ...d.rule, createdAt: 0 }, "P1")).toBe(true);
+    d.undo();
     expect(existsSync(file())).toBe(false);
-    expect(ruleStore.trustOf("P1")!.rulesHash).toBe(NO_FILE);
+    expect(ruleStore.proves({ ...d.rule, createdAt: 0 }, "P1")).toBe(false);
   });
 
-  test("a symlinked or directory finisher.rules.json (any non-regular file) is refused, untouched; a replace keeps the file's mode", () => {
+  test("a symlink, a folder or a FIFO at the name is refused, untouched; another version or not rules is not touched; a replace keeps the file's mode", () => {
+    const refused = (reason: string) => expect(() => remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "remember", reason }) }));
     const target = join(dir, "elsewhere.json");
-    writeFileSync(target, JSON.stringify({ rules: [] }));
+    writeFileSync(target, JSON.stringify({ version: 1, rules: [] }));
     symlinkOrSkip(target, file(), false);
-    expect(() => remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON)).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ reason: "notRegular" }) }));
-    expect(readFileSync(target, "utf8")).toBe(JSON.stringify({ rules: [] }));
+    refused("notRegular");
+    expect(readFileSync(target, "utf8")).toBe(JSON.stringify({ version: 1, rules: [] }));
     rmSync(file());
     mkdirSync(file());
-    expect(() => remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "notRegular" }) }));
+    refused("notRegular");
     rmSync(file(), { recursive: true });
-    writeFileSync(file(), JSON.stringify({ rules: [] }));
+    if (process.platform !== "win32") {
+      execFileSync("mkfifo", [file()]);
+      refused("notRegular");
+      rmSync(file());
+    }
+    for (const [bytes, reason] of [[JSON.stringify({ version: 2, rules: [] }), "unknownVersion"], [JSON.stringify({ rules: [] }), "unknownVersion"], ["not json", "invalidRules"]] as const) {
+      writeFileSync(file(), bytes);
+      refused(reason);
+      expect(readFileSync(file(), "utf8")).toBe(bytes);
+    }
+    writeFileSync(file(), JSON.stringify({ version: 1, rules: [] }));
     chmodSync(file(), 0o600);
     remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
     // Windows has no mode bits to keep (Node reports 0o666 for any writable file).
@@ -426,6 +448,133 @@ describe("on a server", () => {
     expect(code(await at(moved + 1))).toBe("APPROVAL_PENDING");
   });
 
+  // #350 (arch D41, plan Task 6; owner decision: option 1): an approval covers the ops as the card
+  // showed them. A retry whose base is behind the head commits only when the store's rebase
+  // leaves its ops unchanged (Task 3's identity rule); otherwise it is refused MOVED_SINCE_SEEN,
+  // whoever wrote the records between, nothing is committed and the grant is given back.
+  describe("an approval never covers a remapped write (#350)", () => {
+    const item = (mode: "overwrite" | "ripple", at: number, duration: number, ph = "$x") => ({ op: "item.insert", id: ph, track: "t1", at: String(at), duration: String(duration), mode, kind: "clip", asset, sourceIn: "0" });
+    /** A session asked on every `tx.commit`, and a person's clips of `lengths` seconds on its root. */
+    async function asked(lengths: number[]) {
+      const s = await setUp();
+      const root = s.session.rootBranch!;
+      for (const [i, len] of lengths.entries()) ok(await commit(s.local, s.projectId, { ...tx(id(), await head(s.local, s.projectId, root), [item("ripple", lengths.slice(0, i).reduce((a, b) => a + b, 0), len, `$c${i}`)]), branch: root }));
+      ok(await confirmed(s.owner, "agent.rules.add", { effect: "ask", command: "rpc:tx.commit", sessionId: s.session.id }));
+      const send = (base: number, ops: unknown[], txId = id()) => commit(s.a, s.projectId, { ...tx(txId, base, ops), branch: root });
+      /** The card for `ops` at the head, allowed: its id. */
+      const allowed = async (ops: unknown[]) => {
+        const first = await send(await head(s.local, s.projectId, root), ops);
+        expect(code(first)).toBe("APPROVAL_PENDING");
+        const approvalId = String(details(first)!.approval);
+        ok(await answer(s.owner, approvalId, "allow"));
+        return approvalId;
+      };
+      /** The items of the root's first track: id and start. */
+      const clips = async () => ok<{ project: { timelines: Array<{ tracks: Array<{ items: Array<{ id: string; start: string }> }> }> } }>(await s.local.call("snapshot.get", { projectId: s.projectId, branch: root })).project.timelines[0]!.tracks[0]!.items;
+      return { ...s, root, send, allowed, clips, headNow: () => head(s.local, s.projectId, root) };
+    }
+    const refusedMoved = (e: WireExit) => {
+      expect(code(e)).toBe("CONFLICT");
+      expect(details(e)!.reason).toBe("MOVED_SINCE_SEEN");
+    };
+
+    test("card_at_the_new_head_retry_at_the_old_base_is_refused", async () => {
+      const s = await asked([10]);
+      const n = await s.headNow();
+      // Another author's ripple at N+1: everything after 0 s moves 3 s later.
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [item("ripple", 0, 3, "$r")]), branch: s.root }));
+      // The card is asked at N+1 and shows the overwrite at 20 s; allowed.
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      // The same ops (the same hash) sent again with the older base N: once remapped to 23 s, now refused.
+      const retry = id();
+      const sent = await s.send(n, ops, retry);
+      refusedMoved(sent);
+      expect(await s.headNow()).toBe(n + 1);
+      expect(ok(await s.local.call("tx.get", { projectId: s.projectId, txId: retry }))).toEqual({ kind: "unseen" });
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("a_read_past_the_ripple_does_not_let_the_old_base_through", async () => {
+      // #350 review: the agent has read (and acked) past another author's ripple, so its
+      // `seenRev` is above the retry's base; the window starts at `min(seenRev, baseRev)`, so the
+      // retry at the old base is still refused, not remapped.
+      const s = await asked([10]);
+      const n = await s.headNow();
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [item("ripple", 0, 3, "$r")]), branch: s.root }));
+      const read = ok<{ through: number; receipt: string }>(await s.a.call("branch.seen", { projectId: s.projectId, branch: s.root, upTo: n + 1 }));
+      expect(read.through).toBe(n + 1);
+      expect(ok<{ moved: boolean; rev?: number }>(await s.a.call("branch.seen.ack", { projectId: s.projectId, branch: s.root, receipt: read.receipt }))).toEqual({ moved: true, rev: n + 1 });
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      const sent = await s.send(n, ops);
+      refusedMoved(sent);
+      expect(details(sent)!.seen).toMatchObject({ seenRev: n + 1, baseRev: n, head: n + 1 });
+      expect(await s.headNow()).toBe(n + 1);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("shiftless_slide_does_not_remap_granted_ops", async () => {
+      // Three 10 s clips; another author slides the last one back 2 s: the track ends at 28 s.
+      const s = await asked([10, 10, 10]);
+      const n = await s.headNow();
+      const last = (await s.clips()).find((v) => v.start === "20")!.id;
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [{ op: "item.slide", item: last, delta: "-2" }]), branch: s.root }));
+      // The card shows an append at 30 s; sent at the old base it would land at 28 s.
+      const ops = [item("overwrite", 30, 1)];
+      const approvalId = await s.allowed(ops);
+      refusedMoved(await s.send(n, ops));
+      expect(await s.headNow()).toBe(n + 1);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("the_refused_retry_keeps_its_grant_and_a_fresh_base_uses_it", async () => {
+      const s = await asked([10]);
+      const n = await s.headNow();
+      ok(await commit(s.local, s.projectId, { ...tx(id(), n, [item("ripple", 0, 3, "$r")]), branch: s.root }));
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      refusedMoved(await s.send(n, ops));
+      // The same ops at the head: the grant covers them, no new card, at 20 s as the card showed.
+      const done = await s.send(n + 1, ops);
+      expect(code(done)).toBeUndefined();
+      expect(await s.headNow()).toBe(n + 2);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeTypeOf("number");
+      expect(server.core.store.approvals(s.session.id)).toHaveLength(1);
+      const x = ok<{ bindings: Record<string, string> }>(done).bindings.$x!;
+      expect((await s.clips()).find((v) => v.id === x)).toMatchObject({ start: "20" });
+    });
+
+    test("own_ripple_between_refuses_too", async () => {
+      // The agent's own ripple after the card's base remaps its later write: refused all the same
+      // (#304 decision 2: re-planned ops that differ are other arguments, and ask again).
+      const s = await asked([10]);
+      const n = await s.headNow();
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      const own = [item("ripple", 0, 3, "$r")];
+      ok(await answer(s.owner, String(details(await s.send(n, own))!.approval), "allow"));
+      ok(await s.send(n, own));
+      expect(await s.headNow()).toBe(n + 1);
+      refusedMoved(await s.send(n, ops));
+      expect(await s.headNow()).toBe(n + 1);
+      expect(server.core.store.approval(approvalId)!.consumedAt).toBeUndefined();
+    });
+
+    test("second_identical_retry_asks_again", async () => {
+      const s = await asked([10]);
+      const ops = [item("overwrite", 20, 5)];
+      const approvalId = await s.allowed(ops);
+      const h = await s.headNow();
+      expect(code(await s.send(h, ops))).toBeUndefined();
+      // The grant was once: the identical ops at the new head ask again, with a new card.
+      const again = await s.send(h + 1, ops);
+      expect(code(again)).toBe("APPROVAL_PENDING");
+      expect(details(again)!.approval).not.toBe(approvalId);
+      expect(await s.headNow()).toBe(h + 1);
+    });
+  });
+
   test("grant_survives_no_crash_double: a crash between consume and commit loses the grant; the retry asks again, one commit in all", async () => {
     const { owner, projectId, session, a, credentialPath } = await setUp();
     const root = session.rootBranch!;
@@ -448,7 +597,7 @@ describe("on a server", () => {
     await server.start();
     const local2 = await server.local();
     expect(await head(local2, projectId, root)).toBe(before);
-    expect(ok(await local2.call("tx.get", { projectId, txId: crashedTx }))).toBeNull();
+    expect(ok(await local2.call("tx.get", { projectId, txId: crashedTx }))).toEqual({ kind: "unseen" });
     expect(server.core.store.approval(approvalId)).toMatchObject({ status: "answered", decision: "allow" });
     expect(server.core.store.approval(approvalId)!.consumedAt).toBeTypeOf("number");
     // The session (interrupted by the restart) runs again; the agent's retry asks again.
@@ -550,8 +699,9 @@ describe("on a server", () => {
       const { owner, projectId, session, a } = await setUp();
       const root = session.rootBranch!;
       const id1 = String(details(await checkpoint(a, projectId, root, "c1"))!.approval);
+      // On the wire a listed rule's session is `session` (#571).
       const r1 = ok<{ approval: Approval; rule: ListedRule; notice?: string }>(await answer(owner, id1, "deny", "session"));
-      expect(r1.rule).toMatchObject({ effect: "deny", command: "checkpoint", layer: "local", source: `approval:${id1}`, sessionId: session.id, projectId });
+      expect(r1.rule).toMatchObject({ effect: "deny", command: "checkpoint", layer: "local", source: `approval:${id1}`, session: session.id, projectId });
       expect(r1.approval).toMatchObject({ status: "answered", decision: "deny" });
       // The remembered deny applies: the same command is now refused, with any arguments.
       expect(code(await checkpoint(a, projectId, root, "other"))).toBe("RULE_DENIED");
@@ -563,7 +713,8 @@ describe("on a server", () => {
       const id2 = String(details(await checkpoint(a, projectId, root, "c2"))!.approval);
       const r2 = ok<{ rule: ListedRule; notice?: string }>(await answer(owner, id2, "allow", "projectLocal"));
       expect(r2.rule).toMatchObject({ effect: "allow", command: "checkpoint", layer: "local", projectId });
-      expect(r2.rule.sessionId).toBeUndefined();
+      expect(r2.rule).not.toHaveProperty("session");
+      expect(r2.rule).not.toHaveProperty("sessionId");
       // A remembered allow lifts the ask that asked (owner decision 2026-11-08): no notice.
       expect(r2.notice).toBeUndefined();
       const entries = await audits(owner);
@@ -574,48 +725,45 @@ describe("on a server", () => {
       expect(server.core.store.approval(id2)!.consumedAt).toBeUndefined();
     });
 
-    test("project: the shared finisher.rules.json, atomically; trust refreshed only if trusted with the previous hash", async () => {
+    test("project: the shared finisher.remembered.json, atomically; it applies with any trust row, and the rules file is never touched (#678)", async () => {
       const { owner, projectId, projectDir, session, a } = await setUp();
       const root = session.rootBranch!;
-      const file = join(projectDir, "finisher.rules.json");
-      // Untrusted: the rule is written, does not apply, and the answer's grant still does.
+      const file = join(projectDir, "finisher.remembered.json");
+      const rulesFile = join(projectDir, "finisher.rules.json");
+      // No trust row: the rule is written, does not apply, and the answer's grant still does.
       const id1 = String(details(await checkpoint(a, projectId, root, "c1"))!.approval);
       const r1 = ok<{ rule: ListedRule; notice?: string }>(await answer(owner, id1, "deny", "project"));
-      expect(r1.rule).toMatchObject({ effect: "deny", command: "checkpoint", layer: "project", applies: false });
+      expect(r1.rule).toMatchObject({ effect: "deny", command: "checkpoint", layer: "project", source: "finisher.remembered.json", applies: false });
       expect(r1.notice).toContain("does not apply until a person trusts");
-      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ rules: [{ id: r1.rule.id, effect: "deny", command: "checkpoint" }] });
-      expect(existsSync(file) && readdirTmp(projectDir)).toEqual([]);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ version: 1, rules: [{ id: r1.rule.id, effect: "deny", command: "checkpoint" }], portable: [] });
+      expect(readdirTmp(projectDir)).toEqual([]);
+      expect(existsSync(rulesFile)).toBe(false);
       expect(code(await checkpoint(a, projectId, root, "other"))).toBe("APPROVAL_PENDING");
-      expect((await listRules(owner, { projectId })).projectRules).toBe("untrusted");
-      // Trusted with the file's hash: the next remember keeps it trusted (the new hash).
-      const { rulesHash } = await listRules(owner, { projectId });
-      ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: rulesHash }));
-      expect(code(await checkpoint(a, projectId, root, "other"))).toBe("RULE_DENIED");
-      writeFileSync(file, JSON.stringify({ rules: [], note: "kept" }));
-      const now = await listRules(owner, { projectId });
-      ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: now.rulesHash }));
+      // A second card, answered later.
       const id2 = String(details(await checkpoint(a, projectId, root, "c2"))!.approval);
+      const listed = await listRules(owner, { projectId });
+      expect(listed.projectRules).toBe("none");
+      expect(listed.rules.find((r) => r.id === r1.rule.id)).toMatchObject({ source: "finisher.remembered.json", applies: false });
+      // Trusted (no rules file): the remembered deny applies.
+      ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: listed.rulesHash }));
+      expect(code(await checkpoint(a, projectId, root, "other"))).toBe("RULE_DENIED");
+      // A rules file changed since it was trusted: its rules stop, the remembered ones still apply, and a remember applies at once.
+      writeFileSync(rulesFile, JSON.stringify({ rules: [], note: "kept" }));
+      expect(code(await checkpoint(a, projectId, root, "other"))).toBe("RULE_DENIED");
       const r2 = ok<{ rule: ListedRule; notice?: string }>(await answer(owner, id2, "deny", "project"));
       expect(r2.rule).toMatchObject({ layer: "project", applies: true });
       expect(r2.notice).toBeUndefined();
-      expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ note: "kept", rules: [{ id: r2.rule.id, effect: "deny", command: "checkpoint" }] });
+      expect(readFileSync(rulesFile, "utf8")).toBe(JSON.stringify({ rules: [], note: "kept" }));
       const after = await listRules(owner, { projectId });
-      expect(after.projectRules).toBe("trusted");
-      expect(after.rules.find((r) => r.id === r2.rule.id)).toMatchObject({ layer: "project", source: "finisher.rules.json", applies: true });
-      expect(code(await checkpoint(a, projectId, root, "other"))).toBe("RULE_DENIED");
-      // Changed since it was trusted (by hand): a remember writes, does not re-trust.
-      writeFileSync(file, JSON.stringify({ rules: [] }));
-      const id3 = String(details(await checkpoint(a, projectId, root, "c3"))!.approval);
-      const r3 = ok<{ rule: ListedRule; notice?: string }>(await answer(owner, id3, "allow", "project"));
-      expect(r3.rule.applies).toBe(false);
-      expect((await listRules(owner, { projectId })).projectRules).toBe("changed");
+      expect(after.projectRules).toBe("changed");
+      expect(after.rules.find((r) => r.id === r2.rule.id)).toMatchObject({ layer: "project", source: "finisher.remembered.json", applies: true });
       const entries = await audits(owner);
-      expect(entries.filter((e) => e.details.layer === "project").map((e) => e.details.from).sort()).toEqual([id1, id2, id3].sort());
+      expect(entries.filter((e) => e.details.layer === "project").map((e) => e.details.from).sort()).toEqual([id1, id2].sort());
     });
 
-    test("a project file that is not a rules file is not touched; the card stays open", async () => {
+    test("a remembered file that is not a rules file is not touched; the card stays open", async () => {
       const { owner, projectId, projectDir, session, a } = await setUp();
-      const file = join(projectDir, "finisher.rules.json");
+      const file = join(projectDir, "finisher.remembered.json");
       writeFileSync(file, "not json");
       const id1 = String(details(await checkpoint(a, projectId, session.rootBranch!, "c1"))!.approval);
       expect(code(await answer(owner, id1, "deny", "project"))).toBe("INVALID_REQUEST");

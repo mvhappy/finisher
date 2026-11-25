@@ -18,9 +18,10 @@
 // its trigger: a prompt, an idle steer, held steers); later ones in the run are steers. Hooks'
 // context (7F Decision 16) is joined back: the `hookContext` notices of a run before its first
 // `userMessage`, as the block after its text, and a steer of context (`trigger: "hook"`) as a steer.
-import type { ClientContext, Node } from "@finisher/contracts";
-import { providerText, said } from "../client-context.ts";
+import type { Node } from "@finisher/contracts";
+import { providerText, storedSaid } from "../client-context.ts";
 import { type HookContextItem, hookContextBlock } from "../hook-context.ts";
+import { rawOf } from "../tool-call.ts";
 import { summaryMessage } from "./compact.ts";
 import type { ImageRef, ModelMessage, ToolCall, ToolImages } from "./request.ts";
 
@@ -173,8 +174,8 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
     const p = (n.payload ?? {}) as Record<string, unknown>;
     switch (n.kind) {
       case "userMessage": {
-        // The editor's state the message was sent with (#319), right after its text: what the runtime sent (`providerText`).
-        const text = providerText(said(typeof p.text === "string" ? p.text : "", p.clientContext as ClientContext | undefined));
+        // The editor's state the message was sent with (#319), right after its text, with the head read at delivery: what the runtime sent (`providerText`).
+        const text = providerText(storedSaid(p));
         if (opened.has(run) && (p.trigger === "steer" || p.trigger === "hook")) {
           // A steer enters the conversation where the loop took it (`steersTaken`).
           steers.push({ run, text });
@@ -226,10 +227,13 @@ export function historyFromNodes(nodes: ReadonlyArray<Node>, limits: CutLimits, 
         open().text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
         break;
       }
-      case "toolCall":
+      case "toolCall": {
         if (n.providerId === undefined) break;
-        open().slots.push({ call: { id: n.providerId, name: typeof p.tool === "string" ? p.tool : "fin", arguments: p.input === undefined ? "{}" : (JSON.stringify(p.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
+        // Rebuilt from the provider's form only (v1 or v2, #322): the stored input serialised again.
+        const raw = rawOf(n.payload);
+        open().slots.push({ call: { id: n.providerId, name: raw?.tool ?? "fin", arguments: raw?.input === undefined ? "{}" : (JSON.stringify(raw.input) ?? "null") }, ...(n.callId === undefined ? {} : { callId: n.callId }) });
         break;
+      }
       case "toolResult": {
         if (n.providerId === undefined) break;
         const body = n.payload === undefined ? `[the result is stored as ${n.blobRef ?? "a blob"}]` : recoveredResult(p) ?? renderResult(n.providerId, { ok: p.ok !== false, output: p.output }, limits);

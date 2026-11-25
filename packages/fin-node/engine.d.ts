@@ -3,10 +3,17 @@ import type { EngineMediaJobs } from "./media-jobs.js";
 
 /**
  * @internal Where a test tick stops or panics in its folder I/O: an import's read, an export's
- * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write or
- * delete.
+ * write, or the automatic compaction step's `compaction/` listing, fresh read, pack write,
+ * snapshot write (phase 1 and the seed supersede) or delete.
  */
-export type TickPoint = "import" | "export" | "compactList" | "compactRead" | "compactWrite" | "compactDelete";
+export type TickPoint =
+  | "import"
+  | "export"
+  | "compactList"
+  | "compactRead"
+  | "compactWrite"
+  | "compactSnapshotWrite"
+  | "compactDelete";
 
 /** The JSON `Engine.patchesPageAt` resolves to. */
 export interface PatchesPage {
@@ -71,7 +78,8 @@ export declare class Engine {
    * arguments and answer (with `generations: true`, the same `{ result, generations }`), the
    * `CommittedTx` the commit would make, under the namespace the device's claim would take;
    * nothing kept, claimed or published, no read-only or lease check, the write guard still
-   * applied. Its `log.commit` entry's outcome is `dryRun`.
+   * applied. Its `log.commit` entry's outcome is `dryRun`. A txId already committed answers
+   * that commit with `deduped: true` (`CommitAnswer`, #617).
    */
   planCommit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
@@ -137,6 +145,14 @@ export declare class Engine {
    * at most 10,000: `truncated`). A read: writes nothing, works on a follower (plan 5E Decision 7).
    */
   reviewPlan(reqJson: string): Promise<string>;
+  /**
+   * `branch.seen`'s summary (arch D41, #303): the records of authors other than `reader` on
+   * `branch` with `from < rev <= upTo`, oldest first, at most 20 (each with at most 16 entity
+   * ids and their total), the rest counted in `more`; `through` is `upTo` (at most the head) when
+   * none is left out, else the last listed rev. Resolves to `{head, generation, through, others,
+   * more}` JSON, read together. A read: works on a follower.
+   */
+  branchSeen(branch: string, from: number, upTo: number, reader: string): Promise<string>;
   /** `HistoryReq` JSON (`to`: undo back to a checkpoint); resolves to the `HistoryResult` JSON. */
   undo(reqJson: string, metaJson?: string): Promise<string>;
   /** `HistoryReq` JSON; resolves to the `HistoryResult` JSON. */
@@ -240,8 +256,14 @@ export declare class Engine {
   pauseAutoBackupForTest(ms: number): void;
   /** @internal Test builds only: whether an automatic backup is running. */
   autoBackupRunningForTest(): boolean;
+  /** @internal Test builds only: each in-session seed rebuild waits `ms` once built, before its swap. */
+  pauseAutoSeedRebuildForTest(ms: number): void;
+  /** @internal Test builds only: whether an in-session seed rebuild is running. */
+  autoSeedRebuildRunningForTest(): boolean;
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch: string, fromRev: number): void;
+  /** @internal Test builds only: records a rewind of branch id `branch` from `fromRev` in the store (no event); the new generation's `n`. */
+  recordRewindForTest(branch: string, fromRev: number): number;
   /** @internal Test builds only: whether the maintenance thread runs. */
   maintenanceRunningForTest(): boolean;
   /**

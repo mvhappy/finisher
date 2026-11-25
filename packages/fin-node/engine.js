@@ -98,6 +98,10 @@ export class Engine {
     return call(this.#native.reviewPlan(reqJson));
   }
 
+  branchSeen(branch, from, upTo, reader) {
+    return call(this.#native.branchSeen(branch, from, upTo, reader));
+  }
+
   takeover(confirm) {
     return call(this.#native.takeover(confirm));
   }
@@ -147,32 +151,38 @@ export class Engine {
     return call(this.#native.fontsPlan(branch, opsJson));
   }
 
-  prepareMediaJob(branch, timeline, at, inputDir, options) {
-    return call(this.#native.prepareMediaJob(branch, timeline, at, inputDir, options ?? null));
+  // Arch D40: each call that reads originals takes the `Roots` JSON first (`media-jobs.d.ts`).
+  prepareMediaJob(roots, branch, timeline, at, inputDir, options) {
+    return call(this.#native.prepareMediaJob(roots, branch, timeline, at, inputDir, options ?? null));
   }
 
-  prepareAssetJob(branch, asset, inputDir) {
-    return call(this.#native.prepareAssetJob(branch, asset, inputDir));
+  prepareAssetJob(roots, branch, asset, inputDir) {
+    return call(this.#native.prepareAssetJob(roots, branch, asset, inputDir));
   }
 
-  matteSource(branch, source) {
-    return call(this.#native.matteSource(branch, source));
+  matteSource(roots, branch, source) {
+    return call(this.#native.matteSource(roots, branch, source));
   }
 
-  prepareMatteJob(branch, paramsJson, stagedDir, inputDir) {
-    return call(this.#native.prepareMatteJob(branch, paramsJson, stagedDir, inputDir));
+  prepareMatteJob(roots, branch, paramsJson, stagedDir, inputDir) {
+    return call(this.#native.prepareMatteJob(roots, branch, paramsJson, stagedDir, inputDir));
   }
 
-  prepareListenJob(branch, timeline, from, to, inputDir, paramsJson, rev) {
-    return call(this.#native.prepareListenJob(branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
+  prepareListenJob(roots, branch, timeline, from, to, inputDir, paramsJson, rev) {
+    return call(this.#native.prepareListenJob(roots, branch, timeline, from, to, inputDir, paramsJson ?? null, rev ?? null));
   }
 
-  renderFacts(branch, timeline, from, to, options) {
-    return call(this.#native.renderFacts(branch, timeline, from ?? null, to ?? null, options ?? null));
+  renderFacts(roots, branch, timeline, from, to, options) {
+    return call(this.#native.renderFacts(roots, branch, timeline, from ?? null, to ?? null, options ?? null));
   }
 
-  prepareRenderJob(branch, rev, timeline, from, to, inputDir, options) {
-    return call(this.#native.prepareRenderJob(branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined }));
+  prepareRenderJob(roots, branch, rev, timeline, from, to, inputDir, options) {
+    return call(this.#native.prepareRenderJob(roots, branch, rev, timeline, from, to, inputDir, { fontCache: options.fontCache ?? undefined, paramsJson: options.paramsJson, capsJson: options.capsJson ?? undefined, hardware: options.hardware ?? undefined }));
+  }
+
+  /** Where the project's font assets' locations lead (`media-jobs.d.ts`). */
+  setRoots(roots) {
+    return call(this.#native.setRoots(roots));
   }
 
   setCollect(collect, metaJson) {
@@ -218,9 +228,24 @@ export class Engine {
     return this.#hook("autoBackupRunningForTest")();
   }
 
+  /** @internal Test builds only: each in-session seed rebuild waits `ms` once built, before its swap. */
+  pauseAutoSeedRebuildForTest(ms) {
+    this.#hook("pauseAutoSeedRebuildForTest")(ms);
+  }
+
+  /** @internal Test builds only: whether an in-session seed rebuild is running. */
+  autoSeedRebuildRunningForTest() {
+    return this.#hook("autoSeedRebuildRunningForTest")();
+  }
+
   /** @internal Test builds only: emits a synthetic `rewound` event. */
   emitRewoundForTest(branch, fromRev) {
     this.#hook("emitRewoundForTest")(branch, fromRev);
+  }
+
+  /** @internal Test builds only: records a rewind of branch id `branch` from `fromRev` in the store (no event); the new generation's `n`. */
+  recordRewindForTest(branch, fromRev) {
+    return this.#hook("recordRewindForTest")(branch, fromRev);
   }
 
   /** @internal Test builds only: whether the maintenance thread runs. */

@@ -6,7 +6,7 @@
 // the chain answers it ahead of the scopes for `media.render` and `jobs.submit`, so a plan
 // session's render is `MODE_FORBIDS {mode: plan, command: render}` with or without `out`. There
 // is no render budget: a render reserves nothing and writes no ledger row.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, JobOwner, JobView, Mode, Session } from "@finisher/contracts";
@@ -21,7 +21,7 @@ import { MEDIA_RENDER } from "../src/jobs/kinds/media.render.ts";
 import { closeTestEngines, failure, testEngine } from "./support/jobs.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { commit, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
-import { fastFingerprint, inProject } from "./support/media.ts";
+import { fastFingerprint, inProject, projectLocation } from "./support/media.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const READ_KINDS = ["media.look", "media.listen", "media.thumbs", "media.waveform", "media.proxy", "media.pcm", "media.probeDeep"];
@@ -55,8 +55,8 @@ function writeWav(path: string, frames: number): void {
 }
 
 beforeAll(() => {
-  process.env.FIN_GPU ??= "software";
-  work = mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-"));
+  if (process.platform === "linux") process.env.FIN_GPU ??= "software";
+  work = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-")));
   tone = join(work, "tone.wav");
   writeWav(tone, 4 * 48_000);
 });
@@ -143,7 +143,7 @@ let server: AgentServer;
 let registry: KindRegistry | undefined;
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-"));
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-jobs-modes-")));
   mkdirSync(join(tmp, "sd"), { recursive: true, mode: 0o700 });
   server = new AgentServer(join(tmp, "sd"));
   server.jobOptions = { register: (r) => void (registry = r) };
@@ -166,7 +166,7 @@ async function setUp(seconds = 3) {
   const path = inProject(dir, tone);
   // Its real fingerprint: a render's preflight checks the file is the one added.
   const fingerprint = fastFingerprint(join(dir, path));
-  ok(await commit(local, projectId, tx(txId(), 0, [{ op: "asset.add", id: "$a1", path, duration: String(Math.max(seconds, 4)), audio: { sampleRate: 48000, channels: 2 }, fingerprint }])));
+  ok(await commit(local, projectId, tx(txId(), 0, [{ op: "asset.add", id: "$a1", location: projectLocation(path), duration: String(Math.max(seconds, 4)), audio: { sampleRate: 48000, channels: 2 }, fingerprint }])));
   const snap = ok<{ rev: number; project: { assets: object } }>(await local.call("snapshot.get", { projectId, branch: "main" }));
   const asset = Object.keys(snap.project.assets)[0]!;
   ok(await commit(local, projectId, tx(txId(), snap.rev, [{ op: "item.insert", id: "$i1", track: "t2", at: "0", duration: String(seconds), mode: "overwrite", kind: "clip", asset, sourceIn: "0" }])));
@@ -178,7 +178,9 @@ async function setUp(seconds = 3) {
 }
 
 const forbids = (e: Exit) => (e.ok ? undefined : { code: e.error.code, ...(e.error.details as object) });
-const jobOf = (e: Exit) => ok<{ job: JobView }>(e).job;
+/** A `wait: false` answer carries the job's id (#571); its view through `jobs.get`. */
+const jobIdOf = (e: Exit) => ok<{ job: string }>(e).job;
+const jobOf = async (c: NdjsonClient, e: Exit) => ok<JobView>(await c.call("jobs.get", { job: jobIdOf(e) }));
 
 /** Waits for `id` through `c` (`jobs.wait`, its own jobs). */
 async function waitJob(c: NdjsonClient, id: string): Promise<JobView> {
@@ -196,7 +198,7 @@ describe("sessions on a server", () => {
       const { client, session: s } = await as(mode);
       const exit = await client.call("media.render", { projectId, template: "av1-web", wait: false });
       expect(forbids(exit)?.code, `${mode}: ${JSON.stringify(forbids(exit))}`).toBeUndefined();
-      const job = jobOf(exit);
+      const job = await jobOf(client, exit);
       expect(job).toMatchObject({ kind: MEDIA_RENDER, owner: { kind: "agent", id: s.id } });
       // `jobs.submit` is its scope now: a kind clients may not submit is unknown, not a missing scope.
       expect(code(await client.call("jobs.submit", { kind: MEDIA_RENDER, project: projectId, params: {} }))).toBe("JOB_KIND_UNKNOWN");
@@ -207,12 +209,12 @@ describe("sessions on a server", () => {
     const { projectId, asset, as } = await setUp();
     const { client, session: s } = await as("plan");
     expect(s.rootBranch).toBeUndefined();
-    const look = jobOf(await client.call("media.look", { projectId, at: ["1"], wait: false }));
+    const look = await jobOf(client, await client.call("media.look", { projectId, at: ["1"], wait: false }));
     expect(look).toMatchObject({ kind: "media.look", owner: { kind: "agent", id: s.id } });
-    const listen = jobOf(await client.call("media.listen", { projectId, wait: false }));
+    const listen = await jobOf(client, await client.call("media.listen", { projectId, wait: false }));
     expect(listen).toMatchObject({ kind: "media.listen", owner: { kind: "agent", id: s.id } });
-    const wave = ok<{ job?: JobView; state: string }>(await client.call("media.waveform", { projectId, asset, wait: false }));
-    expect(wave.job?.kind ?? "media.waveform").toBe("media.waveform");
+    const wave = ok<{ job?: string; state: string }>(await client.call("media.waveform", { projectId, asset, wait: false }));
+    expect(wave.job === undefined ? "media.waveform" : ok<JobView>(await client.call("jobs.get", { job: wave.job })).kind).toBe("media.waveform");
     // Thumbnails of an audio asset are the kind's own refusal, never the mode's.
     for (const tag of ["media.thumbs", "media.pcm", "media.proxy", "media.probeDeep"]) {
       const e = await client.call(tag, { projectId, asset, ...(tag === "media.thumbs" ? { at: ["0"] } : {}), ...(tag === "media.probeDeep" ? {} : { wait: false }) });
@@ -243,14 +245,14 @@ describe("sessions on a server", () => {
     const { stats } = ok<{ stats: { sourcesFromCache: number; sourcesDecoded: number } }>(listened);
     expect(stats.sourcesFromCache + stats.sourcesDecoded).toBe(1);
     // Cold by construction: first use never makes pcm16m, so this is the session's own media.pcm job.
-    const feed = ok<{ state: string; cached?: boolean; job?: string }>(await client.call("media.pcm", { projectId, asset, recipe: "pcm16m" }));
+    const feed = ok<{ state: string; cached: boolean; job: string | null }>(await client.call("media.pcm", { projectId, asset, recipe: "pcm16m" }));
     expect(feed).toMatchObject({ state: "ready" });
-    expect(feed.cached).toBeUndefined();
+    expect(feed.cached).toBe(false);
     expect(typeof feed.job).toBe("string");
     expect(await waitJob(client, feed.job!)).toMatchObject({ kind: "media.pcm", owner: { kind: "agent", id: s.id } });
     // No proxy exists for this audio-only project (the proxy first-use finds nothing to proxy):
     // the look draws from the original.
-    const look = jobOf(await client.call("media.look", { projectId, at: ["1"], wait: false }));
+    const look = await jobOf(client, await client.call("media.look", { projectId, at: ["1"], wait: false }));
     const done = await waitJob(client, look.id);
     // A host without a GPU adapter cannot draw (skipped there unless `FIN_REQUIRE_GPU=1`); the mode never refuses it.
     if (done.state !== "succeeded" && done.error?.code === "GPU_UNAVAILABLE" && !GPU_REQUIRED) return;
@@ -293,7 +295,7 @@ describe("sessions on a server", () => {
     // destination check (a 3-hour export needs tens of GB free), never a budget or an approval.
     const refused = forbids(exit);
     if (refused !== undefined) expect(refused, JSON.stringify(refused)).toMatchObject({ code: "EXPORT_DESTINATION", reason: "space" });
-    if (refused === undefined) ok(await client.call("jobs.cancel", { job: jobOf(exit).id }));
+    if (refused === undefined) ok(await client.call("jobs.cancel", { job: jobIdOf(exit) }));
     // Nothing reserved or charged for it on any kind the ledger has (it has no other).
     const ledger = server.core.store.ledger();
     for (const kind of BUDGET_KINDS) expect(ledger.read(s.id, kind), kind).toMatchObject({ used: 0, reserved: 0 });

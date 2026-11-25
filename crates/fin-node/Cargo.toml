@@ -22,6 +22,7 @@ test-hooks = [
     "fin-jobs/test-hooks",
     "fin-fonts/test-hooks",
     "fin-fetch/test-hooks",
+    "fin-registry/test-hooks",
     "fin-journal/test-hooks",
     "fin-library/test-hooks",
     "fin-sandbox/test-hooks",
@@ -29,6 +30,10 @@ test-hooks = [
     "fin-store/test-hooks",
     "dep:fin-testfonts",
 ]
+# A server one synthetic model step newer (#317): fin-core's skew features, built only by
+# `scripts/build-skew-next.mjs`, never shipped (`scripts/check-skew-features.mjs`).
+test-skew-additive = ["fin-core/test-skew-additive"]
+test-skew-breaking = ["fin-core/test-skew-breaking"]
 
 # `cargo test -p fin-node` builds the examples; this one calls the journal's writer hooks.
 [[example]]

@@ -29,7 +29,8 @@
       "group": "project",
       "id": "project.open",
       "identity": [
-        "dir"
+        "dir",
+        "projectId"
       ],
       "mutates": true,
       "name": "project.open",
@@ -39,6 +40,22 @@
         }
       ],
       "toolName": "project_open",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "project",
+      "id": "project.list",
+      "identity": [],
+      "mutates": false,
+      "name": "project.list",
+      "rpcs": [
+        {
+          "method": "project.list"
+        }
+      ],
+      "toolName": "project_list",
       "write": false
     },
     {
@@ -1540,6 +1557,46 @@
     },
     {
       "argKinds": {},
+      "composable": false,
+      "group": "asset",
+      "id": "asset.hash",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset"
+      ],
+      "mutates": true,
+      "name": "asset.hash",
+      "rpcs": [
+        {
+          "method": "asset.hash"
+        }
+      ],
+      "toolName": "asset_hash",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "asset",
+      "id": "asset.relink",
+      "identity": [
+        "projectId",
+        "branch",
+        "asset"
+      ],
+      "mutates": true,
+      "name": "asset.relink",
+      "rpcs": [
+        {
+          "method": "asset.relink"
+        }
+      ],
+      "toolName": "asset_relink",
+      "write": false
+    },
+    {
+      "argKinds": {},
       "composable": true,
       "group": "param",
       "id": "param.set",
@@ -1880,6 +1937,12 @@
         {
           "match": {
             "tx.ops.*.op": "style.set"
+          },
+          "method": "tx.commit"
+        },
+        {
+          "match": {
+            "tx.ops.*.op": "style.setSafeArea"
           },
           "method": "tx.commit"
         }
@@ -3231,6 +3294,43 @@
       ],
       "toolName": "asset_update",
       "write": true
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "workspace",
+      "id": "workspace.ls",
+      "identity": [
+        "projectId"
+      ],
+      "mutates": false,
+      "name": "workspace.ls",
+      "rpcs": [
+        {
+          "method": "workspace.list"
+        }
+      ],
+      "toolName": "workspace_ls",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "workspace",
+      "id": "workspace.gc",
+      "identity": [
+        "projectId",
+        "list"
+      ],
+      "mutates": true,
+      "name": "workspace.gc",
+      "rpcs": [
+        {
+          "method": "workspace.gc"
+        }
+      ],
+      "toolName": "workspace_gc",
+      "write": false
     },
     {
       "argKinds": {},

@@ -178,7 +178,7 @@ impl Contender {
         remove_temps(&self.dir);
         Ok(Lease::start(
             &self.dir,
-            registry::key(&self.dir, &self.server_id),
+            &self.server_id,
             self.params.clone(),
             self.clock.clone(),
             mine,

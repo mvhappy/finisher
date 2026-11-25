@@ -76,7 +76,7 @@ export function sweepArchives(w: ReviewWorkflow, projectId: string): Effect.Effe
     const branches = yield* w.engine.branches(projectId);
     const items = branchReviews(w, projectId);
     const candidates = branches
-      .filter((b) => b.state !== "archived" && CREDENTIAL_AUTHOR.test(b.createdBy))
+      .filter((b) => b.state !== "archived" && CREDENTIAL_AUTHOR.test(b.author))
       .flatMap((b) => {
         const item = unswept(w, projectId, items, b.id);
         return item === undefined ? [] : [{ branch: b.id, item, at: item.closedAt ?? 0, tried: w.sweeps.tried(item.id) }];

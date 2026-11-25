@@ -4,6 +4,7 @@
 // cannot drift (`_RequestMatches`).
 import type { PluginCommandList, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { Schema } from "effect";
+import { GenerationSchema } from "./rpc/project.schemas.ts";
 
 export type { CommandOutcome, PluginCommandInfo, PluginCommandList, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 
@@ -18,7 +19,12 @@ export type PluginCommandsResult = PluginCommandList;
 /**
  * `plugin.command.run` (`project.read`; `project.write` when the command writes): runs the
  * command on `projectId`'s `branch` (`main` when absent) with `args`; `dryRun` validates the
- * returned transaction against the snapshot the plugin saw and commits nothing.
+ * returned transaction against the snapshot the plugin saw and commits nothing. `seenRev` (arch D41):
+ * the rev a person's `fin` last read on the branch; an `agent` or `mcp` invoker's is the cursor
+ * the server keeps, read when the command is invoked, and a value it sends is ignored.
+ * `seenGeneration` (#690): the generation that `seenRev` was read at, judged as a `tx.commit`'s
+ * (`TxCommitPayload.seenGeneration`); without one, the pinned snapshot's. Ignored with the
+ * `seenRev` of an `agent` or `mcp` invoker. Announced as [`PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY`].
  */
 export const PluginCommandRunPayload = Schema.Struct({
   projectId: Schema.String,
@@ -26,7 +32,16 @@ export const PluginCommandRunPayload = Schema.Struct({
   name: Schema.String,
   args: Schema.optional(Schema.Unknown),
   dryRun: Schema.optional(Schema.Boolean),
+  seenRev: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
+  seenGeneration: Schema.optional(GenerationSchema),
 });
+
+/**
+ * The `server.hello` capability of a server whose `plugin.command.run` takes `seenGeneration`
+ * (#690). Without it a person's `fin` sends its cursor only when it was read at the branch's
+ * generation now, else the head it sees, and no generation.
+ */
+export const PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY = "plugin.command.seenGeneration" as const;
 export const PluginCommandRunSuccess = Schema.Unknown;
 export type PluginCommandRunReply = PluginCommandRunResult;
 

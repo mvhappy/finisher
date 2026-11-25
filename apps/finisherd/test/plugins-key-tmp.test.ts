@@ -50,13 +50,21 @@ describe("a retired key's temp", () => {
   });
 
   test.runIf(process.platform === "win32")("a_directory_a_process_holds_is_a_leftover_until_it_exits", async () => {
-    const { dir } = keyDir();
-    // A child whose working directory is `dir`: Windows refuses to remove it while it runs.
+    const { root, dir } = keyDir();
+    // A child holding a file in `dir` open without delete sharing: Windows refuses to remove it
+    // while it runs. (A child's working directory no longer does on Windows 11: the removal
+    // succeeds and the child is left in a deleted folder, #710.) Node opens every file with delete
+    // sharing, so PowerShell holds it; it marks the file held once it is.
     const { spawn } = await import("node:child_process");
-    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { cwd: dir, stdio: "ignore" });
+    const held = join(dir, "left-by-a-retired-process");
+    const ready = join(root, "held");
+    const q = (p: string) => `'${p.replaceAll("'", "''")}'`;
+    const ps = `$ErrorActionPreference = 'Stop'; $f = [IO.File]::Open(${q(held)}, 'Open', 'Read', 'None'); Set-Content -LiteralPath ${q(ready)} x; Start-Sleep 20`;
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore", windowsHide: true });
     const exited = new Promise((r) => child.once("exit", r));
-    await new Promise((r) => child.once("spawn", r));
     try {
+      for (let i = 0; i < 300 && !existsSync(ready); i++) await new Promise((r) => setTimeout(r, 50));
+      expect(existsSync(ready)).toBe(true);
       expect(removeKeyTmp(dir)).toBe(false);
       expect(() => keyTmpReady(dir)).toThrow(expect.objectContaining({ code: "PLUGIN_RUNTIME_UNAVAILABLE" }));
     } finally {
@@ -65,5 +73,5 @@ describe("a retired key's temp", () => {
     }
     keyTmpReady(dir);
     expect(readdirSync(dir)).toEqual([]);
-  });
+  }, 30_000);
 });

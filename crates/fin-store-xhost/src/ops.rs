@@ -76,7 +76,7 @@ pub fn kind_of(c: &CommittedTx) -> String {
 pub fn asset_op(tx_id: &str) -> Op {
     fin_core::AssetAdd::media(
         "$a",
-        format!("/xhost/{tx_id}.mov"),
+        fin_core::AssetLocation::project(format!("xhost/{tx_id}.mov")),
         Rational::from_int(10),
         Some(VideoInfo {
             width: 1920,
@@ -87,7 +87,8 @@ pub fn asset_op(tx_id: &str) -> Op {
             pixel_aspect: None,
         }),
         None,
-        format!("fp-{tx_id}"),
+        // Schema 9's client form (`fp2:` and 64 hex), the same on every host.
+        format!("fp2:{}", blake3::hash(tx_id.as_bytes()).to_hex()),
     )
     .into()
 }

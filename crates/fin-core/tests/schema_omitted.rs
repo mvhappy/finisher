@@ -123,3 +123,64 @@ fn tagged_variants_follow_the_same_rule() {
     );
     assert_eq!(required(one), ["kind"]);
 }
+
+/// Arch D47 (#314): a transition's `params` is omitted when empty and optional in the schema, so
+/// every transition written before schema 9 keeps its bytes; its `kind` is a kind-name string.
+#[test]
+fn a_transition_without_params_keeps_its_bytes() {
+    for wire in [
+        r#"{"id":"tr1","between":["c1","c2"],"kind":"crossfade","duration":"1"}"#,
+        r#"{"id":"tr1","between":["c1","c2"],"kind":"dissolve","duration":"1/2","curve":"equalPower"}"#,
+    ] {
+        let t: fin_core::Transition = serde_json::from_str(wire).unwrap();
+        assert!(t.params.is_empty());
+        assert_eq!(serde_json::to_string(&t).unwrap(), wire);
+    }
+    let schema = fin_core::json_schema_with(|g| {
+        g.subschema_for::<fin_core::Transition>();
+    });
+    let t = &schema["$defs"]["Transition"];
+    assert!(!required(t).contains(&"params"));
+    assert_eq!(required(t), ["id", "between", "kind", "duration"]);
+    let kind = &schema["$defs"]["TransitionKindName"];
+    assert_eq!(kind["type"], "string");
+    assert!(kind["pattern"].as_str().unwrap().starts_with('^'));
+}
+
+/// #316 (arch D48): a style without a copied area or origin keeps its bytes, and both are
+/// optional in the schema (an older reader ignores them as unknown keys: the additive rule).
+#[test]
+fn a_style_without_area_or_origin_keeps_its_bytes() {
+    let mut style = fin_core::captions::frozen_v1::preset("preset:bold")
+        .unwrap()
+        .clone();
+    style.id = "st1".into();
+    let wire = serde_json::to_string(&style).unwrap();
+    assert!(!wire.contains("safeArea") && !wire.contains("origin"));
+    let back: fin_core::CaptionStyle = serde_json::from_str(&wire).unwrap();
+    assert_eq!((back.safe_area, back.origin), (None, None));
+    assert_eq!(serde_json::to_string(&style).unwrap(), wire);
+    let add = r#"{"op":"style.add","id":"$st","name":"N","from":"preset:bold"}"#;
+    let op: fin_core::Op = serde_json::from_str(add).unwrap();
+    assert_eq!(serde_json::to_string(&op).unwrap(), add);
+    let schema = fin_core::json_schema_with(|g| {
+        g.subschema_for::<fin_core::CaptionStyle>();
+        g.subschema_for::<fin_core::StyleAdd>();
+        g.subschema_for::<fin_core::StyleSetSafeArea>();
+    });
+    let defs = &schema["$defs"];
+    for (ty, field) in [
+        ("CaptionStyle", "safeArea"),
+        ("CaptionStyle", "origin"),
+        ("StyleAdd", "safeArea"),
+        ("StyleAdd", "origin"),
+        ("StyleSetSafeArea", "area"),
+    ] {
+        assert!(!required(&defs[ty]).contains(&field), "{ty}.{field}");
+        assert!(defs[ty]["properties"][field].is_object(), "{ty}.{field}");
+    }
+    assert_eq!(
+        required(&defs["SafeArea"]),
+        ["width", "height", "top", "bottom", "left", "right"]
+    );
+}

@@ -6,8 +6,8 @@
 //! - `mediaCacheOpen(serverData, capBytes?)` opens it (the index, then the adoption at start)
 //!   and resolves to a `MediaCache`; `openReport()` says what the adoption did.
 //! - `lookup(key)` (touches the last use), `serve(key, projects)` (a consumer's hit: the
-//!   projects it serves, pinned for the open ones), `commit(jobOutDir, key, projects)` (rename,
-//!   then insert; `commit.rs`), `pin`/`unpin(key, holder)`, `release(holder)`,
+//!   projects it serves, pinned for the open ones), `commit(jobOutDir, key, projects)` (index
+//!   synced, rename, then insert; `commit.rs`), `pin`/`unpin(key, holder)`, `release(holder)`,
 //!   `pinProject`/`unpinProject(projectId)`, `entriesFor(fingerprint)`, `projectsOf(key)`,
 //!   `status()`, `gc(targetBytes?)`, `setCap(capBytes?)`, `entryDir(key)`, and
 //!   `readFile(key, file, offset, len)` (an entry's listed file for HTTP; `read.rs`).
@@ -193,6 +193,13 @@ impl MediaCache {
         Ok(promise)
     }
 
+    /// The cache's root: entry `k`'s directory is `<root>/<k[0..2]>/<k>` (the materialiser binds
+    /// a job's `cache:<key>` inputs under it, #327).
+    #[napi(getter)]
+    pub fn root(&self) -> String {
+        self.root.to_string_lossy().into_owned()
+    }
+
     /// The directory of the entry `key` (whether or not it exists); `null` for a malformed key.
     #[napi(catch_unwind)]
     pub fn entry_dir(&self, key: String) -> Option<String> {
@@ -297,10 +304,11 @@ impl MediaCache {
     }
 
     /// Fills the `proxies` of the assets in the job's `in/manifest.json` (`inDir`, written by
-    /// `prepareMediaJob`) from the index: each asset's fingerprint's current `1080` proxy, its
-    /// directory on this machine, pinned for `holder` (`job:<id>`; release it when the job
-    /// ends) and serving `projects` (the job's: `serve`, pinned for those open). Resolves to the files a worker reads from those entries (absolute paths, for the
-    /// job's `reads`). Assets with no proxy are left as they are.
+    /// `prepareMediaJob`) from the index: each asset's fingerprint's current `1080` proxy, named
+    /// as an input (`cache:<key>`, added to `in/inputs.json`; the materialiser binds it under
+    /// [`MediaCache::root`]), pinned for `holder` (`job:<id>`; release it when the job ends) and
+    /// serving `projects` (the job's: `serve`, pinned for those open). Resolves to the inputs
+    /// added. Assets with no proxy are left as they are.
     #[napi(catch_unwind, ts_return_type = "Promise<string[]>")]
     pub fn attach_proxies<'e>(
         &self,
@@ -318,19 +326,27 @@ impl MediaCache {
                 .map(|a| a.fingerprint.clone())
                 .collect();
             let found = c.proxies_for(&fingerprints, &holder, &projects, LISTED_TIERS)?;
-            inputs::with_proxies(&mut manifest, &found);
+            let mut list = inputs::read_inputs(dir)?;
+            inputs::with_proxies(&mut manifest, &mut list, &found)?;
             if !found.is_empty() {
                 inputs::write_json(dir, "manifest.json", &manifest)?;
+                inputs::write_json(dir, "inputs.json", &list)?;
             }
-            Ok(inputs::proxy_files(&manifest))
+            Ok(found
+                .values()
+                .flatten()
+                .map(|p| p.input.to_string())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>())
         })
     }
 
     /// Fills the manifest's `pcm` (by asset id) of the job's `in/manifest.json` (`inDir`, written
     /// by `prepareListenJob`) from the index: each asset's fingerprint's current `pcm48` entry,
-    /// its directory on this machine, pinned for `holder` (`job:<id>`; release it when the job
-    /// ends) and serving `projects`. Resolves to the files a worker reads from those entries
-    /// (absolute, for the job's `reads`). Assets with no entry are left out (6C Task 21).
+    /// named as an input (`cache:<key>`, added to `in/inputs.json`), pinned for `holder`
+    /// (`job:<id>`; release it when the job ends) and serving `projects`. Resolves to the inputs
+    /// added. Assets with no entry are left out (6C Task 21).
     #[napi(catch_unwind, ts_return_type = "Promise<string[]>")]
     pub fn attach_pcm<'e>(
         &self,
@@ -348,11 +364,18 @@ impl MediaCache {
                 .map(|a| a.fingerprint.clone())
                 .collect();
             let found = c.pcm_for(&fingerprints, &holder, &projects)?;
-            let files = inputs::with_pcm(&mut manifest, &found);
+            let mut list = inputs::read_inputs(dir)?;
+            inputs::with_pcm(&mut manifest, &mut list, &found)?;
             if !found.is_empty() {
                 inputs::write_json(dir, "manifest.json", &manifest)?;
+                inputs::write_json(dir, "inputs.json", &list)?;
             }
-            Ok(files)
+            Ok(found
+                .values()
+                .map(|p| p.input.to_string())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>())
         })
     }
 

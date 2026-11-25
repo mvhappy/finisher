@@ -145,6 +145,9 @@ fn linked_record(tx_id: &str, seq: u64, parent: Option<String>, link: Link) -> R
         schema_version: SCHEMA_VERSION,
         args_hash: None,
         via: None,
+        seen_rev: None,
+        stack: None,
+        subject: None,
         ops: vec![],
     };
     let mut r = Record::new_edit(
@@ -438,6 +441,7 @@ fn snapshot_reader_version_is_its_own() {
         seq: 3,
         tx_hash: format!("blake3:{}", "ab".repeat(32)),
         model_schema_version: 1,
+        min_model_schema_version: None,
         writer_id: "01JBZ8K3X4Y5Z6A7B8C9D0E1F3".into(),
         epoch: 1,
         genesis_hash: format!("blake3:{}", "0".repeat(64)),
@@ -488,14 +492,14 @@ fn migration_0002_from_4a_fixture() {
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump), 0009 (the
     // model-v7 bump), 0010 (the model-v8 bump) and 0011 (U2's namespaces) run after 0002.
-    assert_eq!((v, DB_VERSION), (11, 11));
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!((v, DB_VERSION), (12, 12));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(store.db_path());
     assert!(
-        names.iter().any(|n| n.starts_with("pre-migrate-1-11-")),
+        names.iter().any(|n| n.starts_with("pre-migrate-1-12-")),
         "{names:?}"
     );
     // The records 4A wrote are kept byte for byte.
@@ -533,14 +537,14 @@ fn sp2_fixture_migrates_through_0002() {
     // 0003 (4C's version bump), 0004 (5E's drops index), 0005 (the keyframe-ids bump), 0006
     // (the model-v4 bump), 0007 (the model-v5 bump), 0008 (the model-v6 bump), 0009 (the
     // model-v7 bump), 0010 (the model-v8 bump) and 0011 (U2's namespaces) run after 0002.
-    assert_eq!(v, 11);
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!(v, 12);
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
     assert_eq!(branch_rows(&conn), main_only());
     assert!(link_rows(&conn).is_empty());
     let names = backups(&db);
     assert_eq!(names.len(), 1, "{names:?}");
-    assert!(names[0].starts_with("pre-migrate-0-11-"), "{names:?}");
+    assert!(names[0].starts_with("pre-migrate-0-12-"), "{names:?}");
 }
 
 #[test]
@@ -549,8 +553,8 @@ fn fresh_project_has_main_branch_row() {
     let a = e.create("a");
     let conn = read_only(a.db_path());
     assert_eq!(branch_rows(&conn), main_only());
-    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("11"));
-    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("11"));
+    assert_eq!(meta(&conn, "formatVersion").as_deref(), Some("12"));
+    assert_eq!(meta(&conn, "minReaderVersion").as_deref(), Some("12"));
 }
 
 #[test]

@@ -7,6 +7,7 @@
 
 #[cfg(target_os = "macos")]
 pub mod apply;
+pub mod fds;
 #[cfg(target_os = "macos")]
 pub mod reaper;
 pub mod resolve;

@@ -25,7 +25,9 @@ use fin_compositor::{
 use fin_container::Limits;
 use fin_core::eval::{Layer, eval_frame};
 use fin_media::export::fit::{fit_inside, output_size};
-use fin_media::jobs::{JobSnapshot, RenderManifest, RenderParams, RenderRange};
+use fin_media::jobs::{
+    Bound, InputBinding, JobSnapshot, RenderManifest, RenderParams, RenderRange,
+};
 use fin_media::quality::{psnr_nv12, ssim_luma};
 use fin_media::testing::read_id_y;
 use fin_media::testing::sync::mean_luma;
@@ -37,6 +39,8 @@ use crate::{fail, issue, read_json};
 /// The originals by asset, each read by its own `FrameReader`; a pair's frames are copied out.
 struct Originals<'a> {
     manifest: &'a RenderManifest,
+    /// The job directory's binding (`in/inputs.local.json`): where each input is here.
+    binding: &'a InputBinding,
     readers: HashMap<String, FrameReader<File>>,
     held: [Option<DecodedFrame>; 2],
 }
@@ -45,7 +49,10 @@ impl Originals<'_> {
     fn reader(&mut self, asset: &str) -> Result<&mut FrameReader<File>, LayerIssue> {
         if !self.readers.contains_key(asset) {
             let original = (self.manifest.asset(asset))
-                .and_then(|a| a.original.as_ref())
+                .and_then(|a| match self.binding.inputs.get(&a.input) {
+                    Some(Bound::Present(f)) => Some(f),
+                    _ => None,
+                })
                 .ok_or_else(|| issue("ORIGINALS_MISSING", json!({ "asset": asset })))?;
             let file = File::open(&original.path).map_err(|e| {
                 issue(
@@ -185,6 +192,7 @@ pub fn run(dir: &Path, export: &Path, audio_out: Option<&Path>) {
     let params: RenderParams = read_json(&dir.join("in/params.json"));
     let snapshot: JobSnapshot = read_json(&dir.join("in/snapshot.json"));
     let manifest: RenderManifest = read_json(&dir.join("in/manifest.json"));
+    let binding: InputBinding = read_json(&dir.join("in/inputs.local.json"));
     let p = &snapshot.project;
     let tl = (p.timelines.iter().find(|t| t.id == params.timeline))
         .unwrap_or_else(|| fail(&format!("no timeline {}", params.timeline)));
@@ -197,6 +205,7 @@ pub fn run(dir: &Path, export: &Path, audio_out: Option<&Path>) {
     let vp = fit_inside(timeline, out);
     let mut src = Originals {
         manifest: &manifest,
+        binding: &binding,
         readers: HashMap::new(),
         held: [None, None],
     };

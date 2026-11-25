@@ -7,15 +7,20 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { FinRpcs } from "@finisher/contracts";
+import { type FinError, FinRpcs, SCOPES } from "@finisher/contracts";
 import type { ConsentState, DiagnosticsReport, Envelope, ExportPage } from "@finisher/core-types";
 import { rpcMethods } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Lineage } from "../src/agent/cli-lineage.ts";
+import { forgetProcess, recordProcess } from "../src/agent/provider-pid.ts";
+import { withChain } from "../src/chain/chain.ts";
 import { settingsPath } from "../src/config.ts";
+import { Connections } from "../src/connections.ts";
 import { actorFor, locationOf, makeDiagnostics, TokenBucket } from "../src/diagnostics.ts";
 import { RPC_TAGS } from "../src/handlers.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
+import { askerOf } from "../src/plugins/rpc.ts";
 import { confirmed, connectProved, NdjsonClient, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
 
 const WIN = process.platform === "win32";
@@ -220,7 +225,7 @@ describe("settings and the journal", () => {
     const c = await client("console");
     const consent = ok<ConsentState>(await confirmed(c, "diagnostics.consent", { purpose: "diagnostics", value: "off" }));
     // The setting is written, but the environment still decides.
-    expect(consent).toMatchObject({ diagnostics: "on", basis: "env", env: ["diagnostics"] });
+    expect(consent).toMatchObject({ diagnostics: "on", basis: "env", envPurposes: ["diagnostics"] });
     expect(JSON.parse(readFileSync(settingsPath(serverData), "utf8")).privacy).toEqual({ diagnostics: "off" });
   });
 
@@ -451,8 +456,8 @@ describe("diagnostics RPCs", () => {
     }
     const status = ok<DiagnosticsReport>(await c.call("diagnostics.status", {}));
     expect(status.state).toBe("on");
-    expect(status.kinds["cli.command"]).toBe(5);
-    expect(status.projects[projectId]).toBe("default");
+    expect(status.byKind["cli.command"]).toBe(5);
+    expect(status.byProject[projectId]).toBe("default");
 
     const page = ok<ExportPage>(await c.call("diagnostics.export", { filter: { kinds: ["cli.command"] }, limit: 2 }));
     expect(page.lines).toHaveLength(2);
@@ -466,8 +471,8 @@ describe("diagnostics RPCs", () => {
     // The upload view reads closed files only: the active one is not in it.
     expect(ok<ExportPage>(await c.call("diagnostics.export", { asUpload: "diagnostics" })).lines).toEqual([]);
 
-    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ project: projectId, collect: "never" });
-    expect(ok<DiagnosticsReport>(await c.call("diagnostics.status", {})).projects[projectId]).toBe("never");
+    expect(ok(await c.call("diagnostics.project", { projectId, collect: "never" }))).toEqual({ projectId, collect: "never" });
+    expect(ok<DiagnosticsReport>(await c.call("diagnostics.status", {})).byProject[projectId]).toBe("never");
     expect(await exported(c, { project: projectId })).toHaveLength(0);
     const project = JSON.parse(readFileSync(join(tmp, "P", "finisher.project.json"), "utf8"));
     expect(project.collect).toBe("never");
@@ -475,10 +480,72 @@ describe("diagnostics RPCs", () => {
     const person = await client("console");
     ok(await confirmed(person, "diagnostics.project", { projectId, collect: "default" }));
 
-    const purged = ok<{ removed: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" }));
-    expect(purged.removed).toBeGreaterThan(0);
+    const purged = ok<{ removedTotal: number }>(await confirmed(person, "diagnostics.purge", { selector: "all" }));
+    expect(purged.removedTotal).toBeGreaterThan(0);
     expect(existsSync(join(serverData, "events", "key"))).toBe(false);
     const badSel = await confirmed(person, "diagnostics.purge", { selector: { project: "not-an-id" } });
     expect(!badSel.ok && badSel.error.code).toBe("INVALID_ARGS");
+  });
+});
+
+// Arch D53, #242: `diagnostics.export` honours `content: true` only for a person present
+// (`personPresent`), as the chain's human-only rule does: the console's key proved from a known
+// agent session's process, or from a peer that cannot be cleared, gets no content.
+describe("content for a person present", () => {
+  const panic = { where: "fin", thirdParty: false, thread: "main", message: "Error: a secret caption" };
+  /** pid 400 descends from session S1's CLI; 600's process cannot be cleared; 500 is a person's. */
+  const LINEAGE: Lineage = {
+    match: (p) => (p === 600 ? { unverified: "peerGone" } : p === 400 ? { session: "S1", pid: 200, start: "t:20" } : undefined),
+    lives: (m) => m.session === "S1",
+  };
+  /** The handler's person check (`askerOf(options).present`) over a chained console connection from `pid`. */
+  function chainedAt(pid: number) {
+    const connections = new Connections("socket", () => "/sd/run/fin.sock");
+    connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
+    Object.assign(connections.get(1)!, { principal: { ...CONSOLE, scopes: [...SCOPES] }, peer: { pid }, peerStart: `${pid}0` });
+    connections.useLineage(LINEAGE);
+    const projects = { isOpen: () => false, dirOf: () => undefined, resolveBranch: () => Effect.succeed("main"), branches: () => Effect.succeed([]) };
+    const h = withChain({ "diagnostics.export": (_p: unknown, o: object) => Effect.succeed({ present: askerOf(o).present }) }, { connections, projects });
+    return (payload: object) => Effect.runPromiseExit(h["diagnostics.export"](payload, { client: { id: 1 }, headers: {} }) as Effect.Effect<{ present: boolean }, FinError>);
+  }
+
+  for (const [name, pid] of [["agentSession", 400], ["unclearedPeer", 600]] as const) {
+    test(`a console principal from ${name} is not a person present: content is never exported`, async () => {
+      const call = chainedAt(pid);
+      const plain = await call({});
+      expect(Exit.isSuccess(plain) && plain.value).toEqual({ present: false });
+      const content = await call({ content: true });
+      expect(Exit.isFailure(content) && (Exit.findErrorOption(content) as { value: FinError }).value).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "agentProcess" } });
+    });
+  }
+
+  test("a person's console is present", async () => {
+    const r = await chainedAt(500)({ content: true });
+    expect(Exit.isSuccess(r) && r.value).toEqual({ present: true });
+  });
+
+  test("the server: a console connection from a known agent session's process gets no content", async () => {
+    await start({ FIN_TRAINING: "on" });
+    const c = await client();
+    ok(await c.call("diagnostics.record", { kind: "error.panic", kv: 1, payload: panic }));
+    // This test's parent stands in for the session's CLI: this process, the peer, descends from it.
+    const session = join(serverData, "agents", "01S");
+    mkdirSync(session, { recursive: true });
+    recordProcess(session, "i1", process.ppid);
+    try {
+      const agentConsole = await client("console");
+      const refused = await agentConsole.call("diagnostics.export", { filter: { kinds: ["error.panic"] }, content: true });
+      expect(!refused.ok && [refused.error.code, (refused.error.details as { reason?: string }).reason]).toEqual(["HUMAN_ONLY", "agentProcess"]);
+      const plain = ok<ExportPage>(await agentConsole.call("diagnostics.export", { filter: { kinds: ["error.panic"] } }));
+      expect(plain.redacted).toBe(true);
+      expect(JSON.stringify(plain)).not.toContain("secret caption");
+    } finally {
+      // The session's CLI gone, the person at the console gets the content.
+      forgetProcess(session, process.ppid);
+    }
+    const person = await client("console");
+    const full = ok<ExportPage>(await person.call("diagnostics.export", { filter: { kinds: ["error.panic"] }, content: true }));
+    expect(full.redacted).toBeUndefined();
+    expect(JSON.stringify(full)).toContain("secret caption");
   });
 });

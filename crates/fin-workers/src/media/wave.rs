@@ -18,8 +18,6 @@
 //!
 //! Retries restart from sample 0 (Decision 23); the entry is one small file written once.
 
-use std::path::Path;
-
 use fin_audio::channels::Canonical;
 use fin_audio::{PcmSource, Peaks, Stereo};
 use fin_core::CoreError;
@@ -29,12 +27,13 @@ use fin_jobs::{JobError, ProgressUnit, StartJob};
 use fin_media::backend::VendorClass;
 use fin_media::cache::{EntryMeta, META_FILE};
 use fin_media::jobs::{
-    PEAKS_FILE, PcmRecipe, WaveFrom, WaveParams, WaveResult, wave_key, wave_key_input,
+    PCM_REF_FILE, PEAKS_FILE, PcmRecipe, PcmRef, WaveFrom, WaveParams, WaveResult, wave_key,
+    wave_key_input,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::audio_src::{CachedSource, DecodedSource};
+use super::bound::Inputs;
 use super::diag::{AudioFacts, audio_codec_name, audio_media};
 use super::proxy::{Fail, entry_file, item, manifest_asset, now_ms, open_asset, write_file};
 use super::{Warm, inputs, job_error};
@@ -135,28 +134,22 @@ impl Builder {
     }
 }
 
-/// `in/pcm.json`: where the `pcm48` entry is.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PcmRef {
-    key: String,
-    dir: String,
-}
-
 /// The source's `pcm48` entry, when `params.pcmKey` names one this worker can use: it must be
 /// this asset's fingerprint, a `pcm48`, and recompute this job's key with its decoder class.
 fn open_entry(
     p: &WaveParams,
     ctx: &JobCtx<'_>,
     dir: &fin_shm::JobDir,
+    bound: &Inputs,
 ) -> Option<(CachedSource, VendorClass)> {
     let key = p.pcm_key.as_deref()?;
-    let r: PcmRef = inputs::read_json(ctx, dir, "in/pcm.json", PCM_JSON_CAP).ok()?;
-    let dir = Path::new(&r.dir);
-    if r.key != key || !dir.is_absolute() {
+    let r: PcmRef = inputs::read_json(ctx, dir, PCM_REF_FILE, PCM_JSON_CAP).ok()?;
+    if r.key != key {
         return None;
     }
-    let src = CachedSource::open(dir, key).ok()?;
+    // An entry gone since the job was asked for is bound absent: the worker decodes.
+    let dir = bound.dir(&r.input)?;
+    let src = CachedSource::open(dir.path(), key).ok()?;
     let meta = src.meta();
     let class = meta.decoder_class;
     let usable = src.entry().recipe == PcmRecipe::Pcm48
@@ -166,10 +159,12 @@ fn open_entry(
 }
 
 /// Test builds only (hosts clear a worker's environment, so the fault is named in the
-/// fingerprint): `test-crashonce-` aborts the first attempt once the peaks are built.
+/// fingerprint, `fp_faults`): `CrashOnce` aborts the first attempt once the peaks are built.
 #[cfg(feature = "test-hooks")]
 fn test_built(fingerprint: &str, attempt: u32) {
-    if fingerprint.starts_with("test-crashonce-") && attempt == 1 {
+    if super::fp_faults::fault_of(fingerprint) == Some(super::fp_faults::FpFault::CrashOnce)
+        && attempt == 1
+    {
         std::process::abort();
     }
 }
@@ -185,7 +180,7 @@ fn make(
 ) -> Result<(WaveResult, (&'static str, &'static str)), Fail> {
     let dir = inputs::job_dir(ctx).map_err(Fail::Job)?;
     inputs::out_dir(ctx, &dir).map_err(Fail::Job)?;
-    manifest_asset(ctx, &dir, &p.asset, &p.fingerprint)?;
+    let (_, bound) = manifest_asset(ctx, &dir, warm, &p.asset, &p.fingerprint)?;
     let mut builder = Builder::default();
     let progress = |ctx: &mut JobCtx<'_>, done: u64, total: Option<u64>| -> Result<(), Fail> {
         if ctx.cancelled().is_some() {
@@ -199,7 +194,7 @@ fn make(
     };
     // The entry first; a chunk that does not verify while it is read sends the job to the decode.
     let mut entry = None;
-    if let Some((mut src, class)) = open_entry(p, ctx, &dir) {
+    if let Some((mut src, class)) = open_entry(p, ctx, &dir, &bound) {
         let total = src.entry().frames;
         let mut at = 0u64;
         while at < total {

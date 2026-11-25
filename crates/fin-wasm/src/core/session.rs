@@ -15,6 +15,14 @@
 //! - **Client-side fixes.** A replay failure keeps fin-core's code and details, but its fix is
 //!   the client's (re-snapshot), not the server's (restore a backup).
 //! - **The snapshot's `generation`** is kept as read, for the subscription that follows it.
+//! - **One model step behind** (arch D39, #317). A snapshot or item newer than this build whose
+//!   floor it meets is read, not refused ([`fin_core::upgrade::read_snapshot`],
+//!   [`crate::core::tolerant`]): what this build does not know is skipped, and from the first
+//!   value that left anything out the copy is *partial*, following but read-only
+//!   ([`Session::writable`]). A floor above this build is `NEWER_FORMAT` `class: "breaking"`.
+//! - **One model step ahead** (#720). An item older than this build (its server is older) is
+//!   upcast as storage reads its own records ([`fin_core::upgrade::upcast_committed`]) before
+//!   it replays, so the copy follows an older server's records.
 //! - **Plans are `fin look`'s plans:** [`fin_core::eval::eval_frame`] and
 //!   [`fin_core::eval::eval_audio`], hashed by [`plan_hash`] exactly as the look and render
 //!   pipelines and the 4C corpus hash them. Without a measurer captions are unmeasured
@@ -23,11 +31,16 @@
 use std::collections::BTreeMap;
 
 use fin_core::eval::{AudioPlan, FramePlan, eval_audio, eval_frame};
-use fin_core::{CommittedTx, CoreError, Project, Rational, TextMeasurer, upcast_snapshot};
+use fin_core::upgrade::{read_snapshot, upcast_committed};
+use fin_core::{
+    Applied, CommittedTx, CoreError, MIN_READER_SCHEMA, Project, Rational, SCHEMA_VERSION,
+    TextMeasurer,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::pending::{Event, Pending, Proposed, Row, SendForm, SentPrediction};
+use crate::core::tolerant;
 
 /// What the client read the branch at (`snapshot.get`'s `generation`): the database's
 /// incarnation and the branch's rewind count, passed back to `ops.subscribe`.
@@ -45,6 +58,18 @@ pub struct Session {
     generation: Option<Generation>,
     measurer: Option<Box<dyn TextMeasurer>>,
     pending: Pending,
+    partial: Option<PartialMark>,
+    /// The served snapshot's `schemaVersion`: the server's own (it serves its head at its
+    /// version, `served_project`), kept for [`Session::writable`] (#720).
+    server_schema: Option<u32>,
+}
+
+/// Where the copy became partial: the rev of the first value that left anything out, and that
+/// value's schema version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PartialMark {
+    since_rev: u64,
+    schema_version: u32,
 }
 
 impl std::fmt::Debug for Session {
@@ -55,6 +80,8 @@ impl std::fmt::Debug for Session {
             .field("generation", &self.generation)
             .field("measured", &self.measurer.is_some())
             .field("pending", &self.pending.rows().len())
+            .field("partial", &self.partial)
+            .field("server_schema", &self.server_schema)
             .finish()
     }
 }
@@ -94,10 +121,10 @@ fn invalid(what: &str, e: impl std::fmt::Display) -> CoreError {
 }
 
 impl Session {
-    /// The session of `snapshot.get`'s answer: `project_json` (its `project`, read through the
-    /// snapshot upcaster as the store reads its own), `rev`, and `generation_json` when the
-    /// answer had one. Errors: `INVALID_FORMAT` (either document, or `rev` above [`MAX_REV`]), and
-    /// the upcaster's own.
+    /// The session of `snapshot.get`'s answer: `project_json` (its `project`, read as the store
+    /// reads its own: upcast, or one step newer read leniently, [`read_snapshot`]), `rev`, and
+    /// `generation_json` when the answer had one. Errors: `INVALID_FORMAT` (either document, or
+    /// `rev` above [`MAX_REV`]), and the reader's own (`NEWER_FORMAT` past this build's reach).
     pub fn from_snapshot(
         project_json: &str,
         rev: u64,
@@ -106,7 +133,15 @@ impl Session {
         let rev = safe_rev(rev)?;
         let value: Value =
             serde_json::from_str(project_json).map_err(|e| invalid("snapshot", e))?;
-        let project = upcast_snapshot(value)?;
+        let version = value
+            .get("schemaVersion")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        let (project, dropped) = read_snapshot(value)?;
+        let partial = dropped.then(|| PartialMark {
+            since_rev: rev,
+            schema_version: version.unwrap_or(SCHEMA_VERSION),
+        });
         let generation = generation_json
             .map(|g| serde_json::from_str(g).map_err(|e| invalid("generation", e)))
             .transpose()?;
@@ -116,6 +151,8 @@ impl Session {
             generation,
             measurer: None,
             pending: Pending::default(),
+            partial,
+            server_schema: version,
         })
     }
 
@@ -124,32 +161,103 @@ impl Session {
     /// Errors, each leaving the session as it was: `INVALID_FORMAT` (including a rev above
     /// [`MAX_REV`], checked first); `REV_GAP {have, got}` when the item is not at `rev + 1`
     /// (re-snapshot); `REPLAY_FAILED` from [`fin_core::apply_committed`], with its code and
-    /// details and the client's fix (re-snapshot). A record of a pending tx resolves it; every
-    /// record recomputes the pending ones ([`Session::take_events`] says what happened).
+    /// details and the client's fix (re-snapshot); `NEWER_FORMAT` for an item one step newer
+    /// whose floor is above this build (an item whose floor it meets is read tolerantly and may
+    /// make the copy partial, module docs); `SCHEMA_VERSION` for an older item with no step up (an
+    /// older item is upcast first, [`fin_core::upgrade::upcast_committed`], module docs). A
+    /// record of a pending tx resolves it; every record
+    /// recomputes the pending ones ([`Session::take_events`] says what happened).
     pub fn apply(&mut self, committed_tx_json: &str) -> Result<u64, CoreError> {
-        let c: CommittedTx =
+        let value: Value =
             serde_json::from_str(committed_tx_json).map_err(|e| invalid("committed tx", e))?;
-        let got = safe_rev(c.rev)?;
+        if let Some(version) = tolerant::newer(&value)? {
+            return self.apply_newer(value, version);
+        }
+        let c: CommittedTx = if tolerant::older(&value) {
+            upcast_committed(value)?
+        } else {
+            serde_json::from_value(value).map_err(|e| invalid("committed tx", e))?
+        };
+        self.next_rev(c.rev)?;
+        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
+            .map_err(|e| e.with_fix(REPLAY_FIX))?;
+        Ok(self.advance(&c, applied))
+    }
+
+    /// `rev` if it is the one after the session's, else `INVALID_FORMAT` or `REV_GAP`.
+    fn next_rev(&self, rev: u64) -> Result<u64, CoreError> {
+        let got = safe_rev(rev)?;
         if Some(got) != self.rev.checked_add(1) {
             return Err(rev_gap(self.rev, got));
         }
-        let applied = fin_core::apply_committed(&self.project, &c.tx, &c.bindings)
-            .map_err(|e| e.with_fix(REPLAY_FIX))?;
+        Ok(got)
+    }
+
+    /// An item one step newer whose floor this build meets ([`tolerant::read`]), replayed with
+    /// [`fin_core::apply_committed_tolerant`]; the copy is partial from it when anything was
+    /// left out.
+    fn apply_newer(&mut self, value: Value, version: u32) -> Result<u64, CoreError> {
+        let read = tolerant::read(value, version)?;
+        let rev = self.next_rev(read.committed.rev)?;
+        let c = &read.committed;
+        let (applied, skipped) =
+            fin_core::apply_committed_tolerant(&self.project, &c.tx, &c.bindings, &read.dropped)
+                .map_err(|e| e.with_fix(REPLAY_FIX))?;
+        if self.partial.is_none()
+            && (read.unread || !read.dropped.is_empty() || !skipped.is_empty())
+        {
+            self.partial = Some(PartialMark {
+                since_rev: rev,
+                schema_version: read.version,
+            });
+        }
+        Ok(self.advance(c, applied))
+    }
+
+    /// Takes `applied.project` as the state at `c.rev` and recomputes the pending txs over it;
+    /// `applied.inverse` is what the seen-rev judgment (#599) reads of the record.
+    fn advance(&mut self, c: &CommittedTx, applied: Applied) -> u64 {
         let before = std::mem::replace(&mut self.project, applied.project);
         self.rev = c.rev;
         let m = self.measurer.as_deref();
         self.pending
-            .committed(&c, &before, &self.project, self.rev, m);
-        Ok(self.rev)
+            .committed(c, &applied.inverse, &before, &self.project, self.rev, m);
+        self.rev
     }
 
-    /// Whether this copy may propose edits.
+    /// Whether this copy may write (gates plan Task 6, arch D39): yes unless it is partial,
+    /// then `NEWER_FORMAT {kind: "branch", class: "additive", sinceRev, schemaVersion,
+    /// supported}`: it skipped something a newer Finisher wrote at `sinceRev` and its checks
+    /// know nothing of it. Owner decision (2026-11-23, #298): a copy that understood every
+    /// record in full sends at its own version (the server stores at its own). `commitGuarded`
+    /// (`@finisher/preview`), [`Session::propose`], [`Session::send_form`] and
+    /// [`Session::mark_sent`] ask it before anything is sent: a tx queued while the copy was
+    /// writable stays queued, unsent, until a reconnect onto a branch the copy reads in full (or
+    /// the user, withdrawing it) decides.
     ///
-    /// STUB (gates-plan Task 6, `2026-11-23-arch-client-gates.md`): always allows until that
-    /// task lands; on a partial branch it will be `NEWER_FORMAT {class: "additive"}`.
-    #[allow(clippy::unnecessary_wraps)]
+    /// A server below this build's reader floor ([`fin_core::MIN_READER_SCHEMA`]: a breaking
+    /// step ahead, #720) cannot read what this build writes: `SERVER_TOO_OLD {serverSchema,
+    /// clientSchema}`, final (the copy follows, read-only, until the server is updated). A
+    /// server at or above the floor judges this build's edits itself.
     pub fn writable(&self) -> Result<(), CoreError> {
-        Ok(())
+        if let Some(server) = self.server_schema.filter(|&v| v < MIN_READER_SCHEMA) {
+            return Err(server_too_old(server));
+        }
+        let Some(m) = self.partial else {
+            return Ok(());
+        };
+        Err(CoreError::new(
+            "NEWER_FORMAT",
+            format!(
+                "this copy of the branch skipped what Finisher model {} wrote at rev {}: it can follow but not edit",
+                m.schema_version, m.since_rev
+            ),
+        )
+        .with_details(json!({
+            "kind": "branch", "class": "additive", "sinceRev": m.since_rev,
+            "schemaVersion": m.schema_version, "supported": SCHEMA_VERSION,
+        }))
+        .with_fix("update Finisher to edit this project"))
     }
 
     /// Applies a client transaction (`{txId, author, branch, schemaVersion, ops}`) over the
@@ -171,6 +279,33 @@ impl Session {
         self.pending.withdraw(tx_id, &self.project, self.rev, m)
     }
 
+    /// The author the server stamps on this session's writes (the embedder's, from
+    /// `auth.whoami`); `None` or empty: unstamped, the default. A stamped session sends each
+    /// tx's proposing rev as `seenRev` with the snapshot's generation, and drops a pending tx
+    /// the server would refuse for what another author changed since (arch D41, #599;
+    /// [`crate::core::pending`]). `INVALID_REQUEST` without a generation: the server takes no
+    /// `seenRev` without one.
+    pub fn set_author(&mut self, author: Option<&str>) -> Result<(), CoreError> {
+        let author = author.filter(|a| !a.is_empty());
+        if author.is_some() && self.generation.is_none() {
+            return Err(CoreError::new(
+                "INVALID_REQUEST",
+                "a stamped session needs the snapshot's generation to send seenRev",
+            )
+            .with_details(json!({ "field": "generation" }))
+            .with_fix("read the branch with snapshot.get and pass its generation"));
+        }
+        self.pending.set_stamp(author.map(str::to_owned), self.rev);
+        Ok(())
+    }
+
+    /// Whether a stamped session judges its pending txs (it does unless turned off: then it
+    /// still sends `seenRev` and the server decides); for tests.
+    #[doc(hidden)]
+    pub fn set_seen_judgment(&mut self, on: bool) {
+        self.pending.set_judging(on);
+    }
+
     /// The pending txs in queue order.
     pub fn pending(&self) -> Vec<Row> {
         self.pending.rows()
@@ -181,15 +316,19 @@ impl Session {
         self.pending.bindings(tx_id)
     }
 
-    /// What the sender transmits for `tx_id` (frozen once [`Session::mark_sent`]).
+    /// What the sender transmits for `tx_id` (frozen once [`Session::mark_sent`]). Errors are
+    /// [`Session::writable`]'s first.
     pub fn send_form(&self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.writable()?;
         self.pending
             .send_form(tx_id, self.rev, self.generation.as_ref())
     }
 
     /// Freezes the send form of the head of the queue and returns it: the sender sends what this
     /// returned, and every retry sends those bytes ([`Session::send_form`] returns them too).
+    /// Errors are [`Session::writable`]'s first: nothing is frozen then.
     pub fn mark_sent(&mut self, tx_id: &str) -> Result<SendForm, CoreError> {
+        self.writable()?;
         let m = self.measurer.as_deref();
         let g = self.generation.as_ref();
         self.pending.mark_sent(tx_id, &self.project, self.rev, g, m)
@@ -215,6 +354,13 @@ impl Session {
     #[doc(hidden)]
     pub fn set_prediction_window(&mut self, n: usize) {
         self.pending.set_window(n);
+    }
+
+    /// Every name a pending tx's form holds of another one's without a reference to it (#623):
+    /// always empty; for tests.
+    #[doc(hidden)]
+    pub fn pending_untracked(&self) -> Vec<String> {
+        self.pending.untracked()
     }
 
     /// What happened to pending txs since the last call: `resolved`, `rebased`, `dropped`.
@@ -281,6 +427,22 @@ impl Session {
     pub fn generation(&self) -> Option<&Generation> {
         self.generation.as_ref()
     }
+}
+
+/// `SERVER_TOO_OLD {serverSchema, clientSchema}` (#720): the server at `server` cannot read what
+/// this build writes. Final: the fix is the server's update, never a retry or a re-snapshot.
+pub fn server_too_old(server: u32) -> CoreError {
+    CoreError::new(
+        "SERVER_TOO_OLD",
+        format!(
+            "the server runs Finisher model {server}, which cannot read edits of model \
+             {SCHEMA_VERSION}: this copy can follow but not edit"
+        ),
+    )
+    .with_details(json!({ "serverSchema": server, "clientSchema": SCHEMA_VERSION }))
+    .with_fix(format!(
+        "update the server to model schema {SCHEMA_VERSION}"
+    ))
 }
 
 /// `REV_GAP {have, got}`: the item is not the next revision.
