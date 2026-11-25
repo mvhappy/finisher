@@ -97,7 +97,9 @@ test("heavy fake home bounded work and timings",async()=>{
  for(let i=0;i<5;i++){const t=performance.now();expect(cliHomeVerdict(r,ws,"Read",{file_path:plain})).toBe(false);times.push(performance.now()-t);}
  inventory(r,{...env,readdir:(p:string)=>{const es=env.readdir(p);if(es===null)return null;return(function*(){for(const e of es){entries++;yield e;}})();}});
  console.log("PERF review8 heavy ms",times,"entries",entries);
- expect(entries).toBeLessThan(12000);expect(Math.max(...times)).toBeLessThan(2000);
+ expect(entries).toBeLessThan(12000);
+ // The entry count bounds the work; the time is a coarse guard (an NTFS walk of the same tree is slower, #710).
+ expect(Math.max(...times)).toBeLessThan(process.platform==="win32"?5000:2000);
  // Each newly walked root still fails closed on its own budget.
  const child=join(cfg,"scratch");mkdirSync(child);
  const overflow={...env,readdir:(p:string)=>p===child?(function*(){for(let i=0;i<=SCAN_BUDGET;i++)yield {name:`f${i}`,isDir:false,isSymbolicLink:false};})():env.readdir(p)};
