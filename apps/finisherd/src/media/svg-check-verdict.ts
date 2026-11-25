@@ -116,10 +116,11 @@ export function verdictOf(
  * The host's memory policy, part of a verdict's key (follow-up review of 6b3cffbb): a store
  * written under one policy is not reused under another, since what passes depends on it.
  * `cgroup` (Linux with delegated cgroups: 512 MiB resident and the 1 GiB address space),
- * `jobObject` (Windows: 512 MiB), `addressSpace` (Linux without cgroups: the 1 GiB address space)
+ * `jobObjectCommit` (Windows: 1 GiB of commit charge; `jobObject` was its 512 MiB, whose
+ * refusals are not reused, #462), `addressSpace` (Linux without cgroups: the 1 GiB address space)
  * or `sampled` (macOS: the job host's 1 GiB sampler only).
  */
 export function memoryPolicy(caps: { readonly cgroupMemory: boolean }, platform: NodeJS.Platform = process.platform): string {
-  if (caps.cgroupMemory) return platform === "win32" ? "jobObject" : "cgroup";
+  if (caps.cgroupMemory) return platform === "win32" ? "jobObjectCommit" : "cgroup";
   return platform === "linux" ? "addressSpace" : "sampled";
 }

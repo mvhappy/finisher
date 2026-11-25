@@ -201,7 +201,8 @@ export async function run() {
     assertEqual([long1.code, long1.json?.error?.code, long1.json?.error?.details?.approval], [8, "APPROVAL_PENDING", pending.id], "the 12-minute render asked");
     if (gpu) {
       const shot = ok(look, "fin look");
-      need(JSON.stringify(shot).includes("workspace/shared/look"), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
+      // The frame's file is a host path (`\` on Windows, #719).
+      need((shot.frames ?? []).some((f) => String(f.file).replaceAll("\\", "/").includes("workspace/shared/look/")), `the frame lands in shared/look: ${look.stdout.slice(0, 300)}`);
       ok(short, "the 2-minute render");
       need(readdirSync(join(project, "workspace", "shared", "exports")).some((f) => f.endsWith(".mp4") && f !== "long.mp4"), "the 2-minute render's file is in shared/exports");
     } else {

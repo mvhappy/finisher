@@ -22,12 +22,22 @@ export interface MemoryRule {
    * above what it accepts and treats the sampler's kill as not kept (`media.svgCheck`, 6D Task 14).
    */
   readonly sampledMiB?: number;
+  /**
+   * The limit under a Windows job object (`caps().cgroupMemory` true on Windows), in place of the
+   * rest: the job object limits commit charge, not resident memory, so a kind sized by resident
+   * memory needs more there (`media.svgCheck`, #462).
+   */
+  readonly commitMiB?: number;
 }
 
-/** The rule `rule` is on a host whose memory limits the kernel enforces (`kernelMemory`) or not. */
-export function hostMemoryRule(rule: MemoryRule, kernelMemory: boolean): MemoryRule {
-  const { sampledMiB, ...rest } = rule;
-  return !kernelMemory && sampledMiB !== undefined ? { fixedMiB: sampledMiB } : rest;
+/**
+ * The rule `rule` is on a host whose memory limits the kernel enforces (`kernelMemory`) or not,
+ * on `platform` (a Windows kernel limit is a job object's, on commit charge).
+ */
+export function hostMemoryRule(rule: MemoryRule, kernelMemory: boolean, platform: NodeJS.Platform = process.platform): MemoryRule {
+  const { sampledMiB, commitMiB, ...rest } = rule;
+  if (!kernelMemory) return sampledMiB !== undefined ? { fixedMiB: sampledMiB } : rest;
+  return platform === "win32" && commitMiB !== undefined ? { fixedMiB: commitMiB } : rest;
 }
 
 type OrFn<P, T> = T | ((params: P) => T);

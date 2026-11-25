@@ -56,6 +56,20 @@ impl Registry {
                 json!({ "reason": "custom", "target": info.target }),
             )
         })?;
+        // Refused before the download (#652): this host cannot use what the registry signed.
+        let keys = custom.needs_newer_host(&target.custom);
+        if !keys.is_empty() {
+            return Err(RegistryError::new(
+                "PLUGIN_HOST_TOO_OLD",
+                format!(
+                    "{id} {} needs a newer Finisher: this one does not understand {}",
+                    info.version,
+                    keys.join(", ")
+                ),
+                json!({ "id": id.to_string(), "version": info.version, "keys": keys }),
+            )
+            .with_fix("update Finisher, or install an older version of the plugin"));
+        }
         self.trusted()
             .fetch_target(self.transport(), &info.target, out)?;
         let v = semver::Version::parse(&info.version).map_err(|e| {

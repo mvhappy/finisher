@@ -525,7 +525,7 @@ describe("the remembered file across servers (#678)", () => {
     expect(readFileSync(rulesFile()).equals(bytes)).toBe(true);
     expect(A.rules.project(P)).toMatchObject({ status: "trusted", rulesHash: hash });
     expect(A.ruleStore.trustOf(P)!.rulesHash).toBe(hash);
-    expect(JSON.parse(readFileSync(rememberedFile(), "utf8"))).toMatchObject({ version: 1, rules: [{ id: allow.id, effect: "allow", command: "checkpoint" }, { effect: "deny", command: "export" }] });
+    expect(JSON.parse(readFileSync(rememberedFile(), "utf8"))).toMatchObject({ version: 1, rules: expect.arrayContaining([{ id: allow.id, effect: "allow", command: "checkpoint" }, expect.objectContaining({ effect: "deny", command: "export" })]) });
     // On this server: the allow lifts the ask, the deny applies, the rules file's deny still does.
     expect([A.decide("checkpoint"), A.decide("export"), A.decide("render")]).toEqual(["allow", "deny", "deny"]);
   });

@@ -93,12 +93,16 @@ fn plan_manifest_must_match_custom_metadata() {
         ("version", Box::new(|c| c.version = "1.0.1".into())),
         (
             "kind",
-            Box::new(|c| c.kind = fin_plugin_api::PluginKind::Code),
+            Box::new(|c| c.kind = fin_plugin_api::Lenient::Known(fin_plugin_api::PluginKind::Code)),
         ),
         ("hostApi", Box::new(|c| c.host_api = "^2.0".into())),
         (
             "platforms",
-            Box::new(|c| c.platforms = vec![fin_plugin_api::Platform::LinuxX64]),
+            Box::new(|c| {
+                c.platforms = vec![fin_plugin_api::Lenient::Known(
+                    fin_plugin_api::Platform::LinuxX64,
+                )]
+            }),
         ),
         ("license", Box::new(|c| c.license = "Apache-2.0".into())),
         (

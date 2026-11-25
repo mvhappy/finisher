@@ -128,9 +128,11 @@ describe("detection", () => {
     for (const line of ["0.167.0", "codex 0.167.0", "codex-cli 0.167.0 extra", "codex-cli v0.167.0", "codex-cli 0.167", ""]) {
       expect(() => parseCodexVersion(line), line).toThrow(expect.objectContaining({ code: "PROVIDER_PROTOCOL" }));
     }
-    const e = await failure(detectCodex(deps(installFake("garbled", { version: "two.one" }).bin)));
+    const garbled = installFake("garbled", { version: "two.one" }).bin;
+    const e = await failure(detectCodex(deps(garbled)));
     expect(e).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "version" } });
-    expect(await Effect.runPromise(codexProviderInfo(deps(join(tmp, "garbled", "codex"))))).toMatchObject({ detected: true, problem: { code: "PROVIDER_PROTOCOL" } });
+    // The installed binary's own path (`codex.exe` on Windows, #710).
+    expect(await Effect.runPromise(codexProviderInfo(deps(garbled)))).toMatchObject({ detected: true, problem: { code: "PROVIDER_PROTOCOL" } });
     if (WIN) return;
     const slow = join(tmp, "slow");
     mkdirSync(slow);

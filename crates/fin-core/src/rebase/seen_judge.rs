@@ -15,9 +15,11 @@
 //!   engine's slot rule.
 //!
 //! Before the base, `(w, baseRev]`, everything is compared; after it, `(baseRev, head]`, the
-//! entities only: positions there are the engine's and [`super::remap_conflict`]'s. So an
-//! append raced by another author's append after the base, which the engine carries past it,
-//! is refused by the identity rule (decided, plan Task 3): it costs a re-read and a retry.
+//! entities and the neighbours of what a trim, slide or merge writes, not the positions, list
+//! slots or her-frame neighbours' lengths (`seen_frame::lengths`): positions there are the
+//! engine's and [`super::remap_conflict`]'s. So an append raced by another author's append
+//! after the base, which the engine carries past it, is refused by the identity rule
+//! (decided, plan Task 3): it costs a re-read and a retry.
 //! Before the base an append after an append passes (plan Task 2 point 3).
 //!
 //! A record of our own author is never compared: our positions are mapped back through its
@@ -48,8 +50,9 @@ use super::footprint::{Footprint, committed_footprints, footprint};
 use super::map::{Assoc, Unmapped};
 use super::seen::{Hit, SEEN_WINDOW_MAX, Window, infer_mode, judged};
 use super::seen_entity::{label, removed_changes};
+use super::seen_frame::{earlier, follow, neighbours_differ, own_record, span_end};
 use super::seen_legs::{groups, legs, unshift};
-use super::seen_pos::{back, exempt, geometry, slot_changes};
+use super::seen_pos::{back, back_as, exempt, geometry, slot_changes};
 use super::seen_reads::{Plan, Reads, Role, kinds};
 
 #[cfg(feature = "test-hooks")]
@@ -156,8 +159,9 @@ impl<'a> Judge<'a> {
                     // Inside a range our own earlier op removed: no place on the branch.
                     match mapping.map_from(n - k, &t, p, Assoc::After) {
                         Ok(at) => {
+                            let end = len.map(|l| span_end(&mapping, n - k, &t, p, l));
                             plan.positions.push((t, at));
-                            plan.spans.push(len);
+                            plan.spans.push(end.transpose()?);
                         }
                         Err(Unmapped::Deleted { .. }) => {}
                         Err(Unmapped::Overflow) => return Err(super::engine::overflow()),
@@ -177,6 +181,7 @@ impl<'a> Judge<'a> {
             created.extend(fp.creates.iter().cloned());
             labels.push((fp, earlier));
         }
+        earlier(window.base, tx, mode, &own, &mut plans)?;
         Ok(Judge {
             tx_id: tx.tx_id.clone(),
             author: tx.author.clone(),
@@ -218,10 +223,15 @@ impl<'a> Judge<'a> {
             if addresses {
                 // Through its shifts only, even where it appended in form: a put-back onto a
                 // track emptied since followed to the old end would hide another author's
-                // change at our place (#714).
+                // change at our place (#714). A span's end stays before a range it re-inserted.
+                own_record(c, before, &mut self.plans);
                 for plan in &mut self.plans {
-                    for (t, p) in &mut plan.positions {
+                    let ends = plan.spans.iter_mut();
+                    for ((t, p), end) in plan.positions.iter_mut().zip(ends) {
                         back(c, t, p)?;
+                        if let Some(e) = end {
+                            back_as(c, t, e, Assoc::Before)?;
+                        }
                     }
                 }
             }
@@ -257,11 +267,18 @@ impl<'a> Judge<'a> {
                 let hits = self.differences(k, rec, (&b, &a), &exempt, fs);
                 self.hits.extend(hits);
             }
+            // A span keeps its length through another author's record.
             let plan = &mut self.plans[k];
-            for ((t, p), old) in plan.positions.iter_mut().zip(&exempt) {
+            follow(plan, &b, &a);
+            let ends = plan.spans.iter_mut();
+            for (((t, p), end), old) in plan.positions.iter_mut().zip(ends).zip(&exempt) {
+                let len = end.map(|e| e.checked_sub(*p)).transpose()?;
                 match old {
                     Some(old) => *p = *old,
                     None => back(c, t, p)?,
+                }
+                if let (Some(e), Some(l)) = (end, len) {
+                    *e = p.checked_add(l)?;
                 }
             }
         }
@@ -351,11 +368,14 @@ impl<'a> Judge<'a> {
                 .collect();
             out.push(hit(reason, changes, shifts));
         }
+        let above = |n: usize| plan.above.get(n).copied().unwrap_or_default();
         let nb = plan
             .neighbours
             .iter()
             .zip(b.neighbours.iter().zip(&a.neighbours));
-        if let Some((item, _)) = nb.into_iter().find(|(_, (x, y))| x != y) {
+        let mut nb = nb.enumerate();
+        if let Some((_, (item, _))) = nb.find(|(n, (_, (x, y)))| neighbours_differ(x, y, above(*n)))
+        {
             let track = [b, a]
                 .iter()
                 .flat_map(|r| r.entities.iter().zip(&plan.entities))
