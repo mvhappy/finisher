@@ -58,9 +58,14 @@ const capRowWire = (r: unknown): unknown => renameKeys(r, { profile: "codecProfi
 /** An encoder row: its export quality's one guidance line as `qualityGuidance` (`guidance` is a list elsewhere). */
 const encoderWire = (e: unknown): unknown => at(e, "exportQuality", (q) => renameKeys(q, { guidance: "qualityGuidance" }));
 
-/** `media.capabilities`' answer (#771): the rows', the encoders' and the GPU's renames (`audio` → `audioCodecs` is #571's, `capsAnswer`). */
+/**
+ * `media.capabilities`' answer (#771): the rows', the encoders' and the GPU's renames, and the
+ * worker's as `workerInfo` (#571, as `fin media caps` names it: `worker` is a sandbox profile's
+ * state elsewhere; `audio` → `audioCodecs` is #571's too, `capsAnswer`).
+ */
 export function capsWire(report: unknown): unknown {
-  let out = at(report, "codecs", each(capRowWire));
+  let out = renameKeys(report, { worker: "workerInfo" });
+  out = at(out, "codecs", each(capRowWire));
   out = at(out, "audio", each(capRowWire));
   out = at(out, "audioCodecs", each(capRowWire));
   out = at(out, "encoders", each(encoderWire));
@@ -70,3 +75,30 @@ export function capsWire(report: unknown): unknown {
 /** A source's HDR metadata (`HdrInfo`): the mastering display's primaries as `displayPrimaries` (`primaries` is a colour's name elsewhere). */
 export const hdrWire = (h: unknown): unknown => at(h, "mastering", (m) => renameKeys(m, { primaries: "displayPrimaries" }));
 
+
+/** A loudness measurement (`LoudnessMeasured`): its range as `loudnessRange`. */
+const measuredWire = (m: unknown): unknown => renameKeys(m, { range: "loudnessRange" });
+
+/**
+ * An export report (`ExportReport`) as answered, `fin`'s `render_report` (`media_wire.rs`): #571's
+ * `size` → `dimensions` and `template` → `templateRef` (a count of bytes and a template's name
+ * elsewhere), the template's `templateVersion`; the tracks' encoder as `encoderName`, the video's
+ * profile as `codecProfile`, the audio's rate as `sampleRate`, its loudness as `measuredBefore`,
+ * `measuredAfter` and `loudnessTarget`; the plan's and the mix's digests as `planDigest` and
+ * `mixDigest` (#771).
+ */
+function reportWire(r: unknown): unknown {
+  let out = renameKeys(r, { size: "dimensions", template: "templateRef" });
+  out = at(out, "templateRef", (t) => renameKeys(t, { version: "templateVersion" }));
+  out = at(out, "video", (v) => renameKeys(v, { encoder: "encoderName", profile: "codecProfile" }));
+  out = at(out, "audio", (a) =>
+    at(renameKeys(a, { encoder: "encoderName", rate: "sampleRate" }), "loudness", (l) => {
+      const named = renameKeys(l, { before: "measuredBefore", after: "measuredAfter", target: "loudnessTarget" });
+      return at(at(named, "measuredBefore", measuredWire), "measuredAfter", measuredWire);
+    }),
+  );
+  return at(out, "digests", (d) => renameKeys(d, { plan: "planDigest", mix: "mixDigest" }));
+}
+
+/** `media.render`'s answer of a `RenderResult` (#740 review B1): the report's renames, and its job diagnostics' (`media`). */
+export const renderWire = (result: unknown): unknown => at(at(result, "report", reportWire), "media", jobMediaWire);

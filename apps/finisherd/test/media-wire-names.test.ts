@@ -2,9 +2,15 @@
 // keys that broke one type per key. Each case is a literal stored result, with the old names, as
 // a job row or the capability cache holds it: read through the answer's renames, and unchanged
 // itself.
+import type { RenderResult } from "@finisher/core-types";
+import { FinRpcs } from "@finisher/contracts";
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { capsAnswer } from "../src/media/caps.ts";
-import { capsWire, hdrWire, listenWire, lookWire, renameKeys } from "../src/media/wire-names.ts";
+import { capsWire, hdrWire, listenWire, lookWire, renameKeys, renderWire } from "../src/media/wire-names.ts";
+
+/** `media.render`'s answer type, as the RPC encodes it. */
+const MediaRenderSuccess = (FinRpcs.requests.get("media.render") as unknown as { successSchema: Schema.Codec<unknown> }).successSchema;
 
 const frozen = <T>(v: T): T => {
   if (v !== null && typeof v === "object") {
@@ -67,7 +73,9 @@ describe("the media answers' names (#771)", () => {
     expect("audio" in wire).toBe(false);
     expect(wire.encoders[0].exportQuality).toEqual({ pass: false, psnr: 30, ssim: 0.9, at: "2026-11-25T00:00:00Z", qualityGuidance: { code: "gpuDriver", fix: "update" } });
     expect(wire.gpu).toEqual({ backend: "vulkan", vendor: 1, deviceId: 2 });
-    expect(wire.worker).toBe(stored.worker);
+    // #571: `worker` is a sandbox profile's state elsewhere; the answer names it `workerInfo`, as `fin media caps` does
+    expect(wire.workerInfo).toBe(stored.worker);
+    expect("worker" in wire).toBe(false);
     expect(capsWire(capsWire(stored))).toEqual(capsWire(stored));
   });
 
@@ -75,6 +83,53 @@ describe("the media answers' names (#771)", () => {
     const stored = frozen({ mastering: { primaries: [[1, 2], [3, 4], [5, 6]], whitePoint: [7, 8], maxLuminance: 1, minLuminance: 0 }, dolbyVision: { profile: 8 } });
     expect(hdrWire(stored)).toEqual({ ...stored, mastering: { displayPrimaries: [[1, 2], [3, 4], [5, 6]], whitePoint: [7, 8], maxLuminance: 1, minLuminance: 0 } });
     expect(hdrWire(undefined)).toBeUndefined();
+  });
+
+  it("a stored export report reads with the wire names, as fin render --json names it (#740 review B1)", () => {
+    const m = { integrated: -14, range: 3.5 };
+    const stored = frozen({
+      report: {
+        file: { external: false, name: "export.mp4" },
+        bytes: 10,
+        blake3: "b3",
+        duration: "2",
+        frames: 60,
+        rate: "30",
+        size: { width: 1920, height: 1080 },
+        range: { from: "0", to: "2" },
+        template: { name: "youtube-1080p", version: 2 },
+        purpose: "export",
+        video: { codec: "h264", profile: "high", encoder: "x264", class: "software", hw: false, bitrate: 8_000_000, level: 42 },
+        audio: { codec: "aac", encoder: "fdk", rate: 48_000, channels: 2, bitrate: 192_000, priming: 1024, loudness: { before: m, after: m, gainDb: 0, limited: false, target: { integrated: -14 } } },
+        avOffsetSamples: 0,
+        fellBack: [],
+        verify: { frames: 60, samples: 96_000, first: { ssim: 1 }, last: { ssim: 1 } },
+        digests: { plan: "p", render: "r", mix: "x" },
+        warnings: [],
+        renderVersion: 1,
+        audioVersion: 1,
+        planSamples: [],
+        rev: 3,
+        branch: "main",
+      },
+      media: { codec: "h264", backend: "x264", hw: false, resolution: "hd1080", frames: 60, rtFactorMilli: 900, cacheHit: false, copyPath: "copy" },
+    } satisfies RenderResult);
+    const wire = renderWire(stored) as Record<string, any>;
+    const w = { integrated: -14, loudnessRange: 3.5 };
+    const r = wire.report;
+    expect(Object.keys(r)).toEqual(["file", "bytes", "blake3", "duration", "frames", "rate", "dimensions", "range", "templateRef", "purpose", "video", "audio", "avOffsetSamples", "fellBack", "verify", "digests", "warnings", "renderVersion", "audioVersion", "planSamples", "rev", "branch"]);
+    expect(r.dimensions).toEqual({ width: 1920, height: 1080 });
+    expect(r.templateRef).toEqual({ name: "youtube-1080p", templateVersion: 2 });
+    expect(r.video).toEqual({ codec: "h264", codecProfile: "high", encoderName: "x264", class: "software", hw: false, bitrate: 8_000_000, level: 42 });
+    expect(r.audio).toEqual({ codec: "aac", encoderName: "fdk", sampleRate: 48_000, channels: 2, bitrate: 192_000, priming: 1024, loudness: { measuredBefore: w, measuredAfter: w, gainDb: 0, limited: false, loudnessTarget: { integrated: -14 } } });
+    expect(r.digests).toEqual({ planDigest: "p", render: "r", mixDigest: "x" });
+    expect(wire.media.resolutionClass).toBe("hd1080");
+    expect(stored.report.size).toEqual({ width: 1920, height: 1080 });
+    // the contract's type is the wire's: the answer passes its strict check, the stored form does not
+    expect(JSON.stringify(Schema.encodeUnknownSync(MediaRenderSuccess)(wire))).toBe(JSON.stringify(wire));
+    expect(() => Schema.decodeUnknownSync(MediaRenderSuccess)(stored)).toThrow();
+    expect(renderWire(wire)).toEqual(wire);
+    expect(renderWire({ job: "j1", state: "queued" })).toEqual({ job: "j1", state: "queued" });
   });
 
   it("renames keep the key order and leave other values as they are", () => {
