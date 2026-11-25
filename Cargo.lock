@@ -1577,6 +1577,7 @@ dependencies = [
  "fin-core",
  "fin-jobs",
  "fin-plugin-api",
+ "fin-plugin-sdk",
  "rcgen",
  "rustls",
  "semver",

@@ -1,6 +1,6 @@
 //! A plugin process started as the real host starts it (sp8b Task 4's family): the runtime's
 //! program with a trailing `--warm` for a warm process, the environment allow-list plus
-//! `FIN_PLUGIN_PROTOCOL=1.0`, the roots of its handles (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch
+//! `FIN_PLUGIN_PROTOCOL=1.0`, `ORT_DISABLE_TELEMETRY=1` (#157), the roots of its handles (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch
 //! D46, as `family.ts` sets them) and the private temp as `TMPDIR`/`TEMP`/`TMP` and working
 //! directory, and stdio only. Its stdout is decoded strictly as the envelope's worker side (a
 //! plugin whose `hello` names a newer plugin protocol minor gets unknown types dropped,
@@ -19,6 +19,7 @@ use fin_jobs::plugin_wire::{self, PLUGIN_PROTOCOL_MINOR, PluginStart};
 use fin_jobs::{HostMsg, WorkerMsg};
 use fin_plugin_api::protocol::Handle;
 use fin_plugin_api::protocol::handles::root_env_name;
+use fin_plugin_sdk::onnx_telemetry;
 
 use crate::HarnessError;
 use crate::plugin::{Plugin, Program};
@@ -64,8 +65,8 @@ pub fn roots(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(Handle, PathBuf)> {
     r
 }
 
-/// The environment a plugin process gets: the allow-list, then the protocol, the roots of its
-/// handles and its temp.
+/// The environment a plugin process gets: the allow-list, then the protocol, ONNX Runtime's
+/// telemetry switch, the roots of its handles and its temp.
 pub fn child_env(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(OsString, OsString)> {
     let tmp = dirs.tmp.as_path();
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
@@ -78,6 +79,12 @@ pub fn child_env(plugin_dir: &Path, dirs: &RunDirs) -> Vec<(OsString, OsString)>
         .collect();
     env.retain(|(k, _)| !["TMPDIR", "TEMP", "TMP"].contains(&k.to_string_lossy().as_ref()));
     env.push(("FIN_PLUGIN_PROTOCOL".into(), PLUGIN_PROTOCOL.into()));
+    // ONNX Runtime's telemetry off, as `family.ts` sets it (#157): the SDK checks it before it
+    // loads ORT, so an analyzer runs under this harness as under the host.
+    env.push((
+        onnx_telemetry::DISABLE_ENV.into(),
+        onnx_telemetry::DISABLE_VALUE.into(),
+    ));
     for (h, root) in roots(plugin_dir, dirs) {
         env.push((root_env_name(&h).into(), root.into()));
     }
@@ -376,6 +383,8 @@ mod tests {
         assert_eq!(get("FIN_PLUGIN_ROOT_PKG"), Some("/pkg"));
         assert_eq!(get("FIN_PLUGIN_ROOT_TMP"), Some("/run/tmp"));
         assert_eq!(get("FIN_PLUGIN_ROOT_DATA"), Some("/run/data"));
+        // ONNX Runtime's telemetry switch, as the host sets it (#157).
+        assert_eq!(get("ORT_DISABLE_TELEMETRY"), Some("1"));
         let roots: Vec<_> = env
             .iter()
             .filter(|(k, _)| k.starts_with("FIN_PLUGIN_ROOT_"))

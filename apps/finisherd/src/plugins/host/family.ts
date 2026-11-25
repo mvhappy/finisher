@@ -2,7 +2,7 @@
 // is a 5C worker of this family (`Program::Path`, profile `plugin`), whatever plugin it runs.
 // `program(job)` resolves the job's plugin (`program.ts`); `warmKey` keeps one process per
 // (plugin@version, project, authority key) (`keys.ts`, `authority.ts`); the process gets
-// `childEnv()`, the plugin protocol version (`FIN_PLUGIN_PROTOCOL=1.0`), the roots of its
+// `childEnv()`, `ORT_DISABLE_TELEMETRY=1` (#157), the plugin protocol version (`FIN_PLUGIN_PROTOCOL=1.0`), the roots of its
 // handles (`FIN_PLUGIN_ROOT_PKG|TMP|DATA`, arch D46: each one a sandbox grant in the mode
 // `contextOf` lists the handle with) and its key's private temp and nothing else (no
 // `FamilySpec.env`, no credential, no socket to finisherd: 5C passes only stdio), its caller's
@@ -32,6 +32,14 @@ export const PLUGIN_WARM = { idleS: 300, slots: 16 } as const;
 /** Decision 9 (before 7C's profile supplies them). */
 export const PLUGIN_MEMORY: MemoryRule = { fixedMiB: 2048 };
 export const PLUGIN_LIMITS = { processes: 8, openFiles: 1024 } as const;
+/**
+ * ONNX Runtime's telemetry switch (#157, owner 2026-11-25), in every plugin process: read by
+ * ORT's 1DS builds (Linux, macOS, some Windows) before they initialise, so it is set at spawn,
+ * not per job (a warm process outlives the job that names `runtime:onnxruntime`, and a plugin
+ * may ship its own ORT). The Rust SDK checks the same pair before loading ORT and also calls
+ * `DisableTelemetryEvents` (`fin-plugin-sdk/src/onnx_telemetry.rs`, sources there).
+ */
+export const ORT_TELEMETRY_ENV = { name: "ORT_DISABLE_TELEMETRY", value: "1" } as const;
 
 export interface PluginFamilyDeps {
   /** Server data with links resolved (the grants are canonical, plan 7C Task 7). */
@@ -117,6 +125,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
     // starts (sp8b Task 16, decision G).
     [PLUGIN_PACKAGE_ENV]: rt.storeDir,
     ...(rt.runtime === "node" ? nodeRuntimeEnv(deps.versions) : {}),
+    [ORT_TELEMETRY_ENV.name]: ORT_TELEMETRY_ENV.value,
   };
   return {
     path: rt.path,
