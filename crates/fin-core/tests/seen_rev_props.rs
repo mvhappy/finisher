@@ -125,8 +125,8 @@ const EXCUSED_MAX: usize = 2;
 
 /// The most, in percent, of the cases whose alice's records would hoist that the gate sends to
 /// the baseline (`seen_oracle::passes_at_seen`), give or take three cases: more means the gate,
-/// not the judge, decides the cases. Measured at most 22.4% (`run_linked`; placement 11.8%,
-/// mixed 5.9%: seeds 1-20 x 4096, #702).
+/// not the judge, decides the cases. Measured at most 23.3% (`run_linked`; placement 14.7%,
+/// mixed 6.3%: 360 runs of 4096, #702).
 const GATED_SHARE_MAX: usize = 40;
 
 /// A floor on a count expected at `permille` of `cases`: that mean less three standard
