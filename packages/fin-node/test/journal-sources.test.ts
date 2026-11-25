@@ -478,6 +478,28 @@ describe("intents (training)", () => {
     expect(r.payload.intent[0].stack).toBeUndefined();
   });
 
+  test("intent_keeps_seen_rev_and_a_keyed_stack", async () => {
+    const j = open(training);
+    const e = await project();
+    const snap = JSON.parse(await e.snapshot("main")) as { rev: number; generation: unknown };
+    // An accepted write's `seenRev`, as stamped (#645).
+    const seen = JSON.stringify({ ...JSON.parse(tx(U(3), snap.rev, [insert(20)])), seenRev: snap.rev });
+    await e.commit(seen, undefined, JSON.stringify({ seenGeneration: snap.generation }));
+    const c = (await commits(j)).at(-1)!;
+    expect(c.payload.outcome).toBe("accepted");
+    expect(c.payload.intent[0]).toMatchObject({ txId: U(3), seenRev: snap.rev });
+    // An agent session's record, then the owner's rollback of it on the session's stack: the
+    // stack is keyed, as that session's author is.
+    await e.commit(tx(U(4), snap.rev + 1, [insert(30)], "main", "agent:editor:s1"));
+    await e.undo(req({ txId: U(5), branch: "main", author: "Someone Real", stack: "agent:editor:s1" }));
+    const [agent, undo] = rows((await commits(j)).slice(-2), 2);
+    expect(undo.payload).toMatchObject({ record: "undo", outcome: "accepted" });
+    expect(undo.payload.intent[0].stack).toMatch(KEYED);
+    expect(undo.payload.intent[0].stack).toBe(agent.payload.intent[0].author);
+    expect(undo.payload.intent[0].seenRev).toBeUndefined();
+    expect(JSON.stringify(await entries(j))).not.toContain("agent:editor");
+  });
+
   test("oversized_intent_is_omitted", async () => {
     const j = open(training);
     const e = await create();
