@@ -144,7 +144,7 @@ impl SeenRead {
         let own_copies = records
             .iter()
             .map(|c| own_copy(conn, &tx.author, c))
-            .collect::<Result<_, _>>()?;
+            .collect();
         Ok(SeenRead {
             seen,
             records,
@@ -246,37 +246,66 @@ impl SeenRead {
 }
 
 /// Whether `c` is `author`'s own copy (#760): a merge or cherry-pick she made that re-ran an
-/// `edit` record of hers carrying `seenRev` (a merge's `origin`; a pick's `origin` only when
-/// its `originHash` names that same record). An origin that cannot be read, or that is a copy,
-/// an undo, a redo or a revert, makes it no own copy. One origin read per copy of hers.
-fn own_copy(conn: &Connection, author: &str, c: &CommittedTx) -> Result<bool, StoreError> {
+/// `edit` record of hers carrying `seenRev`. A merge names the record it copied (`origin`).
+/// A pick names only the origin root (and the root's hash) whatever record was picked, the
+/// root or a copy of it (sp4 §4.2), so it is her own only when it can have re-run nothing but
+/// the root: no recovery (`recovers`), the root on the pick's `from` branch, and no other
+/// record copying the root (`record_links.origin`): every copy of a copy of the root goes
+/// back to one that names the root. Any other copy is compared, which may over-refuse a pick
+/// of the root made beside a copy of it, never pass one of a copy.
+///
+/// Read under the write lock, so light: one indexed row of the origin (its kind, author,
+/// branch and record bytes, never its diff) and, for a pick, one index probe. A read that
+/// fails makes the copy compared, never an error.
+fn own_copy(conn: &Connection, author: &str, c: &CommittedTx) -> bool {
     if c.tx.author != author {
-        return Ok(false);
+        return false;
     }
-    let (origin, hash) = match c.link.as_deref() {
+    let (origin, from) = match c.link.as_deref() {
         Some(Link::Merge { origin, .. }) => (origin, None),
         Some(Link::CherryPick {
             origin,
-            origin_hash: Some(h),
+            from,
+            recovers: None,
             ..
-        }) => (origin, Some(h)),
-        _ => return Ok(false),
+        }) => (origin, Some(from.as_str())),
+        _ => return false,
     };
-    let Some(o) = crate::db::find_tx(conn, origin)? else {
+    judged_origin(conn, author, origin, from.map(|f| (f, c.tx.tx_id.as_str()))).unwrap_or(false)
+}
+
+/// Whether `origin` is an `edit` of `author`'s carrying `seenRev`; for a pick (`pick`: its
+/// `from` and txId), also on `from`, with no record but the pick copying it ([`own_copy`]).
+fn judged_origin(
+    conn: &Connection,
+    author: &str,
+    origin: &str,
+    pick: Option<(&str, &str)>,
+) -> Result<bool, StoreError> {
+    let row: Option<(String, String, String, Vec<u8>)> = conn
+        .prepare_cached("SELECT kind, author, branch, record_bytes FROM txs WHERE tx_id = ?1")?
+        .query_row([origin], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    let Some((kind, by, branch, bytes)) = row else {
         return Ok(false);
     };
-    let edit = matches!(o.link.as_deref(), None | Some(Link::Edit));
-    if !edit || o.tx.author != author || o.tx.seen_rev.is_none() {
+    if kind != "edit" || by != author {
         return Ok(false);
     }
-    let Some(hash) = hash else {
-        return Ok(true);
-    };
-    let named: Option<String> = conn
-        .prepare_cached("SELECT tx_hash FROM txs WHERE tx_id = ?1")?
-        .query_row([origin], |r| r.get(0))
-        .optional()?;
-    Ok(named.as_deref() == Some(hash.as_str()))
+    if let Some((from, tx_id)) = pick {
+        let copied = conn
+            .prepare_cached("SELECT 1 FROM record_links WHERE origin = ?1 AND tx_id != ?2 LIMIT 1")?
+            .query_row([origin, tx_id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if branch != from || copied {
+            return Ok(false);
+        }
+    }
+    let record = crate::db::parse_record(None, &bytes)?;
+    Ok(record.intent.author == author && record.intent.seen_rev.is_some())
 }
 
 /// `e`, a `CONFLICT`, with `details.seen`.

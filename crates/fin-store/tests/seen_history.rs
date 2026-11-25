@@ -7,7 +7,7 @@
 mod integration_support;
 
 use fin_core::{
-    CommittedTx, CoreError, Edge, InsertMode, ItemBody, ItemInsert, ItemTrim, Op, Rational,
+    CommittedTx, CoreError, Edge, InsertMode, ItemBody, ItemInsert, ItemTrim, Link, Op, Rational,
     SCHEMA_VERSION, TrimMode, Tx,
 };
 use fin_store::{
@@ -456,4 +456,56 @@ fn seen_through_passes_her_own_copies_and_stops_below_bobs() {
     let copy = report.committed[0].rev;
     f.write(FIN, MAIN, vec![opacity(&c3, 0.4)]).unwrap();
     assert_eq!(f.through, copy - 1, "a copy of bob's record is not seen");
+}
+
+impl Fin {
+    /// Cherry-picks `origin` into main by `fin`: the pick's record.
+    fn pick(&mut self, origin: &str) -> CommittedTx {
+        let tx_id = self.id("p");
+        let r = self
+            .s
+            .cherry_pick(CherryPickReq {
+                tx_id,
+                author: FIN.into(),
+                origin: origin.into(),
+                into: MAIN.into(),
+                dry_run: false,
+                args_hash: None,
+            })
+            .unwrap();
+        r.committed.last().unwrap().clone()
+    }
+}
+
+/// A pick names the origin root and its hash whatever record was picked, so a pick that
+/// could have re-run a copy of her judged edit, not the edit itself, is compared: her pick
+/// of her merge copy (the review's probe: her edit on `x`, merged into `y` above bob's edit
+/// there, the copy picked into main), and her pick of the edit itself once a copy of it
+/// exists. Her opacity of `c1`, which the pick changed, judged from below it, is refused
+/// naming the pick; her opacity of `c3` passes, and her cursor stops below the pick.
+#[test]
+fn a_pick_that_may_have_re_run_a_copy_of_her_edit_is_compared() {
+    for case in ["merge copy", "root with a copy"] {
+        let mut f = Fin::new();
+        let [c1, c2, c3] = three(&mut f);
+        let x = f.branch("x", MAIN);
+        let edit = f.write(FIN, &x, vec![opacity(&c1, 0.3)]).unwrap();
+        let y = f.branch("y", MAIN);
+        f.write("bob", &y, vec![opacity(&c2, 0.9)]).unwrap();
+        let report = f.merged(&x, &y, false);
+        let picked = match case {
+            "merge copy" => report.committed[0].tx.tx_id.clone(),
+            _ => edit.tx.tx_id.clone(),
+        };
+        let pick = f.pick(&picked);
+        assert!(
+            matches!(pick.link.as_deref(), Some(Link::CherryPick { origin, .. }) if *origin == edit.tx.tx_id),
+            "{case}: the pick names the root: {:?}",
+            pick.link
+        );
+        let e = f.write(FIN, MAIN, vec![opacity(&c1, 0.5)]).unwrap_err();
+        assert_eq!(named(&e).1, pick.tx.tx_id, "{case}: {e:?}");
+        f.write(FIN, MAIN, vec![opacity(&c3, 0.3)]).unwrap();
+        assert_eq!(f.through, pick.rev - 1, "{case}: the pick is not seen");
+    }
 }

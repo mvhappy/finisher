@@ -63,12 +63,12 @@ fn copy(of: &CommittedTx, author: &str, link: Link) -> CommittedTx {
     c
 }
 
-fn pick(origin: &str, origin_hash: Option<String>) -> Link {
+fn pick(origin: &str, from: &str, recovers: Option<&str>) -> Link {
     Link::CherryPick {
         origin: origin.into(),
-        from: "x".into(),
-        origin_hash,
-        recovers: None,
+        from: from.into(),
+        origin_hash: Some("h".into()),
+        recovers: recovers.map(str::to_string),
     }
 }
 
@@ -80,33 +80,32 @@ fn merge(origin: &str) -> Link {
     }
 }
 
-/// A merge or a pick of her judged edit is her own; a pick only when its `originHash` names
-/// that record, a merge only of a judged edit of hers that can be read; a copy another author
-/// made is never hers.
+/// A merge of her judged edit is her own, a merge only of a judged edit of hers that can be
+/// read; a copy another author made is never hers. A pick names the root whatever it picked,
+/// so it is her own only when it can have re-run the root alone: not a recovery, the root on
+/// its `from` branch, no other copy of the root. Its `originHash` (always the root's) is not
+/// read.
 #[test]
 fn own_copy_reads_the_origin() {
     let (_tmp, s, judged, plain) = store();
-    let hash: String = s
-        .conn
-        .query_row("SELECT tx_hash FROM txs WHERE tx_id = 'e1'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    let own = |c: &CommittedTx| own_copy(&s.conn, "fin", c).unwrap();
+    let own = |c: &CommittedTx| own_copy(&s.conn, "fin", c);
     assert!(own(&copy(&judged, "fin", merge("e1"))));
-    assert!(own(&copy(&judged, "fin", pick("e1", Some(hash.clone())))));
+    assert!(own(&copy(&judged, "fin", pick("e1", MAIN, None))));
     assert!(
-        !own(&copy(&judged, "fin", pick("e1", None))),
-        "no originHash"
+        !own(&copy(&judged, "fin", pick("e1", MAIN, Some("q")))),
+        "a recovered copy"
     );
-    let other = Some(format!("{hash}0"));
     assert!(
-        !own(&copy(&judged, "fin", pick("e1", other))),
-        "another hash"
+        !own(&copy(&judged, "fin", pick("e1", "x", None))),
+        "the root on another branch than the pick's source"
     );
     assert!(
         !own(&copy(&judged, "fin", merge("e2"))),
         "an unjudged origin"
+    );
+    assert!(
+        !own(&copy(&judged, "fin", pick("e2", MAIN, None))),
+        "a pick of an unjudged root"
     );
     assert!(
         !own(&copy(&judged, "fin", merge("gone"))),
@@ -117,4 +116,43 @@ fn own_copy_reads_the_origin() {
         "ann's copy of fin's edit"
     );
     assert!(!own(&plain), "no copy");
+}
+
+/// A pick of the root once another record copies it (`record_links.origin`) may have re-run
+/// that copy: compared. The pick's own row is not another copy.
+#[test]
+fn a_pick_beside_another_copy_of_its_root_is_not_her_own() {
+    let (_tmp, s, judged, _) = store();
+    let link = |id: &str| {
+        s.conn
+            .execute(
+                "INSERT INTO record_links (tx_id, branch, seq, kind, author, origin)
+                 VALUES (?1, 'x', ?2, 'merge', 'fin', 'e1')",
+                rusqlite::params![id, if id == "copy" { 1 } else { 2 }],
+            )
+            .unwrap()
+    };
+    link("copy");
+    let c = copy(&judged, "fin", pick("e1", MAIN, None));
+    assert!(own_copy(&s.conn, "fin", &c), "its own row");
+    link("m1");
+    assert!(!own_copy(&s.conn, "fin", &c), "a merge copy of the root");
+}
+
+/// An origin whose record cannot be read makes the copy compared, not the commit an error
+/// (the read is under the write lock); its diff is never read.
+#[test]
+fn an_unreadable_origin_is_compared_not_an_error() {
+    let (_tmp, s, judged, _) = store();
+    s.conn
+        .execute(
+            "UPDATE txs SET record_bytes = x'00', diff = 'not json' WHERE tx_id = 'e1'",
+            [],
+        )
+        .unwrap();
+    assert!(!own_copy(
+        &s.conn,
+        "fin",
+        &copy(&judged, "fin", merge("e1"))
+    ));
 }
