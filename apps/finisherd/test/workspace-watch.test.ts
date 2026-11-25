@@ -102,6 +102,17 @@ const waitFor = async (f: () => boolean, ms = 5000) => {
   }
 };
 const settle = () => new Promise((r) => setTimeout(r, 150));
+/**
+ * Windows reports the folder a test wrote just before the watcher armed once more, right after
+ * it arms (one hint, measured on Windows 11, #710): that burst is let through, then the test's
+ * own checks start. Nothing on Linux and macOS.
+ */
+const passArmingHint = async () => {
+  if (process.platform !== "win32") return;
+  await settle();
+  if (timers.ms().includes(2000)) timers.fireMs(2000);
+  await settle();
+};
 /** A burst's max wait: twice the quiet period. */
 const MAX_WAIT = 4000;
 const COMMIT_MS = 250;
@@ -394,6 +405,7 @@ describe("the triggers", () => {
     deps = { ...deps, watchTiming: { quietMs: 2000, timers } };
     start();
     await waitFor(() => seen.length === 1);
+    await passArmingHint();
     expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     rmSync(join(dir, "workspace"), { recursive: true });
     await waitFor(() => timers.ms().includes(2000));
@@ -404,6 +416,7 @@ describe("the triggers", () => {
     write("workspace/S1/b.png", "b");
     timers.fireMs(WATCH_POLL_MS);
     await waitFor(() => types().includes("added:workspace/S1/b.png"));
+    await passArmingHint();
     // Watched again: no poll left, and a write arms the quiet period.
     expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     await settle();
@@ -420,6 +433,7 @@ describe("the triggers", () => {
     write("workspace/S1/a.png", "a");
     timers.fireMs(WATCH_POLL_MS);
     await waitFor(() => types().includes("added:workspace/S1/a.png"));
+    await passArmingHint();
     expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     await settle();
     write("workspace/S1/b.png", "b");
@@ -434,10 +448,14 @@ describe("the triggers", () => {
     start();
     await waitFor(() => seen.length === 1);
     await settle();
+    await passArmingHint();
+    const armed = timers.armed.length;
     for (let i = 0; i < 5; i++) writeFileSync(join(outside, `x${i}`), "x");
     await settle();
     await settle();
-    expect(timers.armed).toEqual([ROOT_CHECK_MS]);
+    if (process.platform !== "win32") expect(timers.armed).toEqual([ROOT_CHECK_MS]);
+    expect(timers.armed.slice(armed)).toEqual([]);
+    expect(timers.ms()).toEqual([ROOT_CHECK_MS]);
     // A write in the tree still does.
     write("workspace/S1/b.png", "b");
     await waitFor(() => timers.ms().includes(2000));
