@@ -7,28 +7,30 @@
 //! nearest the midpoint of the gap between them (a tie takes the later boundary), when it lies
 //! inside the gap (it then never lies inside either word). A gap shorter than a frame holds
 //! none: it cuts at the boundary nearest the later word's start. Source times map to the
-//! timeline through the clip's `sourceIn` and `speed`, exactly. A removed run that reaches the
-//! clip's first (last) shown word removes from the clip's start (to its end). A kept piece
-//! shorter than a frame (at a clip edge, or between two removals) is removed with them: a
-//! split leaves at least a frame on each side.
+//! timeline through the clip's `sourceIn` and `speed`, exactly.
 //!
-//! **Ops.** `item.split` at each point, right to left, so every split cuts the clip's left part
-//! (its id): the right part made at the `k`th point (1-based, left to right) is `$cut<k>`. A
-//! clip in a link group splits each member strictly containing the point (by at least a frame)
-//! too (`$cut<k>_<j>`), and the right parts are linked (`$link<k>`), as `split_linked` does.
-//! Then `item.delete` (ripple) of each removed piece, right to left; deleting a piece deletes
-//! its link group's members.
+//! **Clip edges.** In `keep` mode a removed run that reaches the clip's first (last) shown
+//! word removes from the clip's start (to its end). In `cut` mode (fillers included) it stops
+//! at the frame boundary nearest that word's own start (end): the lead-in before the first
+//! word and the tail after the last stay (owner to confirm, plan 8C Task 19 review S4). Either
+//! way a kept piece shorter than a frame (at a clip edge, or between two removals) is removed
+//! with them: a split leaves at least a frame on each side.
+//!
+//! **Ops** ([`super::paper_cut`]): `item.split` at each point and `item.delete` (ripple) of
+//! each removed piece, right to left, so every split cuts the clip's left part (its id): the
+//! right part made at the `k`th point (1-based, left to right) is `$cut<k>`. A clip in a link
+//! group keeps its members in sync (see there).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::analysis::{Transcript, WordRange, clip_span, echo, words_within};
 use crate::compose::Composed;
+use crate::compose::paper_cut::cut_ops;
 use crate::compose::transcript_captions::clip_relative;
 use crate::error::CoreError;
 use crate::model::{Item, Project};
-use crate::ops::util::{item_index, members};
-use crate::ops::{DeleteMode, ItemDelete, ItemLink, ItemSplit, Op};
+use crate::ops::util::item_index;
 use crate::time::{Rational, frame_duration, overflow};
 
 /// What the ranges name: the words to remove, or the words to keep (the rest is removed).
@@ -93,8 +95,10 @@ fn removals(
     t: &Transcript,
     shown: WordRange,
     gone: &[bool],
+    mode: PaperMode,
     rate: Rational,
 ) -> Result<Vec<(Rational, Rational, [u32; 2])>, CoreError> {
+    let at = |ms: u64| item.start.checked_add(clip_relative(item, ms)?);
     let (start, end) = (item.start, item.start.checked_add(item.duration)?);
     let frame = frame_duration(rate)?;
     let mut out: Vec<(Rational, Rational, [u32; 2])> = Vec::new();
@@ -110,12 +114,18 @@ fn removals(
         }
         let (first, last) = (shown.first + a as u32, shown.first + k as u32 - 1);
         let left = if first == shown.first {
-            start
+            match mode {
+                PaperMode::Keep => start,
+                PaperMode::Cut => nearest_frame(at(t.words[first as usize].start_ms)?, rate)?,
+            }
         } else {
             cut_between(item, t, first - 1, first, rate)?
         };
         let right = if last == shown.last {
-            end
+            match mode {
+                PaperMode::Keep => end,
+                PaperMode::Cut => nearest_frame(at(t.words[last as usize].end_ms)?, rate)?,
+            }
         } else {
             cut_between(item, t, last, last + 1, rate)?
         };
@@ -176,7 +186,7 @@ pub fn paper_edit(
                 let gone: Vec<bool> = (shown.first..=shown.last)
                     .map(|k| removed(t, k, ranges, mode, no_fillers))
                     .collect();
-                removals(item, t, shown, &gone, rate)?
+                removals(item, t, shown, &gone, mode, rate)?
             }
             None => Vec::new(),
         };
@@ -201,72 +211,4 @@ pub fn paper_edit(
         Ok(Composed { ops, echo: echoed })
     };
     run().map_err(|e| crate::apply::hint_not_found(e, project))
-}
-
-/// The splits and ripple deletes removing `pieces` from `item` (module docs).
-fn cut_ops(
-    project: &Project,
-    item: &Item,
-    pieces: &[(Rational, Rational, [u32; 2])],
-    rate: Rational,
-) -> Result<Vec<Op>, CoreError> {
-    let (start, end) = (item.start, item.start.checked_add(item.duration)?);
-    let frame = frame_duration(rate)?;
-    let mut points: Vec<Rational> = pieces
-        .iter()
-        .flat_map(|(l, r, _)| [*l, *r])
-        .filter(|p| start < *p && *p < end)
-        .collect();
-    points.dedup();
-    let mut ops: Vec<Op> = Vec::new();
-    for (k, at) in points.iter().enumerate().rev() {
-        let n = k + 1;
-        let mut rights = Vec::new();
-        for (j, member) in members(project, &item.id)?.into_iter().enumerate() {
-            let (mt, mi) = item_index(project, &member)?;
-            let m = &mt.get(project).items[mi];
-            let m_end = m.start.checked_add(m.duration)?;
-            let inside = m.start.checked_add(frame)? <= *at && at.checked_add(frame)? <= m_end;
-            if j > 0 && !inside {
-                continue;
-            }
-            let id = if j == 0 {
-                format!("$cut{n}")
-            } else {
-                format!("$cut{n}_{j}")
-            };
-            ops.push(
-                ItemSplit {
-                    item: member,
-                    offset: at.checked_sub(m.start)?,
-                    id: id.clone(),
-                }
-                .into(),
-            );
-            rights.push(id);
-        }
-        if rights.len() > 1 {
-            ops.push(
-                ItemLink {
-                    items: rights,
-                    id: format!("$link{n}"),
-                }
-                .into(),
-            );
-        }
-    }
-    for (l, _, _) in pieces.iter().rev() {
-        let piece = match points.iter().position(|p| p == l) {
-            Some(k) => format!("$cut{}", k + 1),
-            None => item.id.clone(),
-        };
-        ops.push(
-            ItemDelete {
-                item: piece,
-                mode: DeleteMode::Ripple,
-            }
-            .into(),
-        );
-    }
-    Ok(ops)
 }

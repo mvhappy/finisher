@@ -9,6 +9,7 @@ use crate::ops::Op;
 mod audio;
 mod captions;
 mod overwrite;
+mod paper_cut;
 mod paper_edit;
 mod split;
 mod style_apply;

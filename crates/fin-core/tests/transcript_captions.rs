@@ -202,7 +202,7 @@ fn set_words_accepted_from_clients_with_checks() {
         (vec![], "INVALID_OP"),
         (vec![w("a\u{1}b", "0", "1/5")], "INVALID_OP"),
         (vec![w("a\u{202E}b", "0", "1/5")], "INVALID_OP"),
-        (vec![w("a b", "0", "1/5")], "INVALID_OP"),
+        (vec![w(" \u{3000}", "0", "1/5")], "INVALID_OP"),
         (vec![w("", "0", "1/5")], "INVALID_OP"),
         (vec![w("a", "1/5", "1/10")], "INVALID_OP"),
         (vec![w("a", "0", "2/5"), w("b", "1/5", "3/5")], "INVALID_OP"),
@@ -383,7 +383,7 @@ fn resync_same_artifact_golden() {
         vec![
             CaptionSetText {
                 item: "cap1".into(),
-                text: "Hullo there world".into(),
+                text: "Hullo there".into(),
             }
             .into(),
         ],
@@ -426,7 +426,7 @@ fn resync_keeps_the_caption_time_scale() {
         vec![
             CaptionSetText {
                 item: "cap1".into(),
-                text: "x".into(),
+                text: "x y".into(),
             }
             .into(),
         ],
@@ -561,7 +561,7 @@ fn resync_commits_through_tx_commit() {
         vec![
             CaptionSetText {
                 item: "cap1".into(),
-                text: "x y z".into(),
+                text: "x y".into(),
             }
             .into(),
         ],
@@ -580,6 +580,190 @@ fn resync_commits_through_tx_commit() {
             .iter()
             .map(|w| w.text.as_str())
             .collect::<Vec<_>>(),
-        ["x", "y", "z"]
+        ["x", "y"]
+    );
+}
+
+#[test]
+fn set_words_takes_transcript_words_with_spaces() {
+    // A transcript word may hold a space ("New York", "10 000" with a narrow no-break space):
+    // a caption made of them resyncs (review S1).
+    let p = one_clip();
+    let t = transcript(vec![
+        word("New York", 100, 500),
+        word("10\u{202F}000", 600, 900),
+    ]);
+    let c = captions_from_transcript(&p, "c1", &t, &art('a'), None, "t3", "st1").unwrap();
+    let made = apply(&p, c.ops).project;
+    let edited = apply(
+        &made,
+        vec![
+            CaptionSetText {
+                item: "cap1".into(),
+                text: "a b".into(),
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let c = caption_resync(&edited, "cap1", &t, &art('a'), None).unwrap();
+    let a = try_apply(&edited, c.ops).unwrap();
+    assert_eq!(block(&a.project, "cap1"), block(&made, "cap1"));
+}
+
+#[test]
+fn resync_refuses_a_caption_whose_words_left_its_source() {
+    // cap1 ("Hello world", words 0..2) merged with a typed caption: three words, the source
+    // still two. Timing them from the source span would drop or stretch a word (review S2).
+    let p = with_captions();
+    let typed: Op = fin_core::ItemInsert {
+        id: "$t".into(),
+        track: "t3".into(),
+        at: r("9/10"),
+        duration: r("1/2"),
+        mode: fin_core::InsertMode::Overwrite,
+        body: fin_core::ItemBody::Caption {
+            block: fin_core::CaptionBlock {
+                words: vec![w("typed", "0", "1/2")],
+                style: "st1".into(),
+                overrides: Default::default(),
+                source: None,
+            },
+        },
+    }
+    .into();
+    let p = apply(&p, vec![typed]).project;
+    let merged = apply(
+        &p,
+        vec![
+            CaptionMerge {
+                item: "cap1".into(),
+                with: "cap3".into(),
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let e = caption_resync(&merged, "cap1", &hello(), &art('a'), None).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("ARTIFACT_STALE", &json!("wordsChanged"))
+    );
+    // A typed text with another word count too.
+    let edited = apply(
+        &p,
+        vec![
+            CaptionSetText {
+                item: "cap1".into(),
+                text: "x y z".into(),
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let e = caption_resync(&edited, "cap1", &hello(), &art('a'), None).unwrap_err();
+    assert_eq!(e.details["reason"], json!("wordsChanged"));
+    // An empty source range (a split of edited text can leave one) cites no words.
+    let mut q = p.clone();
+    if let fin_core::ItemBody::Caption { block } = &mut q.timelines[0].tracks[2].items[0].body {
+        block.source.as_mut().unwrap().word_range = [1, 1];
+    }
+    let e = caption_resync(&q, "cap1", &hello(), &art('a'), None).unwrap_err();
+    assert_eq!(e.details["reason"], json!("wordsChanged"));
+    // The same text split otherwise still resyncs ("Hello world" as one word, its times
+    // from the span).
+    let mut q = p.clone();
+    if let fin_core::ItemBody::Caption { block } = &mut q.timelines[0].tracks[2].items[0].body {
+        block.words = vec![w("Hello world", "0", "4/5")];
+    }
+    assert!(caption_resync(&q, "cap1", &hello(), &art('a'), None).is_ok());
+}
+
+#[test]
+fn resync_after_a_trim_into_the_first_word_is_a_noop() {
+    // The clip starts inside "Hello" (source 300 ms): the import holds its start at 0. A resync
+    // straight after, and after a start trim into "world", changes nothing (review S3).
+    let p = project_with(vec![clip_op("$c", secs(0), rat(3, 10), secs(1), secs(5))]);
+    let c = captions_from_transcript(&p, "c1", &hello(), &art('a'), None, "t3", "st1").unwrap();
+    let made = apply(&p, c.ops).project;
+    let c = caption_resync(&made, "cap1", &hello(), &art('a'), None).unwrap();
+    assert!(c.ops.is_empty(), "{:?}", c.ops);
+    let trimmed = apply(&made, vec![start_trim("cap1", "7/20")]).project;
+    let c = caption_resync(&trimmed, "cap1", &hello(), &art('a'), None).unwrap();
+    assert!(c.ops.is_empty(), "{:?}", c.ops);
+}
+
+#[test]
+fn captions_fit_blocks_under_a_frame() {
+    // A one-word block of 20 ms with room after it grows to a frame (review S6).
+    let p = one_clip();
+    let t = transcript(vec![word("a", 0, 20), word("b", 2000, 2400)]);
+    let c = captions_from_transcript(&p, "c1", &t, &art('a'), None, "t3", "st1").unwrap();
+    let Op::ItemInsert(first) = &c.ops[0] else {
+        panic!()
+    };
+    assert_eq!(first.duration, rat(1, 30));
+    apply(&p, c.ops);
+    // With a style splitting at 10 ms pauses there is no room: the short block joins its
+    // neighbour, the one after it when it is the first, else the one before.
+    let style: Op = serde_json::from_value(
+        json!({"op": "style.add", "id": "$s", "name": "Tight", "from": "preset:bold",
+               "set": {"gap": "1/100"}}),
+    )
+    .unwrap();
+    let p = apply(&p, vec![style]).project;
+    let t = transcript(vec![word("a", 0, 20), word("b", 30, 400)]);
+    let c = captions_from_transcript(&p, "c1", &t, &art('a'), None, "t3", "st2").unwrap();
+    assert_eq!(c.echo["blocks"], json!(1));
+    let a = apply(&p, c.ops);
+    let b = block(&a.project, "cap1");
+    assert_eq!(
+        b.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(b.source.as_ref().unwrap().word_range, [0, 2]);
+    let t = transcript(vec![
+        word("a", 0, 300),
+        word("b", 310, 330),
+        word("c", 340, 700),
+    ]);
+    let c = captions_from_transcript(&p, "c1", &t, &art('a'), None, "t3", "st2").unwrap();
+    let a = apply(&p, c.ops);
+    let b = block(&a.project, "cap1");
+    assert_eq!(
+        b.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert_eq!(b.source.as_ref().unwrap().word_range, [0, 2]);
+    assert_eq!(item(&a.project, "cap1").duration, rat(33, 100));
+    assert_eq!(
+        block(&a.project, "cap2")
+            .source
+            .as_ref()
+            .unwrap()
+            .word_range,
+        [2, 3]
+    );
+}
+
+#[test]
+fn resync_remap_anchors_on_inner_edges() {
+    // The clip starts inside "Hello" (source 300 ms): the import held its start at 0. A newer
+    // transcript remaps by time through the words' inner edges ("Hello"'s end, "world"'s
+    // start), not the held span, so "world" keeps its place (source 590 ms at 0.29 s).
+    let p = project_with(vec![clip_op("$c", secs(0), rat(3, 10), secs(1), secs(5))]);
+    let c = captions_from_transcript(&p, "c1", &hello(), &art('a'), None, "t3", "st1").unwrap();
+    let made = apply(&p, c.ops).project;
+    let newer = transcript(vec![
+        word("Oh", 0, 60),
+        word("Hello", 110, 500),
+        word("world", 590, 900),
+    ]);
+    let orig = hello();
+    let c = caption_resync(&made, "cap1", &newer, &art('b'), Some((&art('a'), &orig))).unwrap();
+    assert_eq!(
+        ops_json(&c.ops)[0]["words"],
+        json!([{"text": "Hello", "start": "0", "end": "1/5"},
+               {"text": "world", "start": "29/100", "end": "3/5"}])
     );
 }

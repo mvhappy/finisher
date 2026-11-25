@@ -12,7 +12,7 @@ use common::stale::rebase_over;
 use common::*;
 use fin_core::analysis::{Transcript, WordRange};
 use fin_core::compose::{PaperMode, caption_resync, captions_from_transcript, paper_edit};
-use fin_core::{CaptionSetText, Op, Project, apply_committed};
+use fin_core::{CaptionSetText, Op, Project, Rational, apply_committed};
 use proptest::prelude::*;
 use transcript_support::*;
 
@@ -134,13 +134,16 @@ fn compose(base: &Project, t: &Transcript, r: &Req) -> Option<(Project, Vec<Op>)
         }
         Req::Resync => {
             let c = captions_from_transcript(base, "c1", t, &a, None, "t3", "st1").unwrap();
-            let made = try_apply(base, c.ops).ok()?.project;
+            let made = apply(base, c.ops).project;
+            // The same number of words, other texts (a typed correction).
+            let n = block(&made, "cap1").words.len();
+            let text = vec!["x"; n].join(" ");
             let edited = apply(
                 &made,
                 vec![
                     CaptionSetText {
                         item: "cap1".into(),
-                        text: "edited text".into(),
+                        text,
                     }
                     .into(),
                 ],
@@ -201,12 +204,8 @@ proptest! {
     fn builders_in_property_generators(c in case(), r in req(), k in 0u8..2) {
         let t = c.transcript();
         let Some((base, ops)) = compose(&c.project(), &t, &r) else { return Ok(()) };
-        let applied = match try_apply(&base, ops.clone()) {
-            Ok(a) => a,
-            // A caption block shorter than a frame is the insert's to refuse.
-            Err(e) if matches!(r, Req::Captions(_)) && e.code == "INVALID_RANGE" => return Ok(()),
-            Err(e) => return Err(TestCaseError::fail(format!("{r:?}: {e:?} for {ops:?}"))),
-        };
+        let applied = try_apply(&base, ops.clone())
+            .map_err(|e| TestCaseError::fail(format!("{r:?}: {e:?} for {ops:?}")))?;
         assert_well_formed(&applied.project);
         // Replay: the committed tx re-run from the base.
         let replayed = apply_committed(&base, &tx(ops.clone()), &applied.bindings);
@@ -216,21 +215,131 @@ proptest! {
         // Rebase over a concurrent edit.
         let other = theirs(k);
         prop_assume!(try_apply(&base, vec![other.clone()]).is_ok());
-        let ab = rebase_over(&base, vec![other.clone()], ops.clone()).ok().map(|x| x.applied.project);
-        let ba = rebase_over(&base, ops.clone(), vec![other.clone()]).ok().map(|x| x.applied.project);
-        if let (Some(ab), Some(ba)) = (&ab, &ba) {
-            prop_assert_eq!(shape(ab), shape(ba), "{:?} vs {:?}", r, other);
-        }
-        if let (Req::Paper(..), Some(ab)) = (&r, &ab) {
+        // Neither edit touches what the other does: both orders merge, and converge.
+        let ab = rebase_over(&base, vec![other.clone()], ops.clone());
+        let ba = rebase_over(&base, ops.clone(), vec![other.clone()]);
+        let (ab, ba) = match (ab, ba) {
+            (Ok(ab), Ok(ba)) => (ab.applied.project, ba.applied.project),
+            (ab, ba) => {
+                return Err(TestCaseError::fail(format!(
+                    "{r:?} vs {other:?}: {:?} / {:?}",
+                    ab.err(),
+                    ba.err()
+                )))
+            }
+        };
+        prop_assert_eq!(shape(&ab), shape(&ba), "{:?} vs {:?}", r, other);
+        if let Req::Paper(..) = &r {
             // The stale paper edit equals the same request composed at the head.
             let head = apply(&base, vec![other.clone()]).project;
             let (_, fresh) = compose(&head, &t, &r).unwrap();
             let fresh = try_apply(&head, fresh);
             prop_assert!(fresh.is_ok(), "{:?}", fresh);
-            prop_assert_eq!(shape(ab), shape(&fresh.unwrap().project));
+            prop_assert_eq!(shape(&ab), shape(&fresh.unwrap().project));
         }
-        if matches!(r, Req::Paper(..)) && k == 0 {
-            prop_assert!(ab.is_some(), "a paper edit conflicts with an insert before it");
+    }
+
+    /// A resync straight after the import changes nothing, whatever the clip's `sourceIn` and
+    /// speed and a trim of the caption since; after a typed correction a resync restores the
+    /// words, and a second resync changes nothing (review S3).
+    #[test]
+    fn resync_after_import_is_a_noop(c in case(), edge in any::<bool>(), frames in -6i64..12) {
+        let t = c.transcript();
+        let base = c.project();
+        prop_assume!(shown(&base, &t).is_some());
+        let made = captions_from_transcript(&base, "c1", &t, &art('a'), None, "t3", "st1").unwrap();
+        let made = apply(&base, made.ops).project;
+        let fresh = made.clone();
+        let trim = fin_core::ItemTrim {
+            item: "cap1".into(),
+            edge: if edge { fin_core::Edge::Start } else { fin_core::Edge::End },
+            delta: rat(frames, 30),
+            mode: fin_core::TrimMode::Overwrite,
+            alone: false,
+        };
+        let made = match try_apply(&made, vec![trim.into()]) {
+            Ok(a) => a.project,
+            Err(_) => made,
+        };
+        let again = caption_resync(&made, "cap1", &t, &art('a'), None);
+        let again = match again {
+            Ok(c) => c,
+            // A trim may hide every word.
+            Err(e) if e.details["reason"] == "remapEmpty" => return Ok(()),
+            Err(e) => return Err(TestCaseError::fail(format!("{e:?}"))),
+        };
+        prop_assert!(again.ops.is_empty(), "{:?}", again.ops);
+        // Twice is once, from a typed correction of the fresh import.
+        let n = block(&fresh, "cap1").words.len();
+        let edited = apply(
+            &fresh,
+            vec![CaptionSetText { item: "cap1".into(), text: vec!["x"; n].join(" ") }.into()],
+        )
+        .project;
+        let once = caption_resync(&edited, "cap1", &t, &art('a'), None).unwrap();
+        let once = apply(&edited, once.ops).project;
+        let twice = caption_resync(&once, "cap1", &t, &art('a'), None).unwrap();
+        prop_assert!(twice.ops.is_empty(), "{:?}", twice.ops);
+    }
+
+    /// A paper edit of a clip linked with an audio clip of other extents keeps them in sync:
+    /// every group after it holds pieces whose `start − sourceIn` moved alike (review B1).
+    #[test]
+    fn paper_edits_keep_linked_members_in_sync(
+        c in case(),
+        lead in -30i64..30,
+        tail in -30i64..30,
+        fr in prop::collection::vec((0u8..16, 0u8..16), 1..3),
+        keep in any::<bool>(),
+    ) {
+        let t = c.transcript();
+        let at = rat(c.at_frames + 30, 30);
+        let len = rat(c.len_frames, 30);
+        let a_at = (at + rat(lead, 30)).unwrap();
+        let a_len = (len + rat(tail - lead, 30)).unwrap();
+        prop_assume!(a_len > rat(1, 30));
+        let audio: Op = fin_core::ItemInsert {
+            id: "$au".into(),
+            track: "t2".into(),
+            at: a_at,
+            duration: a_len,
+            mode: fin_core::InsertMode::Ripple,
+            body: fin_core::ItemBody::Clip { asset: "$a".into(), source_in: secs(5), speed: secs(1) },
+        }
+        .into();
+        let link: Op = fin_core::ItemLink { items: vec!["$c".into(), "$au".into()], id: "$l".into() }.into();
+        let base = project_with(vec![
+            clip_op("$c", at, rat(c.source_in_ms, 1000), rat(c.speed.0, c.speed.1), len),
+            audio,
+            link,
+        ]);
+        let Some(s) = shown(&base, &t) else { return Ok(()) };
+        let mode = if keep { PaperMode::Keep } else { PaperMode::Cut };
+        let composed = match paper_edit(&base, "c1", &t, &ranges(s, &fr), mode, false) {
+            Ok(x) => x,
+            Err(e) if e.code == "INVALID_REQUEST" => return Ok(()),
+            Err(e) => return Err(TestCaseError::fail(format!("{e:?}"))),
+        };
+        let applied = try_apply(&base, composed.ops.clone())
+            .map_err(|e| TestCaseError::fail(format!("{e:?} for {:?}", composed.ops)))?;
+        assert_well_formed(&applied.project);
+        prop_assert_eq!(&undo(&applied), &base);
+        // `start − sourceIn / speed` of each piece moved by the same time in every group.
+        let z = |i: &fin_core::Item| {
+            let fin_core::ItemBody::Clip { source_in, speed, .. } = &i.body else { unreachable!() };
+            i.start.checked_sub(source_in.checked_div(*speed).unwrap()).unwrap()
+        };
+        let z0: Vec<Rational> = ["c1", "c2"].iter().map(|id| z(item(&base, id))).collect();
+        let mut groups: std::collections::BTreeMap<String, Vec<Rational>> = Default::default();
+        for (k, tr) in applied.project.timelines[0].tracks[..2].iter().enumerate() {
+            for i in &tr.items {
+                if let Some(l) = &i.common.link {
+                    groups.entry(l.clone()).or_default().push((z(i) - z0[k]).unwrap());
+                }
+            }
+        }
+        for (g, moved) in groups {
+            prop_assert!(moved.windows(2).all(|w| w[0] == w[1]), "group {}: {:?}", g, moved);
         }
     }
 }

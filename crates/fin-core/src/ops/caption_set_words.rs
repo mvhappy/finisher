@@ -8,7 +8,7 @@
 //!   and not overlapping ([`check_caption_words`]).
 //! - A client's (policy, [`check_client`]): the track is not locked (`TRACK_LOCKED`); at most
 //!   [`crate::captions::MAX_CAPTION_WORDS`] words (`CAPTION_TOO_LONG`); each word's text is
-//!   not empty, holds no whitespace, control or bidi character
+//!   not blank and holds no control or bidi character (the transcript's rule)
 //!   ([`crate::analysis::forbidden_char`]; `INVALID_OP`); every time lies inside the block's
 //!   shown range `[0, duration]` (`INVALID_RANGE`); a `source` names an artifact ref
 //!   (`ar:<kind>:<hex16>`) and a non-empty word range (`INVALID_OP`).
@@ -96,21 +96,20 @@ pub(crate) fn apply(
 /// shown range `[0, duration]`, and the source's shape.
 fn check_client(s: &CaptionSetWords, duration: Rational) -> Result<(), CoreError> {
     for (k, w) in s.words.iter().enumerate() {
-        let bad = w
-            .text
-            .chars()
-            .find(|&c| c.is_whitespace() || forbidden_char(c));
-        if w.text.is_empty() || bad.is_some() {
+        // The transcript's rule (`Transcript::validate`): some text, no control or bidi
+        // character; a transcript word may hold a space ("New York", "10 000").
+        let bad = w.text.chars().find(|&c| forbidden_char(c));
+        if w.text.trim().is_empty() || bad.is_some() {
             let cp = bad.map(|c| format!("U+{:04X}", u32::from(c)));
             return Err(CoreError::new(
                 "INVALID_OP",
                 format!(
-                    "word {k} ({:?}) is empty or holds a space, control or bidi character",
+                    "word {k} ({:?}) is blank or holds a control or bidi character",
                     w.text
                 ),
             )
             .with_details(json!({ "item": s.item, "path": "words", "word": k, "codePoint": cp }))
-            .with_fix("give each word some text, without spaces, control or bidi characters"));
+            .with_fix("give each word some text, without control or bidi characters"));
         }
     }
     check_caption_words(&s.words, Some(duration))?;

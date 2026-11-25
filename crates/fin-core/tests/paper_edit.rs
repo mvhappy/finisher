@@ -132,16 +132,10 @@ fn paper_keep_inverts_ranges() {
             ripple("c1"),
         ]
     );
-    let cut = paper_edit(
-        &p,
-        "c1",
-        &four(),
-        &[wr(0, 0), wr(2, 3)],
-        PaperMode::Cut,
-        false,
-    )
-    .unwrap();
-    assert_eq!(keep.ops, cut.ops);
+    // Away from the clip's edges keep and cut agree: keeping w1..w3 is cutting w0.
+    let keep_tail = paper_edit(&p, "c1", &four(), &[wr(1, 3)], PaperMode::Keep, false).unwrap();
+    let cut_head = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    assert_eq!(keep_tail.ops, cut_head.ops);
     assert_eq!(keep.echo["mode"], json!("keep"));
     let a = apply(&p, keep.ops);
     assert_eq!(
@@ -171,7 +165,7 @@ fn paper_no_fillers() {
 
 #[test]
 fn paper_one_transaction_ripple() {
-    // c1 [0, 10) and c2 [10, 15): cutting w1 and w3 removes 1.0 s and 1.0 s, rippling c2.
+    // c1 [0, 10) and c2 [10, 15): cutting w1 and w3 removes 1.0 s and 0.7 s, rippling c2.
     let p = project_with(vec![
         clip_op("$c", secs(0), secs(0), secs(1), secs(10)),
         clip_op("$d", secs(10), secs(20), secs(1), secs(5)),
@@ -185,10 +179,12 @@ fn paper_one_transaction_ripple() {
         false,
     )
     .unwrap();
-    // Gap w2–w3 2.4–3.0, midpoint 2.7 (81/30); w3 runs to the last word: to the clip's end.
+    // Gap w2–w3 2.4–3.0, midpoint 2.7 (81/30); w3 is the last word: the cut stops at the
+    // boundary nearest its end, 3.4 (102/30), and the tail stays.
     assert_eq!(
         c.ops,
         vec![
+            split("c1", rat(17, 5), "$cut4"),
             split("c1", rat(27, 10), "$cut3"),
             split("c1", rat(17, 10), "$cut2"),
             split("c1", rat(7, 10), "$cut1"),
@@ -201,8 +197,9 @@ fn paper_one_transaction_ripple() {
         rows(&a.project, 0),
         [
             ("c1".to_string(), secs(0), rat(7, 10), secs(0)),
-            ("c4".to_string(), rat(7, 10), secs(1), rat(17, 10)),
-            ("c2".to_string(), rat(17, 10), secs(5), secs(20)),
+            ("c5".to_string(), rat(7, 10), secs(1), rat(17, 10)),
+            ("c3".to_string(), rat(17, 10), rat(33, 5), rat(17, 5)),
+            ("c2".to_string(), rat(83, 10), secs(5), secs(20)),
         ]
     );
     assert_well_formed(&a.project);
@@ -296,4 +293,303 @@ fn builders_have_inverses() {
         let a = apply(&captioned, c.ops);
         assert_eq!(undo(&a), captioned, "{mode:?}");
     }
+}
+
+#[test]
+fn paper_cut_keeps_the_lead_in_and_tail() {
+    // Words at 0.5–0.9, 1.5–1.9 and 2.5–2.9 s of a 10 s clip.
+    let p = one_clip();
+    let t = transcript(vec![
+        word("a", 500, 900),
+        word("b", 1500, 1900),
+        word("c", 2500, 2900),
+    ]);
+    // Cutting the first word stops at the boundary nearest its start (15/30): the lead-in stays.
+    let c = paper_edit(&p, "c1", &t, &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    assert_eq!(
+        c.ops,
+        vec![
+            split("c1", rat(6, 5), "$cut2"),
+            split("c1", rat(1, 2), "$cut1"),
+            ripple("$cut1")
+        ]
+    );
+    // Cutting the last word stops at the boundary nearest its end (87/30): the tail stays.
+    let c = paper_edit(&p, "c1", &t, &[wr(2, 2)], PaperMode::Cut, false).unwrap();
+    assert_eq!(
+        c.ops,
+        vec![
+            split("c1", rat(29, 10), "$cut2"),
+            split("c1", rat(11, 5), "$cut1"),
+            ripple("$cut1")
+        ]
+    );
+    // Keep goes to the clip's edges.
+    let k = paper_edit(&p, "c1", &t, &[wr(1, 1)], PaperMode::Keep, false).unwrap();
+    assert_eq!(
+        k.ops,
+        vec![
+            split("c1", rat(11, 5), "$cut2"),
+            split("c1", rat(6, 5), "$cut1"),
+            ripple("$cut2"),
+            ripple("c1"),
+        ]
+    );
+}
+
+#[test]
+fn paper_cut_snaps_to_a_clip_edge_under_a_frame() {
+    // A clip starting off the frame grid, at 1/100 s: the first word starts at source 30 ms,
+    // timeline 1/25, whose nearest boundary 1/30 would leave 7/300 s (under a frame) before
+    // it: the removal reaches the clip's start.
+    let p = project_with(vec![clip_op("$c", rat(1, 100), secs(0), secs(1), secs(5))]);
+    let t = transcript(vec![word("a", 30, 400), word("b", 1000, 1400)]);
+    let c = paper_edit(&p, "c1", &t, &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    // Gap 0.41–1.01 s on the timeline, midpoint 0.71: boundary 21/30; offset 7/10 − 1/100.
+    assert_eq!(
+        c.ops,
+        vec![split("c1", rat(69, 100), "$cut1"), ripple("c1")]
+    );
+    // With room for a frame the lead-in stays: the word at source 100 ms (timeline 11/100,
+    // boundary 1/10) leaves 9/100 s.
+    let t = transcript(vec![word("a", 100, 400), word("b", 1000, 1400)]);
+    let c = paper_edit(&p, "c1", &t, &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    assert_eq!(
+        c.ops,
+        vec![
+            split("c1", rat(69, 100), "$cut2"),
+            split("c1", rat(9, 100), "$cut1"),
+            ripple("$cut1")
+        ]
+    );
+}
+
+#[test]
+fn paper_cut_tie_takes_the_later_boundary() {
+    // The gap 0.1–0.2 s has its midpoint at 4.5 frames: 5/30, not 4/30; the gap 0.6–1.5 s at
+    // 31.5 frames: 32/30.
+    let t = transcript(vec![
+        word("a", 0, 100),
+        word("b", 200, 600),
+        word("c", 1500, 1900),
+    ]);
+    let c = paper_edit(&one_clip(), "c1", &t, &[wr(1, 1)], PaperMode::Cut, false).unwrap();
+    assert_eq!(
+        c.ops,
+        vec![
+            split("c1", rat(16, 15), "$cut2"),
+            split("c1", rat(1, 6), "$cut1"),
+            ripple("$cut1")
+        ]
+    );
+}
+
+#[test]
+fn paper_cut_merges_a_kept_piece_under_a_frame() {
+    // Cutting w1 and w3 keeps w2 (1.02–1.03 s), but both cuts around it land on 31/30: the
+    // kept piece is empty and the two removals are one.
+    let t = transcript(vec![
+        word("w0", 0, 400),
+        word("w1", 1000, 1010),
+        word("w2", 1020, 1030),
+        word("w3", 1040, 1400),
+        word("w4", 3000, 3400),
+    ]);
+    let c = paper_edit(
+        &one_clip(),
+        "c1",
+        &t,
+        &[wr(1, 1), wr(3, 3)],
+        PaperMode::Cut,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        c.ops,
+        vec![
+            split("c1", rat(11, 5), "$cut2"),
+            split("c1", rat(7, 10), "$cut1"),
+            ripple("$cut1")
+        ]
+    );
+    assert_eq!(
+        c.echo["removed"],
+        json!([{"words": [1, 3], "timeline": ["7/10", "11/5"]}])
+    );
+}
+
+/// `c1` (video, t1, 0–10 s from source 0) linked with an audio clip on t2 at `[at, at + len)`
+/// from source `src`.
+fn linked(at: Rational, len: Rational, src: Rational) -> fin_core::Project {
+    let audio: Op = ItemInsert {
+        id: "$d".into(),
+        track: "t2".into(),
+        at,
+        duration: len,
+        mode: InsertMode::Ripple,
+        body: ItemBody::Clip {
+            asset: "$a".into(),
+            source_in: src,
+            speed: secs(1),
+        },
+    }
+    .into();
+    let link: Op = ItemLink {
+        items: vec!["$c".into(), "$d".into()],
+        id: "$l".into(),
+    }
+    .into();
+    project_with(vec![
+        clip_op("$c", secs(0), secs(0), secs(1), secs(10)),
+        audio,
+        link,
+    ])
+}
+
+/// Track `t`'s clips as `(start, duration, sourceIn)` and their link groups.
+fn pieces(p: &fin_core::Project, t: usize) -> Vec<(Rational, Rational, Rational, Option<String>)> {
+    p.timelines[0].tracks[t]
+        .items
+        .iter()
+        .map(|i| {
+            (
+                i.start,
+                i.duration,
+                i.source_in().unwrap(),
+                i.common.link.clone(),
+            )
+        })
+        .collect()
+}
+
+/// Every link group's members show the same source offset as before: `start − sourceIn` of
+/// the audio minus that of the video is `want`.
+fn in_sync(p: &fin_core::Project, want: Rational) {
+    let (v, a) = (pieces(p, 0), pieces(p, 1));
+    for (vs, _, vsrc, vl) in &v {
+        for (as_, _, asrc, al) in &a {
+            if vl.is_some() && vl == al {
+                let d = ((*as_ - *asrc).unwrap() - (*vs - *vsrc).unwrap()).unwrap();
+                assert_eq!(d, want, "{v:?} / {a:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn paper_cut_keeps_a_later_linked_member_in_sync() {
+    // Audio [3, 10) from source 0: cutting w0 removes [0, 0.7) of the video only; the audio
+    // keeps all 7 s and moves back 0.7 s with the video's content.
+    let p = linked(secs(3), secs(7), secs(0));
+    let c = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    let a = apply(&p, c.ops);
+    let (v, au) = (pieces(&a.project, 0), pieces(&a.project, 1));
+    assert_eq!((v.len(), au.len()), (1, 1));
+    assert_eq!((v[0].0, v[0].1, v[0].2), (secs(0), rat(93, 10), rat(7, 10)));
+    assert_eq!((au[0].0, au[0].1, au[0].2), (rat(23, 10), secs(7), secs(0)));
+    assert!(v[0].3.is_some() && v[0].3 == au[0].3, "relinked");
+    in_sync(&a.project, secs(3));
+    assert_eq!(undo(&a), p);
+}
+
+#[test]
+fn paper_cut_keeps_a_member_starting_inside_the_removal_in_sync() {
+    // Audio [1, 10) from source 0; cutting w1 removes [0.7, 1.7): the audio loses [1, 1.7)
+    // and its rest lines up with the video's again at 0.7.
+    let p = linked(secs(1), secs(9), secs(0));
+    let c = paper_edit(&p, "c1", &four(), &[wr(1, 1)], PaperMode::Cut, false).unwrap();
+    let a = apply(&p, c.ops);
+    let au = pieces(&a.project, 1);
+    assert_eq!(au.len(), 1);
+    assert_eq!(
+        (au[0].0, au[0].1, au[0].2),
+        (rat(7, 10), rat(83, 10), rat(7, 10))
+    );
+    in_sync(&a.project, secs(1));
+    assert_eq!(undo(&a), p);
+}
+
+#[test]
+fn paper_cut_leaves_a_member_ending_before_it() {
+    // Audio [0, 2.5): cutting w3 (2.7–3.4) does not reach it.
+    let p = linked(secs(0), rat(5, 2), secs(0));
+    let c = paper_edit(&p, "c1", &four(), &[wr(3, 3)], PaperMode::Cut, false).unwrap();
+    let a = apply(&p, c.ops);
+    let au = pieces(&a.project, 1);
+    assert_eq!((au[0].0, au[0].1, au[0].2), (secs(0), rat(5, 2), secs(0)));
+    in_sync(&a.project, secs(0));
+    assert_eq!(undo(&a), p);
+}
+
+#[test]
+fn paper_cut_cuts_members_extending_past_both_sides() {
+    // An L-cut: audio [0, 12). Keeping w0 removes [0.7, 10): the audio loses the same and its
+    // tail past the video's end follows; then a J-cut: the video [1, 10) inside audio [0, 10).
+    let p = linked(secs(0), secs(12), secs(0));
+    let c = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Keep, false).unwrap();
+    let a = apply(&p, c.ops);
+    let au = pieces(&a.project, 1);
+    assert_eq!(
+        au.iter().map(|x| (x.0, x.1, x.2)).collect::<Vec<_>>(),
+        [
+            (secs(0), rat(7, 10), secs(0)),
+            (rat(7, 10), secs(2), secs(10))
+        ]
+    );
+    in_sync(&a.project, secs(0));
+    assert_eq!(undo(&a), p);
+    let audio: Op = ItemInsert {
+        id: "$d".into(),
+        track: "t2".into(),
+        at: secs(0),
+        duration: secs(10),
+        mode: InsertMode::Ripple,
+        body: ItemBody::Clip {
+            asset: "$a".into(),
+            source_in: secs(0),
+            speed: secs(1),
+        },
+    }
+    .into();
+    let link: Op = ItemLink {
+        items: vec!["$c".into(), "$d".into()],
+        id: "$l".into(),
+    }
+    .into();
+    let q = project_with(vec![
+        clip_op("$c", secs(1), secs(1), secs(1), secs(9)),
+        audio,
+        link,
+    ]);
+    let c = paper_edit(&q, "c1", &four(), &[wr(2, 2)], PaperMode::Cut, false).unwrap();
+    let a = apply(&q, c.ops);
+    assert_eq!(pieces(&a.project, 0).len(), 2);
+    assert_eq!(pieces(&a.project, 1).len(), 2);
+    in_sync(&a.project, secs(0));
+    assert_eq!(undo(&a), q);
+}
+
+#[test]
+fn paper_cut_refuses_to_move_a_member_over_another_item() {
+    // Audio [3, 10) linked, and an unrelated audio clip [2.5, 3) before it: moving back 0.7 s
+    // would cover it.
+    let other: Op = ItemInsert {
+        id: "$o".into(),
+        track: "t2".into(),
+        at: rat(5, 2),
+        duration: rat(1, 2),
+        mode: InsertMode::Ripple,
+        body: ItemBody::Clip {
+            asset: "a1".into(),
+            source_in: secs(50),
+            speed: secs(1),
+        },
+    }
+    .into();
+    let p = apply(&linked(secs(3), secs(7), secs(0)), vec![other]).project;
+    let e = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_REQUEST", &json!("linkedNoRoom"))
+    );
 }
