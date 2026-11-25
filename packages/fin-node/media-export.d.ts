@@ -25,7 +25,10 @@ export declare function templateFind(name: string): FormatTemplate | null;
  * with `maxBytes` as the cap (`SHM_REFUSED`: a link, a hard link, over the cap), demuxes it and
  * holds it against the worker's `report`: the size, exactly one video and one audio track, the
  * codecs, the coded size, the frame count, the video's duration, the audio's rate and channels and
- * its presented samples. Rejects `PLAN_MISMATCH {reason: exportReport, what, expected, actual}`.
+ * its presented samples. The demux expands at most 1,048,576 samples a track (the in-process
+ * probe's limit, #778): a file over it is `PLAN_MISMATCH {what: "container", actual: "MEDIA_LIMIT",
+ * limit, max}`, refused before its tables are expanded. Rejects `PLAN_MISMATCH {reason:
+ * exportReport, what, expected, actual}`.
  */
 export declare function checkExportOutput(path: string, report: ExportReport, maxBytes: number): Promise<void>;
 

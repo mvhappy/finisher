@@ -6,7 +6,8 @@
 //!   and one audio track and nothing else, the codecs, the coded size, the frame count and the
 //!   video's duration, the audio's rate and channels and the samples presented after its priming
 //!   and padding. A difference is `PLAN_MISMATCH {reason: exportReport, what}` (internal, never
-//!   retried): the worker answered about another file than the one it wrote.
+//!   retried): the worker answered about another file than the one it wrote. The demux expands
+//!   at most the in-process probe's samples a track (`export_verify.rs`, #778).
 //! - `exportFileMatches(path, bytes, blake3)`: whether the file at a destination is the one the
 //!   report describes (a regular file of that size and BLAKE3), the commit's idempotence check.
 //! - `exportCommitBound(templateJson, from, to)`: an upper bound of an export's size cap
@@ -21,11 +22,9 @@
 //! - `exportTemplateSupport(templateJson, purpose, capsJson?)`: `null` when an encoder here
 //!   serves the template, else the refusal (`fin render --list-templates`, Task 15).
 
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::PathBuf;
 
-use fin_container::Limits;
-use fin_container::demux::Demuxer;
 use fin_core::{CoreError, Rational};
 use fin_media::export::facts::RenderFacts;
 use fin_media::export::preflight::commit_bound;
@@ -33,75 +32,11 @@ use fin_media::export::template::FormatTemplate;
 use fin_media::jobs::ExportReport;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{guarded, reject};
 
 type Res<T> = std::result::Result<T, CoreError>;
-
-fn mismatch(what: &str, expected: Value, actual: Value) -> CoreError {
-    CoreError::new(
-        "PLAN_MISMATCH",
-        format!("the exported file's {what} is not what the worker reported"),
-    )
-    .with_details(
-        json!({ "reason": "exportReport", "what": what, "expected": expected, "actual": actual }),
-    )
-    .with_fix("run the export again; report it if it repeats (nothing was committed)")
-}
-
-fn same<T: PartialEq + serde::Serialize>(what: &str, want: T, got: T) -> Res<()> {
-    if want == got {
-        Ok(())
-    } else {
-        Err(mismatch(what, json!(want), json!(got)))
-    }
-}
-
-/// The checks of `checkExportOutput` (module docs).
-pub fn check(path: &std::path::Path, report: &ExportReport, cap: u64) -> Res<()> {
-    let file = fin_shm::checked_open(path, cap)?;
-    let size = file
-        .metadata()
-        .map_err(|e| CoreError::new("IO_ERROR", e.to_string()))?
-        .len();
-    same("bytes", report.bytes, size)?;
-    let demux = Demuxer::open(BufReader::new(file), &Limits::default())
-        .map_err(|e| mismatch("container", json!("mp4"), json!(e.code)))?;
-    let info = demux.info();
-    let (Some(v), Some(a), Some(ai)) = (demux.video(), demux.audio(), info.audio.as_ref()) else {
-        return Err(mismatch(
-            "tracks",
-            json!(["video", "audio"]),
-            json!([demux.video().is_some(), demux.audio().is_some()]),
-        ));
-    };
-    same("tracks", 0, info.ignored.len())?;
-    same("videoCodec", report.video.codec, v.params.codec)?;
-    same("size", report.size, v.coded)?;
-    let frames = v.table.len() as u64;
-    same("frames", report.frames, frames)?;
-    same("frames", report.frames, v.sample_count() as u64)?;
-    let ts = i64::from(v.table.timescale());
-    let start = v.table.frames().first().map_or(0, |f| f.pts);
-    let shown = Rational::new(v.table.end_ticks() - start, ts)
-        .map_err(|e| mismatch("duration", json!(report.duration), json!(e.code)))?;
-    same("start", 0, start)?;
-    same("duration", report.duration, shown)?;
-    same("audioCodec", report.audio.codec, ai.codec)?;
-    same(
-        "audioFormat",
-        (report.audio.rate, report.audio.channels),
-        (ai.sample_rate, ai.channels),
-    )?;
-    same("audioFormat", ai.sample_rate, a.timescale)?;
-    let total: u64 = (0..a.sample_count())
-        .filter_map(|i| a.sample(i))
-        .map(|s| u64::from(s.duration))
-        .sum();
-    let presented = total.saturating_sub(u64::from(ai.priming) + u64::from(ai.padding));
-    same("samples", report.verify.samples, presented)
-}
 
 /// Whether `path` is a regular file of `bytes` bytes whose BLAKE3 is `blake3` (lowercase hex). A
 /// missing file is `false`; a link or a folder is `false`; read errors are `IO_ERROR`; a set
@@ -168,7 +103,7 @@ impl Task for ExportCheckTask {
                                 .with_details(json!({ "field": "report" })),
                         )
                     })?;
-                check(&self.path, &report, self.cap).map_err(reject)
+                super::export_verify::check(&self.path, &report, self.cap).map_err(reject)
             },
             || {},
         )
