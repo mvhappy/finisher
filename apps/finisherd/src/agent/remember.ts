@@ -141,7 +141,14 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "the session's project is not on this server", { projectId: s.projectId }, "open the project, or remember with projectLocal");
   // A portable card writes its portable name, still the one it was asked with (module docs).
   if (portable !== undefined && portableAt(command, dir, d.platform) !== portable) {
-    throw finError("INVALID_REQUEST", `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked): it can be remembered for session or projectLocal only, not project`, { field: "remember", reason: "portableChanged", approval: a.id, scope }, "answer with remember session or projectLocal, or without remember");
+    // The other scopes only where the card offers them (a portable-only card offers none: its host path no rule can hold).
+    const other = exactlyRememberable(command) ? "session or projectLocal" : undefined;
+    throw finError(
+      "INVALID_REQUEST",
+      `approval ${a.id}'s file is no longer ${portable} (moved or linked since it was asked): ${other === undefined ? "it cannot be remembered now" : `it can be remembered for ${other} only, not project`}`,
+      { field: "remember", reason: "portableChanged", approval: a.id, scope },
+      other === undefined ? "answer without remember" : `answer with remember ${other}, or without remember`,
+    );
   }
   const stored = portable ?? command;
   const path = join(dir, REMEMBERED_FILE);
