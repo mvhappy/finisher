@@ -774,7 +774,7 @@ describe("emptied folders (#668)", () => {
     write(`${STAGING_DIR}/leftover`, "s", 2 * 3_600_000);
     const { listed, done } = await listThenDelete();
     expect(listed.foldersTotal).toBe(0);
-    expect(done.deleted).toHaveLength(8);
+    expect(done.deletedFiles).toHaveLength(8);
     expect(done.foldersTotal).toBe(4);
     for (const gone of ["workspace/S1/a", "workspace/shared/look/old"]) expect(existsSync(join(dir, gone)), gone).toBe(false);
     for (const kept of ["workspace/S1", "workspace/S1/keep", "workspace/S1/was-empty", "workspace/shared/look", "workspace/shared/look/new", "workspace/shared/qa", "workspace/shared", "workspace", "assets", STAGING_DIR]) {
@@ -791,8 +791,8 @@ describe("emptied folders (#668)", () => {
     let asked = 0;
     deps = { ...deps, session: (id) => ({ ...sessions.get(id)!, status: asked++ === 0 ? "ended" : "running" }) as Session };
     const done = await gc({ list: l.list });
-    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
-    expect(done.folders).toBe(0);
+    expect(done.deletedFiles).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.foldersTotal).toBe(0);
     expect(existsSync(join(dir, "workspace/S1/a/b"))).toBe(true);
   });
 
@@ -802,8 +802,8 @@ describe("emptied folders (#668)", () => {
     const l = await dry();
     write("workspace/S1/a/b/new.png", "n");
     const done = await gc({ list: l.list });
-    expect(done.deleted).toEqual(["workspace/S1/a/b/x.png"]);
-    expect(done.folders).toBe(0);
+    expect(done.deletedFiles).toEqual(["workspace/S1/a/b/x.png"]);
+    expect(done.foldersTotal).toBe(0);
     expect(existsSync(join(dir, "workspace/S1/a/b/new.png"))).toBe(true);
   });
 });
