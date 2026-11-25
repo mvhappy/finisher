@@ -217,8 +217,8 @@ const ALLOWED: &[(&str, &str, &str, usize, Class)] = &[
     ("paths.rs", "write_atomic", "fs::rename", 1, ServerData),
     ("paths.rs", "write_atomic", "fsio::sync_dir", 1, ServerData),
     ("paths.rs", "write_atomic", "fsio::sync_file", 1, ServerData),
-    ("project_file.rs", "read_project_file", "LocalFolder::open", 1, OtherPath),
-    ("project_file.rs", "read_project_file_once", "LocalFolder::open", 1, OtherPath),
+    ("project_file/mod.rs", "read_project_file", "LocalFolder::open", 1, OtherPath),
+    ("project_file/mod.rs", "read_project_file_once", "LocalFolder::open", 1, OtherPath),
     ("rebuild/check.rs", "damaged", "File::open", 1, ServerData),
     ("rebuild/files.rs", "copies", "fs::read_dir", 1, ServerData),
     ("rebuild/files.rs", "kept_name", ".exists", 2, ServerData),
@@ -302,7 +302,7 @@ const MODULES: &[&str] = &["fs", "fsio", "reserved", "project_file", "paths", "s
 fn home(module: &str) -> &'static str {
     match module {
         "reserved" => "reserved.rs",
-        "project_file" => "project_file.rs",
+        "project_file" => "project_file/",
         "paths" => "paths.rs",
         "scan" => "scan/",
         _ => "",
