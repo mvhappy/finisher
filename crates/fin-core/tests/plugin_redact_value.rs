@@ -74,6 +74,22 @@ fn a_bare_known_root_reads_folder() {
         redact_value_in(&mut v, &roots);
         assert_eq!(v, json!({ "dir": FOLDER }), "{b:?}");
     }
+    // Trailing sentence punctuation stays outside, as in text.
+    for (b, want) in [
+        ("/Users/x.", "<folder>."),
+        ("/Users/x/!", "<folder>!"),
+        ("/Users/x:", "<folder>:"),
+        ("/Users/x?", "<folder>?"),
+        ("/Users/x/a.mov.", "a.mov."),
+    ] {
+        let home = Roots::with_case_folding(["/Users/x"], false);
+        let mut v = json!(b);
+        redact_value_in(&mut v, &home);
+        let mut t = json!(format!("see {b}"));
+        redact_value_in(&mut t, &home);
+        assert_eq!(v, json!(want), "{b:?}");
+        assert_eq!(t, json!(format!("see {want}")), "in text: {b:?}");
+    }
     // Nothing naming a file below the root (`.`, `..`, a `file:` URL's query or fragment): the
     // root itself, as the in-text rule reads it.
     let home = Roots::with_case_folding(["/Users/x"], false);

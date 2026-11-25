@@ -182,6 +182,11 @@ pub fn redact_value_in(v: &mut serde_json::Value, roots: &Roots) {
     use serde_json::Value;
     match v {
         Value::String(s) if roots.is_root(s) => FOLDER.clone_into(s),
+        // A bare root before sentence punctuation (`/Users/x.`), as the in-text rule reads it.
+        Value::String(s) if bare_before_punctuation(s, roots) => {
+            let tail = s.len() - s.trim_end_matches(['.', ':', '!', '?']).len();
+            *s = format!("{FOLDER}{}", &s[s.len() - tail..]);
+        }
         Value::String(s) => {
             redact(s);
             if let Cow::Owned(t) = redact_text(s, roots) {
@@ -204,6 +209,13 @@ pub fn redact_value_in(v: &mut serde_json::Value, roots: &Roots) {
         Value::Object(fields) => fields.values_mut().for_each(|f| redact_value_in(f, roots)),
         _ => {}
     }
+}
+
+/// Whether `s` is a known root followed only by trailing sentence punctuation (`.:!?`), which
+/// the in-text rule keeps outside a run.
+fn bare_before_punctuation(s: &str, roots: &Roots) -> bool {
+    let head = s.trim_end_matches(['.', ':', '!', '?']);
+    head.len() < s.len() && !head.is_empty() && roots.is_root(head)
 }
 
 /// The texts of `items` when it reads as caption words: two or more objects, each with a string
