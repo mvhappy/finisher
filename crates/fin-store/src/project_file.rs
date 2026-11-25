@@ -498,7 +498,9 @@ mod tests {
             rate: Rational::from_int(30),
         };
         let mut file = ProjectFile::new("01jbcdefghjkmnpqrstvwxyz00", genesis, "local".into());
-        let floor = file.min_schema_version.take();
+        // A floor this reader meets (written explicitly: since schema 11 the floor is the
+        // version, which a new file omits).
+        let floor = file.min_schema_version.take().or(Some(SCHEMA_VERSION));
         for v in 1..=SCHEMA_VERSION + 1 {
             file.schema_version = v;
             write(&local(tmp.path()), &file).unwrap();

@@ -129,11 +129,11 @@ pub(crate) fn cut_ops(
 /// what the close does there: a split or a trimmed remainder under a `frame` is `linkedEdge`, a
 /// caption to split is `linkedKind`, a transition the close would drop is `transitionAtCut`
 /// (module docs).
-fn check_piece<'a>(
-    track: &'a Track,
+fn check_piece(
+    track: &Track,
     (l, r): (Rational, Rational),
     frame: Rational,
-) -> Result<Option<&'a Item>, CoreError> {
+) -> Result<Option<&Item>, CoreError> {
     let mut split = None;
     let mut gone: Vec<&str> = Vec::new();
     for it in &track.items {
