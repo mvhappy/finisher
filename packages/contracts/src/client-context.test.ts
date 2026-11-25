@@ -32,3 +32,21 @@ test("client_context_on_the_four_prompt_payloads", () => {
   // Without it, as before.
   expect(Schema.decodeUnknownSync(AgentSessionPromptPayload)({ sessionId: "01s", text: "t" })).toEqual({ sessionId: "01s", text: "t" });
 });
+
+// #319 (arch D41): where the ids were read, each optional and valid alone; never validated against the branch.
+test("branch_and_rev_accepted_each_alone", () => {
+  expect(decode({ branch: "main" })).toEqual({ branch: "main" });
+  expect(decode({ rev: 12 })).toEqual({ rev: 12 });
+  expect(decode({ selection: [{ kind: "item", id: "c1" }], branch: "br1", rev: 0 })).toEqual({ selection: [{ kind: "item", id: "c1" }], branch: "br1", rev: 0 });
+});
+
+test("rev_bounds", () => {
+  expect(decode({ rev: Number.MAX_SAFE_INTEGER })).toEqual({ rev: Number.MAX_SAFE_INTEGER });
+  for (const rev of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.POSITIVE_INFINITY, Number.NaN, "3"]) expect(() => decode({ rev }), String(rev)).toThrow();
+});
+
+test("branch_too_long_refused", () => {
+  expect(() => decode({ branch: "b".repeat(CLIENT_ID_MAX + 1) })).toThrow();
+  expect(() => decode({ branch: "b".repeat(CLIENT_ID_MAX) })).not.toThrow();
+  for (const branch of ["", "a b", "a<b", "a\nb"]) expect(() => decode({ branch }), JSON.stringify(branch)).toThrow();
+});
