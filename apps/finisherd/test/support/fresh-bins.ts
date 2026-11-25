@@ -4,14 +4,16 @@
 // only that copy is rebuilt, and one an earlier build left there (a release `fake-claude` from
 // `pnpm e2e` under `CARGO_TARGET_DIR`) is never run stale. One built nowhere yet (a fresh checkout
 // or target dir) is built in debug in the first target dir, where the tests look first: without it
-// the eval suites cannot load and `fin` hooks spawn nothing (#507). A `vitest run` therefore
+// the eval suites cannot load and `fin` hooks spawn nothing (#507). With `CARGO_TARGET_DIR` set, a
+// binary found only in the checkout's `target/` is built anew under it too, never rebuilt in the
+// checkout (#762, AGENTS.md); its copy there is searched first, so the checkout's is not run. A `vitest run` therefore
 // compiles whatever is stale or missing. One cargo call per package, with the arguments e2e uses: a
 // combined `-p` selection would unify features and rebuild shared crates. Not under `CI`: CI builds
 // the binaries itself, with the workspace's features, just before the run. Runs after fin-node's
 // setup (they share the cargo lock); bounded at 10 minutes each.
 import { execFileSync } from "node:child_process";
 import { existsSync, writeSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { cargoProfileDirs, REPO_ROOT } from "../../src/cargo-target.ts";
 
 type Env = Record<string, string | undefined>;
@@ -35,10 +37,13 @@ export interface FreshBuild {
 /** The builds that bring each listed binary up to date where the tests would run it. */
 export function freshBuilds(repo: string = REPO_ROOT, env: Env = process.env): FreshBuild[] {
   const dirs = cargoProfileDirs(repo, env);
+  const checkout = resolve(repo, "target");
   return Object.entries(FRESH_BINS).map(([name, selection]) => {
     const file = process.platform === "win32" ? `${name}.exe` : name;
     const dir = dirs.find((d) => existsSync(join(d, file)));
-    if (dir === undefined) return { targetDir: dirname(dirs[0]!), args: ["build", ...selection], anew: true };
+    // dirs[0] is CARGO_TARGET_DIR's when it is set: only then can it differ from the checkout's.
+    const inCheckoutOnly = dir !== undefined && dirname(dir) === checkout && dirname(dirs[0]!) !== checkout;
+    if (dir === undefined || inCheckoutOnly) return { targetDir: dirname(dirs[0]!), args: ["build", ...selection], anew: true };
     return { targetDir: dirname(dir), args: ["build", ...(basename(dir) === "release" ? ["--release"] : []), ...selection], anew: false };
   });
 }
