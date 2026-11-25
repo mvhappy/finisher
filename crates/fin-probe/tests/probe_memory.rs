@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use fin_probe::fixtures::{write_fragmented_mp4, write_sample_table_mp4};
+use fin_probe::fixtures::{write_fragmented_mp4, write_pcm_mov, write_sample_table_mp4};
 use fin_probe::{
     IN_PROCESS_MAX_SAMPLES, PROBE_PERMITS, container_parses_peak, fingerprint, in_process_limit,
     probe,
@@ -147,6 +147,12 @@ fn an_in_process_probe_never_expands_past_its_limit() {
         // before any list is extended, so the refusal allocates a few buffers' worth.
         assert!(peak < 8 * MIB, "{} MiB", peak / MIB);
     }
+    // A PCM MOV three times the limit long is a few runs: probed in process, allocating little.
+    let pcm = dir.path().join("long.mov");
+    write_pcm_mov(&pcm, 3 * IN_PROCESS_MAX_SAMPLES, 1024, 16);
+    let (p, peak) = peak_of(|| probe(&pcm).expect("a uniform table stays in process"));
+    assert!(p.audio.is_some());
+    assert!(peak < 8 * MIB, "{} MiB", peak / MIB);
     // A file at the limit probes in process.
     let at = dir.path().join("at.mp4");
     write_sample_table_mp4(&at, IN_PROCESS_MAX_SAMPLES);

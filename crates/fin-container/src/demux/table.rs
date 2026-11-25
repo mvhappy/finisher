@@ -8,6 +8,7 @@ use fin_core::CoreError;
 use mp4_atom::{Co64, Ctts, Stco, Stsc, Stss, Stsz, StszSamples, Stts};
 
 use super::reader::{BoxHeader, Reader, check_count, decode, full_box_count};
+use super::samples::{self, Samples};
 use crate::error::{corrupt, limit};
 
 /// One sample in decode order: decode time and composition offset in media ticks.
@@ -186,20 +187,76 @@ fn runs<T: Copy>(
     Ok(out)
 }
 
-/// The samples of one track's `stbl`, in decode order.
-pub(crate) fn expand<R: Read + Seek>(
+/// `stsz`'s count and size when it gives every sample one size (a positive one), else `None`.
+/// The count is refused past the file's length (each sample is at least a byte), never against
+/// `max_samples`: such a table is not expanded ([`super::samples`]).
+fn uniform_stsz<R: Read + Seek>(
+    rd: &mut Reader<R>,
+    b: &Boxes,
+) -> Result<Option<(u64, u32)>, CoreError> {
+    let Some(h) = &b.stsz else { return Ok(None) };
+    let body = rd.body(h)?;
+    let (uniform, count) = (
+        super::reader::be_u32(&body, 4).unwrap_or(0),
+        super::reader::be_u32(&body, 8)
+            .ok_or_else(|| corrupt("the stsz box is cut short", h.start, "stsz"))? as u64,
+    );
+    if uniform == 0 || count == 0 {
+        return Ok(None);
+    }
+    if count > rd.len {
+        return Err(corrupt(
+            format!("stsz declares {count} samples in a {}-byte file", rd.len),
+            h.start,
+            "stsz",
+        ));
+    }
+    Ok(Some((count, uniform)))
+}
+
+fn stts_of<R: Read + Seek>(
     rd: &mut Reader<R>,
     b: &Boxes,
     stbl: &BoxHeader,
-) -> Result<Vec<Sample>, CoreError> {
-    let sizes = sizes(rd, b, stbl.start)?;
-    let n = sizes.len();
+) -> Result<(Stts, BoxHeader), CoreError> {
     let stts_h = b
         .stts
         .ok_or_else(|| corrupt("the sample table has no stts", stbl.start, "stbl"))?;
     let body = rd.body(&stts_h)?;
     check_count(&body, 8, full_box_count(&body, &stts_h)? as u64, 8, &stts_h)?;
-    let stts = decode::<Stts>(&body, &stts_h)?;
+    Ok((decode::<Stts>(&body, &stts_h)?, stts_h))
+}
+
+/// The samples of one track's `stbl`, in decode order: with `compact` (an audio track) a
+/// uniform table without `ctts` or `stss` is kept as runs ([`super::samples`]).
+pub(crate) fn expand<R: Read + Seek>(
+    rd: &mut Reader<R>,
+    b: &Boxes,
+    stbl: &BoxHeader,
+    compact: bool,
+) -> Result<Samples, CoreError> {
+    if compact
+        && b.ctts.is_none()
+        && b.stss.is_none()
+        && let Some((n, size)) = uniform_stsz(rd, b)?
+    {
+        let (stts, stts_h) = stts_of(rd, b, stbl)?;
+        let chunks = chunks_of(rd, b, stbl, n as usize)?;
+        let (stsc, stsc_h) = stsc_of(rd, b, stbl, n as usize)?;
+        return samples::uniform(samples::Tables {
+            n,
+            size,
+            stts: (&stts, &stts_h),
+            stsc: (&stsc, &stsc_h),
+            chunks: &chunks,
+            stbl,
+            file_len: rd.len,
+            max: u64::from(rd.limits.max_samples),
+        });
+    }
+    let sizes = sizes(rd, b, stbl.start)?;
+    let n = sizes.len();
+    let (stts, stts_h) = stts_of(rd, b, stbl)?;
     let durations = runs(
         stts.entries
             .iter()
@@ -251,7 +308,35 @@ pub(crate) fn expand<R: Read + Seek>(
             }
         }
     }
-    let chunks: Vec<u64> = match (&b.stco, &b.co64) {
+    let chunks = chunks_of(rd, b, stbl, n)?;
+    let stsc = stsc_of(rd, b, stbl, n)?;
+    let offsets = sample_offsets(&stsc.0, &stsc.1, &chunks, &sizes, rd.len)?;
+    let mut dts = 0i64;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let s = Sample::checked(
+            dts,
+            offsets_cto[i],
+            durations[i],
+            sizes[i],
+            offsets[i],
+            key[i],
+        )
+        .ok_or_else(|| corrupt("sample times overflow", stbl.start, "stts"))?;
+        dts = s.end();
+        out.push(s);
+    }
+    Ok(Samples::List(out))
+}
+
+/// The chunk offsets (`stco` or `co64`; none needed for no samples).
+fn chunks_of<R: Read + Seek>(
+    rd: &mut Reader<R>,
+    b: &Boxes,
+    stbl: &BoxHeader,
+    n: usize,
+) -> Result<Vec<u64>, CoreError> {
+    Ok(match (&b.stco, &b.co64) {
         (Some(h), _) => {
             let body = rd.body(h)?;
             check_count(&body, 8, full_box_count(&body, h)? as u64, 4, h)?;
@@ -274,8 +359,17 @@ pub(crate) fn expand<R: Read + Seek>(
                 "stbl",
             ));
         }
-    };
-    let stsc = match &b.stsc {
+    })
+}
+
+/// `stsc` and its header (the `stbl`'s when there is none and no samples).
+fn stsc_of<R: Read + Seek>(
+    rd: &mut Reader<R>,
+    b: &Boxes,
+    stbl: &BoxHeader,
+    n: usize,
+) -> Result<(Stsc, BoxHeader), CoreError> {
+    Ok(match &b.stsc {
         Some(h) => {
             let body = rd.body(h)?;
             check_count(&body, 8, full_box_count(&body, h)? as u64, 12, h)?;
@@ -283,24 +377,7 @@ pub(crate) fn expand<R: Read + Seek>(
         }
         None if n == 0 => (Stsc::default(), *stbl),
         None => return Err(corrupt("the sample table has no stsc", stbl.start, "stbl")),
-    };
-    let offsets = sample_offsets(&stsc.0, &stsc.1, &chunks, &sizes, rd.len)?;
-    let mut dts = 0i64;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let s = Sample::checked(
-            dts,
-            offsets_cto[i],
-            durations[i],
-            sizes[i],
-            offsets[i],
-            key[i],
-        )
-        .ok_or_else(|| corrupt("sample times overflow", stbl.start, "stts"))?;
-        dts = s.end();
-        out.push(s);
-    }
-    Ok(out)
+    })
 }
 
 /// Each sample's file offset from the chunk map; `MEDIA_CORRUPT` for a sample past the end of

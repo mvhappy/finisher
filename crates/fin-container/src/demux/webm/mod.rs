@@ -243,7 +243,7 @@ pub(super) fn parse<R: Read + Seek>(
             track,
             timescale: ats,
             config: e.config,
-            samples,
+            samples: super::samples::Samples::List(samples),
             runs: runs.into_iter().collect(),
             presented: shown,
         });
