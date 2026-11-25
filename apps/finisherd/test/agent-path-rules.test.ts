@@ -21,6 +21,11 @@ import { cardPath } from "./support/card-path.ts";
 import { PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+const probeClock = holdProbeClock();
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -535,6 +540,8 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
         expect(alive.calls.sync, "the walk ran on the mount").toBeGreaterThan(0);
         // Hung: the probe does not answer, so the request fails closed (even an unrelated rule
         // denies) before any synchronous call on the mount.
+        // Its timeout is what is tested, on the wall clock.
+        probeClock.wall();
         const hung = mounted(c.fs, c.mount, true);
         expect(await decideOn(c, hung.env, c.unrelated), "hung, unrelated").toBe("deny");
         expect(hung.calls.sync, "no synchronous call on the hung mount").toBe(0);
@@ -543,6 +550,8 @@ describe("Batch M review: Windows, Codex patches, cards, cost", () => {
   });
 
   test("a rule folder on a mount that never answers does not hold the decision, and its rule holds for every request (#289 review)", async () => {
+    // A request path under the folder never answers either: its timeout is tested, on the wall clock.
+    probeClock.wall();
     const base = virtualFs("linux", { "/mnt/off/x": "file", "/p/workspace/S1/n.txt": "file" });
     // The rule's folder never answers (a request path whose probe never answers fails closed
     // instead, `path-probe.ts`, `agent-lift-cost.test.ts`).

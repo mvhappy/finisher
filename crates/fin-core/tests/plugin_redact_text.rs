@@ -129,6 +129,37 @@ fn paths_in_text_read_as_their_file_names() {
     }
 }
 
+/// `|` and `&` open a token inside a run but never end it (#711): a run holding two paths so
+/// joined reads as the last one's name, losing text but leaking nothing. Ending the run there
+/// would leak instead: a folder name holding `&` (`R&D`) would keep its tail as written.
+#[test]
+fn a_run_joined_by_a_pipe_or_ampersand_is_one_path() {
+    let roots = roots();
+    for (text, want) in [
+        ("run a;/opt/x/a.mov|/opt/y/b.mov", "run a;b.mov"),
+        ("run /opt/x/a.mov&/opt/y/b.mov", "run b.mov"),
+        ("cp /opt/R&D/cut.mov .", "cp cut.mov ."),
+        ("cp /Users/x/R&D/cut.mov .", "cp cut.mov ."),
+    ] {
+        assert_eq!(redact_text(text, &roots), want, "{text}");
+    }
+}
+
+/// A char that folds to an ASCII one at the head of a root's occurrence (KELVIN SIGN for `k`)
+/// still finds the root when folding (#711): the root goes whole, spaces and all.
+#[test]
+fn a_root_spelled_with_a_char_folding_to_ascii_is_found() {
+    let roots = Roots::with_case_folding([r"K:\My Media"], true);
+    assert_eq!(
+        redact_text("see \u{212A}:\\My Media\\a.mov now", &roots),
+        "see a.mov now"
+    );
+    assert_eq!(
+        redact_text("see k:/my media/a.mov now", &roots),
+        "see a.mov now"
+    );
+}
+
 #[test]
 fn redacting_twice_is_redacting_once() {
     let roots = roots();
