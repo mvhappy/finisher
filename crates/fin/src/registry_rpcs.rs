@@ -79,41 +79,6 @@ pub(crate) const NONE: &[&str] = &[];
 /// Every command but the edit commands, in registry order.
 pub const ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!(
-        "plugin.search",
-        rpc!("plugin.search"),
-        &["text", "kind", "registry"]
-    ),
-    row!("plugin.info", rpc!("plugin.info"), &["id"]),
-    row!("plugin.ls", rpc!("plugin.list"), NONE),
-    row!("plugin.suggest", rpc!("plugin.suggest"), &["id"]),
-    row!(
-        "plugin.install",
-        &[
-            RpcUse {
-                method: "plugin.plan",
-                matches: &[("update", Match::Present(false))]
-            },
-            RpcUse {
-                method: "plugin.plan",
-                matches: &[("update", Match::Is(false))]
-            },
-            RpcUse {
-                method: "plugin.install",
-                matches: &[]
-            },
-        ],
-        &["id", "version", "registry", "planId", "digest"]
-    ),
-    row!(
-        "plugin.update",
-        rpc_if!("plugin.plan", "update" => Match::Is(true)),
-        &["id", "version", "registry"]
-    ),
-    row!("plugin.rm", rpc!("plugin.remove"), &["id"]),
-    row!("plugin.enable", rpc!("plugin.enable"), &["id"]),
-    row!("plugin.disable", rpc!("plugin.disable"), &["id"]),
-    row!("plugin.commands", rpc!("plugin.commands"), NONE),
     row!("registry.ls", rpc!("registry.list"), NONE),
     row!("registry.status", rpc!("registry.status"), &["id"]),
     row!("registry.refresh", rpc!("registry.refresh"), &["id"]),

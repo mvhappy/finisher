@@ -42,6 +42,8 @@ pub mod mask;
 pub mod media;
 #[path = "param.rs"]
 pub mod param;
+#[path = "plugin.rs"]
+pub mod plugin;
 #[path = "project.rs"]
 pub mod project;
 #[path = "read.rs"]
@@ -90,6 +92,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (cache::ORDER, cache::COMMANDS),
     (fonts::ORDER, fonts::COMMANDS),
     (diagnostics::ORDER, diagnostics::COMMANDS),
+    (plugin::ORDER, plugin::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -122,4 +125,5 @@ pub const ROWS: &[&[Row]] = &[
     cache::ROWS,
     fonts::ROWS,
     diagnostics::ROWS,
+    plugin::ROWS,
 ];
