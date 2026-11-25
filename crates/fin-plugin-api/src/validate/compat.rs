@@ -11,6 +11,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 use crate::features::FeatureId;
+use crate::lenient::Lenient;
 use crate::manifest::{Platform, PluginKind};
 
 /// Why this host would refuse a package: exactly `PLUGIN_HOST_API`'s details.
@@ -88,8 +89,9 @@ pub fn incompatible(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlatformExcluded {
-    /// The package's platforms, sorted by spelling, once each.
-    pub platforms: Vec<Platform>,
+    /// The package's platforms, sorted by spelling, once each; a registry's may hold one this
+    /// host does not know (#652).
+    pub platforms: Vec<Lenient<Platform>>,
     /// This host's platform.
     pub platform: Platform,
 }
@@ -115,12 +117,24 @@ pub fn platform_excluded(
     platforms: &[Platform],
     host: Option<Platform>,
 ) -> Option<PlatformExcluded> {
+    let signed: Vec<Lenient<Platform>> = platforms.iter().copied().map(Lenient::Known).collect();
+    platform_excluded_signed(kind, &signed, host)
+}
+
+/// [`platform_excluded`] of a registry's signed list, which may name a platform this host does
+/// not know: such a value matches no host (#652).
+pub fn platform_excluded_signed(
+    kind: PluginKind,
+    platforms: &[Lenient<Platform>],
+    host: Option<Platform>,
+) -> Option<PlatformExcluded> {
     let host = host?;
-    if kind != PluginKind::Code || platforms.is_empty() || platforms.contains(&host) {
+    if kind != PluginKind::Code || platforms.is_empty() || platforms.contains(&Lenient::Known(host))
+    {
         return None;
     }
     let mut sorted = platforms.to_vec();
-    sorted.sort_by_key(|p| p.as_str());
+    sorted.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     sorted.dedup();
     Some(PlatformExcluded {
         platforms: sorted,

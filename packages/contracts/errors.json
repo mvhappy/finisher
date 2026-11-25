@@ -165,6 +165,33 @@
       ],
       "type": "string"
     },
+    "PluginHostTooOld": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host\ncannot use, refused before the download; the fix is to update Finisher.",
+      "properties": {
+        "id": {
+          "description": "The plugin's id.",
+          "type": "string"
+        },
+        "keys": {
+          "description": "The signed keys this host does not understand (`kind` or `platforms` for a value it does\nnot know).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "The version refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "keys"
+      ],
+      "type": "object"
+    },
     "RevGap": {
       "additionalProperties": false,
       "description": "`REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,\nso nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from\nits rev; `packages/preview` does that by itself.",
@@ -2190,6 +2217,14 @@
       "details": {
         "additionalProperties": true,
         "type": "object"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "PLUGIN_HOST_TOO_OLD",
+      "details": {
+        "$ref": "#/$defs/PluginHostTooOld"
       },
       "feature": "plugins"
     },

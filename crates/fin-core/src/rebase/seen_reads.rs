@@ -13,10 +13,13 @@
 //!   value while it exists, never its removal.
 //! - **Addresses**: a position `(track, p)` reads the item covering `p` (and where in it), the
 //!   items starting and ending at `p`, the transition at a cut there, the track's end when `p`
-//!   is at or past it, and the items an overwrite from it covers ([`at`], `seen_legs`); an op that places reads where its own
-//!   shifts start too (a linked move's other members). A list slot reads the list's members
-//!   ([`list`]). A trim, slide or caption merge reads the neighbours of the items it writes
-//!   ([`around`]), which its edit meets; a style made from another reads that one's value.
+//!   is at or past it, and the items an overwrite from it covers ([`at`], `seen_legs`); an op
+//!   that places reads where its own shifts start too (a linked move's other members). A list
+//!   slot reads the list's members ([`list`]). A trim, slide or caption merge reads the
+//!   neighbours of the items it writes ([`around`]), which its edit meets, in every state, and,
+//!   before the base, the lengths of their neighbours in its author's frame where that read
+//!   does not meet them (`seen_frame::lengths`, `neighbours_differ`); a style made from
+//!   another reads that one's value.
 //! - **Item-relative values** (a time-form key's time, a split's offset, a caption's words, a
 //!   mask's keys) count from an item the op writes, so no address of their own is read: the
 //!   written entity's value holds what moves or re-resolves them (the item's content offset,
@@ -34,6 +37,8 @@ use crate::model::{Item, Project, Timeline, Track};
 use crate::ops::Op;
 use crate::ops::util::{find_item, tracks};
 use crate::time::Rational;
+
+use super::seen_frame::{Lengths, lengths};
 
 /// How an op reads an entity it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -162,12 +167,25 @@ pub(super) struct Plan {
     pub entities: Vec<(String, Role)>,
     /// Positions `(track, p)`, `p` in the frame of the state read next.
     pub positions: Vec<(String, Rational)>,
-    /// Per position, the length it covers without moving what lies there ([`span`]).
+    /// Per position, the end of the span it covers without moving what lies there
+    /// (`seen_legs::span`), in the same frame: read back on its own (`seen_frame`).
     pub spans: Vec<Option<Rational>>,
     /// The list a slot is in.
     pub slot: Option<String>,
     /// Items whose neighbours it reads.
     pub neighbours: Vec<String>,
+    /// Per item of `neighbours`, the items its neighbour read passes over before it and after
+    /// it: off that side in ours' author's frame (`seen_frame`).
+    pub skip: Vec<Sides>,
+    /// Per item of `neighbours`, its neighbours' ids in ours' author's frame: never passed
+    /// over on that side.
+    pub beside: Vec<(Option<String>, Option<String>)>,
+    /// Per item of `neighbours`, whether a record or earlier op of ours' author moved its
+    /// her-frame neighbour on each side by name, `item.move` (`seen_frame`).
+    pub moved: Vec<(bool, bool)>,
+    /// Per item of `neighbours`, its her-frame neighbours' lengths in the nearest state above
+    /// where they were read (`seen_frame::follow`).
+    pub above: Vec<Lengths>,
 }
 
 /// An entity as an op reads it ([`entity`]).
@@ -201,7 +219,10 @@ pub(super) struct Reads {
     pub entities: Vec<Option<Entity>>,
     pub positions: Vec<At>,
     pub slot: Option<Option<Vec<String>>>,
-    pub neighbours: Vec<Option<Around>>,
+    /// Per item whose neighbours it reads: its neighbours on its track, and, before the base,
+    /// the lengths of its neighbours in ours' author's frame where that read does not meet
+    /// them (`seen_frame::lengths`).
+    pub neighbours: Vec<(Option<Around>, Lengths)>,
 }
 
 /// An item's neighbours on its track: the one before it with its end, the one after it with
@@ -221,7 +242,7 @@ impl Reads {
                 plan.positions
                     .iter()
                     .zip(&plan.spans)
-                    .map(|((t, p), len)| at(project, t, *p, *len))
+                    .map(|((t, p), end)| at(project, t, *p, *end))
                     .collect()
             } else {
                 Vec::new()
@@ -231,7 +252,23 @@ impl Reads {
                 .as_ref()
                 .filter(|_| addresses)
                 .map(|l| list(project, l)),
-            neighbours: plan.neighbours.iter().map(|i| around(project, i)).collect(),
+            neighbours: plan
+                .neighbours
+                .iter()
+                .enumerate()
+                .map(|(n, i)| {
+                    let beside = plan.beside.get(n).cloned().unwrap_or_default();
+                    let skip = plan.skip.get(n).cloned().unwrap_or_default();
+                    let near = around(project, i, &skip, &beside);
+                    let far = if addresses {
+                        let moved = plan.moved.get(n).copied().unwrap_or_default();
+                        lengths(project, &beside, near.as_ref(), moved)
+                    } else {
+                        Lengths::default()
+                    };
+                    (near, far)
+                })
+                .collect(),
         }
     }
 }
@@ -424,9 +461,9 @@ pub(super) fn track<'a>(project: &'a Project, id: &str) -> Option<&'a Track> {
     tracks(project).find(|t| t.id == id)
 }
 
-/// What position `p` on `track` reads in `project`; `len`: the span from it an overwrite
-/// covers.
-pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rational>) -> At {
+/// What position `p` on `track` reads in `project`; `to`: the end of the span from it an
+/// overwrite covers.
+pub(super) fn at(project: &Project, track_id: &str, p: Rational, to: Option<Rational>) -> At {
     let Some(t) = track(project, track_id) else {
         return At {
             track: false,
@@ -440,7 +477,6 @@ pub(super) fn at(project: &Project, track_id: &str, p: Rational, len: Option<Rat
     };
     let ends = |i: &Item| i.end().ok();
     let end = end_of(t);
-    let to = len.and_then(|l| p.checked_add(l).ok());
     At {
         track: true,
         inside: t
@@ -489,14 +525,31 @@ pub(super) fn append(before: &Project, after: &Project, track_id: &str) -> Optio
     (kept && !new.is_empty() && new.iter().all(|x| x.start >= old)).then_some(old)
 }
 
-/// Item `id`'s neighbours ([`Around`]); `None` when it does not exist.
-pub(super) fn around(project: &Project, id: &str) -> Option<Around> {
+/// Items on each side of an item: before it, after it.
+pub(super) type Sides = (Vec<String>, Vec<String>);
+
+/// Item `id`'s neighbours ([`Around`]), passing over the items of `skip.0` before it and of
+/// `skip.1` after it, but never over `beside.0` before it nor `beside.1` after it; `None`
+/// when it does not exist.
+pub(super) fn around(
+    project: &Project,
+    id: &str,
+    skip: &Sides,
+    beside: &(Option<String>, Option<String>),
+) -> Option<Around> {
     let (at, i) = find_item(project, id)?;
     let items = &at.get(project).items;
-    let prev = i
-        .checked_sub(1)
-        .and_then(|j| items.get(j))
+    let here = |x: &Item, skip: &[String], own: &Option<String>| {
+        !skip.contains(&x.id) || own.as_deref() == Some(x.id.as_str())
+    };
+    let prev = items[..i]
+        .iter()
+        .rev()
+        .find(|x| here(x, &skip.0, &beside.0))
         .and_then(|x| Some((x.id.clone(), x.end().ok()?)));
-    let next = items.get(i + 1).map(|x| (x.id.clone(), x.start));
+    let next = items[i + 1..]
+        .iter()
+        .find(|x| here(x, &skip.1, &beside.1))
+        .map(|x| (x.id.clone(), x.start));
     Some((prev, next))
 }

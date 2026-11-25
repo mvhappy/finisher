@@ -226,6 +226,7 @@ export const ERROR_CLASS = {
   PLUGIN_DISABLED: "unavailable",
   PLUGIN_DOWNGRADE_REFUSED: "validation",
   PLUGIN_HOST_API: "validation",
+  PLUGIN_HOST_TOO_OLD: "validation",
   PLUGIN_MANIFEST_INVALID: "validation",
   PLUGIN_NODE_VERSION: "validation",
   PLUGIN_NOT_FOUND: "validation",
@@ -1034,6 +1035,7 @@ export interface ErrorDetails {
   PLUGIN_HOST_API: {
     [k: string]: unknown;
   };
+  PLUGIN_HOST_TOO_OLD: PluginHostTooOld;
   PLUGIN_MANIFEST_INVALID: {
     [k: string]: unknown;
   };
@@ -1606,6 +1608,28 @@ export interface PendingFull {
   what: "transactions" | "bytes" | "records";
 }
 /**
+ * `PLUGIN_HOST_TOO_OLD` (sp8 §6.1, #652): a registry version whose signed metadata this host
+ * cannot use, refused before the download; the fix is to update Finisher.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginHostTooOld".
+ */
+export interface PluginHostTooOld {
+  /**
+   * The plugin's id.
+   */
+  id: string;
+  /**
+   * The signed keys this host does not understand (`kind` or `platforms` for a value it does
+   * not know).
+   */
+  keys: string[];
+  /**
+   * The version refused.
+   */
+  version: string;
+}
+/**
  * `REV_GAP` (`fin-wasm` `core::session`): a subscribed item is not the session's next revision,
  * so nothing was applied. The client reads the branch again (`snapshot.get`) and subscribes from
  * its rev; `packages/preview` does that by itself.
@@ -1726,6 +1750,12 @@ export const PendingFullSchema = Schema.Struct({
   what: PendingFullWhatSchema,
 });
 export const pendingFullMatches: Same<typeof PendingFullSchema.Type, PendingFull> = true;
+export const PluginHostTooOldSchema = Schema.Struct({
+  id: Schema.String,
+  keys: Schema.mutable(Schema.Array(Schema.String)),
+  version: Schema.String,
+});
+export const pluginHostTooOldMatches: Same<typeof PluginHostTooOldSchema.Type, PluginHostTooOld> = true;
 export const RevGapSchema = Schema.Struct({
   got: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   have: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
@@ -1758,6 +1788,7 @@ export const ERROR_DETAILS_SCHEMA = {
   JOB_ENDED: JobEndedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   PENDING_FULL: PendingFullSchema,
+  PLUGIN_HOST_TOO_OLD: PluginHostTooOldSchema,
   REV_GAP: RevGapSchema,
   ROLLBACK_INCOMPLETE: RollbackIncompleteSchema,
   SANDBOX_ENV: SandboxEnvSchema,

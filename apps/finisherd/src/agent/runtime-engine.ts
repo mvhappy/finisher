@@ -15,7 +15,7 @@
 // - **Budgets:** charged from `usage` and `toolCompleted` (a non-local call that reports no cost
 //   and has no price is charged its projection, never 0); a stop waits for the calls in flight
 //   (the safe point) for at most `stopGraceMs` (30 s), then aborts them, interrupts the session
-//   with `BUDGET_EXCEEDED` and opens a `budget` approval.
+//   with `BUDGET_EXCEEDED` and opens a `budget` approval, in one transaction.
 // - **The hooks' tap** (7F Decision 18): every published item and 80 % notice, watched or not.
 import type { Approval, BudgetState, FinError, Harness, ProviderEvent, Run, Session, WatchItem } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -225,6 +225,9 @@ export abstract class RuntimeEngine {
   }
 
   protected async after(sessionId: string, applied: Applied): Promise<void> {
+    // The credential's end (or refresh) first, synchronously (#560): an `ended` session whose
+    // credential still answers while its provider stops would be visible otherwise.
+    this.core.credentials.drain(sessionId);
     for (const effect of applied.effects) {
       if (effect.kind === "closeRun") this.#budgets.get(sessionId)?.endRun();
       // Its provider requests leave with the run (an interrupt, an exit, an end: `provider-requests.ts`).
@@ -534,15 +537,12 @@ export abstract class RuntimeEngine {
     if (runId !== null) await this.append({ sessionId, runId, kind: "error", payload: errorShape(budgetError(r)) });
     live.runId = null;
     await call(live.provider.interrupt());
-    await this.apply(sessionId, { kind: "interrupted", reason: "BUDGET_EXCEEDED" });
     const ttl = this.deps.approvalTtlMs ?? 7 * DAY_MS;
-    const opened = this.store.openApproval({
-      sessionId,
-      kind: "budget",
-      subject: { kind: r.kind, used: r.used, limit: r.limit },
-      argsHash: `budget:${r.kind}`,
-      expiresAt: this.clock.now() + ttl,
-    });
+    const card = { sessionId, kind: "budget" as const, subject: { kind: r.kind, used: r.used, limit: r.limit }, argsHash: `budget:${r.kind}`, expiresAt: this.clock.now() + ttl };
+    // The stop and its card are one transaction, written before the stop's effects run (#560):
+    // no reader sees a session interrupted with `BUDGET_EXCEEDED` and no card to answer.
+    const [applied, opened] = this.store.ledger().tx(() => [this.store.apply(sessionId, { kind: "interrupted", reason: "BUDGET_EXCEEDED" }), this.store.openApproval(card)] as const);
+    await this.after(sessionId, applied);
     this.#approvalOpened(opened.session, opened.approval);
   }
 

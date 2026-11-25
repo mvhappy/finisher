@@ -30973,6 +30973,21 @@
           ],
           "type": "object"
         },
+        "NeedsNewerHost": {
+          "description": "The signed keys this host does not understand (fin-registry's `NeedsNewerHost`).",
+          "properties": {
+            "keys": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "keys"
+          ],
+          "type": "object"
+        },
         "Platform": {
           "description": "The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.",
           "enum": [
@@ -31117,7 +31132,15 @@
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/PluginKind"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PluginKind"
+                },
+                {
+                  "description": "A spelling this host does not know.",
+                  "type": "string"
+                }
+              ]
             },
             "length": {
               "format": "uint64",
@@ -31129,6 +31152,18 @@
             },
             "manifestSha256": {
               "type": "string"
+            },
+            "needsNewerHost": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NeedsNewerHost"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Set when this host cannot use the version (#652)."
             },
             "node": {
               "default": null,
@@ -31143,7 +31178,15 @@
             },
             "platforms": {
               "items": {
-                "$ref": "#/$defs/Platform"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Platform"
+                  },
+                  {
+                    "description": "A spelling this host does not know.",
+                    "type": "string"
+                  }
+                ]
               },
               "type": "array"
             },
@@ -31801,13 +31844,33 @@
               "description": "Why this host would refuse `latest` (`PLUGIN_HOST_API`'s details)."
             },
             "kind": {
-              "$ref": "#/$defs/PluginKind"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PluginKind"
+                },
+                {
+                  "description": "A spelling this host does not know.",
+                  "type": "string"
+                }
+              ]
             },
             "latest": {
               "type": "string"
             },
             "license": {
               "type": "string"
+            },
+            "needsNewerHost": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NeedsNewerHost"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Why this host cannot use `latest` at all (`PLUGIN_HOST_TOO_OLD`'s `keys`, #652)."
             },
             "nodeExcluded": {
               "anyOf": [
@@ -31854,6 +31917,21 @@
           ],
           "type": "object"
         },
+        "NeedsNewerHost": {
+          "description": "The signed keys this host does not understand (fin-registry's `NeedsNewerHost`).",
+          "properties": {
+            "keys": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "keys"
+          ],
+          "type": "object"
+        },
         "NodeExcluded": {
           "description": "Why this host's Node would refuse a node plugin: exactly `PLUGIN_NODE_VERSION`'s details.",
           "properties": {
@@ -31892,9 +31970,17 @@
               "description": "This host's platform."
             },
             "platforms": {
-              "description": "The package's platforms, sorted by spelling, once each.",
+              "description": "The package's platforms, sorted by spelling, once each; a registry's may hold one this\nhost does not know (#652).",
               "items": {
-                "$ref": "#/$defs/Platform"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Platform"
+                  },
+                  {
+                    "description": "A spelling this host does not know.",
+                    "type": "string"
+                  }
+                ]
               },
               "type": "array"
             }

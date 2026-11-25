@@ -145,6 +145,15 @@ const allTxs = (): unknown[] => {
   }
 };
 const outputOf = (id: string) => results(id).map((r) => (typeof r.output === "string" ? r.output : JSON.stringify(r.output)));
+/** The JSON line a scripted command printed last; one that crashed instead fails with all it wrote (its stderr too). */
+const lastJson = <T>(output: string): T => {
+  const line = output.trim().split("\n").at(-1)!;
+  try {
+    return JSON.parse(line) as T;
+  } catch {
+    throw new Error(`the command did not end with its JSON line; it wrote:\n${output}`);
+  }
+};
 
 describe("Claude Code's own Bash (Q1(b))", () => {
   withFin("bash_fin_write_is_inferred: a classifier-allowed Bash call's fin commit is joined to its call, attribution inferred", async () => {
@@ -264,11 +273,13 @@ describe("Claude Code's own Bash (Q1(b))", () => {
     store().startRun(other.id, { trigger: "prompt" });
     const { approval } = store().openApproval({ sessionId: other.id, kind: "budget", subject: { kind: "tokens", used: 1, limit: 1 }, argsHash: "budget:tokens", expiresAt: server!.time.now() + 60_000 });
     const args = JSON.stringify({ info: server!.info, serverData: server!.serverData, approvalId: approval.id });
-    r.script(bashTurn({ input: { command: `'${process.execPath}' '${CHILD}' command '${args}'` } }));
+    // The command loads fin-node (as the test does): this run's test-hooks build, never whatever
+    // production binary the checkout has or lacks, which the CLI's environment would leave it (#470).
+    const binaries = `FIN_NODE_BINARY_DIR='${process.env.FIN_NODE_BINARY_DIR}'`;
+    r.script(bashTurn({ input: { command: `${binaries} '${process.execPath}' '${CHILD}' command '${args}'` } }));
     const s = await start(r);
     expect((await settle(s.id)).status).toBe("idle");
-    const line = outputOf(s.id)[0]!.trim().split("\n").at(-1)!;
-    const exits = (JSON.parse(line) as { exits: Record<string, Exit> }).exits;
+    const exits = lastJson<{ exits: Record<string, Exit> }>(outputOf(s.id)[0]!).exits;
     for (const k of ["challenge", "answer", "ticket"] as const) {
       const e = exits[k]!;
       expect(e.ok, k).toBe(false);
