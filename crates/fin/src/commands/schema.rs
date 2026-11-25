@@ -106,6 +106,26 @@ pub fn index(cli: &clap::Command) -> Value {
     json!({ "commands": list, "globals": flags(&built) })
 }
 
+/// `fin schema --flags`: `{version, flags}`, every long flag of the command line (the global
+/// ones included), without dashes, sorted (arch D54 Task 6). Committed as
+/// `packages/contracts/fin-flags.json`, the source `pnpm regen` mirrors fin-core's `CLI_FLAGS`
+/// from; computed from clap alone, never from that mirror.
+pub fn flag_names(cli: &clap::Command) -> Value {
+    fn walk(c: &clap::Command, out: &mut std::collections::BTreeSet<String>) {
+        out.extend(
+            c.get_arguments()
+                .filter_map(|a| a.get_long())
+                .map(str::to_string),
+        );
+        c.get_subcommands().for_each(|s| walk(s, out));
+    }
+    let mut built = cli.clone();
+    built.build();
+    let mut longs = std::collections::BTreeSet::new();
+    walk(&built, &mut longs);
+    json!({ "version": 1, "flags": longs })
+}
+
 /// The commands of a group (or a single command by name), with usage and input schema.
 pub fn help(topic: &str) -> Result<Value, CoreError> {
     let commands: Vec<Value> = commands().filter(|c| c.group == topic).map(entry).collect();

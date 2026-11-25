@@ -1,6 +1,6 @@
 //! Reads and the read cursor (arch D41, #303; plan `2026-11-23-arch-seen-rev.md` Task 7).
 //!
-//! A read (a command whose answer reports the branch's state at a rev, [`SEES`]) asks the
+//! A read (a command whose answer reports the branch's state at a rev, `Mark::Sees`) asks the
 //! server `branch.seen {branch, upTo: rev, from?}`, which moves nothing: it answers the records
 //! of other authors since the reader's cursor (oldest first, cut at 20) and a receipt. [`saw`]
 //! puts them into the answer as `since` (when there is something to tell); once `output::ok`
@@ -30,25 +30,11 @@ use crate::config::{self, SeenCursor};
 /// `SERVER_FEATURES`, #634).
 pub const FEATURE: &str = "tx.seenRev";
 
-/// The commands that report what they show to `branch.seen` (Task 7 point 1), by registry
-/// name. Part 7a; `look`, `listen`, `log` and `fonts.ls` join in part 7b (see `LATER` in the
-/// tests), after #571's pass over their outputs. Each one's declared output takes `since`
-/// (`registry_output::read_output_of`). Read by the tests here and `tests/cli_seen.rs`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the list the tests hold the reads to")
-)]
-pub const SEES: &[&str] = &[
-    "asset.ls",
-    "bin.ls",
-    "effect.ls",
-    "eval.audio",
-    "eval.frame",
-    "status",
-    "style.ls",
-    "track.ls",
-    "view",
-];
+// The commands that report what they show to `branch.seen` (Task 7 point 1) carry
+// `Mark::Sees` in their registry row (arch D54 Task 6: the flag follows the command, not its
+// spelling). Part 7a; `look`, `listen`, `log` and `fonts.ls` join in part 7b (see `LATER` in the
+// tests), after #571's pass over their outputs. Each one's declared output takes `since`
+// (`registry_output::read_output_of`). Read by the tests here and `tests/cli_seen.rs`.
 
 /// `branch.seen`'s answer (contracts `BranchSeenSuccess`; `fromRev` and `moreTotal` on the wire,
 /// #571).

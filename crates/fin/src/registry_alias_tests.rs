@@ -8,6 +8,7 @@ use crate::registry::{Command, commands};
 
 const fn row(name: &'static str, group: &'static str, aliases: &'static [Alias]) -> Command {
     Command {
+        ord: 0,
         name,
         group,
         args: "",
@@ -19,6 +20,9 @@ const fn row(name: &'static str, group: &'static str, aliases: &'static [Alias])
         id: None,
         aliases,
         output: crate::registry_output::Output::Untyped,
+        marks: &[],
+        sample: "",
+        examples: &[],
     }
 }
 

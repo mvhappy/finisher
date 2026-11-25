@@ -33,17 +33,10 @@ mod pipe_client;
 mod private_windows;
 mod probed;
 mod registry;
-mod registry_agent;
 mod registry_alias;
-mod registry_core;
-mod registry_edit;
-mod registry_inspect;
-mod registry_library;
 mod registry_output;
-mod registry_plugins;
 mod registry_rpcs;
 mod registry_rpcs_edit;
-mod registry_settings;
 mod seen;
 mod values;
 
@@ -216,6 +209,9 @@ pub(crate) enum Cmd {
         /// Every declared output (committed as `packages/contracts/fin-outputs.json`).
         #[arg(long)]
         outputs: bool,
+        /// Every long flag of the command line (committed as `packages/contracts/fin-flags.json`).
+        #[arg(long)]
+        flags: bool,
     },
 }
 
@@ -324,6 +320,10 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
     if let Some(answer) = registry_output::fixture::run() {
         return answer;
     }
+    // Every row's sample command line (test-hooks only, arch D54 Task 6).
+    if let Some(answer) = registry::samples_hook() {
+        return answer;
+    }
     // A command alias's words become the current command's before anything reads them (D54).
     let args = registry_alias::rewrite(args)?;
     // `--help` (or `-h`) anywhere before `--`: the help of the command or group it follows
@@ -370,7 +370,16 @@ fn run(args: Vec<OsString>) -> Result<Value, CoreError> {
             registry,
             output: out,
             outputs,
+            flags,
         }) => match command.as_slice() {
+            [] if flags && !outputs && !registry && !out && scope.is_none() && path.is_none() => {
+                Ok(commands::schema::flag_names(&configure(Cli::command())))
+            }
+            _ if flags => Err(output::usage(
+                "--flags takes no command, --output, --outputs, --registry, --scope or --path",
+                json!({ "command": command }),
+                "run fin schema --flags alone",
+            )),
             [] if outputs && !registry && !out && scope.is_none() && path.is_none() => {
                 Ok(registry_output::outputs())
             }

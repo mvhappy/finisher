@@ -17,8 +17,8 @@
 //!
 //! A cursor read before the branch was rebuilt or rewound below it is refused `HISTORY_REWOUND`
 //! (`details.seenRev`): the fix names the reads that move the cursor (`fin view`, `fin status`,
-//! `seen::SEES`). The cursor is kept, never dropped for a blind write: records of other authors
-//! since it would then be neither judged nor shown (refuse more, never less).
+//! the `Mark::Sees` rows). The cursor is kept, never dropped for a blind write: records of
+//! other authors since it would then be neither judged nor shown (refuse more, never less).
 //!
 //! After a commit the answer's `seenThrough` (the own-records rule, Task 4 point 8: the
 //! largest rev with no other author's record since `seenRev`) moves the file cursor by the ack
