@@ -286,7 +286,7 @@ fn overwrite_inside_item_composes_split() {
     assert_eq!(doc["bindings"], json!({ "$split": "c6", "$clip": "c7" }));
     has(
         &doc["resolved"],
-        json!({ "mode": "overwrite", "splits": [{ "item": "c1", "offset": "1", "id": "$split" }] }),
+        json!({ "mode": "overwrite", "splits": [{ "item": "c1", "cutOffset": "1", "id": "$split" }] }),
     );
     // With its audio: both tracks split first.
     let av = dry(&[

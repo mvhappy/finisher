@@ -24,11 +24,11 @@ macro_rules! resolved {
 pub(crate) use resolved;
 
 resolved! {
-    /// A split an insert or `item split` made: the item cut, where (from its start) and the
-    /// right part's id.
+    /// A split an insert or `item split` made: the item cut, where (`cutOffset`, from its
+    /// start) and the right part's id.
     Split {
         pub item: String,
-        pub offset: Rational,
+        pub cut_offset: Rational,
         pub id: String,
     }
 

@@ -379,7 +379,7 @@ impl<'a> Ctx<'a> {
         set(map, "warnings", None);
     }
 
-    /// The step's `item.split` ops as the plan echoes them: `{item, offset, id}`.
+    /// The step's `item.split` ops as the plan echoes them: `{item, cutOffset, id}`.
     fn splits(&mut self) -> Vec<Value> {
         let mut out = Vec::new();
         for (i, op) in self.committed.tx.ops.iter().enumerate() {
@@ -387,7 +387,7 @@ impl<'a> Ctx<'a> {
                 && self.mine(i)
             {
                 self.used[i] = true;
-                out.push(json!({ "item": s.item, "offset": s.offset, "id": s.id }));
+                out.push(json!({ "item": s.item, "cutOffset": s.offset, "id": s.id }));
             }
         }
         out
@@ -401,7 +401,7 @@ impl<'a> Ctx<'a> {
         let at = self.after(None).and_then(|p| {
             let (_, _, it) = addr::item(p, self.id(item)).ok()?;
             let offset: fin_core::Rational =
-                serde_json::from_value(splits.first()?["offset"].clone()).ok()?;
+                serde_json::from_value(splits.first()?["cutOffset"].clone()).ok()?;
             it.start.checked_add(offset).ok()
         });
         map.insert("at".into(), at.map_or(Value::Null, |a| json!(a)));

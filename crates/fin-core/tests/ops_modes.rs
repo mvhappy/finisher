@@ -317,7 +317,7 @@ fn compose_overwrite_splits_first() {
     );
     assert_eq!(
         c.echo,
-        json!({"mode": "overwrite", "split": {"item": "c1", "offset": "2", "id": "$split"}})
+        json!({"mode": "overwrite", "split": {"item": "c1", "cutOffset": "2", "id": "$split"}})
     );
     let a = golden_apply(&p, c.ops);
     assert_eq!(
