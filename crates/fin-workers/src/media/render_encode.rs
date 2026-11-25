@@ -9,7 +9,7 @@
 //!   candidates `encoder_allowed` lets through for that purpose. Its `ENCODER_HUNG` deadline is
 //!   at least `EXPORT_HANG_FLOOR` (Task 4).
 //! - **Hardware encoders** (OD4, 6E Task 31): the backends are first narrowed by
-//!   [`qualified_only`] to the software encoders (those the host's chooser took as software,
+//!   [`qualified_only_in`] to the software encoders (those the host's chooser took as software,
 //!   `RenderParams::software`: the probe row's `hw`, as the preflight read it) and the hardware
 //!   ones it listed as qualified (`RenderParams::qualified`), whose check this worker can vouch
 //!   for: its own [`QUALITY_CHECK_VERSION`], the encoder's GPU (the plan's adapter must be the
@@ -128,26 +128,14 @@ pub fn export_config(
 
 /// `caps` with the encoders an export of `codec` may open (module docs): every software one,
 /// and each hardware one that `qualified` lists with this worker's check version, the
-/// encoder's own GPU and its environment as read now; none when `software_only`. Hardware is the plan's: a `gpu`-class encoder,
-/// or one the host's chooser did not take as software (`software`, from the same probe row's
-/// `hw` the preflight read); without the plan's list, the backend's own `hw()`. One the plan
+/// encoder's own GPU and its environment as read now (by `env`: `fin_codecs::quality_env`,
+/// tests give their own); none when `software_only`. Hardware is the plan's: a `gpu`-class
+/// encoder, or one the host's chooser did not take as software (`software`, from the same probe
+/// row's `hw` the preflight read); without the plan's list, the backend's own `hw()`. One the plan
 /// takes as software whose own `hw()` is true is replaced by its software-held variant
 /// (`EncoderBackend::software`), and dropped without one.
 /// `PLAN_MISMATCH {reason: encoderQuality, backend, stale}` for a listed one whose check does not
 /// match (`stale`: `checkVersion`, `adapter` or `environment`, the first that differs).
-pub fn qualified_only(
-    caps: &ProbeResult,
-    codec: VideoCodec,
-    qualified: &[QualifiedEncoder],
-    software: Option<&[String]>,
-    software_only: bool,
-) -> Result<ProbeResult, CoreError> {
-    let env = fin_codecs::quality_env;
-    qualified_only_in(caps, codec, qualified, software, software_only, &env)
-}
-
-/// [`qualified_only`] with the environment read by `env` (`fin_codecs::quality_env`; tests
-/// give their own).
 pub fn qualified_only_in(
     caps: &ProbeResult,
     codec: VideoCodec,
