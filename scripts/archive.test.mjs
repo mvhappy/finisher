@@ -5,7 +5,7 @@ import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { extractTarGz, fetchPinned } from "./archive.mjs";
 import { sha, tarGz } from "./archive-fixture.mjs";
-import { fixtureRoot } from "./gate-helpers.mjs";
+import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
 
 const body = Buffer.from("x".repeat(1000));
 const respond = (chunks) => async () => new Response(new ReadableStream({ start(c) { for (const k of chunks) c.enqueue(k); c.close(); } }));
@@ -35,7 +35,7 @@ test("fetchPinned removes the .part when the stream breaks", async () => {
   assert.equal(existsSync(`${dest}.part`), false);
 });
 
-test("a symlink at a destination is replaced, never followed", async () => {
+test("a symlink at a destination is replaced, never followed", { skip: NO_LINKS }, async () => {
   const root = fixtureRoot({});
   const victim = join(root, "victim.txt");
   writeFileSync(victim, "keep");

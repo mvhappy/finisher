@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { checkDestination, deriveItem, fetchItem, itemPath, main, wav } from "./fixture-cache.mjs";
 import { sha256Hex } from "./archive.mjs";
-import { fixtureRoot } from "./gate-helpers.mjs";
+import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
 
 // A loopback file server: every fetch in these tests goes to 127.0.0.1, never further.
 const files = new Map();
@@ -76,7 +76,7 @@ test("cache_verifies_hash: a fetched file lands under its SHA-256 prefix; a wron
   await assert.rejects(fetchItem(manifest(src, derivedItem("d", "src", { kind: "concat" }, SRC)), "d", { cacheDir: cache2, root }), /derived.*fixture-cache\.mjs derive d/);
 });
 
-test("cache_refuses_tracked_destination: inside the work tree only archive/ is allowed", async () => {
+test("cache_refuses_tracked_destination: inside the work tree only archive/ is allowed", { skip: NO_LINKS }, async () => {
   const root = fixtureRoot({ "evals/README.md": "x", "archive/.keep": "" });
   assert.throws(() => checkDestination(join(root, "evals", "cache"), root), /inside the work tree/);
   assert.throws(() => checkDestination(root, root), /inside the work tree/);
@@ -164,7 +164,7 @@ test("the CLI: path prints the cached file; fetch needs a cache; a tracked cache
   assert.equal(await main(["frob"], {}, io), 2);
 });
 
-test("cache_refuses_link_into_tracked_tree: a link inside an outside cache is not followed into the work tree", async () => {
+test("cache_refuses_link_into_tracked_tree: a link inside an outside cache is not followed into the work tree", { skip: NO_LINKS }, async () => {
   const src = sourceItem("src", SRC);
   const derived = derivedItem("cut", "src", { kind: "concat" }, wav.encode({ format: 1, channels: 2, rate: 8000, bits: 16 }, wav.decode(SRC).data));
   const m = manifest(src, derived);
@@ -183,7 +183,7 @@ test("cache_refuses_link_into_tracked_tree: a link inside an outside cache is no
   }
 });
 
-test("cache_refuses_link_destination: a link in place of the cached file is refused, its target untouched", async () => {
+test("cache_refuses_link_destination: a link in place of the cached file is refused, its target untouched", { skip: NO_LINKS }, async () => {
   const src = sourceItem("src", SRC);
   const derived = derivedItem("cut", "src", { kind: "concat" }, SRC);
   const m = manifest(src, derived);
