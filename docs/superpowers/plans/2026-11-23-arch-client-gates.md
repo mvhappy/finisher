@@ -447,7 +447,8 @@ reports what the client ended with: last event, error code and details, frames d
 
 **Additive expectations.** The older client connects, opens and subscribes. Records the newer
 server writes that use nothing new replay in full; the client commits an edit at its own schema
-version and it is accepted (owner decision 2026-11-23 on #298). After a `skew.probe` commit (the
+version and it is accepted, stored at the server's version (owner decision 2026-11-23 on #298;
+confirmed 2026-11-25: a record carries the version of the code that wrote it). After a `skew.probe` commit (the
 spec asks the server's `fin` for it) the client still follows and draws frames, its state is
 `Partial` from that record, and its next commit is refused `NEWER_FORMAT {class: "additive"}`
 by its own core before anything is sent. Never: `REPLAY_FAILED`, `INVALID_FORMAT`, a re-snapshot
@@ -472,7 +473,12 @@ same project works.
    `modelSchema {version, minReader}` in `ServerHelloSuccess`: a hint that can disagree with the
    project's data, on a parked contract file.
    - Decided (design review, 2026-11-23): (a).
-3. **Skew in the other direction** (a client one step ahead of the server): out of D49's
+3. **The 9→10 step (owner, 2026-11-25, #317).** The pinned schema-9 client predates the
+   tolerant read, so S1 at 9→10 asserts the strict behaviour (one final "update needed", no
+   loop, no damage) through the additive step. A one-time exception: from 10→11 on S1 must
+   prove the tolerant read (`check-skew-pin.mjs` requires `Session.writable` in a pin at 10 or
+   later, and `skew.spec.ts` asserts the pin takes the tolerant branch).
+4. **Skew in the other direction** (a client one step ahead of the server): out of D49's
    wording; recorded as a follow-up issue when Task 6 lands, not built here.
 
 - **Review fixes (Codex, 2026-11-23).** (1) **S1 is real and required.** The page loads
@@ -491,8 +497,8 @@ same project works.
   reconnected onto the partial branch is read-only again. (3) **Who writes what.** The newer
   writer is `harness/skew-writer.ts` (runner side, the wire client over `ws`), which commits
   txs at the synthetic version, `skew.probe` included; no newer `fin`. S2 proves the older
-  client **writes at N−1** and the server stores it (`schemaVersion` of the returned record's
-  tx). S3 sends, from the runner, a valid tx at the older version with the project's
+  client **writes at N−1** and the server stores it at its own version (`schemaVersion` of the
+  returned record's tx is the server's; owner, 2026-11-25, #298). S3 sends, from the runner, a valid tx at the older version with the project's
   `generation` read by a current client outside the failed session, and it is refused by the
   non-identity client-op step (`SCHEMA_VERSION` naming both). When the real last step is
   additive, S1's server is a production build with no `skew.probe`: the plan of that step
