@@ -60,31 +60,34 @@
 //   a person's `allow` answer of exactly this session, command and arguments, not yet used)
 //   lets an `ask` through once: it is consumed here, before the handler, and given back
 //   (`Outcome.undo`) when the handler fails without committing (`approvals.ts`).
-// - **Who.** Only `agent` principals (sp5 §4.4 gives people their own confirmation path). A
+// - **Who.** Only `agent` principals (sp5 §4.4 gives people their own confirmation path), but a gc
+//   deletion asks every principal that is no person (`rules-gc.ts`, #731: a built-in managed ask). A
 //   session's credential brings its session (project, role, mode); a hand-minted agent
 //   credential has none, so the managed, user and local layers apply to it, with the local and
 //   (trusted) project-file rules of every project its call names (stage 3's resolved projects:
 //   `projectId`, `pinned`, a job's `project`, an opened folder's, and any `projectId`).
 import { stat } from "node:fs/promises";
-import { type FinError, isAgentSession, type Principal, type Rule, type RuleLayer, type RuleWhere, type Session } from "@finisher/contracts";
+import { type FinError, isAgentSession, isPerson, type Principal, type Rule, type RuleLayer, type RuleWhere, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
 import { indexedProjectDir, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
 import { projectRoots } from "../media/roots.ts";
 import { finError } from "../errors.ts";
-import { type GrantPort, isDryRun } from "./approvals.ts";
+import { type GrantPort, isDryRun, type LiftPort } from "./approvals.ts";
 import { bindPortable, isPortable } from "./portable-names.ts";
 import { NEVER_REMEMBERED } from "./remember-scopes.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
+import { BUILTIN_GC_RULE, gcDeletes, managedLift } from "./rules-gc.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import { managedRules, NO_PROJECT_RULES, projectLayer, type ProjectRules, projectRules, pruneRemembered, userRules } from "./trust.ts";
 /** The long-render rule's minutes (7G Task 13), re-exported for the handlers' policy list. */
 export { renderMinutes } from "./render-minutes.ts";
+export { BUILTIN_GC_RULE } from "./rules-gc.ts";
 
 export type Layer = RuleLayer;
-export type RuleOutcome = { readonly effect: "allow" } | { readonly effect: "deny"; readonly rule: Rule; readonly layer: Layer } | { readonly effect: "ask"; readonly rule: Rule; readonly layer: Layer };
+export type RuleOutcome = { readonly effect: "allow"; readonly lifted?: Rule; readonly liftedFor?: string } | { readonly effect: "deny"; readonly rule: Rule; readonly layer: Layer } | { readonly effect: "ask"; readonly rule: Rule; readonly layer: Layer };
 
 /** Ties between rules of one effect go to the higher layer. */
 export const LAYER_ORDER: readonly Layer[] = ["managed", "local", "project", "user", "role"];
@@ -216,13 +219,14 @@ export class RuleSet {
     // link's spelling; review B-1 of 87d6dc149).
     const covered = input.files !== undefined ? undefined : this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
     const spellings = input.spellings ?? [input.command];
-    let ask: Rule | undefined;
+    let [ask, lifted]: (Rule | undefined)[] = [];
     for (const rule of this.rules) {
       if (!spellings.some((s) => decides(rule, s)) || !holds(rule.where, input.session, input.resolved)) continue;
       if (rule.effect === "deny") return { effect: "deny", rule, layer: rule.layer };
-      if (ask === undefined && !(covered === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, covered))) ask = rule;
+      if (ask === undefined && (covered === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, covered))) lifted ??= rule;
+      else ask ??= rule;
     }
-    return ask === undefined ? { effect: "allow" } : { effect: "ask", rule: ask, layer: ask.layer };
+    return ask === undefined ? { effect: "allow", ...(lifted === undefined ? {} : { lifted }) } : { effect: "ask", rule: ask, layer: ask.layer };
   }
 
   /** The remembered allows that apply to `session` (no `where`, its session's when session-scoped), with their scope. */
@@ -300,21 +304,21 @@ export class RuleSet {
    * ask none could lift (null, or a target never liftable) says `remember: false` for its card.
    */
   decide(commands: readonly (string | CommandCandidate)[], session: Session | undefined, resolved: Resolved, specific?: string, files?: FileTargets): Decided {
-    let ask: Decided | undefined;
+    let [ask, lifted]: (Decided | undefined)[] = [];
     const never = files === null || (files !== undefined && (files.length === 0 || files.some((t) => !t.liftable)));
     // A command's spellings are decided together (arch D54): the outcome names the command.
     for (const { command: of, spellings, siblings } of this.#group(commands)) {
       const command = of ?? spellings[0]!;
       const stand = of === undefined && specific !== undefined && specific !== command && BARE_TOOL.test(command) ? specific : undefined;
       const o = this.evaluate({ command, spellings, ...(stand === undefined ? {} : { liftedBy: stand }), ...(files === undefined ? {} : { files }), ...(session === undefined ? {} : { session }), resolved });
-      if (o.effect === "allow") continue;
+      if (o.effect === "allow") { if (o.lifted !== undefined) lifted ??= { ...o, liftedFor: command }; continue; } // `lifted`: for the decision record (#747)
       const matched = spellings.find((s) => globMatch(o.rule.command, s));
       const via = matched === undefined || matched === command ? {} : { matchedAs: matched, ...(siblings.has(matched) ? { sibling: true as const } : {}) };
       if (o.effect === "deny") return { ...o, command, ...via };
       const retired = of === undefined ? undefined : this.#retiredFor(of, session);
       ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command, ...via, ...(retired === undefined ? {} : { retiredRemembered: retired }), ...(never ? { remember: false as const } : {}) };
     }
-    return ask ?? { effect: "allow" };
+    return ask ?? lifted ?? { effect: "allow" };
   }
 }
 
@@ -448,20 +452,14 @@ export interface CommandRulesOptions {
   readonly sizeOf?: (path: string) => Promise<number | undefined>;
   /** One-time grants (7B Task 5): an `ask` a person allowed for exactly this call goes ahead once. */
   readonly grants?: GrantPort;
+  readonly lifts?: LiftPort; // the decision record of a call a remembered allow let through (#747)
   /** How calls are named (tests: a registry with aliases); default the exported registry's. */
   readonly naming?: CommandNaming;
 }
 
 const field = (payload: unknown, key: string): unknown => (payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined);
 
-async function diskSize(path: string): Promise<number | undefined> {
-  try {
-    const s = await stat(path);
-    return s.isFile() ? s.size : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const diskSize = (path: string): Promise<number | undefined> => stat(path).then((s) => (s.isFile() ? s.size : undefined), () => undefined);
 
 /**
  * The files a call adds (every `asset.add` op of a transaction), each op's `location` resolved
@@ -564,21 +562,25 @@ export interface RuleSessions {
 export function commandRules(rules: RuleSource, sessions: RuleSessions, options: CommandRulesOptions = {}): PolicyRule {
   return (input) =>
     Effect.gen(function* () {
-      if (!isAgentSession(input.principal)) return undefined;
-      const session = sessions.get(input.principal.id);
+      // A gc deletion asks every non-person (`rules-gc.ts`); the layers are an agent's alone.
+      const [agent, gc] = [isAgentSession(input.principal), !isPerson(input.principal) && gcDeletes(input.tag, input.payload)];
+      if (!agent && !gc) return undefined;
+      const session = agent ? sessions.get(input.principal.id) : undefined;
       // Every project the call names (stage 3's), and any `projectId` besides: more projects can only add rules.
       const payloadProject = field(input.payload, "projectId");
       const projectIds = [...new Set([...(input.projectIds ?? []), ...(typeof payloadProject === "string" ? [payloadProject] : [])])];
       const projectId = session?.projectId ?? (typeof payloadProject === "string" ? payloadProject : projectIds[0]);
       const { rules: all, lifts } = yield* Effect.try({ try: () => rules.layers({ ...(session === undefined ? {} : { session }), projectIds }), catch: (e) => finError("INTERNAL", `command rules cannot be read: ${String(e)}`) });
-      if (all.length === 0) return undefined;
+      const builtin = gc && !managedLift(all, (w) => holds(w, session, NOTHING_RESOLVED));
+      if ((all.length === 0 || !agent) && !builtin) return undefined;
       const naming = options.naming ?? NAMING;
-      const set = new RuleSet(all, lifts, naming);
+      const set = new RuleSet(agent ? all : [], lifts, naming);
       // A plugin host's commit is named by its plugin command too (`via` from the host's channel only).
       const candidates = naming.candidatesOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
       const names = candidates.map((c) => c.spelling);
       const resolved = yield* resolveFor(set.rules, names, input, projectId, options);
-      const outcome = set.decide(candidates, session, resolved);
+      const decided = set.decide(candidates, session, resolved);
+      const outcome: Decided = builtin && decided.effect !== "deny" ? { effect: "ask", rule: BUILTIN_GC_RULE, layer: "managed", command: "workspace.gc" } : decided;
       if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs, outcome.sibling === true) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
       // The plugin host's dry-run commit says so beside the payload, never in it.
@@ -592,6 +594,7 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
         if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo } satisfies Outcome;
         return { ask } satisfies Outcome;
       }
+      if (outcome.effect === "allow" && outcome.lifted !== undefined && options.lifts !== undefined) yield* options.lifts(input, { command: outcome.liftedFor ?? names[0]!, rule: outcome.lifted.id, layer: outcome.lifted.layer });
       return undefined;
     });
 }

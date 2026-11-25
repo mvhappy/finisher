@@ -28,6 +28,8 @@ import { confirmed, connectProved, keyOf, NdjsonClient, ok, prove, type ServerIn
 
 const CONSOLE: Principal = { kind: "console", id: "console", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
 const DEVICE: Principal = { kind: "device", id: "01device00000000000000000a", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
+/** A principal as the wire answers it (#571: `subject` is `subjectId` there). */
+type WirePrincipal = { kind: string; subjectId?: string };
 const MIN = 60_000;
 
 let tmp: string;
@@ -571,15 +573,15 @@ describe("the RPCs", () => {
       const { device } = await pairDevice(server);
       const ws = await device.ws();
       try {
-        expect(await ws.call("auth.whoami", {})).toMatchObject({ exit: { value: { principal: { kind: "device", human: true, subject: "owner" } } } });
+        expect(await ws.call("auth.whoami", {})).toMatchObject({ exit: { value: { principal: { kind: "device", human: true, subjectId: "owner" } } } });
       } finally {
         ws.close();
       }
       for (const name of ["local", "console"] as const) {
         const client = await NdjsonClient.connect(server.info.socket);
         try {
-          expect(ok<{ principal: Principal }>(await prove(client, server.info, keyOf(sd, name), name)).principal).toMatchObject({ kind: name, subject: "owner" });
-          expect(ok<{ principal: Principal }>(await client.call("auth.whoami", {})).principal.subject).toBe("owner");
+          expect(ok<{ principal: WirePrincipal }>(await prove(client, server.info, keyOf(sd, name), name)).principal).toMatchObject({ kind: name, subjectId: "owner" });
+          expect(ok<{ principal: WirePrincipal }>(await client.call("auth.whoami", {})).principal.subjectId).toBe("owner");
         } finally {
           await client.close();
         }

@@ -6,14 +6,17 @@ import { PluginContentGetPayload, PluginContentGetSuccess, type PluginContentSty
 
 const style = { name: "Default", color: "#ffffff" };
 const ok: PluginContentStyle = { id: "@acme/captions", version: "1.0.0", kind: "captionStyle", name: "punchy", title: "Punchy", style: style as PluginContentStyle["style"] };
+/** On the wire the style is `captionStyle`, a template `formatTemplate` (#571). */
+const wire = <T extends { style?: unknown; template?: unknown }>({ style, template, ...rest }: T) => ({ ...rest, ...(style === undefined ? {} : { captionStyle: style }), ...(template === undefined ? {} : { formatTemplate: template }) });
 
 describe("PluginContentGetSuccess", () => {
   test("decodes_what_the_server_sends_and_refuses_what_it_does_not", () => {
     const decode = Schema.decodeUnknownSync(PluginContentGetSuccess);
-    expect(decode(ok)).toEqual(ok);
+    expect(decode(wire(ok))).toEqual(ok);
+    expect(Schema.encodeSync(PluginContentGetSuccess)(ok)).toEqual(wire(ok));
     const { title: _title, ...untitled } = ok;
-    expect(decode(untitled)).toEqual(untitled);
-    for (const bad of [{ ...ok, kind: "fontCatalog" }, { ...ok, name: "Not A Name" }, { ...ok, style: "a string" }, { ...ok, id: undefined }, 7, null]) {
+    expect(decode(wire(untitled))).toEqual(untitled);
+    for (const bad of [ok, { ...wire(ok), kind: "fontCatalog" }, { ...wire(ok), name: "Not A Name" }, { ...wire(ok), captionStyle: "a string" }, { ...wire(ok), id: undefined }, 7, null]) {
       expect(() => decode(bad)).toThrow();
     }
   });
@@ -30,9 +33,9 @@ describe("formatTemplate (6E Task 2b)", () => {
     expect(() => payload({ id: "@acme/formats", kind: "lut", name: "reel" })).toThrow();
     expect(() => payload({ id: "@acme/formats", kind: "formatTemplate", name: "@acme/formats:reel" })).toThrow();
     const decode = Schema.decodeUnknownSync(PluginContentGetSuccess);
-    expect(decode(served)).toEqual(served);
-    expect(decode(ok)).toEqual(ok);
-    for (const bad of [{ ...served, template: undefined }, { ...served, ref: "reel" }, { ...served, kind: "captionStyle" }, { ...served, style: template, template: undefined }]) {
+    expect(decode(wire(served))).toEqual(served);
+    expect(decode(wire(ok))).toEqual(ok);
+    for (const bad of [{ ...wire(served), formatTemplate: undefined }, { ...wire(served), ref: "reel" }, { ...wire(served), kind: "captionStyle" }, { ...wire(served), captionStyle: template, formatTemplate: undefined }]) {
       expect(() => decode(bad)).toThrow();
     }
   });

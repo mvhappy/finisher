@@ -200,8 +200,17 @@ pub fn reprobe(backend: &dyn Backend, g: &Globals, a: &ReprobeArgs) -> Result<Va
         },
     )?;
     let mut doc = r;
-    if dry {
+    // The outcome's tag (#571): the plan, the head left as it was, or the commit.
+    let kind = if dry {
         doc["dryRun"] = json!(true);
+        "planned"
+    } else if doc["unchanged"] == json!(true) {
+        "unchanged"
+    } else {
+        "committed"
+    };
+    if let Some(m) = doc.as_object_mut() {
+        m.insert("kind".into(), json!(kind));
     }
     Ok(doc)
 }

@@ -8,9 +8,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ListedRule, Principal } from "@finisher/contracts";
+import { REGISTRY } from "@finisher/contracts/registry";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { ruleRef } from "../src/agent/audit-rule.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
+import { commandNaming } from "../src/agent/command-of.ts";
 import { ruleLine } from "../src/agent/console-rules.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { LayeredRules, NOTHING_RESOLVED, RuleSet } from "../src/agent/rules.ts";
@@ -19,6 +22,8 @@ import { AgentStore } from "../src/agent/store.ts";
 import { REMEMBERED_FILE } from "../src/agent/remembered-file.ts";
 import { hashOf, RULES_FILE } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { commandNamesOf, pluginNames } from "../src/plugins/command-names.ts";
+import "../src/plugins/tables.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
@@ -29,6 +34,8 @@ const P = "P1";
 const OWNER: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
 type Entry = { id: string; effect: string; command: string; where?: unknown; note?: string };
 type Localized = { moved: ListedRule[]; untrusted: ListedRule[]; foreign: ListedRule[]; relocated: ListedRule[]; conflicted?: ListedRule[]; rulesHash: string; rememberedHash?: string };
+/** The RPC's answer as sent (#571: `moved` is `movedRules` on the wire). */
+type WireLocalized = Omit<Localized, "moved"> & { movedRules: ListedRule[] };
 
 describe("localize over a real control.db", () => {
   let dir: string;
@@ -58,6 +65,8 @@ describe("localize over a real control.db", () => {
       roles: new Map(),
       dirOf,
       principalOf: () => OWNER,
+      // The server's naming: plugin commands' old spellings too (#550, #748).
+      naming: commandNaming(REGISTRY, pluginNames(commandNamesOf(control))),
     });
   });
   afterEach(async () => {
@@ -155,7 +164,7 @@ describe("localize over a real control.db", () => {
     expect(kinds.filter((k) => k === "agent.rule.add")).toHaveLength(3);
     expect(kinds.filter((k) => k === "agent.rule.remove")).toHaveLength(3);
     expect(audits.find((a) => a.kind === "agent.project.trust")!.details).toMatchObject({ rpc: "agent.rules.localize", projectId: P, rulesHash: r.rulesHash });
-    expect(audits.find((a) => a.kind === "agent.rule.remove")!.details).toMatchObject({ rpc: "agent.rules.localize", ruleId: "own1", layer: "project", projectId: P });
+    expect(audits.find((a) => a.kind === "agent.rule.remove")!.details).toMatchObject({ rpc: "agent.rules.localize", ruleRef: ruleRef("own1"), layer: "project", projectId: P });
     expect(JSON.stringify(audits)).not.toContain("/data/notes.md");
   });
 
@@ -243,7 +252,11 @@ describe("localize over a real control.db", () => {
     expect(r.foreign.map((f) => f.id)).toEqual(["w1", "e1"]);
   });
 
-  test("a failed file write changes nothing: the local rules, the records and the trust roll back", () => {
+  // A read-only folder stands in for a failed write: POSIX only (Windows has no folder mode bits;
+  // `chmod` there only sets a file's read-only flag, #689).
+  const failedWrite = test.skipIf(process.platform === "win32" || process.getuid?.() === 0);
+
+  failedWrite("a failed file write changes nothing: the local rules, the records and the trust roll back", () => {
     write([own, plain]);
     recorded(own);
     trustNow();
@@ -306,7 +319,7 @@ describe("localize over a real control.db", () => {
     expect(listed.find((l) => l.id === "rel1")).toMatchObject({ layer: "project", source: REMEMBERED_FILE, applies: true, remembered: true });
     expect(listed.find((l) => l.command === own.command)).toMatchObject({ layer: "local", remembered: true });
     // Audited without the command text: the relocated rule's removal and its add (from its approval).
-    const forRel = audits.filter((a) => a.details.ruleId === "rel1");
+    const forRel = audits.filter((a) => a.details.ruleRef === ruleRef("rel1"));
     expect(forRel.map((a) => [a.kind, a.details.layer, a.details.from])).toEqual([["agent.rule.remove", "project", undefined], ["agent.rule.add", "project", "A-rel1"]]);
     expect(JSON.stringify(audits)).not.toContain("a.txt");
     // A second run has nothing to move.
@@ -371,7 +384,7 @@ describe("localize over a real control.db", () => {
     expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [relative, plain] });
   });
 
-  test("a failed write relocates nothing: the remembered file is left as it was", () => {
+  failedWrite("a failed write relocates nothing: the remembered file is left as it was", () => {
     write([relative, own]);
     recorded(relative);
     recorded(own);
@@ -393,6 +406,26 @@ describe("localize over a real control.db", () => {
     expect(ruleLine({ ...base, hostPath: "own" })).toContain("[host path: this server's, agent rules localize moves it]");
     expect(ruleLine({ ...base, hostPath: "foreign" })).toContain("[host path: not this server's]");
     expect(ruleLine(base)).not.toContain("host path");
+  });
+  test("a plugin command's old spelling is reported renamed, as agent.rules.list reports it (#748)", () => {
+    // The server's naming knows the plugin host's record: `clean` is a live alias of `tidy`, `neat` a retired one.
+    control.tx(() => commandNamesOf(control).record("@acme/tool", [{ name: "tidy", aliases: [{ name: "clean", state: "live" }, { name: "neat", state: "retired" }] }]));
+    const clean: Entry = { id: "plg1", effect: "allow", command: "plugin:@acme/tool/clean" };
+    const neat: Entry = { id: "plg2", effect: "allow", command: "plugin:@acme/tool/neat" };
+    write([clean, neat]);
+    recorded(clean);
+    recorded(neat);
+    const renamed = (rs: ListedRule[]) => rs.map((r) => [r.id, r.renamed]);
+    const want = [
+      ["plg1", { to: "plugin:@acme/tool/tidy", state: "live" }],
+      ["plg2", { to: "plugin:@acme/tool/tidy", state: "retired" }],
+    ];
+    // Untrusted: reported, not moved.
+    expect(renamed(localize(true).untrusted)).toEqual(want);
+    trustNow();
+    expect(renamed(list().rules.filter((r) => r.layer === "project"))).toEqual(want);
+    expect(renamed(localize(true).relocated)).toEqual(want);
+    expect(renamed(localize().relocated)).toEqual(want);
   });
 });
 
@@ -443,14 +476,14 @@ describe("over a running server", () => {
     // A person's: without the code it is refused, a dry run needs none.
     expect(code(await owner.call("agent.rules.localize", { projectId }))).toBe("CONFIRMATION_REQUIRED");
     // Untrusted: nothing moves; the own rule is reported, and the console says to trust first.
-    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).untrusted.map((m) => m.id)).toEqual([OWN]);
+    expect(ok<WireLocalized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).untrusted.map((m) => m.id)).toEqual([OWN]);
     const first = await run(["agent", "rules", "localize", projectId], person());
     expect(first.exit).toBe(0);
     expect(first.out).toContain("trust the project first, then run localize");
     expect(first.out).toContain("Nothing to move");
     const { rulesHash } = ok<{ rulesHash: string }>(await owner.call("agent.rules.list", { projectId }));
     ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: rulesHash }));
-    expect(ok<Localized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).moved.map((m) => m.id)).toEqual([OWN]);
+    expect(ok<WireLocalized>(await owner.call("agent.rules.localize", { projectId, dryRun: true })).movedRules.map((m) => m.id)).toEqual([OWN]);
     // The console: ls shows the flags; a dry run runs anywhere; the move needs a terminal and the project id typed back.
     const ls = await run(["agent", "rules", "ls", "--project", projectId]);
     expect(ls.out).toContain(`${OWN}  project  allow tool:Read(/data/notes.md)`);
@@ -484,6 +517,6 @@ describe("over a running server", () => {
     // Nothing left to move: the console says so and asks nothing.
     const none = await run(["agent", "rules", "localize", projectId], person());
     expect(none.out).toContain("Nothing to move");
-    expect(ok<Localized>(await confirmed(owner, "agent.rules.localize", { projectId })).moved).toEqual([]);
+    expect(ok<WireLocalized>(await confirmed(owner, "agent.rules.localize", { projectId })).movedRules).toEqual([]);
   });
 });

@@ -114,7 +114,7 @@ export async function run() {
 
     step(3, "refresh, search and info");
     const person = await console_("registry.refresh", { id: "team" });
-    assertEqual([person.byHuman, person.results.map((r) => r.ok)], [true, [true]], "a person's refresh");
+    assertEqual([person.byHuman, person.results.map((r) => r.kind)], [true, ["refreshed"]], "a person's refresh");
     assertEqual(f(["registry", "refresh"]).byHuman, false, "fin's refresh");
     assertEqual(f(["registry", "refresh"], agent()).byHuman, false, "an agent's refresh");
     need(f(["registry", "ls"]).registries.every((r) => r.path === undefined), "fin saw a registry's folder");
@@ -133,7 +133,7 @@ export async function run() {
 
     step(5, "a person installs a content pack; `fin style add --from` copies its style");
     const captions = await install("@acme/captions", {}, {});
-    assertEqual([captions.plan.permissions.length, captions.plan.risk, captions.done.plugin.enabled], [0, "low", true], "the pack's plan");
+    assertEqual([captions.plan.permissions.length, captions.plan.risk, captions.done.installed.enabled], [0, "low", true], "the pack's plan");
     need(!(captions.plan.warnings ?? []).some((w) => w.code === "thirdPartyCode"), "a content pack carries the code warning");
     const mine = f(["style", "add", "--name", "Mine", "--from", "@acme/captions:punchy"]);
     assertEqual(mine.resolved.pack, { id: "@acme/captions", version: "1.0.0", name: "punchy" }, "the style's source");
@@ -158,17 +158,17 @@ export async function run() {
     assertEqual(toolPlan.risk, "high", "a code plugin's risk");
     await failure(asPerson("plugin.install", { planId: toolPlan.planId, digest: toolPlan.digest, accept: {} }), "THIRD_PARTY_CODE_NOT_ACCEPTED");
     const tool = await asPerson("plugin.install", { planId: toolPlan.planId, digest: toolPlan.digest, accept: { thirdPartyCode: true } });
-    assertEqual([tool.plugin.kind, tool.plugin.enabled], ["code", false], "the code plugin's row");
+    assertEqual([tool.installed.kind, tool.installed.enabled], ["code", false], "the code plugin's row");
     // 8B Task 5: code plugins are enableable by the owner (owner decision 1), confined where 7C's
     // plugin profile is in READY and enforced on this OS (the plan's warning says which), else
     // unconfined; disabled again so the later steps start as before.
     const confined = toolPlan.warnings.find((w) => w.code === "thirdPartyCode")?.details?.confined === true;
     const on = await asPerson("plugin.enable", { id: "@acme/tool" });
-    assertEqual([on.plugin.enabled, on.plugin.state], [true, "active"], "the enabled code plugin");
+    assertEqual([on.installed.enabled, on.installed.state], [true, "active"], "the enabled code plugin");
     const listed = (await console_("plugin.list", {})).plugins.find((p) => p.id === "@acme/tool");
     assertEqual(listed?.confined, confined, "plugin.list agrees with the plan on confinement");
     const off = await asPerson("plugin.disable", { id: "@acme/tool" });
-    assertEqual(off.plugin.enabled, false, "the disabled code plugin");
+    assertEqual(off.installed.enabled, false, "the disabled code plugin");
     need((await audit("plugin.install")).some((r) => r.details.pluginId === "@acme/tool" && r.details.thirdPartyCode?.accepted === true), "no acceptance on the install row");
 
     step(8, "plans are the maker's to discard, and capped");
@@ -197,9 +197,9 @@ export async function run() {
     assertEqual((await row("@acme/captions")).autoUpdate, true, "automatic updates on");
     team.publish({ id: "@acme/captions", version: "1.0.2", kind: "content", styles: ["punchy", "calm"] });
     const viaAgent = f(["registry", "refresh"], agent());
-    assertEqual([viaAgent.applied.updated, (await row("@acme/captions")).version], [[], "1.0.1"], "an agent's refresh installs nothing");
+    assertEqual([viaAgent.applied.updates, (await row("@acme/captions")).version], [[], "1.0.1"], "an agent's refresh installs nothing");
     const viaPerson = await console_("registry.refresh", { id: "team" });
-    assertEqual([viaPerson.applied.updated.map((u) => [u.id, u.from, u.to]), (await row("@acme/captions")).version], [[["@acme/captions", "1.0.1", "1.0.2"]], "1.0.2"], "a person's refresh updates it");
+    assertEqual([viaPerson.applied.updates.map((u) => [u.id, u.from, u.to]), (await row("@acme/captions")).version], [[["@acme/captions", "1.0.1", "1.0.2"]], "1.0.2"], "a person's refresh updates it");
     need((await audit("plugin.update")).some((r) => r.details.pluginId === "@acme/captions" && r.details.auto === true), "no automatic-update row");
 
     step(10, "advisories revoke; signed text cannot rewrite a terminal; a person removes");
@@ -208,7 +208,7 @@ export async function run() {
     const advised = team.advise({ plugin: "@acme/fonts", versions: "<2.0.0", action: "disable", summary: "withdrawn in the e2e run", id: "E2E-1" });
     assertEqual(advised.status, 0, "the advisory is signed");
     const revoking = f(["registry", "refresh"], agent());
-    assertEqual(revoking.applied.revoked.map((r) => [r.id, r.advisory]), [["@acme/fonts", "E2E-1"]], "an agent's refresh applies a disable advisory");
+    assertEqual(revoking.applied.revocations.map((r) => [r.id, r.advisory]), [["@acme/fonts", "E2E-1"]], "an agent's refresh applies a disable advisory");
     assertEqual((await row("@acme/fonts")).state, "revoked", "the pack is revoked");
     need(!(await console_("fonts.catalog", {})).entries.some((e) => e.id === "acme-sans"), "a revoked pack's font is still offered");
     await failure(asPerson("plugin.enable", { id: "@acme/fonts" }), "PLUGIN_REVOKED");
@@ -248,7 +248,7 @@ export async function run() {
     await asPerson("registry.add", gitAdd);
     await failure(console_("registry.refresh", { id: "gitreg" }), "TUF_ROLLBACK"); // the trusted versions came back with the root
     git(gitDir, "reset", "-q", "--hard", c2);
-    assertEqual((await console_("registry.refresh", { id: "gitreg" })).results[0].ok, true, "the clone caught up");
+    assertEqual((await console_("registry.refresh", { id: "gitreg" })).results[0].kind, "refreshed", "the clone caught up");
 
     step(12, "restarts: the owner's switch on a bundled pack survives a tampered and repaired resources folder");
     await stopServer(server);

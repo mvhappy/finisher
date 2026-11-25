@@ -90,29 +90,32 @@ describe("state", () => {
 });
 
 describe("items (readers, D39)", () => {
-  const sender = { kind: "local", id: "local", subject: "owner" };
+  // On the wire (#571): the sender's `subjectId`, the item's `presence`, the state's `seen` and `speed`.
+  const sender = { kind: "local", id: "local", subjectId: "owner" };
+  const decoded = { kind: "local", id: "local", subject: "owner" };
   test("state_and_left_items_decode", () => {
-    const s = { type: "state", sender, connection: "c1", branch: "b1", age: 12, state: { timeline: "t", selection: [{ kind: "item", id: "c1" }] } };
-    expect(item(s)).toEqual(s);
-    expect(item({ type: "left", sender, connection: "c1" })).toEqual({ type: "left", sender, connection: "c1" });
+    const state = { timeline: "t", selection: [{ kind: "item", id: "c1" }] };
+    const s = { type: "state", sender, connection: "c1", branch: "b1", age: 12, presence: state };
+    expect(item(s)).toEqual({ type: "state", sender: decoded, connection: "c1", branch: "b1", age: 12, state });
+    expect(item({ type: "left", sender, connection: "c1" })).toEqual({ type: "left", sender: decoded, connection: "c1" });
   });
 
   test("reader_tolerates_values_past_the_writer_bounds", () => {
     // A newer server may widen a bound: an older reader still takes the item.
     const wider = {
-      playhead: { time: "1.5", rate: 32 },
+      playhead: { time: "1.5", speed: 32 },
       timeline: "t",
       selection: Array.from({ length: PRESENCE_SELECTION_MAX + 1 }, (_, i) => ({ kind: "item", id: `c${i}` })),
       focus: { items: ["a"], why: "new" },
       drag: { branch: "b1", ops: Array.from({ length: PRESENCE_DRAG_OPS_MAX + 1 }, () => ({ op: "x" })) },
     };
-    const s = item({ type: "state", sender, connection: "c1", branch: "b1", age: 0, state: wider });
+    const s = item({ type: "state", sender, connection: "c1", branch: "b1", age: 0, presence: wider });
     expect(s).toMatchObject({ type: "state", state: { playhead: { rate: 32 }, focus: { items: ["a"] } } });
   });
 
   test("unknown_type_kind_and_fields_skipped_not_refused", () => {
     expect(item({ type: "cursor", x: 1 })).toEqual({ type: "cursor", x: 1 });
-    const s = item({ type: "state", sender, connection: "c1", branch: "b1", age: 0, state: { selection: [{ kind: "effect", id: "e1" }], laser: { x: 1 } } });
+    const s = item({ type: "state", sender, connection: "c1", branch: "b1", age: 0, presence: { selection: [{ kind: "effect", id: "e1" }], laser: { x: 1 } } });
     expect(s).toMatchObject({ state: { selection: [{ kind: "effect", id: "e1" }] } });
   });
 });

@@ -21,6 +21,11 @@ import type { Live } from "../src/agent/runtime-live.ts";
 import type { SessionWorkspace } from "../src/agent/session-workspace.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
+import { holdProbeClock } from "./support/probe-clock.ts";
+
+// The request probes' clock stands still in each test (#741, `holdProbeClock`): a decision never
+// falls back to the fail-closed card because a probe missed its 100 ms wait under load.
+const probeClock = holdProbeClock();
 
 const rule = (id: string, effect: Rule["effect"], command: string): Rule => ({ id, effect, command, layer: "local", source: "test", createdAt: 0 });
 const source = (rules: Rule[]): RuleSource => ({ layers: () => ({ rules, projects: new Map() }) });
@@ -206,6 +211,8 @@ describe.skipIf(process.platform === "win32")("#374 review: the fallback and the
 });
 
 describe("#374 review: a captured workspace on a mount that stops answering", () => {
+  // These probes never answer: their timeout is what is tested, on the wall clock.
+  beforeEach(() => probeClock.wall());
   /** A file system whose mount at `mount` (default the workspace's, `/m`) hangs off the loop, counting every synchronous call under it. */
   function hungWorkspace(mount = "/m") {
     const base = virtualFs("linux", { "/m/ws/a.txt": "file", "/m/ws/remote/b.txt": "file", "/p/workspace": "dir", "/h": "dir" });

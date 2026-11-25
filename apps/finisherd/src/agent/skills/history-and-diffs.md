@@ -12,10 +12,11 @@ when a result looks wrong, or when deciding whether to merge a child's branch.
 
 ## The commands
 
-- `fin log --limit 20`: the branch's records, newest first: each one's author, kind and how
-  many ops and changes it holds. Page back with `--before`.
-- `fin log 01JDZ3K1W9TB`: one record's operations and changes, the first 20 of each; past 20,
-  `opsTotal` and `changesTotal` give the full counts.
+- `fin log --limit 20`: the branch's records (`kind: "page"`), newest first: each one's
+  author, kind and how many ops and changes it holds (`opsTotal`, `changesTotal`). Page back
+  with `--before`.
+- `fin log 01JDZ3K1W9TB`: one record (`kind: "record"`): its `ops` and `changes`, the first
+  20 of each; past 20, `opsTotal` and `changesTotal` give the full counts.
 - `fin log --branch agent.editor-1 --limit 20`: another branch's records.
 - `fin branch ls --all`: every branch, including archived ones, and where each was forked from.
 - `fin review show r1`: a review item's change list (the transactions that would merge),

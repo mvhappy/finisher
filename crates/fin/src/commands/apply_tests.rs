@@ -177,7 +177,7 @@ fn apply_validates_all_before_sending() {
 }
 
 /// Five edits are one `tx.commit`, holding every edit's ops in order, sent without `expectRev`
-/// when the spec has no `expect`; the dry run echoes `resolved` per index.
+/// when the spec has no `expect`; the dry run echoes `steps` per index.
 #[test]
 fn apply_one_transaction() {
     let backend = counting(7);
@@ -208,7 +208,7 @@ fn apply_one_transaction() {
         ..Globals::default()
     };
     let doc = apply(&counting(7), &dry, &spec(five(), None)).unwrap();
-    let resolved = doc["resolved"].as_array().unwrap();
+    let resolved = doc["steps"].as_array().unwrap();
     let indexes: Vec<&Value> = resolved.iter().map(|r| &r["index"]).collect();
     assert_eq!(indexes, [0, 1, 2, 3, 4], "{doc}");
     assert_eq!(resolved[2]["cmd"], "clip.trim");

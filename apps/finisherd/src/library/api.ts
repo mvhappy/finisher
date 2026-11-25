@@ -98,14 +98,16 @@ export type FileEvent = {
   readonly stage?: string;
 };
 
+/** A library warning in the one warning shape (#571): `details` `{dir}` for a directory's,
+ * `{count}` for `NAME_COLLISION`. */
 export interface LibraryWarning {
   readonly code: string;
-  readonly dir?: string;
-  readonly count?: number;
+  readonly message: string;
+  readonly details?: { readonly dir?: string; readonly count?: number };
 }
 
 export interface LastScan {
-  readonly at: number;
+  readonly endedAt: number;
   readonly mode: "full" | "dirs" | "poll";
   readonly outcome: string;
   readonly code?: string;
@@ -124,7 +126,7 @@ export interface LibraryView {
   readonly include?: ReadonlyArray<string>;
   readonly exclude: ReadonlyArray<string>;
   readonly kinds: ReadonlyArray<string> | "all";
-  readonly scan: { readonly poll: "demand" | number; readonly full: "daily" | "weekly" | "manual" };
+  readonly scan: { readonly poll: "demand" | number; readonly fullScan: "daily" | "weekly" | "manual" };
   readonly hydrate: boolean;
   readonly bandwidthMiBs?: number;
   readonly stages: ReadonlyArray<string>;

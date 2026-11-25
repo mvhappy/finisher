@@ -29,11 +29,6 @@
         "minutesOver": 10,
         "mode": "draft"
       }
-    },
-    {
-      "id": "default.workspace-gc",
-      "effect": "ask",
-      "command": "workspace.gc"
     }
   ],
   "tools": {

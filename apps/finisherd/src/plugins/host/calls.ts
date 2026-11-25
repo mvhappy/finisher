@@ -62,6 +62,8 @@ export interface HostCallsDeps {
   readonly egress: Egress;
   /** `plugin.stats`' counters (Task 15). */
   readonly stats?: PluginStatsRecorder;
+  /** The known roots of a project's text (`PluginHost.rootsOf`, #697); `hostRoots()` without it. */
+  readonly rootsOf?: (projectId: string) => readonly string[];
 }
 
 /**
@@ -80,10 +82,10 @@ export interface Pinned {
 }
 
 /** `project`'s branch at `rev` as `pinned()` keeps it. */
-export function pinOf(s: { readonly rev: number; readonly project: unknown; readonly generation?: unknown }): Pinned {
+export function pinOf(s: { readonly rev: number; readonly project: unknown; readonly generation?: unknown }, roots: readonly string[] = hostRoots()): Pinned {
   const json = JSON.stringify(s.project);
-  // Text positions lose the host's folders too (#545, as a hook payload's `hostRoots`).
-  const seen = pluginRedactProject(json, hostRoots());
+  // Text positions lose the host's folders and the server's roots too (#545, #697, as a hook payload's).
+  const seen = pluginRedactProject(json, roots);
   return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, seen, bytes: Buffer.from(seen, "utf8") };
 }
 
@@ -172,6 +174,8 @@ export function makeHostCalls(h: HostCallsDeps) {
    * run's (a rewind or rebuild can reach the same rev in a newer history generation).
    */
   const held = new Map<string, { project: string; branch: string; pin: Pinned }>();
+  /** The known roots of `project`'s text (#697). */
+  const textRoots = (project: string): readonly string[] => h.rootsOf?.(project) ?? hostRoots();
 
   const pinned = (deps: CallDeps, job: JobView, project: string, branch: string): Effect.Effect<Pinned, FinError> =>
     Effect.suspend(() => {
@@ -184,7 +188,7 @@ export function makeHostCalls(h: HostCallsDeps) {
         pins.set(job.id, p);
       }
       if (p === undefined) {
-        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), pinOf));
+        p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), (s) => pinOf(s, textRoots(project))));
         pins.set(job.id, p);
         // A failed read is not kept: the next call reads again.
         p.catch(() => pins.get(job.id) === p && pins.delete(job.id));

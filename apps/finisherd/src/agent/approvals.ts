@@ -164,7 +164,7 @@ export interface Subject {
 }
 
 /** A `plugin.command.run` call's spelling when it is not `command` (#727). */
-function spellingOf(command: string, tag: string, payload: unknown): string | undefined {
+export function spellingOf(command: string, tag: string, payload: unknown): string | undefined {
   const name = tag === "plugin.command.run" ? (payload as { name?: unknown } | null)?.name : undefined;
   return typeof name === "string" && name !== command ? name : undefined;
 }
@@ -212,11 +212,13 @@ export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: u
   return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
 }
 
-/** What a `remember` wrote, and how to take it back when the answer is refused. */
+/** What a `remember` wrote, how to take it back when the answer is refused, and how to audit it once the answer is recorded. */
 export interface Remembered {
   readonly rule: ListedRule;
   readonly notice?: string;
   readonly undo: () => void;
+  /** Writes its `agent.rule.add` audit row (once; #751): an undone remember is never audited as added. */
+  readonly commit: () => void;
 }
 
 const plain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -462,6 +464,8 @@ export class AgentApprovals implements Approvals {
       return yield* Effect.uninterruptible(Effect.gen(function* () {
         const written = writes ? yield* Effect.try({ try: () => d.remember!(a, decision, remember!, by, now), catch: toFinError }) : undefined;
         const r = yield* Effect.tapError(approve(id, decision, by), () => Effect.sync(() => written?.undo()));
+        // Audited only once the answer is recorded (#751): an undone remember leaves no `agent.rule.add` row.
+        written?.commit();
         self.notify(id);
         return { approval: r.approval, ...(written === undefined ? {} : { rule: written.rule, ...(written.notice === undefined ? {} : { notice: written.notice }) }) };
       }));
@@ -560,6 +564,9 @@ export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "heade
 }
 
 /** What `commandRules` asks of grants: one consumed for this call, and how to give it back. */
+/** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
+export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
+
 export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
 
 /**

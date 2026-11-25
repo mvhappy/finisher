@@ -261,7 +261,7 @@ test("schema_and_features_written_under_throwaway_home: spawn args and env", () 
   assert.equal(readFileSync(join(outDir, "features.txt"), "utf8"), "apps stable true\n");
   assert.ok(existsSync(join(outDir, "schema", "x.json")));
   assert.deepEqual(readdirSync(join(outDir, "schema-experimental")).sort(), [...EXPERIMENTAL_FILES].sort());
-  assert.equal(throwawayEnv("/w", "linux").HOME, "/w/home");
+  assert.equal(throwawayEnv("/w", "linux").HOME, join("/w", "home")); // the host's separator (#689)
 });
 
 test("check_mode_compares_fresh_schema: a fresh generation is compared with the committed snapshot", () => {

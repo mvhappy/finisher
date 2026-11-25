@@ -84,3 +84,26 @@ pub struct ItemError {
     pub item: String,
     pub error: JobError,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stored error keeps the value it always stored (#571: stored shapes never change): one
+    /// read without `details` stores `null`, not `{}`; the job view's wire gives it `{}`
+    /// (`view-objects.ts`).
+    #[test]
+    fn an_error_without_details_stores_null() {
+        let e: JobError = serde_json::from_str(r#"{"code":"X","message":"m"}"#).unwrap();
+        assert_eq!(e.details, Value::Null);
+        assert_eq!(
+            serde_json::to_value(&e).unwrap(),
+            serde_json::json!({"code": "X", "message": "m", "details": null})
+        );
+        // what `new` builds is unchanged too
+        assert_eq!(
+            serde_json::to_value(JobError::new("X", "m")).unwrap()["details"],
+            serde_json::json!({})
+        );
+    }
+}

@@ -91,8 +91,8 @@ async function waitSettled(sessionId: string): Promise<void> {
   const deadline = Date.now() + 30_000;
   for (;;) {
     const got = (await lib.consoleRpc(server!, "agent.session.get", { sessionId }, { confirm: false })) as SessionView;
-    if (["idle", "interrupted", "ended"].includes(got.session.status)) return;
-    if (Date.now() > deadline) throw new Error(`session ${sessionId} is still ${got.session.status}: ${server!.stderr().slice(-1500)}`);
+    if (["idle", "interrupted", "ended"].includes(got.sessionInfo.status)) return;
+    if (Date.now() > deadline) throw new Error(`session ${sessionId} is still ${got.sessionInfo.status}: ${server!.stderr().slice(-1500)}`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -110,9 +110,9 @@ beforeAll(async () => {
   const { projectId } = (await lib.socketCall(server, "project.create", { dir: join(tmp, "film"), name: "Film", rate: "30" }, "local")) as { projectId: string };
   for (const [name, budget] of [["calls", undefined], ["budget", { tokens: 100 }], ["overloaded", undefined], ["split", undefined]] as const) {
     const start = (await lib.consoleRpc(server, "agent.session.start", { projectId, harness: "fake", prompt: `run ${name} ${SECRET}`, ...(budget ? { budget } : {}) })) as SessionView;
-    ids[name] = start.session.id;
-    await waitSettled(start.session.id);
-    records[name] = await readRecord(get, serverData, start.session.id);
+    ids[name] = start.sessionInfo.id;
+    await waitSettled(start.sessionInfo.id);
+    records[name] = await readRecord(get, serverData, start.sessionInfo.id);
   }
 }, 120_000);
 

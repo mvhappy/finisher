@@ -31,7 +31,7 @@ const projects: ChainProjects = {
     const id = BRANCHES[ref];
     return id === undefined ? Effect.fail({ code: "BRANCH_NOT_FOUND", message: ref, details: {} } as unknown as FinError) : Effect.succeed(id);
   },
-  branches: () => Effect.succeed([{ id: "main", createdBy: "user" }]),
+  branches: () => Effect.succeed([{ id: "main", author: "user" }]),
 };
 
 let dir: string;
@@ -380,7 +380,7 @@ describe("through the server", () => {
     const console = await connectProved(server, "console");
     clients.push(local, console);
     const { projectId } = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" }));
-    const release = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "release", from: "main" })).branch.id;
+    const release = ok<{ branchInfo: { id: string } }>(await local.call("branch.create", { projectId, txId: "b1", author: "ann", name: "release", from: "main" })).branchInfo.id;
     expect(ok<{ policy: unknown }>(await local.call("review.policy.get", { projectId })).policy).toEqual(DEFAULT_BRANCH_POLICY);
     expect((await local.call("review.policy", { projectId, protected: ["release"] })).ok).toBe(false);
     const set = ok<{ policy: { protected: string[] } }>(await confirmed(console, "review.policy", { projectId, protected: ["main", "release"] }));

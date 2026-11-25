@@ -23,7 +23,7 @@
 //   before the service started), the assets a commit adds otherwise. An asset counts as asked
 //   for once its proxy was submitted or found, or it failed for good; a transient failure is
 //   tried again at the next open or commit.
-import type { FinError, JobOwner, JobView } from "@finisher/contracts";
+import { type FinError, type JobOwner, type JobView, type WireKeys, itemResultToWire } from "@finisher/contracts";
 import type { EntryMeta, ProxyParams, ProxyResult, ProxyStatus, ProxyTierStatus } from "@finisher/core-types";
 import { type MediaCache, mediaProxyPlan, probe as probeFile } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
@@ -38,6 +38,9 @@ import type { PcmService } from "./pcm.ts";
 import type { ThumbsService } from "./thumbs.ts";
 import type { WaveService } from "./wave.ts";
 import { assetFile } from "./roots.ts";
+
+/** The stored `ProxyResult` as the answer names its keys (#571 item 18; contracts' `itemResultToWire`). */
+type ProxyResultWire = WireKeys<ProxyResult, { readonly decoder: "decoderName"; readonly size: "dimensions" }>;
 
 /** How long `media.proxy` waits for its job. */
 export const PROXY_WAIT_MS = 10 * 60_000;
@@ -66,9 +69,11 @@ export interface ProxyAnswer {
   readonly key: string;
   /** `ready`: in the cache (`cached`: it was before this call); `making`: `job` makes it. */
   readonly state: "ready" | "making";
-  readonly cached?: boolean;
-  readonly job?: string;
-  readonly result?: ProxyResult;
+  /** Whether it was in the cache before this call (#571 item 19). */
+  readonly cached: boolean;
+  /** The job making it, `null` when none (a cache hit) or the server's own job does. */
+  readonly job: string | null;
+  readonly result?: ProxyResultWire;
 }
 
 export interface ProxyServiceDeps {
@@ -169,10 +174,10 @@ function errorOf(job: JobView): FinError {
 }
 
 /** The item's `ProxyResult` of a succeeded job. */
-function resultOf(job: JobView, fingerprint: string): ProxyResult | undefined {
+function resultOf(job: JobView, fingerprint: string): ProxyResultWire | undefined {
   const items = isObj(job.result) && isObj(job.result.items) ? job.result.items : {};
   const r = items[fingerprint];
-  return isObj(r) ? (r as unknown as ProxyResult) : undefined;
+  return isObj(r) ? (itemResultToWire(MEDIA_PROXY, r) as ProxyResultWire) : undefined;
 }
 
 const MAKING = new Set(["queued", "running", "paused"]);
@@ -362,23 +367,23 @@ export function makeProxyService(deps: ProxyServiceDeps): ProxyService {
       const refused = req.codec === undefined ? undefined : encodeRefusal(report, req.codec);
       if (refused !== undefined) return yield* Effect.fail(refused);
       const base = { asset: req.asset, tier, codec: planned.codec, key: planned.key };
-      if ((yield* hit(planned.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true };
+      if ((yield* hit(planned.key, req.projectId)) !== undefined) return { ...base, state: "ready", cached: true, job: null };
       const joined = yield* system.join(planned.key, { wait: req.wait !== false, timeoutMs: PROXY_WAIT_MS, fix: "the proxy is still being made: fin media status <asset>", inCache: inCache(planned.key, req.projectId) });
-      if (isMaking(joined)) return { ...base, state: "making" };
+      if (isMaking(joined)) return { ...base, state: "making", cached: false, job: null };
       const ready = joinedView(joined);
       if (ready !== undefined) {
         const result = resultOf(ready, src.fingerprint);
-        return { ...base, state: "ready", ...(result === undefined ? {} : { result }) };
+        return { ...base, state: "ready", cached: false, job: null, ...(result === undefined ? {} : { result }) };
       }
       const job = yield* submit(owner, planned, "normal");
-      if (req.wait === false) return { ...base, state: "making", job: job.id };
+      if (req.wait === false) return { ...base, state: "making", cached: false, job: job.id };
       const [done] = yield* deps.engine.wait([job.id], { timeoutMs: PROXY_WAIT_MS }).pipe(
         Effect.mapError((e) => (e.code === "WAIT_TIMEOUT" ? finError(e.code, e.message, { ...(e.details as object), job: job.id }, "the proxy is still being made: fin media status <asset>") : e)),
       );
       const view = done as JobView;
       if (view.state !== "succeeded") return yield* Effect.fail(remember(planned.key, errorOf(view)));
       const result = resultOf(view, src.fingerprint);
-      return { ...base, state: "ready", job: job.id, ...(result === undefined ? {} : { result }) };
+      return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result }) };
     });
 
   /** One tier's state: an entry in either codec, else the job of the preferred codec. */

@@ -342,7 +342,7 @@ fn compatibility_with_the_running_host() {
     let v = set(fixture("code-node"), "/hostApi", json!("^2.0"));
     let errs = check(&v).unwrap_err();
     assert_eq!(errs[0].code, "PLUGIN_HOST_API");
-    assert_eq!(errs[0].details["range"], json!("^2.0"));
+    assert_eq!(errs[0].details["wanted"], json!("^2.0"));
     assert_eq!(
         errs[0].details["host"],
         json!(fin_plugin_api::host_api().to_string())

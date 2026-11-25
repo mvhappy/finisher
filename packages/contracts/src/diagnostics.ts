@@ -36,8 +36,11 @@ export const DiagnosticsExportPayload = Schema.Struct({
   limit: Schema.optional(Schema.Number),
   asUpload: Schema.optional(Schema.Literals(["diagnostics", "training"])),
   content: Schema.optional(Schema.Boolean),
-  /** The diagnostics journal (default) or the agent-trace store (agent content; sp7 §12.1). */
-  store: Schema.optional(Schema.Literals(["diagnostics", "agentTraces"])),
+  /**
+   * The diagnostics journal (default) or the agent-trace store (agent content; sp7 §12.1). The
+   * journal is also `journal`, as `diagnostics.purge`'s answer names it (#571).
+   */
+  store: Schema.optional(Schema.Literals(["diagnostics", "journal", "agentTraces"])),
 });
 export const DiagnosticsExportSuccess = Schema.Unknown;
 
@@ -59,7 +62,7 @@ export const DiagnosticsProjectPayload = Schema.Struct({
   challenge: ChallengeField,
 });
 export const DiagnosticsProjectSuccess = Schema.Struct({
-  project: Schema.String,
+  projectId: Schema.String,
   collect: Schema.Literals(["default", "never"]),
 });
 

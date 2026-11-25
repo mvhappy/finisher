@@ -188,10 +188,10 @@ fn item_commands_commit_with_echoes() {
         "4s",
     ]);
     let trimmed = run(&["item", "trim", &id("c3"), "--end", "-1s"]);
-    assert_eq!(trimmed["resolved"]["edgeAt"], "7");
+    assert_eq!(trimmed["resolved"]["edgePosition"], "7");
     assert_eq!(trimmed["resolved"]["items"], json!([id("c3"), id("c4")]));
     let rolled = run(&["item", "trim", &id("c1"), "--end", "+1s", "--mode", "roll"]);
-    assert_eq!(rolled["resolved"]["edgeAt"], "5");
+    assert_eq!(rolled["resolved"]["edgePosition"], "5");
     let slipped = run(&["item", "slip", &id("c3"), "-1s"]);
     assert_eq!(slipped["resolved"]["sourceIn"], "4");
     let moved = run(&["item", "move", &id("c3"), "--to", "20s"]);

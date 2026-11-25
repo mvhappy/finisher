@@ -28,7 +28,8 @@ import { localFrameReader } from "./builtin/tool-images.ts";
 import { FileSecretStore, type SecretStore } from "../secrets/store.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { AgentAdmin, listLocalModels } from "./admin.ts";
-import { AgentApprovals, approvalKey, type GrantPort, grantPort } from "./approvals.ts";
+import { AgentApprovals, approvalKey, type GrantPort, grantPort, type LiftPort } from "./approvals.ts";
+import { liftPort } from "./lift-record.ts";
 import { type AutoMergeTriggerOptions, autoMergeTrigger, registryProjects } from "./auto-merge.ts";
 import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./permissions.ts";
 import { ProviderRequests } from "./provider-requests.ts";
@@ -131,6 +132,8 @@ export interface AgentRuntimeParts {
   readonly approvalKey: Buffer;
   /** One-time grants for `commandRules` (7B Task 5). */
   readonly grants: GrantPort;
+  /** The decision record of a call a remembered allow let through (#747, `lift-record.ts`). */
+  readonly lifts: LiftPort;
   /** Provider permission requests (7B Task 5). */
   readonly permissions: ProviderPermissions;
   readonly requests: ProviderRequests;
@@ -486,7 +489,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     });
     approvals = made;
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, permissions, requests, attribution, naming };
+    const lifts = liftPort(runtime);
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

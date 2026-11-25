@@ -37,7 +37,7 @@ test("rename_between_resolve_and_write_is_caught", async () => {
   const projectId = (await run(r.create(join(tmp, "p"), "Demo", "30"))).projectId;
   const asset = (await run(r.commit(projectId, tx("t-asset", 0, [addAsset()])))).bindings.$a!;
   const make = async (txId: string, name: string) =>
-    ((await run(r.history(projectId, "branchCreate", { projectId, txId, author, name, from: "main" }))) as BranchCreated).branch.id;
+    ((await run(r.history(projectId, "branchCreate", { projectId, txId, author, name, from: "main" }))) as BranchCreated).branchInfo.id;
   const x = await make("b-x", "x");
   const y = await make("b-y", "y");
   // The policy stage resolved "y" to its id and allowed only that branch...

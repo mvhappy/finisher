@@ -268,9 +268,9 @@ impl Cache {
         let (entries, pinned, by_recipe) = self.index.usage()?;
         Ok(CacheStatus {
             bytes: self.index.total_bytes()?,
-            entries,
+            entries_total: entries,
             cap_bytes: self.cap,
-            pinned,
+            pinned_total: pinned,
             by_recipe,
         })
     }

@@ -16,7 +16,7 @@ const LINK: &str = "$link";
 /// `at`: an `item.split` each (the named item first, its right part `$split`, the others'
 /// `$split2`, `$split3`, …), then `item.link` of the right parts when there are two or more.
 /// The named item's split is sent even when `at` is not inside it (the op refuses it).
-/// `echo` is `{ splits: [{ item, offset, id }], link: "$link" | null }`.
+/// `echo` is `{ splits: [{ item, cutOffset, id }], link: "$link" | null }`.
 pub fn split_linked(project: &Project, item: &str, at: Rational) -> Result<Composed, CoreError> {
     // A literal naming nothing gets `didYouMean` (spec 4 §4.9.1).
     let run = || -> Result<Composed, CoreError> {
@@ -36,7 +36,7 @@ pub fn split_linked(project: &Project, item: &str, at: Rational) -> Result<Compo
                 format!("$split{}", rights.len() + 1)
             };
             let offset = at.checked_sub(it.start)?;
-            splits.push(json!({ "item": member, "offset": offset, "id": id }));
+            splits.push(json!({ "item": member, "cutOffset": offset, "id": id }));
             ops.push(
                 ItemSplit {
                     item: member,

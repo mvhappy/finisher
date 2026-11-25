@@ -263,11 +263,11 @@ describe("registries", () => {
     expect((await rejection(r.registryAdd(JSON.stringify({ id: "team", path: reg.dir, extra: 1 }), JSON.stringify({ kind: "sha256", sha256: reg.rootSha256 })))).code).toBe("INVALID_OP");
 
     const added = JSON.parse(await r.registryAdd(JSON.stringify({ id: "team", path: reg.dir }), JSON.stringify({ kind: "file", path: reg.rootFile }))) as RegistryStatus;
-    expect(added).toMatchObject({ id: "team", kind: "local", rootSha256: reg.rootSha256, freshness: "relaxed", plugins: 0, trusted: { root: 1 } });
+    expect(added).toMatchObject({ id: "team", kind: "local", rootSha256: reg.rootSha256, freshness: "relaxed", pluginsTotal: 0, trusted: { rootVersion: 1 } });
     expect((await rejection(r.registryAdd(JSON.stringify({ id: "team", path: reg.dir }), JSON.stringify({ kind: "sha256", sha256: reg.rootSha256 })))).code).toBe("REGISTRY_EXISTS");
 
     const refreshed = JSON.parse(await r.registryRefresh("team", true)) as { status: RegistryStatus; report: RefreshReport };
-    expect(refreshed.status).toMatchObject({ plugins: 2, advisories: 0, maxStaleDays: 7 });
+    expect(refreshed.status).toMatchObject({ pluginsTotal: 2, advisoriesTotal: 0, maxStaleDays: 7 });
     expect(refreshed.status.lastRefreshAt).toBeGreaterThan(0);
     expect(refreshed.report.changed).toBe(true);
     expect(JSON.parse(await r.registryStatus("team"))).toEqual(refreshed.status);

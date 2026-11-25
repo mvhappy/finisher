@@ -496,7 +496,7 @@ that just re-applies its ops draws something the server will not commit.
   queued ones survive a re-snapshot of the same generation." `harness/README.md`; the
   `pending` step is added to `packages/preview/harness/gate-steps.json`.
 - [ ] **5.4 Verify.** `rtk pnpm --filter @finisher/preview test`,
-  `rtk pnpm --filter @finisher/preview harness -- client-path`, `rtk pnpm test`,
+  `rtk pnpm --filter @finisher/preview harness client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
   `feat(preview): a pending queue that sends, resends and survives a re-snapshot (#321, arch D50)`.
 
@@ -763,7 +763,7 @@ drawn half of the `presence` step.
   presence state afterwards) → FAIL. **9.2** implement. **9.3 Spec:** media §12, arch §6.6
   and §17: "Built (2026-11-23, #321)"; `harness/README.md`. **9.4 Verify:**
   `rtk pnpm --filter @finisher/preview test`,
-  `rtk pnpm --filter @finisher/preview harness -- client-path`, `rtk pnpm test`,
+  `rtk pnpm --filter @finisher/preview harness client-path`, `rtk pnpm test`,
   `rtk pnpm gates`. **Commit**
   `feat(preview): presence in the client: drags of others as overlays; agents, playheads and selections listed (#321)`.
   Close #321 citing the merge commit.

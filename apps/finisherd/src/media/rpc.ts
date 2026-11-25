@@ -11,6 +11,7 @@ import { look as mediaLook } from "./look.ts";
 import { probeDeep } from "./probe-deep.ts";
 import { reprobe } from "./reprobe.ts";
 import { matteEncode } from "./matte.ts";
+import { capsAnswer } from "./caps.ts";
 import { chainOf } from "../chain/chain.ts";
 import { finError } from "../errors.ts";
 import { assetProbe } from "../handlers-asset.ts";
@@ -30,7 +31,8 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
       guard("eval.audio", registry.evalAudio(projectId, branch ?? "main", timeline, from, to, rev)),
     "media.look": (req, options) => guard("media.look", mediaLook({ ...mediaDeps, capabilities: capabilitiesOf }, ownerOf(options), req)),
     // 6E Task 30: `requalify` (`fin media caps --requalify`) checks the hardware encoders' export quality again.
-    "media.capabilities": (req, options) => guard("media.capabilities", req.requalify === true ? capabilitiesOf.requalify(ownerOf(options)) : capabilitiesOf(ownerOf(options))),
+    "media.capabilities": (req, options) =>
+      guard("media.capabilities", Effect.map(req.requalify === true ? capabilitiesOf.requalify(ownerOf(options)) : capabilitiesOf(ownerOf(options)), capsAnswer)),
     // The media cache (6B-1 Task 13): its state, and an eviction down to the cap or `toGiB`.
     "media.cache.status": () => guard("media.cache.status", mediaCache.status()),
     "media.cache.gc": ({ toGiB }) => guard("media.cache.gc", mediaCache.gc(toGiB)),

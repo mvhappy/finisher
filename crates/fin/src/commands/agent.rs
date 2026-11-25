@@ -10,9 +10,12 @@
 //!   money. `--co-writer` (arch D42): the child joins this session's own branch as a co-writer
 //!   (`branch` is that branch) instead of forking one; not in `plan` mode.
 //! - `fin agent wait <id>… [--any] [--timeout <s>]` (default and most: 90 s, a longer one is
-//!   capped) → `{children: [{child, status, reason?, branch?, summary?}]}` once every child (or,
-//!   with `--any`, one) is done; `WAIT_TIMEOUT` (exit 5) when none is, so wait again.
-//! - `fin agent ls` → the caller's children (a person's `fin`: every session of the project).
+//!   capped) → `{sessions: [{session, status, reason?, branch?, summary?}]}` once every child
+//!   (or, with `--any`, one) is done; `WAIT_TIMEOUT` (exit 5) when none is, so wait again.
+//!   (`agent.session.wait` answers `{children: [{child, …}]}`, the subagent node's payload;
+//!   `fin` names a session id `session` in every output, #571 items 27 and 30.)
+//! - `fin agent ls` → `{sessions}`: the caller's children (a person's `fin`: every session of
+//!   the project).
 //! - `fin agent send <id> <text>`: a prompt when the child is idle, a steer while it runs.
 //! - `fin agent stop <id>`: ends the child (its branch stays).
 //! - `fin agent rollback <id> --to-run <seq>`: the child back to the end of its run `<seq>`
@@ -261,6 +264,12 @@ pub fn spawn_payload(a: &SpawnArgs, brief: String) -> Result<Value, CoreError> {
     Ok(p)
 }
 
+/// `fin agent wait`'s answer: `agent.session.wait`'s `{children: [{session, …}]}` as
+/// `{sessions: [{session, …}]}` (#571 items 27 and 30).
+fn wait_view(answer: Value) -> Value {
+    json!({ "sessions": answer["children"].as_array().cloned().unwrap_or_default() })
+}
+
 /// The `agent.session.wait` payload: the wait in ms, 1 s to 90 s (the budget table).
 pub fn wait_payload(a: &WaitArgs) -> Result<Value, CoreError> {
     let max = crate::budget::agent_wait();
@@ -312,7 +321,7 @@ pub fn run(
         AgentCmd::Spawn(a) => {
             let payload = spawn_payload(a, brief_text(project, &a.brief)?)?;
             let started = backend.project_call("agent.session.start", payload)?;
-            let s = &started["session"];
+            let s = &started["sessionInfo"];
             let mut out = json!({ "session": s["id"] });
             if let Some(b) = s.get("rootBranch").filter(|b| !b.is_null()) {
                 out["branch"] = b.clone();
@@ -325,15 +334,15 @@ pub fn run(
             // A long call with its own timeout: outside the overall deadline, as `fin wait` is.
             let mut client = Client::connect(&endpoint::resolve()?, wait + crate::budget::slack())?
                 .without_deadline();
-            client.call("agent.session.wait", payload)
+            client.call("agent.session.wait", payload).map(wait_view)
         }
         AgentCmd::Ls(_) => {
             let listed = backend.project_call("agent.session.list", json!({}))?;
-            let children: Vec<Value> = listed["sessions"]
+            let sessions: Vec<Value> = listed["sessions"]
                 .as_array()
                 .map(|a| a.iter().map(brief_view).collect())
                 .unwrap_or_default();
-            Ok(json!({ "children": children }))
+            Ok(json!({ "sessions": sessions }))
         }
         AgentCmd::Send(a) => backend.server_call(
             "agent.session.steer",
@@ -341,19 +350,19 @@ pub fn run(
         ),
         AgentCmd::Stop(a) => {
             let ended = backend.server_call("agent.session.end", json!({ "sessionId": a.id }))?;
-            Ok(brief_view(&ended["session"]))
+            Ok(brief_view(&ended["sessionInfo"]))
         }
         AgentCmd::Rollback(a) => {
             let r = backend.server_call(
                 "agent.session.rollback",
                 json!({ "sessionId": a.id, "toRun": a.to_run }),
             )?;
-            let mut out = brief_view(&r["session"]);
+            let mut out = brief_view(&r["sessionInfo"]);
             for k in ["undone", "branches", "conversation"] {
                 out[k] = r[k].clone();
             }
             // Present only when there is something to say (7B Task 8).
-            for k in ["restored", "archived", "warning"] {
+            for k in ["restored", "archivedBranches", "warnings"] {
                 if !r[k].is_null() {
                     out[k] = r[k].clone();
                 }
@@ -362,15 +371,15 @@ pub fn run(
         }
         AgentCmd::Resume(a) => {
             let r = backend.server_call("agent.session.resume", resume_payload(a))?;
-            let mut out = brief_view(&r["session"]);
-            if let Some(run) = r.get("run").filter(|x| !x.is_null()) {
+            let mut out = brief_view(&r["sessionInfo"]);
+            if let Some(run) = r.get("runInfo").filter(|x| !x.is_null()) {
                 out["run"] = run["id"].clone();
             }
             Ok(out)
         }
         AgentCmd::Interrupt(a) => {
             let r = backend.server_call("agent.session.interrupt", json!({ "sessionId": a.id }))?;
-            Ok(brief_view(&r["session"]))
+            Ok(brief_view(&r["sessionInfo"]))
         }
     }
 }

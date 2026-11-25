@@ -3,7 +3,7 @@
 // `finisher.remembered.json`'s `portable` list holds it, and a listed rule may name one.
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
-import { ListedRule, PORTABLE_PROJECT, PortableCommand, RuleCommand } from "./rules.ts";
+import { ListedRule, PORTABLE_PROJECT, PortableCommand, PortableShape, portableSegmentRefused, RuleCommand } from "./rules.ts";
 
 const is = Schema.is(PortableCommand);
 
@@ -64,6 +64,28 @@ describe("PortableCommand", () => {
     }
     expect(is("tool:mcp:x(${project}/a.md)")).toBe(true);
     expect(Schema.is(RuleCommand)("tool:Read(/data/a:b)")).toBe(true);
+  });
+  test("a Windows device name is refused in any segment, in any case, with or without an extension (#751)", () => {
+    for (const seg of ["CON", "con", "Prn", "aux", "NUL", "nul", "COM1", "com9", "LPT1", "lpt9", "com0", "LPT0", "con.txt", "NUL.tar.gz", "Aux.md", "NUL .txt", "com1 .x"]) {
+      for (const c of [`tool:Read(\${project}/${seg})`, `tool:Read(\${project}/docs/${seg})`, `tool:Read(\${project}/${seg}/a.md)`]) {
+        expect(is(c), c).toBe(false);
+        expect(portableSegmentRefused(seg), seg).toBe(true);
+      }
+    }
+    for (const seg of ["console", "com10", "lpt00", "nul_", "aux-1", "connect.md", "xnul", "con_x.txt", "COM", "LPT"]) {
+      expect(is(`tool:Read(\${project}/${seg})`), seg).toBe(true);
+      expect(portableSegmentRefused(seg), seg).toBe(false);
+    }
+    expect(portableSegmentRefused("a:b")).toBe(true);
+  });
+  test("the shape accepts exactly the old form plus `:` in a segment; PortableCommand is the shape less the refused segments", () => {
+    const shape = Schema.is(PortableShape);
+    for (const c of ["tool:Read(${project}/a:b)", "tool:Read(${project}/C:)", "tool:Read(${project}/:)", "tool:Read(${project}/x/:y)", "tool:Read(${project}/NUL)", "tool:Read(${project}/docs/con.txt)", "tool:Read(${project}/docs/a.md)"]) {
+      expect(shape(c), c).toBe(true);
+    }
+    for (const c of ["tool:Read(${project}/.)", "tool:Read(${project}/x/)", "tool:Read(${project}//x)", "tool:Read(${project}/x.)", "tool:Read(${project}/a{b})", "tool:Read(/data/a:b)", "tool:Read(${project}/a:)b)x", `tool:Read(\${project}/${"a".repeat(200)})`]) {
+      expect(shape(c), c).toBe(false);
+    }
   });
   test("RuleCommand still refuses the token: finisher.rules.json and agent.rules.add are unchanged", () => {
     expect(Schema.is(RuleCommand)("tool:Read(${project}/a.md)")).toBe(false);

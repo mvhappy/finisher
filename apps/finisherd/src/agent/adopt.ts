@@ -29,7 +29,7 @@ const SHELL_TEXT = new RegExp(`^tool:(?:${SHELL_TOOLS.join("|")})\\(`);
 
 /**
  * Whether a shell text allow (`tool:Bash(…)`, `tool:shell(…)`) is adoptable: not (the judge's
- * recommendation, matching the project-scope write, which refuses a shell card; owner asked, #687).
+ * recommendation, matching the project-scope write, which refuses a shell card; owner decision 2026-11-25, #687).
  * The one place the default lives.
  */
 const shellTextAdoptable = (_command: string): boolean => false;

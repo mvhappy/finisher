@@ -1,7 +1,9 @@
 // `finisherd audit [--since <date>] [--kind <kind>] [--limit <n>] [--json]` (read-only: runs
 // without a terminal) and `finisherd audit purge (--all | --before <date>)` (needs a terminal, and
 // the word `audit` typed back: a purge cannot be undone).
-import { AUDIT_KINDS, AUDIT_PAGE_MAX, type AuditEntry } from "@finisher/contracts";
+import { AUDIT_KINDS, AUDIT_PAGE_MAX, type AuditEntrySchema } from "@finisher/contracts";
+
+type AuditEntry = (typeof AuditEntrySchema)["Encoded"];
 import { valueOf } from "../client.ts";
 import { confirmed, requireTty, typeName } from "../confirm.ts";
 import { auditLine, has, one, onlyFlags, parseCount, parseDate, usage } from "../format.ts";
@@ -51,9 +53,9 @@ async function purge(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<
   const what = all
     ? "This removes every entry of the server's security audit log."
     : `This removes the audit log entries from before ${new Date(before!).toISOString()}.`;
-  const { removed } = await withConnection(ctx, (c) =>
-    confirmed<{ removed: number }>(c, ctx.prompt, what, typeName("word", "audit"), "auth.audit.purge", all ? { all: true } : { before }),
+  const { removedTotal } = await withConnection(ctx, (c) =>
+    confirmed<{ removedTotal: number }>(c, ctx.prompt, what, typeName("word", "audit"), "auth.audit.purge", all ? { all: true } : { before }),
   );
-  ctx.output.out(`Removed ${removed} audit entries.`);
+  ctx.output.out(`Removed ${removedTotal} audit entries.`);
   return 0;
 }

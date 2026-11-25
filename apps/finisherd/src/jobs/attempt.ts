@@ -271,7 +271,7 @@ export abstract class AttemptBase {
         const p: JobProgress = {
           done: msg.done,
           unit: msg.unit,
-          at: env.now(),
+          updatedAt: env.now(),
           ...(msg.total === undefined ? {} : { total: msg.total }),
           ...(msg.phase === undefined ? {} : { phase: msg.phase }),
         };

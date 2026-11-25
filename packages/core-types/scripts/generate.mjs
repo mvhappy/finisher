@@ -49,6 +49,8 @@ const ROOTS = [
   "PatchRecord",
   // #617: `tx.commit`'s answer (opaque, below).
   "CommitAnswer",
+  // #571: a review's `plan` (`contracts/review-rpcs.ts`).
+  "ReviewPlan",
 ];
 const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer"];
 

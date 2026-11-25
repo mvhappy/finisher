@@ -163,7 +163,7 @@ pub fn plan(b: &mut Builder<'_>, cmd: &TrackCmd, suffix: &str) -> Result<Value, 
                 track: a.track.clone(),
                 with_items: a.with_items,
             }))?;
-            Ok(json!({ "track": a.track, "withItems": a.with_items, "items": items }))
+            Ok(json!({ "track": a.track, "withItems": a.with_items, "itemsTotal": items }))
         }
         TrackCmd::Move(a) => {
             b.push(Op::TrackMove(TrackMove {

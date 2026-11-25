@@ -432,11 +432,13 @@ describe("agent.watch over a real server", () => {
     const v = p as ToolCallPayload;
     return { ...v, commands: v.commands.map(({ args: _args, ...c }) => c) };
   };
-  const calls = (items: WatchItem[]) => items.flatMap((i) => (i.type === "nodeAdded" && i.node.kind === "toolCall" ? [i.node] : []));
-  function watch(c: NdjsonClient, sessionId: string, want: number): Promise<WatchItem[]> {
-    const items: WatchItem[] = [];
+  // On the wire a `nodeAdded` item's node is `nodeInfo` (#571).
+  type WireItem = { type: string; nodeInfo?: Node };
+  const calls = (items: WireItem[]) => items.flatMap((i) => (i.type === "nodeAdded" && i.nodeInfo!.kind === "toolCall" ? [i.nodeInfo!] : []));
+  function watch(c: NdjsonClient, sessionId: string, want: number): Promise<WireItem[]> {
+    const items: WireItem[] = [];
     const s = c.stream("agent.watch", { sessionId }, (v) => {
-      items.push(v as WatchItem);
+      items.push(v as WireItem);
       if (calls(items).length >= want) c.interrupt(s.id);
     });
     return s.done.then(() => items);
@@ -447,7 +449,7 @@ describe("agent.watch over a real server", () => {
     const local = await server.local();
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
     ok(await commit(local, projectId, tx("01aaaaaaaaaaaaaaaaaaaaaaa0", 0, [addAsset()])));
-    const { session } = ok<{ session: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
     const live = watch(local, session.id, 1);
     ok(await local.call("agent.session.prompt", { sessionId: session.id, text: "go" }));
     const [seen] = calls(await live);
