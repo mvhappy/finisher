@@ -18,7 +18,7 @@ import { AgentStore } from "../src/agent/store.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, controlDbPath, openControlStore } from "../src/control/db.ts";
 import { assetProbe } from "../src/handlers-asset.ts";
-import { LinkedFolders } from "../src/media/linked-folders.ts";
+import { folderKeyOf, LinkedFolders } from "../src/media/linked-folders.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { lastUnconfinedSessionAt, PROBE_LEDGER_TTL_MS, UnconfinedSessions, VettedOriginals } from "../src/media/vetted.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
@@ -102,7 +102,7 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     // A commit by another principal registers the folder a live entry holds (a folder grants
     // nothing: review of batch 2, B2), and vets nothing; the prober's commit then consumes its probe.
     const other = await gatedCommit(LOCAL, [add(p)]);
-    const row = { id: first[0]!.id, root: join(work, "home", "shoot"), rootKey: join(work, "home", "shoot"), createdAt: now };
+    const row = { id: first[0]!.id, root: join(work, "home", "shoot"), rootKey: folderKeyOf(join(work, "home", "shoot")), createdAt: now };
     expect(folders.list()).toEqual([{ ...row, createdBy: "local:local" }]);
     expect(vetted.get(engine.projectId, other.bindings.$a!)).toBeUndefined();
     const mine = await gatedCommit(CONSOLE, [add(p, "$b")]);

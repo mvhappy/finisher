@@ -132,7 +132,8 @@ export async function run() {
     const [linked] = await runner.run(sessionId, [{ argv: ["asset", "add", "../../media/interview.mp4"] }]);
     const linkedJson = ok(linked, "fin asset add media/interview.mp4");
     need(linkedJson.resolved?.placed === null || linkedJson.resolved?.placed === undefined, `a project file is linked, not placed: ${linked.stdout}`);
-    need(String(linkedJson.resolved?.path).endsWith("media/interview.mp4"), `the linked path: ${linked.stdout}`);
+    // The host's own path: `\` on Windows.
+    need(String(linkedJson.resolved?.path).replaceAll("\\", "/").endsWith("media/interview.mp4"), `the linked path: ${linked.stdout}`);
     assertEqual(listing(join(project, "assets")), assetsAfterPlace, "nothing was copied into assets/");
     assertEqual(sha(interview), interviewSha, "the linked file is untouched");
 
