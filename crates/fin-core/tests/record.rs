@@ -619,9 +619,9 @@ fn drop_record_golden() {
         bytes,
         concat!(
             r#"{"txId":"tx-test","seq":7,"kind":"drop","from":"br2","drops":["o1","o2"],"#,
-            r#""undrops":["o3"],"schemaVersion":10,"minSchemaVersion":9,"parentHash":null,"author":"test","#,
+            r#""undrops":["o3"],"schemaVersion":11,"parentHash":null,"author":"test","#,
             r#""committedAt":1700000000000,"intent":{"txId":"tx-test","author":"test","#,
-            r#""branch":"main","baseRev":0,"schemaVersion":10,"ops":[]},"resolved":[],"#,
+            r#""branch":"main","baseRev":0,"schemaVersion":11,"ops":[]},"resolved":[],"#,
             r#""inverse":[],"bindings":{}}"#
         )
     );
@@ -657,12 +657,9 @@ fn drop_record_golden() {
 fn other_kinds_byte_identical() {
     // Schema 9 names the asset's file by location (arch D40): the lines' `asset.add` is
     // compared in that shape, with the fixtures' project-relative path and fingerprint.
-    // Since the additive 9 → 10 (#316) a record carries its floor after the version.
+    // A record at 11 carries no floor (the breaking 10 → 11, #724, made it the version; at
+    // 10 it carried 9).
     let golden = include_str!("fixtures/record_kinds_4b.jsonl")
-        .replace(
-            r#""schemaVersion":2,"parentHash""#,
-            &format!(r#""schemaVersion":{SCHEMA_VERSION},"minSchemaVersion":9,"parentHash""#),
-        )
         .replace(
             r#""schemaVersion":2"#,
             &format!(r#""schemaVersion":{SCHEMA_VERSION}"#),

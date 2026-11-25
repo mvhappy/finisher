@@ -190,6 +190,9 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Model("captionstyle.safeArea"),
     Feature::Model("captionstyle.origin"),
     Feature::Model("style.setSafeArea"),
+    // Model schema 11 (#724; breaking): the `track.closeRange` op (its inverse
+    // `track.openRange` is internal and has no row).
+    Feature::Model("track.closeRange"),
 ];
 
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve

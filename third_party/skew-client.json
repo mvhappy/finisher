@@ -1,6 +1,6 @@
 {
-  "commit": "078065f9ea5195a97a81e9d1877fb8a992757ae7",
-  "schemaVersion": 9,
+  "commit": "c6c2486e21afce26b0a11ec7eb5c290f04b739a6",
+  "schemaVersion": 10,
   "firstClientSchema": 8,
   "seam": {
     "packages/preview/src/session/rpc.ts": ["PreviewRpc"],
@@ -13,7 +13,8 @@
       "Session.rev",
       "Session.generation",
       "Session.frameHash",
-      "Session.stateHash"
+      "Session.stateHash",
+      "Session.writable"
     ]
   }
 }

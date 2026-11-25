@@ -60,11 +60,16 @@ pub fn any(ops: &[Op]) -> bool {
 }
 
 /// Whether `op` is one of the ops `Op::positions_mut` lists a position of (an insert, a move,
-/// a restore and the `clip.insert` alias), without copying it.
+/// a restore, the `clip.insert` alias and a range closed or opened), without copying it.
 pub(crate) fn positional(op: &Op) -> bool {
     matches!(
         op,
-        Op::ItemInsert(_) | Op::ItemMove(_) | Op::ItemRestore(_) | Op::ClipInsert { .. }
+        Op::ItemInsert(_)
+            | Op::ItemMove(_)
+            | Op::ItemRestore(_)
+            | Op::ClipInsert { .. }
+            | Op::TrackCloseRange(_)
+            | Op::TrackOpenRange(_)
     )
 }
 

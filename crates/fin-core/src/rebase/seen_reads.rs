@@ -93,7 +93,10 @@ pub(super) fn kinds(op: &Op) -> Kinds {
         Op::ItemInsert { .. }
         | Op::ItemMove { .. }
         | Op::ItemRestore { .. }
-        | Op::ClipInsert { .. } => POSITIONS,
+        | Op::ClipInsert { .. }
+        // `from` with the range's span (every item in it), `to` with none (`seen_legs`).
+        | Op::TrackCloseRange { .. }
+        | Op::TrackOpenRange { .. } => POSITIONS,
         Op::TrackAdd { .. }
         | Op::TrackMove { .. }
         | Op::TrackRestore { .. }
@@ -168,7 +171,7 @@ pub(super) struct Plan {
     /// Positions `(track, p)`, `p` in the frame of the state read next.
     pub positions: Vec<(String, Rational)>,
     /// Per position, the end of the span it covers without moving what lies there
-    /// (`seen_legs::span`), in the same frame: read back on its own (`seen_frame`).
+    /// (`seen_legs::spans`), in the same frame: read back on its own (`seen_frame`).
     pub spans: Vec<Option<Rational>>,
     /// The list a slot is in.
     pub slot: Option<String>,

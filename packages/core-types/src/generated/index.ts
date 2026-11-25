@@ -556,6 +556,12 @@ export type Op =
   | (MaskRemove & {
       op: "mask.remove";
     })
+  | (TrackCloseRange & {
+      op: "track.closeRange";
+    })
+  | (TrackOpenRange & {
+      op: "track.openRange";
+    })
   | {
       asset: string;
       at: Rational;
@@ -5323,6 +5329,28 @@ export interface MaskSet {
  */
 export interface MaskRemove {
   item: string;
+}
+/**
+ * `track.closeRange`: removes `[from, to)` from `track`, closing the gap (module docs).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TrackCloseRange".
+ */
+export interface TrackCloseRange {
+  from: Rational;
+  to: Rational;
+  track: string;
+}
+/**
+ * `track.openRange`: opens `duration` seconds of empty time on `track` at `at`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TrackOpenRange".
+ */
+export interface TrackOpenRange {
+  at: Rational;
+  duration: Rational;
+  track: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -14828,4 +14856,4 @@ export interface WriteGuard {
 /**
  * The schema version of the model and ops (fin-core's `SCHEMA_VERSION`): a client's `Tx.schemaVersion`.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;

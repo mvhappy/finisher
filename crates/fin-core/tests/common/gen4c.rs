@@ -536,6 +536,15 @@ pub enum G {
         k: usize,
         x: usize,
     },
+    /// A range from item `k`'s start plus `off` frames (or the track end), `len` frames: a
+    /// `track.closeRange`, or (`open`, internal) a `track.openRange` (schema 11).
+    Range {
+        t: usize,
+        k: Option<usize>,
+        off: i64,
+        len: i64,
+        open: bool,
+    },
     /// `what` 0 a media asset, 1 a LUT, 2 a font, 3 remove, 4 move to a bin.
     Asset {
         what: u8,
@@ -578,6 +587,8 @@ pub fn g_edit() -> impl Strategy<Value = G> {
         2 => (0usize..3, 0u8..6, 20i64..90).prop_map(|(k, which, v)| G::StyleSet { k, which, v }),
         2 => (0u8..4, prop::option::of(0u32..2))
             .prop_map(|(which, fallback)| G::FontPin { which, fallback }),
+        2 => (tk(), prop::option::of(0usize..6), -6i64..30, 1i64..60)
+            .prop_map(|((t, _), k, off, len)| G::Range { t, k, off, len, open: false }),
     ]
 }
 
@@ -601,6 +612,8 @@ pub fn g_any() -> impl Strategy<Value = G> {
         1 => (0u8..3, 0usize..3, 0i64..200).prop_map(|(what, k, at)| G::Marker { what, k, at }),
         1 => (0u8..3, 0usize..3, 0usize..3).prop_map(|(what, k, x)| G::Bin { what, k, x }),
         1 => (0u8..6, 0usize..6, 0usize..3).prop_map(|(what, k, x)| G::Asset { what, k, x }),
+        1 => (tk(), prop::option::of(0usize..6), -6i64..30, 1i64..60)
+            .prop_map(|((t, _), k, off, len)| G::Range { t, k, off, len, open: true }),
     ]
 }
 
@@ -1175,6 +1188,13 @@ impl World {
             G::Marker { what, k, at } => self.marker_op(what, k, at)?,
             G::Bin { what, k, x } => self.bin_op(what, k, x)?,
             G::Asset { what, k, x } => self.asset_op(what, k, x)?,
+            G::Range {
+                t,
+                k,
+                off,
+                len,
+                open,
+            } => self.range_op(t, k, off, len, open)?,
         })
     }
 
@@ -1464,5 +1484,7 @@ fn mode_of(lift: bool) -> DeleteMode {
 
 #[path = "gen4c_names.rs"]
 mod names;
+#[path = "gen4c_range.rs"]
+mod range;
 #[allow(unused_imports, reason = "only the props binaries read it")]
 pub use names::OP_NAMES;

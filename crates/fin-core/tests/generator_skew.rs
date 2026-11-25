@@ -61,14 +61,18 @@ fn holds_generator(v: &Value) -> bool {
 /// Each record is refused by a schema-8 reader as breaking and read in full by this code.
 fn breaking_for_8_whole_for_9(rec: &LogRec) {
     let v = stored(rec);
-    // Written at 10 (the additive 9 → 10, #316) with the floor 9: never below the breaking
-    // step.
-    assert_eq!(v[RECORD_FLOOR_KEY], json!(9), "the floor is 9");
+    // Written at 11, past the breaking 10 → 11 (#724): the floor is the version, so it is
+    // omitted; never below the breaking 8 → 9 step.
+    assert!(
+        v.get(RECORD_FLOOR_KEY).is_none(),
+        "the floor is the version"
+    );
     let e = reader_at_8(&v);
     assert_eq!(e.code, "NEWER_FORMAT");
     assert_eq!(
         e.details,
-        json!({ "kind": "record", "schemaVersion": SCHEMA_VERSION, "minSchemaVersion": 9, "supported": 8,
+        json!({ "kind": "record", "schemaVersion": SCHEMA_VERSION, "minSchemaVersion": SCHEMA_VERSION,
+                "supported": 8,
                 "class": "breaking" }),
         "{}",
         rec.record.tx_id
@@ -81,9 +85,9 @@ fn breaking_for_8_whole_for_9(rec: &LogRec) {
 #[cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 #[test]
 fn the_8_to_9_step_is_breaking_and_9_writes_no_lower_floor() {
-    assert_eq!(SCHEMA_VERSION, 10);
+    assert_eq!(SCHEMA_VERSION, 11);
     assert_eq!(step_class(8), Some(StepClass::Breaking));
-    assert_eq!((MIN_READER_SCHEMA, floor_for(SCHEMA_VERSION)), (9, Some(9)));
+    assert_eq!((MIN_READER_SCHEMA, floor_for(SCHEMA_VERSION)), (11, None));
     // Control: a schema-9 record with no generator is refused by a schema-8 reader the same way.
     let mut log = MemLog::new(with_clips(&[4, 4]));
     let plain = log.commit(
