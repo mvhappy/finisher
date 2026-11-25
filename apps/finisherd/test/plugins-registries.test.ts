@@ -137,7 +137,7 @@ describe("registries", () => {
     expect(tables.registry("team")?.lastRefresh).toBeUndefined();
     const human = await run(plugins.refresh("team", CONSOLE));
     expect(human.byHuman).toBe(true);
-    expect(human.results[0]).toMatchObject({ id: "team", ok: true });
+    expect(human.results[0]).toMatchObject({ id: "team", kind: "refreshed" });
     expect(tables.registry("team")?.lastRefresh).toEqual({ at: now, by: "console:console", byHuman: true, ok: true });
     // A script on this machine is not a person: recorded as such.
     now += 5000;
@@ -160,8 +160,8 @@ describe("registries", () => {
     // Every registry: the broken one is a result, the other still refreshes.
     const all = await run(plugins.refresh(undefined, CONSOLE));
     const bad = all.results.find((x) => x.id === "gone")!;
-    expect(bad.ok).toBe(false);
-    expect(all.results.find((x) => x.id === "good")?.ok).toBe(true);
+    expect(bad.kind).toBe("failed");
+    expect(all.results.find((x) => x.id === "good")?.kind).toBe("refreshed");
     const failedCode = tables.registry("gone")?.lastRefresh?.code;
     expect(failedCode).toBeTypeOf("string");
     expect(tables.registry("gone")?.lastRefresh?.ok).toBe(false);
@@ -178,8 +178,8 @@ describe("registries", () => {
     await run(plugins.add(addReq(stale, "stale"), CONSOLE));
     const refreshed = await run(plugins.refresh("stale", CONSOLE));
     const r = refreshed.results[0];
-    expect(r?.ok && r.report.staleDays).toBeGreaterThanOrEqual(9);
-    expect(r?.ok && r.report.warnings.map((w) => w.code)).toContain("REGISTRY_STALE");
+    expect(r?.kind === "refreshed" && r.report.staleDays).toBeGreaterThanOrEqual(9);
+    expect(r?.kind === "refreshed" && r.report.warnings.map((w) => w.code)).toContain("REGISTRY_STALE");
     await run(plugins.refresh("fresh", CONSOLE));
     const seed = (id: string, source: "registry" | "bundled", registryId?: string) =>
       tables.addPlugin({ id, version: "1.0.0", source, ...(registryId === undefined ? {} : { registryId }), treeHash: "h", dir: `store/${id}`, kind: "content", installedBy: "console:console", installedAt: now });

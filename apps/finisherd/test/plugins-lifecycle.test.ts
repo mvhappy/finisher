@@ -791,7 +791,7 @@ describe("updates", () => {
     writeFileSync(join(s.reg.dir, "metadata", "timestamp.json"), readFileSync(join(other.dir, "metadata", "timestamp.json")));
     expect(await codeOf(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).toMatch(/^(TUF_|REGISTRY_)/);
     const all = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(all.results[0]?.ok).toBe(false);
+    expect(all.results[0]?.kind).toBe("failed");
     expect(all.applied).toEqual({ revoked: [], updated: [] });
     expect(snapshot()).toEqual(before);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: true, state: "active" });
@@ -883,7 +883,7 @@ describe("registry paths", () => {
       expect((await run(s.h["registry.list"]({}, as(by)))).registries[0]?.path, by.kind).toBe(s.reg.dir);
       expect((await run(s.h["registry.status"]({ id: "team" }, as(by)))).path, by.kind).toBe(s.reg.dir);
       const r = (await run(s.h["registry.refresh"]({ id: "team" }, as(by)))).results[0];
-      expect(r?.ok && r.status.path, by.kind).toBe(s.reg.dir);
+      expect(r?.kind === "refreshed" && r.registryView.path, by.kind).toBe(s.reg.dir);
     }
     // `local` is not a person (Decision 20): an agent in a shell authenticates as it (L1).
     for (const by of [LOCAL, AGENT, MCP]) {
@@ -893,7 +893,7 @@ describe("registry paths", () => {
       expect(await run(s.h["registry.status"]({ id: "team" }, as(by, ["plugin.read"])))).not.toHaveProperty("path");
       const refreshed = await run(s.h["registry.refresh"]({ id: "team" }, as(by, ["plugin.read"])));
       const r = refreshed.results[0];
-      expect(r?.ok && r.status, by.kind).not.toHaveProperty("path");
+      expect(r?.kind === "refreshed" && r.registryView, by.kind).not.toHaveProperty("path");
       expect(JSON.stringify(refreshed)).not.toContain(s.reg.dir);
       expect(JSON.stringify(list)).not.toContain(s.reg.dir);
     }

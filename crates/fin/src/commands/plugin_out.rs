@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use crate::registry_output::UnixMs;
 use serde_json::Value;
 
-use crate::registry_output::BoolConst;
 
 /// `fin plugin search`: the newest listing of each plugin the added registries list
 /// (`plugin.search`'s `Listing[]`, wrapped).
@@ -457,30 +456,30 @@ pub struct RefreshOutput {
     pub applied: RefreshApplied,
 }
 
-/// One registry's refresh: its status now and what the refresh found, or why it failed.
+/// One registry's refresh, tagged by `kind` (#571 item 31): the registry now and what the
+/// refresh found, or why it failed.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged, deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RefreshResult {
-    Ok(Box<RefreshOk>),
+    Refreshed(Box<RefreshOk>),
     Failed(RefreshFailed),
 }
 
-/// A refresh that verified (`ok: true`).
+/// A refresh that verified: the registry's view now (`registryView`: `registry` names a
+/// registry by its id elsewhere, #571).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RefreshOk {
     pub id: String,
-    pub ok: BoolConst<true>,
-    pub status: RegistryEntry,
+    pub registry_view: RegistryEntry,
     pub report: RefreshReport,
 }
 
-/// A refresh that failed (`ok: false`), the error scrubbed of paths for anyone but a person.
+/// A refresh that failed, the error scrubbed of paths for anyone but a person.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshFailed {
     pub id: String,
-    pub ok: BoolConst<false>,
     pub error: RefreshError,
 }
 

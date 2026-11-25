@@ -126,18 +126,18 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       onFailure: (error) =>
         Effect.sync(() => {
           tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: false, code: error.code });
-          return { id, ok: false as const, error: { code: error.code, message: error.message, details: error.details, ...(error.fix === undefined ? {} : { fix: error.fix }) } };
+          return { id, kind: "failed" as const, error: { code: error.code, message: error.message, details: error.details, ...(error.fix === undefined ? {} : { fix: error.fix }) } };
         }),
       onSuccess: (r) =>
         Effect.sync(() => {
           tables.recordRefresh(id, { at: clock(), by: actorOf(by), byHuman: by.present, ok: true });
-          return { id, ok: true as const, status: entryOf(r.status, row(id)), report: r.report };
+          return { id, kind: "refreshed" as const, registryView: entryOf(r.status, row(id)), report: r.report };
         }),
     });
 
   let problems: ReadonlyArray<StoreProblem> = [];
   const content = makeContent({ native, tables, fonts: options.fonts });
-  const failed = (r: RefreshResult) => (r.ok ? undefined : finErrorRaw(r.error.code, r.error.message, r.error.details, r.error.fix));
+  const failed = (r: RefreshResult) => (r.kind === "refreshed" ? undefined : finErrorRaw(r.error.code, r.error.message, r.error.details, r.error.fix));
   const lifecycle = makeLifecycle({
     native,
     tables,
@@ -147,7 +147,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     ...(options.host === undefined ? {} : { host: options.host }),
     manifestCheck: options.manifestCheck ?? makeManifestCheck(serverData),
     suggestions: options.suggestions ?? pluginSuggestions(new ReviewStore(tables.store, clock)),
-    refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.ok ? Effect.void : Effect.fail(failed(r)!))),
+    refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.kind === "refreshed" ? Effect.void : Effect.fail(failed(r)!))),
   });
 
   const bundled: Bundled = makeBundled({ native, tables, lifecycle, audit: options.audit ?? NO_AUDIT, root: options.bundledRoot ?? defaultBundledRoot() });
@@ -156,7 +156,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
   const refreshApplying = (id: string, by: Asker) =>
     Effect.gen(function* () {
       const result = yield* refreshOne(id, by);
-      if (!result.ok) return { result, revoked: [], updates: [] };
+      if (result.kind === "failed") return { result, revoked: [], updates: [] };
       const applied = yield* lifecycle.afterRefresh(id, by);
       return { result, revoked: applied.revoked, updates: applied.updated };
     });
@@ -191,7 +191,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         const updates: Installed[] = [];
         for (const rid of ids) {
           const one = yield* refreshApplying(rid, by);
-          if (id !== undefined && !one.result.ok) return yield* Effect.fail(failed(one.result)!);
+          if (id !== undefined && one.result.kind === "failed") return yield* Effect.fail(failed(one.result)!);
           results.push(one.result);
           revoked.push(...one.revoked);
           updates.push(...one.updates);

@@ -34,33 +34,20 @@ fn refresh(result: Value) -> Value {
 }
 
 #[test]
-fn a_refresh_result_carries_its_own_ok() {
+fn a_refresh_result_is_tagged_by_kind() {
+    // #571 item 31: a literal tag, not a boolean `ok`.
     let error = json!({ "code": "REGISTRY_UNREACHABLE", "message": "m" });
-    let ok = json!({ "id": "local", "ok": true, "status": entry(), "report": report() });
-    let failed = json!({ "id": "local", "ok": false, "error": error });
-    assert_eq!(check("registry.refresh", &refresh(ok.clone())), Ok(()));
+    let done = json!({ "id": "local", "kind": "refreshed", "registryView": entry(), "report": report() });
+    let failed = json!({ "id": "local", "kind": "failed", "error": error });
+    assert_eq!(check("registry.refresh", &refresh(done.clone())), Ok(()));
     assert_eq!(check("registry.refresh", &refresh(failed.clone())), Ok(()));
-    // `{ok: false, status, report}` is neither branch, nor `{ok: true, error}`.
-    let mut ok_false = ok;
-    ok_false["ok"] = json!(false);
-    assert!(check("registry.refresh", &refresh(ok_false)).is_err());
-    let mut failed_true = failed;
-    failed_true["ok"] = json!(true);
-    assert!(check("registry.refresh", &refresh(failed_true)).is_err());
-}
-
-#[test]
-fn a_refresh_results_ok_is_a_const_in_its_schema() {
-    let schema = schema_of_output(find("registry.refresh").unwrap());
-    let defs = &schema["$defs"];
-    assert_eq!(
-        defs["RefreshOk"]["properties"]["ok"]["const"], true,
-        "{schema}"
-    );
-    assert_eq!(
-        defs["RefreshFailed"]["properties"]["ok"]["const"], false,
-        "{schema}"
-    );
+    // `{kind: failed, registry, report}` is neither branch, nor `{kind: refreshed, error}`.
+    let mut wrong = done;
+    wrong["kind"] = json!("failed");
+    assert!(check("registry.refresh", &refresh(wrong)).is_err());
+    let mut wrong = failed;
+    wrong["kind"] = json!("refreshed");
+    assert!(check("registry.refresh", &refresh(wrong)).is_err());
 }
 
 fn commands(args: Value) -> Value {
