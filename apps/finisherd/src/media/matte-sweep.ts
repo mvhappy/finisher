@@ -17,7 +17,8 @@
 //   meanwhile is refused at once, and the registry runs it again once the sweep has settled
 //   (`pastExclusive`, `open-project.ts`): a promise awaited, never a parked thread (NODE-3). The
 //   sweep starts a macrotask after `onOpened`, behind the open's own head read, so the open
-//   never waits for it.
+//   usually answers first; under pool load that read can still land in the sweep and wait for it.
+//   A sweep that never settles holds its waiters without bound, as the commit lock it holds does.
 import type { MatteSweepReport } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { FinError } from "@finisher/contracts";

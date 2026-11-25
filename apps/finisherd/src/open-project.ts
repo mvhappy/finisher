@@ -78,9 +78,17 @@ export interface OpenExpect {
 /** The roots of the project at `dir` (arch D40): its folder and the server's libraries and linked folders now. */
 export const rootsFor = (dir: string, dirs: (() => RootDirs) | undefined): Roots => projectRoots(dir, dirs?.());
 
-/** Tells `p`'s engine where its locations lead (`Engine.setRoots`: its font assets' files); a closed engine's refusal is dropped. */
-export function pushRoots(p: Pick<OpenProject, "engine" | "dir">, dirs: (() => RootDirs) | undefined): void {
-  void p.engine.setRoots(JSON.stringify(rootsFor(p.dir, dirs))).catch(() => undefined);
+/**
+ * Tells `p`'s engine where its locations lead (`Engine.setRoots`: its font assets' files). It
+ * runs on the engine's worker, in order with the long calls there (the matte sweep's included),
+ * and through `pastExclusive` all the same; a closed engine's refusal is dropped, any other
+ * failure logged.
+ */
+export function pushRoots(p: Pick<OpenProject, "engine" | "dir" | "exclusive">, dirs: (() => RootDirs) | undefined): void {
+  void pastExclusive(p, () => p.engine.setRoots(JSON.stringify(rootsFor(p.dir, dirs)))).catch((e: unknown) => {
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+    if (code !== "ENGINE_CLOSED") process.stderr.write(`finisherd: the roots of project ${p.engine.projectId} were not updated: ${String(message ?? e)}\n`);
+  });
 }
 
 /**

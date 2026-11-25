@@ -18,6 +18,7 @@ import { finError } from "../src/errors.ts";
 import { MATTE_HOOK_TIMEOUT_S, mediaMatteEncodeKind } from "../src/jobs/kinds/media.matteEncode.ts";
 import { MATTE_SWEEP_MIN_AGE_S, makeMatteSweep, type MatteSweepDeps } from "../src/media/matte-sweep.ts";
 import { matteTurn } from "../src/media/matte-turn.ts";
+import type { RootDirs } from "../src/media/roots.ts";
 import { makeProjectRegistry, type ProjectRegistryShape, type RegistryOptions } from "../src/projects.ts";
 import { addAsset, tx } from "./support/ndjson-client.ts";
 
@@ -178,7 +179,7 @@ describe("the orphan matte sweep at project open (#363)", () => {
    * caller's ENGINE_BUSY retries); `sweptAt()` is when its engine call settled.
    */
   const HOLD_MS = 1500;
-  async function heldSweep() {
+  async function heldSweep(options: RegistryOptions = {}) {
     let armed: string | undefined;
     let swept: Promise<unknown> | undefined;
     let sweptAt = Number.POSITIVE_INFINITY;
@@ -186,6 +187,7 @@ describe("the orphan matte sweep at project open (#363)", () => {
       locked: (id, f) => r.locked(id, (e) => f(e).finally(() => (sweptAt = performance.now()))),
     };
     const r: ProjectRegistryShape = await registry({
+      ...options,
       onOpened: (id) => {
         if (id !== armed) return;
         r.engineOf(id)!.delayNextLongCallForTest(HOLD_MS);
@@ -249,6 +251,27 @@ describe("the orphan matte sweep at project open (#363)", () => {
     // The reads waited for the sweep (`status` answers from its cache meanwhile).
     for (const { at } of done.filter((_, i) => i % 2 === 0)) expect(at - opened).toBeGreaterThanOrEqual(HOLD_MS - 100);
     expect(await h.swept()).toBeDefined();
+  });
+
+  test("roots changed during a held sweep reach the engine once it has settled", async () => {
+    let dirs: RootDirs = { libraries: {}, folders: {} };
+    const h = await heldSweep({ rootDirs: () => dirs });
+    const { projectId, dir } = await project(h.r);
+    await run(h.r.close(projectId));
+    h.arm(projectId);
+    await run(h.r.open(dir));
+    // What the engine accepted: `setRoots` calls that resolved, in order (on the worker, after the sweep).
+    const engine = h.r.engineOf(projectId)!;
+    const set = engine.setRoots.bind(engine);
+    const accepted: string[] = [];
+    engine.setRoots = (roots: string) => set(roots).then((out) => (accepted.push(roots), out));
+    await new Promise((res) => setTimeout(res, 300));
+    expect(h.sweptAt()).toBe(Number.POSITIVE_INFINITY);
+    dirs = { libraries: { lib: join(tmp, "lib") }, folders: {} };
+    h.r.rootsChanged?.();
+    await h.swept();
+    await new Promise((res) => setTimeout(res, 300));
+    expect(accepted.map((j) => (JSON.parse(j) as { libraries: unknown }).libraries)).toEqual([{ lib: join(tmp, "lib") }]);
   });
 
   test("a failed sweep is logged and resolves: the open that started it never fails", async () => {
