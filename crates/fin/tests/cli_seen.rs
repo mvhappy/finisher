@@ -492,3 +492,29 @@ fn agent_credential_acks_the_receipt_and_writes_no_file() {
     );
     assert!(!fake.fake.sd.join("fin-config.json").exists());
 }
+
+/// A read run through a live alias records what it saw, as its current name does (arch D54
+/// Task 6 step 6.4): `Mark::Sees` belongs to the row, not to the spelling. The `test-hooks`
+/// fixture (`FIN_TEST_ALIASES`) gives `track.ls` the live alias `lane.ls`.
+#[test]
+fn a_read_through_a_live_alias_records_what_it_saw() {
+    let fake = Fake::person();
+    let args = ["lane", "ls"];
+    let mut cmd = fake.fake.cmd(&args);
+    cmd.env("FIN_TEST_ALIASES", "1").env_remove("FIN_AUTHOR");
+    let run = support::finish(&args, cmd.output().unwrap());
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json["rev"], HEAD, "{}", run.json);
+    assert_eq!(
+        run.json["deprecated"]["use"], "track.ls",
+        "the alias says so: {}",
+        run.json
+    );
+    let seen = fake.sent("branch.seen");
+    assert_eq!(seen.len(), 1, "one branch.seen");
+    assert_eq!(seen[0]["upTo"], HEAD);
+    assert_eq!(
+        fake.cursor(),
+        json!({ "rev": HEAD, "generation": generation("g1") })
+    );
+}
