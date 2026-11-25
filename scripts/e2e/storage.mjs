@@ -93,6 +93,9 @@ export async function run() {
     const sub = wsB.subscribe({ projectId, branch: "main", fromRev: snapB.rev, generation: snapB.generation }, (tx) => seen.push(tx));
     let subExit;
     sub.done.then((exit) => (subExit = exit));
+    // fin's seen cursor was read before the rebuild: a write would be refused HISTORY_REWOUND
+    // (REBUILT, arch D41) until a read moves it, as the refusal's fix says.
+    fin(dataA, project, ["status"]);
     const edit = fin(dataA, project, ["clip", "insert", "--track", "t1", "--at", "end", "--asset", id("a1"), "--dur", "2s"]);
     await waitFor(
       "the follower to stream the edit made through the first server",
