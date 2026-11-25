@@ -601,3 +601,241 @@ fn every_op_text_field_is_restored_or_a_creation() {
     want.sort();
     assert_eq!(text_props(&defs), want);
 }
+
+/// Every string property of the model (a definition's own, not one behind a `$ref`) is a text
+/// position (`model_text`), an id or ref, an enum or grammar-checked value, or a path the asset
+/// walk covers: a new one fails here until it is classified.
+#[test]
+fn every_model_string_is_classified() {
+    fn stringy(v: &Value) -> bool {
+        match v {
+            Value::Object(m) => {
+                let ty = |t: &Value| {
+                    t == "string" || t.as_array().is_some_and(|a| a.contains(&json!("string")))
+                };
+                m.get("type").is_some_and(ty)
+                    || m.iter()
+                        .filter(|(k, _)| *k != "properties")
+                        .any(|(_, c)| stringy(c))
+            }
+            Value::Array(items) => items.iter().any(stringy),
+            _ => false,
+        }
+    }
+    let mut g = SchemaGenerator::new(SchemaSettings::draft2020_12());
+    g.subschema_for::<Project>();
+    let defs: Map<String, Value> = g.take_definitions(true).into_iter().collect();
+    // Every `properties` map of a definition, nested ones too (a flattened body's variants).
+    fn walk(def: &str, v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(Value::Object(props)) = m.get("properties") {
+                    for (name, p) in props {
+                        if stringy(p) {
+                            out.push(format!("{def}.{name}"));
+                        }
+                    }
+                }
+                m.values().for_each(|c| walk(def, c, out));
+            }
+            Value::Array(items) => items.iter().for_each(|i| walk(def, i, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for (def, schema) in &defs {
+        walk(def, schema, &mut found);
+    }
+    found.sort();
+    found.dedup();
+    // Text positions (`model_text`; a `ParamValue::Text` is no property of its own).
+    let text = [
+        "Bin.name",
+        "CaptionStyle.name",
+        "CaptionStyle.origin",
+        "Marker.label",
+        "Project.name",
+        "SafeArea.zone",
+        "TextStyle.family",
+        "Timeline.name",
+        "Track.name",
+        "Word.text",
+    ];
+    // Paths, redacted by `redact_for_plugin` and kept so by the asset-path walk
+    // (`tests/plugin_paths.rs`).
+    let paths = ["AssetLocation.path", "CaptionSource.artifact", "Mask.matte"];
+    // Ids and refs: an entity's id, or an id it names (a font fallback names pin keys).
+    let ids = [
+        "Asset.bin",
+        "Asset.id",
+        "AssetRoot.id",
+        "Bin.id",
+        "Bin.parent",
+        "CaptionStyle.id",
+        "Effect.id",
+        "FontSource.asset",
+        "Fonts.fallback",
+        "Item.asset",
+        "Item.id",
+        "Item.link",
+        "Item.style",
+        "Item.timeline",
+        "Keyframe.id",
+        "Marker.id",
+        "ParamValue.asset",
+        "Project.id",
+        "Timeline.id",
+        "Track.id",
+        "Transition.between",
+        "Transition.id",
+    ];
+    // Kinds, enums, colours and hashes, by grammar or registry; font faces, catalogue entries
+    // and probe strings (a template's slots and fonts), which name no host file.
+    let typed = [
+        "Asset.contentHash",
+        "Asset.fingerprint",
+        "AssetRoot.kind",
+        "CaptionBox.color",
+        "CaptionStyle.color",
+        "CaptionStyle.highlight",
+        "CaptionStyle.safeZone",
+        "Effect.kind",
+        "FontFace.family",
+        "FontFace.scripts",
+        "FontFile.sha256",
+        "FontPin.family",
+        "FontPin.scripts",
+        "FontPin.sha256",
+        "FontSource.catalog",
+        "FontSource.entry",
+        "FontSource.style",
+        "FontSource.type",
+        "Interp.type",
+        "Item.kind",
+        "LottieInfo.fonts",
+        "Marker.color",
+        "SlotSpec.id",
+        "SlotSpec.kind",
+        "Stroke.color",
+    ];
+    let mut want: Vec<String> = [&text[..], &paths, &ids, &typed]
+        .concat()
+        .into_iter()
+        .map(String::from)
+        .collect();
+    want.sort();
+    assert_eq!(found, want);
+}
+
+fn with_words(words: &[&str]) -> Project {
+    let mut p = with_text();
+    if let ItemBody::Caption { block } = &mut p.timelines[0].tracks[2].items[0].body {
+        block.words = common::gen4c::words(words, 15);
+    }
+    p
+}
+
+#[test]
+fn a_non_ascii_root_split_across_words() {
+    let p = with_words(&["日本語", "(/Users/Jöns", "Åberg/a.mov)", "ü"]);
+    for roots in [
+        Roots::with_case_folding(["/Users/Jöns Åberg"], false),
+        Roots::with_case_folding(["/users/jöns åberg"], true),
+    ] {
+        let seen = redact_for_plugin_in(&p, &roots);
+        assert_eq!(
+            words_of(&seen, "c1"),
+            ["日本語", "(<folder>", "a.mov)", "ü"]
+        );
+    }
+}
+
+#[test]
+fn an_empty_word_next_to_or_inside_a_run() {
+    let p = with_words(&["", "/Users/Jo", "", "Ann/a.mov", "", "x"]);
+    let seen = redact_for_plugin_in(&p, &roots());
+    assert_eq!(words_of(&seen, "c1"), ["", FOLDER, "", "a.mov", "", "x"]);
+}
+
+/// The caption pass is linear: a caption of the most words a caption holds, each a run under a
+/// known root, is redacted well under the bound (retried on a loaded host, as the text pass's).
+#[test]
+fn a_long_caption_redacts_in_linear_time() {
+    const BOUND: std::time::Duration =
+        std::time::Duration::from_millis(if cfg!(debug_assertions) { 3_000 } else { 500 });
+    let words: Vec<String> = (0..fin_core::captions::MAX_CAPTION_WORDS)
+        .map(|n| format!("/Users/x/a{n}.mov"))
+        .collect();
+    let p = with_words(&words.iter().map(String::as_str).collect::<Vec<_>>());
+    let roots = Roots::with_case_folding(["/Users/x"], false);
+    let mut took = std::time::Duration::MAX;
+    for _ in 0..3 {
+        if took < BOUND {
+            break;
+        }
+        let start = std::time::Instant::now();
+        let seen = redact_for_plugin_in(&p, &roots);
+        took = took.min(start.elapsed());
+        assert_eq!(words_of(&seen, "c1")[4_999], "a4999.mov");
+    }
+    assert!(took < BOUND, "{took:?}");
+}
+
+/// A literal id removed and added again in one transaction names a new entity: what the plugin
+/// read under that id is not restored.
+#[test]
+fn a_created_entity_is_not_restored() {
+    let p = with_text();
+    let ops: Vec<Op> = vec![
+        fin_core::MarkerRemove {
+            marker: "mk1".into(),
+        }
+        .into(),
+        fin_core::MarkerAdd {
+            id: "mk1".into(),
+            timeline: "tl1".into(),
+            at: secs(0),
+            duration: None,
+            label: "x".into(),
+            color: None,
+        }
+        .into(),
+        MarkerSet {
+            marker: "mk1".into(),
+            path: "label".into(),
+            value: Some(text("see notes.md")),
+        }
+        .into(),
+        param("g1", "slots.title", "logo.png"),
+    ];
+    let out = restored(&p, ops);
+    assert_eq!(value_of(&out[2])["value"], "see notes.md");
+    // Another entity's position is still restored.
+    assert_eq!(value_of(&out[3])["value"], "/Users/Jo Ann/logo.png");
+}
+
+#[test]
+fn style_provenance_is_text() {
+    let mut p = with_text();
+    let st = p.styles.get_mut("st1").unwrap();
+    st.origin = Some("@acme/pack:/Users/Jo Ann/s.json".into());
+    st.safe_area = Some(
+        serde_json::from_value(json!({
+            "zone": "/Users/Jo Ann/z", "width": 1080, "height": 1920,
+            "top": 0, "bottom": 0, "left": 0, "right": 0,
+        }))
+        .unwrap(),
+    );
+    let seen = redact_for_plugin_in(&p, &roots());
+    let st = &seen.styles["st1"];
+    assert_eq!(st.origin.as_deref(), Some("@acme/pack:s.json"));
+    assert_eq!(st.safe_area.as_ref().unwrap().zone.as_deref(), Some("z"));
+    // Built-in provenance is a fixed point.
+    let mut p = with_text();
+    p.styles.get_mut("st1").unwrap().origin = Some("@acme/pack:bold".into());
+    let seen = redact_for_plugin_in(&p, &roots());
+    assert_eq!(
+        seen.styles["st1"].origin.as_deref(),
+        Some("@acme/pack:bold")
+    );
+}

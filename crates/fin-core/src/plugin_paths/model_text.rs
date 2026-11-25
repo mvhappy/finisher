@@ -4,13 +4,14 @@
 //! never disagree on what is text.
 //!
 //! The positions: the project's, timelines', tracks', bins' and caption styles' names, a style's
-//! `text.family`, markers' labels, a caption's words, and every [`ParamValue::Text`] of a graphic's
+//! `text.family`, `origin` and `safeArea.zone` (provenance, free text within a length bound),
+//! markers' labels, a caption's words, and every [`ParamValue::Text`] of a graphic's
 //! slots, a generator's params, an effect's params, a caption's overrides, a keyframe's value and
 //! a transition's params. Never ids, kind names, colours held outside a param, refs, map keys or
 //! asset probe strings. Each takes the in-text rule only ([`redact_text`]), not the whole-string
 //! one, so `/cut` and web URLs stay.
 //!
-//! A caption is redacted on its words joined by one space, so a known root holding a space that
+//! A caption is redacted on its words joined by one space (an empty word adds none), so a known root holding a space that
 //! the words split (`/Users/Jo` `Ann/a.mov`) is still found; the result keeps the word count: a
 //! run over several words gives its last word the run's name and each earlier one [`FOLDER`]
 //! (the text before the run in its first word and after it in its last are kept). Each word then
@@ -40,6 +41,10 @@ pub(crate) enum TextAt {
     StyleName(String),
     /// A caption style's `text.family` (`style.set`).
     StyleFamily(String),
+    /// A caption style's `origin` (provenance, written only by `style.add`).
+    StyleOrigin(String),
+    /// A caption style's `safeArea.zone` (provenance, written whole by `style.setSafeArea`).
+    StyleZone(String),
     /// An item's param by its `param.set` path: `slots.<name>`, `params.<name>` or
     /// `effects.<fx>.<param>`.
     Param(String, String),
@@ -74,6 +79,12 @@ pub(crate) fn visit_text(project: &mut Project, f: &mut dyn FnMut(TextAt, Slot<'
         );
         let family = TextAt::StyleFamily(style.id.clone());
         f(family, Slot::Text(&mut style.text.family));
+        if let Some(origin) = &mut style.origin {
+            f(TextAt::StyleOrigin(style.id.clone()), Slot::Text(origin));
+        }
+        if let Some(zone) = style.safe_area.as_mut().and_then(|a| a.zone.as_mut()) {
+            f(TextAt::StyleZone(style.id.clone()), Slot::Text(zone));
+        }
     }
     for timeline in &mut project.timelines {
         f(
@@ -158,32 +169,42 @@ pub(crate) fn redact_model_text(project: &mut Project, roots: &Roots) {
 /// A caption's word texts as a plugin reads them: redacted on their joined text, the word count
 /// kept (see the module docs).
 pub(crate) fn redact_words(words: &[&str], roots: &Roots) -> Vec<String> {
-    let joined = words.join(" ");
-    // Each word's byte range in `joined`.
+    // The words joined by one space, an empty word adding nothing (so it splits no root), and
+    // each word's byte range in it (an empty word's is empty, where the next word starts).
+    let mut joined = String::with_capacity(words.iter().map(|w| w.len() + 1).sum());
     let mut ranges = Vec::with_capacity(words.len());
-    let mut at = 0;
     for w in words {
-        ranges.push(at..at + w.len());
-        at += w.len() + 1;
+        if !w.is_empty() && !joined.is_empty() {
+            joined.push(' ');
+        }
+        ranges.push(joined.len()..joined.len() + w.len());
+        joined.push_str(w);
     }
     let mut out = vec![String::new(); words.len()];
-    // Appends `joined[from..to]` to the words it overlaps (the joining spaces are no word's).
+    // The word holding byte `i` of `joined` (a run never starts or ends on a joining space).
+    let word_of = |i: usize| ranges.partition_point(|r| r.end <= i);
+    // Appends `joined[from..to]` to the words it overlaps (the joining spaces are no word's),
+    // reading only those words: the pass stays linear in the caption.
     let copy = |out: &mut [String], from: usize, to: usize| {
-        for (k, r) in ranges.iter().enumerate() {
+        let first = word_of(from);
+        for (k, r) in ranges.iter().enumerate().skip(first) {
+            if r.start >= to {
+                break;
+            }
             let (a, b) = (from.max(r.start), to.min(r.end));
             if a < b {
                 out[k].push_str(&joined[a..b]);
             }
         }
     };
-    // The word holding byte `i` of `joined` (a run never starts or ends on a joining space).
-    let word_of = |i: usize| ranges.partition_point(|r| r.end <= i);
     let mut copied = 0;
     for (run, name) in root_spans(&joined, roots) {
         copy(&mut out, copied, run.start);
         let (first, last) = (word_of(run.start), word_of(run.end - 1));
-        for w in &mut out[first..last] {
-            w.push_str(FOLDER);
+        for (w, read) in out[first..last].iter_mut().zip(&words[first..last]) {
+            if !read.is_empty() {
+                w.push_str(FOLDER);
+            }
         }
         out[last].push_str(name);
         copied = run.end;

@@ -174,9 +174,10 @@ pub fn redact_value(v: &mut serde_json::Value) {
 }
 
 /// [`redact_value`], then each string's paths inside longer text ([`redact_text`] under `roots`,
-/// #545): best effort, known roots exact, the shape scan conservative. A string that is exactly
-/// one of `roots` (a trailing separator allowed, [`Roots::is_root`]) reads [`FOLDER`], never its
-/// last folder's name (owner decision 2026-11-24, #545 Q2).
+/// #545): best effort, known roots exact, the shape scan conservative. An array of caption words
+/// (objects with `text`, `start` and `end`) is read on its joined text first, as the model's. A
+/// string naming one of `roots` itself ([`Roots::is_root`]: nothing below it names a file) reads
+/// [`FOLDER`], never its last folder's name (owner decision 2026-11-24, #545 Q2).
 pub fn redact_value_in(v: &mut serde_json::Value, roots: &Roots) {
     use serde_json::Value;
     match v {
@@ -187,10 +188,38 @@ pub fn redact_value_in(v: &mut serde_json::Value, roots: &Roots) {
                 *s = t;
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|i| redact_value_in(i, roots)),
+        Value::Array(items) => {
+            // Caption words (`{text, start, end}`, as an `item.insert` sends them): on their
+            // joined text first, as the model's (`model_text`), so a root whose space the words
+            // split is still found.
+            if let Some(texts) = word_texts(items) {
+                let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                let seen = model_text::redact_words(&texts, roots);
+                for (item, t) in items.iter_mut().zip(seen) {
+                    item["text"] = Value::String(t);
+                }
+            }
+            items.iter_mut().for_each(|i| redact_value_in(i, roots));
+        }
         Value::Object(fields) => fields.values_mut().for_each(|f| redact_value_in(f, roots)),
         _ => {}
     }
+}
+
+/// The texts of `items` when it reads as caption words: two or more objects, each with a string
+/// `text` beside `start` and `end`.
+fn word_texts(items: &[serde_json::Value]) -> Option<Vec<String>> {
+    if items.len() < 2 {
+        return None;
+    }
+    items
+        .iter()
+        .map(|i| {
+            let o = i.as_object()?;
+            let timed = o.contains_key("start") && o.contains_key("end");
+            o.get("text")?.as_str().filter(|_| timed).map(str::to_owned)
+        })
+        .collect()
 }
 
 fn redact(path: &mut String) {

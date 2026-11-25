@@ -6,7 +6,8 @@
 //! ([`super::model_text`]), exactly what the plugin read there (the pinned redacted project, not
 //! one recomputed under the host's folders of the commit), and only the first time the
 //! transaction writes that position (a `touched` set, as `moved` is for asset locations): after
-//! it, the position holds what the transaction wrote. Never in an id, a kind name or a path.
+//! it, the position holds what the transaction wrote. Nor where the transaction created the
+//! entity (a literal id removed and added again names a new one). Never in an id, a kind name or a path.
 //!
 //! The ops restored: `param.set` (a graphic slot, a generator or effect param), `keyframe.set`
 //! naming its key by id, `timeline.set`/`track.set` `name`, `marker.set` `label`, `style.set`
@@ -33,6 +34,9 @@ pub(super) struct Restore {
     /// Positions the transaction has written (an empty key, override or param name: all of
     /// them).
     touched: HashSet<TextAt>,
+    /// Entities this transaction created (an effect as `<item>/<fx>`): an id the plugin names
+    /// again after removing and re-adding it is not what it read.
+    created: HashSet<String>,
 }
 
 type Texts = (HashMap<TextAt, String>, HashMap<String, Vec<String>>);
@@ -75,6 +79,7 @@ impl Restore {
             texts,
             words,
             touched: HashSet::new(),
+            created: HashSet::new(),
         }
     }
 
@@ -129,8 +134,35 @@ impl Restore {
                 self.map(|k| TextAt::Transition(id.clone(), k.into()), &mut t.params);
             }
             Op::CaptionSetText(s) => self.caption(&s.item, &mut s.text),
-            Op::CaptionSplit(s) => self.touch_words(&s.item),
-            Op::ItemSplit(s) => self.touch_words(&s.item),
+            Op::CaptionSplit(s) => {
+                self.touch_words(&s.item);
+                self.created.insert(s.id.clone());
+            }
+            Op::ItemSplit(s) => {
+                self.touch_words(&s.item);
+                self.created.insert(s.id.clone());
+            }
+            Op::StyleAdd(a) => {
+                self.created.insert(a.id.clone());
+            }
+            Op::MarkerAdd(a) => {
+                self.created.insert(a.id.clone());
+            }
+            Op::TrackAdd(a) => {
+                self.created.insert(a.id.clone());
+            }
+            Op::TimelineAdd(a) => {
+                self.created.insert(a.id.clone());
+            }
+            Op::BinAdd(a) => {
+                self.created.insert(a.id.clone());
+            }
+            Op::ItemInsert(a) => {
+                self.created.insert(a.id.clone());
+            }
+            Op::EffectAdd(a) => {
+                self.created.insert(format!("{}/{}", a.item, a.id));
+            }
             Op::CaptionMerge(m) => {
                 self.touch_words(&m.item);
                 self.touch_words(&m.with);
@@ -166,8 +198,36 @@ impl Restore {
         }
     }
 
+    /// Whether this transaction created the entity holding `at`.
+    fn created(&self, at: &TextAt) -> bool {
+        let id = match at {
+            TextAt::Project => return false,
+            TextAt::Param(item, path) => {
+                let fx = crate::params::effect_path(path).map(|(fx, _)| format!("{item}/{fx}"));
+                if fx.is_some_and(|fx| self.created.contains(&fx)) {
+                    return true;
+                }
+                item
+            }
+            TextAt::Timeline(id)
+            | TextAt::Track(id)
+            | TextAt::Marker(id)
+            | TextAt::Bin(id)
+            | TextAt::StyleName(id)
+            | TextAt::StyleFamily(id)
+            | TextAt::StyleOrigin(id)
+            | TextAt::StyleZone(id)
+            | TextAt::Override(id, _)
+            | TextAt::Key(id, _, _)
+            | TextAt::Transition(id, _)
+            | TextAt::Words(id) => id,
+        };
+        self.created.contains(id)
+    }
+
     fn text(&self, at: &TextAt, s: &mut String) {
         if let Some((seen, real)) = self.texts.get(at)
+            && !self.created(at)
             && s == seen
         {
             s.clone_from(real);
@@ -183,6 +243,9 @@ impl Restore {
         let Some((seen, real)) = self.words.get(item) else {
             return;
         };
+        if self.created.contains(item) {
+            return;
+        }
         let typed: Vec<&str> = text.split_whitespace().collect();
         let pre = typed
             .iter()

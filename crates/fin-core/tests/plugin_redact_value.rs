@@ -120,3 +120,27 @@ fn a_bare_known_root_reads_folder() {
     redact_value_in(&mut v, &roots);
     assert_eq!(v, json!(FOLDER));
 }
+
+/// #545: caption words in a hook payload (an `item.insert`'s `words`) are read on their joined
+/// text, as the model's are, so a root whose space the words split does not leak.
+#[test]
+fn caption_words_in_a_payload_are_read_joined() {
+    let roots = Roots::with_case_folding(["/Users/Jo Ann"], false);
+    let word = |t: &str| json!({ "text": t, "start": "0", "end": "1" });
+    let mut v = json!({ "ops": [{ "op": "item.insert", "words": [
+        word("see"), word("/Users/Jo"), word("Ann/a.mov"), word("/cut"),
+    ] }] });
+    redact_value_in(&mut v, &roots);
+    let texts: Vec<&str> = v["ops"][0]["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["text"].as_str().unwrap())
+        .collect();
+    // `/cut` alone is a whole string starting with `/`: the hook rule shortens it (#511).
+    assert_eq!(texts, ["see", FOLDER, "a.mov", "cut"]);
+    // Strings that are no words are each their own.
+    let mut v = json!(["/Users/Jo", "Ann/a.mov"]);
+    redact_value_in(&mut v, &roots);
+    assert_eq!(v, json!(["Jo", "Ann/a.mov"]));
+}
