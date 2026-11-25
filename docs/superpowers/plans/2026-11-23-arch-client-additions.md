@@ -441,7 +441,10 @@ that just re-applies its ops draws something the server will not commit.
 - Decided (design review, 2026-11-23):
   1. `PendingQueue` owns sending: one `tx.commit` in flight per session; `propose(ops) →
      {txId, settled: Promise<{rev, bindings}>}`; `settled` resolves when the record **arrives on
-     the stream** (one source of order) and rejects with the `FinErrorLike` of a drop.
+     the stream** (one source of order) and rejects with the `FinErrorLike` of a drop. One
+     sender per txId, in queue order: the core does not support an own record that resolves a tx
+     behind the head (its dependants are dropped), so nothing else may send a queued tx (decided
+     2026-11-25, #599).
   2. The RPC answer is used for errors (`reject`) and as an acknowledgement. A transport
      failure leaves the transaction `sent`; it is sent again with the same `txId` and
      `argsHash` after the reconnect (`commit.rs:28`: an already committed `txId` answers that
