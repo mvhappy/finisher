@@ -400,6 +400,23 @@ fn decode_legacy(
     }
 }
 
+/// `spec` unless it is a read-only version ([`LEGACY_KINDS`]): one is read from stored lines,
+/// never received or recorded, so it is `EVENT_KIND_UNKNOWN` (exit 3) here.
+pub fn require_current(spec: &KindSpec) -> Result<(), CoreError> {
+    if !is_legacy(spec) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "EVENT_KIND_UNKNOWN",
+        format!(
+            "{} v{} is read from old entries, never received",
+            spec.name, spec.version
+        ),
+    )
+    .with_details(json!({ "kind": spec.name, "kv": spec.version }))
+    .with_fix("send a kind and version from fin-core's event registry"))
+}
+
 /// [`kind`], or `EVENT_KIND_UNKNOWN` (exit 3).
 pub fn require_kind(name: &str, version: u16) -> Result<&'static KindSpec, CoreError> {
     kind(name, version).ok_or_else(|| {
@@ -451,17 +468,7 @@ pub fn validate_payload(
     key: &dyn Fn(&[u8]) -> [u8; 16],
     ctx: &ScrubCtx,
 ) -> Result<AnyPayload, CoreError> {
-    if is_legacy(spec) {
-        return Err(CoreError::new(
-            "EVENT_KIND_UNKNOWN",
-            format!(
-                "{} v{} is read from old entries, never received",
-                spec.name, spec.version
-            ),
-        )
-        .with_details(json!({ "kind": spec.name, "kv": spec.version }))
-        .with_fix("send a kind and version from fin-core's event registry"));
-    }
+    require_current(spec)?;
     decode_received(spec, payload, key, ctx)
         .ok_or_else(|| unknown(spec))?
         .map_err(|e| invalid(spec, e))
