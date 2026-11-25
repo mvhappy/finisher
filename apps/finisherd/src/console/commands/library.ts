@@ -15,7 +15,7 @@
 //   `--no-aliases`, `--accept-volume`, `--accept-unmounted <dir>`, `--accept-empty-root`.
 //   `fin library set` changes the other fields (`--name`, `--include`, …).
 import { resolve } from "node:path";
-import type { LibraryAddResult, LibraryStatusResult, LibraryViewResult } from "@finisher/contracts";
+import type { LibraryAddSuccess, LibraryStatusResult, LibraryViewResult } from "@finisher/contracts";
 import { LIBRARY_STORAGES } from "@finisher/contracts";
 import { type ConsoleConnection, valueOf } from "../client.ts";
 import { confirmed, proceed, requireTty, typeName } from "../confirm.ts";
@@ -101,7 +101,8 @@ async function add(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<nu
   };
   requireTty(ctx.prompt, "library add");
   const added = await withConnection(ctx, (c) =>
-    confirmed<LibraryAddResult>(
+    // The answer as sent (its encoded form: a library's root is `rootPath` on the wire, #571).
+    confirmed<typeof LibraryAddSuccess.Encoded>(
       c,
       ctx.prompt,
       `This adds ${safe(root)} as a library and starts indexing it: Finisher reads the names, sizes and times of everything under it, and the media files' contents to tell what they are` +
@@ -112,7 +113,7 @@ async function add(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<nu
     ),
   );
   const lib = added.library;
-  ctx.output.out(`Added library ${safe(lib.name)} (${lib.id}), ${lib.storage} storage, root ${safe(lib.root)}.`);
+  ctx.output.out(`Added library ${safe(lib.name)} (${lib.id}), ${lib.storage} storage, root ${safe(lib.rootPath)}.`);
   if (added.job === undefined) ctx.output.out("Its first scan could not be queued yet; the library scans again on its own.");
   else ctx.output.out(`Its first scan is job ${added.job.id}: \`fin wait ${added.job.id}\` waits for it, \`fin library status ${lib.id}\` shows how it goes.`);
   return 0;
