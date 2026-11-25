@@ -13,6 +13,12 @@
 //!   before it committed, ends with the same head (modulo ids) and the same txs committed,
 //!   refused at propose and dropped: whether an earlier edit is pending or committed does not
 //!   change what a later one does (#623).
+//! - `judges_as_the_store` (#599 item 2, arch D41): a stamped session's own proposals between
+//!   another author's (or its own second device's) random edits, a sent tx in flight between
+//!   them; once the client drops a tx by the seen-rev judgment (or at the end), a tx it dropped
+//!   is one the store refuses at that head, and one it keeps the store commits (a twin session
+//!   that does not judge sends every tx, the store judging `seenRev`), with the same reason while
+//!   the queues were the same.
 //!
 //! Throughout, no pending form names another tx's entity without a reference to it, and no send
 //! form fails closed on one (#623).
@@ -149,8 +155,16 @@ fn edit_op(e: &Edit, asset: &str, name: Value, len: i64) -> Option<Value> {
 /// The client's edit of the `pick`-th item drawn (in timeline order): one of the committed
 /// state by id, or a pending one by `{pending, placeholder}`.
 fn propose(sess: &mut Session, s: &Server, e: &Edit, n: usize) {
+    if let Some(p) = proposal_of(sess, s, e, n) {
+        // A refused proposal queues nothing; either is fine here.
+        let _ = sess.propose(&p);
+    }
+}
+
+/// What [`propose`] proposes for `e` over what `sess` draws, if anything.
+fn proposal_of(sess: &Session, s: &Server, e: &Edit, n: usize) -> Option<String> {
     if matches!(e.kind, 9 | 10) {
-        return propose_radius(sess, e, n);
+        return radius_of(sess, e, n);
     }
     let names: Vec<(Value, i64)> = items(sess.speculative())
         .into_iter()
@@ -161,10 +175,8 @@ fn propose(sess: &mut Session, s: &Server, e: &Edit, n: usize) {
     } else {
         names[e.pick % names.len()].clone()
     };
-    if let Some(o) = edit_op(e, &s.id("a1"), name, len) {
-        // A refused proposal queues nothing; either is fine here.
-        let _ = sess.propose(&proposal(&format!("p{n}"), &[o]));
-    }
+    let o = edit_op(e, &s.id("a1"), name, len)?;
+    Some(proposal(&format!("p{n}"), &[o]))
 }
 
 /// `(effect, item)` ids of every effect of the items on `t1` of `p`.
@@ -208,17 +220,11 @@ fn name_of(sess: &Session, id: &str, param: Option<&str>) -> Option<Value> {
 /// Sets or keys (at `at mod 4` s) the radius of the `pick`-th effect drawn (kinds 9 and 10). A
 /// later tx's time-form key at the time of an earlier pending tx's key binds to that key
 /// (#623).
-fn propose_radius(sess: &mut Session, e: &Edit, n: usize) {
+fn radius_of(sess: &Session, e: &Edit, n: usize) -> Option<String> {
     let all = effects(sess.speculative());
-    let Some((fx, item)) = all.get(e.pick % all.len().max(1)).cloned() else {
-        return;
-    };
-    let (Some(path), Some(item)) = (
-        name_of(sess, &fx, Some("radius")),
-        name_of(sess, &item, None),
-    ) else {
-        return;
-    };
+    let (fx, item) = all.get(e.pick % all.len().max(1)).cloned()?;
+    let path = name_of(sess, &fx, Some("radius"))?;
+    let item = name_of(sess, &item, None)?;
     let value = (e.at + e.dur) as f64;
     let at = fin_core::Rational::from_int(e.at % 4);
     let o = if e.kind == 9 {
@@ -227,10 +233,15 @@ fn propose_radius(sess: &mut Session, e: &Edit, n: usize) {
         serde_json::json!({"op": "keyframe.set", "item": item, "path": path,
             "at": at.to_string(), "value": value, "interp": {"type": "linear"}})
     };
-    let _ = sess.propose(&proposal(&format!("p{n}"), &[o]));
+    Some(proposal(&format!("p{n}"), &[o]))
 }
 
 fn foreign(s: &mut Server, e: &Edit, n: usize) {
+    foreign_as(s, e, n, "other");
+}
+
+/// [`foreign`] by `author` (`test`: the user's own second device).
+fn foreign_as(s: &mut Server, e: &Edit, n: usize, author: &str) {
     let head = items(&s.head());
     let (name, len) = if head.is_empty() {
         (Value::Null, 0)
@@ -240,12 +251,12 @@ fn foreign(s: &mut Server, e: &Edit, n: usize) {
     };
     if let Some(o) = edit_op(e, &s.id("a1"), name, len) {
         let o = serde_json::from_value(o).unwrap();
-        let _ = s.try_foreign(&format!("f{n}"), vec![o]);
+        let _ = s.try_foreign_as(author, &format!("f{n}"), vec![o]);
     }
 }
 
 /// The sent tx the server has not received yet.
-type Flight = Option<(String, fin_core::Tx)>;
+type Flight = Option<(String, fin_wasm::core::pending::SendForm)>;
 
 /// Sends the head of the queue when nothing is in flight; with `now` the server receives it at
 /// once.
@@ -259,7 +270,7 @@ fn send_head(sess: &mut Session, s: &mut Server, flight: &mut Flight, now: bool)
         Err(e) if e.code == "INTERNAL" => panic!("{}: {e:?}", head.tx_id),
         Err(_) => return,
     };
-    *flight = Some((head.tx_id, form.tx));
+    *flight = Some((head.tx_id, form));
     if now {
         deliver(sess, s, flight);
     }
@@ -267,8 +278,8 @@ fn send_head(sess: &mut Session, s: &mut Server, flight: &mut Flight, now: bool)
 
 /// The server commits the sent tx in flight; a refusal comes back as `reject`.
 fn deliver(sess: &mut Session, s: &mut Server, flight: &mut Flight) {
-    if let Some((tx_id, tx)) = flight.take()
-        && let Err(e) = s.store.commit(tx).map_err(core)
+    if let Some((tx_id, form)) = flight.take()
+        && let Err(e) = commit_form(s, form)
     {
         sess.reject(&tx_id, e).unwrap();
     }
@@ -428,8 +439,171 @@ fn script_run(script: &[Edit], queued: bool) -> (String, Fates) {
     (shape(&s), fates)
 }
 
+/// One step of `judges_as_the_store`.
+#[derive(Debug, Clone)]
+enum Seen {
+    Propose(Edit),
+    /// A record the sessions apply at once; `true`: by the user's own second device (the
+    /// stamped author).
+    Foreign(Edit, bool),
+    /// Both send the head (the twin's form goes to the server at the next `Deliver`): nothing
+    /// queued is judged while it is in flight.
+    Send,
+    Deliver,
+}
+
+fn seen_act() -> impl Strategy<Value = Seen> {
+    prop_oneof![
+        3 => edit().prop_map(Seen::Propose),
+        4 => (edit(), prop::bool::weighted(0.2)).prop_map(|(e, own)| Seen::Foreign(e, own)),
+        2 => Just(Seen::Send),
+        1 => Just(Seen::Deliver),
+    ]
+}
+
+/// The txIds and errors of the `dropped` events of `sess` since the last call, into `out`.
+fn drops(sess: &mut Session, out: &mut std::collections::BTreeMap<String, Value>) {
+    for e in serde_json::to_value(sess.take_events())
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        if e["type"] == "dropped" {
+            out.insert(e["txId"].as_str().unwrap().into(), e["error"].clone());
+        }
+    }
+}
+
+fn tx_ids(sess: &Session) -> Vec<String> {
+    sess.pending().into_iter().map(|r| r.tx_id).collect()
+}
+
+/// Both send the head of their (same) queues; the twin's form is kept for the server.
+fn send_both(sess: &mut Session, twin: &mut Session, flight: &mut Flight) {
+    let Some(head) = twin.pending().first().cloned() else {
+        return;
+    };
+    if flight.is_some() || tx_ids(sess) != tx_ids(twin) {
+        return;
+    }
+    let (a, b) = (sess.mark_sent(&head.tx_id), twin.mark_sent(&head.tx_id));
+    assert_eq!(a.is_ok(), b.is_ok(), "{}: {a:?} {b:?}", head.tx_id);
+    if let Ok(form) = b {
+        *flight = Some((head.tx_id, form));
+    }
+}
+
+/// The server takes the twin's sent form; a refusal is answered to both.
+fn deliver_both(sess: &mut Session, twin: &mut Session, s: &mut Server, flight: &mut Flight) {
+    if let Some((tx_id, form)) = flight.take()
+        && let Err(e) = commit_form(s, form)
+    {
+        sess.reject(&tx_id, e.clone()).unwrap();
+        twin.reject(&tx_id, e).unwrap();
+    }
+    catch_up(sess, s);
+    catch_up(twin, s);
+}
+
+/// A judging session and a twin that does not judge take the same proposals, sends and records
+/// (each applied as it is committed: the client judges at the store's head); once the client
+/// drops a tx by the judgment, or at the end, the twin sends everything in order (the store
+/// judging each, as of that head: a later record may change a verdict, #599), the judging one
+/// following.
+fn judge_run(acts: &[Seen]) {
+    let mut s = server();
+    let mut sess = stamped(&s);
+    let mut twin = stamped(&s);
+    twin.set_seen_judgment(false);
+    let (mut dropped, mut ignored) = Default::default();
+    let mut queued = Vec::new();
+    let mut flight: Flight = None;
+    for (n, a) in acts.iter().enumerate() {
+        match a {
+            // Proposals stop once the two queues differ: they would be written over other states.
+            Seen::Propose(e) if tx_ids(&sess) == tx_ids(&twin) => {
+                if let Some(p) = proposal_of(&twin, &s, e, n)
+                    && sess.propose(&p).is_ok()
+                {
+                    queued.push(format!("p{n}"));
+                    let _ = twin.propose(&p);
+                }
+            }
+            Seen::Propose(_) => {}
+            Seen::Foreign(e, own) => {
+                foreign_as(&mut s, e, n, if *own { "test" } else { "other" });
+                catch_up(&mut sess, &s);
+                catch_up(&mut twin, &s);
+            }
+            Seen::Send => send_both(&mut sess, &mut twin, &mut flight),
+            Seen::Deliver => deliver_both(&mut sess, &mut twin, &mut s, &mut flight),
+        }
+        drops(&mut sess, &mut dropped);
+        drops(&mut twin, &mut ignored);
+        if dropped.values().any(|e| e["details"]["seen"].is_object()) {
+            break;
+        }
+    }
+    let mut refused = std::collections::BTreeMap::new();
+    if let Some((tx_id, form)) = flight.take()
+        && let Err(e) = commit_form(&mut s, form)
+    {
+        refused.insert(tx_id.clone(), serde_json::to_value(&e).unwrap());
+        sess.reject(&tx_id, e.clone()).unwrap();
+        twin.reject(&tx_id, e).unwrap();
+    }
+    for _ in 0..200 {
+        catch_up(&mut twin, &s);
+        catch_up(&mut sess, &s);
+        drops(&mut sess, &mut dropped);
+        let Some(head) = twin.pending().first().cloned() else {
+            break;
+        };
+        match try_send(&mut twin, &mut s, &head.tx_id) {
+            Ok(_) => {}
+            Err(e) => {
+                refused.insert(head.tx_id.clone(), serde_json::to_value(&e).unwrap());
+                twin.reject(&head.tx_id, e).unwrap();
+            }
+        }
+    }
+    catch_up(&mut sess, &s);
+    drops(&mut sess, &mut dropped);
+    let committed: std::collections::BTreeSet<String> = s
+        .store
+        .ops_since(fin_store::MAIN, 2)
+        .unwrap()
+        .into_iter()
+        .map(|c| c.tx.tx_id)
+        .collect();
+    // Reasons are compared while every earlier tx committed: the two queues were the same.
+    let mut same = true;
+    for tx_id in &queued {
+        let kept = !dropped.contains_key(tx_id);
+        assert_eq!(
+            kept,
+            committed.contains(tx_id),
+            "{tx_id}: kept by the client {kept}; dropped {:?}; refused {:?}",
+            dropped.get(tx_id),
+            refused.get(tx_id)
+        );
+        if let (true, Some(d), Some(r)) = (same, dropped.get(tx_id), refused.get(tx_id)) {
+            let reason = |e: &Value| e["details"]["conflicts"][0]["reason"].clone();
+            assert_eq!(reason(d), reason(r), "{tx_id}: dropped {d}, refused {r}");
+        }
+        same &= kept;
+    }
+    assert_eq!(states(&sess), serde_json::json!([]));
+    assert_eq!(sess.project(), &s.head());
+}
+
 proptest! {
     #![proptest_config(config(48))]
+
+    #[test]
+    fn judges_as_the_store(acts in prop::collection::vec(seen_act(), 1..24)) {
+        judge_run(&acts);
+    }
 
     #[test]
     fn queued_equals_serial(script in keyed_script()) {

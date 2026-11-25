@@ -11,7 +11,8 @@ use fin_core::{
     ItemTrim, ItemUnlink, Op, ParamValue, Project, Rational, SCHEMA_VERSION, StyleAdd, StyleSet,
     TrackAdd, TrackKind, TrimMode, Tx, VideoInfo, Word,
 };
-use fin_store::{MAIN, Store, StoreError};
+use fin_store::{CommitOpts, MAIN, Store, StoreError};
+use fin_wasm::core::pending::SendForm;
 use fin_wasm::core::session::Session;
 use serde_json::{Map, Value, json};
 
@@ -37,11 +38,21 @@ impl Server {
 
     /// Commits `ops` as another author's tx at the head.
     pub fn try_foreign(&mut self, tx_id: &str, ops: Vec<Op>) -> Result<CommittedTx, CoreError> {
+        self.try_foreign_as("other", tx_id, ops)
+    }
+
+    /// Commits `ops` as `author`'s tx at the head (`test`: the user's own second device).
+    pub fn try_foreign_as(
+        &mut self,
+        author: &str,
+        tx_id: &str,
+        ops: Vec<Op>,
+    ) -> Result<CommittedTx, CoreError> {
         let base_rev = self.store.head(MAIN);
         self.store
             .commit(Tx {
                 tx_id: tx_id.into(),
-                author: "other".into(),
+                author: author.into(),
                 branch: MAIN.into(),
                 base_rev,
                 schema_version: SCHEMA_VERSION,
@@ -190,6 +201,32 @@ pub fn session(s: &Server) -> Session {
     Session::from_snapshot(&json, rev, Some(GENERATION)).unwrap()
 }
 
+/// The session of the server's head at the store's own generation, stamped `test` (the
+/// proposals' author, as the server would stamp it): it sends `seenRev` and judges (#599).
+pub fn stamped(s: &Server) -> Session {
+    let (rev, project) = s.store.snapshot(MAIN).unwrap();
+    let json = serde_json::to_string(&project).unwrap();
+    let g = s.store.generation_token(MAIN);
+    let g = json!({ "incarnation": g.incarnation, "n": g.n }).to_string();
+    let mut sess = Session::from_snapshot(&json, rev, Some(&g)).unwrap();
+    sess.set_author(Some("test")).unwrap();
+    sess
+}
+
+/// Commits a send form as `tx.commit` does: with its `seenGeneration` when it carries one (the
+/// fake [`GENERATION`] of [`session`] is never compared).
+pub fn commit_form(s: &mut Server, form: SendForm) -> Result<CommittedTx, CoreError> {
+    let seen_generation = form.seen_generation.map(|g| fin_store::Generation {
+        incarnation: g.incarnation,
+        n: g.n,
+    });
+    let opts = CommitOpts {
+        expect_rev: None,
+        seen_generation,
+    };
+    s.store.commit_expecting(form.tx, None, &opts).map_err(core)
+}
+
 /// Applies the server's items after the session's rev, up to and including `to`; before the
 /// record of the session's sent tx, checks that its prediction equals the record's result.
 pub fn catch_up_to(sess: &mut Session, s: &Server, to: u64) {
@@ -217,7 +254,7 @@ pub fn catch_up(sess: &mut Session, s: &Server) {
 /// `mark_sent` returned; the server's refusal is returned.
 pub fn try_send(sess: &mut Session, s: &mut Server, tx_id: &str) -> Result<CommittedTx, CoreError> {
     let form = sess.mark_sent(tx_id).unwrap();
-    s.store.commit(form.tx).map_err(core)
+    commit_form(s, form)
 }
 
 pub fn send(sess: &mut Session, s: &mut Server, tx_id: &str) -> CommittedTx {
@@ -235,9 +272,7 @@ pub fn drain(sess: &mut Session, s: &mut Server) {
             send(sess, s, &row.tx_id);
         } else {
             let form = sess.send_form(&row.tx_id).unwrap();
-            s.store
-                .commit(form.tx)
-                .unwrap_or_else(|e| panic!("{}: {e:?}", row.tx_id));
+            commit_form(s, form).unwrap_or_else(|e| panic!("{}: {e:?}", row.tx_id));
         }
         catch_up(sess, s);
     }
