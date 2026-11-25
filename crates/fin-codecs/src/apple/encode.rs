@@ -23,7 +23,9 @@
 //!   bitrate: ITU-T H.264 Table A-1) instead of VideoToolbox's auto level, and limits any one
 //!   second to `fit::h264_peak` (`DataRateLimits`). The limit steers VideoToolbox's rate
 //!   control, it does not re-encode: frames it encodes before its rate control has seen the
-//!   content can pass it on heavy grain. VideoToolbox names High 3.0 to 5.2: a frame
+//!   content can pass it on heavy grain (41 Mbit in the first second of ±32 grain at 12 Mb/s),
+//!   which the level's own HRD absorbs (#249: `apple_encode.rs`
+//!   `export_on_heavy_grain_fits_the_level_hrd`). VideoToolbox names High 3.0 to 5.2: a frame
 //!   that needs less signals 3.0 (a stream within a lower level is within 3.0 too), one that
 //!   needs more is `ENCODE_FAILED {reason: level}`. Proxies keep the auto level and no limit.
 //! - The `avcC`/`hvcC` record is known before the first frame (muxers write the track first):
