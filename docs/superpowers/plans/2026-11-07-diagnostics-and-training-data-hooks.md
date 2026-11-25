@@ -387,6 +387,8 @@
 
     Nothing in this plan may make that join impossible: `log.commit` carries txIds, links, `baseRev`, the intent and the actor, and `cli.command` carries txIds and the same actor. The e2e checks the join (Task D7).
 
+35. **`consent.changed` across a restart (was #92):** a server that opens under a consent other than `state.json`'s (an env override added or removed) journals no `consent.changed`. Decide with the uploader whether it needs one (the stamps and `rev` already show the change) and add it if so (`fin-journal`'s `consent.rs`, finisherd's `diagnostics.ts`).
+
 ## Owner decisions (2026-11-07)
 
 1. **Two tiers.**

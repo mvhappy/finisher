@@ -1,0 +1,25 @@
+# Validation runs owed across hosts
+
+Runs that need more than one host, a share, a sync service, a signed-in CLI, a model key, special hardware or CI, from closed Gitea issues (`was #N`). Addresses, accounts and keys come from the run's environment, never the repository. Each row only asks to run or check something; a failure found gets its own fix. Re-check a row first: a later round may have covered it. Single-OS rows are in `linux-test-runs.md`, `macos-test-runs.md` and `windows-test-runs.md`.
+
+## Validation backlog
+
+- [ ] 4A: sync folders on real Dropbox, Google Drive (G:), OneDrive (KFM, SharePoint), Desktop & Documents, rclone/FUSE and WSL2: storage-kind detection (the Linux fuseblk = local rule, the `~/.dropbox` false positive); conflict-copy names for Dropbox, Google Drive, iCloud and OneDrive; deletions delivered before the pack, placeholder hydration, what a second device sees mid-upload, the sync gate after a confirmed takeover across devices; spec 4 §3.13 items 11, 12, 15, 16 (was #37).
+- [ ] 4A: a real sleep and wake of a Mac or Windows lease holder: it wakes fenced and does not overwrite a takeover it slept through; spec 4 §3.5, §3.13 item 6 (was #38).
+- [ ] 4A: a genuinely unreachable share for the copy mount-root rules (Windows kept access after `net use /delete`); spec 4 §3.13 item 10 (was #40).
+- [ ] Arch spike E6: iCloud Drive, Dropbox, OneDrive and Google Drive behaviour on a project folder (was #201).
+- [ ] 5B Task 15: the e2e device client from a second host over `lan` with a self-signed pinned certificate, and over `tailscale` with `tailscale cert` files (WebPKI) (was #78).
+- [ ] 5B Task 15: a browser on another host through an SSH tunnel to the loopback listener, same port at both ends (spec 5 §5.12 Decision 29), and one on a trusted-certificate route (was #79).
+- [ ] 5B: DPoP verification p50/p99, token and ticket round trips over TLS on the LAN, and the cost of a certificate remake; record in spec 5 §5.11 and the 5B plan (was #81).
+- [ ] 5D Task 17 Step 3, a NAS (SMB on macOS and Windows, SMB and NFS on Linux, `FIN_TEST_SHARE`): unmounting mid-scan gives offline with nothing missing; back online gives a mount scan; a remount under another source string is the same volume; an idle NAS sees one poll per 6 h; a sleeping disk's first stat passes within 60 s, and a poll during a full scan lands within a minute; spec 5 §7.7 (was #94).
+- [ ] 5E Task 13 Steps 2–3: review items and merges seen from two operating systems on a shared project folder; record in spec 5 §8 (was #102).
+- [ ] 6A Task 16 (spec 6 §25.6): T1 for the corpus and the e2e frames per adapter, worst case named; `fin look` warm and cold p50/p95 over 50 runs at 1080p, spawn-to-`hello` and warm dispatch p95 on the D31-minimum machine; the real-footage probe rows (`FIN_MEDIA_FIXTURES`, `FIN_REQUIRE_MEDIA=1`); encode golden and e2e T0 entries beyond Linux (was #108).
+- [ ] 6B-1 Task 21 (spec 6 §26.5): the D31-minimum machine, M1/M2 and an 8 GB M1 (was #111).
+- [ ] 6C Task 23 items 4–6: AAC per-OS timings and round trips, and the iPhone AAC-LC and HE-AAC `FIN_MEDIA_FIXTURES` rows (was #121).
+- [ ] 6D budget rows on the reference machine and the D31-minimum machine: Lottie 1080p frame at most 5 / 12 ms, caption raster at most 2 / 5 ms (spec 6 §28.6), `fin look` warm at most 300 ms p95 per frame, and the compositor perf rows (was #234, #235, #268).
+- [ ] 7A Task 15: the suites on macOS and Windows 11 (non-elevated); one real OpenRouter session on a closed and one on an open-weight model; one local-server session; a Windows `taskkill /T` of the `fin` tool's process tree (was #180).
+- [ ] 7D Task 18 with a signed-in Claude Code CLI: the Windows 11 and Linux halves (Q6–Q9, the brokered shell's `_meta`); on every OS a signed-in run under the launcher, `auth login`, a token refresh and concurrent refreshes, planting in the sign-in home, the `attribution` setting, the `resumeTotals` pin, a Console key's account shape, and whether `cost-state` is written on the exit 1 after an error `result`. The macOS half is in spec 7 §28.5 (was #171).
+- [ ] 7E Task 0 with a signed-in Codex on the pinned 0.167.0, on the owner's own home: Step 1 (do `-c` values reach a turn), Step 2 (a model answer, a launcher run), Steps 3, 5 and 7; resolve the `TODO(7E Task 0 Step 3)` marks (was #169).
+- [ ] 8B Task 19 cells (spec 8 §24.4): every macOS 26 cell; row 3, an addon load under Node's permission flags (needs a probe op); row 4 on macOS and Windows (descriptor and handle inheritance, and the Windows plugin family's kill-on-close job and process limit: tests to write); row 5, an IPv6-only public origin; row 6, a TCC-protected read (the packaged app and a person at the Mac); row 9, CI on all three OSes; the Landlock-disabled host; every row under the packaged Electron app (was #450).
+- [ ] Arch §27 spikes: a 240 fps phone check of panel response, and audio output latency over Bluetooth and AirPlay (was #200).
+- [ ] CI: a green GitHub CI run and a manual `nightly.yml` run (6A), and the 6C rows in CI (was #108, #121).
