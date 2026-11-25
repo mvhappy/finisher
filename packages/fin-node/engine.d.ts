@@ -175,6 +175,18 @@ export declare class Engine {
   takeover(confirm: boolean): Promise<string>;
   /** Long call: resolves to the `VerifyReport` JSON (`{ ok, checks: [{ name, ok, details }] }`). */
   verify(): Promise<string>;
+  /**
+   * Long call (#363): removes the project's `assets/matte-<blake3>.mp4` files at least `minAgeS`
+   * seconds old (by the folder's own clock) that no record of the log names, keeping every file
+   * on any doubt; resolves to the `MatteSweepReport` JSON (`media-matte.d.ts`). `minAgeS` below
+   * 60 (the matte hook's time budget) rejects `INVALID_REQUEST {field: "minAgeS", value, min}`.
+   *
+   * Precondition: finisherd runs it only under the matte hook's per-project turn. A replayed
+   * hook that reuses an existing orphan through `placeContentOnce` leaves the file's times as
+   * they were, so the age rule does not protect that file: only the turn keeps the sweep from
+   * removing it between the placement and the hook's commit.
+   */
+  sweepMattes(minAgeS: number): Promise<string>;
   /** Long call: rebuilds the database from the folder; resolves to the `RebuildReport` JSON. */
   rebuild(): Promise<string>;
   /**

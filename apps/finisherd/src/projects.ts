@@ -451,6 +451,12 @@ export function makeProjectRegistry(
       listing: () => (closed ? undefined : { index, live: (id: string) => byId.has(id) }),
       resolveBranch,
       on,
+      locked: (projectId, f) =>
+        Effect.suspend(() => {
+          const p = byId.get(projectId);
+          if (p === undefined) return Effect.fail(engineEvicted(projectId, closedHere.has(projectId) ? "closed" : "evicted"));
+          return using(p, p.commitLock.withPermits(1)(Effect.uninterruptible(call(p, (e) => f(e)))));
+        }),
       ...branchReads(resolveBranch, on),
 
       hubCount: () => hubs.size,
