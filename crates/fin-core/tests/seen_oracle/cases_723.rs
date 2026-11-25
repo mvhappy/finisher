@@ -17,7 +17,7 @@
 //!   lands at 2/5, the `c2|c3` cut, not at 0: an insertion at 0 maps 0 after itself. Below
 //!   bob's records the oracle then placed ours at that cut, where it prunes `tr1`, and his
 //!   undo's `transition.remove` failed. Both read-backs, the judge's (`seen_pos::back`) and
-//!   the oracle's (`unshifted`), now skip such a pair of one record on one track. A rule
+//!   the oracle's (`ripple::below`), now skip such a pair of one record on one track. A rule
 //!   counting only what a record changes overall was rejected as unsound (design judge,
 //!   2026-11-25).
 //! - **C, ours' author's own frame (placement 57, 198):** a record of bob's changes an item

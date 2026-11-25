@@ -115,7 +115,8 @@ fn quiet(config: proptest::test_runner::Config) -> proptest::test_runner::Config
 
 /// The share of a run's cases a count reaches, per mille, measured over seeds 1-200 of 4096
 /// cases ([`measure_shares`]; #721, re-measured with undos committed as internal applies,
-/// #729): its mean and standard deviation. In the comments by each, the least of those runs
+/// #729, and with a rippling write of ours checked exactly, #726): its mean and standard
+/// deviation. In the comments by each, the least of those runs
 /// (2.4-3.1 deviations below the mean), and the deviation measured over seeds 1-400 of 512
 /// cases, which the 4096 one predicts (times √8) within 10%, but for placements' checked
 /// (17%), whose larger one is kept.
@@ -130,7 +131,7 @@ const fn share(mean: f64, sd: f64) -> Share {
 }
 
 /// Mixed histories ([`run_mixed`]) reaching the check: least 250.7‰; 18.6‰ at 512.
-const MIXED_CHECKED: Share = share(270.3, 6.6);
+const MIXED_CHECKED: Share = share(270.4, 6.6);
 /// Mixed histories hoisting alice's records: least 48.6‰; 9.9‰ at 512.
 const MIXED_HOISTED: Share = share(59.0, 3.7);
 /// Placements ([`run_places`]) reaching the check: least 182.9‰; 18.8‰ at 512, kept (√8 x
@@ -138,6 +139,10 @@ const MIXED_HOISTED: Share = share(59.0, 3.7);
 const PLACED_CHECKED: Share = share(199.3, 6.6);
 /// Placements hoisting alice's records: least 30.0‰; 8.4‰ at 512.
 const PLACED_HOISTED: Share = share(37.7, 2.9);
+/// Placements checking a write of ours that ripples against a record of bob's its ripples
+/// moved (`seen_oracle::take_carried`, #726): least 3.2‰. Its floor is 0 at 512 cases; it
+/// binds at 4096 ([`measure_shares`]).
+const PLACED_CARRIED: Share = share(7.0, 1.3);
 /// Linked moves ([`run_linked`]) reaching the check: least 72.8‰; 13.1‰ at 512.
 const LINKED_CHECKED: Share = share(86.6, 4.4);
 /// Linked-move histories hoisting alice's records: least 6.1‰; 4.6‰ at 512.
@@ -150,8 +155,10 @@ const LINKED_PASSED: Share = share(11.2, 1.6);
 const PUT_BACK_CHECKED: Share = share(228.4, 6.6);
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
-/// reindexed, renamed, copied, met): more means the oracle checks less than it claims. Measured
-/// at most 0.37% over seeds 1-200 of 4096 cases (mixed), 0.78% over seeds 1-400 of 512 (#729).
+/// reindexed, renamed, copied, met, rippled): more means the oracle checks less than it claims.
+/// Measured at most 0.37% over seeds 1-200 of 4096 cases (mixed), 0.78% over seeds 1-400 of 512
+/// (#729); the rippled ones, which #726 narrowed to what cannot be carried, at most 0.1%
+/// (placement).
 const EXCUSED_MAX: usize = 2;
 
 /// The most, in percent, of the cases whose alice's records would hoist that the gate sends to
@@ -201,6 +208,9 @@ struct Tally {
     hoisted: usize,
     /// Cases sending a linked move the judge passed (`seen_oracle::take_linked`).
     linked: usize,
+    /// Cases checking a write of ours that ripples against a record of bob's whose places its
+    /// ripples moved (`seen_oracle::take_carried`, #726).
+    carried: usize,
     /// Cases checked against an undo (or redo) of a slide (`seen_oracle::undoes_a_slide`,
     /// #729): one of the records the check replayed or hoisted (`seen_oracle::take_compared`).
     slide_undone: usize,
@@ -217,8 +227,13 @@ impl Tally {
             "only {} of {cases} {what} cases reached the check (floor {min})",
             self.checked
         );
-        let excused =
-            self.enabled + self.depends + self.reindexed + self.renamed + self.copied + self.met;
+        let excused = self.enabled
+            + self.depends
+            + self.reindexed
+            + self.renamed
+            + self.copied
+            + self.met
+            + self.rippled;
         assert!(
             excused * 100 <= cases * EXCUSED_MAX,
             "{excused} of {cases} {what} cases excused without the check: {self:?}"
@@ -248,10 +263,16 @@ impl Tally {
 }
 
 /// The oracle's per-thread counts since the last call.
-struct Counts(usize, usize, usize, Undos);
+struct Counts(usize, usize, usize, usize, Undos);
 
 fn take_counts() -> Counts {
-    Counts(take_gated(), take_hoisted(), take_linked(), take_undos())
+    Counts(
+        take_gated(),
+        take_hoisted(),
+        take_linked(),
+        take_carried(),
+        take_undos(),
+    )
 }
 
 impl Counts {
@@ -260,7 +281,8 @@ impl Counts {
             gated: self.0,
             hoisted: self.1,
             linked: self.2,
-            undos: self.3,
+            carried: self.3,
+            undos: self.4,
             ..t
         }
     }
@@ -499,6 +521,12 @@ fn a_passed_placement_commutes_with_the_window() {
     eprintln!("{cases} placement cases: {t:?}");
     t.check("placement", cases, floor(cases, PLACED_CHECKED));
     t.check_hoist("placement", floor(cases, PLACED_HOISTED));
+    let min = floor(cases, PLACED_CARRIED);
+    assert!(
+        t.carried >= min,
+        "only {} placements carried bob's records through ours' ripples (floor {min}): {t:?}",
+        t.carried
+    );
 }
 
 /// A passed linked move commutes with the window, over [`run_linked`] histories. Most cases
@@ -658,8 +686,10 @@ fn measure_shares() {
     let mut got = got.into_inner().unwrap();
     got.sort_by_key(|(i, seed, _)| (*i, *seed));
     type Count = fn(&Tally) -> usize;
-    let counts: [(&str, Count); 10] = [
+    let counts: [(&str, Count); 12] = [
         ("checked", |t| t.checked),
+        ("rippled", |t| t.rippled),
+        ("carried", |t| t.carried),
         ("hoisted", |t| t.hoisted),
         ("linked", |t| t.linked),
         ("slide undone", |t| t.slide_undone),
@@ -669,7 +699,7 @@ fn measure_shares() {
         ("stale undos", |t| t.undos.stale),
         ("undos over others' records", |t| t.undos.over),
         ("excused", |t| {
-            t.enabled + t.depends + t.reindexed + t.renamed + t.copied + t.met
+            t.enabled + t.depends + t.reindexed + t.renamed + t.copied + t.met + t.rippled
         }),
     ];
     let mut failed = 0;
