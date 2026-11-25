@@ -430,16 +430,15 @@ impl Backend for Online {
     }
 
     fn tx_get(&self, tx_id: &str) -> Result<TxLookup, CoreError> {
+        // Tagged (#571): `{kind: committed, record} | {kind: setAside, setAside} | {kind: unseen}`.
         let value = self.project_call("tx.get", json!({ "txId": tx_id }))?;
-        if value.is_null() {
-            return Ok(TxLookup::Unknown);
+        match value["kind"].as_str() {
+            Some("unseen") => Ok(TxLookup::Unknown),
+            Some("setAside") => Ok(TxLookup::SetAside(value["setAside"].clone())),
+            _ => serde_json::from_value(value["record"].clone())
+                .map(|c| TxLookup::Committed(Box::new(c)))
+                .map_err(|e| unexpected("tx.get", e, &value)),
         }
-        if let Some(aside) = value.get("setAside") {
-            return Ok(TxLookup::SetAside(aside.clone()));
-        }
-        serde_json::from_value(value.clone())
-            .map(|c| TxLookup::Committed(Box::new(c)))
-            .map_err(|e| unexpected("tx.get", e, &value))
     }
 
     fn project_call(&self, tag: &str, mut payload: Value) -> Result<Value, CoreError> {

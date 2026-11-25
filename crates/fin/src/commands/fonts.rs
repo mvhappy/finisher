@@ -325,8 +325,8 @@ pub fn plan(b: &mut Builder<'_>, cmd: &FontEdit) -> Result<Value, CoreError> {
                 ));
             };
             let pin = catalog_pin(&catalog, e, s)?;
-            let mut echo = json!({ "key": a.key, "before": { "sha256": old.sha256, "catalog": was },
-                                   "after": { "sha256": pin.sha256, "catalog": version } });
+            let mut echo = json!({ "key": a.key, "pinnedBefore": { "sha256": old.sha256, "catalog": was },
+                                   "pinnedAfter": { "sha256": pin.sha256, "catalog": version } });
             // The same file from the same catalog (#571 item 22): nothing changes; say so.
             if old.sha256 == pin.sha256 && was == version {
                 echo["unchanged"] = json!(true);

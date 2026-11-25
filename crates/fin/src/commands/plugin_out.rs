@@ -341,7 +341,8 @@ pub struct CommandEntry {
     pub plugin: String,
     pub version: String,
     pub command: String,
-    pub usage: String,
+    /// Its usage line (`synopsis`, #571).
+    pub synopsis: String,
     /// A message key in the plugin's `en` catalogue.
     pub title: String,
     pub writes: bool,
@@ -490,7 +491,7 @@ pub struct RefreshError {
     pub message: String,
     /// The error's details (`FinError.details`, `unknown`: each code's own).
     #[serde(default)]
-    pub details: Option<Value>,
+    pub details: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub fix: Option<String>,
 }

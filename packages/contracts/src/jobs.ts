@@ -35,26 +35,30 @@ const RightsWire = Schema.Struct({
   class: Schema.String,
   scopes: Schema.Array(Schema.String),
   projects: ReachWire,
-  branchReach: Schema.optionalKey(Schema.Struct({ root: Schema.String, subtree: Schema.Boolean })),
+  branchReach: Schema.optionalKey(Schema.Struct({ rootBranch: Schema.String, subtree: Schema.Boolean })),
   libraries: ReachWire,
   grants: Schema.Array(Schema.Unknown),
   rightsHash: Schema.String,
-  generation: Schema.Number,
+  policyGeneration: Schema.Number,
 });
 type RightsWire = typeof RightsWire.Type;
 const reachOut = (r: GeneratedJobRights["projects"]): ReadonlyArray<string> => (r === "all" ? ["*"] : r);
 const reachIn = (r: ReadonlyArray<string>): GeneratedJobRights["projects"] => (r.length === 1 && r[0] === "*" ? "all" : [...r]);
 
-/** `rights` as the wire shows them (#571): `branch` → `branchReach`, a reach always a list. */
+/**
+ * `rights` as the wire shows them (#571): `branch` → `branchReach`, a reach always a list, the
+ * class's policy `generation` → `policyGeneration` (`generation` is a branch's read point), the
+ * subtree's `root` → `rootBranch` (`root` is an asset location's root object).
+ */
 export function rightsToWire(r: GeneratedJobRights): RightsWire {
-  const { branch, projects, libraries, ...rest } = r;
-  return { ...rest, projects: reachOut(projects), libraries: reachOut(libraries), ...(branch == null ? {} : { branchReach: branch }) };
+  const { branch, projects, libraries, generation, ...rest } = r;
+  return { ...rest, projects: reachOut(projects), libraries: reachOut(libraries), policyGeneration: generation, ...(branch == null ? {} : { branchReach: { rootBranch: branch.root, subtree: branch.subtree } }) };
 }
 
 /** The stored shape of rights read from the wire ([`rightsToWire`]'s inverse). */
 export function rightsFromWire(w: RightsWire): GeneratedJobRights {
-  const { branchReach, projects, libraries, ...rest } = w;
-  return { ...rest, projects: reachIn(projects), libraries: reachIn(libraries), ...(branchReach === undefined ? {} : { branch: branchReach }) } as GeneratedJobRights;
+  const { branchReach, projects, libraries, policyGeneration, ...rest } = w;
+  return { ...rest, projects: reachIn(projects), libraries: reachIn(libraries), generation: policyGeneration, ...(branchReach === undefined ? {} : { branch: { root: branchReach.rootBranch, subtree: branchReach.subtree } }) } as GeneratedJobRights;
 }
 
 /**

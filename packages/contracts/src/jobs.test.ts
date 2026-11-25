@@ -35,7 +35,8 @@ test("stored_rights_keep_their_shape_and_the_wire_renames_them", () => {
   expect(isJobRights(stored)).toBe(true);
   const wire = Schema.encodeUnknownSync(JobRightsSchema)(stored);
   const { branch: _b, ...noBranch } = stored;
-  expect(wire).toEqual({ ...noBranch, projects: ["*"], branchReach: { root: "b1", subtree: true } });
+  const { generation: _g, ...noGeneration } = noBranch;
+  expect(wire).toEqual({ ...noGeneration, projects: ["*"], branchReach: { rootBranch: "b1", subtree: true }, policyGeneration: 3 });
   expect(Schema.decodeUnknownSync(JobRightsSchema)(wire)).toEqual(stored);
-  expect(Schema.encodeUnknownSync(JobRightsSchema)({ ...noBranch, libraries: "all" })).toEqual({ ...noBranch, projects: ["*"], libraries: ["*"] });
+  expect(Schema.encodeUnknownSync(JobRightsSchema)({ ...noBranch, libraries: "all" })).toEqual({ ...noGeneration, projects: ["*"], libraries: ["*"], policyGeneration: 3 });
 });

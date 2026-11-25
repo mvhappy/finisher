@@ -1,14 +1,1 @@
-[
-  {
-    "rule": "OUTPUT_SESSION_KEY",
-    "key": "child",
-    "scope": "rpc",
-    "reason": "RPC records keep sessionId/child (stored agent records and subagent node payloads); fin renames at its output (#571)"
-  },
-  {
-    "rule": "OUTPUT_SESSION_KEY",
-    "key": "sessionId",
-    "scope": "rpc",
-    "reason": "RPC records keep sessionId/child (stored agent records and subagent node payloads); fin renames at its output (#571)"
-  }
-]
+[]

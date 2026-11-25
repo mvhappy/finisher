@@ -47,8 +47,8 @@ fn nothing_since(p: &Value) -> Reply {
     let up_to = p["upTo"].as_u64().unwrap();
     let from = p["from"].as_u64().unwrap_or(up_to).min(up_to);
     Reply::Ok(json!({
-        "kept": false, "from": from, "through": up_to, "generation": generation("g1"),
-        "others": [], "more": 0, "receipt": "r-person",
+        "kept": false, "fromRev": from, "through": up_to, "generation": generation("g1"),
+        "others": [], "moreTotal": 0, "receipt": "r-person",
     }))
 }
 
@@ -246,8 +246,8 @@ fn a_rewind_between_the_snapshot_and_the_answer_moves_nothing() {
     // record: not what was shown, so it is neither told nor acknowledged.
     let fake = Fake::start(&[FEATURE], |p| {
         Reply::Ok(json!({
-            "kept": false, "from": p["upTo"], "through": p["upTo"], "generation": generation("g1"),
-            "others": [notice(6, "agent:editor:s2")], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": p["upTo"], "through": p["upTo"], "generation": generation("g1"),
+            "others": [notice(6, "agent:editor:s2")], "moreTotal": 0, "receipt": "r1",
         }))
     });
     *fake.now.lock().unwrap() = generation("g2");
@@ -265,8 +265,8 @@ fn notice(rev: u64, author: &str) -> Value {
 fn since_lists_another_authors_record_but_not_ones_own() {
     let fake = Fake::start(&[FEATURE], |p| {
         Reply::Ok(json!({
-            "kept": false, "from": p["from"], "through": HEAD, "generation": generation("g1"),
-            "others": [notice(5, "fin"), notice(6, "agent:editor:s2")], "more": 0,
+            "kept": false, "fromRev": p["from"], "through": HEAD, "generation": generation("g1"),
+            "others": [notice(5, "fin"), notice(6, "agent:editor:s2")], "moreTotal": 0,
             "receipt": "r1",
         }))
     });
@@ -292,8 +292,8 @@ fn since_lists_another_authors_record_but_not_ones_own() {
 fn a_persons_own_records_are_those_of_fin_author() {
     let fake = Fake::start(&[FEATURE], |_| {
         Reply::Ok(json!({
-            "kept": false, "from": 4, "through": HEAD, "generation": generation("g1"),
-            "others": [notice(5, "fin"), notice(6, "alice")], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": 4, "through": HEAD, "generation": generation("g1"),
+            "others": [notice(5, "fin"), notice(6, "alice")], "moreTotal": 0, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 4, "generation": generation("g1") }));
@@ -307,8 +307,8 @@ fn a_persons_own_records_are_those_of_fin_author() {
 fn only_ones_own_records_since_show_nothing() {
     let fake = Fake::start(&[FEATURE], |_| {
         Reply::Ok(json!({
-            "kept": false, "from": 4, "through": HEAD, "generation": generation("g1"),
-            "others": [notice(5, "fin")], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": 4, "through": HEAD, "generation": generation("g1"),
+            "others": [notice(5, "fin")], "moreTotal": 0, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 4, "generation": generation("g1") }));
@@ -322,8 +322,8 @@ fn truncated_since_stops_the_cursor_at_through() {
     let fake = Fake::start(&[FEATURE], |_| {
         let others: Vec<Value> = (2..=5).map(|r| notice(r, "agent:editor:s2")).collect();
         Reply::Ok(json!({
-            "kept": false, "from": 1, "through": 5, "generation": generation("g1"),
-            "others": others, "more": 2, "receipt": "r1",
+            "kept": false, "fromRev": 1, "through": 5, "generation": generation("g1"),
+            "others": others, "moreTotal": 2, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 1, "generation": generation("g1") }));
@@ -354,8 +354,8 @@ fn a_scan_cut_short_says_so_with_nothing_listed() {
     // #634: one answer reads at most so many revs; `through < upTo` with no notice and `more: 0`.
     let fake = Fake::start(&[FEATURE], |_| {
         Reply::Ok(json!({
-            "kept": false, "from": 1, "through": 4, "generation": generation("g1"),
-            "others": [], "more": 0, "receipt": "r1",
+            "kept": false, "fromRev": 1, "through": 4, "generation": generation("g1"),
+            "others": [], "moreTotal": 0, "receipt": "r1",
         }))
     });
     fake.set_cursor(json!({ "rev": 1, "generation": generation("g1") }));
@@ -417,8 +417,8 @@ fn two_reads_in_parallel_leave_a_valid_cursor() {
         let from = p["from"].as_u64().unwrap_or(HEAD);
         let through = from.max(if n.is_multiple_of(2) { 5 } else { HEAD });
         Reply::Ok(json!({
-            "kept": false, "from": from, "through": through, "generation": generation("g1"),
-            "others": [], "more": 0, "receipt": format!("r{n}"),
+            "kept": false, "fromRev": from, "through": through, "generation": generation("g1"),
+            "others": [], "moreTotal": 0, "receipt": format!("r{n}"),
         }))
     }));
     fake.set_cursor(json!({ "rev": 3, "generation": generation("g1") }));
@@ -449,8 +449,8 @@ fn two_reads_in_parallel_leave_a_valid_cursor() {
 fn output_failure_under_a_credential_sends_no_ack() {
     let fake = Fake::start(&[FEATURE], |p| {
         Reply::Ok(json!({
-            "kept": true, "from": 3, "through": p["upTo"], "generation": generation("g1"),
-            "others": [], "more": 0, "receipt": "r0",
+            "kept": true, "fromRev": 3, "through": p["upTo"], "generation": generation("g1"),
+            "others": [], "moreTotal": 0, "receipt": "r0",
         }))
     });
     let cred = agent_credential(&fake.fake);
@@ -489,8 +489,8 @@ fn agent_credential_acks_the_receipt_and_writes_no_file() {
     let fake = Fake::start(&[FEATURE], move |p| {
         let n = r.fetch_add(1, Ordering::Relaxed);
         Reply::Ok(json!({
-            "kept": true, "from": 3, "through": p["upTo"], "generation": generation("g1"),
-            "others": [notice(5, "agent:colorist:s3")], "more": 0, "receipt": format!("r{n}"),
+            "kept": true, "fromRev": 3, "through": p["upTo"], "generation": generation("g1"),
+            "others": [notice(5, "agent:colorist:s3")], "moreTotal": 0, "receipt": format!("r{n}"),
         }))
     });
     let cred = agent_credential(&fake.fake);

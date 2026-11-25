@@ -215,7 +215,7 @@ fn map_is_small_and_lists_every_group() {
                 listed.contains(&typed.as_str()),
                 "map lacks {name} in {line}"
             );
-            assert!(c["usage"].as_str().unwrap().starts_with("fin "));
+            assert!(c["synopsis"].as_str().unwrap().starts_with("fin "));
         }
     }
     assert_eq!(env.run(&["help"]).json, run.json);

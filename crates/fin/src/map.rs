@@ -28,7 +28,7 @@ pub fn map() -> Value {
         "fin": "agent-only Finisher CLI; stdout is one JSON document, stderr is logs",
         "groups": groups(),
         "commands": names_by_group(),
-        "usage": "fin <command> ... (each listed as typed after fin); fin help <group> gives each command's usage, flags and input schema",
+        "synopsis": "fin <command> ... (each listed as typed after fin); fin help <group> gives each command's usage, flags and input schema",
         "globals": [
             "--project <dir>  # default: nearest ancestor with finisher.project.json",
             "--branch <b>  # branch to read/write (default: `fin try` switch, else main)",

@@ -363,5 +363,6 @@ export const MediaFolderMapPayload = Schema.Struct({
   challenge: ChallengeField,
 });
 export type MediaFolderMapRequest = typeof MediaFolderMapPayload.Type;
-export const MediaFolderMapSuccess = Schema.Struct({ folder: Schema.Struct({ id: Schema.String, root: Schema.String }) });
+/** The mapped folder; its path is `rootPath` on the wire (#571: `root` is an asset location's root object). */
+export const MediaFolderMapSuccess = Schema.Struct({ folder: Schema.Struct({ id: Schema.String, root: Schema.String }).pipe(Schema.encodeKeys({ root: "rootPath" })) });
 export type MediaFolderMapResult = typeof MediaFolderMapSuccess.Type;

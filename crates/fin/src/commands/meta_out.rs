@@ -36,7 +36,8 @@ pub struct MapOutput {
     pub groups: Vec<String>,
     /// `<group>: <invocation>, <invocation>…`.
     pub commands: Vec<String>,
-    pub usage: String,
+    /// How a command is called (`usage` is an agent's token use elsewhere, #571).
+    pub synopsis: String,
     pub globals: Vec<String>,
     pub time: String,
     pub modes: String,
@@ -61,12 +62,13 @@ pub struct HelpGroup {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HelpEntry {
     pub name: String,
-    pub usage: String,
+    /// Its usage line (`synopsis`, #571: `usage` is an agent's token use elsewhere).
+    pub synopsis: String,
     pub summary: String,
     pub write: bool,
     pub mutates: bool,
-    /// The input JSON Schema (`fin schema <cmd>`).
-    pub input: Value,
+    /// The input JSON Schema (`fin schema <cmd>`; `inputSchema`, #571: `input` is a token count).
+    pub input_schema: Value,
     #[serde(default)]
     pub arg_kinds: Option<BTreeMap<String, String>>,
 }

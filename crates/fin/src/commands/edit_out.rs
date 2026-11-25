@@ -251,9 +251,9 @@ macro_rules! reprobe {
             $name {
                 pub asset: String,
                 #[serde(default)]
-                pub video: Option<Value>,
+                pub video: Option<crate::registry_output::Object>,
                 #[serde(default)]
-                pub audio: Option<Value>,
+                pub audio: Option<crate::registry_output::Object>,
                 #[serde(default)]
                 pub deep: Option<Value>,
                 $($body)*
@@ -308,7 +308,7 @@ pub struct RelinkOutput {
     pub unchanged: Option<bool>,
     /// `fin_core`'s `AssetLocation`.
     #[serde(default)]
-    pub location: Option<Value>,
+    pub location: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub fingerprint: Option<String>,
     #[serde(default)]

@@ -122,7 +122,10 @@ pub struct BranchStatus {
     pub head: u64,
     /// The highest seq in the folder (0: none).
     pub exported_through: u64,
-    /// Bumped whenever an import takes records out of this branch's history (a rewind).
+    /// Bumped whenever an import takes records out of this branch's history (a rewind): the
+    /// generation's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a
+    /// client reads a branch at).
+    #[serde(rename = "rewinds")]
     pub generation: u64,
 }
 

@@ -71,7 +71,7 @@ resolved! {
         pub kind: AssetKind,
         pub path: String,
         #[serde(default)]
-        pub location: Option<Value>,
+        pub location: Option<crate::registry_output::Object>,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub bin: Option<String>,

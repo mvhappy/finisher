@@ -187,7 +187,8 @@ export const DevicesWatchItem = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("added"), device: DeviceSchema }),
   Schema.Struct({ kind: Schema.Literal("renamed"), device: DeviceSchema }),
   Schema.Struct({ kind: Schema.Literal("revoked"), id: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("seen"), id: Schema.String, at: Schema.Number, route: RouteKindSchema }),
+  /** `seenAt` on the wire (#571: a time ends in `At`). */
+  Schema.Struct({ kind: Schema.Literal("seen"), id: Schema.String, at: Schema.Number, route: RouteKindSchema }).pipe(Schema.encodeKeys({ at: "seenAt" })),
 ]);
 export type DevicesWatchItem = typeof DevicesWatchItem.Type;
 

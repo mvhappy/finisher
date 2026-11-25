@@ -246,7 +246,7 @@ fn entry(c: &PluginCommandInfo) -> Value {
     // plugin; its version is `version` (#571 item 28).
     let version = c.plugin.get(id.len() + 1..).unwrap_or_default();
     json!({
-        "name": c.name, "plugin": id, "version": version, "command": c.command, "usage": line,
+        "name": c.name, "plugin": id, "version": version, "command": c.command, "synopsis": line,
         "title": c.title, "writes": c.writes, "timeoutS": c.timeout_s, "args": c.args,
     })
 }

@@ -2,7 +2,7 @@
 // imports nothing from `rpc.ts`, `scopes.ts` or the generated index, so `rpc/project.ts` can read
 // them without an initialisation cycle. `rpc.ts` re-exports them.
 import type { CommittedTx, EngineEvent, Project, Tx, TxSetAside } from "@finisher/core-types";
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { ChallengeField } from "../auth.ts";
 import { CommitAnswerSchema, CommittedTxSchema, ProbeSchema, ProjectStatusViewSchema } from "../generated/schemas.ts";
 import { TxSetAsideSchema } from "../tx-set-aside.ts";
@@ -121,6 +121,7 @@ export const ProjectEventSchema = Schema.Union([
   /** The status changed (first item: the status now). */
   Schema.Struct({ type: Schema.Literal("status"), status: ProjectStatusSchema }),
   /** An import took `branch`'s revs from `fromRev` on out of its history. */
+  /** Its `generation` (the count `n`) is `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` object). */
   Schema.Struct({
     type: Schema.Literal("rewound"),
     branch: Schema.String,
@@ -129,7 +130,7 @@ export const ProjectEventSchema = Schema.Union([
     own: Schema.Boolean,
     generation: Schema.Number,
     incarnation: Schema.String,
-  }),
+  }).pipe(Schema.encodeKeys({ generation: "rewinds" })),
   /** The database was rebuilt: every rev read before may hold something else now. */
   Schema.Struct({ type: Schema.Literal("rebuilt"), incarnation: Schema.String }),
   /** A background tick, backup or compaction failed (`fatal`: the engine is gone). */
@@ -143,9 +144,26 @@ export type ProjectEvent = Exclude<EngineEvent, { type: "applied" } | { type: "l
 
 export { TxSetAsideSchema };
 export const TxGetPayload = Schema.Struct({ projectId: Schema.String, txId: Schema.String });
-/** `tx.get`: the `CommittedTx`, a set-aside record, or `null` when the server never saw it. */
-export const TxGetSuccess = Schema.NullOr(Schema.Union([TxSetAsideSchema, CommittedTxSchema]));
 export type TxGetResult = CommittedTx | TxSetAside | null;
+/**
+ * `tx.get`: the `CommittedTx`, a set-aside record, or `null` when the server never saw it. On the
+ * wire it is tagged (#571: a union carries a literal tag): `{kind: "committed", record}`,
+ * `{kind: "setAside", setAside}` or `{kind: "unseen"}`.
+ */
+export const TxGetSuccess = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("committed"), record: CommittedTxSchema }),
+  Schema.Struct({ kind: Schema.Literal("setAside"), setAside: TxSetAsideSchema.fields.setAside }),
+  Schema.Struct({ kind: Schema.Literal("unseen") }),
+]).pipe(
+  Schema.decodeTo(
+    Schema.declare((_u: unknown): _u is TxGetResult => true),
+    SchemaTransformation.transform({
+      decode: (w): TxGetResult => (w.kind === "committed" ? w.record : w.kind === "setAside" ? { setAside: w.setAside } : null),
+      encode: (r: TxGetResult) =>
+        r === null ? ({ kind: "unseen" } as const) : "setAside" in r ? ({ kind: "setAside", setAside: r.setAside } as const) : ({ kind: "committed", record: r } as const),
+    }),
+  ),
+);
 
 /**
  * `generation`: what the caller read `fromRev` at (from `snapshot.get`). When the branch was

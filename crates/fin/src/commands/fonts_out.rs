@@ -162,15 +162,16 @@ resolved! {
         pub unchanged: Option<bool>,
     }
 
-    /// `fonts.repin`: the key's file and catalog `before` and `after`; `before` `null` when the
-    /// commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit
+    /// `fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:
+    /// `before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when
+    /// the commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit
     /// changes nothing).
     FontsRepin {
         pub key: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
-        pub before: Option<RepinFile>,
-        pub after: RepinFile,
+        pub pinned_before: Option<RepinFile>,
+        pub pinned_after: RepinFile,
         #[serde(default)]
         pub unchanged: Option<bool>,
     }

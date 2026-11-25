@@ -177,7 +177,7 @@ pub struct RenderUnfollowed {
 pub struct RenderDone {
     pub job: String,
     /// The report's `file` (`fin-media`'s `ExportFile`).
-    pub file: Value,
+    pub file: crate::registry_output::Object,
     pub lines: Vec<String>,
     #[serde(default)]
     pub picked: Option<Picked>,
@@ -201,21 +201,21 @@ pub struct Picked {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenderReport {
-    pub file: Value,
+    pub file: crate::registry_output::Object,
     pub bytes: u64,
     pub blake3: String,
     pub duration: Rational,
     pub frames: u64,
     pub rate: Rational,
     pub size: Value,
-    pub range: Value,
+    pub range: crate::registry_output::Object,
     pub template: Value,
     pub purpose: String,
-    pub video: Value,
-    pub audio: Value,
+    pub video: crate::registry_output::Object,
+    pub audio: crate::registry_output::Object,
     pub av_offset_samples: f64,
     pub fell_back: Vec<Value>,
-    pub verify: Value,
+    pub verify: crate::registry_output::Object,
     pub digests: Value,
     /// `fin_core`'s errors as warnings: the one warning shape (#571).
     pub warnings: Vec<crate::registry_output::Warning>,

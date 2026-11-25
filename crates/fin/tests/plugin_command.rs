@@ -355,7 +355,7 @@ fn help_lists_commands_from_cache() {
     assert_eq!(edit["title"], "cmd.edit");
     assert_eq!(edit["plugin"], "@acme/tools");
     assert_eq!(edit["version"], "1.0.0");
-    let line = edit["usage"].as_str().unwrap();
+    let line = edit["synopsis"].as_str().unwrap();
     assert!(
         line.starts_with("fin @acme/tools edit --op <command|echo> "),
         "{line}"

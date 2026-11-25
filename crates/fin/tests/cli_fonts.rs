@@ -256,8 +256,8 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
     assert_eq!(
         repin["resolved"],
         json!({ "key": "Test Sans|400|normal",
-                "before": { "sha256": sha256(&old), "catalog": "2026.11.1" },
-                "after": { "sha256": sha256(&new), "catalog": "2026.11.2" } })
+                "pinnedBefore": { "sha256": sha256(&old), "catalog": "2026.11.1" },
+                "pinnedAfter": { "sha256": sha256(&new), "catalog": "2026.11.2" } })
     );
     let pinned = ok(fin(&sd, &dir, &["fonts", "ls", "--pinned", "--detail"]));
     assert_eq!(pinned["pins"][0]["sha256"], sha256(&new));

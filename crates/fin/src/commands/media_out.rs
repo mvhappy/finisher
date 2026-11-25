@@ -68,7 +68,7 @@ pub struct ProbeOutput {
     /// The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`, which takes
     /// unknown keys).
     #[serde(default)]
-    pub hdr: Option<Value>,
+    pub hdr: Option<crate::registry_output::Object>,
     /// `container`, `sei` or `containerAndSei`.
     #[serde(default)]
     pub hdr_source: Option<String>,
@@ -118,7 +118,7 @@ pub struct ProbeFailure {
     pub message: String,
     /// The decoder error's details (a `Value` in `ProbeFailure` too).
     #[serde(default)]
-    pub details: Option<Value>,
+    pub details: Option<crate::registry_output::Object>,
 }
 
 /// A cached entry's state: in the cache, or a job making it.

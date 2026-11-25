@@ -7,7 +7,6 @@ use crate::registry_output::UnixMs;
 use fin_store::wire::ReviewPlan;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// `fin review request`: the review, `existing` when the pair already had an open one.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -63,7 +62,7 @@ pub struct MergeOutput {
     pub review: ReviewItem,
     /// `fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold
     /// `fin-core`'s ops, which take them, so it stays `Value`.
-    pub merge: Value,
+    pub merge: crate::registry_output::Object,
     pub target_moved: bool,
     pub archived: bool,
 }
@@ -106,7 +105,7 @@ pub struct ReviewItem {
     pub rederived: bool,
     /// A conflict list or `{pluginId}`.
     #[serde(default)]
-    pub subject: Option<Value>,
+    pub subject: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub author: Option<String>,
 }
@@ -130,7 +129,7 @@ pub struct Snapshot {
 pub struct RequestedBy {
     pub principal_id: String,
     #[serde(default)]
-    pub actor: Option<Value>,
+    pub actor: Option<crate::registry_output::Object>,
 }
 
 /// A decision on one origin transaction (`accept` or `reject`).
@@ -154,7 +153,7 @@ pub struct Comment {
     /// The principal (`kind:id`).
     pub principal_id: String,
     #[serde(default)]
-    pub actor: Option<Value>,
+    pub actor: Option<crate::registry_output::Object>,
     pub body: String,
     #[serde(default)]
     pub at: Option<String>,

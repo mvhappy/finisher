@@ -169,9 +169,10 @@ export type BranchPolicy = typeof BranchPolicySchema.Type;
 export const DEFAULT_BRANCH_POLICY: BranchPolicy = { protected: ["main"], requireReview: false, autoMerge: { enabled: false } };
 
 /** What `review.watch` carries: the project's items first, then each change. Never a re-plan. */
+/** On the wire the reviews are `reviews` and `review` (#571: `items` and `item` name model items). */
 export const ReviewWatchEventSchema = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("snapshot"), items: Schema.Array(ReviewItemSchema) }),
-  Schema.Struct({ type: Schema.Literal("item"), item: ReviewItemSchema }),
+  Schema.Struct({ type: Schema.Literal("snapshot"), items: Schema.Array(ReviewItemSchema) }).pipe(Schema.encodeKeys({ items: "reviews" })),
+  Schema.Struct({ type: Schema.Literal("item"), item: ReviewItemSchema }).pipe(Schema.encodeKeys({ item: "review" })),
 ]);
 export type ReviewWatchEvent = typeof ReviewWatchEventSchema.Type;
 /** Events a `review.watch` holds for a reader that falls behind; past it the stream ends `WATCH_LAGGING`. */

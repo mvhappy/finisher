@@ -10,7 +10,6 @@
 use crate::registry_output::UnixMs;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// `fin agent spawn`: the child at once, and its root branch (the caller's own with
 /// `--co-writer`; absent in `plan`).
@@ -192,7 +191,7 @@ pub struct Approval {
     pub status: ApprovalStatus,
     /// What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its
     /// resolved arguments, or the budget kind and amount.
-    pub subject: Value,
+    pub subject: crate::registry_output::Object,
     pub args_hash: String,
     pub requested_at: UnixMs,
     pub expires_at: UnixMs,

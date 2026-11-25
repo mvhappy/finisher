@@ -201,9 +201,9 @@ resolved! {
 
     /// The pack a `style.add --from @pub/pack:name` copied from, as the registry names it.
     StylePack {
-        pub id: Value,
-        pub version: Value,
-        pub name: Value,
+        pub id: String,
+        pub version: String,
+        pub name: String,
     }
 
     /// `style.set`: `value` a `ParamValue` (a `safeArea`'s as written), the style's copied

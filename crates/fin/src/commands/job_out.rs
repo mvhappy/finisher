@@ -6,10 +6,9 @@
 
 use crate::registry_output::UnixMs;
 use fin_plugin_api::permission::Permission;
-use fin_plugin_api::protocol::{PluginScope, RightsBranch, RightsPrincipal};
+use fin_plugin_api::protocol::{PluginScope, RightsPrincipal};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// `fin job ls`: newest first; `next` when there is a further page.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -31,8 +30,8 @@ pub struct TargetOutput {
 
 /// A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's
 /// `JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch
-/// subtree is `branchReach` (`branch` names a branch by reference), and a reach is always a
-/// list of ids, `["*"]` for every one (stored `"all"`).
+/// subtree is `branchReach` (`branch` names a branch by reference), a reach is always a list of
+/// ids, `["*"]` for every one (stored `"all"`), and the generation `policyGeneration`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JobRightsView {
@@ -42,11 +41,21 @@ pub struct JobRightsView {
     pub projects: Vec<String>,
     /// Set for an agent session: its branch subtree.
     #[serde(default)]
-    pub branch_reach: Option<RightsBranch>,
+    pub branch_reach: Option<BranchReach>,
     pub libraries: Vec<String>,
     pub grants: Vec<Permission>,
     pub rights_hash: String,
-    pub generation: u64,
+    /// The class's policy generation (`generation` is a branch's read point, #571).
+    pub policy_generation: u64,
+}
+
+/// An agent session's branch reach as the wire shows it: its root branch (`rootBranch`, #571:
+/// `root` is an asset location's root object) and, with `subtree`, the branches beneath it.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchReach {
+    pub root_branch: String,
+    pub subtree: bool,
 }
 
 /// Whether `pause --all` holds dispatch.
@@ -77,7 +86,7 @@ pub struct JobView {
     pub family: String,
     /// The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a
     /// plugin's among them, has its own).
-    pub params: Value,
+    pub params: crate::registry_output::Object,
     pub owner: JobOwner,
     /// The plugin the job was submitted through.
     #[serde(default)]
@@ -107,7 +116,7 @@ pub struct JobView {
     /// What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own
     /// result, e.g. `media.look`'s frames).
     #[serde(default)]
-    pub result: Option<Value>,
+    pub result: Option<crate::registry_output::Object>,
     /// Why a job did not succeed (a `cancelled` one: `JOB_CANCELLED`).
     #[serde(default)]
     pub error: Option<JobError>,
@@ -197,7 +206,7 @@ pub struct JobError {
     pub message: String,
     /// `FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a
     /// kind, a worker or a plugin fails with.
-    pub details: Value,
+    pub details: crate::registry_output::Object,
     #[serde(default)]
     pub fix: Option<String>,
 }

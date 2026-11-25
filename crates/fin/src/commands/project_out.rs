@@ -31,7 +31,7 @@ pub struct Created {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Planned {
     pub dry_run: bool,
-    pub project: Value,
+    pub project: crate::registry_output::Object,
     pub resolved: CreateResolved,
 }
 
@@ -84,14 +84,14 @@ pub struct StatusOutput {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReportOutput {
-    pub report: Value,
+    pub report: crate::registry_output::Object,
 }
 
 /// `fin project rebuild`: the `RebuildReport`; `offline` when it ran in-process (no server).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RebuildOutput {
-    pub report: Value,
+    pub report: crate::registry_output::Object,
     pub offline: bool,
 }
 

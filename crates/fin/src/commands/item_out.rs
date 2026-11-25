@@ -46,7 +46,7 @@ resolved! {
         pub kind: AssetKind,
         #[serde(default)]
         /// `fin_core`'s `AssetLocation`.
-        pub location: Option<Value>,
+        pub location: Option<crate::registry_output::Object>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]
@@ -61,7 +61,7 @@ resolved! {
         pub kind: AssetKind,
         #[serde(default)]
         /// `fin_core`'s `AssetLocation`.
-        pub location: Option<Value>,
+        pub location: Option<crate::registry_output::Object>,
         #[serde(default)]
         pub duration: Option<Rational>,
         #[serde(default)]

@@ -39,9 +39,9 @@ pub struct StatusOutput {
     #[serde(default)]
     pub server: Option<bool>,
     #[serde(default)]
-    pub lease: Option<Value>,
+    pub lease: Option<crate::registry_output::Object>,
     #[serde(default)]
-    pub read_only: Option<Value>,
+    pub read_only: Option<crate::registry_output::Object>,
     /// Unix ms of the last export, when one ran.
     #[serde(default)]
     pub last_export: Option<i64>,
@@ -151,7 +151,7 @@ pub struct StatusWarning {
     pub code: String,
     pub message: String,
     #[serde(default)]
-    pub details: Option<Value>,
+    pub details: Option<crate::registry_output::Object>,
     #[serde(default)]
     pub fix: Option<String>,
 }

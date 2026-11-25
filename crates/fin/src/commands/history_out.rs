@@ -196,7 +196,7 @@ macro_rules! log_entry {
             pub branch: String,
             /// Who the record was written through (`fin_core`'s `Via`).
             #[serde(default)]
-            pub via: Option<Value>,
+            pub via: Option<crate::registry_output::Object>,
             #[serde(default)]
             pub undoes: Option<Vec<String>>,
             #[serde(default)]

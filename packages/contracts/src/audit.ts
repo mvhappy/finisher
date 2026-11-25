@@ -92,6 +92,7 @@ export type AuditOutcome = typeof AuditOutcomeSchema.Type;
  * remote address per minute). `details` never holds secrets, tokens, MACs, nonces, links,
  * paths or request payloads.
  */
+/** On the wire its `id` is `seq` and `at` is `recordedAt` (#571: an id is a string, a time ends in `At`). */
 export const AuditEntrySchema = Schema.Struct({
   id: Schema.Number,
   at: Schema.Number,
@@ -104,7 +105,7 @@ export const AuditEntrySchema = Schema.Struct({
   remote: Schema.optional(Schema.String),
   count: Schema.Number,
   details: Schema.Record(Schema.String, Schema.Unknown),
-});
+}).pipe(Schema.encodeKeys({ id: "seq", at: "recordedAt" }));
 export type AuditEntry = typeof AuditEntrySchema.Type;
 
 // Closed `details` per kind (review of 5A Task 1): every kind takes only ids, RPC tags,

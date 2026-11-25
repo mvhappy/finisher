@@ -19,7 +19,7 @@ pub(crate) fn identity(c: &crate::registry::Command, row: &mut Value) {
 }
 
 fn entry(c: &crate::registry::Command) -> Value {
-    let mut e = json!({ "name": c.name, "usage": c.usage(), "summary": c.summary, "write": c.write, "mutates": c.mutates, "input": (c.schema)() });
+    let mut e = json!({ "name": c.name, "synopsis": c.usage(), "summary": c.summary, "write": c.write, "mutates": c.mutates, "inputSchema": (c.schema)() });
     let kinds = arg_kinds(c.name);
     if !kinds.is_empty() {
         e["argKinds"] = Value::Object(kinds);

@@ -56,7 +56,7 @@ fn commands(args: Value) -> Value {
         "digest": "d", "source": "server",
         "commands": [{
             "name": "plugin:@acme/x/go", "plugin": "@acme/x", "version": "1.0.0", "command": "go",
-            "usage": "fin @acme/x go", "title": "go.title", "writes": false, "timeoutS": 30,
+            "synopsis": "fin @acme/x go", "title": "go.title", "writes": false, "timeoutS": 30,
             "args": args,
         }],
     })

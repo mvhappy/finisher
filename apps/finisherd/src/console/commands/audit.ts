@@ -1,7 +1,9 @@
 // `finisherd audit [--since <date>] [--kind <kind>] [--limit <n>] [--json]` (read-only: runs
 // without a terminal) and `finisherd audit purge (--all | --before <date>)` (needs a terminal, and
 // the word `audit` typed back: a purge cannot be undone).
-import { AUDIT_KINDS, AUDIT_PAGE_MAX, type AuditEntry } from "@finisher/contracts";
+import { AUDIT_KINDS, AUDIT_PAGE_MAX, type AuditEntrySchema } from "@finisher/contracts";
+
+type AuditEntry = (typeof AuditEntrySchema)["Encoded"];
 import { valueOf } from "../client.ts";
 import { confirmed, requireTty, typeName } from "../confirm.ts";
 import { auditLine, has, one, onlyFlags, parseCount, parseDate, usage } from "../format.ts";

@@ -16,6 +16,11 @@
 //! merge base). The plugin-command pattern is [`Output::Dynamic`]: its result is the plugin's.
 
 use schemars::JsonSchema;
+
+/// A JSON object whose members are its producer's own (a kind's params, a warning's details):
+/// typed `object` in the schema, unlike a bare `Value` (#571: a value under a key typed
+/// elsewhere has a type too).
+pub type Object = Map<String, Value>;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
@@ -109,7 +114,7 @@ pub struct Warning {
     pub code: String,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub details: Option<Value>,
+    pub details: Option<crate::registry_output::Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<String>,
 }

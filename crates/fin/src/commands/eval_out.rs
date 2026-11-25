@@ -4,14 +4,13 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// `fin eval frame`: the frame plan at `--at`.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvalFrameOutput {
     /// `fin_core`'s `FramePlan`, which names its timeline.
-    pub plan: Value,
+    pub plan: crate::registry_output::Object,
 }
 
 /// `fin eval audio`: the audio plan over `--range`.
@@ -19,5 +18,5 @@ pub struct EvalFrameOutput {
 #[serde(deny_unknown_fields)]
 pub struct EvalAudioOutput {
     /// `fin_core`'s `AudioPlan`, which names its timeline.
-    pub plan: Value,
+    pub plan: crate::registry_output::Object,
 }

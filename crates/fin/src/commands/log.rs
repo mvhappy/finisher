@@ -157,8 +157,9 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &LogArgs) -> Result<Value, Cor
 /// `fin log <txId>`: the record with its ops and diff (each list capped), or where it was set
 /// aside; `NOT_FOUND` when the server never saw it.
 fn show(backend: &dyn Backend, tx_id: &str) -> Result<Value, CoreError> {
+    // Tagged (#571): `{kind: committed, record} | {kind: setAside, setAside} | {kind: unseen}`.
     let answer = backend.project_call("tx.get", json!({ "txId": tx_id }))?;
-    if answer.is_null() {
+    if answer["kind"] == "unseen" {
         return Err(
             addr::not_found("transaction", tx_id, Vec::new()).with_fix(format!(
                 "`{}` lists the branch's txIds (a merge's are <mergeId>-1, -2, ...)",
@@ -166,10 +167,10 @@ fn show(backend: &dyn Backend, tx_id: &str) -> Result<Value, CoreError> {
             )),
         );
     }
-    if let Some(aside) = answer.get("setAside") {
-        return Ok(json!({ "kind": "setAside", "txId": tx_id, "setAside": aside }));
+    if answer["kind"] == "setAside" {
+        return Ok(json!({ "kind": "setAside", "txId": tx_id, "setAside": answer["setAside"] }));
     }
-    record_doc(&answer)
+    record_doc(&answer["record"])
 }
 
 /// `fin log <txId>`'s answer for a served record `answer`: its summary with its ops, changes,
