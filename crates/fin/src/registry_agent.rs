@@ -10,22 +10,6 @@ use crate::registry_output::output_of;
 
 pub const AGENT7G_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    // Task 4: a declarative edit list, planned like a batch, committed as one tx.
-    Command {
-        ord: 1580,
-        name: "apply",
-        group: "batch",
-        args: "<spec.json>|-",
-        summary: "{version:1, edits:[{cmd,args}], expect?:{rev}} as one tx; edit i binds $clip<i>; expect.rev refuses a moved head",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: crate::commands::apply::spec_schema,
-        id: None,
-        aliases: &[],
-        marks: &[Mark::StdinPath("spec")],
-        output: output_of::<crate::commands::edit::out::ApplyOutput>(),
-    },
     // Task 11: the workspace's files (a read), and its gc (changes no project: not keyed, but
     // its own dry run lists what it would delete).
     Command {

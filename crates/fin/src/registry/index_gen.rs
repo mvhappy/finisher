@@ -10,6 +10,8 @@ pub mod agent;
 pub mod approval;
 #[path = "asset.rs"]
 pub mod asset;
+#[path = "batch.rs"]
+pub mod batch;
 #[path = "bin.rs"]
 pub mod bin;
 #[path = "branch.rs"]
@@ -108,6 +110,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (library::ORDER, library::COMMANDS),
     (approval::ORDER, approval::COMMANDS),
     (agent::ORDER, agent::COMMANDS),
+    (batch::ORDER, batch::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -146,4 +149,5 @@ pub const ROWS: &[&[Row]] = &[
     library::ROWS,
     approval::ROWS,
     agent::ROWS,
+    batch::ROWS,
 ];

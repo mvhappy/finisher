@@ -10,7 +10,7 @@
 //! Plugin commands (sp8 §3.8) are named by the server from the plugin host's own record of the
 //! calling plugin, never from the payload.
 
-use crate::registry_rpcs::{Row, RpcUse, row};
+use crate::registry_rpcs::{Row, RpcUse};
 
 pub(crate) const OP: &str = "tx.ops.*.op";
 pub(crate) const KIND: &str = "tx.ops.*.kind";
@@ -60,16 +60,6 @@ pub(crate) use {insert, op, op_or_alias};
 
 pub const EDIT_ROWS: &[Row] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    row!("batch", crate::registry_rpcs::rpc!("tx.commit"), TX),
-    // An apply with `expect` is told apart by its `expectRev`; one without is a batch's request.
-    row!(
-        "apply",
-        &[crate::registry_rpcs::RpcUse {
-            method: "tx.commit",
-            matches: &[("expectRev", crate::registry_rpcs::Match::Present(true))],
-        }],
-        TX
-    ),
 ];
 
 /// The name pattern of a plugin command, exported as the last registry entry. `fin @<id>

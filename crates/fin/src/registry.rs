@@ -206,21 +206,6 @@ pub(crate) fn batch_line() -> Value {
 pub const COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
     Command {
-        ord: 1660,
-        name: "batch",
-        group: "batch",
-        args: "< JSONL {\"cmd\":\"clip.insert\",\"args\":{...}}",
-        summary: "composable writes as one tx; line n binds $clipN, $trackN, …",
-        write: true,
-        mutates: true,
-        composable: false,
-        schema: batch_line,
-        id: None,
-        aliases: &[],
-        marks: &[],
-        output: output_of::<crate::commands::edit::out::BatchOutput>(),
-    },
-    Command {
         ord: 1670,
         name: "help",
         group: "meta",
