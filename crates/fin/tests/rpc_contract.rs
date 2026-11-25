@@ -502,7 +502,7 @@ fn replay_diagnostics(server: &Server, subst: &[(String, String)], project_id: &
     let project = console().replay("diagnostics-project");
     assert_eq!(
         project["exit"]["value"],
-        json!({ "project": project_id, "collect": "default" })
+        json!({ "projectId": project_id, "collect": "default" })
     );
     console().replay("diagnostics-purge");
 }
