@@ -413,6 +413,9 @@ test.describe("skew", () => {
       const streamed = await writer.commit(projectId, SCHEMA_VERSION, edits(SCHEMA_VERSION, "plain", timeline));
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), streamed.rev);
       const p = await probe(page);
+      expect(p.rev, "it follows the older server's record").toBe(streamed.rev);
+      const state = await page.evaluate(() => window.__harness.clientPath.state());
+      expect(state.hash, "replay equals a fresh snapshot").toBe(state.freshHash);
       expect(p.writable?.ok, "read-only: the server cannot read its edits").toBe(false);
       const refusal = p.writable?.ok === false ? p.writable.error : undefined;
       expect(refusal?.code).toBe("SERVER_TOO_OLD");
