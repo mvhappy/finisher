@@ -504,7 +504,10 @@ describe("one entry per line (#687 Q9)", () => {
   test("the size cap still holds: a remember that would pass it is refused, nothing written or recorded", async () => {
     trustP1();
     const j: Record<string, unknown> & { rules: unknown[] } = { version: 1, rules: [] };
-    for (let i = 0; encodeRemembered({ ...j, rules: [...j.rules, relative(`r${i}`)] }).length <= RULES_FILE_MAX - 200; i++) j.rules.push(relative(`r${i}`));
+    // Sized once, not re-encoded per entry (quadratic): fill to an estimate, then trim.
+    const line = JSON.stringify(relative("r99999")).length + 2;
+    for (let i = 0; i < Math.floor((RULES_FILE_MAX - 200) / line); i++) j.rules.push(relative(`r${i}`));
+    while (encodeRemembered(j).length > RULES_FILE_MAX - 200) j.rules.pop();
     j.pad = "x".repeat(RULES_FILE_MAX - 20 - encodeRemembered(j).length);
     writeFileSync(remembered(), encodeRemembered(j));
     expect(readFileSync(remembered()).length).toBe(RULES_FILE_MAX - 10);

@@ -223,6 +223,7 @@ impl SegmentStore for LocalFolder {
         self.entries(dir, |e, key, name| Listed {
             key,
             name,
+            os_name: e.file_name(),
             meta: e.metadata().map(|m| Self::meta(&e.path(), &m)),
         })
     }

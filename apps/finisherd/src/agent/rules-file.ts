@@ -76,7 +76,7 @@ export function parsedRules(bytes: Buffer): Record<string, unknown> & { rules: u
 /** The file's bytes as the server writes them: two-space JSON and a newline. */
 export const encodeRules = (j: unknown) => Buffer.from(`${JSON.stringify(j, null, 2)}\n`, "utf8");
 
-/** The known keys of a remembered entry, first on its line; any other follows in its order. */
+/** The known keys of a remembered entry, first on its line; any other follows in its order (a key that reads as an array index, `"1"`, goes first: JSON key order in JavaScript). */
 const ENTRY_KEYS = ["id", "effect", "command"];
 /** One entry as compact JSON: an object's known keys first; anything else as it is. */
 function entryLine(e: unknown): string {
