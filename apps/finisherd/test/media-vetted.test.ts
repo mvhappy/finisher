@@ -21,6 +21,8 @@ import { assetProbe } from "../src/handlers-asset.ts";
 import { folderKeyOf, LinkedFolders } from "../src/media/linked-folders.ts";
 import { mediaWiring } from "../src/media/wiring.ts";
 import { lastUnconfinedSessionAt, PROBE_LEDGER_TTL_MS, UnconfinedSessions, VettedOriginals } from "../src/media/vetted.ts";
+import { addLogRootSource, scrubLogText } from "../src/plugins/host/log.ts";
+import { rootsSignal, serverRootDirs } from "../src/plugins/host/roots.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
 
@@ -169,6 +171,45 @@ describe("the pending linked folder (arch-schema9 Task 7.2)", () => {
     // Direct notes too, many at once.
     const many = await Promise.all(["c", "d", "e"].map((n) => Effect.runPromise(vetted.noteProbe(CONSOLE, engine.projectId, png(join(work, "y", `${n}.png`)), pa.fingerprint))));
     expect(new Set(many.map((f) => (f?.root as { id?: string } | undefined)?.id)).size).toBe(1);
+  });
+
+  test("a_pending_folder_is_a_plugin_redaction_root_right_after_it_becomes_pending (#761)", async () => {
+    // As `main.ts` wires it: the plugin roots' source reads the linked folders, pending ones too
+    // (`media.rootDirs`), again only after the signal, which the ledger fires itself
+    // (`media.onPendingFolders`). A root with a space: the shape scan alone keeps its tail.
+    const shoot = join(work, "home", "My Shoot");
+    const take = png(join(shoot, "take.png"));
+    const changed = rootsSignal();
+    let bumps = 0;
+    const off = vetted.ledger.onPendingChange(() => (bumps++, changed.bump()));
+    const folderDirs = () => Object.fromEntries([...vetted.ledger.pending(), ...folders.list()].map((f) => [f.id, f.root]));
+    const remove = addLogRootSource(serverRootDirs(() => [], () => ({ libraries: {}, folders: folderDirs() })), changed.subscribe);
+    try {
+      expect(scrubLogText(`open ${take}`)).toBe("open <path> Shoot/take.png");
+      const p = await probeAs(CONSOLE, take);
+      expect(vetted.ledger.pending().map((f) => f.root)).toEqual([shoot]);
+      // No other change: the next line loses the pending folder whole.
+      expect(scrubLogText(`open ${take}`)).toBe("open <path>");
+      // A second probe below it changes no pending folder: no signal.
+      const before = bumps;
+      await probeAs(CONSOLE, png(join(shoot, "b.png")));
+      expect(bumps).toBe(before);
+      // Expired: gone from the ledger's next use on.
+      now += PROBE_LEDGER_TTL_MS + 1;
+      expect(vetted.ledger.size).toBe(0);
+      expect(bumps).toBe(before + 1);
+      expect(scrubLogText(`open ${take}`)).toBe("open <path> Shoot/take.png");
+      // Probed again and committed: registered, so still a root after its entry is taken.
+      const again = await probeAs(CONSOLE, take);
+      expect(scrubLogText(`open ${take}`)).toBe("open <path>");
+      await gatedCommit(CONSOLE, [add(again)]);
+      expect(vetted.ledger.pending()).toEqual([]);
+      expect(scrubLogText(`open ${take}`)).toBe("open <path>");
+      expect(p.location?.root).toMatchObject({ kind: "folder" });
+    } finally {
+      remove();
+      off();
+    }
   });
 
   test("a_probe_that_reused_a_folder_and_noted_nothing_keeps_the_minters_reservation", async () => {
