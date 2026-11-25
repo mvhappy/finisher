@@ -366,3 +366,32 @@ fn only_a_fresh_folder_starts_the_chain_at_create() {
         ".finisher/ already there"
     );
 }
+
+#[test]
+fn a_local_override_over_a_network_share_never_sweeps() {
+    let (t, s) = store();
+    let (data, dir) = (t.path().join("data"), t.path().join("p"));
+    s.close().unwrap();
+    set_override(&dir, "local");
+    let network = crate::storage_kind::StorageKind::Network;
+    let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, network)).unwrap();
+    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    let d = doubts(&mut s);
+    assert!(d.contains(&"storageNotLocal"), "{d:?}");
+}
+
+#[test]
+fn a_recorded_sync_kind_never_sweeps_on_a_folder_detected_local() {
+    let (t, s) = store();
+    let (data, dir) = (t.path().join("data"), t.path().join("p"));
+    s.close().unwrap();
+    let file = dir.join("finisher.project.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    v["storage"] = "sync:dropbox".into();
+    std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+    let local = crate::storage_kind::StorageKind::Local;
+    let mut s = Store::open_with(&data, &dir, opts_detecting(&dir, local)).unwrap();
+    assert!(s.lease().is_some(), "{:?}", s.lease_state());
+    let d = doubts(&mut s);
+    assert!(d.contains(&"storageNotLocal"), "{d:?}");
+}

@@ -204,10 +204,11 @@ impl Store {
             return existing(server_data, project_dir, f, &genesis, idem, opts);
         }
         let made_dir = !f.is_dir(&FolderKey::root());
-        // A fresh folder: made here, or holding neither `.finisher/` nor `assets/` (#363).
-        let fresh = made_dir
-            || !(f.is_dir(&FolderKey::dot())
-                || FolderKey::parse("assets").is_ok_and(|k| f.is_dir(&k)));
+        // A fresh folder: made here, or holding neither `.finisher/` nor `assets/` (#363). A
+        // stat that fails reads as present: an unreadable folder is never fresh.
+        let absent = |k: &FolderKey| matches!(f.stat(k), Ok(None));
+        let fresh = absent(&FolderKey::root())
+            || (absent(&FolderKey::dot()) && FolderKey::parse("assets").is_ok_and(|k| absent(&k)));
         f.make_dir(&FolderKey::root())
             .map_err(f.unwritable(&FolderKey::root()))?;
         let identity = server_identity(server_data)?;
