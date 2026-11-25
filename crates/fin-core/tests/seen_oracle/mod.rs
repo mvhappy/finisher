@@ -52,7 +52,8 @@ pub enum Case {
 /// slide's sides, an item's own restore, which a client's write may not (#729). It panics
 /// when the inverse does not apply right after the record it undoes; when a record of the
 /// other author since meets it, the history would rebase it (`history::undo`), which this one
-/// does not: counted ([`take_undos`]), the author writes `gs[i]` instead.
+/// does not (#745): counted ([`take_undos`]), the author writes `gs[i]` instead. One that
+/// applies there is committed raw, unrebased, and counted too.
 pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
     let mut log = Log::new(base.clone());
     for (i, g) in gs.iter().enumerate() {
@@ -73,6 +74,9 @@ pub fn mixed(base: &Project, gs: &[G], alice: &[bool], undo: &[bool]) -> Log {
                     let refused =
                         apply_tx_mode(&state, &t, &mut MemIds::after(&state), mode_of(&t));
                     count_undo(&t.ops, refused.is_err());
+                    if r + 1 < log.records.len() {
+                        bump(&UNDO_OVER);
+                    }
                     log.commit_in(author, &format!("u{i}"), t.ops, internal);
                     continue;
                 }
@@ -108,6 +112,9 @@ pub struct Undos {
     pub slides: usize,
     /// Not committed: stale, a record of the other author since meets the inverse.
     pub stale: usize,
+    /// Committed as the raw inverse over records of the other author since, which the history
+    /// would rebase over them first (#745): what it commits may differ.
+    pub over: usize,
 }
 
 fn count_undo(ops: &[Op], client_refused: bool) {
@@ -128,6 +135,7 @@ pub fn take_undos() -> Undos {
         client_refused: take(&UNDO_CLIENT_REFUSED),
         slides: take(&UNDO_SLIDES),
         stale: take(&UNDO_STALE),
+        over: take(&UNDO_OVER),
     }
 }
 
@@ -444,6 +452,15 @@ thread_local! {
     static UNDO_CLIENT_REFUSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_SLIDES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNDO_STALE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNDO_OVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static COMPARED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The records of the window the last case on this thread compared ours with: bob's records it
+/// replayed and, when hoisted, alice's records it applied below them. Empty unless the case
+/// got that far; not alice's transparent runs nor records after the base.
+pub fn take_compared() -> Vec<usize> {
+    COMPARED.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
 fn bump(c: &'static std::thread::LocalKey<std::cell::Cell<usize>>) {
@@ -586,6 +603,7 @@ fn check(
     ops: Vec<Op>,
     judge: bool,
 ) -> Result<Case, TestCaseError> {
+    COMPARED.with(|c| c.borrow_mut().clear());
     let (frame, head) = (&log.states[base], log.head());
     if ops.is_empty() {
         return Ok(Case::Skipped);
@@ -663,6 +681,7 @@ fn check(
     let (start, shifts) = match hoisted(log, (seen, base), &mine, &all)? {
         Some((start, shifts)) => {
             replayed = all;
+            COMPARED.with(|c| c.borrow_mut().extend(&mine));
             (start, shifts)
         }
         None => {
@@ -676,6 +695,7 @@ fn check(
     if replayed.is_empty() {
         return Ok(Case::Skipped);
     }
+    COMPARED.with(|c| c.borrow_mut().extend(&replayed));
     // Counted only when compared: a skipped one checks nothing (#721).
     if sent.ops.iter().any(|op| linked_move(frame, op)) {
         bump(&LINKED);

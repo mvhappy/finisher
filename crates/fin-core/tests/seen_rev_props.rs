@@ -144,8 +144,10 @@ const LINKED_CHECKED: Share = share(86.6, 4.4);
 const LINKED_HOISTED: Share = share(11.0, 1.6);
 /// Linked moves the judge passes, compared with a record of bob's: least 7.3‰; 4.9‰ at 512.
 const LINKED_PASSED: Share = share(11.2, 1.6);
-/// Put-backs ([`run_put_back`]) reaching the check: least 214.1‰; 16.5‰ at 512.
-const PUT_BACK_CHECKED: Share = share(228.4, 5.6);
+/// Put-backs ([`run_put_back`]) reaching the check: least 214.1‰; 16.5‰ at 512. The
+/// deviation is the binomial one (6.56‰ at 228.4‰), not the 5.6‰ these 200 runs gave: #729
+/// does not change this runner, and #721 measured 7.1‰.
+const PUT_BACK_CHECKED: Share = share(228.4, 6.6);
 
 /// The most cases, in percent, a run may excuse without the full check (enabled, depends,
 /// reindexed, renamed, copied, met): more means the oracle checks less than it claims. Measured
@@ -164,13 +166,16 @@ const GATED_SHARE_MAX: usize = 40;
 /// claim. Measured at most 0.93% over seeds 1-200 of 4096 cases (placement; mixed 0.49%,
 /// linked 0.63%), 1.56% over seeds 1-400 of 512 (#729). Before #729, every undo refused in a
 /// client's apply (unless an op was internal) was dropped so: 11.8% of mixed cases, 4.0% of
-/// placements, 2.1% of linked moves.
+/// placements, 2.1% of linked moves. Not the only undo unlike the history's: one over records
+/// of the other author that still applies is committed raw, not rebased over them (#745),
+/// far more often (`Undos::over`, seeds 1-20 of 4096: 9.1% of mixed cases, 2.7% of
+/// placements, 0.7% of linked moves, none of put-backs).
 const STALE_MAX: usize = 3;
 
 /// A floor on a count measured at `share` of a run of `cases`: its mean less four standard
 /// deviations at that many cases (the measured one, which falls as 1/√cases). Four, not three:
-/// the least of 200 runs sits up to 3.3 deviations below the mean, so that three would trip
-/// about once in a thousand runs per floor; four holds at 512 cases as at 4096.
+/// the least of 200 runs sits up to 3.1 deviations below the mean (3.3 in #721), so that three
+/// would trip about once in a thousand runs per floor; four holds at 512 cases as at 4096.
 fn floor(cases: usize, share: Share) -> usize {
     let sd = share.sd * (4096.0 / cases as f64).sqrt();
     ((share.mean - 4.0 * sd) * cases as f64 / 1000.0).max(0.0) as usize
@@ -196,8 +201,8 @@ struct Tally {
     hoisted: usize,
     /// Cases sending a linked move the judge passed (`seen_oracle::take_linked`).
     linked: usize,
-    /// Cases checked whose window holds an undo (or redo) of a slide
-    /// (`seen_oracle::undoes_a_slide`, #729).
+    /// Cases checked against an undo (or redo) of a slide (`seen_oracle::undoes_a_slide`,
+    /// #729): one of the records the check replayed or hoisted (`seen_oracle::take_compared`).
     slide_undone: usize,
     /// How the histories' undos came out (`seen_oracle::take_undos`).
     undos: Undos,
@@ -261,13 +266,14 @@ impl Counts {
     }
 }
 
-/// Counts case `c`, judged over the window from `seen` of `log`.
-fn tally(t: &std::cell::RefCell<Tally>, log: &Log, seen: usize, c: Case) {
+/// Counts case `c` of `log`.
+fn tally(t: &std::cell::RefCell<Tally>, log: &Log, c: Case) {
     let mut t = t.borrow_mut();
+    let compared = take_compared();
     match c {
         Case::Checked => {
             t.checked += 1;
-            if log.records[seen..].iter().any(undoes_a_slide) {
+            if compared.iter().any(|&r| undoes_a_slide(&log.records[r])) {
                 t.slide_undone += 1;
             }
         }
@@ -306,7 +312,7 @@ fn run_mixed(runner: &mut TestRunner) -> Result<Tally, String> {
             // The base one or two records below the head, the cursor in its lower half.
             let base = n.saturating_sub(1 + b % 2);
             let seen = w % (base / 2 + 1);
-            tally(&t, &log, seen, commutes(&log, (seen, base), &ours)?);
+            tally(&t, &log, commutes(&log, (seen, base), &ours)?);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -356,7 +362,7 @@ fn run_places(runner: &mut TestRunner) -> Result<Tally, String> {
             }
             let base = n.saturating_sub(b % 2);
             let seen = w % (base / 2 + 1);
-            tally(&t, &log, seen, commutes(&log, (seen, base), &ours)?);
+            tally(&t, &log, commutes(&log, (seen, base), &ours)?);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -423,7 +429,7 @@ fn run_linked(runner: &mut TestRunner) -> Result<Tally, String> {
             }
             let base = n.saturating_sub(b % 2);
             let seen = w % (base / 2 + 1);
-            tally(&t, &log, seen, commutes(&log, (seen, base), &[ours])?);
+            tally(&t, &log, commutes(&log, (seen, base), &[ours])?);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -462,7 +468,7 @@ fn run_put_back(runner: &mut TestRunner) -> Result<Tally, String> {
                 &[false, false, true],
             );
             if log.records.len() == 3 && log.records[2].tx.author == "alice" {
-                tally(&t, &log, 0, commutes(&log, (0, 3), &ours)?);
+                tally(&t, &log, commutes(&log, (0, 3), &ours)?);
             }
             Ok(())
         })
@@ -569,14 +575,15 @@ fn the_oracle_catches_dropped_entity_hits() {
 }
 
 /// The runners reach undos of slides (#729): `mixed` commits undos as internal applies, so a
-/// slide's inverse, naming its sides, is committed, and a write is checked over a window
-/// holding it. One fixed seed, 512 cases of mixed histories and of placements.
+/// slide's inverse, naming its sides, is committed, and a write is checked against it. One
+/// fixed seed, 2048 cases of mixed histories and of placements (2.0‰ and 2.2‰ of cases
+/// over seeds 1-20 of 4096: about 4 each).
 #[test]
 fn the_oracle_checks_undos_of_slides() {
     let runner = || {
         TestRunner::new_with_rng(
             quiet(proptest::test_runner::Config {
-                cases: 512,
+                cases: 2048,
                 ..proptest::test_runner::Config::default()
             }),
             proptest::test_runner::TestRng::deterministic_rng(
@@ -588,6 +595,7 @@ fn the_oracle_checks_undos_of_slides() {
         ("mixed", run_mixed(&mut runner()).unwrap()),
         ("placement", run_places(&mut runner()).unwrap()),
     ] {
+        eprintln!("{what}: {t:?}");
         assert!(
             t.undos.slides > 0 && t.slide_undone > 0,
             "{what}: no undo of a slide checked: {t:?}"
@@ -650,7 +658,7 @@ fn measure_shares() {
     let mut got = got.into_inner().unwrap();
     got.sort_by_key(|(i, seed, _)| (*i, *seed));
     type Count = fn(&Tally) -> usize;
-    let counts: [(&str, Count); 9] = [
+    let counts: [(&str, Count); 10] = [
         ("checked", |t| t.checked),
         ("hoisted", |t| t.hoisted),
         ("linked", |t| t.linked),
@@ -659,6 +667,7 @@ fn measure_shares() {
         ("client-refused undos", |t| t.undos.client_refused),
         ("undos of slides", |t| t.undos.slides),
         ("stale undos", |t| t.undos.stale),
+        ("undos over others' records", |t| t.undos.over),
         ("excused", |t| {
             t.enabled + t.depends + t.reindexed + t.renamed + t.copied + t.met
         }),

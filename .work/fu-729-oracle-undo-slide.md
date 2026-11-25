@@ -9,14 +9,15 @@ committed, re-run soundness, re-measure the floors.
 - Undos internal, counted (`seen_oracle::Undos`); panic when an inverse fails right after its
   record; stale undos (other author since) dropped, counted, bounded by `STALE_MAX`.
 - `measure_shares` (ignored) sweeps seeds; floors re-measured (seeds 1-200 x 4096, 1-400 x 512).
-- `the_oracle_checks_undos_of_slides`: fixed seed, 512 cases, at least one checked.
+- `the_oracle_checks_undos_of_slides`: fixed seed, 2048 cases, at least one checked.
 - Sweep 1-200 x 4096, all four runners: 0 failures; no judge gap found.
 
 ## Next step
 - Owner review; merge into sp4c-edit-breadth.
 
 ## Blockers/questions
-- Stale undos are dropped, not rebased as `history::undo` plans them (follow-up if wanted).
+- #745: stale undos are dropped, and undos over the other author's records committed raw,
+  not rebased as `history::undo` plans them (`Undos::stale`, `Undos::over`).
 
 ## Last verification
-- 2026-11-25: cargo test -p fin-core 1603 passed (2 ignored); clippy -D warnings clean; gates 56/56; sweeps 1-200 x 4096 and 1-400 x 512, four runners, 0 failures.
+- 2026-11-25 (review fixes): cargo test -p fin-core 1603 passed (2 ignored); clippy clean; gates 56/56; measure_shares 1-20 x 4096, four runners, 0 failures.
