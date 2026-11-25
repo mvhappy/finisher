@@ -15519,10 +15519,15 @@
         "hash": {
           "description": "Hash the whole file when it is at most `fin_probe::CONTENT_HASH_MAX_BYTES` (what\n`asset.probe` answers as `contentHash`).",
           "type": "boolean"
+        },
+        "source": {
+          "description": "An opaque digest of which file the job binds (the host's hash of its canonical path, or\nof its library and chain), never the path itself: with `fingerprint` the job's identity,\nso concurrent probes of one file share a job and two files that only share a fingerprint\ndo not.",
+          "type": "string"
         }
       },
       "required": [
-        "fingerprint"
+        "fingerprint",
+        "source"
       ],
       "type": "object"
     },

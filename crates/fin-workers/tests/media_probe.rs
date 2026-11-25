@@ -43,6 +43,7 @@ fn job_for(path: &Path) -> Job {
 fn params(fingerprint: &str) -> MediaProbeParams {
     MediaProbeParams {
         fingerprint: fingerprint.into(),
+        source: "0".repeat(64),
         file: None,
         hash: true,
     }

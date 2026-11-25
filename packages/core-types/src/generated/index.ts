@@ -11706,6 +11706,13 @@ export interface MediaProbeParams {
    * `asset.probe` answers as `contentHash`).
    */
   hash?: boolean;
+  /**
+   * An opaque digest of which file the job binds (the host's hash of its canonical path, or
+   * of its library and chain), never the path itself: with `fingerprint` the job's identity,
+   * so concurrent probes of one file share a job and two files that only share a fingerprint
+   * do not.
+   */
+  source: string;
 }
 /**
  * A library file the `proxy540` and `pcm16m` stages hand the worker (5D Decision 39): the
