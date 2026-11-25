@@ -36,6 +36,7 @@
 //   A folder that fails or does not answer in time holds the deny for its whole family, late (as
 //   a rule folder that never answered); an unmapped project matches nothing. A portable allow is
 //   never expanded: it lifts only by its portable name, for the session's own project (`rules.ts`).
+import { rulePath } from "./rule-path.ts";
 import { PortableCommand, portableSegmentRefused, type Rule } from "@finisher/contracts";
 import { Schema } from "effect";
 import { PROJECT_STATE } from "../project-state.ts";
@@ -54,7 +55,7 @@ export const isPortable = (command: string): boolean => command.length <= 200 &&
 
 /** A path spelled with `/` (Windows), and on macOS without the data volume's `/System/Volumes/Data` (as `foldFor` folds it). */
 const slashed = (p: string, platform: NodeJS.Platform) =>
-  platform === "win32" ? p.replaceAll("\\", "/") : platform === "darwin" && /^\/system\/volumes\/data(\/|$)/i.test(p) ? p.slice("/System/Volumes/Data".length) || "/" : p;
+  platform === "win32" ? rulePath(p, platform) : platform === "darwin" && /^\/system\/volumes\/data(\/|$)/i.test(p) ? p.slice("/System/Volumes/Data".length) || "/" : p;
 
 /** `${project}/<relative>` of `real` under `projectReal` (both kernel paths), or none (module docs). */
 export function portablePath(real: string, projectReal: string, platform: NodeJS.Platform): string | undefined {

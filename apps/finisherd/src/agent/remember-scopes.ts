@@ -29,8 +29,9 @@ export const isWorkspaceCard = (a: Pick<Approval, "subject">): boolean => {
 };
 
 /** Why a card offers fewer than every scope (`INVALID_REQUEST {field: remember, reason}`). */
-export type ScopeLimit = "workspaceCard" | "hostPath" | "shellCard" | "portableOnly";
+export type ScopeLimit = "workspaceCard" | "hostPath" | "shellCard" | "portableOnly" | "notExact";
 
+const NONE: readonly RememberScope[] = [];
 const SESSION_ONLY: readonly RememberScope[] = ["session"];
 const LOCAL_ONLY: readonly RememberScope[] = ["session", "projectLocal"];
 const PROJECT_ONLY: readonly RememberScope[] = ["project"];
@@ -54,11 +55,18 @@ const commandOf = (a: { readonly subject: unknown }): string | undefined => {
  * portable name (`portable-names.ts` `cardPortable`, #687 P1): every scope, `project` writing the
  * portable name, or `project` alone when no rule can hold the host path itself (a folder named
  * with `~`, `'`, a non-ASCII letter, past 200 characters: `portableOnly`); any other card, every scope.
+ * First of all (after a workspace card), a command no rule can hold exactly (`exactlyRememberable`:
+ * a `\`, a `*`, a character outside the rule charset, past 200 characters) offers only what
+ * `remember` accepts for it: `project` when it carries a portable name, else nothing (`notExact`),
+ * so no writer of a card can offer a scope `remember` then refuses (#756).
  */
 export function limitOf(a: { readonly subject: unknown; readonly sessionId?: string }): { readonly scopes: readonly RememberScope[]; readonly reason?: ScopeLimit } {
   if (isWorkspaceCard(a)) return { scopes: SESSION_ONLY, reason: "workspaceCard" };
   const command = commandOf(a);
   if (command === undefined) return { scopes: REMEMBER_SCOPES };
+  if (!exactlyRememberable(command)) {
+    return hostPathOf(command) !== undefined && cardPortable(a.subject, command) !== undefined ? { scopes: PROJECT_ONLY, reason: "portableOnly" } : { scopes: NONE, reason: "notExact" };
+  }
   if (SHELL_CARD.test(command)) return { scopes: LOCAL_ONLY, reason: "shellCard" };
   const whole = hostPathOf(command);
   const paths = whole !== undefined ? [whole] : command.startsWith("tool:") ? hostPathsIn(command) : [];
@@ -66,7 +74,7 @@ export function limitOf(a: { readonly subject: unknown; readonly sessionId?: str
   const sid = a.sessionId;
   if (sid !== undefined && paths.every((p) => inSessionWorkspace(p, sid))) return { scopes: SESSION_ONLY, reason: "hostPath" };
   if (whole === undefined || cardPortable(a.subject, command) === undefined) return { scopes: LOCAL_ONLY, reason: "hostPath" };
-  return exactlyRememberable(command) ? { scopes: REMEMBER_SCOPES } : { scopes: PROJECT_ONLY, reason: "portableOnly" };
+  return { scopes: REMEMBER_SCOPES };
 }
 
 /**
@@ -81,6 +89,9 @@ export function scopesOf(a: { readonly subject: unknown; readonly sessionId?: st
 /** `INVALID_REQUEST {field: remember, reason}`: a card remembered at a scope it does not offer (`limitOf`). */
 export function scopeRefused(a: Pick<Approval, "id" | "subject">, scope: RememberScope): FinError {
   const { scopes, reason = "workspaceCard" } = limitOf(a);
+  if (scopes.length === 0) {
+    return finError("INVALID_REQUEST", `approval ${a.id}'s command cannot be written as an exact rule, so it offers no remember`, { field: "remember", reason, approval: a.id, scope }, "answer without remember, and add a rule by hand if you want one (`finisherd agent rules add`)");
+  }
   const what = reason === "workspaceCard" ? "names a file of this session's workspace"
     : reason === "shellCard" ? "is a shell command, whose text may hold this machine's paths"
     : reason === "portableOnly" ? "names its file by a host path no rule can hold, only by its portable name"

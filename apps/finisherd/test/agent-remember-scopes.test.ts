@@ -13,7 +13,9 @@ import { AgentApprovals, scopesOf, subjectOf } from "../src/agent/approvals.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { hostPathOf, hostPathRule, hostPathsIn, inSessionWorkspace } from "../src/agent/host-paths.ts";
 import { remember } from "../src/agent/remember.ts";
-import { withScopes } from "../src/agent/remember-scopes.ts";
+import { limitOf, REMEMBER_SCOPES, withScopes } from "../src/agent/remember-scopes.ts";
+import { exactlyRememberable } from "../src/agent/remembered-file.ts";
+import { rulePath } from "../src/agent/rule-path.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
@@ -167,7 +169,8 @@ describe("answers and remember over a real control.db", () => {
     }
   });
   test("a CLI card in the session's workspace offers session alone: projectLocal and project are refused hostPath", async () => {
-    const a = await card((s) => `tool:Read(${proj}/workspace/${s.id}/a.txt)`);
+    // Spelled as production spells a target (`rule-path.ts`: `/` on Windows, #756).
+    const a = await card((s) => `tool:Read(${rulePath(join(proj, "workspace", s.id, "a.txt"), process.platform)})`);
     expect(a.subject).toMatchObject({ rememberScopes: SESSION });
     for (const scope of ["projectLocal", "project"] as const) {
       expect(await refusedAnswer(a, scope), scope).toMatchObject({ details: { field: "remember", reason: "hostPath", scope } });
@@ -219,5 +222,40 @@ describe("answers and remember over a real control.db", () => {
     }
     expect(existsSync(join(proj, "finisher.remembered.json"))).toBe(false);
     expect(ruleStore.all()).toEqual([]);
+  });
+});
+
+describe("what a card offers, `remember` accepts (#756)", () => {
+  const P = "${project}";
+  const commands = ["tool:Read(C:\\p\\a.txt)", "tool:Read(C:/p/a.txt)", "tool:Read(/p/a.txt)", "tool:Read(/data/é.txt)", "tool:Bash(type C:\\x)", "tool:mcp__x__run(a|b)", "tool:Read(/p/*.txt)"];
+  const subjects = (command: string) => [{ command }, { command, portable: `tool:Read(${P}/a.txt)` }];
+  test("invariant: every scope offered holds an exact rule, or `project` a portable name; a command no rule can hold offers nothing else", () => {
+    for (const command of commands) {
+      for (const subject of subjects(command)) {
+        for (const sessionId of [undefined, "01SESSION000000000000000000"]) {
+          const { scopes, reason } = limitOf({ subject, ...(sessionId === undefined ? {} : { sessionId }) });
+          const what = JSON.stringify({ command, subject, sessionId });
+          if (exactlyRememberable(command)) continue;
+          // `project` only with a portable name of a host path; never `session` or `projectLocal`.
+          expect(scopes.filter((s) => s !== "project"), what).toEqual([]);
+          expect(reason, what).toBe(scopes.length === 0 ? "notExact" : "portableOnly");
+        }
+      }
+    }
+    expect(limitOf({ subject: { command: "tool:Read(C:/p/a.txt)" } }).scopes.length).toBeGreaterThan(0);
+  });
+  test("a shell command holding a backslash offers nothing, its text unchanged", () => {
+    const subject = { command: "tool:Bash(type C:\\x\\a.txt)" };
+    expect(limitOf({ subject })).toEqual({ scopes: [], reason: "notExact" });
+    expect(subject.command).toBe("tool:Bash(type C:\\x\\a.txt)");
+  });
+  test("a stored card with a backslash command and every scope listed is served with none", () => {
+    const served = withScopes("provider", { command: "tool:Read(C:\\p\\a.txt)", rememberScopes: [...REMEMBER_SCOPES] }, "01SESSION000000000000000000") as { rememberScopes: unknown };
+    expect(served.rememberScopes).toEqual([]);
+  });
+  test("rulePath: `/` on Windows only; a POSIX name holding a backslash is never rewritten", () => {
+    expect(rulePath("C:\\data\\x", "win32")).toBe("C:/data/x");
+    expect(rulePath("/data/a\\b", "linux")).toBe("/data/a\\b");
+    expect(rulePath("/data/a\\b", "darwin")).toBe("/data/a\\b");
   });
 });

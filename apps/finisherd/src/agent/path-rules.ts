@@ -87,6 +87,7 @@
 // Shell commands (`tool:Bash(…)`) are not file tools: their rules match the command's text, a
 // best effort (spec §7.4). A swap of a link after the decision is the race the module docs of
 // `cli-paths.ts` describe.
+import { rulePath } from "./rule-path.ts";
 import type { Rule, Session } from "@finisher/contracts";
 import { cliResolve, globRoot, globRootText, guarded, patchPaths, refusedUnread, type Spelled, spell } from "./cli-paths.ts";
 import { envOf, type PathEnv, ruleFoldFor } from "./cli-kernel.ts";
@@ -327,8 +328,8 @@ function cwdOf(ctx: PathRuleContext, env: PathEnv): { readonly cwd: string | und
  */
 function targetOf(v: Spelled, env: PathEnv): { readonly path: string; readonly liftable: boolean } {
   const t = v.walked !== undefined && v.walked !== v.real ? { path: v.walked, liftable: false } : { path: v.real, liftable: true };
-  // Windows: spelled with `/` (no Windows file name holds one), which `RuleCommand` accepts and a rule can remember (#485).
-  return env.platform === "win32" ? { ...t, path: t.path.replaceAll("\\", "/") } : t;
+  // As a rule spells it (`rule-path.ts`: `/` on Windows, #485).
+  return { ...t, path: rulePath(t.path, env.platform) };
 }
 
 /**

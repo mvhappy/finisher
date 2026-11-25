@@ -18,6 +18,7 @@
 //   remembered rule is exactly the decided name the card was made from. The real root is
 //   resolved again at remember time; a workspace whose links changed since remembers a rule
 //   that lifts nothing (the next call asks again: fail safe).
+import { rulePath } from "../rule-path.ts";
 import { realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { foldFor } from "../cli-kernel.ts";
@@ -75,7 +76,7 @@ export function decidedName(command: string, root: WorkspaceRoot, given: string,
   const m = NAME.exec(command);
   if (m === null || isAbsolute(m[2]!)) return undefined;
   const raw = root === "real" ? (real ?? realWorkspace(given)) : given;
-  const base = platform === "win32" ? raw.replaceAll("\\", "/") : raw;
+  const base = rulePath(raw, platform);
   const trimmed = base.endsWith(sep) && base.length > 1 ? base.slice(0, -1) : base;
   const rel = m[2]!.startsWith("./") ? m[2]!.slice(2) : m[2]!;
   return `${m[1]}(${rel === "." ? trimmed : `${trimmed}${sep}${rel.split("/").join(sep)}`})`;
