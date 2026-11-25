@@ -13,11 +13,17 @@ output, RPC result and stream element as one key-type map (coordinator, 2026-11-
 - Not merged into sp4c-edit-breadth (coordinator merges).
 
 ## Next step
-- Finish targeted verification (see below); review; merge; close #571 citing the merge commit.
+- Disk fell to 22 GB free (stopped by rule): free space, then finish verification:
+  fin-core/fin-jobs/fin-journal tests (without the fin-store feature), clippy, finisherd and
+  preview vitest (jobs-rpc: the worker warning's spawner moved to details.sandbox),
+  check-registry.mjs, pnpm regen no-diff, gates. Then review; merge; close #571.
 
 ## Blockers/questions
 - Base failures to confirm on sp4c-edit-breadth and file/cite: agent-console "--kind raises
-  another kind" (2 tests); library/stages pumping ASSET_UNREADABLE (5 tests, likely #644).
+  another kind" (2 tests, #560); library/stages pumping ASSET_UNREADABLE (5 tests, #644).
 
 ## Last verification
 - node --test output-conventions/check-registry: pass; tsc contracts, finisherd, preview: clean.
+- combined check (rpc/stream/fin outputs): no findings; contracts vitest 175/175.
+- cargo test -p fin, every test binary and --bin fin (FIN_REQUIRE_SERVER=1): pass.
+- fin-store: scan non_utf8_names_are_foreign fails on /dev/shm (environment, as before).
