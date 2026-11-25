@@ -123,3 +123,38 @@ pub(crate) fn line_blobs(line: &[u8]) -> Vec<BlobRef> {
     };
     kind(e.kind.as_str(), e.kv).map_or_else(Vec::new, |spec| blob_refs(spec, &e.payload))
 }
+
+#[cfg(test)]
+mod tests {
+    use fin_core::events::{Basis, Purposes};
+
+    /// A `log.commit` v2 line (#645), as v2 wrote it: its keys in the envelope's order, the
+    /// payload's sorted.
+    const V2: &str = concat!(
+        r#"{"v":1,"id":"01JC0000000000000000000000","ts":1794571200123,"#,
+        r#""session":"01JC0000000000000000000001","source":"finNode","kind":"log.commit","#,
+        r#""kv":2,"consent":{"rev":1,"purposes":["diagnostics","training"],"basis":"user"},"#,
+        r#""payload":{"baseRev":3,"intent":[{"author":"k1:3f000000000000000000000000000000","#,
+        r#""baseRev":3,"branch":"br1","ops":[{"delta":"1/2","edge":"end","item":"c1","#,
+        r#""mode":"ripple","op":"item.trim"}],"schemaVersion":9,"#,
+        r#""txId":"01JC0000000000000000000002"}],"micros":812,"ops":{"item.trim":1},"#,
+        r#""outcome":"accepted","record":"edit"}}"#,
+    );
+
+    #[test]
+    fn restamp_keeps_and_redacts_a_v2_line() {
+        let line = format!("{V2}\n");
+        let (kept, gone) = super::restamp(line.as_bytes(), Purposes::ALL, Basis::User);
+        assert_eq!(String::from_utf8(kept.unwrap()).unwrap(), line);
+        assert!(gone.is_empty());
+        let (kept, _) = super::restamp(line.as_bytes(), Purposes::DIAGNOSTICS, Basis::User);
+        let e: serde_json::Value = serde_json::from_slice(&kept.unwrap()).unwrap();
+        assert_eq!(
+            (e["kind"].as_str(), e["kv"].as_u64()),
+            (Some("log.commit"), Some(2))
+        );
+        assert_eq!(e["consent"]["purposes"], serde_json::json!(["diagnostics"]));
+        assert!(e["payload"].get("intent").is_none(), "{e}");
+        assert_eq!(e["payload"]["micros"], 812);
+    }
+}

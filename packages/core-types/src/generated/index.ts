@@ -1951,7 +1951,7 @@ export type EventPayload =
     }
   | {
       kind: "log.commit";
-      kv: 2;
+      kv: 3;
       payload: LogCommit;
     }
   | {
@@ -4206,6 +4206,16 @@ export interface IntentTx {
    */
   ops: Op[];
   schemaVersion: number;
+  /**
+   * The rev the write's author last read (`Tx.seenRev`, arch D41), as stamped.
+   */
+  seenRev?: number;
+  /**
+   * The undo stack a rollback's record acts on (`Tx.stack`, arch D44), keyed as an author
+   * is. A non-person author's stack (an agent session's `agent:<role>:<session>`) hashes
+   * as that author does; the owner's stack hashes as its name, `owner`.
+   */
+  stack?: Hashed;
   txId: IdRef;
 }
 /**

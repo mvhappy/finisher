@@ -73,25 +73,27 @@ fn subject_round_trips() {
     assert_eq!(serde_json::from_str::<Tx>(&s).unwrap(), t);
 }
 
+/// The subject id grammar, pinned by one list that contracts' `SubjectIdSchema` tests too
+/// (`principal-is.test.ts`, #645).
 #[test]
 fn subject_id_grammar() {
-    let max = "a".repeat(64);
-    for ok in ["owner", "u_1", "0", "a-b", "9_x-y", max.as_str()] {
-        assert!(subject_id_ok(ok), "{ok:?} is a subject id");
+    let cases: Value =
+        serde_json::from_str(include_str!("data/subject-ids.json")).expect("subject-ids.json");
+    let list = |k: &str| -> Vec<String> {
+        cases[k]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().to_string())
+            .collect()
+    };
+    let (ok, bad) = (list("ok"), list("bad"));
+    assert!(!ok.is_empty() && !bad.is_empty());
+    for s in &ok {
+        assert!(subject_id_ok(s), "{s:?} is a subject id");
     }
-    let long = "a".repeat(65);
-    for bad in [
-        "",
-        "A",
-        "a/b",
-        "_a",
-        "-a",
-        "a b",
-        "é",
-        "owner.",
-        long.as_str(),
-    ] {
-        assert!(!subject_id_ok(bad), "{bad:?} is not a subject id");
+    for s in &bad {
+        assert!(!subject_id_ok(s), "{s:?} is not a subject id");
     }
 }
 
