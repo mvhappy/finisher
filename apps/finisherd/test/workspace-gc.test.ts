@@ -616,3 +616,63 @@ describe("committedPaths reads incrementally (#668)", () => {
     expect(h.reads).toEqual([{ branch: "main", after: 1, got: 1 }]);
   });
 });
+
+describe("committedPaths under concurrent listings and rewinds (#668 review)", () => {
+  type Rec = { rev: number; tx: { ops: unknown[] } };
+  const named = (rev: number, path: string): Rec => ({ rev, tx: { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path } }] } });
+  const fakeOf = () => {
+    const h = {
+      head: 1,
+      records: [named(1, "assets/g0.png")] as Rec[],
+      generation: 0,
+      hold: undefined as undefined | { held: () => void; release: Promise<void> },
+      churn: false,
+    };
+    const src: HistorySource = {
+      branches: () => Effect.sync(() => [{ id: "main", head: h.head }]),
+      snapshot: () => Effect.die("unused"),
+      opsSinceAt: (_p, _b, rev) =>
+        Effect.suspend(() => {
+          if (h.churn) h.generation += 1;
+          const page = { generation: { incarnation: "i1", n: h.generation }, ops: h.records.filter((r) => r.rev > rev) };
+          const hold = rev === 0 ? h.hold : undefined;
+          if (hold === undefined) return Effect.succeed(page);
+          h.hold = undefined;
+          hold.held();
+          return Effect.promise(() => hold.release.then(() => page));
+        }),
+    };
+    return { h, src };
+  };
+
+  test("two listings across two rewinds never answer an empty set (review blocker)", async () => {
+    const { h, src } = fakeOf();
+    const cache = new CommittedCache();
+    expect([...(await run(committedPaths(src, P, dir, cache)))]).toEqual(["assets/g0.png"]);
+    // Rewound to generation 1; listing A's re-read from rev 0 is held once it has read.
+    h.generation = 1;
+    h.records = [named(1, "assets/g1.png")];
+    let release!: () => void;
+    const held = new Promise<void>((ok) => {
+      h.hold = { held: ok, release: new Promise<void>((r) => (release = r)) };
+    });
+    const a = Effect.runPromise(committedPaths(src, P, dir, cache));
+    await held;
+    // Listing B reads it all meanwhile, then another rewind (generation 2) lands.
+    expect([...(await run(committedPaths(src, P, dir, cache)))]).toEqual(["assets/g1.png"]);
+    h.generation = 2;
+    h.records = [named(1, "assets/g2.png")];
+    release();
+    expect([...(await a)]).toEqual(["assets/g2.png"]);
+    expect([...(await run(committedPaths(src, P, dir, cache)))]).toEqual(["assets/g2.png"]);
+  });
+
+  test("a history that never settles fails the listing (gc then deletes nothing)", async () => {
+    const { h, src } = fakeOf();
+    const cache = new CommittedCache();
+    await run(committedPaths(src, P, dir, cache));
+    h.churn = true;
+    const e = await fail(committedPaths(src, P, dir, cache));
+    expect(e.code).toBe("HISTORY_REWOUND");
+  });
+});

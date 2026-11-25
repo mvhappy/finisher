@@ -363,6 +363,8 @@ AgentContextSuccess = {
 - Design (2026-11-24): the kept lists are in memory (a restart lists again): Decision 20 allows one agent migration, taken by `asset_placements`.
 - Design (2026-11-24, amended by review 11): `--older` takes `<n>d|h|m` only, in `fin` and the console.
 
+- *Follow-ups (#668, branch `fu-l2-668-gc`, 2026-11-25):* (13) the listing reads relative to folder handles (fin-probe `tree_scan.rs`): `a_folder_swapped_for_a_link_mid_scan_lists_nothing_outside`; `committedPaths` reads incrementally (`CommittedCache`, one per server): "a second listing reads only the records after the first's…", "gc's deletion refreshes under the lock…", "a rewound branch…"; a read is installed only once consistent and a history that never settles fails `HISTORY_REWOUND` (review blocker: two listings across two rewinds answered a stale or empty set): "two listings across two rewinds never answer an empty set", "a history that never settles fails the listing". Each test failed before its fix.
+
 ### Task 12: The drafts bin: `workspace.watch` — tier: sonnet — branch `sp7g-d12-drafts`
 
 **Depends on:** Task 11.

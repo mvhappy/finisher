@@ -17,6 +17,7 @@ import { relative, sep } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { inside, opFilePath, opFiles } from "../../chain/resolve.ts";
+import { finError } from "../../errors.ts";
 import { locationPath, projectRoots } from "../../media/roots.ts";
 
 /** A branch's generation (`fin-store` `history`): its database's incarnation and rewind count. */
@@ -48,78 +49,103 @@ export interface HistorySource {
   readonly opsSinceAt: (projectId: string, branch: string, rev: number) => Effect.Effect<OpsPage, FinError>;
 }
 
-/** What `committedPaths` read of one branch: through `rev`, at `generation`, under that fork. */
+/** What `committedPaths` read of one branch: through `rev`, at `generation`, under that fork. Never changed once made. */
 interface BranchRead {
   readonly generation: Generation;
   readonly parent: string | null;
   readonly forkSeq: number | undefined;
-  rev: number;
+  readonly rev: number;
   /** Every location its records' `asset.add|update` ops named, as written (absolute). */
-  readonly files: Set<string>;
+  readonly files: ReadonlySet<string>;
 }
+
+type Reads = ReadonlyMap<string, BranchRead>;
 
 /** The projects a `CommittedCache` keeps (the least recently read dropped past it). */
 const CACHED_PROJECTS = 64;
 
+/** Reads of the whole history from rev 0 a listing makes before it fails (`HISTORY_REWOUND`). */
+const SETTLE_TRIES = 3;
+
 /**
  * What `committedPaths` has read of each project's branches (#668), so a listing (and the
- * deletion's check under the workspace lock) reads only the records committed since. A branch's
- * entry only grows; it is read again from rev 0, with every other branch of the project, when
- * anything says its history is not the one read: another generation (an import took records out,
- * or the database was rebuilt), a head below the rev read, or another parent or fork point (a
- * branch made again under the id). A branch no longer listed is forgotten.
+ * deletion's check under the workspace lock) reads only the records committed since. A read is
+ * made into a map of its own from the one installed (never changed in place), and installed
+ * only once it is consistent, so concurrent listings never see each other's half-made reads.
+ * A branch's entry only grows; the project is read again from rev 0 when anything says a
+ * branch's history is not the one read: another generation (an import took records out, or the
+ * database was rebuilt), a head below the rev read, or another parent or fork point (a branch
+ * made again under the id). A branch no longer listed is forgotten.
  */
 export class CommittedCache {
-  private readonly projects = new Map<string, { readonly dir: string; readonly branches: Map<string, BranchRead> }>();
+  private readonly projects = new Map<string, { readonly dir: string; readonly reads: Reads }>();
 
-  /** The branches read of `projectId` in the folder `dir` (a new folder starts again). */
-  branchesOf(projectId: string, dir: string): Map<string, BranchRead> {
-    let p = this.projects.get(projectId);
-    if (p === undefined || p.dir !== dir) p = { dir, branches: new Map() };
-    this.projects.delete(projectId);
-    this.projects.set(projectId, p);
-    while (this.projects.size > CACHED_PROJECTS) this.projects.delete(this.projects.keys().next().value!);
-    return p.branches;
+  /** The reads installed for `projectId` in the folder `dir` (none for another folder). */
+  get(projectId: string, dir: string): Reads {
+    const p = this.projects.get(projectId);
+    return p === undefined || p.dir !== dir ? new Map() : p.reads;
   }
 
-  /** Forgets all of `projectId` (a fiber still holding its old map writes into a detached one). */
-  forget(projectId: string): void {
+  /** Installs a consistent read of `projectId` (the most recently installed one wins). */
+  put(projectId: string, dir: string, reads: Reads): void {
     this.projects.delete(projectId);
+    this.projects.set(projectId, { dir, reads });
+    while (this.projects.size > CACHED_PROJECTS) this.projects.delete(this.projects.keys().next().value!);
   }
 }
 
 const sameGeneration = (a: Generation, b: Generation) => a.incarnation === b.incarnation && a.n === b.n;
 
 /**
- * Brings `cache`'s branches of the project up to date and answers the locations they name;
- * `false` when a branch's history is not the one read (the caller forgets the project and reads
- * it all again).
+ * The project's branches read on from `base` (left as it is) into a new map; `false` when a
+ * branch's history is not the one `base` read.
  */
-function refresh(src: HistorySource, cache: CommittedCache, projectId: string, dir: string, roots: ReturnType<typeof projectRoots>): Effect.Effect<Set<string> | false, FinError> {
+function readOn(src: HistorySource, projectId: string, roots: ReturnType<typeof projectRoots>, base: Reads): Effect.Effect<Map<string, BranchRead> | false, FinError> {
   return Effect.gen(function* () {
-    const read = cache.branchesOf(projectId, dir);
-    const listed = yield* src.branches(projectId);
-    const ids = new Set(listed.map((b) => b.id));
-    for (const id of [...read.keys()]) if (!ids.has(id)) read.delete(id);
-    for (const b of listed) {
-      const held = read.get(b.id);
+    const out = new Map<string, BranchRead>();
+    for (const b of yield* src.branches(projectId)) {
+      const held = base.get(b.id);
       const parent = b.parent ?? null;
       if (held !== undefined && (held.parent !== parent || held.forkSeq !== b.forkSeq || b.head < held.rev)) return false;
       const page = yield* src.opsSinceAt(projectId, b.id, held?.rev ?? 0);
       if (held !== undefined && !sameGeneration(held.generation, page.generation)) return false;
-      const next = held ?? { generation: page.generation, parent, forkSeq: b.forkSeq, rev: 0, files: new Set<string>() };
+      if (held !== undefined && page.ops.length === 0) {
+        out.set(b.id, held);
+        continue;
+      }
+      const files = new Set(held?.files);
+      let rev = held?.rev ?? 0;
       for (const r of page.ops) {
         for (const f of opFiles(r.tx?.ops)) {
           const abs = opFilePath(f, roots);
-          if (abs !== undefined) next.files.add(abs);
+          if (abs !== undefined) files.add(abs);
         }
-        if (typeof r.rev === "number" && r.rev > next.rev) next.rev = r.rev;
+        if (typeof r.rev === "number" && r.rev > rev) rev = r.rev;
       }
-      read.set(b.id, next);
+      out.set(b.id, { generation: page.generation, parent, forkSeq: b.forkSeq, rev, files });
     }
-    const out = new Set<string>();
-    for (const b of read.values()) for (const f of b.files) out.add(f);
     return out;
+  });
+}
+
+/**
+ * The project's branches up to date: read on from what `cache` holds, or, when that is not the
+ * history now, read from rev 0 and then read on once more to check that nothing moved meanwhile
+ * (a rewind during the read); at most `SETTLE_TRIES` times, then `HISTORY_REWOUND`. Never an
+ * empty answer for a history that could not be read.
+ */
+function settled(src: HistorySource, cache: CommittedCache, projectId: string, dir: string, roots: ReturnType<typeof projectRoots>): Effect.Effect<Reads, FinError> {
+  return Effect.gen(function* () {
+    let reads = yield* readOn(src, projectId, roots, cache.get(projectId, dir));
+    for (let i = 0; reads === false && i < SETTLE_TRIES; i++) {
+      const fresh = yield* readOn(src, projectId, roots, new Map());
+      reads = fresh === false ? false : yield* readOn(src, projectId, roots, fresh);
+    }
+    if (reads === false) {
+      return yield* Effect.fail(finError("HISTORY_REWOUND", "the project's history kept changing while it was read", { projectId, rev: 0, reason: "GENERATION" }, "try again"));
+    }
+    cache.put(projectId, dir, reads);
+    return reads;
   });
 }
 
@@ -165,13 +191,8 @@ export function committedPaths(src: HistorySource, projectId: string, dir: strin
   return Effect.gen(function* () {
     const forms = yield* Effect.promise(() => formsOf(dir));
     const roots = projectRoots(forms[0]!);
-    let files = yield* refresh(src, cache, projectId, dir, roots);
-    if (files === false) {
-      cache.forget(projectId);
-      // Nothing is held now, so this read cannot find a history other than the one it reads.
-      files = (yield* refresh(src, cache, projectId, dir, roots)) || new Set<string>();
-    }
-    const named = files;
+    const named = new Set<string>();
+    for (const b of (yield* settled(src, cache, projectId, dir, roots)).values()) for (const f of b.files) named.add(f);
     // As written, and where each leads now (a link on the way: review 15, as `classify` reads it),
     // resolved again at every listing: a link made since the record still counts.
     return yield* Effect.promise(async () => {
