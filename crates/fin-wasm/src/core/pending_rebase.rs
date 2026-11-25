@@ -413,8 +413,8 @@ impl Pending {
         }
     }
 
-    /// [`Pending::excise`] of entry `g`: `Err((t, error))` names the later entry `t` that
-    /// conflicts (boxed: `CoreError` is large).
+    /// [`Pending::excise`] of entry `g`: the error, boxed (`CoreError` is large), is
+    /// `(t, error)` for the later entry `t` that conflicts.
     fn excise_at(&mut self, g: usize) -> Result<(), Box<(usize, CoreError)>> {
         let n = self.entries.len();
         if g + 1 == n {
