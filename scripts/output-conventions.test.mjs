@@ -62,7 +62,7 @@ test("one type per key across outputs, map keys aside", () => {
   assert.deepEqual(run({ a: obj({ m: { type: "object", additionalProperties: { type: "integer" } } }), b: obj({ x: { type: "string" } }) }), []);
   // an untyped value has no type to disagree with
   assert.deepEqual(run({ a: obj({ job: {} }), b: obj({ job: { type: "string" } }) }), []);
-  assert.deepEqual(run({ a: obj({ job: { type: "string" } }), b: obj({ job: { type: "integer" } }) }, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "job" }] }), []);
+  assert.deepEqual(run({ a: obj({ job: { type: "string" } }), b: obj({ job: { type: "integer" } }) }, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "job", scope: "fin" }] }), []);
 });
 
 test("session ids go under session", () => {
@@ -75,17 +75,32 @@ test("an exception may hold for fin's outputs or the RPC results only", () => {
   const out = { a: obj({ sessionId: { type: "string" } }) };
   const rpc = [{ rule: "OUTPUT_SESSION_KEY", key: "sessionId", scope: "rpc" }];
   assert.equal(run(out, { exceptions: rpc }).length, 1);
+  // the fin check does not judge an rpc exception stale, nor the rpc check a fin one
+  assert.deepEqual(run({ a: obj({ x: { type: "string" } }) }, { exceptions: rpc }), []);
+  assert.deepEqual(conventions({ a: obj({ x: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "x", scope: "fin" }] }), []);
   assert.deepEqual(conventions(out, { exceptions: rpc }), []);
   assert.deepEqual(exceptionsAdded("[]", JSON.stringify(rpc)), ["OUTPUT_SESSION_KEY sessionId (rpc)"]);
 });
 
 test("an exception names its rule and key; the list only shrinks", () => {
-  const f = run({ a: obj({ child: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child" }] });
+  const f = run({ a: obj({ child: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child", scope: "fin" }] });
   assert.deepEqual(f, []);
   const before = JSON.stringify([{ rule: "OUTPUT_KEY_TYPE", key: "a" }]);
   const after = JSON.stringify([{ rule: "OUTPUT_KEY_TYPE", key: "a" }, { rule: "OUTPUT_KEY_TYPE", key: "b" }]);
   assert.deepEqual(exceptionsAdded(before, after), ["OUTPUT_KEY_TYPE b"]);
   assert.deepEqual(exceptionsAdded(undefined, after), []);
+});
+
+test("an exception that matches no finding is stale; one without a scope fails", () => {
+  const clean = { a: obj({ session: { type: "string" } }) };
+  const stale = run(clean, { exceptions: [{ rule: "OUTPUT_KEY_TYPE", key: "job", scope: "fin" }] });
+  assert.deepEqual(stale, ["OUTPUT_EXCEPTION_STALE: OUTPUT_KEY_TYPE job (fin) matches no finding; remove it from the allow-list"]);
+  const rpcStale = conventions(clean, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child", scope: "rpc" }] });
+  assert.match(rpcStale[0], /^OUTPUT_EXCEPTION_STALE: OUTPUT_SESSION_KEY child \(rpc\) /);
+  const unscoped = run({ a: obj({ child: { type: "string" } }) }, { exceptions: [{ rule: "OUTPUT_SESSION_KEY", key: "child" }] });
+  assert.ok(unscoped.some((f) => f.startsWith("OUTPUT_EXCEPTION_SCOPE: OUTPUT_SESSION_KEY child has no scope")), unscoped.join("\n"));
+  // an unscoped entry allows nothing
+  assert.ok(unscoped.some((f) => f.startsWith("OUTPUT_SESSION_KEY: a: child: ")), unscoped.join("\n"));
 });
 
 test("the committed fin outputs keep the conventions", () => {

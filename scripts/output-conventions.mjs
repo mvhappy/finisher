@@ -17,9 +17,11 @@
 // - OUTPUT_SESSION_KEY: a session id is `session` (another's `<role>Session`), never `child`,
 //   `childId` or `sessionId`.
 //
-// `exceptions` ([{rule, key, scope?, reason}]) lists what may still break a rule, in fin's
-// outputs (`scope: "fin"`), the relayed RPC results (`"rpc"`) or both (no scope); it only
-// shrinks (`exceptionsAdded`, checked against the merge base by `check-registry.mjs`).
+// `exceptions` ([{rule, key, scope, reason}]) lists what may still break a rule, in fin's
+// outputs (`scope: "fin"`) or the relayed RPC results (`"rpc"`); it only shrinks
+// (`exceptionsAdded`, checked against the merge base by `check-registry.mjs`). An exception of
+// the scope checked that matches no finding is stale and fails (OUTPUT_EXCEPTION_STALE), as
+// does one without a scope (OUTPUT_EXCEPTION_SCOPE), so the list cannot outlive its fixes.
 
 const TIMESTAMP_KEY = /^(at|[a-z][A-Za-z0-9]*At)$/;
 const UNIT_SUFFIX = /At(Ms|S|Secs|Seconds|Us|Ns)$/;
@@ -173,7 +175,8 @@ function walk(s, res, where, ctx, seen) {
 /**
  * The findings for `outputs` ({id: JSON Schema}), each `RULE: <id>: <path>: why` (or, for a
  * key's types, `OUTPUT_KEY_TYPE: <key> is …`). `fin`: fin's own outputs (a timestamp is a
- * `UnixMs`). `exceptions`: [{rule, key}] still allowed.
+ * `UnixMs`). `exceptions`: [{rule, key, scope}] still allowed; those of this scope (`fin` or
+ * `rpc`) that match no finding are findings too, as is (in the `fin` check) one with no scope.
  */
 export function conventions(outputs, { fin = false, exceptions = [] } = {}) {
   const ctx = { out: [], keys: {}, fin };
@@ -191,8 +194,20 @@ export function conventions(outputs, { fin = false, exceptions = [] } = {}) {
     ctx.out.push(["OUTPUT_KEY_TYPE", key, `${key} is ${where}`]);
   }
   const scope = fin ? "fin" : "rpc";
-  const allowed = new Set(exceptions.filter((e) => e.scope === undefined || e.scope === scope).map((e) => `${e.rule} ${e.key}`));
-  return [...new Set(ctx.out.filter(([rule, key]) => !allowed.has(`${rule} ${key}`)).map(([rule, , msg]) => `${rule}: ${msg}`))];
+  const id = (e) => `${e.rule} ${e.key}`;
+  const mine = exceptions.filter((e) => e.scope === scope);
+  const allowed = new Set(mine.map(id));
+  const found = new Set(ctx.out.map(([rule, key]) => `${rule} ${key}`));
+  const out = ctx.out.filter(([rule, key]) => !allowed.has(`${rule} ${key}`)).map(([rule, , msg]) => `${rule}: ${msg}`);
+  for (const e of mine) {
+    if (!found.has(id(e))) out.push(`OUTPUT_EXCEPTION_STALE: ${id(e)} (${scope}) matches no finding; remove it from the allow-list`);
+  }
+  if (fin) {
+    for (const e of exceptions) {
+      if (e.scope !== "fin" && e.scope !== "rpc") out.push(`OUTPUT_EXCEPTION_SCOPE: ${id(e)} has no scope; give it \`scope: "fin"\` or \`"rpc"\``);
+    }
+  }
+  return [...new Set(out)];
 }
 
 /** The exceptions `after` lists that `before` did not (`undefined`: no such file). */

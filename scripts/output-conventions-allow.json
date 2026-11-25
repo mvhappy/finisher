@@ -1,405 +1,207 @@
 [
   {
     "rule": "OUTPUT_KEY_TYPE",
-    "key": "advisories",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "approvals",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "archived",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "assets",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "at",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "audio",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "bins",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
     "key": "branch",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "branches",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "dir",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "generation",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "item",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "job",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "kinds",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "libraries",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "library",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "plugin",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "poll",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "principal",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "project",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "projects",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "resolved",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "source",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "target",
+    "scope": "fin",
+    "reason": "#571: fixed in this pass"
+  },
+  {
+    "rule": "OUTPUT_KEY_TYPE",
+    "key": "branch",
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "budget",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "bytes",
     "scope": "rpc",
-    "reason": "RPC results: #571 follow-up (one type per key over RPC results)"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "changes",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "children",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "count",
-    "scope": "rpc",
-    "reason": "RPC results: #571 follow-up (one type per key over RPC results)"
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "createdBy",
     "scope": "rpc",
-    "reason": "RPC results: #571 follow-up (one type per key over RPC results)"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "decoder",
-    "reason": "#571 baseline: fixed in this pass"
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "deleted",
     "scope": "rpc",
-    "reason": "RPC results: #571 follow-up (one type per key over RPC results)"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "diagnostics",
-    "reason": "#571 baseline: fixed in this pass"
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "dir",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "dropped",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "entries",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "error",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "failed",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "fallback",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "file",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "files",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "frames",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "from",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "full",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "generation",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "id",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "item",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "items",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "job",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "kinds",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "levels",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "libraries",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "library",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "moneyMicros",
     "scope": "rpc",
-    "reason": "RPC results: #571 follow-up (one type per key over RPC results)"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "more",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "newest",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "notes",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "offset",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "open",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "ops",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "pinned",
-    "reason": "#571 baseline: fixed in this pass"
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "plugin",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "plugins",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "poll",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "principal",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "project",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "projects",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "queued",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "range",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "records",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "removed",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "resolution",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "resolved",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "root",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "server",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "session",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "size",
-    "reason": "#571 baseline: fixed in this pass"
+    "scope": "rpc",
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_KEY_TYPE",
     "key": "skipped",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "snapshot",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "source",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "stale",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "state",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "status",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "target",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "to",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "tokens",
     "scope": "rpc",
-    "reason": "RPC results: #571 follow-up (one type per key over RPC results)"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "tries",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "truncated",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "updated",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "version",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "versions",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "wallMs",
-    "scope": "rpc",
-    "reason": "RPC results: #571 follow-up (one type per key over RPC results)"
-  },
-  {
-    "rule": "OUTPUT_KEY_TYPE",
-    "key": "write",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_SESSION_KEY",
-    "key": "child",
-    "reason": "#571 baseline: fixed in this pass"
+    "reason": "#571: fixed in this pass"
   },
   {
     "rule": "OUTPUT_SESSION_KEY",
@@ -410,154 +212,7 @@
   {
     "rule": "OUTPUT_SESSION_KEY",
     "key": "sessionId",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_SESSION_KEY",
-    "key": "sessionId",
     "scope": "rpc",
     "reason": "RPC records keep sessionId/child (stored agent records and subagent node payloads); fin renames at its output (#571)"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "addedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "answeredAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "at",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "closedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "committedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "consumedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "createdAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "edgeAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "expiresAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "finishedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "firstCommittedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "installedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "lastOpenedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "lastPollAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "lastRefreshAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "nextRunAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "plannedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "requestedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "retryAtMs",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "startedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_TIMESTAMP",
-    "key": "updatedAt",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_UNION_TAG",
-    "key": "",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_UNION_TAG",
-    "key": "resolved",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_UNION_TAG",
-    "key": "results",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_WARNING",
-    "key": "warning",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_WARNING",
-    "key": "warning",
-    "scope": "rpc",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_WARNING",
-    "key": "warnings",
-    "reason": "#571 baseline: fixed in this pass"
-  },
-  {
-    "rule": "OUTPUT_WARNING",
-    "key": "warnings",
-    "scope": "rpc",
-    "reason": "#571 baseline: fixed in this pass"
   }
 ]
