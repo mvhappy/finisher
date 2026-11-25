@@ -1,0 +1,585 @@
+//! Captions from a transcript and their resync (plan 8C Task 19, Decision 22): the time map
+//! through `sourceIn` and `speed`, the blocks' `source`, `caption.setWords` as a client op
+//! (its checks, its rebase against a trim, its inverses after the flip) and `caption resync`
+//! (same artifact, remapped by time, refusals).
+
+mod common;
+mod transcript_support;
+
+use common::memlog::MemLog;
+use common::stale::rebase_over;
+use common::*;
+use fin_core::compose::{caption_resync, captions_from_transcript};
+use fin_core::history::LogView;
+use fin_core::{
+    ApplyMode, CaptionMerge, CaptionSetText, CaptionSetWords, CaptionSource, CaptionSplit, Edge,
+    ItemTrim, MemIds, Op, Project, TrimMode, Word, apply_tx_mode,
+};
+use serde_json::json;
+use transcript_support::*;
+
+fn w(text: &str, start: &str, end: &str) -> Word {
+    Word {
+        text: text.into(),
+        start: r(start),
+        end: r(end),
+    }
+}
+
+/// "Hello world" then, after a 1.1 s pause, "again".
+fn hello() -> fin_core::analysis::Transcript {
+    transcript(vec![
+        word("Hello", 100, 500),
+        word("world", 600, 900),
+        word("again", 2000, 2300),
+    ])
+}
+
+fn ops_json(ops: &[Op]) -> serde_json::Value {
+    serde_json::to_value(ops).unwrap()
+}
+
+#[test]
+fn captions_from_transcript_golden_ops() {
+    let p = one_clip();
+    let c = captions_from_transcript(&p, "c1", &hello(), &art('a'), None, "t3", "st1").unwrap();
+    let source =
+        |a: u32, b: u32| json!({"artifact": "ar:transcript:aaaaaaaaaaaaaaaa", "wordRange": [a, b]});
+    assert_eq!(
+        ops_json(&c.ops),
+        json!([
+            {"op": "item.insert", "id": "$cap1", "track": "t3", "at": "1/10", "duration": "4/5",
+             "mode": "overwrite", "kind": "caption",
+             "words": [{"text": "Hello", "start": "0", "end": "2/5"},
+                       {"text": "world", "start": "1/2", "end": "4/5"}],
+             "style": "st1", "source": source(0, 2)},
+            {"op": "item.insert", "id": "$cap2", "track": "t3", "at": "2", "duration": "3/10",
+             "mode": "overwrite", "kind": "caption",
+             "words": [{"text": "again", "start": "0", "end": "3/10"}],
+             "style": "st1", "source": source(2, 3)},
+        ])
+    );
+    assert_eq!(c.echo["blocks"], json!(2));
+    assert_eq!(c.echo["artifact"], json!("ar:transcript:aaaaaaaaaaaaaaaa"));
+    assert_eq!(c.echo["words"]["words"], json!([0, 2]));
+    assert_eq!(c.echo["words"]["timeline"], json!(["1/10", "23/10"]));
+    // Committed as a client tx.
+    let a = apply(&p, c.ops);
+    assert_eq!(
+        block(&a.project, "cap1")
+            .source
+            .as_ref()
+            .unwrap()
+            .word_range,
+        [0, 2]
+    );
+}
+
+#[test]
+fn captions_map_through_source_in_and_speed() {
+    // Timeline 2 s, source 1.5 s, speed 2: source s lands at 2 + (s − 1.5) / 2.
+    let p = project_with(vec![clip_op("$c", secs(2), rat(3, 2), secs(2), secs(10))]);
+    let t = transcript(vec![word("a", 2000, 2400), word("b", 2410, 3001)]);
+    let c = captions_from_transcript(&p, "c1", &t, &art('a'), None, "t3", "st1").unwrap();
+    let Op::ItemInsert(ins) = &c.ops[0] else {
+        panic!("{:?}", c.ops)
+    };
+    // a: (2 − 1.5) / 2 = 1/4 to (2.4 − 1.5) / 2 = 9/20; b: 91/200 to 1501/2000; relative to
+    // the block (at 2 + 1/4): a 0 to 1/5, b 41/200 to 1001/2000.
+    assert_eq!(ins.at, rat(9, 4));
+    assert_eq!(ins.duration, rat(1001, 2000));
+    let fin_core::ItemBody::Caption { block } = &ins.body else {
+        panic!()
+    };
+    assert_eq!(
+        block.words,
+        vec![
+            Word {
+                text: "a".into(),
+                start: rat(0, 1),
+                end: rat(1, 5)
+            },
+            Word {
+                text: "b".into(),
+                start: rat(41, 200),
+                end: rat(1001, 2000)
+            },
+        ]
+    );
+}
+
+#[test]
+fn captions_drop_words_outside_clip() {
+    // Source [1.5, 3.5): words 2 and 3 (midpoints 2.2 s, 3.2 s); word 1 (1.2 s) and 4 (4.2 s)
+    // are outside. Word 3's end (3.4) is inside; a word the edge cuts keeps its visible part.
+    let p = project_with(vec![clip_op("$c", secs(0), rat(3, 2), secs(1), secs(2))]);
+    let t = numbered(6);
+    let c = captions_from_transcript(&p, "c1", &t, &art('a'), None, "t3", "st1").unwrap();
+    let words: Vec<String> = c
+        .ops
+        .iter()
+        .flat_map(|op| match op {
+            Op::ItemInsert(i) => match &i.body {
+                fin_core::ItemBody::Caption { block } => {
+                    block.words.iter().map(|w| w.text.clone()).collect()
+                }
+                _ => vec![],
+            },
+            _ => vec![],
+        })
+        .collect();
+    assert_eq!(words, ["w2", "w3"]);
+    assert_eq!(c.echo["words"]["words"], json!([2, 3]));
+    // A range the clip does not show is refused.
+    let wr = fin_core::analysis::WordRange { first: 1, last: 2 };
+    let e = captions_from_transcript(&p, "c1", &t, &art('a'), Some(wr), "t3", "st1").unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("WORD_RANGE_INVALID", &json!("outsideClip"))
+    );
+    // A clip that shows no word: no ops.
+    let q = project_with(vec![clip_op(
+        "$c",
+        secs(0),
+        rat(41, 100),
+        secs(1),
+        rat(1, 2),
+    )]);
+    let c = captions_from_transcript(&q, "c1", &t, &art('a'), None, "t3", "st1").unwrap();
+    assert!(c.ops.is_empty());
+    assert_eq!(c.echo["blocks"], json!(0));
+    // A caption is not a clip.
+    let e = captions_from_transcript(&p, "t3", &t, &art('a'), None, "t3", "st1").unwrap_err();
+    assert_eq!(e.code, "NOT_FOUND");
+}
+
+#[test]
+fn captions_set_source_artifact_and_word_range() {
+    let p = one_clip();
+    let t = numbered(8); // a word a second: every pause (0.6 s) starts a block
+    let wr = fin_core::analysis::WordRange { first: 2, last: 4 };
+    let c = captions_from_transcript(&p, "c1", &t, &art('b'), Some(wr), "t3", "st1").unwrap();
+    let a = apply(&p, c.ops);
+    let sources: Vec<CaptionSource> = a.project.timelines[0].tracks[2]
+        .items
+        .iter()
+        .map(|i| block(&a.project, &i.id).source.clone().unwrap())
+        .collect();
+    let want: Vec<CaptionSource> = (2..5)
+        .map(|k| CaptionSource {
+            artifact: "ar:transcript:bbbbbbbbbbbbbbbb".into(),
+            word_range: [k, k + 1],
+        })
+        .collect();
+    assert_eq!(sources, want);
+}
+
+/// `cap1` from [`hello`]'s first block: "Hello world", [1/10, 9/10).
+fn with_captions() -> Project {
+    let p = one_clip();
+    let c = captions_from_transcript(&p, "c1", &hello(), &art('a'), None, "t3", "st1").unwrap();
+    apply(&p, c.ops).project
+}
+
+fn set_words(item: &str, words: Vec<Word>, source: Option<CaptionSource>) -> Op {
+    CaptionSetWords {
+        item: item.into(),
+        words,
+        source,
+    }
+    .into()
+}
+
+#[test]
+fn set_words_accepted_from_clients_with_checks() {
+    let p = with_captions(); // cap1: 4/5 s long
+    let good = vec![w("Hi", "0", "1/5"), w("there", "1/5", "4/5")];
+    let a = try_apply(&p, vec![set_words("cap1", good.clone(), None)]).unwrap();
+    assert_eq!(block(&a.project, "cap1").words, good);
+    let refused =
+        |words: Vec<Word>| try_apply(&p, vec![set_words("cap1", words, None)]).unwrap_err();
+    for (words, code) in [
+        (vec![], "INVALID_OP"),
+        (vec![w("a\u{1}b", "0", "1/5")], "INVALID_OP"),
+        (vec![w("a\u{202E}b", "0", "1/5")], "INVALID_OP"),
+        (vec![w("a b", "0", "1/5")], "INVALID_OP"),
+        (vec![w("", "0", "1/5")], "INVALID_OP"),
+        (vec![w("a", "1/5", "1/10")], "INVALID_OP"),
+        (vec![w("a", "0", "2/5"), w("b", "1/5", "3/5")], "INVALID_OP"),
+        (vec![w("a", "-1/10", "1/5")], "INVALID_RANGE"),
+        (vec![w("a", "0", "9/10")], "INVALID_RANGE"),
+        (
+            (0..=fin_core::captions::MAX_CAPTION_WORDS)
+                .map(|_| w("x", "0", "0"))
+                .collect(),
+            "CAPTION_TOO_LONG",
+        ),
+    ] {
+        let n = words.len();
+        let e = refused(words);
+        assert_eq!(e.code, code, "{n} words: {e:?}");
+        assert_eq!(e.details["opIndex"], json!(0));
+    }
+    // The source's shape.
+    for source in [
+        CaptionSource {
+            artifact: "free text".into(),
+            word_range: [0, 2],
+        },
+        CaptionSource {
+            artifact: art('a').to_string(),
+            word_range: [2, 2],
+        },
+    ] {
+        let e = try_apply(&p, vec![set_words("cap1", good.clone(), Some(source))]).unwrap_err();
+        assert_eq!(e.code, "INVALID_OP", "{e:?}");
+    }
+    // A locked track.
+    let mut locked = p.clone();
+    locked.timelines[0].tracks[2].lock = true;
+    let e = try_apply(&locked, vec![set_words("cap1", good.clone(), None)]).unwrap_err();
+    assert_eq!(e.code, "TRACK_LOCKED");
+    // Internal applies keep times outside the item and are not re-judged.
+    let out = vec![w("a", "-1", "1/5")];
+    let internal = apply_tx_mode(
+        &p,
+        &tx(vec![set_words("cap1", out, None)]),
+        &mut MemIds::after(&p),
+        ApplyMode::Internal,
+    );
+    assert!(internal.is_ok());
+}
+
+fn start_trim(item: &str, delta: &str) -> Op {
+    ItemTrim {
+        item: item.into(),
+        edge: Edge::Start,
+        delta: r(delta),
+        mode: TrimMode::Overwrite,
+        alone: false,
+    }
+    .into()
+}
+
+#[test]
+fn set_words_rebases_against_concurrent_trim() {
+    let p = with_captions(); // cap1 [1/10, 9/10), words "Hello" 0..2/5, "world" 1/2..4/5
+    let ours = set_words(
+        "cap1",
+        vec![w("Hi", "1/5", "2/5"), w("all", "1/2", "4/5")],
+        None,
+    );
+    let trim = start_trim("cap1", "1/10");
+    // Their trim first, our stale setWords rebased: word times move with the content.
+    let ab = rebase_over(&p, vec![trim.clone()], vec![ours.clone()]).unwrap();
+    // Our setWords first, their stale trim rebased.
+    let ba = rebase_over(&p, vec![ours.clone()], vec![trim.clone()]).unwrap();
+    assert_eq!(ab.applied.project, ba.applied.project);
+    assert_eq!(
+        block(&ab.applied.project, "cap1").words,
+        vec![w("Hi", "1/10", "3/10"), w("all", "2/5", "7/10")]
+    );
+    // A trim that moves our words out of the caption: the stale op is refused at the head,
+    // as a stale keyframe.set is.
+    let deep = start_trim("cap1", "3/10");
+    let e = rebase_over(&p, vec![deep.clone()], vec![ours.clone()]).unwrap_err();
+    assert_eq!(e.code, "CONFLICT", "{e:?}");
+    assert!(rebase_over(&p, vec![ours], vec![deep]).is_ok());
+}
+
+#[test]
+fn set_words_source_moves_with_words() {
+    let p = with_captions();
+    let source = CaptionSource {
+        artifact: art('c').to_string(),
+        word_range: [4, 6],
+    };
+    let words = vec![w("Hi", "0", "1/5")];
+    let a = apply(
+        &p,
+        vec![set_words("cap1", words.clone(), Some(source.clone()))],
+    );
+    assert_eq!(block(&a.project, "cap1").words, words);
+    assert_eq!(block(&a.project, "cap1").source, Some(source));
+    // The inverse restores the old words and source.
+    assert_eq!(undo(&a), p);
+    // No source: the block's goes.
+    let a = apply(&p, vec![set_words("cap1", vec![w("Hi", "0", "1/5")], None)]);
+    assert_eq!(block(&a.project, "cap1").source, None);
+}
+
+/// After the flip, inverses holding only `caption.setWords` (the undo of `caption.setText`,
+/// `caption.split`, `caption.merge`) still undo, redo and copy, after a start trim moved their
+/// words outside the caption, and replay.
+#[test]
+fn set_words_inverses_still_apply_after_the_flip() {
+    for edit in [
+        Op::from(CaptionSetText {
+            item: "cap1".into(),
+            text: "Hi there".into(),
+        }),
+        Op::from(CaptionSplit {
+            item: "cap1".into(),
+            word: 1,
+            id: "$r".into(),
+        }),
+        Op::from(CaptionMerge {
+            item: "cap1".into(),
+            with: "cap2".into(),
+        }),
+    ] {
+        let mut log = MemLog::new(with_captions());
+        log.fork("br", "main", 0);
+        log.commit("br", "e1", "alice", vec![edit.clone()]);
+        log.commit("br", "t1", BOB, vec![start_trim("cap1", "1/5")]);
+        log.undo("br", "alice", "u1")
+            .unwrap_or_else(|e| panic!("{edit:?}: {e:?}"));
+        // Undoing the edit equals trimming the original: the inverse's times mapped through
+        // the trim (the first now starts before the caption, kept).
+        let trimmed = apply(&with_captions(), vec![start_trim("cap1", "1/5")]).project;
+        assert_eq!(
+            block(&log.state("br"), "cap1"),
+            block(&trimmed, "cap1"),
+            "{edit:?}"
+        );
+        log.redo("br", "alice", "r1")
+            .unwrap_or_else(|e| panic!("{edit:?}: {e:?}"));
+        log.undo("br", "alice", "u2")
+            .unwrap_or_else(|e| panic!("{edit:?}: {e:?}"));
+        // A merge copies the undos, which re-run internally (their root is an undo).
+        let merged = log.merge("br", "main", "alice", "m1", false);
+        assert!(merged.is_ok(), "{edit:?}: {merged:?}");
+        assert_eq!(log.state("main"), log.state("br"), "{edit:?}");
+        // Replay of every record main holds.
+        let mut s = with_captions();
+        for rec in log.records("main", 0, log.head_seq("main")).unwrap() {
+            let c = rec.committed().unwrap();
+            s = fin_core::apply_committed(&s, &c.tx, &c.bindings)
+                .unwrap_or_else(|e| panic!("{edit:?}: {e:?}"))
+                .project;
+        }
+        assert_eq!(s, log.state("main"), "{edit:?}");
+    }
+}
+
+// ---- caption resync ----
+
+fn resync_err(
+    p: &Project,
+    current: &fin_core::analysis::Transcript,
+    current_ref: char,
+    original: Option<(char, &fin_core::analysis::Transcript)>,
+) -> fin_core::CoreError {
+    let orig_ref = original.map(|(c, _)| art(c));
+    let original = original.map(|(_, t)| (orig_ref.as_ref().unwrap(), t));
+    caption_resync(p, "cap1", current, &art(current_ref), original).unwrap_err()
+}
+
+#[test]
+fn resync_same_artifact_golden() {
+    let p = with_captions();
+    let edited = apply(
+        &p,
+        vec![
+            CaptionSetText {
+                item: "cap1".into(),
+                text: "Hullo there world".into(),
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let c = caption_resync(&edited, "cap1", &hello(), &art('a'), None).unwrap();
+    assert_eq!(
+        ops_json(&c.ops),
+        json!([{"op": "caption.setWords", "item": "cap1",
+                "words": [{"text": "Hello", "start": "0", "end": "2/5"},
+                          {"text": "world", "start": "1/2", "end": "4/5"}],
+                "source": {"artifact": "ar:transcript:aaaaaaaaaaaaaaaa", "wordRange": [0, 2]}}])
+    );
+    assert_eq!(c.echo["remapped"], json!(false));
+    assert_eq!(c.echo["words"]["words"], json!([0, 1]));
+    // Unchanged: nothing to write.
+    let c = caption_resync(&p, "cap1", &hello(), &art('a'), None).unwrap();
+    assert!(c.ops.is_empty());
+    assert_eq!(c.echo["outcome"], json!("noop"));
+    // After a start trim the words keep their place on the timeline; the one the caption no
+    // longer shows is left out and the source narrows to the words shown.
+    let trimmed = apply(&edited, vec![start_trim("cap1", "1/2")]).project;
+    let c = caption_resync(&trimmed, "cap1", &hello(), &art('a'), None).unwrap();
+    assert_eq!(
+        ops_json(&c.ops)[0]["words"],
+        json!([{"text": "world", "start": "0", "end": "3/10"}])
+    );
+    assert_eq!(ops_json(&c.ops)[0]["source"]["wordRange"], json!([1, 2]));
+}
+
+#[test]
+fn resync_keeps_the_caption_time_scale() {
+    // A clip at speed 2: the caption's words run at half the source's pace; a resync restores
+    // them exactly.
+    let p = project_with(vec![clip_op("$c", secs(0), secs(0), secs(2), secs(5))]);
+    let c = captions_from_transcript(&p, "c1", &hello(), &art('a'), None, "t3", "st1").unwrap();
+    let made = apply(&p, c.ops).project;
+    let edited = apply(
+        &made,
+        vec![
+            CaptionSetText {
+                item: "cap1".into(),
+                text: "x".into(),
+            }
+            .into(),
+        ],
+    )
+    .project;
+    let c = caption_resync(&edited, "cap1", &hello(), &art('a'), None).unwrap();
+    let a = apply(&edited, c.ops);
+    assert_eq!(block(&a.project, "cap1"), block(&made, "cap1"));
+}
+
+#[test]
+fn resync_remaps_by_time_after_insertion_before_range() {
+    let p = with_captions(); // words 0..2 of hello()
+    // A newer transcript found a word before the range: indices shift, times hold.
+    let newer = transcript(vec![
+        word("Oh", 0, 60),
+        word("Hello", 110, 500),
+        word("world", 590, 900),
+        word("again", 2000, 2300),
+    ]);
+    let orig = hello();
+    let c = caption_resync(&p, "cap1", &newer, &art('b'), Some((&art('a'), &orig))).unwrap();
+    assert_eq!(
+        ops_json(&c.ops),
+        json!([{"op": "caption.setWords", "item": "cap1",
+                "words": [{"text": "Hello", "start": "1/100", "end": "2/5"},
+                          {"text": "world", "start": "49/100", "end": "4/5"}],
+                "source": {"artifact": "ar:transcript:bbbbbbbbbbbbbbbb", "wordRange": [1, 3]}}])
+    );
+    assert_eq!(c.echo["remapped"], json!(true));
+    assert_eq!(c.echo["from"], json!("ar:transcript:aaaaaaaaaaaaaaaa"));
+    let a = apply(&p, c.ops);
+    assert_eq!(
+        block(&a.project, "cap1").source.as_ref().unwrap().artifact,
+        art('b').to_string()
+    );
+}
+
+#[test]
+fn resync_remaps_by_time_after_deletion_inside_range() {
+    // cap1 holds "one two three" (words 0..3); the newer transcript lost "two".
+    let p = one_clip();
+    let orig = transcript(vec![
+        word("one", 0, 300),
+        word("two", 300, 600),
+        word("three", 600, 900),
+    ]);
+    let c = captions_from_transcript(&p, "c1", &orig, &art('a'), None, "t3", "st1").unwrap();
+    let p = apply(&p, c.ops).project;
+    let newer = transcript(vec![word("one", 0, 300), word("three", 600, 900)]);
+    let c = caption_resync(&p, "cap1", &newer, &art('b'), Some((&art('a'), &orig))).unwrap();
+    assert_eq!(
+        ops_json(&c.ops)[0]["words"],
+        json!([{"text": "one", "start": "0", "end": "3/10"},
+               {"text": "three", "start": "3/5", "end": "9/10"}])
+    );
+    assert_eq!(ops_json(&c.ops)[0]["source"]["wordRange"], json!([0, 2]));
+}
+
+#[test]
+fn resync_remap_empty_or_ambiguous_refused() {
+    let p = with_captions(); // span 100..900 ms of hello()
+    let orig = hello();
+    // No word in the span.
+    let empty = transcript(vec![word("again", 2000, 2300)]);
+    let e = resync_err(&p, &empty, 'b', Some(('a', &orig)));
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("WORD_RANGE_INVALID", &json!("remapEmpty"))
+    );
+    // A word the span's end cuts in its middle half.
+    let cut = transcript(vec![word("Hello", 100, 500), word("worldly", 600, 1200)]);
+    let e = resync_err(&p, &cut, 'b', Some(('a', &orig)));
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("WORD_RANGE_INVALID", &json!("remapAmbiguous"))
+    );
+    assert_eq!(e.details["sourceMs"], json!([100, 900]));
+    // An edge near a word's end is not a cut (less than a quarter of it outside).
+    let near = transcript(vec![word("Hello", 100, 500), word("world", 600, 960)]);
+    assert!(caption_resync(&p, "cap1", &near, &art('b'), Some((&art('a'), &orig))).is_ok());
+}
+
+#[test]
+fn resync_without_original_is_artifact_stale() {
+    let p = with_captions();
+    let e = resync_err(&p, &hello(), 'b', None);
+    assert_eq!(e.code, "ARTIFACT_STALE");
+    assert_eq!(
+        e.details,
+        json!({"artifact": "ar:transcript:aaaaaaaaaaaaaaaa",
+               "current": "ar:transcript:bbbbbbbbbbbbbbbb"})
+    );
+    assert!(e.fix.as_deref().unwrap().contains("--from-transcript"));
+    // A caption without a source cannot be resynced.
+    let q = apply(&p, vec![set_words("cap1", vec![w("x", "0", "1/5")], None)]).project;
+    assert_eq!(resync_err(&q, &hello(), 'a', None).code, "INVALID_OP");
+    // A source that is not an artifact ref (written before 8C) is stale.
+    let src = CaptionSource {
+        artifact: "whisper-1".into(),
+        word_range: [0, 2],
+    };
+    let mut q = p.clone();
+    q.timelines[0].tracks[2].items[0].body = match q.timelines[0].tracks[2].items[0].body.clone() {
+        fin_core::ItemBody::Caption { mut block } => {
+            block.source = Some(src);
+            fin_core::ItemBody::Caption { block }
+        }
+        b => b,
+    };
+    assert_eq!(resync_err(&q, &hello(), 'a', None).code, "ARTIFACT_STALE");
+}
+
+#[test]
+fn resync_original_ref_must_match_block_source() {
+    let p = with_captions(); // cites 'a'
+    let e = resync_err(&p, &hello(), 'b', Some(('c', &hello())));
+    assert_eq!(e.code, "ARTIFACT_STALE");
+    assert_eq!(
+        e.details["artifact"],
+        json!("ar:transcript:aaaaaaaaaaaaaaaa")
+    );
+}
+
+#[test]
+fn resync_commits_through_tx_commit() {
+    let mut log = MemLog::new(with_captions());
+    log.commit(
+        "main",
+        "e1",
+        "alice",
+        vec![
+            CaptionSetText {
+                item: "cap1".into(),
+                text: "x y z".into(),
+            }
+            .into(),
+        ],
+    );
+    let c = caption_resync(&log.state("main"), "cap1", &hello(), &art('a'), None).unwrap();
+    log.commit("main", "rs", "alice", c.ops);
+    assert_eq!(
+        block(&log.state("main"), "cap1"),
+        block(&with_captions(), "cap1")
+    );
+    // Its undo restores the edited words.
+    log.undo("main", "alice", "u1").unwrap();
+    assert_eq!(
+        block(&log.state("main"), "cap1")
+            .words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>(),
+        ["x", "y", "z"]
+    );
+}
