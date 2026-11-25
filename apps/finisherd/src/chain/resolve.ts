@@ -9,7 +9,7 @@ import { type BranchField, type FinError, isDevice, type Principal, type RpcRule
 import { readBeneath } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
-import { canonical, canonicalKnown, notUtf8, PathNotUtf8, realPathUtf8 } from "./canonical.ts";
+import { canonicalKnown, isUnspellable, notUtf8, PathNotUtf8, realPathUtf8, unspellable } from "./canonical.ts";
 import { field } from "./targets.ts";
 import type { CataloguedFile } from "../library/reach.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
@@ -17,7 +17,7 @@ import { locationPath, projectRoots, type RootDirs, type Roots } from "../media/
 import { requireAbsolute, requireAbsoluteOpt } from "../paths.ts";
 
 export { libraryReach } from "../library/reach.ts";
-export { canonicalPath, canonicalPathUtf8, PathNotUtf8, realPathUtf8 } from "./canonical.ts";
+export { canonicalPath, canonicalPathUtf8, isUnspellable, PathNotUtf8, realPathUtf8, unspellable } from "./canonical.ts";
 
 /** What the chain needs from the project registry. */
 // The branches a call names (`targets.ts`), for the chain stages and the agent side.
@@ -123,15 +123,17 @@ export interface Resolved {
  * link the file the link names while `fin` records the workspace path it sent, which the commit
  * refuses (`workspaceAsset`, whose fix is to add the same path again): a loop.
  */
-function workspaceLinkOut(deps: ChainProjects, projectId: string, sent: string, real: string): Effect.Effect<FinError | undefined, FinError> {
+function workspaceLinkOut(deps: ChainProjects, projectId: string, sent: string, real: string): Effect.Effect<FinError | undefined> {
   return Effect.gen(function* () {
     const dir = deps.dirOf(projectId) ?? (yield* indexedProjectDir(deps, projectId));
     if (dir === undefined) return undefined;
-    const realWs = yield* canonical(join(dir, WORKSPACE_DIR), "path");
+    // A project folder with no UTF-8 spelling (#543) is no root at all (`rootsOf`): nothing to tell here.
+    const [realWs, realDir, realAbove] = yield* Effect.all([canonicalKnown(join(dir, WORKSPACE_DIR)), canonicalKnown(dir), canonicalKnown(dirname(sent))]);
+    if (realWs === undefined || realDir === undefined || realAbove === undefined) return undefined;
     if (inside(real, realWs)) return undefined;
     // Named in the workspace: as sent (a link on the way below it), or once the folders above the file are followed.
-    const forms = [join(dir, WORKSPACE_DIR), join(yield* canonical(dir, "path"), WORKSPACE_DIR)];
-    const above = join(yield* canonical(dirname(sent), "path"), basename(sent));
+    const forms = [join(dir, WORKSPACE_DIR), join(realDir, WORKSPACE_DIR)];
+    const above = join(realAbove, basename(sent));
     if (![sent, above].some((p) => forms.concat(realWs).some((f) => p !== f && inside(p, f)))) return undefined;
     return finError(
       "PATH_NOT_ALLOWED",
@@ -198,6 +200,16 @@ export function resolve(
       paths.push(real);
       if (!shown.has(real)) shown.set(real, sent);
     };
+    /**
+     * #543: a path with no UTF-8 spelling is `unspellable(p)`, inside no root, so a caller with
+     * roots is refused it as out of reach (`PATH_NOT_ALLOWED`, learning nothing of where a link
+     * leads, #503); `notUtf8(field)` is answered only once the call is in reach (`afterReach`).
+     */
+    const deferred = (p: string, field: string): string => {
+      afterReach ??= notUtf8(field);
+      return unspellable(p);
+    };
+    const canonical = (p: string, field: string): Effect.Effect<string> => Effect.map(canonicalKnown(p), (real) => real ?? deferred(p, field));
     if (want.has("project")) {
       for (const k of ["projectId", "pinned"]) {
         const v = field(payload, k);
@@ -270,10 +282,11 @@ export function resolve(
       const found = reaches ? (deps.dirOf(byId) ?? deps.indexedDirOf?.(byId)) : undefined;
       const recorded = found === undefined ? undefined : yield* Effect.option(requireAbsolute("dir", found));
       if (byId === undefined || recorded?._tag === "Some") {
-        const dir = yield* Effect.flatMap(byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!), (d) => canonical(d, "dir"));
+        const given = yield* byId === undefined ? requireAbsolute("dir", String(out.dir)) : Effect.succeed(found!);
+        const dir = yield* canonical(given, "dir");
         out = { ...out, dir };
         openDir = dir;
-        if (byId !== undefined) openDirShown = found;
+        if (byId !== undefined || isUnspellable(dir)) openDirShown = given;
         const named = yield* Effect.promise(() => projectIdIn(dir));
         openedProject = byId === undefined || named === byId ? named : undefined;
         if (openedProject !== undefined) projects.push(openedProject);
@@ -298,11 +311,11 @@ export function resolve(
       const pid = out.projectId;
       const p = job?.principal;
       const reaches = p !== undefined && rule.scopes.every((s) => p.scopes.includes(s)) && (p.projects === "*" || (typeof pid === "string" && p.projects.includes(pid)));
-      if (out.place === true && typeof pid === "string" && reaches) {
-        afterReach = yield* workspaceLinkOut(deps, pid, sent, path);
+      if (out.place === true && typeof pid === "string" && reaches && !isUnspellable(path)) {
+        afterReach ??= yield* workspaceLinkOut(deps, pid, sent, path);
       }
       check(path, sent);
-      probePaths.push(path);
+      if (!isUnspellable(path)) probePaths.push(path);
       out = { ...out, path };
       // Protocol 2: the probe is for this project, so only its folder counts as a root.
       if (typeof out.projectId === "string") pathsIn = out.projectId;
@@ -341,10 +354,10 @@ export function resolve(
         // Resolved as the writer resolves it: a dangling link counts as its target (review addendum).
         const target = isAbsolute(file) ? file : join(dir as string, file);
         // A loop or too many links: the writer could not write there either; refused, never guessed.
-        // A path with no UTF-8 spelling (#543) is refused: its string names a sibling.
+        // A path with no UTF-8 spelling (#543) is inside no root: its string names a sibling.
         const real = yield* Effect.tryPromise({
-          try: () => resolveThroughLinks(target, 0, true),
-          catch: (e) => (e instanceof PathNotUtf8 ? notUtf8("out") : finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project")),
+          try: () => resolveThroughLinks(target, 0, true).catch((e: unknown) => (e instanceof PathNotUtf8 ? deferred(target, "out") : Promise.reject(e))),
+          catch: () => finError("INVALID_PATH", "out cannot be resolved: a loop or too many links", { field: "out", path: file }, "name a folder of the project"),
         });
         check(real, file);
         if (pid !== undefined) pathsIn = pid;
@@ -370,7 +383,7 @@ export function resolve(
           const abs = opFilePath(f, roots);
           const real = abs === undefined ? opFileText(f) : yield* canonical(abs, "tx.ops");
           check(real, opFileShown(f, abs));
-          probePaths.push(real);
+          if (!isUnspellable(real)) probePaths.push(real);
         }
         if (pid !== undefined) pathsIn = pid;
       }

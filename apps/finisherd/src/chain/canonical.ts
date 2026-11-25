@@ -4,8 +4,9 @@
 // Node's string `realpath` decodes a name's bytes as UTF-8, so on Linux a raw byte reads as
 // U+FFFD and the string names a sibling (`a<0xff>` and `a<U+FFFD>` are two directories). A reach
 // check on that string would judge the sibling, while a reader that follows the link opens the
-// raw-byte file (#543). Every resolver therefore canonicalises through `canonical`, which
-// refuses such a path (`INVALID_REQUEST {field, reason: "notUtf8"}`), never uses it.
+// raw-byte file (#543). Every resolver therefore canonicalises through `canonicalKnown`; a path
+// with no UTF-8 spelling is checked as `unspellable` (inside no root) and refused
+// (`INVALID_REQUEST {field, reason: "notUtf8"}`) once the call is otherwise in reach.
 import { realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
@@ -75,20 +76,21 @@ export function notUtf8(field: string): FinError {
   return finError("INVALID_REQUEST", `${field}: its real path has no UTF-8 spelling`, { field, reason: "notUtf8" }, "Rename the folder so that its path is valid UTF-8.");
 }
 
-/** `PathNotUtf8` as `notUtf8(field)`; anything else (none is expected) as `INTERNAL`. */
-export function pathError(field: string): (e: unknown) => FinError {
-  return (e) => (e instanceof PathNotUtf8 ? notUtf8(field) : finError("INTERNAL", `${field}: its real path could not be resolved`, { field }));
-}
-
-/** `canonicalPathUtf8(p)` for the chain: a path with no UTF-8 spelling is `notUtf8(field)`. */
-export function canonical(p: string, field: string): Effect.Effect<string, FinError> {
-  return Effect.tryPromise({ try: () => canonicalPathUtf8(p), catch: pathError(field) });
-}
-
 /**
- * `canonicalPathUtf8(p)` for a folder the server knows (a project's, a root): `undefined` when it
- * has no UTF-8 spelling, so it is no root at all (its string would name a sibling).
+ * What a resolver checks in place of a path with no UTF-8 spelling (#543): the path as sent
+ * behind a NUL, which no real path and no root holds, so it is inside no root and a handler
+ * given it opens nothing.
  */
+export function unspellable(sent: string): string {
+  return `\0${sent}`;
+}
+
+/** Whether `p` is an `unspellable` placeholder. */
+export function isUnspellable(p: string): boolean {
+  return p.startsWith("\0");
+}
+
+/** `canonicalPathUtf8(p)`, `undefined` when it has no UTF-8 spelling (its string would name a sibling). */
 export function canonicalKnown(p: string): Effect.Effect<string | undefined> {
   return Effect.promise(() => canonicalPathUtf8(p).catch(() => undefined));
 }
