@@ -2,20 +2,21 @@
 
 ## Goal
 #238: a look drawing a template above 256 px needs a kept pass at that size class
-(1024/2048/4096/8192, `media.templateSizeCheck` v1); the first look triggers it.
+(1024/2048/4096/8192, `media.templateSizeCheck` v1); the first look checks it and waits.
 
 ## Status
-- Up to date with sp4c-edit-breadth; adapted to the looks' wait/backstop (#569) and input names (#327).
-- Measured (spec §28.4 costs table); pre-warm planned in spec §11.1; export wiring in 6E Task 19.
+- Review of 50b9620cf addressed (B1–B3, O1–O5); merged with sp4c-edit-breadth at 8794f0c16.
 
 ## Next step
-- Review, then land into sp4c-edit-breadth (owner); close #238 citing the merge.
+- Linux run of `address_space_is_by_class` (coordinator), then land; close #238 citing the merge.
 
 ## Blockers/questions
-- None.
+- `pnpm e2e layers` on the base fails at step 2: `fin project create` gets ENGINE_BUSY from
+  #363's `sweepMattes` at open (passes with the sweep held off locally).
 
 ## Last verification
-- cargo (fin-workers test-hooks): media_template_size_check 6, media_lottie 12, media_look 32,
-  media_template_check 13, lotties unit 7; fin-media template_check 6; clippy -D warnings clean.
-- vitest: template-size-check, media-look-size-skips, media-look, template-check*,
-  template-gate-server, media-templates, media-look-kind: pass. tsc finisherd: clean.
+- cargo (fin-workers test-hooks): media_template_size_check 6, media_lottie 13, media_look 32,
+  media_template_check 13, media_svgs 6, bin 195; fin-media template_check 6; fin-node
+  media_cache 31; clippy -D warnings clean.
+- vitest: 17 files (template/size/wait/look/preview/svg/backstop/calls/verdict-store) 252 pass.
+- tsc finisherd clean; pnpm gates pass; e2e layers PASS with the matte sweep held off.
