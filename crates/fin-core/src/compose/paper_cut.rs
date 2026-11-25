@@ -7,13 +7,19 @@
 //!   `k` is `$cut<k>` for the clip and `$cut<k>_<j>` for member `j`. A point less than a frame
 //!   from a member's edge cannot be split there: `INVALID_REQUEST {reason: linkedEdge}`.
 //! - **Unlinked first.** A linked clip's group is dissolved (`item.unlink`) so that each
-//!   member's removed pieces are deleted (`item.delete`, ripple, right to left) on their own,
-//!   never through the group: a member only loses the removed time it spans.
-//! - **Sync.** A member that starts after some removed time (a J/L cut, or a member starting
-//!   inside a removed interval) loses less than the clip before its content, so its kept pieces
-//!   then move left by the difference (`item.move`, overwrite, left to right). Nothing else of
-//!   its track may lie in the room they move into: `INVALID_REQUEST {reason: linkedNoRoom}`.
-//!   Members sharing a track are `INVALID_REQUEST {reason: linkedSameTrack}`.
+//!   member's removed pieces are deleted (`item.delete`, ripple) on their own, never through
+//!   the group: a member only loses the removed time it spans.
+//! - **Every track shortens alike** (re-review 2). The removed time a member does not span
+//!   (before its start, as in a J/L cut, or past its end) must be a free gap on its track, at
+//!   least a frame long; it is closed by a stand-in clip inserted there and deleted with ripple
+//!   in the same transaction. So each member track loses the clip track's total removed time
+//!   at the same places, and the member and everything after it on its track stay aligned with
+//!   the clip's track. Each track's deletes and closes run right to left. Refusals
+//!   (`INVALID_REQUEST {reason}`): `linkedNoRoom` (another item lies in such a gap),
+//!   `linkedEdge` (a cut, or such a gap, within a frame of a member's edge),
+//!   `linkedSameTrack` (two members on one track), `linkedTransition` (a removed piece at an
+//!   edge of the clip or a member that a transition meets; shifts keep transitions, deletes
+//!   would drop them).
 //! - **Relinked.** The kept pieces between two removed intervals (one segment of the timeline)
 //!   are linked again, one group per segment holding two or more (`$link<s>`, `s` the segment).
 
@@ -22,10 +28,10 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::error::CoreError;
-use crate::model::{Item, Project};
+use crate::model::{Item, ItemBody, Project};
 use crate::ops::util::{item_index, members};
 use crate::ops::{
-    DeleteMode, InsertMode, ItemDelete, ItemLink, ItemMove, ItemSplit, ItemUnlink, Op,
+    DeleteMode, InsertMode, ItemDelete, ItemInsert, ItemLink, ItemSplit, ItemUnlink, Op,
 };
 use crate::time::{Rational, frame_duration};
 
@@ -89,7 +95,7 @@ pub(crate) fn cut_ops(
     if let Some(group) = item.common.link.clone().filter(|_| linked) {
         ops.push(ItemUnlink { group, items: None }.into());
     }
-    let (mut deletes, mut moves) = (Vec::new(), Vec::new());
+    let mut closes: Vec<Op> = Vec::new();
     // Segment index → the kept pieces in it.
     let mut segments: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for (j, m) in list.iter().enumerate() {
@@ -131,65 +137,115 @@ pub(crate) fn cut_ops(
         // The member's pieces: (id, from, to).
         let mut bounds = vec![(m.id.clone(), m.start)];
         bounds.extend(inner.iter().map(|(k, p)| (name(*k), *p)));
-        let mut kept: Vec<(String, Rational, Rational)> = Vec::new();
+        let mut kept: Vec<(String, Rational)> = Vec::new();
         let mut gone: Vec<String> = Vec::new();
         for (n, (id, from)) in bounds.iter().enumerate() {
             let to = bounds.get(n + 1).map_or(m.end, |b| b.1);
             if removed(*from, to)? {
                 gone.push(id.clone());
             } else {
-                kept.push((id.clone(), *from, to));
+                kept.push((id.clone(), *from));
             }
         }
-        deletes.extend(gone.into_iter().rev().map(|id| {
-            Op::from(ItemDelete {
-                item: id,
-                mode: DeleteMode::Ripple,
-            })
-        }));
-        // The removed time before the member's start, which no delete of its own covers.
-        let mut short = Rational::zero();
-        for (l, r, _) in pieces {
-            if *l < m.start {
-                short = short.checked_add(m.start.min(*r).checked_sub(*l)?)?;
-            }
+        let (ti, mi) = item_index(project, &m.id)?;
+        let track = ti.get(project);
+        // A deleted piece at the member's edge would drop a transition there (review 2).
+        let first_gone = gone.first() == Some(&m.id);
+        let last_gone = bounds.last().is_some_and(|(id, _)| gone.contains(id));
+        let at_edge = track.transitions.iter().any(|tr| {
+            (first_gone && tr.between[1] == m.id) || (last_gone && tr.between[0] == m.id)
+        });
+        if at_edge {
+            return Err(refuse(
+                "linkedTransition",
+                format!(
+                    "the cut removes an edge of {} that a transition of track {} meets",
+                    m.id, m.track
+                ),
+                &m.id,
+            ));
         }
-        if short.is_positive() && !kept.is_empty() {
-            let room = m.start.checked_sub(short)?;
-            let (ti, _) = item_index(project, &m.id)?;
-            let blocked = ti.get(project).items.iter().any(|o| {
-                o.id != m.id
-                    && o.start < m.start
-                    && o.start.checked_add(o.duration).is_ok_and(|e| e > room)
-            });
-            if blocked {
-                return Err(refuse(
-                    "linkedNoRoom",
-                    format!(
-                        "linked item {} would move back {short} s over another item of track {}",
-                        m.id, m.track
-                    ),
-                    &m.id,
+        // The track's events, closed right to left: the member's removed pieces (deleted)
+        // and the removed time it does not span (a free gap, closed by a stand-in deleted
+        // at once), so the whole track after each removal shifts as the clip's does.
+        let mut events: Vec<(Rational, Vec<Op>)> = Vec::new();
+        for (id, from) in &bounds {
+            if gone.contains(id) {
+                events.push((
+                    *from,
+                    vec![Op::from(ItemDelete {
+                        item: id.clone(),
+                        mode: DeleteMode::Ripple,
+                    })],
                 ));
             }
-            let mut at = m.start;
-            for (id, from, to) in &kept {
-                moves.push(Op::from(ItemMove {
-                    item: id.clone(),
-                    track: m.track.clone(),
-                    at: at.checked_sub(short)?,
-                    mode: InsertMode::Overwrite,
-                }));
-                at = at.checked_add(to.checked_sub(*from)?)?;
+        }
+        let stand_in = match &track.items[mi].body {
+            ItemBody::Clip { asset, .. } => ItemBody::Clip {
+                asset: asset.clone(),
+                source_in: Rational::zero(),
+                speed: Rational::from_int(1),
+            },
+            other => other.clone(),
+        };
+        for (g, (l, r, _)) in pieces.iter().enumerate() {
+            for (a, b) in [(*l, m.start.min(*r)), (m.end.max(*l), *r)] {
+                if a >= b {
+                    continue;
+                }
+                if b.checked_sub(a)? < frame {
+                    return Err(refuse(
+                        "linkedEdge",
+                        format!(
+                            "removed time {a} to {b} beside linked item {} is under a frame",
+                            m.id
+                        ),
+                        &m.id,
+                    ));
+                }
+                let taken = track.items.iter().any(|o| {
+                    o.id != m.id
+                        && o.start < b
+                        && o.start.checked_add(o.duration).is_ok_and(|e| e > a)
+                });
+                if taken {
+                    return Err(refuse(
+                        "linkedNoRoom",
+                        format!(
+                            "track {} holds another item where {a} to {b} is removed beside linked item {}",
+                            m.track, m.id
+                        ),
+                        &m.id,
+                    ));
+                }
+                let id = format!("$gap{}_{j}_{}", g + 1, usize::from(a >= m.end));
+                events.push((
+                    a,
+                    vec![
+                        Op::from(ItemInsert {
+                            id: id.clone(),
+                            track: m.track.clone(),
+                            at: a,
+                            duration: b.checked_sub(a)?,
+                            mode: InsertMode::Overwrite,
+                            body: stand_in.clone(),
+                        }),
+                        Op::from(ItemDelete {
+                            item: id,
+                            mode: DeleteMode::Ripple,
+                        }),
+                    ],
+                ));
             }
         }
-        for (id, from, _) in kept {
+        events.sort_by_key(|x| std::cmp::Reverse(x.0));
+        closes.extend(events.into_iter().flat_map(|(_, o)| o));
+        for (id, from) in kept {
             let seg = pieces.iter().filter(|(_, r, _)| *r <= from).count();
             segments.entry(seg).or_default().push(id);
         }
     }
-    ops.extend(deletes);
-    ops.extend(moves);
+    ops.extend(closes);
     if linked {
         for (s, items) in segments {
             if items.len() > 1 {

@@ -649,20 +649,6 @@ fn resync_refuses_a_caption_whose_words_left_its_source() {
         (e.code.as_str(), &e.details["reason"]),
         ("ARTIFACT_STALE", &json!("wordsChanged"))
     );
-    // A typed text with another word count too.
-    let edited = apply(
-        &p,
-        vec![
-            CaptionSetText {
-                item: "cap1".into(),
-                text: "x y z".into(),
-            }
-            .into(),
-        ],
-    )
-    .project;
-    let e = caption_resync(&edited, "cap1", &hello(), &art('a'), None).unwrap_err();
-    assert_eq!(e.details["reason"], json!("wordsChanged"));
     // An empty source range (a split of edited text can leave one) cites no words.
     let mut q = p.clone();
     if let fin_core::ItemBody::Caption { block } = &mut q.timelines[0].tracks[2].items[0].body {
@@ -766,4 +752,112 @@ fn resync_remap_anchors_on_inner_edges() {
         json!([{"text": "Hello", "start": "0", "end": "1/5"},
                {"text": "world", "start": "29/100", "end": "3/5"}])
     );
+}
+
+#[test]
+fn resync_restores_retyped_words_by_the_span() {
+    // A missed word typed in, or a typo split: the count differs but the caption still stands
+    // for its source; the resync restores the words on the source's span (re-review 4).
+    let p = with_captions();
+    for text in ["Hello there world", "Hel lo world", "x y z"] {
+        let edited = apply(
+            &p,
+            vec![
+                CaptionSetText {
+                    item: "cap1".into(),
+                    text: text.into(),
+                }
+                .into(),
+            ],
+        )
+        .project;
+        let c = caption_resync(&edited, "cap1", &hello(), &art('a'), None)
+            .unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let a = apply(&edited, c.ops);
+        assert_eq!(block(&a.project, "cap1"), block(&p, "cap1"), "{text}");
+    }
+}
+
+#[test]
+fn resync_rewrites_retimed_words() {
+    // A client kept the texts and the source but moved the times: not untouched, so the resync
+    // puts the transcript's times back (re-review 3).
+    let p = with_captions();
+    let source = block(&p, "cap1").source.clone();
+    let retimed = apply(
+        &p,
+        vec![set_words(
+            "cap1",
+            vec![w("Hello", "0", "1/10"), w("world", "1/2", "4/5")],
+            source,
+        )],
+    )
+    .project;
+    let c = caption_resync(&retimed, "cap1", &hello(), &art('a'), None).unwrap();
+    assert_eq!(c.ops.len(), 1, "{:?}", c.echo);
+    let a = apply(&retimed, c.ops);
+    assert_eq!(block(&a.project, "cap1"), block(&p, "cap1"));
+}
+
+#[test]
+fn resync_of_a_caption_showing_no_word_is_remap_empty() {
+    // Untouched words all hidden by a trim: nothing to show, not a noop.
+    let p = with_captions(); // cap1 [1/10, 9/10): Hello 0..2/5, world 1/2..4/5
+    let mut q = p.clone();
+    if let fin_core::ItemBody::Caption { block } = &mut q.timelines[0].tracks[2].items[0].body {
+        for w in &mut block.words {
+            w.start = (w.start - r("2")).unwrap();
+            w.end = (w.end - r("2")).unwrap();
+        }
+    }
+    let e = caption_resync(&q, "cap1", &hello(), &art('a'), None).unwrap_err();
+    assert_eq!(e.details["reason"], json!("remapEmpty"));
+    assert_eq!(e.details["remapped"], json!(false));
+}
+
+#[test]
+fn captions_do_not_grow_over_a_caption_after_them() {
+    // The last block (20 ms) would grow to a frame over a caption already on the track 5 ms
+    // after it: it joins the block before it instead (re-review, S6).
+    let p = one_clip();
+    let typed: Op = fin_core::ItemInsert {
+        id: "$t".into(),
+        track: "t3".into(),
+        at: r("81/40"),
+        duration: r("1/2"),
+        mode: fin_core::InsertMode::Overwrite,
+        body: fin_core::ItemBody::Caption {
+            block: fin_core::CaptionBlock {
+                words: vec![w("typed", "0", "1/2")],
+                style: "st1".into(),
+                overrides: Default::default(),
+                source: None,
+            },
+        },
+    }
+    .into();
+    let p = apply(&p, vec![typed]).project;
+    let t = transcript(vec![word("a", 1000, 1400), word("b", 2000, 2020)]);
+    let c = captions_from_transcript(&p, "c1", &t, &art('a'), None, "t3", "st1").unwrap();
+    assert_eq!(c.echo["blocks"], json!(1));
+    let a = apply(&p, c.ops);
+    let typed_after = a.project.timelines[0].tracks[2]
+        .items
+        .iter()
+        .find(|i| i.start == r("81/40"));
+    assert_eq!(typed_after.map(|i| i.duration), Some(r("1/2")));
+}
+
+#[test]
+fn resync_rewrites_a_first_word_moved_outward() {
+    // A held edge only ever moves inward: a first word started earlier by a client is a retime,
+    // rewritten (by the span, which the moved edge now bounds), not a noop.
+    let p = with_captions(); // cap1 [1/10, 9/10): Hello 0..2/5, world 1/2..4/5
+    let p = apply(&p, vec![start_trim("cap1", "-1/10")]).project; // Hello 1/10..1/2
+    let source = block(&p, "cap1").source.clone();
+    let moved = vec![w("Hello", "0", "1/2"), w("world", "3/5", "9/10")];
+    let retimed = apply(&p, vec![set_words("cap1", moved, source)]).project;
+    let c = caption_resync(&retimed, "cap1", &hello(), &art('a'), None).unwrap();
+    assert_eq!(c.ops.len(), 1, "{:?}", c.echo);
+    assert!(c.echo.get("outcome").is_none());
 }

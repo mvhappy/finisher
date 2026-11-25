@@ -14,6 +14,11 @@ use fin_core::analysis::{Transcript, WordRange};
 use fin_core::compose::{PaperMode, caption_resync, captions_from_transcript, paper_edit};
 use fin_core::{CaptionSetText, Op, Project, Rational, apply_committed};
 use proptest::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The linked property's cases and refusals (to bound how often it skips).
+static TOTAL: AtomicUsize = AtomicUsize::new(0);
+static SKIPPED: AtomicUsize = AtomicUsize::new(0);
 use transcript_support::*;
 
 /// A clip on `t1` (and a 1 s clip after it) and a transcript of its source.
@@ -313,11 +318,35 @@ proptest! {
             audio,
             link,
         ]);
+        // A linked pair downstream on both tracks (c3 on t1, c4 on t2), a second after both.
+        let after = ((at + len).unwrap().max((a_at + a_len).unwrap()) + secs(1)).unwrap();
+        let down = |id: &str, track: &str| -> Op {
+            fin_core::ItemInsert {
+                id: id.into(),
+                track: track.into(),
+                at: after,
+                duration: secs(1),
+                mode: fin_core::InsertMode::Overwrite,
+                body: fin_core::ItemBody::Clip { asset: "a1".into(), source_in: secs(30), speed: secs(1) },
+            }
+            .into()
+        };
+        let pair: Op = fin_core::ItemLink { items: vec!["$dv".into(), "$da".into()], id: "$l2".into() }.into();
+        let base = apply(&base, vec![down("$dv", "t1"), down("$da", "t2"), pair]).project;
         let Some(s) = shown(&base, &t) else { return Ok(()) };
+        TOTAL.fetch_add(1, Ordering::Relaxed);
         let mode = if keep { PaperMode::Keep } else { PaperMode::Cut };
         let composed = match paper_edit(&base, "c1", &t, &ranges(s, &fr), mode, false) {
             Ok(x) => x,
-            Err(e) if e.code == "INVALID_REQUEST" => return Ok(()),
+            Err(e) if e.code == "INVALID_REQUEST" => {
+                // Only the linked refusals, and not for most cases.
+                let reason = e.details["reason"].as_str().unwrap_or_default();
+                prop_assert!(["linkedNoRoom", "linkedEdge"].contains(&reason), "{:?}", e);
+                let skipped = SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
+                let total = TOTAL.load(Ordering::Relaxed);
+                prop_assert!(total < 40 || skipped * 4 < total, "{} of {} refused", skipped, total);
+                return Ok(());
+            }
             Err(e) => return Err(TestCaseError::fail(format!("{e:?}"))),
         };
         let applied = try_apply(&base, composed.ops.clone())
@@ -331,8 +360,18 @@ proptest! {
         };
         let z0: Vec<Rational> = ["c1", "c2"].iter().map(|id| z(item(&base, id))).collect();
         let mut groups: std::collections::BTreeMap<String, Vec<Rational>> = Default::default();
+        // The downstream pair moved alike, and stays one group.
+        let (d3, d4) = (item(&applied.project, "c3"), item(&applied.project, "c4"));
+        prop_assert_eq!(
+            (z(d3) - z(item(&base, "c3"))).unwrap(),
+            (z(d4) - z(item(&base, "c4"))).unwrap()
+        );
+        prop_assert!(d3.common.link.is_some() && d3.common.link == d4.common.link);
         for (k, tr) in applied.project.timelines[0].tracks[..2].iter().enumerate() {
             for i in &tr.items {
+                if i.id == "c3" || i.id == "c4" {
+                    continue;
+                }
                 if let Some(l) = &i.common.link {
                     groups.entry(l.clone()).or_default().push((z(i) - z0[k]).unwrap());
                 }

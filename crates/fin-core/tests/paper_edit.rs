@@ -209,8 +209,8 @@ fn paper_one_transaction_ripple() {
 
 #[test]
 fn paper_cuts_linked_members_too() {
-    // c1 on t1 and its audio c2 on t2, linked: both split, the right parts linked, and the
-    // delete takes the group.
+    // c1 on t1 and its audio c2 on t2, linked: both split at the same points, each deletes
+    // its own removed piece, and the kept pieces of each segment are linked again.
     let audio: Op = ItemInsert {
         id: "$d".into(),
         track: "t2".into(),
@@ -570,26 +570,135 @@ fn paper_cut_cuts_members_extending_past_both_sides() {
 }
 
 #[test]
-fn paper_cut_refuses_to_move_a_member_over_another_item() {
-    // Audio [3, 10) linked, and an unrelated audio clip [2.5, 3) before it: moving back 0.7 s
-    // would cover it.
-    let other: Op = ItemInsert {
-        id: "$o".into(),
-        track: "t2".into(),
-        at: rat(5, 2),
-        duration: rat(1, 2),
-        mode: InsertMode::Ripple,
-        body: ItemBody::Clip {
-            asset: "a1".into(),
-            source_in: secs(50),
-            speed: secs(1),
-        },
-    }
-    .into();
+fn paper_cut_refuses_a_gap_holding_another_item() {
+    // Audio [3, 10) linked, and an unrelated audio clip [0.2, 0.5) inside the removed [0, 0.7)
+    // the audio does not span: its track cannot lose that time (re-review 2).
+    let other = audio_at("$o", rat(1, 5), rat(3, 10));
     let p = apply(&linked(secs(3), secs(7), secs(0)), vec![other]).project;
     let e = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap_err();
     assert_eq!(
         (e.code.as_str(), &e.details["reason"]),
         ("INVALID_REQUEST", &json!("linkedNoRoom"))
     );
+}
+
+/// An unlinked audio clip on t2 from source 50 s.
+fn audio_at(id: &str, at: Rational, len: Rational) -> Op {
+    ItemInsert {
+        id: id.into(),
+        track: "t2".into(),
+        at,
+        duration: len,
+        mode: InsertMode::Overwrite,
+        body: ItemBody::Clip {
+            asset: "a1".into(),
+            source_in: secs(50),
+            speed: secs(1),
+        },
+    }
+    .into()
+}
+
+fn crossfade(track: &str, a: &str, b: &str) -> Op {
+    serde_json::from_value(json!({"op": "transition.set", "id": "$tr", "track": track,
+                                  "between": [a, b], "kind": "crossfade", "duration": "1/2"}))
+    .unwrap()
+}
+
+#[test]
+fn paper_cut_keeps_a_transition_beside_a_shifted_member() {
+    // Audio c2 [3, 10) linked to the video, c3 [10, 15) after it with a crossfade: cutting w0
+    // shifts both back 0.7 s and keeps the crossfade (re-review 1).
+    let p = linked(secs(3), secs(7), secs(0));
+    let p = apply(
+        &p,
+        vec![
+            audio_at("$n", secs(10), secs(5)),
+            crossfade("t2", "c2", "c3"),
+        ],
+    )
+    .project;
+    let c = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    let a = apply(&p, c.ops);
+    let t2 = &a.project.timelines[0].tracks[1];
+    assert_eq!(t2.transitions.len(), 1, "{:?}", t2.transitions);
+    assert_eq!(
+        pieces(&a.project, 1)
+            .iter()
+            .map(|x| x.0)
+            .collect::<Vec<_>>(),
+        [rat(23, 10), rat(93, 10)]
+    );
+    assert_eq!(undo(&a), p);
+}
+
+#[test]
+fn paper_cut_refuses_to_drop_a_transition_at_a_member_edge() {
+    // Audio c2 [0, 10) linked, c3 [10, 15) after it with a crossfade: keeping w0 removes the
+    // audio's tail, the crossfade's edge.
+    let p = linked(secs(0), secs(10), secs(0));
+    let p = apply(
+        &p,
+        vec![
+            audio_at("$n", secs(10), secs(5)),
+            crossfade("t2", "c2", "c3"),
+        ],
+    )
+    .project;
+    let e = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Keep, false).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_REQUEST", &json!("linkedTransition"))
+    );
+}
+
+#[test]
+fn paper_cut_shifts_member_tracks_downstream_alike() {
+    // A following linked pair, video c3 [10, 15) and audio c4 [10, 15): cutting w0 of c1
+    // (audio c2 [3, 10)) moves both back 0.7 s together (re-review 2).
+    let p = linked(secs(3), secs(7), secs(0));
+    let v: Op = ItemInsert {
+        id: "$v".into(),
+        track: "t1".into(),
+        at: secs(10),
+        duration: secs(5),
+        mode: InsertMode::Overwrite,
+        body: ItemBody::Clip {
+            asset: "a1".into(),
+            source_in: secs(20),
+            speed: secs(1),
+        },
+    }
+    .into();
+    let au = audio_at("$w", secs(10), secs(5));
+    let l: Op = ItemLink {
+        items: vec!["$v".into(), "$w".into()],
+        id: "$l2".into(),
+    }
+    .into();
+    let p = apply(&p, vec![v, au, l]).project;
+    let c = paper_edit(&p, "c1", &four(), &[wr(0, 0)], PaperMode::Cut, false).unwrap();
+    let a = apply(&p, c.ops);
+    assert_eq!(pieces(&a.project, 0).last().unwrap().0, rat(93, 10));
+    assert_eq!(pieces(&a.project, 1).last().unwrap().0, rat(93, 10));
+    assert_eq!(undo(&a), p);
+    // Audio [0, 5) under the video, [7, 8) removed: the audio is not cut, but what follows it
+    // on its track moves back 1 s with the video's content.
+    let p = linked(secs(0), secs(5), secs(0));
+    let p = apply(&p, vec![audio_at("$w", secs(12), secs(2))]).project;
+    let t = transcript(vec![
+        word("a", 6600, 6900),
+        word("b", 7100, 7900),
+        word("c", 8100, 8400),
+    ]);
+    let c = paper_edit(&p, "c1", &t, &[wr(1, 1)], PaperMode::Cut, false).unwrap();
+    let a = apply(&p, c.ops);
+    assert_eq!(
+        pieces(&a.project, 1)
+            .iter()
+            .map(|x| (x.0, x.1))
+            .collect::<Vec<_>>(),
+        [(secs(0), secs(5)), (secs(11), secs(2))]
+    );
+    assert_eq!(undo(&a), p);
 }

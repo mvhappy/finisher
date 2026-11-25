@@ -5,12 +5,12 @@
 in fin-core; `caption.setWords` becomes a client op with client checks (Decision 22).
 
 ## Status
-- Implemented; review fixes B1, S1-S6, O1 committed on this branch; not merged.
+- Implemented; review (B1, S1-S6, O1) and re-review (1-4, optionals) fixes committed; not merged.
 
 ## Next step
 - Coordinator: re-review, then merge into sp4c-edit-breadth.
 - Task 20: the CLI, the `ARTIFACT_STALE` catalogue row (reasons incl. `wordsChanged`), the
-  `INVALID_REQUEST` linked* reasons, and dropping `COMMAND_LATER` in fin's schema_registry test.
+  `INVALID_REQUEST` linked* reasons (incl. `linkedTransition`), and dropping `COMMAND_LATER` in fin's schema_registry test.
 
 ## Blockers/questions
 - Owner to confirm S4: cut mode keeps the lead-in before the first word and the tail after
