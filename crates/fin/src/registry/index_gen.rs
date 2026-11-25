@@ -10,6 +10,8 @@ pub mod asset;
 pub mod bin;
 #[path = "branch.rs"]
 pub mod branch;
+#[path = "cache.rs"]
+pub mod cache;
 #[path = "caption.rs"]
 pub mod caption;
 #[path = "clip.rs"]
@@ -81,6 +83,7 @@ pub const COMMANDS: &[(u32, &[Command])] = &[
     (style::ORDER, style::COMMANDS),
     (eval::ORDER, eval::COMMANDS),
     (media::ORDER, media::COMMANDS),
+    (cache::ORDER, cache::COMMANDS),
 ];
 
 /// Every feature's RPC rows.
@@ -110,4 +113,5 @@ pub const ROWS: &[&[Row]] = &[
     style::ROWS,
     eval::ROWS,
     media::ROWS,
+    cache::ROWS,
 ];

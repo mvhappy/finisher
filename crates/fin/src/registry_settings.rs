@@ -1,34 +1,12 @@
 //! The 4C settings, caption, style, eval and fonts commands' registry entries (plan 4C Task
 //! 24), listed after the structural edits in [`crate::registry::commands`].
 
-use crate::commands::{cache, diagnostics, fonts, project};
+use crate::commands::{diagnostics, fonts, project};
 use crate::registry::{Command, act, edit, read, schema_of};
 use crate::registry_output::{lines_of, output_of};
 
 pub const SETTINGS_COMMANDS: &[Command] = &[
     // One row per line until the rows move (arch D54 Task 6).
-    Command {
-        output: output_of::<cache::out::CacheStatusOutput>(),
-        ..read(
-            940,
-            "cache.status",
-            "cache",
-            "",
-            "the server's media cache: size against its cap, entries, pins, by recipe (server only)",
-            || schema_of::<project::NoArgs>("cache.status"),
-        )
-    },
-    Command {
-        output: output_of::<cache::out::CacheGcOutput>(),
-        ..act(
-            950,
-            "cache.gc",
-            "cache",
-            "[--to <GiB>]",
-            "evict unpinned media cache entries down to the cap or lower (human-only: the server refuses fin, HUMAN_ONLY exit 7)",
-            || schema_of::<cache::GcArgs>("cache.gc"),
-        )
-    },
     Command {
         output: output_of::<fonts::out::FontsLsOutput>(),
         ..read(
