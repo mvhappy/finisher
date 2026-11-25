@@ -187,7 +187,7 @@ describe("on a real server", () => {
     const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go", mode: "draft" }));
     const a = await server.agent(credentialPath(server.core.store.root, session.id));
     const root = session.rootBranch!;
-    const tryBranch = ok<{ branch: { id: string } }>(await a.call("branch.create", { projectId, txId: id(), author: "x", from: root, name: "try-1" })).branch.id;
+    const tryBranch = ok<{ branchInfo: { id: string } }>(await a.call("branch.create", { projectId, txId: id(), author: "x", from: root, name: "try-1" })).branchInfo.id;
     await edit(a, projectId, tryBranch);
     ok(await a.call("review.request", { projectId, source: tryBranch, title: "Ready" }));
     await server.core.reviewLink.settled();

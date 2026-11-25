@@ -69,7 +69,7 @@ async function fixture(): Promise<Fixture> {
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
   await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }));
-  const side = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-side", author: "u", name: "side", from: "main" }))) as { branch: BranchView }).branch.id;
+  const side = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-side", author: "u", name: "side", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
   for (const txId of ["s1", "s2"]) await e.commit(JSON.stringify({ txId, author: "u", branch: side, baseRev: await e.head(side), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   const control = openControlStore(join(root, "control"), { serverId: "sid-1", checkpoint: false });
   controls.push(control);

@@ -162,7 +162,7 @@ describe("plugin commands on a server", () => {
   test("plan_session_runs_read_plugin_command (#21): a read-only command reads the plan session's base branch, and only it", async () => {
     const { local, projectId } = await setUp();
     // A base other than `main`: the session's reach is that branch, not the default one.
-    const base = ok<{ branch: { id: string; head: number } }>(await local.call("branch.create", { projectId, txId: "b-base", author: "ann", name: "base", from: "main" })).branch;
+    const base = ok<{ branchInfo: { id: string; head: number } }>(await local.call("branch.create", { projectId, txId: "b-base", author: "ann", name: "base", from: "main" })).branchInfo;
     const opened = await open(server.core, local, projectId, { mode: "plan", base: base.id });
     const a = await server.agent(opened.credentialPath);
     // The host's plugin.command job passes the mode (`via`), and its rights reach the base read-only.
@@ -186,7 +186,7 @@ describe("plugin commands on a server", () => {
     // Its own branch: the command runs.
     expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: root }, { read: true })).outcome).toBe("data");
     // A branch inside its subtree (made from its root): the command runs there too.
-    const child = ok<{ branch: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-child", author: "ann", name: "child", from: root })).branch;
+    const child = ok<{ branchInfo: { id: string } }>(await local.call("branch.create", { projectId, txId: "b-child", author: "ann", name: "child", from: root })).branchInfo;
     expect(ok<PluginCommandRunResult>(await run(a, projectId, "plugin:@test/probe/look", read, { branch: child.id }, { read: true })).outcome).toBe("data");
     // `main` (outside its subtree), named or by default: refused in read words, and no plugin.command job is submitted.
     const before = await commandJobs(local);

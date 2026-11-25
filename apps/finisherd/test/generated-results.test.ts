@@ -82,9 +82,9 @@ test("branch create, undo, redo, merge, cherry-pick, revert and recover keep eve
   const asset = mintedAsset(await e.commit(tx("t-asset", "main", 0, [addAsset])));
   await e.commit(tx("t-c1", "main", 1, [insert(0, asset)]));
 
-  const created = roundTrips("branch.create", await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }))) as { branch: { id: string } };
-  await e.commit(tx("t-b1", created.branch.id, 2, [insert(10, asset)]));
-  await e.commit(tx("t-b2", created.branch.id, 3, [insert(20, asset)]));
+  const created = roundTrips("branch.create", await e.branchCreate(req({ txId: "b1", name: "feature", from: "main" }))) as { branchInfo: { id: string } };
+  await e.commit(tx("t-b1", created.branchInfo.id, 2, [insert(10, asset)]));
+  await e.commit(tx("t-b2", created.branchInfo.id, 3, [insert(20, asset)]));
   const merged = roundTrips("history.merge", await e.merge(req({ txId: "m1", from: "feature", into: "main", include: ["t-b1"] }))) as {
     notIncluded: string[];
     placements: unknown[];

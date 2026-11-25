@@ -157,7 +157,7 @@ describe("spawning", () => {
   test("the child starts from the parent's current default branch (a recorded try), at its head", async () => {
     const { local, projectId } = await boot([PARENT, WORKING]);
     const p = await root(local, projectId);
-    const t = ok<{ branch: { id: string } }>(await p.client.call("branch.create", { txId: id(), author: "x", projectId, from: p.session.rootBranch!, name: "try-1" })).branch.id;
+    const t = ok<{ branchInfo: { id: string } }>(await p.client.call("branch.create", { txId: id(), author: "x", projectId, from: p.session.rootBranch!, name: "try-1" })).branchInfo.id;
     ok(await p.client.call("agent.self.try", { action: "record", branch: t }));
     ok(await p.client.call("agent.self.try", { action: "setDefault", branch: t }));
     ok(await write(p.client, projectId, t));
@@ -348,7 +348,7 @@ describe("own children only", () => {
     // Its own branch stays its own.
     ok(await write(p.client, projectId, p.session.rootBranch!));
     // The child's try branch is the child's too.
-    const t = ok<{ branch: { id: string } }>(await c.client.call("branch.create", { txId: id(), author: "x", projectId, from: childRoot, name: "try-c" })).branch.id;
+    const t = ok<{ branchInfo: { id: string } }>(await c.client.call("branch.create", { txId: id(), author: "x", projectId, from: childRoot, name: "try-c" })).branchInfo.id;
     expect(code(await write(p.client, projectId, t))).toBe("BRANCH_NOT_ALLOWED");
     ok(await local.call("agent.session.end", { sessionId: c.session.id }));
     ok(await write(p.client, projectId, childRoot));

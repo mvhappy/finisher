@@ -753,7 +753,7 @@ describe("events the trigger only refuses", () => {
     await server.core.reviewLink.settled();
     expect(triggered).toHaveLength(1);
     expect(b.outcomes).toEqual([]);
-    const item = (exit as { value: { item: ReviewItem } }).value.item;
+    const item = (exit as { value: { review: ReviewItem } }).value.review;
     expect((await itemOf(b.local, item.id)).state).toBe("open");
   });
 });

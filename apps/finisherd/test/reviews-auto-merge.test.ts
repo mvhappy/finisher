@@ -112,8 +112,8 @@ async function fixture(txIds: ReadonlyArray<string> = ["f1", "f2"], wrap: (e: Re
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
   await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [asset("m0")] }));
-  const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b1", author: AGENT_AUTHOR, name: "feature", from: "main" }))) as { branch: BranchView };
-  const feature = created.branch.id;
+  const created = JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b1", author: AGENT_AUTHOR, name: "feature", from: "main" }))) as { branchInfo: BranchView };
+  const feature = created.branchInfo.id;
   const commitOn = async (branch: string, txId: string) => {
     await e.commit(JSON.stringify({ txId, author: AGENT_AUTHOR, branch, baseRev: await e.head(branch), schemaVersion: SCHEMA_VERSION, ops: [asset(txId)] }));
   };
@@ -749,7 +749,7 @@ describe("no_rpc_reaches_auto_merge", () => {
       const tags = RPC_TAGS.filter((t) => !LAST.has(t));
       const sweep = async (c: NdjsonClient, tag: string) => {
         const now = await Promise.race([local.call("review.get", { itemId: item.id }), new Promise<undefined>((r) => setTimeout(r, 2_000))]);
-        const snapshot = now?.ok === true ? (now.value as { item: ReviewItem }).item.snapshot! : item.snapshot!;
+        const snapshot = now?.ok === true ? (now.value as { review: ReviewItem }).review.snapshot! : item.snapshot!;
         const payload = permissive(tag, { projectId, itemId: item.id, branch: "feature", snapshot, origins: ["f1", "f2"] });
         if (STREAM_RPCS.includes(tag)) {
           const s = c.stream(tag, payload, () => undefined);

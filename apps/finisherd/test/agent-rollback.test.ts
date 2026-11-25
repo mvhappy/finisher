@@ -175,9 +175,9 @@ async function edit(c: NdjsonClient, projectId: string, branch: string, at = 0):
 
 /** A branch under `from` made by `c` (a session's `fin try`); its id. */
 async function tryBranch(c: NdjsonClient, projectId: string, from: string, name: string): Promise<string> {
-  const made = ok<{ branch: { id: string } }>(await c.call("branch.create", { projectId, txId: id(), author: "x", from, name }));
-  ok(await c.call("agent.self.try", { action: "record", branch: made.branch.id }));
-  return made.branch.id;
+  const made = ok<{ branchInfo: { id: string } }>(await c.call("branch.create", { projectId, txId: id(), author: "x", from, name }));
+  ok(await c.call("agent.self.try", { action: "record", branch: made.branchInfo.id }));
+  return made.branchInfo.id;
 }
 
 const snapshot = async (c: NdjsonClient, projectId: string, branch: string) => ok<{ project: unknown }>(await c.call("snapshot.get", { projectId, branch })).project;

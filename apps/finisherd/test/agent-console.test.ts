@@ -428,7 +428,7 @@ describe("agent sessions from the console", () => {
     const r = await run(["agent", "rollback", session.id, "--to-run", "0", "--json"]);
     expect(r.err).not.toContain("USAGE");
     expect(r.code, r.err).toBe(0);
-    expect(JSON.parse(r.out)).toMatchObject({ session: { id: session.id }, undone: [] });
+    expect(JSON.parse(r.out)).toMatchObject({ sessionInfo: { id: session.id }, undone: [] });
   });
 
   test("agent providers", async () => {

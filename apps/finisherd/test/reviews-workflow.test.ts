@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CredentialFile, ReviewItem, ReviewView, Snapshot } from "@finisher/contracts";
+import type { CredentialFile, ReviewItem, Snapshot } from "@finisher/contracts";
 import type { BranchView, CommittedTx, MergeReport, ReviewPlan } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -21,6 +21,7 @@ import { ReviewStore } from "../src/reviews/store.ts";
 import { callerOf, ReviewWorkflow } from "../src/reviews/workflow.ts";
 import { addAsset, commit, confirmed, connectProved, credentialClient, type Exit, hello, minted, NdjsonClient, ok, type ServerInfo, tx } from "./support/ndjson-client.ts";
 import { fakeFp2 } from "./support/media.ts";
+import type { WireReviewItem, WireReviewView } from "./support/review-wire.ts";
 
 let tmp: string;
 let serverData: string;
@@ -97,13 +98,13 @@ async function commitOn(projectId: string, branchId: string, txId: string, ops: 
   return ok<CommittedTx>(await commit(local, projectId, { ...tx(txId, await head(projectId, branchId), ops), branch: branchId, author }));
 }
 
-async function request(projectId: string, source: string, title = "Please look"): Promise<ReviewItem> {
-  return (await call<{ item: ReviewItem; existing: boolean }>("review.request", { projectId, source, title })).item;
+async function request(projectId: string, source: string, title = "Please look"): Promise<WireReviewItem> {
+  return (await call<{ review: WireReviewItem; existing: boolean }>("review.request", { projectId, source, title })).review;
 }
-const get = (itemId: string) => call<ReviewView & { plan: ReviewPlan }>("review.get", { itemId });
-const decide = (item: ReviewItem, decisions: ReadonlyArray<[string, "accept" | "reject" | "pending"]>, extra: object = {}, expect: Snapshot = item.snapshot!) =>
+const get = (itemId: string) => call<WireReviewView & { plan: ReviewPlan }>("review.get", { itemId });
+const decide = (item: WireReviewItem, decisions: ReadonlyArray<[string, "accept" | "reject" | "pending"]>, extra: object = {}, expect: Snapshot = item.snapshot!) =>
   local.call("review.decide", { itemId: item.id, expect, decisions: decisions.map(([txId, decision]) => ({ txId, decision })), ...extra });
-const merge = (item: ReviewItem, idemKey: string, extra: object = {}) => local.call("review.merge", { itemId: item.id, expect: item.snapshot!, idemKey, ...extra });
+const merge = (item: WireReviewItem, idemKey: string, extra: object = {}) => local.call("review.merge", { itemId: item.id, expect: item.snapshot!, idemKey, ...extra });
 
 /** What a plain merge of `from` into main would do now: the origins it copies and those it drops. */
 async function plainMerge(projectId: string, from: string): Promise<{ merged: string[]; dropped: string[] }> {
@@ -131,10 +132,10 @@ describe("request, get, refresh", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1"]);
     const first = await request(projectId, "feature", "First");
-    const again = await call<{ item: ReviewItem; existing: boolean }>("review.request", { projectId, source: "feature", into: "main", title: "Second", summary: "x" });
+    const again = await call<{ review: WireReviewItem; existing: boolean }>("review.request", { projectId, source: "feature", into: "main", title: "Second", summary: "x" });
     expect(again.existing).toBe(true);
-    expect(again.item).toMatchObject({ id: first.id, title: "First" });
-    expect(again.item.summary).toBeUndefined();
+    expect(again.review).toMatchObject({ id: first.id, title: "First" });
+    expect(again.review.summary).toBeUndefined();
     // The same branch, and an archived source, are refused.
     expect(code(await local.call("review.request", { projectId, source: "main", title: "t" }))).toBe("INVALID_REQUEST");
     const other = await branch(projectId, "other", "ann", ["o1"]);
@@ -149,12 +150,12 @@ describe("request, get, refresh", () => {
     const feature = await branch(projectId, "feature", "ann", ["f1"]);
     const item = await request(projectId, "feature");
     await commitOn(projectId, feature, "f2", [edit("f2")]);
-    const refreshed = await call<ReviewView>("review.refresh", { itemId: item.id });
-    expect(refreshed.item.snapshot?.sourceSeq).toBe(item.snapshot!.sourceSeq + 1);
+    const refreshed = await call<WireReviewView>("review.refresh", { itemId: item.id });
+    expect(refreshed.review.snapshot?.sourceSeq).toBe(item.snapshot!.sourceSeq + 1);
     for (const refused of [await decide(item, [["f1", "accept"]]), await merge(item, "m1")]) {
       expect(code(refused)).toBe("REVIEW_STALE");
       const details = (refused.ok ? {} : refused.error.details) as { snapshot: Snapshot; plan: ReviewPlan };
-      expect(details.snapshot).toEqual(refreshed.item.snapshot);
+      expect(details.snapshot).toEqual(refreshed.review.snapshot);
       expect(details.plan.entries.map((e) => e.origin)).toContain("f2");
     }
     // Nothing was decided.
@@ -171,7 +172,7 @@ describe("request, get, refresh", () => {
     expect(onTarget.stale).toBe(true);
     // The change list is still the snapshot's.
     expect(onTarget.plan.targetHead.seq).toBe(item.snapshot!.targetSeq);
-    const fresh = await call<ReviewView>("review.refresh", { itemId: item.id });
+    const fresh = await call<WireReviewView>("review.refresh", { itemId: item.id });
     expect(fresh.stale).toBe(false);
     await commitOn(projectId, feature, "f2", [edit("f2")]);
     expect((await get(item.id)).stale).toBe(true);
@@ -203,16 +204,16 @@ describe("decide", () => {
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
     const before = await head(projectId, "main");
-    const view = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
+    const view = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
     // The drop record is on main, and a plain merge leaves the origin out.
     expect(await head(projectId, "main")).toBe(before + 1);
     expect(await plainMerge(projectId, "feature")).toEqual({ merged: ["f2"], dropped: ["f1"] });
     expect(view.decisions.map((d) => [d.txId, d.decision])).toEqual([["f1", "reject"]]);
     // The review's own drop does not make it stale: the snapshot follows it.
     expect(view.stale).toBe(false);
-    expect(view.item.snapshot?.targetSeq).toBe(before + 1);
+    expect(view.review.snapshot?.targetSeq).toBe(before + 1);
     // A decision on a transaction the review does not list is refused, and writes nothing.
-    const refused = await decide(view.item, [["nope", "reject"]]);
+    const refused = await decide(view.review, [["nope", "reject"]]);
     expect(code(refused)).toBe("INVALID_REQUEST");
     expect(await head(projectId, "main")).toBe(before + 1);
   });
@@ -221,14 +222,14 @@ describe("decide", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1"]);
     const item = await request(projectId, "feature");
-    const rejected = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
+    const rejected = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
     expect((await plainMerge(projectId, "feature")).dropped).toEqual(["f1"]);
-    const accepted = ok<ReviewView>(await decide(rejected.item, [["f1", "accept"]]));
+    const accepted = ok<WireReviewView>(await decide(rejected.review, [["f1", "accept"]]));
     expect(await plainMerge(projectId, "feature")).toEqual({ merged: ["f1"], dropped: [] });
     expect(accepted.decisions.map((d) => d.decision)).toEqual(["accept"]);
     // Rejected, then pending: undropped and unmarked.
-    const again = ok<ReviewView>(await decide(accepted.item, [["f1", "reject"]]));
-    const pending = ok<ReviewView>(await decide(again.item, [["f1", "pending"]]));
+    const again = ok<WireReviewView>(await decide(accepted.review, [["f1", "reject"]]));
+    const pending = ok<WireReviewView>(await decide(again.review, [["f1", "pending"]]));
     expect(pending.decisions).toEqual([]);
     expect((await plainMerge(projectId, "feature")).dropped).toEqual([]);
   });
@@ -237,14 +238,14 @@ describe("decide", () => {
     const projectId = await project();
     const feature = await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"], ["f2", "reject"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"], ["f2", "reject"]]));
     await commitOn(projectId, feature, "f3", [edit("f3")]);
-    const refreshed = await call<ReviewView & { plan: ReviewPlan }>("review.refresh", { itemId: item.id });
+    const refreshed = await call<WireReviewView & { plan: ReviewPlan }>("review.refresh", { itemId: item.id });
     expect(refreshed.decisions.map((d) => [d.txId, d.decision])).toEqual([
       ["f1", "accept"],
       ["f2", "reject"],
     ]);
-    expect(refreshed.item.snapshot?.sourceSeq).toBe(decided.item.snapshot!.sourceSeq + 1);
+    expect(refreshed.review.snapshot?.sourceSeq).toBe(decided.review.snapshot!.sourceSeq + 1);
     expect(refreshed.plan.entries.filter((e) => e.branch === feature).map((e) => [e.origin, e.status])).toEqual([
       ["f1", "willMerge"],
       ["f2", "dropped"],
@@ -258,10 +259,10 @@ describe("merge", () => {
     const projectId = await project();
     const feature = await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     // f3 lands on the source after the snapshot: an accept-pending merge does not take it.
     await commitOn(projectId, feature, "f3", [edit("f3")]);
-    const merged = ok<{ review: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1", { acceptPending: true }));
+    const merged = ok<{ review: WireReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.review, "m1", { acceptPending: true }));
     expect([...merged.merge.merged].sort()).toEqual(["f1", "f2"]);
     expect(merged.merge.notIncluded).toEqual(["f3"]);
     expect(merged.review).toMatchObject({ state: "merged", mergeId: "m1" });
@@ -272,8 +273,8 @@ describe("merge", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1", "f2", "f3"]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"], ["f2", "reject"]]));
-    const merged = ok<{ merge: MergeReport }>(await merge(decided.item, "m1"));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"], ["f2", "reject"]]));
+    const merged = ok<{ merge: MergeReport }>(await merge(decided.review, "m1"));
     expect(merged.merge.merged).toEqual(["f1"]);
     expect(await plainMerge(projectId, "feature")).toEqual({ merged: ["f3"], dropped: ["f2"] });
   });
@@ -283,17 +284,17 @@ describe("merge", () => {
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     ok(await confirmed(await connect("console"), "review.policy", { projectId, requireReview: true }));
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     const before = await head(projectId, "main");
     for (const acceptPending of [false, true]) {
-      const refused = await merge(decided.item, "m1", { acceptPending });
+      const refused = await merge(decided.review, "m1", { acceptPending });
       expect(code(refused)).toBe("REVIEW_UNDECIDED");
       expect(refused.ok ? undefined : refused.error.details).toMatchObject({ pending: 1 });
     }
     expect(await head(projectId, "main")).toBe(before);
     // Every entry decided: it merges.
-    const all = ok<ReviewView>(await decide(decided.item, [["f2", "reject"]]));
-    expect(ok<{ merge: MergeReport }>(await merge(all.item, "m1")).merge.merged).toEqual(["f1"]);
+    const all = ok<WireReviewView>(await decide(decided.review, [["f2", "reject"]]));
+    expect(ok<{ merge: MergeReport }>(await merge(all.review, "m1")).merge.merged).toEqual(["f1"]);
   });
 
   test("conflicts_refuse_merge_and_write_nothing", async () => {
@@ -302,14 +303,14 @@ describe("merge", () => {
     await commitOn(projectId, feature, "f1", [{ op: "clip.delete", clip }]);
     await commitOn(projectId, "main", "m2", [{ op: "clip.delete", clip }]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     const before = await head(projectId, "main");
-    const refused = await merge(decided.item, "m1");
+    const refused = await merge(decided.review, "m1");
     expect(code(refused)).toBe("REVIEW_HAS_CONFLICTS");
     const conflicts = (refused.ok ? {} : refused.error.details) as { conflicts: Array<{ txId: string }> };
     expect(conflicts.conflicts.map((c) => c.txId)).toContain("f1");
     expect(await head(projectId, "main")).toBe(before);
-    expect((await get(item.id)).item.state).toBe("open");
+    expect((await get(item.id)).review.state).toBe("open");
   });
 
   test("an accepted transaction depending on a pending one is a conflict (DEPENDS_ON_SKIPPED)", async () => {
@@ -319,9 +320,9 @@ describe("merge", () => {
     const asset = Object.values(made.bindings)[0]!;
     await commitOn(projectId, feature, "f2", [{ op: "clip.insert", id: "$c", track: "t1", at: "10", asset, sourceIn: "0", duration: "5" }]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f2", "accept"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f2", "accept"]]));
     const before = await head(projectId, "main");
-    const refused = await merge(decided.item, "m1");
+    const refused = await merge(decided.review, "m1");
     expect(code(refused)).toBe("REVIEW_HAS_CONFLICTS");
     expect(JSON.stringify(refused.ok ? {} : refused.error.details)).toContain("DEPENDS_ON_SKIPPED");
     expect(await head(projectId, "main")).toBe(before);
@@ -332,8 +333,8 @@ describe("merge", () => {
     const agentBranch = await branch(projectId, "work", "agent:01jc0000000000000000000agt", ["f1", "f2", "f3"]);
     const item = await request(projectId, agentBranch);
     // Accepted and rejected: nothing is left to merge once it is merged.
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"], ["f2", "accept"], ["f3", "reject"]]));
-    const merged = ok<{ merge: MergeReport; targetMoved: boolean; archived: boolean }>(await merge(decided.item, "m1"));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"], ["f2", "accept"], ["f3", "reject"]]));
+    const merged = ok<{ merge: MergeReport; targetMoved: boolean; archived: boolean }>(await merge(decided.review, "m1"));
     expect(merged.targetMoved).toBe(false);
     expect(merged.archived).toBe(true);
     expect((await branches(projectId)).find((b) => b.id === agentBranch)?.state).toBe("archived");
@@ -343,13 +344,13 @@ describe("merge", () => {
     const projectId = await project();
     const agentBranch = await branch(projectId, "work", "mcp:01jc0000000000000000000mcp", ["f1", "f2"]);
     const item = await request(projectId, agentBranch);
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
-    expect(ok<{ archived: boolean }>(await merge(decided.item, "m1")).archived).toBe(false);
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
+    expect(ok<{ archived: boolean }>(await merge(decided.review, "m1")).archived).toBe(false);
     expect((await branches(projectId)).find((b) => b.id === agentBranch)?.state).not.toBe("archived");
     const human = await branch(projectId, "mine", "ann", ["h1"]);
     const second = await request(projectId, human);
-    const all = ok<ReviewView>(await decide(second, [["h1", "accept"]]));
-    ok(await merge(all.item, "m2"));
+    const all = ok<WireReviewView>(await decide(second, [["h1", "accept"]]));
+    ok(await merge(all.review, "m2"));
     expect((await branches(projectId)).find((b) => b.id === human)?.state).not.toBe("archived");
   });
 
@@ -357,10 +358,10 @@ describe("merge", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"], ["f2", "accept"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"], ["f2", "accept"]]));
     await commitOn(projectId, "main", "m2", [edit("m2")]);
     expect((await get(item.id)).stale).toBe(true);
-    const merged = ok<{ merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1"));
+    const merged = ok<{ merge: MergeReport; targetMoved: boolean }>(await merge(decided.review, "m1"));
     expect(merged.targetMoved).toBe(true);
     expect([...merged.merge.merged].sort()).toEqual(["f1", "f2"]);
   });
@@ -369,13 +370,13 @@ describe("merge", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1"]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
-    const first = ok<{ review: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1"));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
+    const first = ok<{ review: WireReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.review, "m1"));
     const after = await head(projectId, "main");
     const console = await connect("console");
     const audited = async () => (await call<{ entries: unknown[] }>("auth.audit.list", { kind: "review.merge" }, console)).entries.length;
     expect(await audited()).toBe(1);
-    const again = ok<{ review: ReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.item, "m1"));
+    const again = ok<{ review: WireReviewItem; merge: MergeReport; targetMoved: boolean }>(await merge(decided.review, "m1"));
     expect(again.merge.merged).toEqual(first.merge.merged);
     expect(again.merge.committed.map((c) => c.rev)).toEqual(first.merge.committed.map((c) => c.rev));
     expect(again.targetMoved).toBe(first.targetMoved);
@@ -383,11 +384,11 @@ describe("merge", () => {
     expect(await head(projectId, "main")).toBe(after);
     expect(await audited()).toBe(1);
     // Another key on the merged item is REVIEW_CLOSED; the key on another item's merge is refused.
-    expect(code(await merge(decided.item, "m2"))).toBe("REVIEW_CLOSED");
+    expect(code(await merge(decided.review, "m2"))).toBe("REVIEW_CLOSED");
     await branch(projectId, "other", "ann", ["o1"]);
     const other = await request(projectId, "other");
-    const otherDecided = ok<ReviewView>(await decide(other, [["o1", "accept"]]));
-    expect(code(await merge(otherDecided.item, "m1"))).toBe("IDEM_KEY_REUSED");
+    const otherDecided = ok<WireReviewView>(await decide(other, [["o1", "accept"]]));
+    expect(code(await merge(otherDecided.review, "m1"))).toBe("IDEM_KEY_REUSED");
   });
 });
 
@@ -396,13 +397,13 @@ describe("review follow-ups (Task 7 review)", () => {
     const projectId = await project();
     const feature = await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
-    const rejected = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
+    const rejected = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
     expect(rejected.stale).toBe(false);
     // The source moves, so the undrop below does not move the snapshot.
     await commitOn(projectId, feature, "f3", [edit("f3")]);
-    const accepted = ok<ReviewView>(await decide(rejected.item, [["f1", "accept"], ["f2", "accept"]]));
+    const accepted = ok<WireReviewView>(await decide(rejected.review, [["f1", "accept"], ["f2", "accept"]]));
     expect(accepted.stale).toBe(true);
-    const merged = ok<{ review: ReviewItem; merge: MergeReport }>(await merge(accepted.item, "m1"));
+    const merged = ok<{ review: WireReviewItem; merge: MergeReport }>(await merge(accepted.review, "m1"));
     expect([...merged.merge.merged].sort()).toEqual(["f1", "f2"]);
     expect(merged.merge.notIncluded).toEqual(["f3"]);
   });
@@ -412,9 +413,9 @@ describe("review follow-ups (Task 7 review)", () => {
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
     ok(await local.call("history.drop", { projectId, txId: "x-drop", author: "ann", from: "feature", into: "main", drops: ["f1"] }));
-    const accepted = ok<ReviewView>(await decide(item, [["f1", "accept"], ["f2", "accept"]]));
+    const accepted = ok<WireReviewView>(await decide(item, [["f1", "accept"], ["f2", "accept"]]));
     expect((await plainMerge(projectId, "feature")).dropped).toEqual([]);
-    const merged = ok<{ merge: MergeReport }>(await merge(accepted.item, "m1"));
+    const merged = ok<{ merge: MergeReport }>(await merge(accepted.review, "m1"));
     expect([...merged.merge.merged].sort()).toEqual(["f1", "f2"]);
   });
 
@@ -422,15 +423,15 @@ describe("review follow-ups (Task 7 review)", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
-    const rejected = ok<ReviewView>(await decide(item, [["f1", "reject"], ["f2", "reject"]]));
+    const rejected = ok<WireReviewView>(await decide(item, [["f1", "reject"], ["f2", "reject"]]));
     ok(await local.call("history.drop", { projectId, txId: "x-undrop", author: "ann", from: "feature", into: "main", undrops: ["f1", "f2"] }));
     const before = await head(projectId, "main");
-    const back = ok<ReviewView>(await decide(rejected.item, [["f1", "accept"], ["f2", "pending"]]));
+    const back = ok<WireReviewView>(await decide(rejected.review, [["f1", "accept"], ["f2", "pending"]]));
     // Nothing was dropped, so nothing is undropped (no `notDropped`), and no record is written.
     expect(await head(projectId, "main")).toBe(before);
     expect(back.decisions.map((d) => [d.txId, d.decision])).toEqual([["f1", "accept"]]);
     // Rejecting again drops again.
-    ok(await decide(back.item, [["f2", "reject"]]));
+    ok(await decide(back.review, [["f2", "reject"]]));
     expect((await plainMerge(projectId, "feature")).dropped).toEqual(["f2"]);
   });
 
@@ -443,10 +444,10 @@ describe("review follow-ups (Task 7 review)", () => {
     expect(code(refused)).toBe("REVIEW_UNDECIDED");
     expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "nothingAccepted", pending: 1 });
     expect(await head(projectId, "main")).toBe(before);
-    expect((await get(item.id)).item.state).toBe("open");
+    expect((await get(item.id)).review.state).toBe("open");
     // Everything rejected: nothing is left open, so merging nothing is allowed.
-    const all = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
-    expect(ok<{ review: ReviewItem; merge: MergeReport }>(await merge(all.item, "m1")).merge.merged).toEqual([]);
+    const all = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
+    expect(ok<{ review: WireReviewItem; merge: MergeReport }>(await merge(all.review, "m1")).merge.merged).toEqual([]);
   });
 });
 
@@ -458,9 +459,9 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
-    const rejected = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
+    const rejected = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
     ok(await drop(projectId, "bob-later", { drops: ["f1"] }));
-    return { projectId, item: (await get(rejected.item.id)).item };
+    return { projectId, item: (await get(rejected.review.id)).review };
   }
 
   const auditRows = async () =>
@@ -471,8 +472,8 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
-    const rejected = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
-    const accepted = ok<ReviewView>(await decide((await get(rejected.item.id)).item, [["f1", "accept"]]));
+    const rejected = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
+    const accepted = ok<WireReviewView>(await decide((await get(rejected.review.id)).review, [["f1", "accept"]]));
     expect(accepted.undropped).toEqual([{ txId: "f1", dropTx: "bob-1", droppedBy: "bob" }]);
     expect((await auditRows()).map((d) => [d.txId, d.dropTx, d.droppedBy])).toEqual([["f1", "bob-1", "other"]]);
     expect((await plainMerge(projectId, "feature")).dropped).toEqual([]);
@@ -484,7 +485,7 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     const item = await request(projectId, "feature");
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
     ok(await drop(projectId, "bob-2", { drops: ["f1"] }));
-    const accepted = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const accepted = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     expect(accepted.undropped?.map((d) => d.dropTx)).toEqual(["bob-2", "bob-1"]);
     expect((await auditRows()).map((d) => d.dropTx).sort()).toEqual(["bob-1", "bob-2"]);
   });
@@ -493,16 +494,16 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
-    const dev = await call<{ branch: BranchView }>("branch.create", { projectId, txId: "b-dev", author: "ann", name: "dev", from: "main" });
-    const { item } = await call<{ item: ReviewItem }>("review.request", { projectId, source: "feature", into: dev.branch.id, title: "Into dev" });
-    const accepted = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const dev = await call<{ branchInfo: BranchView }>("branch.create", { projectId, txId: "b-dev", author: "ann", name: "dev", from: "main" });
+    const { review: item } = await call<{ review: WireReviewItem }>("review.request", { projectId, source: "feature", into: dev.branchInfo.id, title: "Into dev" });
+    const accepted = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     expect(accepted.undropped).toEqual([{ txId: "f1", dropTx: "bob-1", droppedBy: "bob" }]);
     expect((await auditRows()).map((d) => d.dropTx)).toEqual(["bob-1"]);
   });
 
   test("B1r3: an accept after a later drop by bob goes through the owner's rule: listed and audited", async () => {
     const { projectId, item } = await rejectedThenBob();
-    const accepted = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const accepted = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     expect(accepted.undropped).toEqual([{ txId: "f1", dropTx: "bob-later", droppedBy: "bob" }]);
     expect((await plainMerge(projectId, "feature")).dropped).toEqual([]);
     const audit = await call<{ entries: Array<{ details: Record<string, unknown> }> }>("auth.audit.list", { kind: "history.drop" }, await connect("console"));
@@ -512,7 +513,7 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
   test("B1r3: pending after a later drop by bob writes no undrop; f1 stays dropped", async () => {
     const { projectId, item } = await rejectedThenBob();
     const before = await head(projectId, "main");
-    const pending = ok<ReviewView>(await decide(item, [["f1", "pending"]]));
+    const pending = ok<WireReviewView>(await decide(item, [["f1", "pending"]]));
     expect(pending.undropped).toBeUndefined();
     expect(await head(projectId, "main")).toBe(before);
     expect(await plainMerge(projectId, "feature")).toEqual({ merged: ["f2"], dropped: ["f1"] });
@@ -520,8 +521,8 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
 
   test("B1r3: reject again after bob's drop, then pending: the review joined bob's drop, so f1 stays dropped", async () => {
     const { projectId, item } = await rejectedThenBob();
-    const again = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
-    const pending = ok<ReviewView>(await decide(again.item, [["f1", "pending"]]));
+    const again = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
+    const pending = ok<WireReviewView>(await decide(again.review, [["f1", "pending"]]));
     expect(pending.undropped).toBeUndefined();
     expect(await plainMerge(projectId, "feature")).toEqual({ merged: ["f2"], dropped: ["f1"] });
   });
@@ -532,10 +533,10 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     const item = await request(projectId, "feature");
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
     const before = await head(projectId, "main");
-    const rejected = ok<ReviewView>(await decide(item, [["f1", "reject"]]));
+    const rejected = ok<WireReviewView>(await decide(item, [["f1", "reject"]]));
     // The review writes its own drop record even though f1 is dropped already.
     expect(await head(projectId, "main")).toBe(before + 1);
-    ok(await decide(rejected.item, [["f1", "pending"]]));
+    ok(await decide(rejected.review, [["f1", "pending"]]));
     // Pending takes back the review's drop only: bob's still holds.
     expect((await plainMerge(projectId, "feature")).dropped).toEqual(["f1"]);
   });
@@ -545,15 +546,15 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
-    const decided = ok<ReviewView>(await decide(item, [["f1", "reject"], ["f2", "accept"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "reject"], ["f2", "accept"]]));
     ok(await drop(projectId, "bob-2", { undrops: ["f1"] }));
     const before = await head(projectId, "main");
-    const refused = await merge(decided.item, "m1");
+    const refused = await merge(decided.review, "m1");
     expect(code(refused)).toBe("REVIEW_STALE");
     expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "rejectedUndropped", txIds: ["f1"] });
     expect(await head(projectId, "main")).toBe(before);
-    const again = ok<ReviewView>(await decide(decided.item, [["f1", "reject"]], {}, (await get(item.id)).item.snapshot!));
-    expect(ok<{ merge: MergeReport }>(await merge(again.item, "m1")).merge.merged).toEqual(["f2"]);
+    const again = ok<WireReviewView>(await decide(decided.review, [["f1", "reject"]], {}, (await get(item.id)).review.snapshot!));
+    expect(ok<{ merge: MergeReport }>(await merge(again.review, "m1")).merge.merged).toEqual(["f2"]);
     expect(await plainMerge(projectId, "feature")).toEqual({ merged: [], dropped: ["f1"] });
   });
 
@@ -561,14 +562,14 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     const projectId = await project();
     const work = await branch(projectId, "feature", "agent:01jc0000000000000000000agt", ["f1"]);
     const item = await request(projectId, work);
-    const accepted = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const accepted = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
     const before = await head(projectId, "main");
-    const refused = await merge(accepted.item, "m1");
+    const refused = await merge(accepted.review, "m1");
     expect(code(refused)).toBe("REVIEW_STALE");
     expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "acceptedDropped", txIds: ["f1"] });
     expect(await head(projectId, "main")).toBe(before);
-    expect((await get(item.id)).item.state).toBe("open");
+    expect((await get(item.id)).review.state).toBe("open");
     expect((await branches(projectId)).find((b) => b.id === work)?.state).not.toBe("archived");
   });
 
@@ -576,17 +577,17 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     const projectId = await project();
     await branch(projectId, "feature", "ann", ["f1", "f2"]);
     const item = await request(projectId, "feature");
-    const decided = ok<ReviewView>(await decide(item, [["f1", "accept"], ["f2", "reject"]]));
+    const decided = ok<WireReviewView>(await decide(item, [["f1", "accept"], ["f2", "reject"]]));
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
-    const refused = await merge(decided.item, "m1");
+    const refused = await merge(decided.review, "m1");
     expect(code(refused)).toBe("REVIEW_STALE");
     expect(refused.ok ? undefined : refused.error.details).toMatchObject({ reason: "acceptedDropped", txIds: ["f1"] });
-    expect((await get(item.id)).item.state).toBe("open");
+    expect((await get(item.id)).review.state).toBe("open");
     // Accepting it again undrops it (and says so); the merge then copies it.
-    const fresh = (await get(item.id)).item;
-    const back = ok<ReviewView>(await decide(fresh, [["f1", "accept"]]));
+    const fresh = (await get(item.id)).review;
+    const back = ok<WireReviewView>(await decide(fresh, [["f1", "accept"]]));
     expect(back.undropped).toEqual([{ txId: "f1", dropTx: "bob-1", droppedBy: "bob" }]);
-    expect(ok<{ merge: MergeReport }>(await merge(back.item, "m1")).merge.merged).toEqual(["f1"]);
+    expect(ok<{ merge: MergeReport }>(await merge(back.review, "m1")).merge.merged).toEqual(["f1"]);
   });
 
   test("P4: an accept that lifts someone else's drop says so in `undropped`; lifting the review's own does not", async () => {
@@ -596,7 +597,7 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     ok(await drop(projectId, "bob-1", { drops: ["f1"] }));
     // The cached list (planned before bob's drop) still shows f1 to merge.
     expect((await get(item.id)).plan.entries.find((e) => e.origin === "f1")?.status).toBe("willMerge");
-    const accepted = ok<ReviewView>(await decide(item, [["f1", "accept"]]));
+    const accepted = ok<WireReviewView>(await decide(item, [["f1", "accept"]]));
     // `local` holds `review.decide` on main: it may cancel bob's drop, and it is told and audited.
     expect(accepted.undropped).toEqual([{ txId: "f1", dropTx: "bob-1", droppedBy: "bob" }]);
     expect((await plainMerge(projectId, "feature")).dropped).toEqual([]);
@@ -604,9 +605,9 @@ describe("drops someone else made (Task 7 review, round 2)", () => {
     const row = audit.entries.find((e) => e.details.dropTx !== undefined);
     expect(row?.details).toMatchObject({ item: item.id, txId: "f1", dropTx: "bob-1", droppedBy: "other", count: 1 });
     expect(JSON.stringify(row)).toContain("local");
-    const fresh = (await get(item.id)).item;
-    const own = ok<ReviewView>(await decide(fresh, [["f2", "reject"]]));
-    const backAgain = ok<ReviewView>(await decide(own.item, [["f2", "accept"]]));
+    const fresh = (await get(item.id)).review;
+    const own = ok<WireReviewView>(await decide(fresh, [["f2", "reject"]]));
+    const backAgain = ok<WireReviewView>(await decide(own.review, [["f2", "accept"]]));
     expect(backAgain.undropped).toBeUndefined();
   });
 });
@@ -721,8 +722,8 @@ describe("close", () => {
     await branch(projectId, "feature", "ann", ["f1", "f2", "f3"]);
     const item = await request(projectId, "feature");
     ok(await decide(item, [["f1", "accept"], ["f3", "reject"]]));
-    const closed = await call<{ item: ReviewItem }>("review.close", { itemId: item.id, state: "rejected" });
-    expect(closed.item).toMatchObject({ state: "rejected", closedBy: "local:local" });
+    const closed = await call<{ review: WireReviewItem }>("review.close", { itemId: item.id, state: "rejected" });
+    expect(closed.review).toMatchObject({ state: "rejected", closedBy: "local:local" });
     // Accepted, pending and rejected alike: none comes back through a plain merge.
     const plain = await plainMerge(projectId, "feature");
     expect(plain.merged).toEqual([]);
@@ -734,8 +735,8 @@ describe("close", () => {
     await branch(projectId, "feature", "ann", ["f1"]);
     const item = await request(projectId, "feature");
     const before = await head(projectId, "main");
-    const closed = await call<{ item: ReviewItem }>("review.close", { itemId: item.id, state: "dismissed" });
-    expect(closed.item.state).toBe("dismissed");
+    const closed = await call<{ review: WireReviewItem }>("review.close", { itemId: item.id, state: "dismissed" });
+    expect(closed.review.state).toBe("dismissed");
     expect(await head(projectId, "main")).toBe(before);
     expect(await plainMerge(projectId, "feature")).toEqual({ merged: ["f1"], dropped: [] });
   });
@@ -764,19 +765,19 @@ describe("changes requested and the watch", () => {
     const projectId = await project();
     const feature = await branch(projectId, "feature", "ann", ["f1"]);
     const item = await request(projectId, "feature");
-    const seen: Array<{ type: string; item?: ReviewItem }> = [];
+    const seen: Array<{ type: string; item?: WireReviewItem }> = [];
     const watcher = await connect("local");
-    const watch = watcher.stream("review.watch", { projectId }, (v) => seen.push(v as { type: string; item?: ReviewItem }));
+    const watch = watcher.stream("review.watch", { projectId }, (v) => seen.push(v as { type: string; item?: WireReviewItem }));
     await waitFor(() => seen.length >= 1);
-    const asked = ok<ReviewView>(await decide(item, [], { requestChanges: { reason: "too loud" } }));
-    expect(asked.item.state).toBe("changesRequested");
+    const asked = ok<WireReviewView>(await decide(item, [], { requestChanges: { reason: "too loud" } }));
+    expect(asked.review.state).toBe("changesRequested");
     await waitFor(() => seen.some((e) => e.item?.state === "changesRequested"));
     // Someone else's refresh keeps it handed back; the requester's hands it in again.
     const console = await connect("console");
-    expect((await call<ReviewView>("review.refresh", { itemId: item.id }, console)).item.state).toBe("changesRequested");
+    expect((await call<WireReviewView>("review.refresh", { itemId: item.id }, console)).review.state).toBe("changesRequested");
     await commitOn(projectId, feature, "f2", [edit("f2")]);
-    const reopened = await call<ReviewView>("review.refresh", { itemId: item.id });
-    expect(reopened.item.state).toBe("open");
+    const reopened = await call<WireReviewView>("review.refresh", { itemId: item.id });
+    expect(reopened.review.state).toBe("open");
     await waitFor(() => seen.some((e) => e.item?.state === "open"));
     watcher.interrupt(watch.id);
   });

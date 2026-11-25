@@ -9,7 +9,8 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ReviewItem, ReviewView, Session } from "@finisher/contracts";
+import type { ReviewItem, Session } from "@finisher/contracts";
+import type { WireReviewView } from "./support/review-wire.ts";
 import type { BranchView, MergeReport, ReviewPlan } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -124,7 +125,7 @@ async function request(c: NdjsonClient, projectId: string, source: string, more:
   return r;
 }
 
-const viewOf = async (local: NdjsonClient, itemId: string) => ok<ReviewView & { plan: ReviewPlan }>(await local.call("review.get", { itemId }));
+const viewOf = async (local: NdjsonClient, itemId: string) => ok<WireReviewView & { plan: ReviewPlan }>(await local.call("review.get", { itemId }));
 const statuses = (plan: ReviewPlan) => Object.fromEntries(plan.entries.filter((e) => e.branch === plan.sourceHead.branch).map((e) => [e.txId, e.status]));
 const branchOf = async (c: NdjsonClient, projectId: string, branch: string) => ok<{ branches: BranchView[] }>(await c.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === branch)!;
 
@@ -411,7 +412,7 @@ describe("archive at the last writer's end (#352)", () => {
     await end(b, parent.session);
     await endsChecked(b, parent.session.id, co.session.id);
     expect(server.core.store.get(co.session.id)?.status).toBe("ended");
-    expect(ok<ReviewView>(await b.local.call("review.get", { itemId: theirs.review.id })).item.state).toBe("open");
+    expect(ok<WireReviewView>(await b.local.call("review.get", { itemId: theirs.review.id })).review.state).toBe("open");
     expect(await stateOf(b, root)).not.toBe("archived");
     expect(await archives(b, root)).toEqual([]);
   });
@@ -503,8 +504,8 @@ describe("archive at the last writer's end (#352)", () => {
     const s1 = await edit(solo.client, b.projectId, root);
     const s2 = await edit(solo.client, b.projectId, root, 2);
     const { review: item } = await request(solo.client, b.projectId, root);
-    const decided = ok<ReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: s1, decision: "accept" }] }));
-    const merged = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: id() }));
+    const decided = ok<WireReviewView>(await b.local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: s1, decision: "accept" }] }));
+    const merged = ok<{ merge: MergeReport; archived: boolean }>(await b.local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: id() }));
     expect(merged.merge.merged).toEqual([s1]);
     expect(merged.archived).toBe(false);
     ok(await b.local.call("history.drop", { projectId: b.projectId, txId: id(), author: "ann", from: root, into: "main", drops: [s2] }));

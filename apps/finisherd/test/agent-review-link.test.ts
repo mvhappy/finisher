@@ -11,7 +11,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { FinRpcs, type FinRpcTag, type Principal, type ReviewItem, type ReviewView, type Session } from "@finisher/contracts";
+import { FinRpcs, type FinRpcTag, type Principal, type ReviewItem, type Session } from "@finisher/contracts";
+import type { WireReviewView } from "./support/review-wire.ts";
 import type { BranchView } from "@finisher/core-types";
 import { kindVersion } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -152,7 +153,7 @@ describe("a session's review request", () => {
     await edit(a, projectId, root);
     const { review: item, existing } = ok<{ review: ReviewItem; existing: boolean }>(await request(a, projectId, root));
     expect(existing).toBe(false);
-    expect(item).toMatchObject({ kind: "branchReview", state: "open", source: root, target: "main", requestedBy: { principal: `agent:${s.id}` } });
+    expect(item).toMatchObject({ kind: "branchReview", state: "open", source: root, target: "main", requestedBy: { principalId: `agent:${s.id}` } });
     await server.core.reviewLink.settled();
     const head = (await branch(local, projectId, root)).head;
     expect(ready).toEqual([{ sessionId: s.id, projectId, branch: root, headSeq: head, reviewId: item.id }]);
@@ -164,11 +165,11 @@ describe("a session's review request", () => {
     // Its own item: comment, refresh and read; deciding stays a person's.
     ok(await a.call("review.comment", { itemId: item.id, body: "look at the cut" }));
     ok(await a.call("review.refresh", { itemId: item.id }));
-    expect(ok<ReviewView>(await a.call("review.get", { itemId: item.id })).item.id).toBe(item.id);
+    expect(ok<WireReviewView>(await a.call("review.get", { itemId: item.id })).review.id).toBe(item.id);
     expect(code(await a.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [] }))).toBe("SCOPE_DENIED");
     // Asking again answers the open item, is recorded once, and is ready again.
     await edit(a, projectId, root, 1);
-    expect(ok<{ review: ReviewItem; existing: boolean }>(await request(a, projectId, root))).toMatchObject({ existing: true, item: { id: item.id } });
+    expect(ok<{ review: ReviewItem; existing: boolean }>(await request(a, projectId, root))).toMatchObject({ existing: true, review: { id: item.id } });
     await server.core.reviewLink.settled();
     expect(server.core.store.reviews.of(s.id)).toEqual([item.id]);
     expect(ready.map((r) => r.headSeq)).toEqual([head, (await branch(local, projectId, root)).head]);
@@ -191,7 +192,7 @@ describe("a session's review request", () => {
     const { review: item } = ok<{ review: ReviewItem }>(await request(local, projectId, other));
     expect(code(await a.call("review.refresh", { itemId: item.id }))).toBe("BRANCH_NOT_ALLOWED");
     ok(await a.call("review.comment", { itemId: item.id, body: "seen" }));
-    expect(ok<ReviewView>(await a.call("review.get", { itemId: item.id })).item.id).toBe(item.id);
+    expect(ok<WireReviewView>(await a.call("review.get", { itemId: item.id })).review.id).toBe(item.id);
     await server.core.reviewLink.settled();
     expect(ready).toEqual([]);
     expect(server.core.store.reviews.of(s.id)).toEqual([]);
@@ -311,7 +312,7 @@ describe("a session's end", () => {
     const { local, projectId, ready } = await boot();
     const { session: s, client: a } = await start(local, projectId);
     const root = s.rootBranch!;
-    const tryBranch = ok<{ branch: { id: string } }>(await a.call("branch.create", { projectId, txId: id(), author: "x", from: root, name: "try-1" })).branch.id;
+    const tryBranch = ok<{ branchInfo: { id: string } }>(await a.call("branch.create", { projectId, txId: id(), author: "x", from: root, name: "try-1" })).branchInfo.id;
     await edit(a, projectId, tryBranch);
     ok(await request(a, projectId, tryBranch));
     await edit(a, projectId, root, 1);
@@ -389,7 +390,7 @@ describe("critics on child branches", () => {
     expect(kindVersion("review.verdict", "agent")).toBe(1);
     const { session: s, client: a } = await start(local, projectId);
     const root = s.rootBranch!;
-    const tryBranch = ok<{ branch: { id: string } }>(await a.call("branch.create", { projectId, txId: id(), author: "x", from: root, name: "try-1" })).branch.id;
+    const tryBranch = ok<{ branchInfo: { id: string } }>(await a.call("branch.create", { projectId, txId: id(), author: "x", from: root, name: "try-1" })).branchInfo.id;
     const edited = await edit(a, projectId, tryBranch);
     const g = ok<{ mergeId: string }>(await a.call("history.merge", { projectId, txId: id(), author: "x", from: tryBranch, into: root }));
     ok(await request(a, projectId, root));
@@ -409,8 +410,8 @@ describe("a review's merge in the outcome tracker", () => {
     const root = s.rootBranch!;
     const t1 = await edit(a, projectId, root);
     const { review: item } = ok<{ review: ReviewItem }>(await request(a, projectId, root));
-    const decided = ok<ReviewView>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
-    ok(await local.call("review.merge", { itemId: item.id, expect: decided.item.snapshot, idemKey: "m1" }));
+    const decided = ok<WireReviewView>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: t1, decision: "accept" }] }));
+    ok(await local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: "m1" }));
     expect(outcomes(t1)).toEqual([{ verdict: "merged", via: "merge", by: "user", emitted: false }]);
     ok(await confirmed(await server.console(), "agent.session.delete", { sessionId: s.id }));
     expect(outcomes(t1)).toEqual([{ verdict: "merged", via: "merge", by: "user", emitted: false }]);
@@ -478,7 +479,7 @@ describe("the end's two checks, each on its own (#352)", () => {
       underReview: () => false,
       reviewTarget: () => undefined,
       sourceOf: () => undefined,
-      plan: () => (fail.plan === true ? Effect.fail(refused) : Effect.succeed({ conflicts: [], truncated: false, source: { branch: "br1", seq: 2 }, target: { branch: "main", seq: 1 }, entries: [{ origin: "t1", txId: "t1", branch: "br1", seq: 2, kind: "edit", author: "agent:editor:s1", status: "willMerge" }] } as never)),
+      plan: () => (fail.plan === true ? Effect.fail(refused) : Effect.succeed({ conflicts: [], truncated: false, sourceHead: { branch: "br1", seq: 2 }, targetHead: { branch: "main", seq: 1 }, entries: [{ origin: "t1", txId: "t1", branch: "br1", seq: 2, kind: "edit", author: "agent:editor:s1", status: "willMerge" }] } as never)),
       archived: () => Effect.void,
       archiveFinished: (p, b, id) => (archives.push([p, b, id]), fail.archive === true ? Effect.fail(refused) : Effect.succeed(false)),
     };

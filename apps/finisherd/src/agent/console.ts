@@ -131,12 +131,12 @@ async function start(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<
     ...(prompt === undefined || prompt.trim() === "" ? {} : { prompt }),
     ...(Object.keys(budget).length === 0 ? {} : { budget }),
   };
-  const r = await withConnection(ctx, (c) => call<{ session: Session; run?: Run; warnings?: { code: string; message: string; fix?: string }[] }>(c, "agent.session.start", payload));
+  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; run?: Run; warnings?: { code: string; message: string; fix?: string }[] }>(c, "agent.session.start", payload));
   warn(ctx, r.warnings);
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
   else {
-    ctx.output.out(`Started agent session ${r.session.id}: ${sessionLine(r.session)}`);
-    ctx.output.out(r.run === undefined ? `Give it work with: finisherd agent prompt ${r.session.id} <text>` : `Run ${r.run.id} started. Follow it with: finisherd agent watch ${r.session.id}`);
+    ctx.output.out(`Started agent session ${r.sessionInfo.id}: ${sessionLine(r.sessionInfo)}`);
+    ctx.output.out(r.run === undefined ? `Give it work with: finisherd agent prompt ${r.sessionInfo.id} <text>` : `Run ${r.run.id} started. Follow it with: finisherd agent watch ${r.sessionInfo.id}`);
   }
   return 0;
 }
@@ -226,7 +226,7 @@ async function show(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   onlyFlags(ctx.args, "agent show", ["nodes", "json"]);
   const id = idOf("show", rest);
   const r = await withConnection(ctx, async (c) => {
-    const got = await call<{ session: Session; runs: Run[]; approvals: Approval[] }>(c, "agent.session.get", { sessionId: id });
+    const got = await call<{ sessionInfo: Session; runs: Run[]; approvals: Approval[] }>(c, "agent.session.get", { sessionId: id });
     if (!has(ctx.args, "nodes")) return { ...got, nodes: undefined };
     // The stored nodes come first on a watch, then the status: stop at the status.
     const nodes: Node[] = [];
@@ -248,10 +248,10 @@ async function show(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
     return { ...got, nodes };
   });
   if (has(ctx.args, "json")) {
-    ctx.output.out(JSON.stringify(r.nodes === undefined ? { session: r.session, runs: r.runs, approvals: r.approvals } : r));
+    ctx.output.out(JSON.stringify(r.nodes === undefined ? { sessionInfo: r.sessionInfo, runs: r.runs, approvals: r.approvals } : r));
     return 0;
   }
-  const s = r.session;
+  const s = r.sessionInfo;
   ctx.output.out(sessionLine(s));
   if (s.statusReason !== undefined) ctx.output.out(`reason: ${safe(s.statusReason)}`);
   ctx.output.out(`usage: ${s.usage.input} in, ${s.usage.output} out, ${(s.usage.moneyMicros / 1_000_000).toFixed(4)} USD${s.usage.costBasis === undefined ? "" : ` (${s.usage.costBasis})`}`);
@@ -281,9 +281,9 @@ async function control(ctx: CommandContext, verb: "interrupt" | "resume" | "end"
   const prompt = verb === "resume" ? rest.slice(1).join("\n\n") : "";
   const resend = verb === "resume" && has(ctx.args, "resend-returned") ? { resendReturned: true } : {};
   const id = idOf(verb, prompt === "" ? rest : rest.slice(0, 1));
-  const r = await withConnection(ctx, (c) => call<{ session: Session; run?: Run }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
-  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.run === undefined ? { session: r.session } : r));
-  else ctx.output.out(`${sessionLine(r.session)}${verb === "end" && r.session.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.run === undefined ? "" : `\nRun ${r.run.id} started. Follow it with: finisherd agent watch ${id}`}`);
+  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; run?: Run }>(c, `agent.session.${verb}`, { sessionId: id, ...(prompt.trim() === "" ? {} : { prompt }), ...resend }));
+  if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r.run === undefined ? { sessionInfo: r.sessionInfo } : r));
+  else ctx.output.out(`${sessionLine(r.sessionInfo)}${verb === "end" && r.sessionInfo.rootBranch !== undefined ? "  (its branch stays)" : ""}${r.run === undefined ? "" : `\nRun ${r.run.id} started. Follow it with: finisherd agent watch ${id}`}`);
   return 0;
 }
 
@@ -293,7 +293,7 @@ async function rollback(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   const id = idOf("rollback", rest);
   const to = one(ctx.args, "to-run");
   if (to === undefined || !/^\d+$/.test(to)) usage("agent rollback needs --to-run <seq>, a run's number (0: before the first)", "List the runs with `finisherd agent show <id>`.");
-  type Answer = { session: Session; undone: string[]; branches: string[]; conversation: "rolledBack" | "kept"; restored?: string[]; archivedBranches?: string[]; warnings?: AgentWarning[] };
+  type Answer = { sessionInfo: Session; undone: string[]; branches: string[]; conversation: "rolledBack" | "kept"; restored?: string[]; archivedBranches?: string[]; warnings?: AgentWarning[] };
   const r = await withConnection(ctx, (c) => call<Answer>(c, "agent.session.rollback", { sessionId: id, toRun: Number(to) }));
   if (has(ctx.args, "json")) {
     ctx.output.out(JSON.stringify(r));
@@ -304,7 +304,7 @@ async function rollback(ctx: CommandContext, rest: ReadonlyArray<string>): Promi
   if ((r.archivedBranches ?? []).length > 0) ctx.output.out(`Left archived branch(es) as they were: ${safe(r.archivedBranches!.join(", "))}.`);
   if (r.conversation === "kept") ctx.output.out("Its provider keeps the later runs in its own history (it cannot roll back); the session goes on from there.");
   for (const w of r.warnings ?? []) ctx.output.err(`finisherd: warning: ${safe(w.code)}: ${safe(w.message)}`);
-  ctx.output.out(sessionLine(r.session));
+  ctx.output.out(sessionLine(r.sessionInfo));
   return 0;
 }
 
@@ -427,7 +427,7 @@ async function remove(ctx: CommandContext, rest: ReadonlyArray<string>): Promise
   const id = idOf("delete", rest);
   requireTty(ctx.prompt, "agent delete");
   await withConnection(ctx, async (c) => {
-    const { session } = await call<{ session: Session }>(c, "agent.session.get", { sessionId: id });
+    const { sessionInfo: session } = await call<{ sessionInfo: Session }>(c, "agent.session.get", { sessionId: id });
     return confirmed(
       c,
       ctx.prompt,

@@ -104,7 +104,7 @@ async function fixture(): Promise<Fixture> {
   const e = await Engine.create(join(root, "sd"), join(root, "p"), "Demo", "30");
   engines.push(e);
   await e.commit(JSON.stringify({ txId: "m0", author: "u", branch: "main", baseRev: 0, schemaVersion: SCHEMA_VERSION, ops: [addAsset()] }));
-  const shared = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branch: BranchView }).branch.id;
+  const shared = (JSON.parse(await e.branchCreate(JSON.stringify({ txId: "b-shared", author: A, name: "shared", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
   const gates: Gates = {};
   const plans: string[] = [];
   const writes: unknown[] = [];
@@ -300,7 +300,7 @@ describe("the load sweep (#367)", () => {
     const n = SWEEP_MAX + 1;
     const roots: BranchView[] = Array.from({ length: n }, (_, i) => ({ id: `br${i + 1}`, name: `agent.editor-${i + 1}`, display: `agent.editor-${i + 1}`, author: `agent:editor:s${i + 1}`, forkSeq: 1, head: 2, parent: "main", state: "active" }));
     const planned: string[] = [];
-    const plan = (from: string, into: string): ReviewPlan => ({ conflicts: [], truncated: false, source: { branch: from, seq: 2 }, target: { branch: into, seq: 1 }, entries: [] }) as unknown as ReviewPlan;
+    const plan = (from: string, into: string): ReviewPlan => ({ conflicts: [], truncated: false, sourceHead: { branch: from, seq: 2 }, targetHead: { branch: into, seq: 1 }, entries: [] }) as unknown as ReviewPlan;
     const engine: ReviewEngine = {
       resolveBranch: (_p, ref) => Effect.succeed(ref),
       branches: () => Effect.succeed(roots),
@@ -421,7 +421,7 @@ describe("the sweep's memory and its candidates (#367 review)", () => {
     const f = await fixture();
     const live: string[] = [B];
     f.w.bindWriters(() => [...live]);
-    const second = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-second", author: A, name: "second", from: "main" }))) as { branch: BranchView }).branch.id;
+    const second = (JSON.parse(await f.e.branchCreate(JSON.stringify({ txId: "b-second", author: A, name: "second", from: "main" }))) as { branchInfo: BranchView }).branchInfo.id;
     await f.commitAs(A, "a1");
     expect(await mergeAll(f, (await request(f)).item, "m1")).toBe(false);
     // Merged last: the load plans it first.
@@ -479,7 +479,7 @@ describe("refused roots (#367 review)", () => {
         Effect.sync(() => {
           planned.push(from);
           const entries = left.has(from) ? [{ origin: "t", txId: "t", branch: from, seq: 2, kind: "edit", author: "a", status: "willMerge" }] : [];
-          return { conflicts: [], truncated: false, source: { branch: from, seq: 2 }, target: { branch: into, seq: 1 }, entries } as unknown as ReviewPlan;
+          return { conflicts: [], truncated: false, sourceHead: { branch: from, seq: 2 }, targetHead: { branch: into, seq: 1 }, entries } as unknown as ReviewPlan;
         }),
       write: (_p, _op, payload) => {
         const b = roots.find((r) => r.id === (payload as unknown as { branch: string }).branch)!;

@@ -139,7 +139,7 @@ describe("outcomes on a server", () => {
     ok(await call(local, "history.cherryPick", { projectId, origin: picked, into: "main" }));
     expect(outcomes(picked)).toEqual([{ verdict: "merged", via: "merge", by: "user" }]);
     // Inside the subtree: the agent merges a child into its root.
-    const child = ok<{ branch: { id: string } }>(await call(a, "branch.create", { projectId, from: root, name: "try-1" })).branch.id;
+    const child = ok<{ branchInfo: { id: string } }>(await call(a, "branch.create", { projectId, from: root, name: "try-1" })).branchInfo.id;
     const inChild = await edit(a, projectId, child, 5);
     const g = ok<{ committed: Array<{ tx: { txId: string } }> }>(await call(a, "history.merge", { projectId, from: child, into: root }));
     const copy = g.committed[0]!.tx.txId;
@@ -155,7 +155,7 @@ describe("outcomes on a server", () => {
     const { local, projectId } = await setUp();
     const { session: s, client: a } = await session(local, projectId);
     const root = s.rootBranch!;
-    const child = ok<{ branch: { id: string } }>(await call(a, "branch.create", { projectId, from: root, name: "try-1" })).branch.id;
+    const child = ok<{ branchInfo: { id: string } }>(await call(a, "branch.create", { projectId, from: root, name: "try-1" })).branchInfo.id;
     const edited = await edit(a, projectId, child);
     const g = ok<{ mergeId: string }>(await call(a, "history.merge", { projectId, from: child, into: root }));
     // A critic session on a branch of the editor's root reverts the editor's merge there.

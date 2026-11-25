@@ -122,7 +122,7 @@ async function setup() {
   const records = async (since: number, branch = "main") => JSON.parse(await engine.opsSince(branch, since)) as Array<{ tx: { author: string; ops: Array<Record<string, unknown>> } }>;
   const rev = async (branch = "main") => JSON.parse(await engine.snapshot(branch)).rev as number;
   const branch = async (name: string): Promise<string> =>
-    (JSON.parse(await engine.branchCreate(JSON.stringify({ txId: `b-${name}`, author: "test", name, from: "main" }))) as { branch: { id: string } }).branch.id;
+    (JSON.parse(await engine.branchCreate(JSON.stringify({ txId: `b-${name}`, author: "test", name, from: "main" }))) as { branchInfo: { id: string } }).branchInfo.id;
   /** A generated file of `size` bytes in the project folder, added as an image asset without a hash (as a file over 256 MiB is). */
   const addLarge = async (name: string, size: number, hashed = false, fingerprint?: string) => {
     mkdirSync(dir, { recursive: true });
@@ -380,7 +380,7 @@ describe("asset.hash through the chain (B2, N1)", () => {
   test("an agent session's principal gets the hash with wait; another branch than its own is refused", async () => {
     const { engine, fill, addLarge } = await setup();
     const { path, id } = await addLarge("big.bin", MiB);
-    const mine = (JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b-mine", author: `agent:${AGENT}`, name: "mine", from: "main" }))) as { branch: { id: string } }).branch.id;
+    const mine = (JSON.parse(await engine.branchCreate(JSON.stringify({ txId: "b-mine", author: `agent:${AGENT}`, name: "mine", from: "main" }))) as { branchInfo: { id: string } }).branchInfo.id;
     const ids: Record<string, string> = { main: "main", mine, [mine]: mine };
     const resolveBranch = (_p: string, ref: string) => (ids[ref] === undefined ? Effect.fail(finError("BRANCH_NOT_FOUND", ref, {})) : Effect.succeed(ids[ref]!));
     const projects: ChainProjects = {

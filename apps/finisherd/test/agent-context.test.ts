@@ -66,9 +66,11 @@ function card(s: Session, command: string, expiresAt = Date.now() + 3_600_000) {
   return store().openApproval({ sessionId: s.id, kind: "rule", subject: { command, rule: "r", layer: "local" }, argsHash: `h-${++n}`, expiresAt }).approval;
 }
 
-const context = async (c: NdjsonClient, payload: Record<string, unknown> = {}) => ok<AgentContextSuccess>(await c.call("agent.context", { projectId, ...payload }));
+/** The answer as sent: the budget lines are `budgets` on the wire (#571). */
+type ContextWire = typeof AgentContextSuccess.Encoded;
+const context = async (c: NdjsonClient, payload: Record<string, unknown> = {}) => ok<ContextWire>(await c.call("agent.context", { projectId, ...payload }));
 
-const line = (budget: NonNullable<AgentContextSuccess["budget"]>, kind: string) => budget.find((l) => l.kind === kind)!;
+const line = (budget: NonNullable<ContextWire["budgets"]>, kind: string) => budget.find((l) => l.kind === kind)!;
 
 describe("agent.context", () => {
   test("context_for_session: every field for a draft editor session with a child and an open card", async () => {
@@ -86,11 +88,11 @@ describe("agent.context", () => {
     expect(got.role).toBe("editor");
     expect(got.harness).toBe("builtin");
     expect(got.model).toBe(session.model);
-    expect(got.budget!.map((l) => l.kind)).toEqual([...CONTEXT_BUDGET_KINDS]);
-    expect(line(got.budget!, "tokens")).toEqual({ kind: "tokens", limit: DEFAULT_BUDGET.tokens, used: 0, reserved: 0, left: DEFAULT_BUDGET.tokens });
-    expect(line(got.budget!, "moneyMicros").limit).toBe(DEFAULT_BUDGET.moneyMicros);
-    expect(line(got.budget!, "modelCalls")).toEqual({ kind: "modelCalls", limit: DEFAULT_BUDGET.modelCallsPerRun, used: 0, reserved: 0, left: DEFAULT_BUDGET.modelCallsPerRun });
-    expect(line(got.budget!, "toolCalls").limit).toBe(DEFAULT_BUDGET.toolCallsPerRun);
+    expect(got.budgets!.map((l) => l.kind)).toEqual([...CONTEXT_BUDGET_KINDS]);
+    expect(line(got.budgets!, "tokens")).toEqual({ kind: "tokens", limit: DEFAULT_BUDGET.tokens, used: 0, reserved: 0, left: DEFAULT_BUDGET.tokens });
+    expect(line(got.budgets!, "moneyMicros").limit).toBe(DEFAULT_BUDGET.moneyMicros);
+    expect(line(got.budgets!, "modelCalls")).toEqual({ kind: "modelCalls", limit: DEFAULT_BUDGET.modelCallsPerRun, used: 0, reserved: 0, left: DEFAULT_BUDGET.modelCallsPerRun });
+    expect(line(got.budgets!, "toolCalls").limit).toBe(DEFAULT_BUDGET.toolCallsPerRun);
     expect(got.approvals).toEqual([{ id: asked.id, kind: "rule", command: "checkpoint" }]);
     expect(got.approvalsTotal).toBe(1);
     expect(got.children).toEqual([{ session: kid.id, role: "fixer", status: kid.status }]);
@@ -173,7 +175,7 @@ describe("agent.context", () => {
     const ledger = store().ledger();
     ledger.add(session.id, "tokens", { used: 1_500, reserved: 500 });
     ledger.add(session.id, "money", { used: DEFAULT_BUDGET.moneyMicros + 7, reserved: 3 });
-    const { budget } = await context(await clientOf(session), { only: "budget" });
+    const { budgets: budget } = await context(await clientOf(session), { only: "budget" });
     expect(line(budget!, "tokens")).toEqual({ kind: "tokens", limit: DEFAULT_BUDGET.tokens, used: 1_500, reserved: 500, left: DEFAULT_BUDGET.tokens - 2_000 });
     expect(line(budget!, "moneyMicros")).toEqual({ kind: "moneyMicros", limit: DEFAULT_BUDGET.moneyMicros, used: DEFAULT_BUDGET.moneyMicros + 7, reserved: 3, left: 0 });
     // The run's call caps hold nothing in reserve.
@@ -183,8 +185,8 @@ describe("agent.context", () => {
   test("budget_only_answer_is_budget", async () => {
     const { session } = await open(server.core, local, projectId, { mode: "draft" });
     const got = await context(await clientOf(session), { only: "budget" });
-    expect(Object.keys(got)).toEqual(["budget"]);
-    expect(got.budget!.map((l) => l.kind)).toEqual([...CONTEXT_BUDGET_KINDS]);
+    expect(Object.keys(got)).toEqual(["budgets"]);
+    expect(got.budgets!.map((l) => l.kind)).toEqual([...CONTEXT_BUDGET_KINDS]);
     // A person has no budget: the part is empty, never another session's.
     expect(await context(local, { only: "budget" })).toEqual({});
   });

@@ -201,12 +201,12 @@ describe("handlers", () => {
     expect((await h.call<{ libraries: unknown[] }>("library.list", {})).libraries).toHaveLength(1);
     const status = await h.call<{ library: { counts: Record<string, number> }; stages: unknown[] }>("library.status", { id: "raw" });
     expect(Object.values(status.library.counts).reduce((a, b) => a + b, 0)).toBe(4);
-    const listing = await h.call<{ dir: { display: string }; dirs: Array<{ name: string; display: string }>; files: Array<{ name: string; display: string }> }>("library.files", { id });
-    expect(listing.dir.display).toBe("");
+    const listing = await h.call<{ folder: { display: string }; dirs: Array<{ name: string; display: string }>; files: Array<{ name: string; display: string }> }>("library.files", { id });
+    expect(listing.folder.display).toBe("");
     expect(listing.dirs.map((d) => [d.name, d.display])).toEqual([["clips", "clips"]]);
     expect(listing.files.map((f) => f.display)).toEqual(["a.png", "b.mov"]);
-    const sub = await h.call<{ dir: { display: string }; files: Array<{ display: string }>; next?: string }>("library.files", { id, dir: "clips/", limit: 1 });
-    expect(sub.dir.display).toBe("clips");
+    const sub = await h.call<{ folder: { display: string }; files: Array<{ display: string }>; next?: string }>("library.files", { id, dir: "clips/", limit: 1 });
+    expect(sub.folder.display).toBe("clips");
     expect(sub.files.map((f) => f.display)).toEqual(["clips/c.png"]);
     expect(sub.next).toBeDefined();
     const page2 = await h.call<{ files: Array<{ display: string }> }>("library.files", { id, dir: "clips", limit: 1, cursor: sub.next });
@@ -220,8 +220,9 @@ describe("handlers", () => {
     expect(hits.stale).toBe(false);
     expect((await h.call<{ hits: unknown[] }>("library.search", { query: "interview", libraries: ["RAW"] })).hits).toHaveLength(1);
     expect((await h.fail("library.search", { query: "x", libraries: ["nope"] })).code).toBe("LIBRARY_NOT_FOUND");
-    const scan = await h.call<{ job: { id: string; params: unknown } }>("library.scan", { id: "raw", dirs: ["clips"] });
-    expect(scan.job.params).toEqual({});
+    const scan = await h.call<{ job: string; state: string }>("library.scan", { id: "raw", dirs: ["clips"] });
+    // The scan names its job by id, with its state (#571).
+    expect(scan).toEqual({ job: expect.any(String), state: expect.any(String) });
     expect((await h.fail("library.scan", { id: "raw", dirs: ["nope"] })).code).toBe("FILE_NOT_FOUND");
     const set = await h.call<{ library: { name: string; state: string } }>("library.set", { id: "raw", name: "Footage", paused: true });
     expect(set.library).toMatchObject({ name: "Footage", state: "paused" });
@@ -276,8 +277,8 @@ describe("handlers", () => {
     const rig = await liveRig();
     const { h, id } = await addAndScan(rig, root);
     for (const f of ["a.mov", "b.mov"]) rmSync(join(root, "d", f));
-    const scan = await h.call<{ job: { id: string } }>("library.scan", { id, dirs: ["d"] });
-    expect((await rig.t.wait(scan.job.id, 30_000)).state).toBe("succeeded");
+    const scan = await h.call<{ job: string }>("library.scan", { id, dirs: ["d"] });
+    expect((await rig.t.wait(scan.job, 30_000)).state).toBe("succeeded");
     // A directory that suddenly lists nothing is only suspect until a later listing says so (Decision 25).
     const status = await h.call<{ library: { warnings: Array<{ code: string; message: string; details?: { dir?: string } }> } }>("library.status", { id });
     expect(status.library.warnings).toContainEqual(expect.objectContaining({ code: "DIR_EMPTY_SUSPECT", details: { dir: "d" } }));

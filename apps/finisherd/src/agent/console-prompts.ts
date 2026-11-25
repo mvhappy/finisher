@@ -39,11 +39,11 @@ export async function agentRun(ctx: CommandContext, rest: ReadonlyArray<string>)
   const opt = (flag: string, key: string) => (one(ctx.args, flag) === undefined ? {} : { [key]: one(ctx.args, flag) });
   const params = paramsOf(all(ctx.args, "param"));
   const payload = { projectId: await projectArg(project), name, ...(Object.keys(params).length === 0 ? {} : { params }), ...opt("harness", "harness"), ...opt("provider", "provider"), ...opt("model", "model"), ...opt("title", "title") };
-  const r = await withConnection(ctx, (c) => call<{ session: Session; run?: Run }>(c, "agent.savedPrompt.run", payload));
+  const r = await withConnection(ctx, (c) => call<{ sessionInfo: Session; run?: Run }>(c, "agent.savedPrompt.run", payload));
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
   else {
-    ctx.output.out(`Started agent session ${r.session.id}: ${sessionLine(r.session)}`);
-    if (r.run !== undefined) ctx.output.out(`Run ${r.run.id} started. Follow it with: finisherd agent watch ${r.session.id}`);
+    ctx.output.out(`Started agent session ${r.sessionInfo.id}: ${sessionLine(r.sessionInfo)}`);
+    if (r.run !== undefined) ctx.output.out(`Run ${r.run.id} started. Follow it with: finisherd agent watch ${r.sessionInfo.id}`);
   }
   return 0;
 }

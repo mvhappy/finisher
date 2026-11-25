@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ReviewItem } from "@finisher/contracts";
+import type { WireReviewItem } from "./support/review-wire.ts";
 import type { BranchView } from "@finisher/core-types";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -105,10 +105,10 @@ async function branch(projectId: string, name: string, by: string, txIds: Readon
   return made.branchInfo.id;
 }
 
-const items = async (projectId: string, state?: string) => (await call<{ items: ReviewItem[] }>("review.list", { projectId, kind: "branchReview", ...(state === undefined ? {} : { state }) })).items;
+const items = async (projectId: string, state?: string) => (await call<{ reviews: WireReviewItem[] }>("review.list", { projectId, kind: "branchReview", ...(state === undefined ? {} : { state }) })).reviews;
 
 /** Loads the project again (a restart or a close) and waits until the items stop changing. */
-async function reload(projectId: string, how: "restart" | "close"): Promise<ReviewItem[]> {
+async function reload(projectId: string, how: "restart" | "close"): Promise<WireReviewItem[]> {
   if (how === "restart") {
     await stop();
     await start();
@@ -120,7 +120,7 @@ async function reload(projectId: string, how: "restart" | "close"): Promise<Revi
 }
 
 /** The items once two reads 150 ms apart agree (the re-derivation runs in the background). */
-async function settled(projectId: string): Promise<ReviewItem[]> {
+async function settled(projectId: string): Promise<WireReviewItem[]> {
   let last = JSON.stringify((await items(projectId)).map((i) => i.id).sort());
   for (let i = 0; i < 100; i++) {
     await new Promise((r) => setTimeout(r, 150));
@@ -145,7 +145,7 @@ describe("re-derivation", () => {
     ok(await local.call("history.merge", { projectId, txId: "merge-d", author: "ann", from: merged, into: "main" }));
     // Already reviewed (the person dismissed it): not made again.
     const reviewed = await branch(projectId, "seen-work", AGENT, ["s1"]);
-    const seen = (await call<{ item: ReviewItem }>("review.request", { projectId, source: reviewed, title: "Look" })).item;
+    const seen = (await call<{ review: WireReviewItem }>("review.request", { projectId, source: reviewed, title: "Look" })).review;
     ok(await local.call("review.close", { itemId: seen.id, state: "dismissed" }));
     expect(await items(projectId)).toHaveLength(1);
 
@@ -189,8 +189,8 @@ describe("re-derivation", () => {
   test("rederive_after_a_partial_merge_reviews_what_is_left", async () => {
     const projectId = await project();
     const a = await branch(projectId, "agent-work", AGENT, ["a1", "a2"]);
-    const item = (await call<{ item: ReviewItem }>("review.request", { projectId, source: a, title: "Look" })).item;
-    const decided = ok<{ review: ReviewItem }>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "a1", decision: "accept" }] }));
+    const item = (await call<{ review: WireReviewItem }>("review.request", { projectId, source: a, title: "Look" })).review;
+    const decided = ok<{ review: WireReviewItem }>(await local.call("review.decide", { itemId: item.id, expect: item.snapshot, decisions: [{ txId: "a1", decision: "accept" }] }));
     ok(await local.call("review.merge", { itemId: item.id, expect: decided.review.snapshot, idemKey: "pm-1" }));
     expect((await items(projectId, "merged")).map((i) => i.id)).toEqual([item.id]);
     // a2 is still unmerged on an active branch: the next load reviews it, a1 is not listed.

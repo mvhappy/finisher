@@ -200,8 +200,8 @@ async function setEnabled(ctx: CommandContext, sub: "enable" | "disable", rest: 
   onlyFlags(ctx.args, `plugin ${sub}`, []);
   const { id } = idAndVersion(`plugin ${sub}`, rest, false);
   requireTty(ctx.prompt, `plugin ${sub}`);
-  const { plugin: row } = await withConnection(ctx, (c) =>
-    confirmed<{ plugin: InstalledRow }>(c, ctx.prompt, `This ${sub}s ${id} on this server.`, proceed, `plugin.${sub}`, { id }),
+  const { installed: row } = await withConnection(ctx, (c) =>
+    confirmed<{ installed: InstalledRow }>(c, ctx.prompt, `This ${sub}s ${id} on this server.`, proceed, `plugin.${sub}`, { id }),
   );
   ctx.output.out(`${safe(row.id)} is now ${row.enabled ? "enabled" : "disabled"}.`);
   return 0;

@@ -133,8 +133,8 @@ describe("reach on a server", () => {
     const root = s1.rootBranch!;
     const sibling = s2.rootBranch!;
     // A branch beneath its root, made by the session itself.
-    const child = ok<{ branch: { id: string; createdBy: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branch;
-    expect(child.createdBy).toBe(sessionAuthor(s1));
+    const child = ok<{ branchInfo: { id: string; author: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branchInfo;
+    expect(child.author).toBe(sessionAuthor(s1));
     expect(code(await write(a, "branch.create", { projectId, from: "main", name: "escape" }))).toBe("BRANCH_NOT_ALLOWED");
     expect(code(await write(a, "branch.create", { projectId, from: sibling, name: "escape" }))).toBe("BRANCH_NOT_ALLOWED");
     const at = async (branch: string) => commit(a, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch });
@@ -176,7 +176,7 @@ describe("reach on a server", () => {
     expect(ok<{ branches: Array<{ id: string; parent?: string }> }>(await local.call("branch.list", { projectId, all: true })).branches.find((x) => x.id === fork)?.parent).toBe(root);
     const at = async (c: NdjsonClient, branch: string) => code(await commitAtHead(c, projectId, { ...tx(id(), 1, [insert(0, 1, asset)]), branch }));
     // Each one's try, beneath the shared root.
-    const tryOf = async (c: NdjsonClient, name: string) => ok<{ branch: { id: string } }>(await write(c, "branch.create", { projectId, from: root, name })).branch.id;
+    const tryOf = async (c: NdjsonClient, name: string) => ok<{ branchInfo: { id: string } }>(await write(c, "branch.create", { projectId, from: root, name })).branchInfo.id;
     const ta = await tryOf(a, "try-a");
     const tb = await tryOf(b, "try-b");
     for (const [who, c] of [["the parent", a], ["the co-writer", b]] as const) {
@@ -242,7 +242,7 @@ describe("reach on a server", () => {
   test("agent.self and agent.self.try: the session's own default and tries, inside its subtree only", async () => {
     const { local, projectId, s1, s2, a } = await setUp();
     const root = s1.rootBranch!;
-    const child = ok<{ branch: { id: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branch.id;
+    const child = ok<{ branchInfo: { id: string } }>(await write(a, "branch.create", { projectId, from: root, name: "try-1" })).branchInfo.id;
     type Self = { sessionId: string; projectId: string; rootBranch?: string; defaultBranch: string; tries: Array<{ branch: string; previousDefault: string }> };
     expect(ok<Self>(await a.call("agent.self", {}))).toEqual({ sessionId: s1.id, projectId, rootBranch: root, defaultBranch: root, tries: [] });
     expect(ok<Self>(await a.call("agent.self.try", { action: "record", branch: "try-1" })).tries).toEqual([{ branch: child, previousDefault: root }]);

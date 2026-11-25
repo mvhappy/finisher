@@ -64,7 +64,7 @@ describe("storage RPCs", () => {
     const report = ok<{ ok: boolean; checks: unknown[] }>(await c.call("project.verify", { projectId }));
     expect(report.ok).toBe(true);
     expect(report.checks.length).toBeGreaterThan(0);
-    expect(ok<{ skipped: unknown }>(await c.call("project.compact", { projectId }))).toHaveProperty("skipped");
+    expect(ok<{ skipReason: unknown }>(await c.call("project.compact", { projectId }))).toHaveProperty("skipReason");
     expect(ok(await c.call("project.recover", { projectId }))).toMatchObject({ groups: [], created: [], committed: [], manual: null });
     expect(ok(await c.call("project.acknowledgeRewind", { projectId, branch: "main", generation: 1 }))).toEqual({ acknowledged: false });
     // A branch name is resolved like snapshot and subscribe do: unknown is an error, not `false`.
