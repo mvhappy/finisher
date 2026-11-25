@@ -6,20 +6,24 @@ shapes (items 1, 3, 4, 5, 7, 18–31) with the output conventions as a check; th
 with only the rpc-scoped sessionId/child of stored agent records.
 
 ## Status
-- Checker: allow-list entries need a scope; a stale entry fails (OUTPUT_EXCEPTION_STALE).
-- RPC side done (contracts encodeKeys/transforms, fin-store and fin-plugin-api serde renames):
-  rpc findings are only sessionId/child.
-- fin crate side of the last renames (scalar-or-list lists, *Id refs, review/installed/
-  sessionInfo/branchInfo/folder/budgets/steps) in progress; then fin-outputs regen and the
-  fin-scoped allow-list entries go.
-- Arch spec D39 as-built note (§9 rule 12) and agent spec §11.2 written.
+- Done: every item and key rename; allow-list = rpc sessionId/child only; stale or unscoped
+  entries fail the check; arch spec D39 note (§9 rule 12) and agent spec §11.2; RPC fixtures
+  recaptured; console reads the wire names.
+- Ready for review and merge into sp4c-edit-breadth (not merged).
 
 ## Next step
-- Finish the fin side; `pnpm regen`; empty the fin entries; run the verification set.
+- Review; merge; close #571 citing the merge commit.
 
 ## Blockers/questions
-- none
+- Inputs keep their old forms (library.add|set kinds "all", poll "demand"|n): decide whether
+  they should also take the list/tagged forms.
+- Streams (library.watch, review.watch) still mix `library`/`item` types: not checked.
+- agent-console "--kind raises another kind" tests fail here (session interrupted before the
+  budget card opens; runtime-engine stop(), not this branch): confirm on base, file if so.
+- library/stages "pumping" fail with ASSET_UNREADABLE EACCES and fin-store scan
+  non_utf8_names_are_foreign fails on /dev/shm here: environment, confirm on base.
 
 ## Last verification
-- tsc clean: apps/finisherd, packages/contracts, packages/preview.
-- rpc conventions: only the two kept sessionId/child findings.
+- cargo test -p fin (FIN_REQUIRE_SERVER=1), every test binary and --bin fin: pass.
+- clippy fin, fin-store, fin-plugin-api, fin-core -D warnings: clean; pnpm regen: fixpoint.
+- gates: 54/55 (exports-pin typecheck, #696).
