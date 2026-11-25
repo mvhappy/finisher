@@ -719,7 +719,7 @@ impl Fake {
 
 #[test]
 fn render_watch_lagging_rewatches() {
-    let ev = |kind: &str, v: Value| json!({ "type": kind, "job": v });
+    let ev = |kind: &str, v: Value| json!({ "type": kind, "jobView": v });
     let mut progress = view("running", None);
     progress["progress"] =
         json!({ "done": 5, "total": 15, "unit": "frames", "phase": "video", "updatedAt": 1 });
@@ -761,7 +761,7 @@ fn render_watch_lagging_rewatches() {
 /// change: an unknown event carrying a failed view neither ends the follow nor is shown.
 #[test]
 fn render_watch_skips_unknown_event_types() {
-    let ev = |kind: &str, v: Value| json!({ "type": kind, "job": v });
+    let ev = |kind: &str, v: Value| json!({ "type": kind, "jobView": v });
     let fake = Fake::start(
         vec![Watch::Hold(vec![
             ev("state", view("running", None)),
@@ -794,7 +794,7 @@ fn render_watch_skips_unknown_event_types() {
 #[cfg(unix)]
 #[test]
 fn render_second_interrupt_exits() {
-    let ev = json!({ "type": "state", "job": view("running", None) });
+    let ev = json!({ "type": "state", "jobView": view("running", None) });
     let fake = Fake::start(vec![Watch::Hold(vec![ev])], json!({}));
     let mut running = Running::spawn(fake.cmd(&["render", "--template", "av1-web"]));
     running.wait_for("\"render\"", Duration::from_secs(30));
@@ -821,7 +821,7 @@ fn render_pack_template_reference() {
         { "name": "@acme/pack:reel", "title": "Reel", "templateVersion": 2, "videoCodec": "av1", "audioCodec": "opus",
           "pack": { "id": "@acme/pack", "version": "1.0.0" }, "supported": true },
     ] });
-    let ev = json!({ "type": "state", "job": view("succeeded", Some(report())) });
+    let ev = json!({ "type": "state", "jobView": view("succeeded", Some(report())) });
     let fake = Fake::start(vec![Watch::Hold(vec![ev])], templates);
     let out = fake
         .cmd(&["render", "--template", "@acme/pack:reel", "--json"])
@@ -937,7 +937,7 @@ fn render_interrupt_says_when_the_cancel_fails() {
 #[cfg(unix)]
 #[test]
 fn render_interrupt_after_success_prints_report_and_exits_130() {
-    let ev = json!({ "type": "state", "job": view("succeeded", None) });
+    let ev = json!({ "type": "state", "jobView": view("succeeded", None) });
     let answers = Answers {
         get: Some((
             Duration::from_millis(1500),
@@ -971,7 +971,7 @@ fn render_interrupt_after_success_prints_report_and_exits_130() {
 /// cancelled.
 #[test]
 fn render_follow_ends_with_wait_timeout_and_leaves_the_export_running() {
-    let ev = json!({ "type": "state", "job": view("running", None) });
+    let ev = json!({ "type": "state", "jobView": view("running", None) });
     let fake = Fake::start(vec![Watch::Hold(vec![ev])], json!({}));
     let out = fake
         .cmd(&["render", "--template", "av1-web"])

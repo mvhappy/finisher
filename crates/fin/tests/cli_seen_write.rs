@@ -98,7 +98,7 @@ impl Fake {
             match tag {
                 "project.open" => Reply::Ok(json!({ "projectId": PROJECT })),
                 "snapshot.get" => Reply::Ok(snapshot),
-                "tx.get" => Reply::Ok(Value::Null),
+                "tx.get" => Reply::Ok(json!({ "kind": "unseen" })),
                 "tx.commit" => commit(commits.fetch_add(1, Ordering::Relaxed), p),
                 "auth.whoami" => {
                     Reply::Ok(json!({ "principal": { "kind": "local", "id": "local" } }))

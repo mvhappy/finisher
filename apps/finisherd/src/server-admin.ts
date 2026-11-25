@@ -48,17 +48,18 @@ export interface AdminDeps {
 
 /**
  * The standing warning while job workers run unconfined (5C-2 Decision 9, spec §6.2; plan 7C
- * Decision 23): the `worker` profile's status, with the job host's spawner (`sandbox`). A host
+ * Decision 23): the `worker` profile's status, with the job host's spawner (`details.sandbox`,
+ * the one warning shape, #571). A host
  * whose spawner does not apply the profile (`caps.profiles.worker`, plan 7C Task 7) warns even
  * where the profile could be enforced.
  */
 export function sandboxWarning(caps: JobHostCaps, status: SandboxStatus = currentSandboxStatus()): Record<string, unknown> | undefined {
   const w = profileWarning("worker", status.os, status.worker);
   if (w === undefined && caps.profiles.worker === "enforced") return undefined;
-  if (w !== undefined) return { ...w, sandbox: caps.sandbox };
+  if (w !== undefined) return { ...w, details: { ...w.details, sandbox: caps.sandbox } };
   // The profile could be enforced, but the job host's spawner does not apply it.
   const base = profileWarning("worker", status.os, { kind: "disabled", reason: "profileNotReady" });
-  return { ...base, details: { ...base?.details, reason: "spawnerUnconfined" }, sandbox: caps.sandbox };
+  return { ...base, details: { ...base?.details, reason: "spawnerUnconfined", sandbox: caps.sandbox } };
 }
 
 /**

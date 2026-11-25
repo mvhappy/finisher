@@ -1041,7 +1041,7 @@ fn add_library(host: &AgentHost) {
         "library.add",
         json!({ "root": root.to_str().unwrap(), "name": "Raw" }),
     );
-    let job = added["job"]["id"].as_str().unwrap();
+    let job = added["jobView"]["id"].as_str().unwrap();
     let waited = ok(host.fin(&host.server.root, &["wait", job, "--timeout", "120"]));
     assert_eq!(waited["jobs"][0]["state"], "succeeded", "{waited}");
 }

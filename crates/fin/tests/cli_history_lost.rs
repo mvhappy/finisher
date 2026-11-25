@@ -49,6 +49,7 @@ fn answer(frame: &Value) -> Value {
             frame,
             json!({ "branches": [{ "name": "main", "branchId": "01main", "archived": false }] }),
         ),
+        "tx.get" => ok(frame, json!({ "kind": "unseen" })),
         _ => ok(frame, Value::Null),
     }
 }

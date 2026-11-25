@@ -293,9 +293,14 @@ fn replay_storage(server: &Server, subst: &[(String, String)], project_id: &str,
         );
     }
     let got = Conn::open(server, subst).replay("tx-get");
-    assert_eq!(got["exit"]["value"]["tx"]["txId"], "tx-1", "{got}");
+    // Tagged on the wire (#571).
+    assert_eq!(got["exit"]["value"]["kind"], "committed", "{got}");
+    assert_eq!(
+        got["exit"]["value"]["record"]["tx"]["txId"], "tx-1",
+        "{got}"
+    );
     let unknown = Conn::open(server, subst).replay("tx-get-unknown");
-    assert_eq!(unknown["exit"]["value"], Value::Null);
+    assert_eq!(unknown["exit"]["value"], json!({ "kind": "unseen" }));
     replay_fonts(server, subst);
     let stale = Conn::open(server, subst).replay("tx-commit-stale");
     assert_eq!(
@@ -530,7 +535,10 @@ fn replay_events(server: &Server, subst: &[(String, String)]) {
         "{first}"
     );
     assert_eq!(first["values"][0]["type"], "status");
-    assert_eq!(first["values"][0]["status"]["lease"]["state"], "held");
+    assert_eq!(
+        first["values"][0]["projectStatus"]["lease"]["state"],
+        "held"
+    );
     c.send_line(&requests[1]);
     c.send_line(&requests[2]);
     let exit = loop {

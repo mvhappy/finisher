@@ -31,7 +31,7 @@ fn fonts_pin_asset() {
     assert_eq!(
         r.json["resolved"],
         json!({ "key": "TestSans|700|normal", "sha256": "ab".repeat(32),
-                "source": { "type": "asset", "asset": "a3" }, "fallback": 0 })
+                "fontSource": { "type": "asset", "asset": "a3" }, "fallback": 0 })
     );
     let font = r.json["diff"]["changes"]
         .as_array()
@@ -94,7 +94,7 @@ fn fonts_ls_pinned_works_offline() {
     assert_eq!(r.code, 0, "{}", r.stdout);
     assert_eq!(
         r.json["pins"],
-        json!([{ "key": "TestSans|400|normal", "source": { "type": "asset", "asset": "a3" },
+        json!([{ "key": "TestSans|400|normal", "fontSource": { "type": "asset", "asset": "a3" },
                  "fallback": 0, "styles": ["st1"], "captions": ["cap1", "cap2"], "cache": null }])
     );
     for args in [

@@ -80,6 +80,15 @@ fn look_no_wait_then_fin_wait_and_the_job_commands() {
     if outcome == "succeeded" {
         assert!(shown["result"]["frames"][0]["file"].is_string(), "{shown}");
     }
+    // Cancelling a job that had ended cancels nothing: JOB_ENDED, exit 4, with how it ended
+    // (#571 item 23).
+    let ended = run(&["job", "cancel", &id]);
+    assert_error(&ended, 4, "JOB_ENDED");
+    assert_eq!(
+        ended.json["error"]["details"]["state"], outcome,
+        "{}",
+        ended.stdout
+    );
 
     // Dispatch paused: a look stays queued.
     assert_eq!(
@@ -166,14 +175,6 @@ fn look_no_wait_then_fin_wait_and_the_job_commands() {
 
     // `local` cancels its queued look; waiting on it is then JOB_FAILED.
     assert_eq!(ok(run(&["job", "cancel", &queued]))["state"], "cancelled");
-    // Cancelling it again cancels nothing: JOB_ENDED, exit 4, with how it ended (#571 item 23).
-    let again = run(&["job", "cancel", &queued]);
-    assert_error(&again, 4, "JOB_ENDED");
-    assert_eq!(
-        again.json["error"]["details"]["state"], "cancelled",
-        "{}",
-        again.stdout
-    );
     let w = run(&["wait", &queued]);
     assert_error(&w, 4, "JOB_FAILED");
     assert_eq!(
@@ -229,14 +230,14 @@ fn server_status_reports_job_caps_and_the_sandbox_warning() {
     let status = console.call("server.status", json!({}));
     assert_eq!(status["_tag"], "Success", "{status}");
     let value = &status["value"];
-    let caps = &value["jobs"]["caps"];
+    let caps = &value["jobHost"]["caps"];
     assert!(caps["killTree"].is_string(), "{status}");
     let warnings = value["warnings"].as_array().unwrap();
     // Only the worker profile's warning carries the spawner (`sandbox`).
     let worker_warning = |code: &str| {
         warnings
             .iter()
-            .any(|w| w["code"] == code && w["sandbox"] == "fin-sandbox")
+            .any(|w| w["code"] == code && w["details"]["sandbox"] == "fin-sandbox")
     };
     let disabled = worker_warning("SANDBOX_DISABLED");
     // Plan 7C Task 7: the sandbox spawner. Where the host can confine workers (Linux with

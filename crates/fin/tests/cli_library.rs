@@ -31,14 +31,17 @@ fn with_library(test: &str, files: &[&str]) -> Option<(Server, String)> {
         "library.add",
         json!({ "root": root.to_str().unwrap(), "name": "Raw" }),
     );
-    let job = added["job"]["id"].as_str().unwrap().to_string();
+    let job = added["jobView"]["id"].as_str().unwrap().to_string();
     let waited = ok(fin(
         &server.sd,
         &server.root,
         &["wait", &job, "--timeout", "120"],
     ));
     assert_eq!(waited["jobs"][0]["state"], "succeeded", "{waited}");
-    Some((server, added["library"]["id"].as_str().unwrap().to_string()))
+    Some((
+        server,
+        added["libraryView"]["id"].as_str().unwrap().to_string(),
+    ))
 }
 
 /// Waits until the library's background probe stage has settled every file: its results (`fp`,
@@ -89,7 +92,7 @@ fn ls_status_files_show_search_output_and_json() {
     assert_eq!(libs[0]["storage"], "local");
 
     let status = ok(run(&["library", "status", "Raw"]));
-    assert_eq!(status["library"]["id"], id.as_str(), "{status}");
+    assert_eq!(status["libraryView"]["id"], id.as_str(), "{status}");
     assert!(
         status["jobs"].is_array() && status["stages"].is_array(),
         "{status}"
@@ -177,7 +180,7 @@ fn libraries_by_id_or_name() {
     let (sd, cwd) = (&server.sd, &server.root);
     for name in [id.as_str(), "Raw", "raw", "RAW"] {
         let s = ok(fin(sd, cwd, &["library", "status", name]));
-        assert_eq!(s["library"]["id"], id.as_str(), "{name}");
+        assert_eq!(s["libraryView"]["id"], id.as_str(), "{name}");
     }
     assert_error(
         &fin(sd, cwd, &["library", "status", "nowhere"]),
@@ -263,11 +266,11 @@ fn scan_prints_job_and_returns() {
         "library", "set", "Raw", "--resume", "--poll", "300", "--full", "weekly",
     ]));
     assert_eq!(
-        set["library"]["scan"],
+        set["libraryView"]["scan"],
         json!({ "poll": { "kind": "interval", "seconds": 300 }, "fullScan": "weekly" }),
         "{set}"
     );
-    assert_ne!(set["library"]["state"], "paused");
+    assert_ne!(set["libraryView"]["state"], "paused");
 }
 
 #[test]
@@ -324,7 +327,7 @@ fn set_human_fields_from_fin_is_human_only_exit_7() {
     // The owner's console does them.
     let mut console = Console::open(&server);
     let set = console.confirmed_ok("library.set", json!({ "id": "Raw", "hydrate": true }));
-    assert_eq!(set["library"]["hydrate"], true, "{set}");
+    assert_eq!(set["libraryView"]["hydrate"], true, "{set}");
 }
 
 #[test]

@@ -69,7 +69,7 @@ impl Fake {
             match tag {
                 "project.open" => Reply::Ok(json!({ "projectId": PROJECT })),
                 "snapshot.get" => Reply::Ok(snapshot),
-                "tx.get" => Reply::Ok(Value::Null),
+                "tx.get" => Reply::Ok(json!({ "kind": "unseen" })),
                 "branch.seen" => seen(p),
                 "branch.seen.ack" => Reply::Ok(json!({ "moved": true, "rev": HEAD })),
                 // As the server answers a person (`whoamiAuthor`: an author only for a credential).
@@ -81,7 +81,7 @@ impl Fake {
                 ] })),
                 "project.status" => Reply::Ok(json!({
                     "branches": [{ "branch": "main", "head": HEAD }], "lease": null,
-                    "readOnly": false, "lastExportMs": null, "fonts": {}, "warnings": [],
+                    "readOnly": null, "lastExportMs": null, "fonts": {}, "warnings": [],
                 })),
                 "fonts.status" => Reply::Ok(json!({ "files": [] })),
                 // An agent session's state (its default branch), under an agent credential.
