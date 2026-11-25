@@ -21,7 +21,8 @@ beforeEach(() => {
 afterEach(async () => {
   if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
   scope = undefined;
-  rmSync(tmp, { recursive: true, force: true });
+  // On Windows a late engine's files may still be closing (EPERM for a moment, #710).
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 async function registry(options?: RegistryOptions): Promise<ProjectRegistryShape> {
@@ -341,7 +342,9 @@ describe("ProjectRegistry", () => {
     const failed = await failure(r.open(dir));
     expect(failed).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(lease(dir)).toEqual(copied); // The copy's record is not the failed engine's to release.
-    expect(lease(original)).toMatchObject({ epoch: copied!.epoch + 1, released: releasedThroughHandle || undefined });
+    // Released through the folder's handle on Linux and macOS; on Windows the record stays held (no `released` key, #710).
+    expect(lease(original)).toMatchObject({ epoch: copied!.epoch + 1 });
+    expect(lease(original)?.released).toBe(releasedThroughHandle ? true : undefined);
     expect(r.isOpen(projectId)).toBe(false);
     expect(r.engineOf(projectId)).toBeUndefined();
     renameSync(dir, copy);

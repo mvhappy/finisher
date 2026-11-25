@@ -276,7 +276,7 @@ describe("remember into finisher.remembered.json (#678)", () => {
     const a = remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
     expect(a.rule).toMatchObject({ layer: "project", source: "finisher.remembered.json", applies: true });
     expect(a.notice).toBeUndefined();
-    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ version: 1, rules: [{ id: a.rule.id, effect: "deny", command: "checkpoint" }] });
+    expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ version: 1, rules: [{ id: a.rule.id, effect: "deny", command: "checkpoint" }], portable: [] });
     expect(readFileSync(rulesFile(), "utf8")).toBe(shared);
     expect(ruleStore.trustOf("P1")).toEqual(trust);
   });
@@ -286,9 +286,10 @@ describe("remember into finisher.remembered.json (#678)", () => {
     ruleStore.trust("P1", NO_FILE, "console:owner", 5);
     const a = remember(deps(), card("A", "checkpoint"), "deny", "project", PERSON);
     const b = remember(deps(), card("B", "export"), "deny", "project", PERSON);
-    expect(ids()).toEqual(["base", a.rule.id, b.rule.id]);
+    // Ordered by sha256(id) (#687 Q9), so compared as sets.
+    expect(ids().sort()).toEqual(["base", a.rule.id, b.rule.id].sort());
     a.undo();
-    expect(ids()).toEqual(["base", b.rule.id]);
+    expect(ids().sort()).toEqual(["base", b.rule.id].sort());
     expect(ruleStore.trustOf("P1")).toMatchObject({ rulesHash: NO_FILE, trustedAt: 5 });
     expect(existsSync(rulesFile())).toBe(false);
     expect(readdirSync(projectDir).filter((x) => x.endsWith(".tmp"))).toEqual([]);
@@ -733,7 +734,7 @@ describe("on a server", () => {
       const r1 = ok<{ rule: ListedRule; notice?: string }>(await answer(owner, id1, "deny", "project"));
       expect(r1.rule).toMatchObject({ effect: "deny", command: "checkpoint", layer: "project", source: "finisher.remembered.json", applies: false });
       expect(r1.notice).toContain("does not apply until a person trusts");
-      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ version: 1, rules: [{ id: r1.rule.id, effect: "deny", command: "checkpoint" }] });
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ version: 1, rules: [{ id: r1.rule.id, effect: "deny", command: "checkpoint" }], portable: [] });
       expect(readdirTmp(projectDir)).toEqual([]);
       expect(existsSync(rulesFile)).toBe(false);
       expect(code(await checkpoint(a, projectId, root, "other"))).toBe("APPROVAL_PENDING");

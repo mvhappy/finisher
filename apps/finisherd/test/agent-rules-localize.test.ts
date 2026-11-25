@@ -299,7 +299,7 @@ describe("localize over a real control.db", () => {
     // The rules file lost both, once; the remembered file holds the relocated rule exactly (no unknown keys).
     expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [plain, foreignAllow, hand] });
     expect(r.rulesHash).toBe(hashOf(bytes()));
-    expect(siblingRules()).toEqual({ version: 1, rules: [{ id: "rel1", effect: "allow", command: relative.command }] });
+    expect(siblingRules()).toEqual({ version: 1, rules: [{ id: "rel1", effect: "allow", command: relative.command }], portable: [] });
     expect(ruleStore.proves({ id: "rel1", effect: "allow", command: relative.command, layer: "project", source: REMEMBERED_FILE, createdAt: 0 }, P)).toBe(true);
     // Its record now names the remembered file: the same line back in the rules file proves nothing (#678 review).
     expect(ruleStore.proves({ id: "rel1", effect: "allow", command: relative.command, layer: "project", source: RULES_FILE, createdAt: 0 }, P)).toBe(false);
@@ -323,7 +323,8 @@ describe("localize over a real control.db", () => {
     recorded(relative);
     trustNow();
     localize();
-    expect(siblingRules()).toEqual({ version: 1, note: "team", rules: [other, { id: "rel1", effect: "allow", command: relative.command }] });
+    // Rewritten in sha256(id) order (#687 Q9): rel1 (4ee7…) before kept (79f0…).
+    expect(siblingRules()).toEqual({ version: 1, note: "team", rules: [{ id: "rel1", effect: "allow", command: relative.command }, other], portable: [] });
     expect(JSON.parse(bytes().toString("utf8"))).toEqual({ rules: [plain] });
     // A newer server's remembered file: refused before anything is written (a rules-file record
     // of its own: the first one's now names the remembered file).

@@ -19,6 +19,7 @@ import { safe } from "../console/safe.ts";
 import { HOOKS_FILE } from "../hooks/config.ts";
 import { projectArg } from "./console.ts";
 import { promptLine } from "./console-prompts.ts";
+import { CONFLICTED_FIX } from "./remembered-file.ts";
 
 const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => valueOf<A>(await c.call(tag, payload));
 
@@ -71,7 +72,10 @@ async function list(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
   if (r.rules.length === 0) ctx.output.out("No command rules: every command is allowed within the credential's scopes.");
   for (const rule of r.rules) ctx.output.out(ruleLine(rule));
   // What of finisher.remembered.json is skipped (#678): an entry, or the whole file.
-  for (const k of r.rememberedSkipped ?? []) ctx.output.out(`skipped in finisher.remembered.json: ${k.id === undefined ? "the whole file" : safe(k.id)} (${k.reason})`);
+  // A conflicted file (#687 Q9) says how to fix it.
+  for (const k of r.rememberedSkipped ?? []) {
+    ctx.output.out(`skipped in finisher.remembered.json: ${k.id === undefined ? "the whole file" : safe(k.id)} (${k.reason}${k.reason === "conflicted" ? `: ${CONFLICTED_FIX}` : ""})`);
+  }
   return 0;
 }
 

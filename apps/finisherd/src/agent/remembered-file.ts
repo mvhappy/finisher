@@ -19,6 +19,15 @@ export const REMEMBERED_VERSION = 1;
 export const PORTABLE_KEY = "portable";
 
 /**
+ * Whether `bytes` hold a line starting with a git conflict marker (`<<<<<<< `, #687 Q9), which no
+ * line of the file as written can: such a file is skipped whole (`conflicted`) and never written
+ * over, never resolved by the server.
+ */
+export const hasConflictMarkers = (bytes: Buffer) => /^<{7}(?: |\r?$)/m.test(bytes.toString("utf8"));
+/** What to do about a `conflicted` file. */
+export const CONFLICTED_FIX = "resolve the merge keeping both sides' lines";
+
+/**
  * Whether `command` can be remembered as an exact rule (`remember.ts` module docs): it holds no `*`
  * (a rule would read it as a glob and match more), is not a bare tool name (`tool:Read` would cover
  * every call of the tool, Batch M review) and fits `RuleCommand` (at most 200 characters of

@@ -12,13 +12,15 @@
 //   3.5 s (a full-frame drop shadow) on a loaded 12-core machine; a hang costs one CPU for 10 s,
 //   and looks back off for 10 min). Memory: **1 GiB of address space, hard, on Linux** (the
 //   worker's own `RLIMIT_AS`, set before it reads its input: deterministic, an allocation past it
-//   aborts, `SVG_UNSAFE {reason: memory}`, kept), and **512 MiB where cgroups or a job object
-//   exist** (`fixedMiB`; exact, kept): resident (charged) memory under cgroup `memory.max`, but
-//   **commit charge** under a Windows job object (`JOB_OBJECT_LIMIT_JOB_MEMORY`), which counts
-//   resvg's zero-filled layers when they are allocated, touched or not (on Linux 8 nested
-//   full-frame opacity groups map 665 MB for 133 MB resident, 8 nested masks 829 MB), so files
-//   that pass on Linux may be refused `{memory}` on Windows (validation owed: measure their
-//   commit charge, size Windows' limit from it; plan 6D Decision 13). Where the job host only
+//   aborts, `SVG_UNSAFE {reason: memory}`, kept), and **512 MiB where cgroups exist**
+//   (`fixedMiB`; exact, kept): resident (charged) memory under cgroup `memory.max`. A
+//   Windows job object (`JOB_OBJECT_LIMIT_JOB_MEMORY`) limits **commit charge** instead, which
+//   counts resvg's zero-filled layers when they are allocated, touched or not (on Linux 8 nested
+//   full-frame opacity groups map 665 MB for 133 MB resident, 8 nested masks 829 MB), so there
+//   the limit is **1 GiB of commit** (`commitMiB`, #462): measured on Windows 11 at 4096², 8
+//   nested full-frame masks, 8 nested opacity groups and a full-frame drop shadow are refused at
+//   512 MiB and pass at 768 MiB, as do full-frame blurs; 1 GiB matches Linux's address-space
+//   limit (plan 6D Decision 13). Where the job host only
 //   samples memory once a second (no delegated cgroups, macOS) its limit is a **1 GiB backstop**
 //   (`sampledMiB`): above the worst accepted mapping measured (829 MB of address space for 8
 //   nested full-frame masks at 4096², 705–730 MB for full-frame filter chains), and on Linux
@@ -58,10 +60,10 @@ export const MEDIA_SVG_CHECK_VERSION = 2;
 /** The check's time limit (s). */
 export const SVG_CHECK_TIMEOUT_S = 10;
 /**
- * The check's memory limit: 512 MiB where the kernel enforces it (resident under cgroups, commit
- * charge under a Windows job object), else the sampler's 1 GiB backstop.
+ * The check's memory limit: 512 MiB resident under cgroups, 1 GiB of commit charge under a
+ * Windows job object (#462), else the sampler's 1 GiB backstop.
  */
-export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024 };
+export const SVG_CHECK_MEMORY: MemoryRule = { fixedMiB: 512, sampledMiB: 1024, commitMiB: 1024 };
 /**
  * The font copy's open: not waiting on a FIFO, never making a terminal the daemon's controlling one
  * (as fin-probe's `open.rs` for a user-supplied path; Windows has neither flag: 0). The handle's own
