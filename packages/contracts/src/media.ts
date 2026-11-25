@@ -54,7 +54,7 @@ export const MediaLookPayload = Schema.Struct({
 });
 /** The generated `LookResult` (`wait`) with its `frames` as `stills` (#571), or `{job}` (the job's id: `wait: false`, #571 item 4). */
 export const MediaLookSuccess = Schema.Unknown;
-/** The generated `MediaCapabilities` (v2): `{codecs, audio, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
+/** The generated `MediaCapabilities` (v2), its `audio` rows as `audioCodecs` (#571): `{codecs, audioCodecs, encoders, excluded?, dropped?, provisional?, gpu, worker}`. */
 export const MediaCapabilitiesSuccess = Schema.Unknown;
 /**
  * 6B-1 Task 13: the media cache (spec §7.2). `media.cache.status` (`server.read`) answers the
