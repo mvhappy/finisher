@@ -30,6 +30,15 @@ import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows
 registerChain("libraries", [libraries0001], { formatVersion: 1, minReaderVersion: 1 });
 
 export type LibraryStorage = "local" | "network" | "sync";
+
+/**
+ * Whether two real paths of a root are one spelling (#542): exactly, but on Windows with the
+ * drive letter upper-cased on both sides, which libuv's realpath spells either way.
+ */
+export function sameRealRoot(a: string, b: string, win = process.platform === "win32"): boolean {
+  const drive = (p: string) => (win ? p.replace(/^[a-z](?=:)/, (d) => d.toUpperCase()) : p);
+  return drive(a) === drive(b);
+}
 export type LibraryState = "online" | "offline" | "scanning" | "paused";
 export interface LibraryScan {
   /** `demand`: Decision 28's cadence; a number: a fixed interval in seconds. */
@@ -325,12 +334,23 @@ export class Registry {
     return row;
   }
 
-  /** Adds a library (Decision 48); the caller starts its first scan. Audits `library.add`. */
-  add(input: NewLibrary, actor: Actor): Effect.Effect<LibraryRow, FinError> {
+  /**
+   * Adds a library (Decision 48); the caller starts its first scan. Audits `library.add`.
+   * `input.root` is the canonical folder the chain checked (#542), so fin-node must resolve it to
+   * itself; one it resolves elsewhere (a link put in its place since the check) is refused
+   * (`LIBRARY_ROOT_INVALID {reason: "notCanonical"}`), never added. fin-node's form is still the
+   * one stored and compared, as a network share's form matters. `canonicalise` (a test's root
+   * in any spelling): the root is added as fin-node resolves it, unchecked.
+   */
+  add(input: NewLibrary, actor: Actor, opts: { readonly canonicalise?: boolean } = {}): Effect.Effect<LibraryRow, FinError> {
     return Effect.try({ try: () => validateNew(input), catch: toFinError }).pipe(
       Effect.flatMap((fields) =>
         attempt(() => this.#tools.canonicalRoot(input.root, this.#serverData)).pipe(
-          Effect.flatMap((canon) => Effect.try({ try: () => this.#insert(input, fields, canon, actor), catch: toFinError })),
+          Effect.flatMap((canon) =>
+            opts.canonicalise !== true && !sameRealRoot(canon.root, input.root)
+              ? Effect.fail(finError("LIBRARY_ROOT_INVALID", "the folder changed while it was checked", { reason: "notCanonical" }, "Add the library again."))
+              : Effect.try({ try: () => this.#insert(input, fields, canon, actor), catch: toFinError }),
+          ),
         ),
       ),
     );

@@ -32,7 +32,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::stack_key::StackKey;
+use super::stack_key::{StackKey, stack_key};
 use super::{LogRec, LogView, Planned};
 use crate::apply::{ApplyMode, apply_tx_mode};
 use crate::error::CoreError;
@@ -256,7 +256,8 @@ pub fn plan_undo(
 /// The `redo` record, written by `author`, of the top undo of stack `key` on `branch`:
 /// `Redo { redoes: <undo txId> }` with that undo record's inverse rebased to the head, and
 /// `stack` as for [`plan_undo`]. `NOTHING_TO_REDO` when the redo stack is empty (a new edit
-/// on the stack clears it); `CONFLICT` as for [`plan_undo`].
+/// on the stack clears it), or `{reason: foreignUndo}` when its top undo is not `author`'s to
+/// redo ([`refuse_foreign`]); `CONFLICT` as for [`plan_undo`].
 pub fn plan_redo(
     log: &dyn LogView,
     branch: &str,
@@ -271,6 +272,7 @@ pub fn plan_redo(
     };
     let read = log.records(branch, undo.last_seq.saturating_sub(1), r.head_seq)?;
     let rec = own_record(&read, &undo.id)?;
+    refuse_foreign(&rec.record.intent.author, &undo.id, branch, key, author)?;
     let ops = rec.record.inverse.clone();
     let absorbs = super::absorbs::of_inverses(log, &[rec])?;
     let link = Link::Redo {
@@ -281,6 +283,42 @@ pub fn plan_redo(
         ..intent(tx_id, author, branch, undo.last_seq, ops)
     };
     rebase_inverse(log, &r, &read, undo.last_seq, (tx, &absorbs), link, ids)
+}
+
+/// A redo of an undo another author wrote is refused (#659, owner 2026-11-25; agent spec §5.3).
+/// Writers are compared by [`stack_key`]: every person is the owner (arch D44), so one device
+/// redoes another's undo; an agent is itself. The top undo of stack `key`, by `undo_author`, is
+/// `author`'s to redo when they are one writer, or when it is the stack's own and `author` acts
+/// on the stack from outside it (a rollback redoing the session's undo, agent spec §5.3). So a
+/// person's or a parent's rollback undo is redone by its writer only: never by the session's
+/// own `fin redo`, nor by another rollback's writer. `NOTHING_TO_REDO` with `reason:
+/// foreignUndo`, `undo` and `undoAuthor` otherwise.
+fn refuse_foreign(
+    undo_author: &str,
+    undo: &str,
+    branch: &str,
+    key: &StackKey,
+    author: &str,
+) -> Result<(), CoreError> {
+    let (writer, redoer) = (stack_key(undo_author), stack_key(author));
+    if writer == redoer || (writer == *key && redoer != *key) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        "NOTHING_TO_REDO",
+        format!(
+            "{author} cannot redo on branch {branch}: the top undo {undo} on stack {key} was \
+             written by {undo_author}, and only they redo it"
+        ),
+    )
+    .with_details(json!({
+        "branch": branch, "author": author, "stack": key.to_string(),
+        "reason": "foreignUndo", "undo": undo, "undoAuthor": undo_author,
+    }))
+    .with_fix(
+        "an undo written onto a stack from outside it (a person's or a parent session's \
+         rollback) is redone only by whoever wrote it",
+    ))
 }
 
 pub(super) fn intent(tx_id: &str, author: &str, branch: &str, at: u64, ops: Vec<Op>) -> Tx {

@@ -661,7 +661,7 @@ fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
 /// every OS (on Windows an unbound encoder has none of its own, #392).
 const HERE: &str = "0123456789abcdef";
 
-/// [`super::qualified_only`] under [`HERE`].
+/// [`qualified_only_in`] under [`HERE`].
 fn qualified_only(
     caps: &ProbeResult,
     codec: VideoCodec,
@@ -671,6 +671,15 @@ fn qualified_only(
 ) -> Result<ProbeResult, fin_core::CoreError> {
     let env = |_: Option<fin_codecs::AdapterBinding>| Some(HERE.to_string());
     qualified_only_in(caps, codec, qualified, software, software_only, &env)
+}
+
+/// [`qualified_only_in`] under this machine's own environment (`fin_codecs::quality_env`).
+fn live_qualified_only(
+    caps: &ProbeResult,
+    qualified: &[QualifiedEncoder],
+) -> Result<ProbeResult, fin_core::CoreError> {
+    let env = fin_codecs::quality_env;
+    qualified_only_in(caps, VideoCodec::H264, qualified, None, false, &env)
 }
 
 /// A qualified hardware encoder's entry, as the host's chooser hands it (6E Task 31).
@@ -1068,16 +1077,14 @@ fn the_backstop_reads_this_machines_environment() {
     assert_eq!(live.is_none(), cfg!(windows), "{live:?}");
     let mut q = qualified("mf-hw");
     q.env_id = live.clone();
-    let got = super::qualified_only(&caps, VideoCodec::H264, &[q], None, false);
+    let got = live_qualified_only(&caps, &[q]);
     match live {
         Some(_) => assert_eq!(got.unwrap().encoders().len(), 1),
         None => assert_eq!(got.err().unwrap().details["stale"], "environment"),
     }
     let mut stale = qualified("mf-hw");
     stale.env_id = Some(HERE.into());
-    let e = super::qualified_only(&caps, VideoCodec::H264, &[stale], None, false)
-        .err()
-        .unwrap();
+    let e = live_qualified_only(&caps, &[stale]).err().unwrap();
     assert_eq!(e.details["stale"], "environment");
 }
 

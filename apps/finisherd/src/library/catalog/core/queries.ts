@@ -8,6 +8,7 @@ import { CatalogFailure } from "../protocol.ts";
 import { decodeProbe } from "./probe-codec.ts";
 import { DirChains, base64 } from "./rel.ts";
 import { DisplayPaths } from "./search.ts";
+import { FP_PARAM, fpStored, fpText } from "./fp-store.ts";
 import { stageQueries } from "./stage-rows.ts";
 import { viewQueries } from "./view-queries.ts";
 
@@ -55,7 +56,7 @@ const FILE_FIELDS = [
 
 /** The columns `fileRow` reads, optionally qualified (`f.`); `mtimeNs` as text (it passes 2^53). */
 export const fileCols = (t = ""): string =>
-  FILE_FIELDS.map((c) => (c === "mtimeNs" ? `CAST(${t}mtimeNs AS TEXT) AS mtimeNs` : `${t}${c}`)).join(", ");
+  FILE_FIELDS.map((c) => (c === "mtimeNs" ? `CAST(${t}mtimeNs AS TEXT) AS mtimeNs` : c === "fp" ? `${fpText(`${t}fp`)} AS fp` : `${t}${c}`)).join(", ");
 const FILE_COLS = fileCols();
 
 export function fileRow(r: Record<string, unknown>): FileRow {
@@ -200,7 +201,7 @@ function file(db: DatabaseSync, args: unknown): { matches: Array<FileRow & { rel
   }));
   const fp = matches.length === 1 ? matches[0]?.fp : null;
   const stages =
-    fp == null ? [] : db.prepare("SELECT stage, version, state, code, jobId, attempts, at AS updatedAt FROM stages WHERE fp = ? ORDER BY stage").all(fp);
+    fp == null ? [] : db.prepare(`SELECT stage, version, state, code, jobId, attempts, at AS updatedAt FROM stages WHERE fp = ${FP_PARAM} ORDER BY stage`).all(fp);
   return { matches, stages };
 }
 
@@ -266,7 +267,7 @@ function lookup(db: DatabaseSync, args: unknown): { matches: Array<{ key: string
     if (vals === undefined) continue;
     if (!Array.isArray(vals) || vals.length > 1000 || !vals.every(isStr)) throw bad("lookup", key);
     const rows = db
-      .prepare(`SELECT ${FILE_COLS} FROM files WHERE ${col} IN (SELECT value FROM json_each(?)) ORDER BY id`)
+      .prepare(`SELECT ${FILE_COLS} FROM files WHERE ${col} IN (SELECT ${col === "fp" ? fpStored("value") : "value"} FROM json_each(?)) ORDER BY id`)
       .all(JSON.stringify(vals)) as Array<Record<string, unknown>>;
     for (const r of rows) out.push({ key: r[col] as string, display: paths.file(r.dirId as number, r.nameNfc as string), file: fileRow(r) });
   }

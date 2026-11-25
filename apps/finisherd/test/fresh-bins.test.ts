@@ -2,7 +2,8 @@
 // tests would find it (`$CARGO_TARGET_DIR` before the checkout's `target/`, release before debug),
 // so a binary an earlier `pnpm e2e` left there is never run stale; #507: one built nowhere yet (a
 // fresh checkout or target dir) is built in debug where the tests look first; and the list it uses
-// names every binary a test resolves that way.
+// names every binary a test resolves that way; #762: with CARGO_TARGET_DIR set, nothing is built in
+// the checkout's `target/` (AGENTS.md: target dirs outside the checkout).
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -41,12 +42,12 @@ describe("freshBuilds", () => {
     touch(join(repo, "target", "release"), "fin");
     touch(join(repo, "target", "release"), "fin-eval");
     touch(join(repo, "target", "debug"), "fake-claude");
-    const got = freshBuilds(repo, { CARGO_TARGET_DIR: "ct" });
+    const got = freshBuilds(repo, {});
     expect(got.map((b) => [relative(repo, b.targetDir), args(b)])).toEqual([
       ["target", "build --release -p fin"],
       ["target", "build --release -p fin-eval"],
       ["target", "build -p fin-agent-fakes --bin fake-claude"],
-      ["ct", "build -p fin-agent-fakes --bin fake-codex"],
+      ["target", "build -p fin-agent-fakes --bin fake-codex"],
     ]);
     expect(got.map((b) => b.anew)).toEqual([false, false, false, true]);
   });
@@ -77,11 +78,22 @@ describe("freshBuilds", () => {
     expect(got.map(args)).toEqual(["build --release -p fin", "build -p fin-eval", "build -p fin-agent-fakes --bin fake-codex"]);
   });
 
-  test("CARGO_TARGET_DIR without the binary: the checkout's copy is the one run, and rebuilt", () => {
-    mkdirSync(join(repo, "ct", "release"), { recursive: true });
-    touch(join(repo, "target", "debug"), "fake-claude");
-    const got = rebuilt(freshBuilds(repo, { CARGO_TARGET_DIR: join(repo, "ct") }));
-    expect(got).toEqual([{ targetDir: join(repo, "target"), args: ["build", "-p", "fin-agent-fakes", "--bin", "fake-claude"], anew: false }]);
+  test("CARGO_TARGET_DIR without the binary (#762): built anew there, never in the checkout's target", () => {
+    for (const custom of [join(repo, "ct"), "ct"]) {
+      mkdirSync(join(repo, "ct", "release"), { recursive: true });
+      touch(join(repo, "target", "release"), "fin");
+      touch(join(repo, "target", "debug"), "fake-claude");
+      const got = freshBuilds(repo, { CARGO_TARGET_DIR: custom });
+      // Its debug copy is searched before the checkout's: the stale one is never run.
+      expect(got.map((b) => [relative(repo, b.targetDir), args(b), b.anew])).toEqual([
+        ["ct", "build -p fin", true],
+        ["ct", "build -p fin-eval", true],
+        ["ct", "build -p fin-agent-fakes --bin fake-claude", true],
+        ["ct", "build -p fin-agent-fakes --bin fake-codex", true],
+      ]);
+      rmSync(join(repo, "ct"), { recursive: true, force: true });
+      rmSync(join(repo, "target"), { recursive: true, force: true });
+    }
   });
 
   test("CARGO_TARGET_DIR naming the checkout's target: each binary planned once", () => {

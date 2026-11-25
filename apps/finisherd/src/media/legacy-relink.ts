@@ -17,7 +17,9 @@
 //   it, and committed only while the head still holds it so (`expectRev` at a head read just
 //   before, which holds the asset unchanged). An asset edited meanwhile is skipped (`moved`) and
 //   tried again at the next open; one another relink converted meanwhile is `unchanged`.
-// - A read-only project (`OLD_LAYOUT`, or any other `readOnly` status) is never converted.
+// - A read-only project (`OLD_LAYOUT`, or any other `readOnly` status) is never converted. At
+//   open, a branch catching up on a seed rebuild (#578, `CATCHING_UP`) is skipped; the store's
+//   `rebuilt` event runs the open's conversion again (`wiring.ts`, #762).
 import { open, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { FinError } from "@finisher/contracts";
@@ -27,7 +29,7 @@ import { ulid } from "../control/ulid.ts";
 import { finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { MAX_ASSET_URL_BYTES, contentHashOf, fingerprintMatches, sampledFingerprintOf } from "./asset-url.ts";
-import { HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
+import { catchingUp, HASH_AUTHOR, headMoved, ON_HEAD } from "./hash-fill.ts";
 import { asLocation, locationPath, type Roots, rootsOfProject } from "./roots.ts";
 
 /** The fields of an asset `asset.update` carries over (its probe's). */
@@ -92,8 +94,9 @@ export class LegacyRelink {
     try {
       const status = await run(this.#deps.registry.status(projectId));
       if (status.readOnly != null) return;
+      const held = catchingUp(status);
       const { branches } = await run(this.#deps.registry.branches(projectId, false));
-      for (const b of branches) if (b.state !== "archived") await this.branch(projectId, b.id);
+      for (const b of branches) if (b.state !== "archived" && !held.has(b.id)) await this.branch(projectId, b.id);
     } catch (e) {
       this.#log(`media: legacy assets of a project were not converted: ${e instanceof Error ? e.message : String(e)}`);
     }

@@ -45,12 +45,18 @@ pub(crate) struct Phase {
     /// and status warns `SEED_UNCOMPARED` while diffs stay pending.
     /// The branch it replayed and the error code.
     pub(crate) replay_failed: Option<(String, String)>,
+    /// Why the database was not reopened after a swap: every tick fails, saying so
+    /// (`Store::reconnect`, #762).
+    pub(crate) disconnected: Option<String>,
     /// The in-session seed rebuild waits until then (`crate::rebuild::live`; on the lease
     /// clock).
     pub(crate) seed_rebuild_wait: Option<Instant>,
     /// In-session seed rebuilds discarded because the database changed while they built,
     /// since the last swap (status `SEED_DIFFERS` `details.discarded`).
     pub(crate) seed_rebuild_discarded: u32,
+    /// The wait after the in-session seed rebuild's next disk failure (`None`: the first,
+    /// `crate::rebuild::live`'s `WAIT_DISK_FIRST`; #762).
+    pub(crate) seed_rebuild_backoff: Option<std::time::Duration>,
     /// Rows this store's connection changed in committed transactions
     /// (`crate::rebuild::watch_commits`).
     pub(crate) commits: Arc<crate::rebuild::Commits>,
@@ -113,6 +119,9 @@ impl Store {
         let Some(Some(_guard)) = access.with(|s| TickGuard::take(&s.phase.ticking)) else {
             return Ok(None);
         };
+        if let Some(Some(e)) = access.with(|s| s.disconnected_error()) {
+            return Err(e);
+        }
         run(access, now, opts)
     }
 

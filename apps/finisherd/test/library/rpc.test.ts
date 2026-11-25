@@ -377,7 +377,7 @@ describe("asset.probe of library files", () => {
   }
 
   test("asset_probe_of_library_file_uses_catalogued_row", { timeout: 90_000 }, async () => {
-    const data = realpathSync(mkdtempSync(join(tmpdir(), "fin-assetreach-")));
+    const data = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-assetreach-")));
     const base = liveRoots();
     const root = join(base, "raw");
     const alias = join(base, "mirror");

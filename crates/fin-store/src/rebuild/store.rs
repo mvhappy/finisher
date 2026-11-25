@@ -5,6 +5,7 @@ use std::path::Path;
 
 use fin_core::CoreError;
 use rusqlite::Connection;
+use rusqlite::hooks::{AuthContext, Authorization};
 
 use super::{Plan, RebuildReport, Why, files, rebuild};
 use crate::open::OpenOptions;
@@ -51,6 +52,17 @@ pub fn rebuild_project(
     };
     rebuild(&plan, why, Some(lock))?
         .ok_or_else(|| CoreError::new("DB_ERROR", "the rebuild did not run").into())
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static FAIL_RECONNECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test hook: the next reconnect after a swap on this thread fails.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn fail_next_rebuild_reconnect_for_test() {
+    FAIL_RECONNECT.with(|f| f.set(true));
 }
 
 impl Store {
@@ -108,11 +120,7 @@ impl Store {
             kind: self.storage_kind(),
             opts: &opts,
         };
-        // Close our connection: the file is renamed (Windows cannot rename it while open).
-        drop(std::mem::replace(
-            &mut self.conn,
-            Connection::open_in_memory()?,
-        ));
+        self.disconnect()?;
         let rebuilt = rebuild(&plan, Why::Manual, Some(lock));
         self.reconnect(&dir, &db_path)?;
         let report = match rebuilt {
@@ -134,7 +142,21 @@ impl Store {
     /// After a swap (or a failed one), with the exclusive lock released: a database must be
     /// in place before reconnecting (a swap that failed moves the old one back; should it not
     /// have, the newest kept copy returns), then the shared lock and a new connection.
+    ///
+    /// Should that fail, the store stays on [`Store::disconnect`]'s refusing stand-in, without
+    /// the lock, and its ticks fail with `DB_ERROR {reason: DISCONNECTED}` (#762): like a
+    /// failed open, the project has to be opened again (fin-node's maintenance makes that error
+    /// fatal, so the server does). No empty database answers or takes writes meanwhile.
     pub(super) fn reconnect(&mut self, dir: &Path, db_path: &Path) -> Result<(), StoreError> {
+        let reconnected = self.try_reconnect(dir, db_path);
+        if reconnected.is_err() {
+            self.db_lock = None;
+        }
+        self.phase.disconnected = reconnected.as_ref().err().map(ToString::to_string);
+        reconnected
+    }
+
+    fn try_reconnect(&mut self, dir: &Path, db_path: &Path) -> Result<(), StoreError> {
         if !db_path.exists()
             && let Some(newest) = files::copies(dir, files::REPLACED).pop()
         {
@@ -145,6 +167,10 @@ impl Store {
                 );
             }
         }
+        #[cfg(any(test, feature = "test-hooks"))]
+        if FAIL_RECONNECT.with(|f| f.replace(false)) {
+            return Err(CoreError::new("TEST_FAULT", "injected reconnect failure").into());
+        }
         self.db_lock = Some(dblock::shared(dir)?);
         self.conn = db::connect(db_path, false)?;
         super::watch_commits(&mut self.conn, &self.phase.commits);
@@ -153,6 +179,30 @@ impl Store {
         // A new database: the next write lists `devices/` and claims again (spec 4 §4.9.1).
         self.namespace = None;
         Ok(())
+    }
+
+    /// Closes the connection before a swap (the file is renamed; Windows cannot rename it
+    /// while open). Until [`Store::reconnect`] succeeds, a stand-in that refuses every
+    /// statement takes its place.
+    pub(super) fn disconnect(&mut self) -> Result<(), StoreError> {
+        let mut refusing = Connection::open_in_memory()?;
+        refusing.authorizer(Some(|_: AuthContext<'_>| Authorization::Deny))?;
+        drop(std::mem::replace(&mut self.conn, refusing));
+        Ok(())
+    }
+
+    /// Why a tick is refused: the database was not reopened after a swap ([`Store::reconnect`]).
+    pub(crate) fn disconnected_error(&self) -> Option<StoreError> {
+        let why = self.phase.disconnected.as_ref()?;
+        Some(
+            CoreError::new(
+                "DB_ERROR",
+                format!("the project database could not be reopened after a rebuild: {why}"),
+            )
+            .with_details(serde_json::json!({ "reason": "DISCONNECTED" }))
+            .with_fix("close the project and open it again")
+            .into(),
+        )
     }
 
     /// The rebuild that this store's open (or [`Store::rebuild`]) ran, if any.

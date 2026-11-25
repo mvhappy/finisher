@@ -72,6 +72,8 @@ export interface SessionSandbox {
    * #374). Absent on a host sandbox and a test's own: requests resolve the workspace per request.
    */
   readonly workspaceGiven?: string;
+  /** `workspace/shared/`, resolved as `workspace` is (it may be a link elsewhere); absent on a host sandbox (#365). */
+  readonly shared?: string;
   /**
    * The `cliHome` rule of this instance's CLI home (`permissions.ts`, spec §7.4): its roots,
    * resolved when the sandbox opened. Absent for a harness without one and for the probe.
