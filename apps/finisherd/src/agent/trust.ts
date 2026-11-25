@@ -51,8 +51,8 @@
 //   the whole file. Their allows lift by their portable name only (`rules.ts`), their denies apply
 //   expanded to this server's project folder (`expandPortable`). The file stays version 1.
 // - **Refused segments** (#751): an entry of the portable shape (contracts `PortableShape`) whose
-//   path segment holds a `:` or is a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`,
-//   `LPT1-9`, any case, with or without an extension; `portableSegmentRefused`) is skipped as
+//   path segment holds a `:` or is a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0-9`,
+//   `LPT0-9`, any case, with or without an extension; `portableSegmentRefused`) is skipped as
 //   `refusedSegment` with its `effect` and `command`, so the console can say a deny does not apply
 //   on any server and an allow lifts nothing (owner decision 2026-11-25: no migration, no
 //   per-platform reading, one line means the same everywhere). Such an entry applies nowhere: a

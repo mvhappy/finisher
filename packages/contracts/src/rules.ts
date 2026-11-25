@@ -48,8 +48,8 @@ export const PortableShape = Schema.String.check(
   Schema.isPattern(/^tool:[A-Za-z0-9_.:@-]+\(\$\{project\}(?:\/(?![. ]*(?:\/|\)$))[A-Za-z0-9_.:@*() -]*[A-Za-z0-9_:@*()-])+\)$/, { message: "a portable command is tool:<Tool>(${project}/<path>), each segment named, none only dots or spaces or ending in one" }),
 );
 
-/** A Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`9`, `LPT1`-`9`), in any case, alone or before spaces or an extension (#751). */
-const DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)/i;
+/** A Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`9`, `LPT0`-`9`: Windows 11 reserves the `0`s too; a `$` or a superscript digit is outside the charset), in any case, alone or before spaces or an extension (#751). */
+const DEVICE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]) *(?:\.|$)/i;
 
 /**
  * Whether a path segment can never be portable (#717, #751): it holds a `:` (on Windows `a:b` is a
@@ -73,7 +73,7 @@ const segmentsOf = (command: string): string[] => command.slice(command.indexOf(
  * `finisher.rules.json` and `agent.rules.add` never take it.
  */
 export const PortableCommand = PortableShape.check(
-  Schema.makeFilter((c: string) => !segmentsOf(c).some(portableSegmentRefused) || "a portable command's path segments hold no ':' and none is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"),
+  Schema.makeFilter((c: string) => !segmentsOf(c).some(portableSegmentRefused) || "a portable command's path segments hold no ':' and none is a Windows device name (CON, PRN, AUX, NUL, COM0-9, LPT0-9)"),
 );
 
 const RuleWhereFields = Schema.Struct({

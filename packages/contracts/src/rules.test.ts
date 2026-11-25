@@ -66,13 +66,13 @@ describe("PortableCommand", () => {
     expect(Schema.is(RuleCommand)("tool:Read(/data/a:b)")).toBe(true);
   });
   test("a Windows device name is refused in any segment, in any case, with or without an extension (#751)", () => {
-    for (const seg of ["CON", "con", "Prn", "aux", "NUL", "nul", "COM1", "com9", "LPT1", "lpt9", "con.txt", "NUL.tar.gz", "Aux.md", "NUL .txt", "com1 .x"]) {
+    for (const seg of ["CON", "con", "Prn", "aux", "NUL", "nul", "COM1", "com9", "LPT1", "lpt9", "com0", "LPT0", "con.txt", "NUL.tar.gz", "Aux.md", "NUL .txt", "com1 .x"]) {
       for (const c of [`tool:Read(\${project}/${seg})`, `tool:Read(\${project}/docs/${seg})`, `tool:Read(\${project}/${seg}/a.md)`]) {
         expect(is(c), c).toBe(false);
         expect(portableSegmentRefused(seg), seg).toBe(true);
       }
     }
-    for (const seg of ["console", "com10", "com0", "lpt0", "nul_", "aux-1", "connect.md", "xnul", "con_x.txt", "COM", "LPT"]) {
+    for (const seg of ["console", "com10", "lpt00", "nul_", "aux-1", "connect.md", "xnul", "con_x.txt", "COM", "LPT"]) {
       expect(is(`tool:Read(\${project}/${seg})`), seg).toBe(true);
       expect(portableSegmentRefused(seg), seg).toBe(false);
     }
