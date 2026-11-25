@@ -214,7 +214,7 @@ fn fonts_fetch_pin_and_repin_to_catalog_version() {
     assert_eq!(pin["resolved"]["key"], "Test Sans|400|normal");
     assert_eq!(pin["resolved"]["sha256"], sha256(&old));
     assert_eq!(
-        pin["resolved"]["source"],
+        pin["resolved"]["fontSource"],
         json!({ "type": "catalog", "entry": "sans", "style": "regular", "catalog": "2026.11.1" })
     );
     let e = fin(&sd, &dir, &["fonts", "pin", "Test Sans", "--weight", "700"]);

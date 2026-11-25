@@ -110,17 +110,19 @@ export type PresenceState = typeof PresenceState.Type;
 /**
  * A state as readers decode it (D39): none of the writer's bounds (a newer server may widen one;
  * an older reader must not then refuse the whole item), unknown fields dropped, a selection's
- * `kind` open (a reader skips one it does not know).
+ * `kind` open (a reader skips one it does not know). On the wire (#571: a key has one type) the
+ * revision read is `seen` (`at` is a time) and the playhead's `rate` is `speed` (`rate` is a
+ * frame rate).
  */
 export const PresenceStateView = Schema.Struct({
   at: Schema.optionalKey(PresenceAt),
   timeline: Schema.optionalKey(Schema.String),
-  playhead: Schema.optionalKey(Schema.Struct({ time: Schema.String, rate: Schema.optionalKey(Schema.Number) })),
+  playhead: Schema.optionalKey(Schema.Struct({ time: Schema.String, rate: Schema.optionalKey(Schema.Number) }).pipe(Schema.encodeKeys({ rate: "speed" }))),
   selection: Schema.optionalKey(Schema.Array(Schema.Struct({ kind: open(ClientSelected.fields.kind), id: Schema.String }))),
   selectionTotal: Schema.optionalKey(Schema.Number),
   focus: Schema.optionalKey(Schema.Struct({ items: Schema.optionalKey(Schema.Array(Schema.String)), timeline: Schema.optionalKey(Schema.String) })),
   drag: Schema.optionalKey(Schema.Struct({ branch: Schema.String, ops: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) })),
-});
+}).pipe(Schema.encodeKeys({ at: "seen" }));
 export type PresenceStateView = typeof PresenceStateView.Type;
 
 /**
@@ -141,21 +143,23 @@ export type PresenceUpdateSuccess = typeof PresenceUpdateSuccess.Type;
 export const PresenceSubscribePayload = Schema.Struct({ projectId: Schema.String });
 
 /**
- * Who sent a state: the principal's kind and id, its person (`subject`, arch D53), and the
- * session of an agent (server-authored; `session` on the wire, #571).
+ * Who sent a state: the principal's kind and id, its person (`subject`, arch D53; `subjectId` on
+ * the wire, #571: `subject` is what a review or approval is about), and the session of an agent
+ * (server-authored; `session` on the wire, #571).
  */
 export const PresenceSender = Schema.Struct({
   kind: Schema.String,
   id: Schema.String,
   subject: Schema.optionalKey(Schema.String),
   sessionId: Schema.optionalKey(Schema.String),
-}).pipe(Schema.encodeKeys({ sessionId: "session" }));
+}).pipe(Schema.encodeKeys({ subject: "subjectId", sessionId: "session" }));
 export type PresenceSender = typeof PresenceSender.Type;
 
 /**
  * A sender's latest state: `connection` tells two windows of one person apart (an opaque id per
  * connection and project); `branch` is the branch id; `age` is how long the server has held the
- * state, in ms, when it was sent (a receiver anchors on its own clock, never the server's).
+ * state, in ms, when it was sent (a receiver anchors on its own clock, never the server's). The
+ * state is `presence` on the wire (#571: `state` is a state's name).
  */
 export const PresenceStateItem = Schema.Struct({
   type: Schema.Literal("state"),
@@ -164,7 +168,7 @@ export const PresenceStateItem = Schema.Struct({
   branch: Schema.String,
   age: Rev,
   state: PresenceStateView,
-});
+}).pipe(Schema.encodeKeys({ state: "presence" }));
 /** A sender is gone: cleared, expired or its connection closed. */
 export const PresenceLeftItem = Schema.Struct({ type: Schema.Literal("left"), sender: PresenceSender, connection: Schema.String });
 

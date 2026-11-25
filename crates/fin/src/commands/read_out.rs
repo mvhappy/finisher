@@ -207,9 +207,11 @@ pub struct RenderReport {
     pub duration: Rational,
     pub frames: u64,
     pub rate: Rational,
-    pub size: Value,
+    /// The encoded frame (the report's `size`; #571: `size` counts bytes elsewhere).
+    pub dimensions: crate::registry_output::Object,
     pub range: crate::registry_output::Object,
-    pub template: Value,
+    /// The template used (the report's `template`; #571: `template` is a name elsewhere).
+    pub template_ref: crate::registry_output::Object,
     pub purpose: String,
     pub video: crate::registry_output::Object,
     pub audio: crate::registry_output::Object,

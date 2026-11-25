@@ -90,8 +90,8 @@ export const PluginSuggestSuccess = Schema.Struct({ suggestionId: Schema.String 
 
 /** What a refresh changed in the installed plugins (Decision 23, spec §6.5). */
 export interface RefreshApplied {
-  /** Versions a signed `disable` advisory revoked (any principal's refresh). */
-  readonly revoked: ReadonlyArray<{ readonly id: string; readonly version: string; readonly advisory: string }>;
+  /** Versions a signed `disable` advisory revoked (any principal's refresh; #571: `revoked` is a yes/no elsewhere). */
+  readonly revocations: ReadonlyArray<{ readonly id: string; readonly version: string; readonly advisory: string }>;
   /** Content packs updated automatically (a person's refresh only, nothing widening). */
   readonly updates: ReadonlyArray<{ readonly id: string; readonly from: string; readonly to: string }>;
 }

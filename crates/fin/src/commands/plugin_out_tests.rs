@@ -30,7 +30,7 @@ fn report() -> Value {
 }
 
 fn refresh(result: Value) -> Value {
-    json!({ "byHuman": true, "results": [result], "applied": { "revoked": [], "updates": [] } })
+    json!({ "byHuman": true, "results": [result], "applied": { "revocations": [], "updates": [] } })
 }
 
 #[test]

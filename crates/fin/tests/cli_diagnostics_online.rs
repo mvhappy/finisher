@@ -175,7 +175,7 @@ fn diagnostics_show() {
     assert_eq!(r["consent"]["training"], "undecided");
     // The consent's `env` is not repeated at the top (#571 item 25).
     assert!(r.get("env").is_none(), "{r}");
-    assert!(r["consent"]["env"].is_array(), "{r}");
+    assert!(r["consent"]["envPurposes"].is_array(), "{r}");
     assert_eq!(r["state"], "on");
     assert!(r["byKind"]["cli.command"].as_u64().unwrap() >= 2, "{r}");
     assert!(r["byKind"]["session.start"].as_u64().unwrap() >= 1, "{r}");

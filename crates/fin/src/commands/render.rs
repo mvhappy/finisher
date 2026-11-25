@@ -378,6 +378,12 @@ pub fn run(backend: &dyn Backend, globals: &Globals, a: &RenderArgs) -> Result<V
             let mut report = result["report"].clone();
             if let Some(m) = report.as_object_mut() {
                 m.insert("kind".into(), json!("report"));
+                // #571: `size` is a count of bytes and `template` a template's name elsewhere.
+                for (from, to) in [("size", "dimensions"), ("template", "templateRef")] {
+                    if let Some(v) = m.remove(from) {
+                        m.insert(to.into(), v);
+                    }
+                }
             }
             Ok(report)
         }

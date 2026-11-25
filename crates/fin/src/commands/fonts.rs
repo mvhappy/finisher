@@ -250,7 +250,7 @@ fn pin_from_asset(b: &Builder<'_>, a: &PinArgs, asset: &str) -> Result<FontPin, 
 }
 
 fn echo_pin(key: &str, pin: &FontPin) -> Value {
-    json!({ "key": key, "sha256": pin.sha256, "source": pin.source })
+    json!({ "key": key, "sha256": pin.sha256, "fontSource": pin.source })
 }
 
 pub fn plan(b: &mut Builder<'_>, cmd: &FontEdit) -> Result<Value, CoreError> {
@@ -463,7 +463,7 @@ fn ls_project(backend: &dyn Backend, globals: &Globals, detail: bool) -> Result<
         .map(|(key, pin)| {
             let (styles, captions) = key_users(&snap.project, key);
             let mut v = json!({
-                "key": key, "source": pin.source,
+                "key": key, "fontSource": pin.source,
                 "fallback": fonts.fallback.iter().position(|k| k == key),
                 "styles": styles, "captions": captions,
             });

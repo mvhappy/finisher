@@ -187,7 +187,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       Effect.gen(function* () {
         const ids = id !== undefined ? [id] : (yield* list()).registries.map((r) => r.id);
         const results: RefreshResult[] = [];
-        const revoked: Array<RegistryRefreshResult["applied"]["revoked"][number]> = [];
+        const revoked: Array<RegistryRefreshResult["applied"]["revocations"][number]> = [];
         const updates: Installed[] = [];
         for (const rid of ids) {
           const one = yield* refreshApplying(rid, by);
@@ -196,7 +196,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
           revoked.push(...one.revoked);
           updates.push(...one.updates);
         }
-        return { byHuman: by.present, results, applied: { revoked, updates: updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version })) }, updates };
+        return { byHuman: by.present, results, applied: { revocations: revoked, updates: updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version })) }, updates };
       }),
     problems: () => [...problems, ...content.problems()],
     content,

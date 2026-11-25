@@ -19,7 +19,8 @@ use crate::commands::media_proxy::{CodecArg, TierArg};
 /// hardware encoder's `exportQuality` added by the server), `requalifying` (`--requalify`: the
 /// check's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,
 /// `AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its
-/// `GpuAdapter` and `worker` its `WorkerInfo`: none of them refuses unknown keys.
+/// `GpuAdapter` and `workerInfo` its `WorkerInfo` (the report's `worker`; #571: `worker` is a
+/// sandbox profile's state elsewhere): none of them refuses unknown keys.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapsOutput {
@@ -39,7 +40,7 @@ pub struct CapsOutput {
     #[serde(deserialize_with = "crate::registry_output::nullable")]
     #[schemars(required, transform = crate::registry_output::or_null)]
     pub gpu: Option<Value>,
-    pub worker: Value,
+    pub worker_info: crate::registry_output::Object,
     /// `--requalify`: the job checking the hardware encoders' export quality again.
     #[serde(default)]
     pub requalifying: Option<String>,

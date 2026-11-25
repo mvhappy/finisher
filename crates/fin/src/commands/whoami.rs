@@ -38,7 +38,7 @@ mod tests {
     #[test]
     fn whoami_answer_reads_a_subject_and_its_absence() {
         let with: WhoamiOutput = serde_json::from_value(json!({
-            "principal": { "kind": "local", "id": "local", "scopes": [], "projects": ["*"], "branches": ["*"], "human": false, "subject": "owner" }
+            "principal": { "kind": "local", "id": "local", "scopes": [], "projects": ["*"], "branches": ["*"], "human": false, "subjectId": "owner" }
         }))
         .expect("an answer with a subject reads");
         assert_eq!(with.principal.subject.as_deref(), Some("owner"));
@@ -47,7 +47,7 @@ mod tests {
         assert_eq!(without.principal.subject, None);
         assert!(
             serde_json::to_value(&without).unwrap()["principal"]
-                .get("subject")
+                .get("subjectId")
                 .is_none()
         );
     }

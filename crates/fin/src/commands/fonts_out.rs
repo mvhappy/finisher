@@ -2,8 +2,8 @@
 //! branch's pins with `--pinned`), `status` and `fetch` (the server's `fonts.status`,
 //! `fin-fonts`' `FontsStatus`, mirrored here: `fin` does not depend on `fin-fonts`), and the pin
 //! writes' `resolved` parts (`pin`, `repin`, `unpin`), the same part in a `batch` line. A pin's
-//! `source` is `fin_core`'s `FontSource` and `damaged` its `CoreError`, which take unknown keys:
-//! `Value`, named in the docs.
+//! `fontSource` (#571: `source` is a string elsewhere) is `fin_core`'s `FontSource` and
+//! `damaged` its `CoreError`, which take unknown keys: objects, named in the docs.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -98,12 +98,12 @@ resolved! {
         pub fallback_order: Vec<String>,
     }
 
-    /// One pin: `source` `fin_core`'s `FontSource`, `fallback` its place in the order, and the
+    /// One pin: `fontSource` `fin_core`'s `FontSource`, `fallback` its place in the order, the
     /// styles and captions using it; `cache` its file's ([`FileState`], `null` offline or when
     /// the server does not list it); with `--detail`, its file's hash, size and scripts.
     LsPin {
         pub key: String,
-        pub source: Value,
+        pub font_source: crate::registry_output::Object,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub fallback: Option<usize>,
@@ -148,13 +148,13 @@ resolved! {
         pub cache: FileState,
     }
 
-    /// `fonts.pin`: the key, its file and `source` (`fin_core`'s `FontSource`), and its place in
+    /// `fonts.pin`: the key, its file, `fontSource` (`fin_core`'s `FontSource`) and its place in
     /// the fallback order (`null` when not given); `unchanged` when the face was pinned so
     /// already (the commit changes nothing).
     FontsPin {
         pub key: String,
         pub sha256: String,
-        pub source: Value,
+        pub font_source: crate::registry_output::Object,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub fallback: Option<u32>,

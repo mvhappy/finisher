@@ -39,7 +39,7 @@ describe("M1: a registry id is not a trust root", () => {
     await swapRegistry(s, other);
     // A person's refresh: no automatic update, and the advisory of a root that never signed the package revokes nothing.
     const refreshed = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revoked: [], updates: [] });
+    expect(refreshed.applied).toEqual({ revocations: [], updates: [] });
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ version: "1.0.0", state: "active", enabled: true });
     // A manual plan has to name the registry; naming it carries the warning.
     const e = await failure(s.life.plan({ id: "@acme/pack", update: true }, CONSOLE));

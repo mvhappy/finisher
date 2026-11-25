@@ -345,7 +345,13 @@
             "code": {
               "type": "string"
             },
-            "details": true,
+            "details": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "fix": {
               "type": [
                 "string",
@@ -1122,8 +1128,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -1308,8 +1319,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -2304,7 +2320,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`fonts.pin`: the key, its file and `source` (`fin_core`'s `FontSource`), and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
+              "description": "`fonts.pin`: the key, its file, `fontSource` (`fin_core`'s `FontSource`) and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
               "properties": {
                 "fallback": {
                   "format": "uint32",
@@ -2314,13 +2330,16 @@
                     "null"
                   ]
                 },
+                "fontSource": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
                 "key": {
                   "type": "string"
                 },
                 "sha256": {
                   "type": "string"
                 },
-                "source": true,
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -2332,7 +2351,7 @@
               "required": [
                 "key",
                 "sha256",
-                "source",
+                "fontSource",
                 "fallback"
               ],
               "type": [
@@ -2371,12 +2390,15 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `before` and `after`; `before` `null` when the\ncommit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
               "properties": {
-                "after": {
+                "key": {
+                  "type": "string"
+                },
+                "pinnedAfter": {
                   "$ref": "#/$defs/RepinFile"
                 },
-                "before": {
+                "pinnedBefore": {
                   "description": "A catalog pin's file and catalog version.",
                   "properties": {
                     "catalog": {
@@ -2395,9 +2417,6 @@
                     "null"
                   ]
                 },
-                "key": {
-                  "type": "string"
-                },
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -2408,8 +2427,8 @@
               },
               "required": [
                 "key",
-                "before",
-                "after"
+                "pinnedBefore",
+                "pinnedAfter"
               ],
               "type": [
                 "object",
@@ -4656,8 +4675,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -4666,13 +4689,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         },
@@ -4781,9 +4803,15 @@
         "StylePack": {
           "description": "The pack a `style.add --from @pub/pack:name` copied from, as the registry names it.",
           "properties": {
-            "id": true,
-            "name": true,
-            "version": true
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
           },
           "required": [
             "id",
@@ -5138,14 +5166,16 @@
               "type": "integer"
             },
             "session": {
-              "description": "The card's session (`Approval.sessionId`).",
+              "description": "The card's session (`Approval`'s `session` on the wire).",
               "type": "string"
             },
             "status": {
               "$ref": "#/$defs/ApprovalStatus"
             },
             "subject": {
-              "description": "What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its\nresolved arguments, or the budget kind and amount."
+              "additionalProperties": true,
+              "description": "What the card shows: the command and its resolved arguments, or the budget kind and\namount.",
+              "type": "object"
             }
           },
           "required": [
@@ -5288,14 +5318,16 @@
               "type": "integer"
             },
             "session": {
-              "description": "The card's session (`Approval.sessionId`).",
+              "description": "The card's session (`Approval`'s `session` on the wire).",
               "type": "string"
             },
             "status": {
               "$ref": "#/$defs/ApprovalStatus"
             },
             "subject": {
-              "description": "What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its\nresolved arguments, or the budget kind and amount."
+              "additionalProperties": true,
+              "description": "What the card shows: the command and its resolved arguments, or the budget kind and\namount.",
+              "type": "object"
             }
           },
           "required": [
@@ -5483,8 +5515,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -5584,8 +5621,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -5720,7 +5762,12 @@
               "$ref": "#/$defs/AssetKind"
             },
             "location": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "path": {
               "type": "string"
@@ -6084,8 +6131,13 @@
           ]
         },
         "location": {
+          "additionalProperties": true,
           "default": null,
-          "description": "`fin_core`'s `AssetLocation`."
+          "description": "`fin_core`'s `AssetLocation`.",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "relinked": {
           "default": null,
@@ -6296,7 +6348,12 @@
               "type": "string"
             },
             "audio": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "deep": {
               "default": null
@@ -6332,7 +6389,12 @@
               "type": "string"
             },
             "video": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6350,7 +6412,12 @@
               "type": "string"
             },
             "audio": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "deep": {
               "default": null
@@ -6386,7 +6453,12 @@
               "type": "boolean"
             },
             "video": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6404,7 +6476,12 @@
               "type": "string"
             },
             "audio": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "deep": {
               "default": null
@@ -6435,7 +6512,12 @@
               "type": "string"
             },
             "video": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6599,8 +6681,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -6715,8 +6802,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -7327,8 +7419,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -7513,8 +7610,13 @@
                   "$ref": "#/$defs/AssetKind"
                 },
                 "location": {
+                  "additionalProperties": true,
                   "default": null,
-                  "description": "`fin_core`'s `AssetLocation`."
+                  "description": "`fin_core`'s `AssetLocation`.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "path": {
                   "type": "string"
@@ -8509,7 +8611,7 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`fonts.pin`: the key, its file and `source` (`fin_core`'s `FontSource`), and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
+              "description": "`fonts.pin`: the key, its file, `fontSource` (`fin_core`'s `FontSource`) and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
               "properties": {
                 "fallback": {
                   "format": "uint32",
@@ -8519,13 +8621,16 @@
                     "null"
                   ]
                 },
+                "fontSource": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
                 "key": {
                   "type": "string"
                 },
                 "sha256": {
                   "type": "string"
                 },
-                "source": true,
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -8537,7 +8642,7 @@
               "required": [
                 "key",
                 "sha256",
-                "source",
+                "fontSource",
                 "fallback"
               ],
               "type": [
@@ -8576,12 +8681,15 @@
               "type": "integer"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `before` and `after`; `before` `null` when the\ncommit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
               "properties": {
-                "after": {
+                "key": {
+                  "type": "string"
+                },
+                "pinnedAfter": {
                   "$ref": "#/$defs/RepinFile"
                 },
-                "before": {
+                "pinnedBefore": {
                   "description": "A catalog pin's file and catalog version.",
                   "properties": {
                     "catalog": {
@@ -8600,9 +8708,6 @@
                     "null"
                   ]
                 },
-                "key": {
-                  "type": "string"
-                },
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -8613,8 +8718,8 @@
               },
               "required": [
                 "key",
-                "before",
-                "after"
+                "pinnedBefore",
+                "pinnedAfter"
               ],
               "type": [
                 "object",
@@ -10675,8 +10780,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -10685,13 +10794,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         },
@@ -10800,9 +10908,15 @@
         "StylePack": {
           "description": "The pack a `style.add --from @pub/pack:name` copied from, as the registry names it.",
           "properties": {
-            "id": true,
-            "name": true,
-            "version": true
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
           },
           "required": [
             "id",
@@ -12454,8 +12568,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -12464,13 +12582,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         },
@@ -12814,8 +12931,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -12824,13 +12945,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         }
@@ -13074,8 +13194,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -13084,13 +13208,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         }
@@ -13334,8 +13457,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -13344,13 +13471,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         }
@@ -13588,8 +13714,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -13598,13 +13728,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         }
@@ -15035,7 +15164,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin diagnostics consent` (and `show`'s `consent`): `fin-journal`'s `ConsentState`, the\nconsent in force; `env` the purposes an environment override decides.",
+      "description": "`fin diagnostics consent` (and `show`'s `consent`): `fin-journal`'s `ConsentState`, the\nconsent in force; `envPurposes` the purposes an environment override decides.",
       "properties": {
         "basis": {
           "$ref": "#/$defs/Basis"
@@ -15064,7 +15193,7 @@
         "doNotTrack": {
           "type": "boolean"
         },
-        "env": {
+        "envPurposes": {
           "$ref": "#/$defs/Purposes"
         },
         "rev": {
@@ -15081,7 +15210,7 @@
         "training",
         "basis",
         "rev",
-        "env",
+        "envPurposes",
         "doNotTrack"
       ],
       "title": "diagnostics.consent",
@@ -15509,7 +15638,7 @@
           "type": "string"
         },
         "ConsentState": {
-          "description": "`fin diagnostics consent` (and `show`'s `consent`): `fin-journal`'s `ConsentState`, the\nconsent in force; `env` the purposes an environment override decides.",
+          "description": "`fin diagnostics consent` (and `show`'s `consent`): `fin-journal`'s `ConsentState`, the\nconsent in force; `envPurposes` the purposes an environment override decides.",
           "properties": {
             "basis": {
               "$ref": "#/$defs/Basis"
@@ -15520,7 +15649,7 @@
             "doNotTrack": {
               "type": "boolean"
             },
-            "env": {
+            "envPurposes": {
               "$ref": "#/$defs/Purposes"
             },
             "rev": {
@@ -15537,7 +15666,7 @@
             "training",
             "basis",
             "rev",
-            "env",
+            "envPurposes",
             "doNotTrack"
           ],
           "type": "object"
@@ -15593,7 +15722,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin diagnostics show`: `DiagnosticsReport` (the consent, the journal's status flattened,\ncounts per kind and every known project's flag), with `env` copied up from the consent.",
+      "description": "`fin diagnostics show`: `DiagnosticsReport` (the consent, the journal's status flattened,\ncounts per kind and every known project's flag).",
       "properties": {
         "blobBytes": {
           "format": "uint64",
@@ -16598,7 +16727,9 @@
           "type": "object"
         },
         "plan": {
-          "description": "`fin_core`'s `AudioPlan`, which names its timeline."
+          "additionalProperties": true,
+          "description": "`fin_core`'s `AudioPlan`, which names its timeline.",
+          "type": "object"
         },
         "rev": {
           "format": "uint64",
@@ -16719,7 +16850,9 @@
           "type": "object"
         },
         "plan": {
-          "description": "`fin_core`'s `FramePlan`, which names its timeline."
+          "additionalProperties": true,
+          "description": "`fin_core`'s `FramePlan`, which names its timeline.",
+          "type": "object"
         },
         "rev": {
           "format": "uint64",
@@ -17128,7 +17261,7 @@
           "type": "object"
         },
         "LsPin": {
-          "description": "One pin: `source` `fin_core`'s `FontSource`, `fallback` its place in the order, and the\nstyles and captions using it; `cache` its file's ([`FileState`], `null` offline or when\nthe server does not list it); with `--detail`, its file's hash, size and scripts.",
+          "description": "One pin: `fontSource` `fin_core`'s `FontSource`, `fallback` its place in the order, the\nstyles and captions using it; `cache` its file's ([`FileState`], `null` offline or when\nthe server does not list it); with `--detail`, its file's hash, size and scripts.",
           "properties": {
             "cache": {
               "anyOf": [
@@ -17240,6 +17373,10 @@
                 "null"
               ]
             },
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": "string"
             },
@@ -17269,7 +17406,6 @@
                 "null"
               ]
             },
-            "source": true,
             "styles": {
               "items": {
                 "type": "string"
@@ -17279,7 +17415,7 @@
           },
           "required": [
             "key",
-            "source",
+            "fontSource",
             "fallback",
             "styles",
             "captions",
@@ -17527,7 +17663,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`fonts.pin`: the key, its file and `source` (`fin_core`'s `FontSource`), and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
+              "description": "`fonts.pin`: the key, its file, `fontSource` (`fin_core`'s `FontSource`) and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
               "properties": {
                 "fallback": {
                   "format": "uint32",
@@ -17537,13 +17673,16 @@
                     "null"
                   ]
                 },
+                "fontSource": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
                 "key": {
                   "type": "string"
                 },
                 "sha256": {
                   "type": "string"
                 },
-                "source": true,
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -17555,7 +17694,7 @@
               "required": [
                 "key",
                 "sha256",
-                "source",
+                "fontSource",
                 "fallback"
               ],
               "type": [
@@ -17620,7 +17759,7 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`fonts.pin`: the key, its file and `source` (`fin_core`'s `FontSource`), and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
+              "description": "`fonts.pin`: the key, its file, `fontSource` (`fin_core`'s `FontSource`) and its place in\nthe fallback order (`null` when not given); `unchanged` when the face was pinned so\nalready (the commit changes nothing).",
               "properties": {
                 "fallback": {
                   "format": "uint32",
@@ -17630,13 +17769,16 @@
                     "null"
                   ]
                 },
+                "fontSource": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
                 "key": {
                   "type": "string"
                 },
                 "sha256": {
                   "type": "string"
                 },
-                "source": true,
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -17648,7 +17790,7 @@
               "required": [
                 "key",
                 "sha256",
-                "source",
+                "fontSource",
                 "fallback"
               ],
               "type": [
@@ -17748,12 +17890,15 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `before` and `after`; `before` `null` when the\ncommit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
               "properties": {
-                "after": {
+                "key": {
+                  "type": "string"
+                },
+                "pinnedAfter": {
                   "$ref": "#/$defs/RepinFile"
                 },
-                "before": {
+                "pinnedBefore": {
                   "description": "A catalog pin's file and catalog version.",
                   "properties": {
                     "catalog": {
@@ -17772,9 +17917,6 @@
                     "null"
                   ]
                 },
-                "key": {
-                  "type": "string"
-                },
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -17785,8 +17927,8 @@
               },
               "required": [
                 "key",
-                "before",
-                "after"
+                "pinnedBefore",
+                "pinnedAfter"
               ],
               "type": [
                 "object",
@@ -17850,12 +17992,15 @@
               "type": "string"
             },
             "resolved": {
-              "description": "`fonts.repin`: the key's file and catalog `before` and `after`; `before` `null` when the\ncommit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
+              "description": "`fonts.repin`: the key's file and catalog `pinnedBefore` and `pinnedAfter` (#571:\n`before` and `after` are a placement's neighbours elsewhere); `pinnedBefore` `null` when\nthe commit cannot tell (a keyed retry); `unchanged` when both are the same (the commit\nchanges nothing).",
               "properties": {
-                "after": {
+                "key": {
+                  "type": "string"
+                },
+                "pinnedAfter": {
                   "$ref": "#/$defs/RepinFile"
                 },
-                "before": {
+                "pinnedBefore": {
                   "description": "A catalog pin's file and catalog version.",
                   "properties": {
                     "catalog": {
@@ -17874,9 +18019,6 @@
                     "null"
                   ]
                 },
-                "key": {
-                  "type": "string"
-                },
                 "unchanged": {
                   "default": null,
                   "type": [
@@ -17887,8 +18029,8 @@
               },
               "required": [
                 "key",
-                "before",
-                "after"
+                "pinnedBefore",
+                "pinnedAfter"
               ],
               "type": [
                 "object",
@@ -18697,6 +18839,10 @@
               "description": "The id of the enabled plugin that serves it (`@<pub>/<name>`), and its `version`.",
               "type": "string"
             },
+            "synopsis": {
+              "description": "Its usage line (`synopsis`, #571).",
+              "type": "string"
+            },
             "timeoutS": {
               "format": "uint16",
               "maximum": 65535,
@@ -18705,9 +18851,6 @@
             },
             "title": {
               "description": "A message key in the plugin's `en` catalogue.",
-              "type": "string"
-            },
-            "usage": {
               "type": "string"
             },
             "version": {
@@ -18722,7 +18865,7 @@
             "plugin",
             "version",
             "command",
-            "usage",
+            "synopsis",
             "title",
             "writes",
             "timeoutS",
@@ -18751,8 +18894,8 @@
                 "null"
               ]
             },
-            "input": {
-              "description": "The input JSON Schema (`fin schema <cmd>`)."
+            "inputSchema": {
+              "description": "The input JSON Schema (`fin schema <cmd>`; `inputSchema`, #571: `input` is a token count)."
             },
             "mutates": {
               "type": "boolean"
@@ -18763,7 +18906,8 @@
             "summary": {
               "type": "string"
             },
-            "usage": {
+            "synopsis": {
+              "description": "Its usage line (`synopsis`, #571: `usage` is an agent's token use elsewhere).",
               "type": "string"
             },
             "write": {
@@ -18772,11 +18916,11 @@
           },
           "required": [
             "name",
-            "usage",
+            "synopsis",
             "summary",
             "write",
             "mutates",
-            "input"
+            "inputSchema"
           ],
           "type": "object"
         },
@@ -18851,10 +18995,11 @@
             "pluginsHelp": {
               "type": "string"
             },
-            "time": {
+            "synopsis": {
+              "description": "How a command is called (`usage` is an agent's token use elsewhere, #571).",
               "type": "string"
             },
-            "usage": {
+            "time": {
               "type": "string"
             },
             "writeHelp": {
@@ -18866,7 +19011,7 @@
             "fin",
             "groups",
             "commands",
-            "usage",
+            "synopsis",
             "globals",
             "time",
             "modes",
@@ -21132,6 +21277,22 @@
     },
     "job.cancel": {
       "$defs": {
+        "BranchReach": {
+          "description": "An agent session's branch reach as the wire shows it: its root branch (`rootBranch`, #571:\n`root` is an asset location's root object) and, with `subtree`, the branches beneath it.",
+          "properties": {
+            "rootBranch": {
+              "type": "string"
+            },
+            "subtree": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rootBranch",
+            "subtree"
+          ],
+          "type": "object"
+        },
         "FsAccess": {
           "enum": [
             "read",
@@ -21155,7 +21316,9 @@
               "type": "string"
             },
             "details": {
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with."
+              "additionalProperties": true,
+              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "type": "object"
             },
             "fix": {
               "default": null,
@@ -21247,12 +21410,12 @@
           "type": "object"
         },
         "JobRightsView": {
-          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), and a reach is always a\nlist of ids, `[\"*\"]` for every one (stored `\"all\"`).",
+          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), a reach is always a list of\nids, `[\"*\"]` for every one (stored `\"all\"`), and the generation `policyGeneration`.",
           "properties": {
             "branchReach": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/RightsBranch"
+                  "$ref": "#/$defs/BranchReach"
                 },
                 {
                   "type": "null"
@@ -21263,11 +21426,6 @@
             },
             "class": {
               "type": "string"
-            },
-            "generation": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
             },
             "grants": {
               "items": {
@@ -21280,6 +21438,12 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "policyGeneration": {
+              "description": "The class's policy generation (`generation` is a branch's read point, #571).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
             "principal": {
               "$ref": "#/$defs/RightsPrincipal"
@@ -21308,7 +21472,7 @@
             "libraries",
             "grants",
             "rightsHash",
-            "generation"
+            "policyGeneration"
           ],
           "type": "object"
         },
@@ -21547,22 +21711,6 @@
           ],
           "type": "string"
         },
-        "RightsBranch": {
-          "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
-          "properties": {
-            "root": {
-              "type": "string"
-            },
-            "subtree": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "root",
-            "subtree"
-          ],
-          "type": "object"
-        },
         "RightsPrincipal": {
           "description": "The invoking principal (sub-project 5's `{kind, id}`; the job's owner).",
           "properties": {
@@ -21714,7 +21862,9 @@
           "$ref": "#/$defs/JobOwner"
         },
         "params": {
-          "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own)."
+          "additionalProperties": true,
+          "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own).",
+          "type": "object"
         },
         "parent": {
           "default": null,
@@ -21747,8 +21897,13 @@
           ]
         },
         "result": {
+          "additionalProperties": true,
           "default": null,
-          "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames)."
+          "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames).",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "rights": {
           "anyOf": [
@@ -21810,6 +21965,22 @@
     },
     "job.ls": {
       "$defs": {
+        "BranchReach": {
+          "description": "An agent session's branch reach as the wire shows it: its root branch (`rootBranch`, #571:\n`root` is an asset location's root object) and, with `subtree`, the branches beneath it.",
+          "properties": {
+            "rootBranch": {
+              "type": "string"
+            },
+            "subtree": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rootBranch",
+            "subtree"
+          ],
+          "type": "object"
+        },
         "FsAccess": {
           "enum": [
             "read",
@@ -21833,7 +22004,9 @@
               "type": "string"
             },
             "details": {
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with."
+              "additionalProperties": true,
+              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "type": "object"
             },
             "fix": {
               "default": null,
@@ -21925,12 +22098,12 @@
           "type": "object"
         },
         "JobRightsView": {
-          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), and a reach is always a\nlist of ids, `[\"*\"]` for every one (stored `\"all\"`).",
+          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), a reach is always a list of\nids, `[\"*\"]` for every one (stored `\"all\"`), and the generation `policyGeneration`.",
           "properties": {
             "branchReach": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/RightsBranch"
+                  "$ref": "#/$defs/BranchReach"
                 },
                 {
                   "type": "null"
@@ -21941,11 +22114,6 @@
             },
             "class": {
               "type": "string"
-            },
-            "generation": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
             },
             "grants": {
               "items": {
@@ -21958,6 +22126,12 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "policyGeneration": {
+              "description": "The class's policy generation (`generation` is a branch's read point, #571).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
             "principal": {
               "$ref": "#/$defs/RightsPrincipal"
@@ -21986,7 +22160,7 @@
             "libraries",
             "grants",
             "rightsHash",
-            "generation"
+            "policyGeneration"
           ],
           "type": "object"
         },
@@ -22117,7 +22291,9 @@
               "$ref": "#/$defs/JobOwner"
             },
             "params": {
-              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own)."
+              "additionalProperties": true,
+              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own).",
+              "type": "object"
             },
             "parent": {
               "default": null,
@@ -22150,8 +22326,13 @@
               ]
             },
             "result": {
+              "additionalProperties": true,
               "default": null,
-              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames)."
+              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames).",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "rights": {
               "anyOf": [
@@ -22419,22 +22600,6 @@
             "seconds"
           ],
           "type": "string"
-        },
-        "RightsBranch": {
-          "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
-          "properties": {
-            "root": {
-              "type": "string"
-            },
-            "subtree": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "root",
-            "subtree"
-          ],
-          "type": "object"
         },
         "RightsPrincipal": {
           "description": "The invoking principal (sub-project 5's `{kind, id}`; the job's owner).",
@@ -22510,6 +22675,22 @@
     },
     "job.pause": {
       "$defs": {
+        "BranchReach": {
+          "description": "An agent session's branch reach as the wire shows it: its root branch (`rootBranch`, #571:\n`root` is an asset location's root object) and, with `subtree`, the branches beneath it.",
+          "properties": {
+            "rootBranch": {
+              "type": "string"
+            },
+            "subtree": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rootBranch",
+            "subtree"
+          ],
+          "type": "object"
+        },
         "Dispatch": {
           "description": "Whether `pause --all` holds dispatch.",
           "enum": [
@@ -22541,7 +22722,9 @@
               "type": "string"
             },
             "details": {
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with."
+              "additionalProperties": true,
+              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "type": "object"
             },
             "fix": {
               "default": null,
@@ -22633,12 +22816,12 @@
           "type": "object"
         },
         "JobRightsView": {
-          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), and a reach is always a\nlist of ids, `[\"*\"]` for every one (stored `\"all\"`).",
+          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), a reach is always a list of\nids, `[\"*\"]` for every one (stored `\"all\"`), and the generation `policyGeneration`.",
           "properties": {
             "branchReach": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/RightsBranch"
+                  "$ref": "#/$defs/BranchReach"
                 },
                 {
                   "type": "null"
@@ -22649,11 +22832,6 @@
             },
             "class": {
               "type": "string"
-            },
-            "generation": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
             },
             "grants": {
               "items": {
@@ -22666,6 +22844,12 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "policyGeneration": {
+              "description": "The class's policy generation (`generation` is a branch's read point, #571).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
             "principal": {
               "$ref": "#/$defs/RightsPrincipal"
@@ -22694,7 +22878,7 @@
             "libraries",
             "grants",
             "rightsHash",
-            "generation"
+            "policyGeneration"
           ],
           "type": "object"
         },
@@ -22825,7 +23009,9 @@
               "$ref": "#/$defs/JobOwner"
             },
             "params": {
-              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own)."
+              "additionalProperties": true,
+              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own).",
+              "type": "object"
             },
             "parent": {
               "default": null,
@@ -22858,8 +23044,13 @@
               ]
             },
             "result": {
+              "additionalProperties": true,
               "default": null,
-              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames)."
+              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames).",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "rights": {
               "anyOf": [
@@ -23127,22 +23318,6 @@
             "seconds"
           ],
           "type": "string"
-        },
-        "RightsBranch": {
-          "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
-          "properties": {
-            "root": {
-              "type": "string"
-            },
-            "subtree": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "root",
-            "subtree"
-          ],
-          "type": "object"
         },
         "RightsPrincipal": {
           "description": "The invoking principal (sub-project 5's `{kind, id}`; the job's owner).",
@@ -23215,6 +23390,22 @@
     },
     "job.resume": {
       "$defs": {
+        "BranchReach": {
+          "description": "An agent session's branch reach as the wire shows it: its root branch (`rootBranch`, #571:\n`root` is an asset location's root object) and, with `subtree`, the branches beneath it.",
+          "properties": {
+            "rootBranch": {
+              "type": "string"
+            },
+            "subtree": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rootBranch",
+            "subtree"
+          ],
+          "type": "object"
+        },
         "Dispatch": {
           "description": "Whether `pause --all` holds dispatch.",
           "enum": [
@@ -23246,7 +23437,9 @@
               "type": "string"
             },
             "details": {
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with."
+              "additionalProperties": true,
+              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "type": "object"
             },
             "fix": {
               "default": null,
@@ -23338,12 +23531,12 @@
           "type": "object"
         },
         "JobRightsView": {
-          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), and a reach is always a\nlist of ids, `[\"*\"]` for every one (stored `\"all\"`).",
+          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), a reach is always a list of\nids, `[\"*\"]` for every one (stored `\"all\"`), and the generation `policyGeneration`.",
           "properties": {
             "branchReach": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/RightsBranch"
+                  "$ref": "#/$defs/BranchReach"
                 },
                 {
                   "type": "null"
@@ -23354,11 +23547,6 @@
             },
             "class": {
               "type": "string"
-            },
-            "generation": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
             },
             "grants": {
               "items": {
@@ -23371,6 +23559,12 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "policyGeneration": {
+              "description": "The class's policy generation (`generation` is a branch's read point, #571).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
             "principal": {
               "$ref": "#/$defs/RightsPrincipal"
@@ -23399,7 +23593,7 @@
             "libraries",
             "grants",
             "rightsHash",
-            "generation"
+            "policyGeneration"
           ],
           "type": "object"
         },
@@ -23530,7 +23724,9 @@
               "$ref": "#/$defs/JobOwner"
             },
             "params": {
-              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own)."
+              "additionalProperties": true,
+              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own).",
+              "type": "object"
             },
             "parent": {
               "default": null,
@@ -23563,8 +23759,13 @@
               ]
             },
             "result": {
+              "additionalProperties": true,
               "default": null,
-              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames)."
+              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames).",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "rights": {
               "anyOf": [
@@ -23833,22 +24034,6 @@
           ],
           "type": "string"
         },
-        "RightsBranch": {
-          "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
-          "properties": {
-            "root": {
-              "type": "string"
-            },
-            "subtree": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "root",
-            "subtree"
-          ],
-          "type": "object"
-        },
         "RightsPrincipal": {
           "description": "The invoking principal (sub-project 5's `{kind, id}`; the job's owner).",
           "properties": {
@@ -23920,6 +24105,22 @@
     },
     "job.show": {
       "$defs": {
+        "BranchReach": {
+          "description": "An agent session's branch reach as the wire shows it: its root branch (`rootBranch`, #571:\n`root` is an asset location's root object) and, with `subtree`, the branches beneath it.",
+          "properties": {
+            "rootBranch": {
+              "type": "string"
+            },
+            "subtree": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rootBranch",
+            "subtree"
+          ],
+          "type": "object"
+        },
         "FsAccess": {
           "enum": [
             "read",
@@ -23943,7 +24144,9 @@
               "type": "string"
             },
             "details": {
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with."
+              "additionalProperties": true,
+              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "type": "object"
             },
             "fix": {
               "default": null,
@@ -24035,12 +24238,12 @@
           "type": "object"
         },
         "JobRightsView": {
-          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), and a reach is always a\nlist of ids, `[\"*\"]` for every one (stored `\"all\"`).",
+          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), a reach is always a list of\nids, `[\"*\"]` for every one (stored `\"all\"`), and the generation `policyGeneration`.",
           "properties": {
             "branchReach": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/RightsBranch"
+                  "$ref": "#/$defs/BranchReach"
                 },
                 {
                   "type": "null"
@@ -24051,11 +24254,6 @@
             },
             "class": {
               "type": "string"
-            },
-            "generation": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
             },
             "grants": {
               "items": {
@@ -24068,6 +24266,12 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "policyGeneration": {
+              "description": "The class's policy generation (`generation` is a branch's read point, #571).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
             "principal": {
               "$ref": "#/$defs/RightsPrincipal"
@@ -24096,7 +24300,7 @@
             "libraries",
             "grants",
             "rightsHash",
-            "generation"
+            "policyGeneration"
           ],
           "type": "object"
         },
@@ -24334,22 +24538,6 @@
             "seconds"
           ],
           "type": "string"
-        },
-        "RightsBranch": {
-          "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
-          "properties": {
-            "root": {
-              "type": "string"
-            },
-            "subtree": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "root",
-            "subtree"
-          ],
-          "type": "object"
         },
         "RightsPrincipal": {
           "description": "The invoking principal (sub-project 5's `{kind, id}`; the job's owner).",
@@ -24502,7 +24690,9 @@
           "$ref": "#/$defs/JobOwner"
         },
         "params": {
-          "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own)."
+          "additionalProperties": true,
+          "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own).",
+          "type": "object"
         },
         "parent": {
           "default": null,
@@ -24535,8 +24725,13 @@
           ]
         },
         "result": {
+          "additionalProperties": true,
           "default": null,
-          "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames)."
+          "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames).",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "rights": {
           "anyOf": [
@@ -26219,8 +26414,9 @@
           ],
           "type": "object"
         },
-        "library": {
-          "$ref": "#/$defs/LibraryView"
+        "libraryView": {
+          "$ref": "#/$defs/LibraryView",
+          "description": "The library's view (`libraryView`, #571)."
         },
         "unmounted": {
           "default": null,
@@ -26234,7 +26430,7 @@
         }
       },
       "required": [
-        "library"
+        "libraryView"
       ],
       "title": "library.set",
       "type": "object"
@@ -26908,8 +27104,9 @@
           },
           "type": "array"
         },
-        "library": {
-          "$ref": "#/$defs/LibraryView"
+        "libraryView": {
+          "$ref": "#/$defs/LibraryView",
+          "description": "The library's view (`libraryView`, #571: `library` names a library by id)."
         },
         "noChangePolls": {
           "description": "Polls that found nothing.",
@@ -26944,7 +27141,7 @@
         }
       },
       "required": [
-        "library",
+        "libraryView",
         "jobs",
         "stages",
         "noChangePolls",
@@ -27373,8 +27570,13 @@
               ]
             },
             "via": {
+              "additionalProperties": true,
               "default": null,
-              "description": "Who the record was written through (`fin_core`'s `Via`)."
+              "description": "Who the record was written through (`fin_core`'s `Via`).",
+              "type": [
+                "object",
+                "null"
+              ]
             }
           },
           "required": [
@@ -27574,8 +27776,13 @@
               ]
             },
             "via": {
+              "additionalProperties": true,
               "default": null,
-              "description": "Who the record was written through (`fin_core`'s `Via`)."
+              "description": "Who the record was written through (`fin_core`'s `Via`).",
+              "type": [
+                "object",
+                "null"
+              ]
             }
           },
           "required": [
@@ -28745,7 +28952,7 @@
     },
     "media.caps": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin media caps`: the capability report (`fin-media`'s `MediaCapabilities`, with each\nhardware encoder's `exportQuality` added by the server), `requalifying` (`--requalify`: the\ncheck's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,\n`AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its\n`GpuAdapter` and `worker` its `WorkerInfo`: none of them refuses unknown keys.",
+      "description": "`fin media caps`: the capability report (`fin-media`'s `MediaCapabilities`, with each\nhardware encoder's `exportQuality` added by the server), `requalifying` (`--requalify`: the\ncheck's job) and one `guidance` line per gap. The rows are `fin-media`'s `CodecCaps`,\n`AudioCodecCaps`, `EncoderCaps`, `ExcludedEncoder` and `DroppedDecoder`, `gpu` its\n`GpuAdapter` and `workerInfo` its `WorkerInfo` (the report's `worker`; #571: `worker` is a\nsandbox profile's state elsewhere): none of them refuses unknown keys.",
       "properties": {
         "audioCodecs": {
           "items": true,
@@ -28820,14 +29027,17 @@
             "null"
           ]
         },
-        "worker": true
+        "workerInfo": {
+          "additionalProperties": true,
+          "type": "object"
+        }
       },
       "required": [
         "codecs",
         "audioCodecs",
         "encoders",
         "gpu",
-        "worker",
+        "workerInfo",
         "guidance"
       ],
       "title": "media.caps",
@@ -29050,8 +29260,13 @@
               "type": "string"
             },
             "details": {
+              "additionalProperties": true,
               "default": null,
-              "description": "The decoder error's details (a `Value` in `ProbeFailure` too)."
+              "description": "The decoder error's details (a `Value` in `ProbeFailure` too).",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "message": {
               "type": "string"
@@ -29194,8 +29409,13 @@
           "default": null
         },
         "hdr": {
+          "additionalProperties": true,
           "default": null,
-          "description": "The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`, which takes\nunknown keys)."
+          "description": "The container's HDR metadata, else the SEI's (`fin-media`'s `HdrInfo`, which takes\nunknown keys).",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "hdrSource": {
           "default": null,
@@ -30265,6 +30485,10 @@
               "description": "The id of the enabled plugin that serves it (`@<pub>/<name>`), and its `version`.",
               "type": "string"
             },
+            "synopsis": {
+              "description": "Its usage line (`synopsis`, #571).",
+              "type": "string"
+            },
             "timeoutS": {
               "format": "uint16",
               "maximum": 65535,
@@ -30273,9 +30497,6 @@
             },
             "title": {
               "description": "A message key in the plugin's `en` catalogue.",
-              "type": "string"
-            },
-            "usage": {
               "type": "string"
             },
             "version": {
@@ -30290,7 +30511,7 @@
             "plugin",
             "version",
             "command",
-            "usage",
+            "synopsis",
             "title",
             "writes",
             "timeoutS",
@@ -31985,7 +32206,10 @@
           ],
           "type": "object"
         },
-        "report": true
+        "report": {
+          "additionalProperties": true,
+          "type": "object"
+        }
       },
       "required": [
         "report"
@@ -32108,7 +32332,10 @@
               "const": "planned",
               "type": "string"
             },
-            "project": true,
+            "project": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "resolved": {
               "$ref": "#/$defs/CreateResolved"
             }
@@ -32306,7 +32533,10 @@
         "offline": {
           "type": "boolean"
         },
-        "report": true
+        "report": {
+          "additionalProperties": true,
+          "type": "object"
+        }
       },
       "required": [
         "report",
@@ -32381,7 +32611,12 @@
               ]
             },
             "details": {
-              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+              "additionalProperties": true,
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "fix": {
               "type": "string"
@@ -32599,7 +32834,7 @@
     },
     "project.status": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …).",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -32619,17 +32854,20 @@
           ],
           "type": "object"
         },
-        "status": true
+        "projectStatus": {
+          "additionalProperties": true,
+          "type": "object"
+        }
       },
       "required": [
-        "status"
+        "projectStatus"
       ],
       "title": "project.status",
       "type": "object"
     },
     "project.takeover": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …).",
+      "description": "`fin project status` and `fin project takeover`: the project's storage status\n(`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),\nas `projectStatus` (#571: `status` is a state's name).",
       "properties": {
         "deprecated": {
           "description": "Present when the command ran through a live alias (arch D54).",
@@ -32649,10 +32887,13 @@
           ],
           "type": "object"
         },
-        "status": true
+        "projectStatus": {
+          "additionalProperties": true,
+          "type": "object"
+        }
       },
       "required": [
-        "status"
+        "projectStatus"
       ],
       "title": "project.takeover",
       "type": "object"
@@ -32679,7 +32920,10 @@
           ],
           "type": "object"
         },
-        "report": true
+        "report": {
+          "additionalProperties": true,
+          "type": "object"
+        }
       },
       "required": [
         "report"
@@ -33291,8 +33535,8 @@
         "RefreshApplied": {
           "description": "What the refreshes changed in the installed plugins (`RefreshApplied`).",
           "properties": {
-            "revoked": {
-              "description": "Versions a signed `disable` advisory revoked.",
+            "revocations": {
+              "description": "Versions a signed `disable` advisory revoked (#571: `revoked` is a yes/no elsewhere).",
               "items": {
                 "$ref": "#/$defs/Revoked"
               },
@@ -33307,7 +33551,7 @@
             }
           },
           "required": [
-            "revoked",
+            "revocations",
             "updates"
           ],
           "type": "object"
@@ -33319,8 +33563,13 @@
               "type": "string"
             },
             "details": {
+              "additionalProperties": true,
               "default": null,
-              "description": "The error's details (`FinError.details`, `unknown`: each code's own)."
+              "description": "The error's details (`FinError.details`, `unknown`: each code's own).",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "fix": {
               "default": null,
@@ -34044,7 +34293,13 @@
             "code": {
               "type": "string"
             },
-            "details": true,
+            "details": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "fix": {
               "type": [
                 "string",
@@ -34277,7 +34532,9 @@
               "type": "object"
             },
             "file": {
-              "description": "The report's `file` (`fin-media`'s `ExportFile`)."
+              "additionalProperties": true,
+              "description": "The report's `file` (`fin-media`'s `ExportFile`).",
+              "type": "object"
             },
             "job": {
               "type": "string"
@@ -34315,7 +34572,10 @@
         {
           "description": "The export report (`fin-media`'s `ExportReport`, spec §9.3), as the worker made it.",
           "properties": {
-            "audio": true,
+            "audio": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "audioVersion": {
               "format": "uint32",
               "minimum": 0,
@@ -34355,6 +34615,11 @@
               "type": "object"
             },
             "digests": true,
+            "dimensions": {
+              "additionalProperties": true,
+              "description": "The encoded frame (the report's `size`; #571: `size` counts bytes elsewhere).",
+              "type": "object"
+            },
             "duration": {
               "$ref": "#/$defs/Rational"
             },
@@ -34362,7 +34627,10 @@
               "items": true,
               "type": "array"
             },
-            "file": true,
+            "file": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "frames": {
               "format": "uint64",
               "minimum": 0,
@@ -34379,7 +34647,10 @@
             "purpose": {
               "type": "string"
             },
-            "range": true,
+            "range": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "rate": {
               "$ref": "#/$defs/Rational"
             },
@@ -34393,8 +34664,11 @@
               "minimum": 0,
               "type": "integer"
             },
-            "size": true,
-            "template": true,
+            "templateRef": {
+              "additionalProperties": true,
+              "description": "The template used (the report's `template`; #571: `template` is a name elsewhere).",
+              "type": "object"
+            },
             "textEngine": {
               "default": null,
               "type": [
@@ -34402,8 +34676,14 @@
                 "null"
               ]
             },
-            "verify": true,
-            "video": true,
+            "verify": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "video": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "warnings": {
               "description": "`fin_core`'s errors as warnings: the one warning shape (#571).",
               "items": {
@@ -34420,9 +34700,9 @@
             "duration",
             "frames",
             "rate",
-            "size",
+            "dimensions",
             "range",
-            "template",
+            "templateRef",
             "purpose",
             "video",
             "audio",
@@ -34547,7 +34827,12 @@
           "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "principalId": {
               "type": "string"
@@ -34635,8 +34920,13 @@
               "type": "string"
             },
             "subject": {
+              "additionalProperties": true,
               "default": null,
-              "description": "A conflict list or `{pluginId}`."
+              "description": "A conflict list or `{pluginId}`.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "summary": {
               "default": null,
@@ -34754,7 +35044,12 @@
           "description": "A comment; `at`: a rational time on the timeline.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "at": {
               "default": null,
@@ -34859,7 +35154,12 @@
           "description": "A comment; `at`: a rational time on the timeline.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "at": {
               "default": null,
@@ -34914,7 +35214,12 @@
               ]
             },
             "details": {
-              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+              "additionalProperties": true,
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "fix": {
               "type": "string"
@@ -35046,7 +35351,12 @@
           "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "principalId": {
               "type": "string"
@@ -35060,7 +35370,13 @@
         "ReviewEntry": {
           "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
           "properties": {
-            "actor": true,
+            "actor": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "author": {
               "type": "string"
             },
@@ -35238,8 +35554,13 @@
               "type": "string"
             },
             "subject": {
+              "additionalProperties": true,
               "default": null,
-              "description": "A conflict list or `{pluginId}`."
+              "description": "A conflict list or `{pluginId}`.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "summary": {
               "default": null,
@@ -35451,7 +35772,12 @@
           "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "principalId": {
               "type": "string"
@@ -35539,8 +35865,13 @@
               "type": "string"
             },
             "subject": {
+              "additionalProperties": true,
               "default": null,
-              "description": "A conflict list or `{pluginId}`."
+              "description": "A conflict list or `{pluginId}`.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "summary": {
               "default": null,
@@ -35661,7 +35992,12 @@
           "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "principalId": {
               "type": "string"
@@ -35749,8 +36085,13 @@
               "type": "string"
             },
             "subject": {
+              "additionalProperties": true,
               "default": null,
-              "description": "A conflict list or `{pluginId}`."
+              "description": "A conflict list or `{pluginId}`.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "summary": {
               "default": null,
@@ -35856,7 +36197,9 @@
           "type": "object"
         },
         "merge": {
-          "description": "`fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold\n`fin-core`'s ops, which take them, so it stays `Value`."
+          "additionalProperties": true,
+          "description": "`fin-store`'s `MergeReport`: it refuses unknown keys, but its `committed` records hold\n`fin-core`'s ops, which take them, so it stays `Value`.",
+          "type": "object"
         },
         "review": {
           "$ref": "#/$defs/ReviewItem"
@@ -35880,7 +36223,12 @@
           "description": "A comment; `at`: a rational time on the timeline.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "at": {
               "default": null,
@@ -35935,7 +36283,12 @@
               ]
             },
             "details": {
-              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+              "additionalProperties": true,
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "fix": {
               "type": "string"
@@ -36067,7 +36420,12 @@
           "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "principalId": {
               "type": "string"
@@ -36081,7 +36439,13 @@
         "ReviewEntry": {
           "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
           "properties": {
-            "actor": true,
+            "actor": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "author": {
               "type": "string"
             },
@@ -36259,8 +36623,13 @@
               "type": "string"
             },
             "subject": {
+              "additionalProperties": true,
               "default": null,
-              "description": "A conflict list or `{pluginId}`."
+              "description": "A conflict list or `{pluginId}`.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "summary": {
               "default": null,
@@ -36472,7 +36841,12 @@
           "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "principalId": {
               "type": "string"
@@ -36560,8 +36934,13 @@
               "type": "string"
             },
             "subject": {
+              "additionalProperties": true,
               "default": null,
-              "description": "A conflict list or `{pluginId}`."
+              "description": "A conflict list or `{pluginId}`.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "summary": {
               "default": null,
@@ -36683,7 +37062,12 @@
           "description": "A comment; `at`: a rational time on the timeline.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "at": {
               "default": null,
@@ -36738,7 +37122,12 @@
               ]
             },
             "details": {
-              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+              "additionalProperties": true,
+              "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "fix": {
               "type": "string"
@@ -36870,7 +37259,12 @@
           "description": "Who asked: the principal (`principalId`, `kind:id`) and the actor the call carried.",
           "properties": {
             "actor": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "principalId": {
               "type": "string"
@@ -36884,7 +37278,13 @@
         "ReviewEntry": {
           "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
           "properties": {
-            "actor": true,
+            "actor": {
+              "additionalProperties": true,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
             "author": {
               "type": "string"
             },
@@ -37062,8 +37462,13 @@
               "type": "string"
             },
             "subject": {
+              "additionalProperties": true,
               "default": null,
-              "description": "A conflict list or `{pluginId}`."
+              "description": "A conflict list or `{pluginId}`.",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "summary": {
               "default": null,
@@ -37615,7 +38020,12 @@
               "type": "string"
             },
             "details": {
-              "default": null
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "fix": {
               "default": null,
@@ -37811,13 +38221,23 @@
           ]
         },
         "lease": {
-          "default": null
+          "additionalProperties": true,
+          "default": null,
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "project": {
           "$ref": "#/$defs/ProjectRef"
         },
         "readOnly": {
-          "default": null
+          "additionalProperties": true,
+          "default": null,
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "rev": {
           "description": "The snapshot read.",
@@ -38002,8 +38422,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -38012,22 +38436,27 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         },
         "StylePack": {
           "description": "The pack a `style.add --from @pub/pack:name` copied from, as the registry names it.",
           "properties": {
-            "id": true,
-            "name": true,
-            "version": true
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
           },
           "required": [
             "id",
@@ -38534,8 +38963,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -38544,13 +38977,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         }
@@ -38768,8 +39200,12 @@
           "type": "object"
         },
         "PlannedPin": {
-          "description": "One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).",
+          "description": "One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).",
           "properties": {
+            "fontSource": {
+              "additionalProperties": true,
+              "type": "object"
+            },
             "key": {
               "type": [
                 "string",
@@ -38778,13 +39214,12 @@
             },
             "op": {
               "type": "string"
-            },
-            "source": true
+            }
           },
           "required": [
             "op",
             "key",
-            "source"
+            "fontSource"
           ],
           "type": "object"
         }
@@ -41798,6 +42233,22 @@
     },
     "wait": {
       "$defs": {
+        "BranchReach": {
+          "description": "An agent session's branch reach as the wire shows it: its root branch (`rootBranch`, #571:\n`root` is an asset location's root object) and, with `subtree`, the branches beneath it.",
+          "properties": {
+            "rootBranch": {
+              "type": "string"
+            },
+            "subtree": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rootBranch",
+            "subtree"
+          ],
+          "type": "object"
+        },
         "FsAccess": {
           "enum": [
             "read",
@@ -41821,7 +42272,9 @@
               "type": "string"
             },
             "details": {
-              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with."
+              "additionalProperties": true,
+              "description": "`FinErrorDataSchema.details` is `Schema.Unknown`: the code's own details, of any code a\nkind, a worker or a plugin fails with.",
+              "type": "object"
             },
             "fix": {
               "default": null,
@@ -41913,12 +42366,12 @@
           "type": "object"
         },
         "JobRightsView": {
-          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), and a reach is always a\nlist of ids, `[\"*\"]` for every one (stored `\"all\"`).",
+          "description": "A plugin job's rights as the wire shows them (`JobRightsSchema`): fin-plugin-api's\n`JobRights`, whose stored shape never changes, renamed at the RPC edge (#571): the branch\nsubtree is `branchReach` (`branch` names a branch by reference), a reach is always a list of\nids, `[\"*\"]` for every one (stored `\"all\"`), and the generation `policyGeneration`.",
           "properties": {
             "branchReach": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/RightsBranch"
+                  "$ref": "#/$defs/BranchReach"
                 },
                 {
                   "type": "null"
@@ -41929,11 +42382,6 @@
             },
             "class": {
               "type": "string"
-            },
-            "generation": {
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
             },
             "grants": {
               "items": {
@@ -41946,6 +42394,12 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "policyGeneration": {
+              "description": "The class's policy generation (`generation` is a branch's read point, #571).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             },
             "principal": {
               "$ref": "#/$defs/RightsPrincipal"
@@ -41974,7 +42428,7 @@
             "libraries",
             "grants",
             "rightsHash",
-            "generation"
+            "policyGeneration"
           ],
           "type": "object"
         },
@@ -42105,7 +42559,9 @@
               "$ref": "#/$defs/JobOwner"
             },
             "params": {
-              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own)."
+              "additionalProperties": true,
+              "description": "The kind's own params (`JobViewSchema.params` is `Schema.Unknown`: each kind, a\nplugin's among them, has its own).",
+              "type": "object"
             },
             "parent": {
               "default": null,
@@ -42138,8 +42594,13 @@
               ]
             },
             "result": {
+              "additionalProperties": true,
               "default": null,
-              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames)."
+              "description": "What the job answered (`JobViewSchema.result` is `Schema.Unknown`: the kind's own\nresult, e.g. `media.look`'s frames).",
+              "type": [
+                "object",
+                "null"
+              ]
             },
             "rights": {
               "anyOf": [
@@ -42408,22 +42869,6 @@
           ],
           "type": "string"
         },
-        "RightsBranch": {
-          "description": "An agent session's branch reach (sub-project 7 §5.1): its root branch and, with `subtree`,\nthe branches beneath it (less its live children's).",
-          "properties": {
-            "root": {
-              "type": "string"
-            },
-            "subtree": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "root",
-            "subtree"
-          ],
-          "type": "object"
-        },
         "RightsPrincipal": {
           "description": "The invoking principal (sub-project 5's `{kind, id}`; the job's owner).",
           "properties": {
@@ -42523,8 +42968,8 @@
               },
               "type": "array"
             },
-            "subject": {
-              "description": "The person this principal is (arch D53): `owner` on `local`, `console` and a device;\nabsent on every other kind.",
+            "subjectId": {
+              "description": "The person this principal is (arch D53): `owner` on `local`, `console` and a device;\nabsent on every other kind. `subjectId` (#571: `subject` is what a review is about).",
               "type": [
                 "string",
                 "null"
@@ -42651,14 +43096,14 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`fin workspace gc`: the list (its hash, count, bytes and first 50 paths), what was\ndeleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, and\n`more` when candidates are left for another run.",
+      "description": "`fin workspace gc`: the list (its hash, count, bytes and first 50 paths), the files\ndeleted (with `dryRun`: what would be), what was skipped and why, the bytes freed, and\n`more` when candidates are left for another run.",
       "properties": {
         "bytes": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
-        "deleted": {
+        "deletedFiles": {
           "items": {
             "type": "string"
           },
@@ -42716,7 +43161,7 @@
       },
       "required": [
         "list",
-        "deleted",
+        "deletedFiles",
         "skipped",
         "bytes"
       ],

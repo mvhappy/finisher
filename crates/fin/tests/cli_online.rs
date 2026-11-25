@@ -712,7 +712,7 @@ fn project_status_prints_json() {
     let run = |args: &[&str]| fin(&server.sd, &dir, args);
     ok(run(&["asset", "add", "clip.mp4"]));
     let status = ok(run(&["project", "status"]));
-    let st = &status["status"];
+    let st = &status["projectStatus"];
     assert_eq!(st["lease"]["state"], "held", "{status}");
     assert_eq!(st["readOnly"], Value::Null);
     assert_eq!(st["busy"], Value::Null);
@@ -725,10 +725,10 @@ fn project_status_prints_json() {
         &server.root,
         &["project", "status", "--project", "film"],
     ));
-    assert_eq!(outside["status"]["projectId"], st["projectId"]);
+    assert_eq!(outside["projectStatus"]["projectId"], st["projectId"]);
 
     let held = ok(run(&["project", "takeover"]));
-    assert_eq!(held["status"]["lease"]["state"], "held");
+    assert_eq!(held["projectStatus"]["lease"]["state"], "held");
     let verify = ok(run(&["project", "verify"]));
     assert_eq!(verify["report"]["ok"], true, "{verify}");
     assert!(ok(run(&["project", "compact"]))["report"].is_object());
@@ -760,10 +760,10 @@ fn read_only_commit_exits_4() {
     let run = |args: &[&str]| fin(&follower.sd, &dir, args);
     let status = ok(run(&["project", "status"]));
     assert_eq!(
-        status["status"]["lease"]["state"], "heldElsewhere",
+        status["projectStatus"]["lease"]["state"], "heldElsewhere",
         "{status}"
     );
-    assert_eq!(status["status"]["readOnly"]["reason"], "LEASE_HELD");
+    assert_eq!(status["projectStatus"]["readOnly"]["reason"], "LEASE_HELD");
     // It imports the writer's edit once exported (2 s), then refuses edits of its own.
     let deadline = Instant::now() + Duration::from_secs(20);
     while ok(run(&["status"]))["assets"] != json!([a1]) {
@@ -790,7 +790,7 @@ fn read_only_commit_exits_4() {
     assert_eq!(human.json["error"]["details"]["scope"], "project.confirm");
     // ...and the console, a person, is refused too while the holder is alive (with the typed
     // code; without it the server asks for one first).
-    let id = status["status"]["projectId"]
+    let id = status["projectStatus"]["projectId"]
         .as_str()
         .or_else(|| status["projectId"].as_str())
         .expect("the status names the project")

@@ -5,6 +5,8 @@ import type { CommittedTx, EngineEvent, Project, Tx, TxSetAside } from "@finishe
 import { Schema, SchemaTransformation } from "effect";
 import { ChallengeField } from "../auth.ts";
 import { CommitAnswerSchema, CommittedTxSchema, ProbeSchema, ProjectStatusViewSchema } from "../generated/schemas.ts";
+import { anyObject } from "../agent-nodes.ts";
+import { FinErrorDataSchema } from "../jobs.ts";
 import { TxSetAsideSchema } from "../tx-set-aside.ts";
 
 /** Narrowed `Schema.Unknown` payloads (Rust validates). A sent tx has no `via`; a stored one may. */
@@ -83,7 +85,8 @@ export const SnapshotGetPayload = Schema.Struct({
 });
 export const SnapshotGetSuccess = Schema.Struct({
   rev: Schema.Number,
-  project: Schema.Unknown,
+  /** The project model (`@finisher/core-types`' `Project`), an object. */
+  project: anyObject,
   /** Read together with `rev`: pass it to `tx.commit` and `ops.subscribe` (required since protocol 2, NODE-8). */
   generation: GenerationSchema,
 });
@@ -119,7 +122,8 @@ export const AcknowledgeSuccess = Schema.Struct({ acknowledged: Schema.Boolean }
 /** One `project.events` item. */
 export const ProjectEventSchema = Schema.Union([
   /** The status changed (first item: the status now). */
-  Schema.Struct({ type: Schema.Literal("status"), status: ProjectStatusSchema }),
+  /** `projectStatus` on the wire (#571: `status` is a state's name). */
+  Schema.Struct({ type: Schema.Literal("status"), status: ProjectStatusSchema }).pipe(Schema.encodeKeys({ status: "projectStatus" })),
   /** An import took `branch`'s revs from `fromRev` on out of its history. */
   /** Its `generation` (the count `n`) is `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` object). */
   Schema.Struct({
@@ -134,7 +138,7 @@ export const ProjectEventSchema = Schema.Union([
   /** The database was rebuilt: every rev read before may hold something else now. */
   Schema.Struct({ type: Schema.Literal("rebuilt"), incarnation: Schema.String }),
   /** A background tick, backup or compaction failed (`fatal`: the engine is gone). */
-  Schema.Struct({ type: Schema.Literal("error"), error: Schema.Unknown, fatal: Schema.Boolean }),
+  Schema.Struct({ type: Schema.Literal("error"), error: FinErrorDataSchema, fatal: Schema.Boolean }),
 ]);
 /**
  * fin-store's `EngineEvent` less `applied` (fed to `ops.subscribe`), `lagged` (ends subscribers)

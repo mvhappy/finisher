@@ -173,7 +173,7 @@ export function pluginHandlers({ plugins, audit, guard }: PluginRpcDeps) {
           Effect.tap((r) =>
             Effect.sync(() => {
               verifyFailures(by, r.results);
-              revocations(by, r.applied.revoked, undefined);
+              revocations(by, r.applied.revocations, undefined);
               for (const u of r.updates) installs(by, u, true);
             }),
           ),

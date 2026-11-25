@@ -74,10 +74,10 @@ export const BranchStatusSchema = Schema.Struct({
   branch: Schema.String,
   exportedThrough: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   forkSeq: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-  generation: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   head: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   name: Schema.String,
   parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  rewinds: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   state: BranchStateSchema,
 });
 export const branchStatusMatches: Same<typeof BranchStatusSchema.Type, T.BranchStatus> = true;
@@ -96,7 +96,7 @@ export const CauseSchema = Schema.Struct({
 });
 export const causeMatches: Same<typeof CauseSchema.Type, T.Cause> = true;
 export const CheckSchema = Schema.Struct({
-  details: Schema.Unknown,
+  details: Schema.Record(Schema.String, Schema.Unknown),
   name: Schema.String,
   ok: Schema.Boolean,
 });
@@ -151,7 +151,7 @@ export const CompactionStatusSchema = Schema.Struct({
 export const compactionStatusMatches: Same<typeof CompactionStatusSchema.Type, T.CompactionStatus> = true;
 export const ConflictSchema = Schema.Struct({
   againstTx: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  details: Schema.optionalKey(Schema.Unknown),
+  details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   fix: Schema.String,
   opIndex: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
   reason: Schema.String,
@@ -167,7 +167,7 @@ export const ContentLightSchema = Schema.Struct({
 export const contentLightMatches: Same<typeof ContentLightSchema.Type, T.ContentLight> = true;
 export const CoreErrorSchema = Schema.Struct({
   code: Schema.String,
-  details: Schema.Unknown,
+  details: Schema.Record(Schema.String, Schema.Unknown),
   fix: Schema.optionalKey(Schema.String),
   message: Schema.String,
 });
@@ -453,7 +453,7 @@ export const ReadOnlySchema = Schema.Struct({
 export const readOnlyMatches: Same<typeof ReadOnlySchema.Type, T.ReadOnly> = true;
 export const StatusWarningSchema = Schema.Struct({
   code: Schema.String,
-  details: Schema.optionalKey(Schema.Unknown),
+  details: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   fix: Schema.optionalKey(Schema.String),
   message: Schema.String,
 });

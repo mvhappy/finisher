@@ -291,9 +291,9 @@ fn recover(backend: &dyn Backend, g: &Globals, a: &RecoverArgs) -> Result<Value,
 pub fn storage(backend: &dyn Backend, g: &Globals, cmd: &ProjectCmd) -> Result<Value, CoreError> {
     let call = |tag: &str, payload: Value| backend.project_call(tag, payload);
     Ok(match cmd {
-        ProjectCmd::Status(_) => json!({ "status": call("project.status", json!({}))? }),
+        ProjectCmd::Status(_) => json!({ "projectStatus": call("project.status", json!({}))? }),
         ProjectCmd::Takeover(a) => {
-            json!({ "status": call("project.takeover", json!({ "confirm": a.confirm }))? })
+            json!({ "projectStatus": call("project.takeover", json!({ "confirm": a.confirm }))? })
         }
         ProjectCmd::Verify(_) => {
             let report = call("project.verify", json!({}))?;

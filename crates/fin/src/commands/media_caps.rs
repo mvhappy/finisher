@@ -76,6 +76,10 @@ pub fn run(backend: &dyn Backend, globals: &Globals, cmd: &MediaCmd) -> Result<V
             let lines = guidance_lines(&doc);
             if let Value::Object(m) = &mut doc {
                 m.insert("guidance".into(), json!(lines));
+                // #571: `worker` is a sandbox profile's state elsewhere (`server.status`).
+                if let Some(w) = m.remove("worker") {
+                    m.insert("workerInfo".into(), w);
+                }
             }
             Ok(doc)
         }

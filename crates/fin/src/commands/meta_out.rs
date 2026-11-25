@@ -108,7 +108,7 @@ pub struct Principal {
     pub branches: Vec<String>,
     pub human: bool,
     /// The person this principal is (arch D53): `owner` on `local`, `console` and a device;
-    /// absent on every other kind.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// absent on every other kind. `subjectId` (#571: `subject` is what a review is about).
+    #[serde(default, rename = "subjectId", skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
 }

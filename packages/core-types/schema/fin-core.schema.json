@@ -2705,12 +2705,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "generation": {
-          "description": "Bumped whenever an import takes records out of this branch's history (a rewind).",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
         "head": {
           "format": "uint64",
           "minimum": 0,
@@ -2727,6 +2721,12 @@
             "null"
           ]
         },
+        "rewinds": {
+          "description": "Bumped whenever an import takes records out of this branch's history (a rewind): the\ngeneration's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a\nclient reads a branch at).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "state": {
           "$ref": "#/$defs/BranchState"
         }
@@ -2738,7 +2738,7 @@
         "state",
         "head",
         "exportedThrough",
-        "generation"
+        "rewinds"
       ],
       "type": "object"
     },
@@ -3609,7 +3609,10 @@
     "Check": {
       "description": "One check's outcome.",
       "properties": {
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "name": {
           "type": "string"
         },
@@ -4254,7 +4257,9 @@
           ]
         },
         "details": {
-          "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small."
+          "additionalProperties": true,
+          "description": "Boxed: rarely present, and it keeps `Result<_, Conflict>` small.",
+          "type": "object"
         },
         "fix": {
           "type": "string"
@@ -4339,7 +4344,7 @@
         "doNotTrack": {
           "type": "boolean"
         },
-        "env": {
+        "envPurposes": {
           "$ref": "#/$defs/Purposes"
         },
         "rev": {
@@ -4357,7 +4362,7 @@
         "training",
         "basis",
         "rev",
-        "env",
+        "envPurposes",
         "doNotTrack"
       ],
       "type": "object"
@@ -4522,7 +4527,11 @@
         "code": {
           "type": "string"
         },
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "description": "An object (arch §19; the output conventions type it so, #571).",
+          "type": "object"
+        },
         "fix": {
           "type": "string"
         },
@@ -8086,7 +8095,11 @@
             "code": {
               "type": "string"
             },
-            "details": true,
+            "details": {
+              "additionalProperties": true,
+              "description": "An object (arch §19; the output conventions type it so, #571).",
+              "type": "object"
+            },
             "fix": {
               "type": "string"
             },
@@ -11199,7 +11212,10 @@
           "type": "string"
         },
         "details": {
-          "default": null
+          "additionalProperties": true,
+          "default": {},
+          "description": "An object (`{}` when a stored error has none).",
+          "type": "object"
         },
         "message": {
           "type": "string"
@@ -23061,7 +23077,10 @@
       "additionalProperties": false,
       "description": "One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin\nroot (`origin`, what decisions and `include` name), its kind, record author, number of\nintent ops and commit time (unix ms), and what the merge does with it. `reason`: the\nconflict or exclusion reason (absent for `willMerge` and `alreadyPresent`); `blame`: the\nrecord a conflict is blamed on, when there is one. `actor`: the agent actor the server\nknows for the record (sub-project 7A's tracker), never set by the planner. `stack`: the\nundo stack an `undo` or `redo` record acts on ([`StackKey::of_record`]), only when it is not\nits author's own (a rollback by a person or a parent session, arch D44, #309): review scope\nfollows it, so such a record stays with the session whose stack it is.",
       "properties": {
-        "actor": true,
+        "actor": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "author": {
           "type": "string"
         },
@@ -24818,7 +24837,10 @@
         "code": {
           "type": "string"
         },
-        "details": true,
+        "details": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "fix": {
           "type": "string"
         },

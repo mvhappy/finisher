@@ -242,7 +242,7 @@ export class ModelManager {
     this.#write({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "fetching", received: 0, error: undefined }, null);
     this.#deps.store.fetch(k.spec).catch((e: unknown) => {
       const err = toFinError(e);
-      this.#onEvent({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "failed", received: 0, error: { code: err.code, message: err.message, details: err.details ?? {} } });
+      this.#onEvent({ sha256: k.spec.sha256, id: k.spec.id, bytes: k.spec.bytes, state: "failed", received: 0, error: { code: err.code, message: err.message, details: typeof err.details === "object" && err.details !== null ? (err.details as { [k: string]: unknown }) : {} } });
     });
   }
 

@@ -4,6 +4,7 @@
 import type { ReviewPlan } from "@finisher/core-types";
 import { Schema } from "effect";
 import { ChallengeField } from "./auth.ts";
+import { MergeReportSchema } from "./generated/schemas.ts";
 import {
   AutoMergePolicySchema,
   BranchPolicySchema,
@@ -112,8 +113,8 @@ export const ReviewMergePayload = Schema.Struct({
 });
 export const ReviewMergeSuccess = Schema.Struct({
   item: ReviewItemSchema,
-  /** fin-store's `MergeReport`. */
-  merge: Schema.Unknown,
+  /** fin-store's `MergeReport` (generated). */
+  merge: MergeReportSchema,
   /** The target moved since the snapshot (Decision 14); the reviewed transactions were still the only ones copied. */
   targetMoved: Schema.Boolean,
   /** The source was archived: an agent's branch with nothing left to merge into the target. */

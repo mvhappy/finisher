@@ -678,7 +678,7 @@ describe("updates", () => {
     publish(s.reg, { packages: [code("@acme/tool", "1.1.0", [{ perm: "project:read" }, NET])] });
     // A person's refresh installs nothing that widens; the old version keeps running.
     const refreshed = await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revoked: [], updates: [] });
+    expect(refreshed.applied).toEqual({ revocations: [], updates: [] });
     expect(s.tables.installedOne("@acme/tool")?.version).toBe("1.0.0");
     const plan = await run(s.h["plugin.plan"]({ id: "@acme/tool", update: true }, as(CONSOLE)));
     expect([plan.action, plan.from]).toEqual(["update", "1.0.0"]);
@@ -765,7 +765,7 @@ describe("updates", () => {
     await install(s, "@acme/other");
     publish(s.reg, { advisories: [advisory("@acme/pack", "<1.1.0"), advisory("@acme/other", ">=1.0.0", "warn")] });
     const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(r.applied.revoked).toEqual([{ id: "@acme/pack", version: "1.0.0", advisory: "ADV-10-6" }]);
+    expect(r.applied.revocations).toEqual([{ id: "@acme/pack", version: "1.0.0", advisory: "ADV-10-6" }]);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
     // A `warn` advisory changes nothing.
     expect(s.tables.installedOne("@acme/other")).toMatchObject({ state: "active", enabled: true });
@@ -792,7 +792,7 @@ describe("updates", () => {
     expect(await codeOf(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).toMatch(/^(TUF_|REGISTRY_)/);
     const all = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
     expect(all.results[0]?.kind).toBe("failed");
-    expect(all.applied).toEqual({ revoked: [], updates: [] });
+    expect(all.applied).toEqual({ revocations: [], updates: [] });
     expect(snapshot()).toEqual(before);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: true, state: "active" });
     // A plan from it fails with the refresh's error.

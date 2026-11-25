@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::registry_output::UnixMs;
 
 /// `fin diagnostics show`: `DiagnosticsReport` (the consent, the journal's status flattened,
-/// counts per kind and every known project's flag), with `env` copied up from the consent.
+/// counts per kind and every known project's flag).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiagnosticsShowOutput {
@@ -63,7 +63,7 @@ pub enum ProjectPolicy {
 }
 
 /// `fin diagnostics consent` (and `show`'s `consent`): `fin-journal`'s `ConsentState`, the
-/// consent in force; `env` the purposes an environment override decides.
+/// consent in force; `envPurposes` the purposes an environment override decides.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConsentState {
@@ -71,7 +71,7 @@ pub struct ConsentState {
     pub training: TrainingState,
     pub basis: Basis,
     pub rev: u64,
-    pub env: Purposes,
+    pub env_purposes: Purposes,
     pub do_not_track: bool,
 }
 

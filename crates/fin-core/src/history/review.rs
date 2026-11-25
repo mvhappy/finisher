@@ -58,6 +58,7 @@ pub struct ReviewEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
     pub actor: Option<Value>,
     pub ops_count: usize,
     /// Milliseconds since the Unix epoch (`fin`'s output conventions, #571).

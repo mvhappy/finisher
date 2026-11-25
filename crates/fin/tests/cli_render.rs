@@ -345,7 +345,7 @@ fn render_json_is_report_only() {
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     // The report alone: no job, no lines, no envelope.
     assert_eq!(doc["frames"], 15, "{doc}");
-    assert_eq!(doc["template"]["name"], "av1-web", "{doc}");
+    assert_eq!(doc["templateRef"]["name"], "av1-web", "{doc}");
     assert!(
         doc["video"]["encoder"].is_string() && doc["digests"].is_object(),
         "{doc}"

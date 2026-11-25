@@ -528,8 +528,8 @@ pub struct RefreshWarning {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefreshApplied {
-    /// Versions a signed `disable` advisory revoked.
-    pub revoked: Vec<Revoked>,
+    /// Versions a signed `disable` advisory revoked (#571: `revoked` is a yes/no elsewhere).
+    pub revocations: Vec<Revoked>,
     /// Content packs updated automatically (a person's refresh only).
     pub updates: Vec<Updated>,
 }

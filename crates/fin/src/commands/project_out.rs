@@ -8,7 +8,6 @@ use fin_core::Rational;
 use fin_store::wire::{BranchView, RecoverGroup, SkippedFile};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// `fin project create`: the project made, or (`--dry-run`) the one it would make; `kind`
 /// says which (#571).
@@ -72,11 +71,12 @@ pub struct OpenResolved {
 }
 
 /// `fin project status` and `fin project takeover`: the project's storage status
-/// (`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …).
+/// (`ProjectStatusView`: lease, read-only reason, branches, export, quarantine, warnings, …),
+/// as `projectStatus` (#571: `status` is a state's name).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
-    pub status: Value,
+    pub project_status: crate::registry_output::Object,
 }
 
 /// `fin project verify` (`VerifyReport`, every check passed) and `fin project compact`

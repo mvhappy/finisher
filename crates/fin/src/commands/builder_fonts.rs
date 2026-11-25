@@ -49,7 +49,7 @@ pub(super) fn needs_fonts(ops: &[Op]) -> bool {
 /// What `resolved.fonts` says about one planned pin: its op, key and source.
 pub(super) fn pin_echo(op: &Op) -> Value {
     let v = serde_json::to_value(op).unwrap_or(Value::Null);
-    json!({ "op": op.name(), "key": v.get("key"), "source": v.pointer("/pin/source") })
+    json!({ "op": op.name(), "key": v.get("key"), "fontSource": v.pointer("/pin/source") })
 }
 
 /// `resolved.fonts` on a single command's echo (an object).

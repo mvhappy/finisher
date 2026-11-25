@@ -24,13 +24,13 @@ resolved! {
         pub measured: Option<bool>,
     }
 
-    /// One planned `font.pin` op: its key and source (`fin_core`'s `FontSource`).
+    /// One planned `font.pin` op: its key and `fontSource` (`fin_core`'s `FontSource`).
     PlannedPin {
         pub op: String,
         #[serde(deserialize_with = "crate::registry_output::nullable")]
         #[schemars(required, transform = crate::registry_output::or_null)]
         pub key: Option<String>,
-        pub source: Value,
+        pub font_source: crate::registry_output::Object,
     }
 
     /// `param.set`: `value` is `fin_core`'s `ParamValue` (`null` for `--reset`).

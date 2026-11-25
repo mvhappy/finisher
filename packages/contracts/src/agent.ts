@@ -6,7 +6,7 @@
 import { Schema } from "effect";
 import { BUDGETS } from "./budgets.ts";
 import { BudgetSpec, ContentBlock, Harness, KnownNodeKind, Mode, NodeKind, SessionStatus } from "./agent-events.ts";
-import { open, otherTyped } from "./agent-nodes.ts";
+import { anyObject, open, otherTyped } from "./agent-nodes.ts";
 import { ChallengeField, PrincipalKind } from "./auth.ts";
 import { ListedRule, ProjectRulesStatus } from "./rules.ts";
 import { ClientContext } from "./client-context.ts";
@@ -202,8 +202,8 @@ const approvalFields = {
   sessionId: Id,
   kind: ApprovalKind,
   status: ApprovalStatus,
-  /** The command and its resolved arguments, or the budget kind and amount: what the card shows. */
-  subject: Schema.Unknown,
+  /** The command and its resolved arguments, or the budget kind and amount: what the card shows (an object). */
+  subject: anyObject,
   argsHash: Schema.String,
   requestedAt: Count,
   expiresAt: Count,

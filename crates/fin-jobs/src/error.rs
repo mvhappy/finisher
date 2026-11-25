@@ -31,7 +31,9 @@ impl Retry {
 pub struct JobError {
     pub code: String,
     pub message: String,
-    #[serde(default)]
+    /// An object (`{}` when a stored error has none).
+    #[serde(default = "empty_details")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
     pub details: Value,
     #[serde(default, skip_serializing_if = "Retry::is_never")]
     pub retry: Retry,
@@ -83,4 +85,8 @@ impl std::error::Error for JobError {}
 pub struct ItemError {
     pub item: String,
     pub error: JobError,
+}
+
+fn empty_details() -> Value {
+    Value::Object(Default::default())
 }

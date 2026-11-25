@@ -312,7 +312,7 @@ fn caption_import_pins_fonts_once() {
     assert_eq!(planned.len(), 1, "{planned:?}");
     assert_eq!(planned[0]["op"], "font.pin");
     assert_eq!(planned[0]["key"], "Test Sans|400|normal");
-    assert_eq!(planned[0]["source"]["entry"], "sans");
+    assert_eq!(planned[0]["fontSource"]["entry"], "sans");
     let pin_changes = first["diff"]["changes"]
         .as_array()
         .unwrap()

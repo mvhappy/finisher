@@ -182,7 +182,7 @@ async function refresh(ctx: CommandContext, rest: ReadonlyArray<string>): Promis
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(r));
   else {
     for (const x of r.results) ctx.output.out(refreshLine(x));
-    for (const v of r.applied.revoked) ctx.output.out(`Revoked ${safe(v.id)} ${safe(v.version)}: advisory ${safe(v.advisory)} says to disable it.`);
+    for (const v of r.applied.revocations) ctx.output.out(`Revoked ${safe(v.id)} ${safe(v.version)}: advisory ${safe(v.advisory)} says to disable it.`);
     for (const u of r.applied.updates) ctx.output.out(`Updated ${safe(u.id)} ${safe(u.from)} → ${safe(u.to)} automatically (it widens nothing).`);
   }
   // A refresh that failed for a registry exits as its error would.

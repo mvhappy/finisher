@@ -6791,10 +6791,6 @@ export interface BranchStatus {
    * The parent's seq it forks at (0 for `main`).
    */
   forkSeq: number;
-  /**
-   * Bumped whenever an import takes records out of this branch's history (a rewind).
-   */
-  generation: number;
   head: number;
   /**
    * Its display name (`main` for `main`; a branch without an index row: its id).
@@ -6804,6 +6800,12 @@ export interface BranchStatus {
    * The parent's id (`None` for `main`).
    */
   parent?: string | null;
+  /**
+   * Bumped whenever an import takes records out of this branch's history (a rewind): the
+   * generation's `n`. `rewinds` on the wire (#571: `generation` is the `{incarnation, n}` a
+   * client reads a branch at).
+   */
+  rewinds: number;
   state: BranchState;
 }
 /**
@@ -7234,7 +7236,9 @@ export interface Cause {
  * via the `definition` "Check".
  */
 export interface Check {
-  details: unknown;
+  details: {
+    [k: string]: unknown;
+  };
   name: string;
   ok: boolean;
 }
@@ -7458,7 +7462,9 @@ export interface Conflict {
   /**
    * Boxed: rarely present, and it keeps `Result<_, Conflict>` small.
    */
-  details?: unknown;
+  details?: {
+    [k: string]: unknown;
+  };
   fix: string;
   opIndex: number;
   reason: string;
@@ -7486,7 +7492,7 @@ export interface ConsentState {
   basis: Basis;
   diagnostics: Switch;
   doNotTrack: boolean;
-  env: Purposes;
+  envPurposes: Purposes;
   /**
    * The consent revision: monotonic, persisted in `events/state.json`.
    */
@@ -7567,7 +7573,12 @@ export interface HookContribution {
  */
 export interface CoreError {
   code: string;
-  details: unknown;
+  /**
+   * An object (arch §19; the output conventions type it so, #571).
+   */
+  details: {
+    [k: string]: unknown;
+  };
   fix?: string;
   message: string;
 }
@@ -8158,7 +8169,9 @@ export interface ReadOnly {
  */
 export interface StatusWarning {
   code: string;
-  details?: unknown;
+  details?: {
+    [k: string]: unknown;
+  };
   fix?: string;
   message: string;
 }
@@ -8893,7 +8906,12 @@ export interface FontsStatus {
    */
   damaged: {
     code: string;
-    details: unknown;
+    /**
+     * An object (arch §19; the output conventions type it so, #571).
+     */
+    details: {
+      [k: string]: unknown;
+    };
     fix?: string;
     message: string;
   };
@@ -9781,7 +9799,12 @@ export interface Limits {
  */
 export interface JobError {
   code: string;
-  details?: unknown;
+  /**
+   * An object (`{}` when a stored error has none).
+   */
+  details?: {
+    [k: string]: unknown;
+  };
   message: string;
   retry?: Retry;
 }
@@ -13454,7 +13477,9 @@ export interface RenderResult {
  * via the `definition` "ReviewEntry".
  */
 export interface ReviewEntry {
-  actor?: unknown;
+  actor?: {
+    [k: string]: unknown;
+  };
   author: string;
   blame?: string;
   branch: string;

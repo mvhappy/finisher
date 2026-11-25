@@ -166,7 +166,9 @@ pub struct ConsentState {
     pub basis: Basis,
     /// The consent revision: monotonic, persisted in `events/state.json`.
     pub rev: u64,
-    // The purposes an environment override decides (both under `DO_NOT_TRACK`).
+    // The purposes an environment override decides (both under `DO_NOT_TRACK`); `envPurposes`
+    // (#571: `env` is an environment id elsewhere).
+    #[serde(rename = "envPurposes", alias = "env")]
     pub env: Purposes,
     pub do_not_track: bool,
 }

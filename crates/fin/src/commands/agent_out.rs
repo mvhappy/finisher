@@ -4,8 +4,8 @@
 //! [`crate::commands::guide`] and [`crate::commands::note`] pass them on, and `fin agent`'s own view
 //! of a session ([`SessionBrief`]: what a parent needs, no budgets or usage).
 //!
-//! `Value` is left only for an approval's `subject` (`Approval.subject` is `Schema.Unknown`:
-//! a command and its arguments, or a budget kind and amount).
+//! An approval's `subject` is an object of the card's own members (a command and its
+//! arguments, or a budget kind and amount).
 
 use crate::registry_output::UnixMs;
 use schemars::JsonSchema;
@@ -189,8 +189,8 @@ pub struct Approval {
     pub session: String,
     pub kind: ApprovalKind,
     pub status: ApprovalStatus,
-    /// What the card shows (`Approval.subject` is `Schema.Unknown`): the command and its
-    /// resolved arguments, or the budget kind and amount.
+    /// What the card shows: the command and its resolved arguments, or the budget kind and
+    /// amount.
     pub subject: crate::registry_output::Object,
     pub args_hash: String,
     pub requested_at: UnixMs,

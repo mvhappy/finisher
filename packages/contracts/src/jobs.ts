@@ -5,6 +5,7 @@
 import type { JobRights as GeneratedJobRights } from "@finisher/core-types";
 import { Schema, SchemaTransformation } from "effect";
 import { isAgentSession } from "./principal-is.ts";
+import { anyObject } from "./agent-nodes.ts";
 
 export const PRIORITIES = ["interactive", "normal", "background"] as const;
 export const PrioritySchema = Schema.Literals(PRIORITIES);
@@ -158,7 +159,8 @@ export type HelperSpec = typeof HelperSpecSchema.Type;
 export const FinErrorDataSchema = Schema.Struct({
   code: Schema.String,
   message: Schema.String,
-  details: Schema.Unknown,
+  /** An object (spec §19; #571: a key has one type). */
+  details: anyObject,
   fix: Schema.optionalKey(Schema.String),
 });
 export type FinErrorData = typeof FinErrorDataSchema.Type;
@@ -175,7 +177,7 @@ export const JobViewSchema = Schema.Struct({
   kind: Schema.String,
   kindVersion: Schema.Number,
   family: Schema.String,
-  params: Schema.Unknown,
+  params: anyObject,
   owner: JobOwnerSchema,
   via: Schema.optionalKey(JobViaSchema),
   /** Kept for hooks, host calls and the bus (sub-project 8); checked by 8B. */
@@ -190,7 +192,7 @@ export const JobViewSchema = Schema.Struct({
   idemKey: Schema.optionalKey(Schema.String),
   dedupeKey: Schema.optionalKey(Schema.String),
   progress: Schema.optionalKey(ProgressSchema),
-  result: Schema.optionalKey(Schema.Unknown),
+  result: Schema.optionalKey(anyObject),
   error: Schema.optionalKey(FinErrorDataSchema),
   itemErrors: Schema.optionalKey(Schema.Array(JobItemErrorSchema)),
   warm: Schema.Boolean,

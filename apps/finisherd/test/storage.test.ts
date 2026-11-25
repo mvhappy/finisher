@@ -47,7 +47,7 @@ async function until<T>(f: () => T | undefined, ms: number, what: string): Promi
   }
 }
 
-type Status = { lease: { state: string }; readOnly: { reason: string } | null; busy: unknown; branches: { generation: number }[] };
+type Status = { lease: { state: string }; readOnly: { reason: string } | null; busy: unknown; branches: { rewinds: number }[] };
 
 describe("storage RPCs", () => {
   test("status/takeover/verify RPCs", async () => {
