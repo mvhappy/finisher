@@ -144,7 +144,7 @@ describe("plugin log scrub (#531)", () => {
       // Replaced by a link while it stays a root: another source's change does not resolve it
       // again (a hung mount would block it), so its old form stays (the stated residual).
       rmSync(dir, { recursive: true });
-      symlinkSync(other, dir);
+      symlinkSync(other, dir, process.platform === "win32" ? "junction" : "dir");
       changed.bump();
       expect(hostRoots()).not.toContain(other);
       // Gone from the list, then back: resolved anew, to the link's target.

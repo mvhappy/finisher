@@ -30,7 +30,8 @@ const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e
  * Folders resolved before, by folder: a folder is resolved once while it stays a root, so a hung
  * mount blocks at most its first use, never every scrub after a source's change (#761 review);
  * one that did not resolve is not kept and is resolved again at its next use. A folder that
- * leaves every source's list loses its entry (resolved anew if it comes back). Residual: a folder
+ * leaves the list of a source still registered loses its entry (resolved anew if it comes back;
+ * a removed source's folders age out of the bounded cache). Residual: a folder
  * replaced by a link while it stays a root keeps its old resolved form.
  */
 const resolved = new Map<string, readonly string[]>();
