@@ -118,3 +118,66 @@ fn a_plugin_tx_stamped_host_plus_one_is_refused_naming_both_versions() {
         "{fix}"
     );
 }
+
+/// #720 (owner ruling, option 1): a plugin outcome stamped host + 1 with a floor the host meets
+/// and plain ops is read by the host's strict read and applied at the host's version, the floor
+/// taken off; the same with a floor above the host keeps the `SCHEMA_VERSION` refusal above.
+#[test]
+fn a_plugin_tx_one_step_ahead_with_a_met_floor_applies_at_the_hosts_version() {
+    let ahead = SCHEMA_VERSION + 1;
+    let ops =
+        json!([{ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" }]);
+    let out = outcome(json!({
+        "kind": "tx", "schemaVersion": ahead, "minSchemaVersion": SCHEMA_VERSION, "ops": ops,
+    }));
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["tx"]["schemaVersion"], SCHEMA_VERSION);
+    assert!(out["tx"].get("minSchemaVersion").is_none(), "{out}");
+    assert!(out["bindings"]["$m"].is_string(), "{out}");
+    let above = outcome(json!({
+        "kind": "tx", "schemaVersion": ahead, "minSchemaVersion": ahead, "ops": ops,
+    }));
+    assert_eq!(above["invalid"]["code"], "SCHEMA_VERSION", "{above}");
+}
+
+/// #720: a plugin outcome one step ahead with an op or key the host cannot read is refused for
+/// that outcome only, `EDIT_TOO_NEW {serverSchema, clientSchema, op?, key?}`, the error a client's
+/// edit gets (not a protocol error).
+#[test]
+fn a_plugin_tx_one_step_ahead_with_an_unknown_op_or_key_is_edit_too_new() {
+    let ahead = SCHEMA_VERSION + 1;
+    let marker =
+        json!({ "op": "marker.add", "id": "$m", "timeline": "tl1", "at": "1", "label": "m" });
+    let mut glow = marker.clone();
+    glow["glow"] = json!(true);
+    for (ops, details) in [
+        (
+            json!([marker, { "op": "skew.probe", "value": "seen" }]),
+            json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": ahead, "op": "skew.probe" }),
+        ),
+        (
+            json!([glow]),
+            json!({ "serverSchema": SCHEMA_VERSION, "clientSchema": ahead, "op": "marker.add",
+                    "key": "glow" }),
+        ),
+    ] {
+        let out = outcome(json!({
+            "kind": "tx", "schemaVersion": ahead, "minSchemaVersion": SCHEMA_VERSION, "ops": ops,
+        }));
+        assert_eq!(out["ok"], false, "{out}");
+        let e = &out["invalid"];
+        assert_eq!(e["code"], "EDIT_TOO_NEW", "{out}");
+        assert_eq!(e["details"], details);
+        assert!(
+            e["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("server update needed"),
+            "{out}"
+        );
+        assert_eq!(
+            e["fix"],
+            json!(format!("update the server to model schema {ahead}"))
+        );
+    }
+}
